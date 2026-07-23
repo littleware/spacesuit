@@ -2,16 +2,17 @@
 
 Spacesuit coordinates three things that should remain separate:
 
-1. **Human and Codex interaction** use native host interfaces: VS Code with the
-   standard Dev Containers extension and the official Codex CLI.
+1. **Human and agent interaction** can use a native agent terminal, VS Code,
+   an environment terminal, or a headless caller. These are independent doors,
+   not separate environment types.
 2. **Project execution** happens inside one shared managed Linux Dev Container
-   containing `/workspace`, the editor server, Codex harness, tools, builds,
-   tests, services, and state.
+   containing `/workspace`, the editor server, configured agent harnesses or
+   CLIs, tools, builds, tests, services, and state.
 3. **Authority** comes only from the owner-authored configuration and is
    enforced by controls outside the workload wherever a denial is claimed.
 
 Keeping these responsibilities separate lets Spacesuit add lifecycle and
-policy without becoming another Codex client, editor, or model gateway.
+policy without becoming another agent client, editor, or model gateway.
 
 ## Components
 
@@ -19,8 +20,10 @@ policy without becoming another Codex client, editor, or model gateway.
 flowchart LR
   V["Native VS Code"] -->|"Dev Container attach"| D["Editor server + extensions"]
   C["Official native Codex client"] -->|"authenticated opaque loopback transport"| H["Official Codex harness"]
+  T["Attached TTY, integrated terminal, or headless caller"] --> A["Configured official agent CLI"]
   D --> E["One managed Dev Container"]
   H --> E
+  A --> E
   E --> W["/workspace, tools, hooks, builds, tests, services"]
 
   Y["spacesuit.yaml"] --> P["Typed redacted resolved plan"]
@@ -72,37 +75,50 @@ Starting or opening an environment follows a fixed order:
    transport with stable idempotency keys.
 8. Inspect realized state and compare it with the plan fingerprint.
 9. Run required allow and denial probes from every applicable workload origin.
-10. Materialize credentials and authentication only after those checks pass.
-11. Admit the requested Dev Container attachment and, when Codex is opened,
-    start the official harness and attach the official native client.
+10. Materialize only the credentials and authentication required by the
+    requested interfaces, and only after those checks pass.
+11. Admit the requested interfaces. A native Codex session starts the official
+    matching harness and attaches the official native client. An
+    environment-side agent CLI starts directly inside the admitted boundary.
 
 A failure before step 6 creates no provider resources. A later failure leaves
 an inspectable partial operation with receipts; it is never reported as a
 successful environment.
 
-## Two native interfaces, one environment
+## Several doors, one environment
 
-VS Code and Codex attach independently:
+Every interface selects an existing environment identity and operates on its
+managed state:
 
 - **VS Code** reads `.devcontainer/devcontainer.json`. Its host-side
   `initializeCommand` runs `spacesuit start`; the extension then connects its
   environment-side server and opens `/workspace`.
-- **Codex** is launched by `spacesuit open`. The official native TUI connects
-  through authenticated opaque host-loopback transport to the exact matching
-  harness inside the environment.
+- **Native Codex** is launched by `spacesuit open`. The official native TUI
+  connects through authenticated opaque host-loopback transport to the exact
+  matching harness inside the environment.
+- **An environment-side agent CLI** runs in an attached TTY or the VS Code
+  integrated terminal. Its process, tools, and account state live inside the
+  environment; Codex and Claude Code are examples of official CLIs that can be
+  configured this way.
+- **A headless caller** starts bounded work in the same environment without an
+  interactive terminal or editor.
 
 The interfaces do not synchronize files with each other. They use the same
 managed filesystem directly. Integrated terminals, editor tasks, debugger
-adapters, language servers, tests, and Codex tools therefore see the same Git
+adapters, language servers, tests, and agent tools therefore see the same Git
 state, dependencies, services, and processes.
+
+VS Code is also useful with no agent running. In that case Spacesuit does not
+start an agent harness or project agent session, and agent-specific
+authentication is not a prerequisite for editor attachment.
 
 ## While the environment runs
 
 Spacesuit supervises lifecycle and enforcement metadata, not model payloads.
 It tracks process state, service health, resource use, network-control health,
 transport state, credential lifetime, ownership receipts, locks, and leases.
-Prompts, model output, official protocol frames, and user file contents do not
-enter controller logs.
+Prompts, model output, official agent protocol frames, and user file contents
+do not enter controller logs.
 
 If an outer control becomes unhealthy or unverifiable, Spacesuit closes new
 start, attachment, publication, and credential gates first. It disconnects
@@ -119,9 +135,9 @@ and session state remain intact throughout.
 Spacesuit does not:
 
 - implement the model API or understand model requests;
-- parse, rewrite, or proxy the Codex application protocol;
+- parse, rewrite, or proxy an agent application protocol;
 - implement an editor or require a custom editor extension;
-- replace official Codex commands, approvals, attachments, skills, MCP, or
+- replace official agent commands, approvals, attachments, skills, MCP, or
   subagent behavior;
 - infer grants from repository content, runtime defaults, or ambient contexts;
 - treat labels or resource names alone as ownership proof; or

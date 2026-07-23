@@ -1,25 +1,26 @@
 # Dev Containers and VS Code
 
 Spacesuit is a complete Dev Container workflow, not a container used only for
-the Codex harness. The managed repository, project toolchain, language
-servers, editor extensions, terminals, tasks, debuggers, test runners, browser
+an agent harness. The managed repository, project toolchain, language servers,
+editor extensions, terminals, tasks, debuggers, test runners, browser
 automation, databases, caches, and other development services all live inside
 the environment.
 
 VS Code remains a native macOS or Windows application. Its Dev Containers
 extension connects the native editor UI to a server running in the Spacesuit
-environment and opens `/workspace`. The official Codex terminal also remains
-native, while its exact matching harness and every direct tool execute in that
-same environment.
+environment and opens `/workspace`. An agent can attach separately from a
+native terminal, or its official CLI can run directly in the environment
+through VS Code's integrated terminal.
 
-The result is one development system shared by the human and Codex:
+The result is one development system shared by the human and agent:
 
-- files created by Codex appear immediately in the Explorer and Source Control;
+- files created by the agent appear immediately in the Explorer and Source
+  Control;
 - visual diffs show the actual working tree, with no export or synchronization
   step;
-- the human can edit or review a file while Codex is working;
+- the human can edit or review a file while the agent is working;
 - editor tasks, tests, debuggers, language servers, and integrated terminals
-  use the same dependencies and services as Codex;
+  use the same dependencies and services as the agent;
 - both sides see the same Git index, branches, untracked files, sockets, and
   running processes; and
 - the host checkout is not mounted, copied, or imported as `/workspace`.
@@ -109,7 +110,14 @@ The complete path is:
 The host project window is only the launch point. The reopened window operates
 on the managed repository inside the environment.
 
-## Run Codex alongside the editor
+## Choose where the agent terminal runs
+
+VS Code can be the only interface, one of several interfaces, or the window
+that contains the agent terminal itself. Attaching the editor does not require
+Spacesuit to start an agent session or materialize agent-specific
+authentication unless the selected workflow needs it.
+
+### Keep the official Codex terminal native
 
 After VS Code has reopened, use a native host terminal:
 
@@ -135,11 +143,44 @@ editor server + extensions            matching Codex harness
 There is no second checkout for Codex and no editor synchronization protocol.
 Both sessions observe the same filesystem directly.
 
-The integrated terminal is also useful for ordinary project commands. It runs
-inside the environment and is therefore the right place for builds, tests,
-database clients, package managers, and debugging tools. The primary Codex TUI
-still runs in the native host terminal so Spacesuit does not replace or embed
-the official interface.
+### Run an agent inside the editor
+
+Once VS Code is attached, every integrated terminal it opens runs inside the
+Dev Container. If the project environment includes an official agent CLI, the
+user can launch it there:
+
+```console
+codex
+```
+
+or:
+
+```console
+claude
+```
+
+In this mode the CLI process, its tools, and its account state are already
+inside the environment. The TUI appears in the integrated terminal beside the
+Explorer, visual diffs, tests, debugger, and application output. There is no
+native-client-to-harness transport because the official CLI is executing on
+the environment side directly.
+
+The same in-environment CLI can be used without VS Code by attaching a host
+TTY to the selected environment:
+
+```console
+spacesuit exec --tty -- claude
+```
+
+Codex and Claude Code are separate upstream products. Each CLI must be present
+in the configured image, receive its own explicitly selected authentication
+and configuration, and be allowed the network access it requires. Installing
+either CLI does not imply those grants.
+
+The integrated terminal remains useful without an agent as well. It is the
+right place for builds, tests, database clients, package managers, and
+debugging tools because it shares the same environment as editor tasks and
+services.
 
 ## Attach to an environment that is already running
 
@@ -245,7 +286,7 @@ it an isolated default network, and records it as a governed workload origin.
 Two revisions can use identical internal service names and ports without
 sharing networks, databases, volumes, or host port allocations.
 
-Required services must become healthy before Codex or editor tasks that depend
+Required services must become healthy before agent or editor tasks that depend
 on them are admitted. Service processes receive no implicit host input,
 credential, route, engine, device, or privilege.
 
@@ -284,7 +325,10 @@ VS Code Settings Sync, extension login state, host SSH agents, Git credential
 helpers, and native editor configuration can expose data that is unrelated to
 the project. Spacesuit does not import them wholesale.
 
-- Codex authentication uses the explicit one-way host auth projection.
+- Native Codex authentication uses the explicit one-way host auth projection.
+- An environment-side agent receives only its separately configured
+  authentication source, or establishes an environment-local login when that
+  workflow is selected.
 - Git HTTPS, SSH, and provider CLI authentication use configured credential
   entries.
 - A required host file is copied or mounted only through its exact host-input
@@ -297,17 +341,18 @@ explicit grant or remain unavailable.
 
 ## Lifecycle and recovery
 
-The editor, Codex client, and environment have independent lifetimes:
+The editor, agent clients, and environment have independent lifetimes:
 
 - closing VS Code detaches the editor;
-- exiting Codex detaches the native client;
+- exiting an agent CLI ends or detaches only that agent session;
 - `spacesuit stop` stops compute while preserving declared durable state; and
 - `spacesuit remove` requires a preview and explicit authorization for every
   state scope it will delete.
 
-After a restart or compatible recreate, VS Code and Codex reconnect to the same
-managed workspace. Dirty files and Git state are preserved. Service data,
-caches, and private-engine data follow their separately declared durability.
+After a restart or compatible recreate, VS Code and agent clients reconnect to
+the same managed workspace. Dirty files and Git state are preserved. Service
+data, caches, and private-engine data follow their separately declared
+durability.
 
 If setup fails, the editor does not attach to a falsely healthy environment.
 Use `spacesuit status`, `spacesuit logs`, and `spacesuit inspect` to distinguish

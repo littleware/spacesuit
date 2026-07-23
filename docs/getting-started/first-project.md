@@ -1,21 +1,24 @@
 # First project journey
 
-This walkthrough takes a project from an ordinary host checkout to one shared
-Dev Container used by VS Code and Codex. The host checkout supplies project
+This walkthrough takes a project from an ordinary host checkout to one managed
+Dev Container that can be entered from an agent terminal, VS Code, an
+environment terminal, or automation. The host checkout supplies project
 metadata and the launch files; it never becomes the environment workspace.
 
 ## 1. Check the host
 
-Install the native Spacesuit package, the official Codex CLI, a supported
-Docker runtime, VS Code, and Microsoft's Dev Containers extension. Then run:
+Install the native Spacesuit package and a supported Docker runtime. Add the
+official native Codex CLI when you want the native Codex path. Add VS Code and
+Microsoft's Dev Containers extension when you want the editor path. Agent CLIs
+that will run inside the environment belong in its configured image. Then run:
 
 ```console
 spacesuit doctor
 ```
 
 Doctor checks the native host, selected Docker context, storage, networking,
-path behavior, Codex installation, and editor tooling without starting a
-project or reading secret contents.
+path behavior, and the prerequisites for the interfaces selected by the
+project without starting it or reading secret contents.
 
 Use the [macOS](macos.md) or [Windows](windows.md) guide when a prerequisite
 fails.
@@ -170,7 +173,53 @@ Review:
 The plan identifies host-private or secret sources by redacted labels or
 digests, never by content.
 
-## 7. Reopen in the Dev Container
+## 7. Start the environment
+
+Every interface uses the same start path:
+
+```console
+spacesuit start
+```
+
+Spacesuit:
+
+1. validates the complete project and resolves a stable environment identity;
+2. verifies the selected Docker context and prerequisites for the requested
+   interfaces;
+3. creates owned storage, networks, compute, and project services;
+4. clones the configured repository into `/workspace` or initializes the
+   local-only repository;
+5. runs environment setup and service health checks;
+6. realizes and inspects the configured outer controls;
+7. runs required allow and denial probes from every governed workload origin;
+8. atomically projects only the credentials needed by the selected interfaces
+   after readiness and policy checks pass; and
+9. admits the requested editor, terminal, or headless attachment.
+
+If creation fails, an interface does not attach to a falsely healthy
+environment. Use `spacesuit status`, `spacesuit logs`, and `spacesuit inspect`
+for the exact failure stage and owned partial resources.
+
+## 8. Choose one interface or several
+
+### Native Codex terminal
+
+From a native host terminal:
+
+```console
+spacesuit open
+```
+
+Spacesuit selects the environment, verifies that the official native client
+and environment harness are the same exact resolved release, starts or reuses
+the harness, and launches the unmodified official Codex TUI.
+
+Everything after `--` passes to the official CLI. Ordinary Codex arguments
+cannot add a Spacesuit capability. Unknown arguments pass through unchanged
+unless a documented transport or safety conflict makes the combination
+invalid.
+
+### VS Code
 
 Open the host project in VS Code:
 
@@ -179,50 +228,35 @@ code .
 ```
 
 Choose **Reopen in Container** when prompted, or run **Dev Containers: Reopen
-in Container** from the command palette.
+in Container** from the command palette. The generated descriptor starts or
+reuses the environment, then the extension installs its environment-side
+server and extensions and opens `/workspace`.
 
-The Dev Containers extension calls `spacesuit start`. Spacesuit:
+Explorer, Source Control, tasks, tests, debuggers, language servers, and
+integrated terminals now run against the environment. This is a complete
+editor-only workflow; no agent session has to be running.
 
-1. validates the complete project and resolves a stable environment identity;
-2. verifies the selected Docker context and Codex release artifacts;
-3. creates owned storage, networks, compute, and project services;
-4. clones the configured repository into `/workspace` or initializes the
-   local-only repository;
-5. runs environment setup and service health checks;
-6. realizes and inspects the configured outer controls;
-7. runs required allow and denial probes from every governed workload origin;
-8. atomically projects credentials only after readiness and policy checks pass;
-   and
-9. admits the Dev Container attachment.
+### Agent CLI inside the environment
 
-VS Code then installs its environment-side server and extensions and opens
-`/workspace`. Explorer, Source Control, tasks, tests, debuggers, language
-servers, and integrated terminals now run against the environment.
+After VS Code attaches, open its integrated terminal and launch a configured
+official CLI such as `codex` or `claude`. The terminal and agent process are
+inside the Dev Container.
 
-If creation fails, the editor does not attach to a falsely healthy container.
-Use `spacesuit status`, `spacesuit logs`, and `spacesuit inspect` for the exact
-failure stage and owned partial resources.
-
-## 8. Open the native Codex terminal
-
-From a native host terminal:
+Without VS Code, attach a host terminal to the same environment:
 
 ```console
-spacesuit open
+spacesuit exec --tty -- claude
 ```
 
-Spacesuit selects the same environment, verifies that the official native
-client and environment harness are the same exact resolved release, starts or
-reuses the harness, and launches the unmodified official Codex TUI.
+The configured image must contain the selected CLI, and its authentication,
+configuration, and network access remain explicit project decisions.
 
-Everything after `--` passes to the official CLI. Ordinary Codex arguments
-cannot add a Spacesuit capability. Unknown arguments
-pass through unchanged unless a documented transport or safety conflict makes
-the combination invalid.
+### Combine them
 
-The editor and Codex now share the same working tree, Git index, tools,
-services, processes, and network boundary. A file written by either side is
-immediately visible to the other.
+Attach any useful combination. The editor, native Codex, an environment-side
+agent CLI, and headless work all observe the same working tree, Git index,
+tools, services, processes, and network boundary. A file written through one
+interface is immediately visible through the others.
 
 ## 9. Work, detach, and resume
 
@@ -236,14 +270,14 @@ spacesuit logs --follow
 spacesuit stop
 ```
 
-Closing VS Code detaches the editor. Exiting Codex detaches the native client.
-Neither action deletes the environment.
+Closing VS Code detaches the editor. Exiting an agent CLI ends or detaches only
+that agent session. Neither action deletes the environment.
 
-`stop` stops compute while preserving the durable workspace and Codex session.
-After `spacesuit start`, **Reopen in Container** and `spacesuit open` reconnect
-to the same project state. Service data, caches, copied inputs, credentials,
-private-engine data, and registries follow their separately declared
-durability.
+`stop` stops compute while preserving the durable workspace and declared agent
+session state. After `spacesuit start`, the editor and agent interfaces
+reconnect to the same project state. Service data, caches, copied inputs,
+credentials, private-engine data, and registries follow their separately
+declared durability.
 
 Reset and removal always preview every affected scope. Cleanup acts only on
 resources whose ownership Spacesuit can prove.

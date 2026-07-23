@@ -1,18 +1,21 @@
 # Windows
 
-Spacesuit and the official Codex client run as native Windows 11 x64
-processes. Development environments use Docker Desktop in Linux-container
-mode. Running only the client or controller inside WSL is a different host
-boundary and is not treated as native Windows behavior.
+Spacesuit runs as a native Windows 11 x64 process. The official Codex client
+also runs natively when the native Codex path is selected. Development
+environments use Docker Desktop in Linux-container mode. Running only the
+client or controller inside WSL is a different host boundary and is not
+treated as native Windows behavior.
 
 ## Prerequisites
 
 - A supported Windows 11 x64 release.
 - Docker Desktop configured for Linux containers and an explicit context.
 - Supported virtualization, file sharing, networking, and storage settings.
-- The official Codex client or permission for Spacesuit to acquire the selected
-  verified release.
-- VS Code and the Dev Containers extension for the shared editor workflow.
+- For the native Codex path, the official Codex client or permission for
+  Spacesuit to acquire the selected verified release.
+- For the editor path, VS Code and the Dev Containers extension.
+- For an environment-side agent path, the selected official CLI in the project
+  image.
 - Access to configured Git remotes, registries, package sources, and external
   targets.
 
@@ -45,12 +48,11 @@ a host path.
 4. Run preflight to verify container mode, path sharing, storage, networking,
    engine endpoints, and inspection support.
 5. Review the redacted authority plan and every requested host projection.
-6. Open VS Code and choose **Dev Containers: Reopen in Container**.
-7. Create the managed workspace and environment.
-8. Confirm required denial probes before credentials are delivered.
-9. Attach the editor to `/workspace`.
-10. Run `spacesuit open` in native PowerShell or Windows Terminal to attach the
-    matching official Codex client and Linux harness.
+6. Run `spacesuit start` to create the managed workspace and environment.
+7. Confirm required denial probes before credentials are delivered.
+8. Choose one interface or several: reopen VS Code in the Dev Container, run
+   `spacesuit open` in native PowerShell or Windows Terminal for native Codex,
+   or attach a TTY to an environment-side agent CLI.
 
 ## Docker engine endpoints
 

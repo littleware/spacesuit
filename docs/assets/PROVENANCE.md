@@ -9,7 +9,7 @@ was opened or used.
 | --- | --- | --- | --- | --- | --- |
 | `spacesuit-mark.svg` | Primary scalable mark | Hand-authored SVG geometry | None | Apache-2.0 with the repository | Embedded title and description; shape meaning does not depend on color |
 | `spacesuit-hero.svg` | README hero | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
-| `spacesuit-architecture.svg` | README architecture explanation | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
+| `spacesuit-architecture.svg` | Detailed architecture concept | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
 
 Authoring environment: original plain-text SVG geometry edited in a dedicated
 Spacesuit documentation worktree from the local visual brief. No raster image
@@ -27,7 +27,7 @@ used.
 - Titles, descriptions, and Markdown alt text are meaningful.
 - SVGs contain no external resource, script, raster payload, or font link.
 - Shape, label, and line style preserve meaning without relying on color.
-- Canonical sources remain editable and render legibly in wide and narrow
-  README layouts.
+- Canonical sources remain editable and render legibly in their intended wide
+  and narrow documentation layouts.
 - The primary mark is reviewed at 16, 24, 32, 64, and 128 px on light and dark
   backgrounds.

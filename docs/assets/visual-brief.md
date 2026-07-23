@@ -2,10 +2,10 @@
 
 ## Communication goal
 
-Show a serious, self-contained development system that gives Codex the tools
-needed for real work while making every connection beyond that system explicit.
-The visual should feel capable and calm, not punitive, toy-like, militarized, or
-falsely invulnerable.
+Show a serious, self-contained development system that gives coding agents the
+tools needed for real work while making every connection beyond that system
+explicit. The visual should feel capable and calm, not punitive, toy-like,
+militarized, or falsely invulnerable.
 
 ## Metaphor
 

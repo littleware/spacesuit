@@ -9,9 +9,11 @@ The runtime remains separately installed and licensed.
 - A supported macOS release and architecture.
 - OrbStack or Docker Desktop configured for Linux containers.
 - Sufficient runtime CPU, memory, and storage for the project definition.
-- The official Codex client or permission for Spacesuit to acquire the exact
-  verified release selected by `codex.version`.
-- VS Code and the Dev Containers extension for the shared editor workflow.
+- For the native Codex path, the official Codex client or permission for
+  Spacesuit to acquire the exact verified release selected by `codex.version`.
+- For the editor path, VS Code and the Dev Containers extension.
+- For an environment-side agent path, the selected official CLI in the project
+  image.
 - Access to configured Git remotes, registries, package sources, and external
   targets.
 
@@ -49,17 +51,17 @@ copied input or reject the request.
    `.devcontainer/` entry point.
 3. Select `orbstack` or `docker-desktop` with an exact context.
 4. Review preflight facts and the redacted authority plan.
-5. Open VS Code and choose **Dev Containers: Reopen in Container**.
-6. Create the managed workspace and environment.
-7. Confirm required denial probes before credentials are delivered.
-8. Attach the editor to `/workspace`.
-9. Run `spacesuit open` in a native terminal to attach the matching official
-   Codex client and Linux harness.
+5. Run `spacesuit start` to create the managed workspace and environment.
+6. Confirm required denial probes before credentials are delivered.
+7. Choose one interface or several: reopen VS Code in the Dev Container, run
+   `spacesuit open` for native Codex, or attach a TTY to an environment-side
+   agent CLI.
 
 ## Restart and update behavior
 
 Runtime restart, host restart, sleep/wake, terminal closure, detach, and
-ordinary transport loss preserve the durable workspace and Codex session.
+ordinary transport loss preserve the durable workspace and declared agent
+session state.
 Recovery inspects actual runtime state before reconnecting. An update previews
 the native artifact, Codex pair, configuration, migration, and rollback impact
 before activation.

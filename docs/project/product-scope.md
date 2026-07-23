@@ -1,21 +1,23 @@
 # Product scope
 
-Spacesuit is a local-first control plane for a fully equipped Codex development
-environment. It lets a developer give Codex the tools and project authority it
-needs without treating the rest of the laptop, network, credentials, engines,
-and development infrastructure as ambient workspace.
+Spacesuit is a local-first control plane for fully equipped coding-agent
+development environments. It lets a developer give an agent the tools and
+project authority it needs without treating the rest of the laptop, network,
+credentials, engines, and development infrastructure as ambient workspace.
 
 That environment is also the developer's Dev Container. VS Code attaches with
 the standard Dev Containers extension, opens the same `/workspace` used by
-Codex, and runs its environment-side extensions, terminals, tasks, tests, and
-debuggers there.
+agent processes, and runs its environment-side extensions, terminals, tasks,
+tests, and debuggers there. A user can instead work from a terminal, use VS
+Code without an agent, launch an official agent CLI in the integrated terminal,
+or combine those interfaces.
 
 ## Product outcome
 
 A successful project has one reviewable `spacesuit.yaml` that answers:
 
-- Which exact official Codex release runs on the native host and in the
-  environment?
+- Which agent interface is requested, and when native Codex is selected, which
+  exact official Codex release runs on the host and in the environment?
 - Which repository or empty managed workspace does it control?
 - Which Linux image, tools, hooks, services, caches, and resources does it use?
 - Which Dev Container and Compose definitions make the environment productive
@@ -32,22 +34,26 @@ provider ownership receipts, and current verification evidence.
 
 ## Core responsibilities
 
-Spacesuit combines five responsibilities that must agree:
+Spacesuit combines six responsibilities that must agree:
 
-1. Resolve one exact compatible native Codex client and Linux harness.
-2. Build or select the shared Dev Container, its project services, and its
+1. Build or select the shared Dev Container, its project services, and its
    managed workspace.
-3. Compile hierarchical owner intent into one typed redacted authority plan.
-4. Realize and verify runtime, host, network, engine, credential, sharing, and
+2. Resolve one exact compatible native Codex client and Linux harness when the
+   native Codex path is requested.
+3. Start configured official environment-side agent CLIs without replacing
+   their interfaces, protocols, or account systems.
+4. Compile hierarchical owner intent into one typed redacted authority plan.
+5. Realize and verify runtime, host, network, engine, credential, sharing, and
    external-target access without inventing grants.
-5. Preserve user work and operate owned resources safely through concurrency,
+6. Preserve user work and operate owned resources safely through concurrency,
    faults, updates, recovery, and cleanup.
 
 ## Primary workflows
 
 The product supports standard VS Code Dev Container reopening and attachment,
-interactive native Codex sessions, headless prompts and machine events,
-arbitrary project commands, multiple independent revisions, reusable worker
+VS Code without an agent, interactive native Codex sessions, configured
+environment-side agent CLIs, headless prompts and machine events, arbitrary
+project commands, multiple independent projects and revisions, reusable worker
 pools, custom tools and services, private Docker engines and registries,
 explicitly allowed host-engine access, narrowed authentication and context
 projection, governed network access, and exact external Kubernetes development
@@ -59,9 +65,12 @@ recovery, reset, removal, garbage collection, update, and rollback.
 
 ## Boundaries
 
-The official Codex CLI remains the terminal user interface. Spacesuit does not
-implement the model API, replace Codex approval or tool semantics, decode the
+Official agent CLIs remain the terminal user interfaces. Spacesuit does not
+implement a model API, replace agent approval or tool semantics, decode an
 application protocol, or define a competing skill, MCP, or subagent format.
+Native Codex and an environment-side agent CLI are different execution paths
+with distinct version, authentication, and lifecycle contracts; Spacesuit does
+not pretend that one path's guarantees automatically apply to the other.
 
 The primary development environment is local and Docker-backed. External
 Kubernetes systems are governed development targets, not an ambient current
@@ -73,7 +82,7 @@ and authoritative systems.
 
 ## Security position
 
-Codex and every project-controlled process may be malicious. Spacesuit gives
+Agents and every project-controlled process may be malicious. Spacesuit gives
 them full authority inside the configured environment and relies on selected
 outer controls for claimed denials. It reduces and reports granted authority;
 it does not promise perfect containment.
@@ -84,11 +93,11 @@ is rejected rather than weakened.
 
 ## Support contract
 
-Support is an exact matrix of native host, architecture, local runtime, Codex
-release, environment artifact, configuration/state interface, external target,
-and enforcement mechanism. Public support requires evidence on the real
-combination. Similarity, emulation, an ambient context, or a successful happy
-path does not imply support.
+Support is an exact matrix of native host, architecture, local runtime, agent
+interface and release, environment artifact, configuration/state interface,
+external target, and enforcement mechanism. Public support requires evidence
+on the real combination. Similarity, emulation, an ambient context, or a
+successful happy path does not imply support.
 
 See [how it works](../concepts/how-it-works.md),
 [Dev Containers and VS Code](../guides/dev-containers-and-vscode.md),

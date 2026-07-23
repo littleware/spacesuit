@@ -2,8 +2,9 @@
 
 This handbook describes the complete Spacesuit product experience,
 configuration model, operating boundary, and supported workflows. Start with
-the first-project journey for the narrative path, then use the guides for a
-particular connection and the reference pages for exact operational contracts.
+the first-project journey for the narrative path, then choose the interface and
+environment arrangement that fit the work. Use the guides for a particular
+connection and the reference pages for exact operational contracts.
 
 ## Start here
 
@@ -51,6 +52,10 @@ particular connection and the reference pages for exact operational contracts.
 
 - **I want to try a project:** host readiness → first project → Dev Containers
   and VS Code → command line.
+- **I want one unified editor window:** first project → Dev Containers and VS
+  Code → authentication and context.
+- **I want several projects or pull requests at once:** workspaces → custom
+  environments → headless use and pools → machine output.
 - **I need another host resource:** capability model → host integration →
   authentication or network control.
 - **I need a serious tool environment:** Dev Containers and VS Code → custom
