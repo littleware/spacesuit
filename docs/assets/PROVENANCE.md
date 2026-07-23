@@ -18,9 +18,9 @@ used.
 
 | Canonical source | SHA-256 |
 | --- | --- |
-| `spacesuit-architecture.svg` | `4c6c142d333f831ecb98ae70fd4ebe7f86f857a06970c0b0c31cec555a5b5035` |
-| `spacesuit-hero.svg` | `4ccbc0e85f4638521d1ccc368cba80ea47f42700b288d90471594be2c56cb243` |
-| `spacesuit-mark.svg` | `66f0a0421543ca594dc577719ed4bf980fa0a253a00a7ed29a45ee2ab6b4f8eb` |
+| `spacesuit-architecture.svg` | `d09dfd9260c599c871ea687ed18da1ea951f321e4e0dc1043eaa0d329e0ec0e0` |
+| `spacesuit-hero.svg` | `fff382f856cb1ce6ecbf193f97db0e4f8190df156333b073e37a3652fa2de4d1` |
+| `spacesuit-mark.svg` | `d5c4a8117a3ad0c5bfa2ce64deaf99c561ab7e93ad71628f01527c8c375d963c` |
 
 ## Verification properties
 

@@ -12,21 +12,44 @@ add authority beyond `spacesuit.yaml`.
 
 | Command | Purpose |
 | --- | --- |
-| `spacesuit init` | Create a starter `spacesuit.yaml` from explicit answers and safe Git metadata |
+| `spacesuit init` | Create `spacesuit.yaml` and the standard Dev Container entry point from explicit answers and safe Git metadata |
 | `spacesuit plan` | Validate configuration and show the redacted resolved plan and authority diff |
 | `spacesuit doctor` | Inspect host, runtime, Codex, path, storage, and target prerequisites |
 
 `init` may suggest the current repository's remote and ref, but it never copies
 or imports host checkout content. It asks for the host-engine decision rather
 than inferring one. Existing files are preserved unless the user explicitly
-chooses a reviewed replacement.
+chooses a reviewed replacement. The generated
+`.devcontainer/devcontainer.json` uses `spacesuit start` as its host-side
+`initializeCommand`, selects the `devcontainer` service, and opens
+`/workspace`.
 
 `plan` performs schema, hierarchy, collision, feasibility, path, target, and
 compatibility checks without creating provider resources or resolving secret
 bytes. Successful output includes a stable plan fingerprint used to bind later
 mutating operations.
 
-## Interactive work
+## Start and editor attachment
+
+```text
+spacesuit start [environment selectors]
+```
+
+`start` creates or reconciles the selected environment without opening Codex.
+It is idempotent and is the command used by the generated Dev Container
+descriptor. A successful result means the managed workspace, required services,
+outer controls, and attachment contract are ready; it does not mean the editor
+or Codex is currently attached.
+
+Open the project in VS Code and choose **Dev Containers: Reopen in Container**.
+The extension invokes `start`, connects to the exact `devcontainer` service,
+and opens `/workspace`. Manual **Attach to Running Container...** remains
+available for an environment that is already active.
+
+`start` does not make the editor responsible for environment lifetime. Closing
+the editor detaches it; `spacesuit stop` controls compute.
+
+## Interactive Codex work
 
 ```text
 spacesuit open [environment selectors] -- [Codex arguments]
@@ -40,6 +63,8 @@ transport. Spacesuit does not keep a duplicate list of ordinary Codex options.
 
 Detaching the native client does not necessarily stop the environment or
 discard the Codex session. A later `open` resumes compatible durable state.
+An attached Dev Container remains connected to the same `/workspace`
+independently of the Codex client.
 
 ## Headless and project commands
 
@@ -134,5 +159,6 @@ name are resolved only through an explicit credential source in the accepted
 plan.
 
 See [first project](../getting-started/first-project.md),
+[Dev Containers and VS Code](../guides/dev-containers-and-vscode.md),
 [doctor and diagnostics](../operations/doctor-and-diagnostics.md), and
 [cleanup](../operations/cleanup.md).

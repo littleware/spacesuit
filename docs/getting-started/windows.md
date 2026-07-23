@@ -12,6 +12,7 @@ boundary and is not treated as native Windows behavior.
 - Supported virtualization, file sharing, networking, and storage settings.
 - The official Codex client or permission for Spacesuit to acquire the selected
   verified release.
+- VS Code and the Dev Containers extension for the shared editor workflow.
 - Access to configured Git remotes, registries, package sources, and external
   targets.
 
@@ -38,14 +39,18 @@ a host path.
 ## First open
 
 1. Verify the signed Spacesuit artifact and checksum.
-2. Add `spacesuit.yaml` and select Docker Desktop's Linux context.
-3. Run preflight to verify container mode, path sharing, storage, networking,
+2. Run `spacesuit init`; review `spacesuit.yaml` and the generated
+   `.devcontainer/` entry point.
+3. Select Docker Desktop's Linux context.
+4. Run preflight to verify container mode, path sharing, storage, networking,
    engine endpoints, and inspection support.
-4. Review the redacted authority plan and every requested host projection.
-5. Resolve the matching native Windows Codex client and Linux harness.
-6. Create the managed workspace and environment.
-7. Confirm required denial probes before credentials are delivered.
-8. Attach the official native client.
+5. Review the redacted authority plan and every requested host projection.
+6. Open VS Code and choose **Dev Containers: Reopen in Container**.
+7. Create the managed workspace and environment.
+8. Confirm required denial probes before credentials are delivered.
+9. Attach the editor to `/workspace`.
+10. Run `spacesuit open` in native PowerShell or Windows Terminal to attach the
+    matching official Codex client and Linux harness.
 
 ## Docker engine endpoints
 
@@ -72,5 +77,6 @@ not process names alone.
 - Required pause, stop, network, storage, or inspection behavior is missing.
 
 See [first project](first-project.md),
+[Dev Containers and VS Code](../guides/dev-containers-and-vscode.md),
 [host integration](../guides/host-integration.md), and
 [troubleshooting](../operations/troubleshooting.md).

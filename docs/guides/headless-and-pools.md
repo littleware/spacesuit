@@ -11,6 +11,26 @@ unrelated Codex arguments through to the official client unchanged. A run may
 wait synchronously or return a stable run identity for later `follow`, `wait`,
 or `cancel` operations.
 
+```console
+spacesuit run --prompt-file prompts/review.md --jsonl
+```
+
+```powershell
+Get-Content prompts/fix.txt |
+  spacesuit run --final-output result.md --timeout 30m
+```
+
+For asynchronous work:
+
+```powershell
+$run = spacesuit run --detach --json --prompt-file prompts/audit.md |
+  ConvertFrom-Json
+
+spacesuit follow --run $run.runId --jsonl
+spacesuit wait --run $run.runId --timeout 45m
+spacesuit cancel --run $run.runId
+```
+
 The output contract separates three streams:
 
 - native ordered Codex events and the requested final result on stdout;
@@ -38,6 +58,11 @@ hidden confirmation prompt.
 This is useful for builds, tests, linters, migrations, and debugging the exact
 environment Codex sees. It is not a host-command escape hatch.
 
+```console
+spacesuit exec -- pnpm test
+spacesuit exec --tty -- bash
+```
+
 ## Parallel work
 
 Concurrency limits exist at three levels:
@@ -56,6 +81,30 @@ cross-revision sharing.
 A pool amortizes environment startup without treating a used worker as clean.
 Its configuration declares capacity, queue behavior, lease duration,
 heartbeat interval, idle retention, resources, and reset scopes.
+
+```yaml
+concurrency:
+  enabled: true
+  maximumEnvironments: 6
+  maximumSessions: 12
+  maximumRuns: 24
+  pools:
+    - id: review-workers
+      capacity: 4
+      lease:
+        duration: 45m
+        heartbeat: 15s
+      idleTimeout: 20m
+      queue:
+        maximumPending: 50
+        timeout: 10m
+      reset:
+        scopes:
+          - caches
+          - copied-input
+          - runtime-overlay
+          - service-state:review-db
+```
 
 Allocation follows a strict lifecycle:
 

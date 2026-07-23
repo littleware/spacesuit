@@ -1,8 +1,14 @@
 # Update and rollback
 
-Spacesuit never silently installs a native binary, environment artifact, state
-migration, or Codex release. Update checks are requested explicitly or enabled
-by the owner, and applying an update is a separate authorized operation.
+Spacesuit never silently updates its own controller, environment contract, or
+state schema. Update checks are requested explicitly or enabled by the owner,
+and applying a Spacesuit update is a separate authorized operation.
+
+Codex pairing follows the project's `codex.version` policy instead. An exact
+version remains pinned. `latest` explicitly authorizes Spacesuit to resolve and
+acquire the current official native-client/Linux-harness pair on every start or
+open. The resolved release and artifact changes are shown before launch; an
+older cached pair is never presented as latest.
 
 ## Preview
 
@@ -30,10 +36,12 @@ platform identity, and release compatibility manifest before activation.
 Verification failure removes only the incomplete staging object and leaves the
 active installation unchanged.
 
-`codex.version: latest` is resolved to one exact release for each open or
-update decision. Spacesuit retrieves and caches matching official native and
-Linux artifacts, then verifies that pair before use. A pinned exact version
-does not advance during a Spacesuit update unless the configuration changes.
+`codex.version: latest` is resolved to one exact release for each start or open
+decision. Spacesuit retrieves and caches matching official native and Linux
+artifacts, then verifies that pair before use. Failure to resolve, acquire, or
+verify the current latest pair blocks launch rather than falling back to an
+older cache entry. A pinned exact version does not advance during a Spacesuit
+update unless the configuration changes.
 
 ## Apply
 

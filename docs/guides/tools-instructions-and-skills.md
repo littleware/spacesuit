@@ -29,6 +29,23 @@ Installing a container client does not grant an engine. Installing a cloud CLI
 does not grant a credential or route. Tool presence, authentication, network,
 devices, and privilege remain separate plan decisions.
 
+```yaml
+environment:
+  tools:
+    - id: node
+      check: [node, --version]
+      expect:
+        regex: '^v24\.'
+    - id: chromium
+      check: [chromium, --version]
+    - id: terraform
+      check: [terraform, version, -json]
+```
+
+The checks run inside the Dev Container after setup. A command found only on
+the host does not satisfy them. An image-platform mismatch, missing shared
+library, or wrong version blocks readiness with safe diagnostic output.
+
 ## Project instructions
 
 Instruction files that belong to the repository arrive naturally with the
@@ -54,6 +71,28 @@ configuration selects that precedence; two unrelated sources cannot race based
 on copy order. Mutable remote content is resolved to an exact identity before
 the environment starts.
 
+A repository-owned layout needs no synchronization service:
+
+```text
+/workspace/
+  AGENTS.md
+  .codex/
+    skills/
+      review/
+        SKILL.md
+        references/
+        scripts/
+  tools/
+    mcp/
+      server.mjs
+```
+
+Because VS Code and Codex use the same `/workspace`, a maintainer can edit and
+review these files in the Dev Container while Codex consumes the project
+version directly. An image-provided or explicitly projected source is mounted
+at a separate target and merged only through the declared deterministic
+precedence.
+
 Skill scripts and bundled binaries run with ordinary environment authority.
 They do not receive secret contents during installation, and a skill source
 does not create the network route needed to fetch it. Refresh is explicit and
@@ -75,6 +114,27 @@ MCP tools execute with the authority of their server. A server granted a broad
 cloud token, host service, or container engine can exercise that authority even
 if its individual tool names appear narrow. Review the server's effective
 connections, not only its advertised tool list.
+
+An environment-side project server is an ordinary declared service:
+
+```yaml
+environment:
+  services:
+    - id: project-mcp
+      command: [node, /workspace/tools/mcp/server.mjs]
+      workingDirectory: /workspace
+      health:
+        command: [node, /workspace/tools/mcp/health.mjs]
+        interval: 2s
+        timeout: 2s
+        retries: 15
+      network:
+        scope: environment
+```
+
+If it needs an API, add the exact egress rule and credential separately. If it
+needs project files only, it receives no host route or ambient host Codex
+configuration.
 
 ## Setup and refresh
 

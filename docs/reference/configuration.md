@@ -34,19 +34,52 @@ is one exact SemVer release.
 
 ## Environment
 
-Environment configuration selects either a verified immutable image or a
-typed build for the declared supported Linux platforms. A build's
-Dockerfile is a forward-slash, context-relative path; absolute, drive, UNC,
-device, backslash, and traversal forms are invalid. The resolved path must
-remain inside the context after symlink and Windows reparse-point resolution
-before the builder starts. Builds declare cache behavior, resources, and
-step-scoped opaque secret/SSH bindings.
+Environment configuration names the standard Dev Container descriptor and
+selects either a verified immutable image or a typed build for the declared
+supported Linux platforms. The generated default is:
+
+```yaml
+environment:
+  devContainer:
+    path: .devcontainer/devcontainer.json
+```
+
+The path is project-relative and must remain inside the project-control root
+after symlink and Windows reparse-point resolution. Spacesuit reads the
+descriptor, every selected Compose file, service extension, and environment
+substitution into a closed normalized model before runtime mutation.
+
+The Dev Container model may supply the image/build selection, runtime user,
+standard Features, editor customization, lifecycle commands, and Compose
+service selection. When the same decision is represented in `spacesuit.yaml`,
+the two values must agree. Contradictory image, platform, user, workspace,
+service, or lifecycle requests are invalid rather than resolved by precedence.
+
+Authority-bearing Dev Container and Compose fields never grant access by
+themselves. Mounts, ports, routes, external networks, sockets, secrets,
+privilege, security options, host namespaces, devices, and shared resources
+must match active leaves in the capability tree. The workspace folder must be
+`/workspace`, backed by Spacesuit-owned durable state. A host-checkout
+`workspaceMount` is invalid.
+
+A build's Dockerfile is a forward-slash, context-relative path; absolute,
+drive, UNC, device, backslash, and traversal forms are invalid. The resolved
+path must remain inside the context after symlink and Windows reparse-point
+resolution before the builder starts. Builds declare cache behavior, resources,
+and step-scoped opaque secret/SSH bindings.
 Runtime user, nonempty init argv, resources, tools and checks, hook DAGs,
 caches, and services are closed typed records. Hooks declare environment,
 logging, cancellation, timeout, failure, and bounded idempotent retry.
 Services declare environment, dependencies, required/optional state, health,
 timeouts, resources, retry, network scope, secret/volume references, and a
 named `service-state` retention scope.
+
+A service may be defined as a closed typed environment record or selected from
+the Dev Container's Compose model. The same service identity cannot be authored
+twice with different image, command, dependency, health, state, or network
+meaning. Compose supplies ordinary workload topology; `spacesuit.yaml`
+supplies or confirms its lifecycle contract and every capability that crosses
+the environment boundary.
 
 Tools declare required identity and readiness checks; instruction files,
 skills, and MCP server content arrive through the workspace, immutable image,
@@ -125,42 +158,45 @@ project:
   id: example
 backend:
   kind: docker
-  target:
+  docker:
     product: docker-desktop
     context: desktop-linux
 codex: {}
 workspace:
   mode: local-only
 environment:
+  devContainer:
+    path: .devcontainer/devcontainer.json
+  platform: linux/amd64
   image:
-    kind: image
-    image:
-      reference: registry.example.test/tools
-      digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    platforms: [linux/amd64, linux/arm64]
-    verification:
-      sbom: true
-      provenance: true
-      vulnerabilityScan: true
-  runtime:
-    user: developer
-    init: [/sbin/tini, --]
-    resources:
-      cpuMilli: 2000
-      memoryBytes: 4294967296
-      processLimit: 1024
-      storageBytes: 21474836480
+    kind: oci
+    reference: registry.example.test/tools:latest
+    resolveToDigest: true
+  user: developer
+  init: [/sbin/tini, --]
+  resources:
+    cpu: "2"
+    memory: 4GiB
+    processes: 1024
+    storage: 20GiB
   tools: []
-  hooks: {hooks: [], edges: []}
+  hooks:
+    items: []
+    dependsOn: []
   caches: []
   services: []
 capabilities:
   enabled: true
   engines:
-    enabled: false
-    host: {access: deny}
+    enabled: true
+    host:
+      access: deny
+    private:
+      enabled: false
 lifecycle:
   compute: replaceable
+  workspace: durable
+  codexSession: durable
   credentials: refreshable
   caches: replaceable
   copiedInputs: replaceable

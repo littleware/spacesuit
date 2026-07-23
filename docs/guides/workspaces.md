@@ -8,12 +8,19 @@ That separation gives each environment a precise repository identity and
 prevents an agent from modifying the developer's unrelated working tree by
 default.
 
+The managed workspace is also the collaboration point. VS Code opens it through
+the Dev Containers extension, the environment-side Codex harness uses it for
+all direct tools, and integrated terminals, tasks, tests, debuggers, language
+servers, and project services operate around the same filesystem. A change is
+visible to the human and Codex immediately because there is no file-sync layer
+between them.
+
 ## Remote workspaces
 
 A remote workspace names one HTTPS or SSH Git URL and, optionally, one typed
-ref: branch, tag, commit, or other explicit remote ref. If the ref is omitted,
-Spacesuit resolves and records the remote's advertised default branch. It does
-not assume `main` or reuse the host checkout's current branch.
+ref: branch, tag, commit, pull request, or other explicit remote ref. If the ref
+is omitted, Spacesuit resolves and records the remote's advertised default
+branch. It does not assume `main` or reuse the host checkout's current branch.
 
 Local paths, drive paths, UNC paths, device paths, and `file://` URLs are not
 remote workspaces. This rule prevents a repository-shaped path from becoming

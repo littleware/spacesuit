@@ -2,24 +2,26 @@
 
 Spacesuit coordinates three things that should remain separate:
 
-1. **Codex interaction** stays owned by the official native client and its
-   matching official environment harness.
-2. **Project execution** happens inside a managed Linux development
-   environment containing the workspace, tools, builds, services, and state.
+1. **Human and Codex interaction** use native host interfaces: VS Code with the
+   standard Dev Containers extension and the official Codex CLI.
+2. **Project execution** happens inside one shared managed Linux Dev Container
+   containing `/workspace`, the editor server, Codex harness, tools, builds,
+   tests, services, and state.
 3. **Authority** comes only from the owner-authored configuration and is
    enforced by controls outside the workload wherever a denial is claimed.
 
 Keeping these responsibilities separate lets Spacesuit add lifecycle and
-policy without becoming another Codex client or model gateway.
+policy without becoming another Codex client, editor, or model gateway.
 
 ## Components
 
 ```mermaid
 flowchart LR
-  U["Developer"] --> C["Official native Codex client"]
-  C -->|"authenticated opaque loopback transport"| H["Official Codex harness"]
-  H --> E["Managed Linux environment"]
-  E --> W["Workspace, tools, hooks, builds, services"]
+  V["Native VS Code"] -->|"Dev Container attach"| D["Editor server + extensions"]
+  C["Official native Codex client"] -->|"authenticated opaque loopback transport"| H["Official Codex harness"]
+  D --> E["One managed Dev Container"]
+  H --> E
+  E --> W["/workspace, tools, hooks, builds, tests, services"]
 
   Y["spacesuit.yaml"] --> P["Typed redacted resolved plan"]
   P --> R["Selected local runtime"]
@@ -30,14 +32,18 @@ flowchart LR
   X --> O
 ```
 
+- The generated **Dev Container adapter** gives standard editors a stable
+  `initializeCommand`, service, user, and `/workspace` entry point. It does not
+  grant authority.
 - The **native controller** loads configuration, resolves the plan, owns
   identities, locks and journals operations, and renders human or machine
   output.
 - The **configuration compiler** validates the complete hierarchy, suppresses
   disabled descendants, detects collisions, compares requests with observed
   runtime support, and emits a deterministic fingerprint.
-- The **environment manager** creates the tool image, hook graph, caches,
-  services, resource limits, and governed workload-origin inventory.
+- The **environment manager** resolves the Dev Container and Compose model,
+  creates the tool image, hook graph, caches, services, resource limits, and
+  governed workload-origin inventory.
 - The **workspace manager** creates and preserves `/workspace` independently
   from the host checkout.
 - **Projection adapters** copy, generate, narrow, or securely deliver only
@@ -50,7 +56,7 @@ flowchart LR
 
 ## Opening a project
 
-An open operation follows a fixed order:
+Starting or opening an environment follows a fixed order:
 
 1. Resolve project identity and load one stable snapshot of `spacesuit.yaml`.
 2. Reject duplicate keys, unknown fields, invalid types, ambiguous targets, and
@@ -61,16 +67,34 @@ An open operation follows a fixed order:
 5. Reject any requested behavior that cannot be represented, enforced, or
    inspected exactly.
 6. Lock the minimum affected scope and journal the operation intent.
-7. Create or reconcile owned storage, networks, compute, services, and
+7. Validate the fully resolved Dev Container and Compose consequences, then
+   create or reconcile owned storage, networks, compute, services, and
    transport with stable idempotency keys.
 8. Inspect realized state and compare it with the plan fingerprint.
 9. Run required allow and denial probes from every applicable workload origin.
 10. Materialize credentials and authentication only after those checks pass.
-11. Start the official harness and attach the official native client.
+11. Admit the requested Dev Container attachment and, when Codex is opened,
+    start the official harness and attach the official native client.
 
 A failure before step 6 creates no provider resources. A later failure leaves
 an inspectable partial operation with receipts; it is never reported as a
 successful environment.
+
+## Two native interfaces, one environment
+
+VS Code and Codex attach independently:
+
+- **VS Code** reads `.devcontainer/devcontainer.json`. Its host-side
+  `initializeCommand` runs `spacesuit start`; the extension then connects its
+  environment-side server and opens `/workspace`.
+- **Codex** is launched by `spacesuit open`. The official native TUI connects
+  through authenticated opaque host-loopback transport to the exact matching
+  harness inside the environment.
+
+The interfaces do not synchronize files with each other. They use the same
+managed filesystem directly. Integrated terminals, editor tasks, debugger
+adapters, language servers, tests, and Codex tools therefore see the same Git
+state, dependencies, services, and processes.
 
 ## While the environment runs
 
@@ -96,6 +120,7 @@ Spacesuit does not:
 
 - implement the model API or understand model requests;
 - parse, rewrite, or proxy the Codex application protocol;
+- implement an editor or require a custom editor extension;
 - replace official Codex commands, approvals, attachments, skills, MCP, or
   subagent behavior;
 - infer grants from repository content, runtime defaults, or ambient contexts;
@@ -105,4 +130,5 @@ Spacesuit does not:
 
 Continue with the [Codex boundary](codex-boundary.md),
 [capability model](capability-model.md), and
-[environments and state](environments-and-state.md).
+[environments and state](environments-and-state.md). For the editor path, see
+[Dev Containers and VS Code](../guides/dev-containers-and-vscode.md).

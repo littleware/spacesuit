@@ -5,9 +5,52 @@ project's compilers, debuggers, language servers, browsers, infrastructure
 clients, test dependencies, and diagnostic tools there. Project work must not
 quietly fall back to an unrelated executable on the host.
 
-An environment selects either an immutable multi-architecture image or a
-reproducible build, then adds a runtime contract, tool checks, setup hooks,
-services, caches, and state.
+The project expresses its ordinary developer experience with standard Dev
+Container files. Spacesuit adds the managed workspace, exact Codex harness,
+lifecycle, ownership, and configured outer boundary.
+
+## Start with the Dev Container
+
+`spacesuit init` creates `.devcontainer/devcontainer.json` and a Spacesuit
+Compose adapter. The descriptor is intentionally compatible with the normal
+Dev Containers workflow:
+
+```jsonc
+{
+  "name": "Acme API",
+  "dockerComposeFile": [
+    "docker-compose.spacesuit.yml",
+    "docker-compose.project.yml"
+  ],
+  "service": "devcontainer",
+  "workspaceFolder": "/workspace",
+  "initializeCommand": "spacesuit start",
+  "shutdownAction": "none",
+  "remoteUser": "developer",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "ms-playwright.playwright"
+      ]
+    }
+  }
+}
+```
+
+Use the descriptor for editor extensions and settings, the environment user,
+Features, lifecycle commands, and Compose service selection. Use
+`spacesuit.yaml` for the environment contract and every capability that reaches
+outside the environment.
+
+Spacesuit resolves the descriptor and all Compose files before starting
+Docker. A project Compose file can define useful workloads, but it cannot add a
+host bind, socket, port, route, device, privilege, external network, secret, or
+cross-environment share unless the equivalent typed capability is active.
+
+The `devcontainer` service is the shared human-and-Codex environment. Keep its
+workspace at `/workspace`; Spacesuit supplies that mount from owned durable
+state. Do not add a host checkout bind.
 
 ## Choose an image or a build
 
@@ -79,6 +122,47 @@ A service can use a named shared network only when a matching active grant
 exists under `capabilities.sharing`; service configuration cannot create that
 authority itself.
 
+Compose is the natural project-level representation for many service stacks:
+
+```yaml
+services:
+  devcontainer:
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: acme
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+      - database:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+
+volumes:
+  database: {}
+```
+
+Spacesuit rewrites outer Compose identities so the `main` and
+`feature/payments` environments can each use a service named `postgres`, an
+internal port `5432`, and a volume named `database` without colliding. The
+resolved plan records the service, network, volume, state class, health gate,
+and every effective capability.
+
+Environment network policy applies to all selected service origins, not only
+the primary `devcontainer` process. If the selected backend can restrict the
+primary container but not a required sidecar, a denial claim that depends on
+that restriction is unavailable and start fails.
+
 ## Caches and persistent state
 
 Dependency caches and build-cache imports are private to an environment unless
@@ -112,5 +196,7 @@ Use `spacesuit inspect` to compare the requested environment with realized
 resources, `spacesuit logs` for bounded controller and workload lifecycle
 events, and `spacesuit recover` after an interrupted mutation.
 
-See [configuration](../reference/configuration.md), [Docker and registries](docker-and-registry.md),
-and [environments and state](../concepts/environments-and-state.md).
+See [Dev Containers and VS Code](dev-containers-and-vscode.md),
+[configuration](../reference/configuration.md),
+[Docker and registries](docker-and-registry.md), and
+[environments and state](../concepts/environments-and-state.md).

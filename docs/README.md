@@ -10,6 +10,7 @@ particular connection and the reference pages for exact operational contracts.
 - [macOS readiness](getting-started/macos.md)
 - [Windows readiness](getting-started/windows.md)
 - [First project journey](getting-started/first-project.md)
+- [Dev Containers and VS Code](guides/dev-containers-and-vscode.md)
 - [How Spacesuit works](concepts/how-it-works.md)
 - [Capability model](concepts/capability-model.md)
 - [Codex boundary](concepts/codex-boundary.md)
@@ -19,6 +20,7 @@ particular connection and the reference pages for exact operational contracts.
 
 ## Guides and reference
 
+- [Dev Containers and VS Code](guides/dev-containers-and-vscode.md)
 - [Custom environments](guides/custom-environment.md)
 - [Tools, instructions, skills, and MCP](guides/tools-instructions-and-skills.md)
 - [Workspaces](guides/workspaces.md)
@@ -47,12 +49,12 @@ particular connection and the reference pages for exact operational contracts.
 
 ## Reading paths
 
-- **I want to try a project:** host readiness → first project → command line →
-  configuration.
+- **I want to try a project:** host readiness → first project → Dev Containers
+  and VS Code → command line.
 - **I need another host resource:** capability model → host integration →
   authentication or network control.
-- **I need a serious tool environment:** custom environments → tools and MCP →
-  Docker and registries → state and files.
+- **I need a serious tool environment:** Dev Containers and VS Code → custom
+  environments → tools and MCP → Docker and registries → state and files.
 - **I am automating work:** headless use and pools → machine output → recovery.
 - **I am reviewing the boundary:** security model → limitations → platform
   matrix → release quality.

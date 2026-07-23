@@ -33,6 +33,20 @@ Spacesuit reads a stable, non-empty snapshot into restrictive owned secret
 storage and exposes it only to the matching official harness. It does not
 interpret, refresh, merge, or log the contents.
 
+```yaml
+capabilities:
+  credentials:
+    enabled: true
+    codex:
+      enabled: true
+      source: host
+```
+
+`source: host` selects the official per-user location for the native Codex
+client. An explicit alternative path must be host-home-relative or
+host-absolute and remains a typed host source; project-relative paths are
+invalid.
+
 Synchronization is deliberately conservative:
 
 1. Resolve the configured host path without following an unsafe path change.
@@ -54,6 +68,31 @@ uses one source host while setup hooks fetch from another package or source
 host. Each host is declared independently, and its credential is sent only to
 that host through the configured Git mechanism.
 
+```yaml
+capabilities:
+  credentials:
+    enabled: true
+    git:
+      enabled: true
+      hosts:
+        - id: source
+          host: github.com
+          transport: https
+          source:
+            kind: credential-store
+            entry: github.com/acme
+        - id: internal
+          host: git.example.test
+          transport: https
+          source:
+            kind: host-environment
+            name: INTERNAL_GIT_TOKEN
+```
+
+The environment receives host-scoped helper material, not a token embedded in
+the remote URL or command line. A credential for `github.com` is not offered to
+`git.example.test`.
+
 The workspace clone happens inside managed state, so the host checkout's
 credential helper output, remote URL rewrites, and local Git configuration are
 not inherited unless explicitly projected. A failed host match is an
@@ -67,9 +106,60 @@ processes in the environment may ask that agent to sign for any key it exposes.
 Where practical, prefer a dedicated key or agent containing only the identities
 required by the project.
 
+```yaml
+capabilities:
+  credentials:
+    enabled: true
+    git:
+      enabled: true
+      hosts:
+        - id: source-ssh
+          host: github.com
+          transport: ssh
+          source:
+            kind: ssh-agent
+            socket: default
+          hostKey:
+            kind: known-hosts
+            source:
+              base: host-home
+              path: .ssh/known_hosts
+```
+
 Private keys copied as files use restrictive permissions and remain in the
 credentials state scope. Known-host verification is not silently disabled to
 make a clone succeed. An unknown or changed host key stops the operation.
+
+## Project secrets
+
+Plaintext secret values are invalid in `spacesuit.yaml`. A secret declaration
+names a host-side source handle and an environment-side delivery target:
+
+```yaml
+capabilities:
+  credentials:
+    enabled: true
+    secrets:
+      enabled: true
+      items:
+        - id: npm-token
+          source:
+            kind: host-environment
+            name: NPM_TOKEN
+          target:
+            kind: file
+            path: /run/secrets/npm-token
+            mode: "0400"
+          lifetime: session
+```
+
+Supported sources are typed host files, host environment names, stdin binding
+IDs, configured credential-store or manager entry IDs, and typed generators.
+Supported targets are explicit file, environment, stdin, forwarding, or
+provider channels. The consumer and lifetime are part of the binding.
+
+Secrets never enter generated Compose files, process arguments, image build
+arguments, resolved-plan output, logs, diagnostics, or default exports.
 
 ## Kubernetes and cloud contexts
 
@@ -89,6 +179,14 @@ overprivileged cloud identity least-privileged after delivery.
 Refresh is an explicit environment-scoped operation. It revalidates the
 accepted plan, captures each configured source, and atomically replaces only
 successful projections. Refresh cannot add a source or widen a target.
+
+```console
+spacesuit auth status
+spacesuit auth refresh
+```
+
+Status reports `source-unavailable`, `captured`, `published`, or
+`target-rejected` for each safe credential identity without printing its value.
 
 When a credential grant is removed, new work and attachment remain gated until
 the old projection is withdrawn and the realized environment is inspected.

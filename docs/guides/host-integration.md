@@ -30,12 +30,60 @@ A copied input is captured into owned environment state. It has a source,
 target, required flag, refresh behavior, and lifetime. Changes in the host file
 do not appear until refresh, and changes in the environment never flow back.
 
+```yaml
+capabilities:
+  hostInputs:
+    enabled: true
+    copied:
+      enabled: true
+      items:
+        - id: editorconfig
+          source:
+            base: project
+            path: .editorconfig
+          target: /workspace/.editorconfig
+          required: true
+          refresh: on-start
+```
+
 A live input reflects current host content and must be enforced read-only. It
 is appropriate for large immutable tool data or rapidly changing non-secret
 context that cannot be copied economically. It is also a continuing host
 visibility grant: every process in the environment with file access may read
 the current contents. If the runtime cannot prove read-only behavior for the
 exact path, launch fails.
+
+```yaml
+capabilities:
+  hostInputs:
+    enabled: true
+    liveReadOnly:
+      enabled: true
+      items:
+        - id: sdk-reference
+          source:
+            base: host-home
+            path: Reference/SDK
+          target: /opt/reference/sdk
+          required: false
+```
+
+Generate a non-secret environment file without exposing a host source:
+
+```yaml
+capabilities:
+  hostInputs:
+    enabled: true
+    generated:
+      enabled: true
+      items:
+        - id: tool-config
+          target: /home/developer/.config/acme/tool.yaml
+          format: yaml
+          values:
+            endpoint: https://dev.api.example.test
+            color: false
+```
 
 Targets cannot overlap each other, reserved runtime paths, workspace state, or
 credential locations. Host source paths are resolved for drive, UNC, case,
@@ -48,10 +96,42 @@ protocol, and ports. A friendly hostname is not sufficient if it can resolve
 to a different target. Runtime-specific host gateway behavior is discovered
 and bound to the plan rather than assumed.
 
+```yaml
+capabilities:
+  network:
+    enabled: true
+    hostServices:
+      enabled: true
+      items:
+        - id: local-license-server
+          protocol: tcp
+          address:
+            kind: runtime-host
+          ports: [5053]
+```
+
 Publishing an environment service back to the host is a separate ingress
 decision. Loopback is the normal scope. LAN or public binding requires an
 explicit acknowledgement and appears as residual authority. Automatic host
 ports are allocated under a lock and reported in status.
+
+```yaml
+capabilities:
+  network:
+    enabled: true
+    ingress:
+      enabled: true
+      publications:
+        - id: web
+          service: web
+          protocol: tcp
+          environmentPort: 3000
+          host:
+            address:
+              family: ipv4
+              value: 127.0.0.1
+            port: auto
+```
 
 ## Devices and privileges
 

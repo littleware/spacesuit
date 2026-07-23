@@ -19,6 +19,25 @@ There is no inferred default based on image contents, socket presence, or a
 command-line flag. Private-engine authority is a separate subtree with its own
 durability, resource, network, and registry configuration.
 
+```yaml
+capabilities:
+  engines:
+    enabled: true
+    host:
+      access: deny
+    private:
+      enabled: true
+      lifecycle: replaceable
+      resources:
+        cpu: "2"
+        memory: 3GiB
+        storage: 30GiB
+```
+
+This gives project tools a private engine while keeping the host endpoint
+denied. Disabling the `engines` parent makes both descendants inert; it does not
+silently choose an engine.
+
 ## Host-engine access
 
 An allowed host engine names one endpoint kind and exact target. On macOS this
@@ -37,6 +56,21 @@ When host access is denied, no engine endpoint, proxy, socket, pipe, or
 equivalent credential enters the environment. A private engine cannot be used
 as proof that the host-engine denial is working; each decision is verified
 independently.
+
+An allowed host endpoint is equally explicit:
+
+```yaml
+capabilities:
+  engines:
+    enabled: true
+    host:
+      access: allow
+      endpoint:
+        kind: runtime
+        context: desktop-linux
+    private:
+      enabled: false
+```
 
 ## Environment-private engine
 
@@ -71,18 +105,43 @@ A private registry can support fast local builds and multiple services without
 publishing to the LAN. A remote registry remains an external destination and
 must match exact DNS and egress rules.
 
+```yaml
+capabilities:
+  engines:
+    enabled: true
+    host:
+      access: deny
+    private:
+      enabled: true
+      registries:
+        enabled: true
+        items:
+          - id: development
+            listen:
+              address:
+                family: ipv4
+                value: 127.0.0.1
+              port: auto
+            lifecycle: replaceable
+            authentication:
+              kind: generated
+```
+
 ## Builds, services, and Compose-style workloads
 
-Project containers are described through the environment's typed build and
-service records. Those records keep health, resources, state, secrets,
-networks, and ownership visible to the same plan. A project can still run its
-own ordinary container tooling when an engine capability is granted; that
-workload then receives the actual authority of the chosen engine.
+Spacesuit resolves the project's Dev Container and selected Compose files into
+the same typed environment plan. Service health, resources, state, secrets,
+networks, and ownership are therefore inspectable before the outer environment
+starts. A Compose host bind, socket, publication, device, privilege, or external
+network must match an active capability; provider-native syntax is never
+treated as a grant by itself.
 
-Spacesuit does not parse an arbitrary container configuration file and pretend
-that its contents are equivalent to capability grants. Host mounts, privileged
-flags, device mappings, publications, and external networks requested through
-an allowed engine remain consequences of that broad engine authority.
+A project can also run ordinary container tooling after an engine capability is
+granted. Workloads created through a private engine remain governed origins.
+Workloads created through an allowed host engine receive the actual broad
+authority of that host endpoint; Spacesuit reports the consequence rather than
+pretending it can compile arbitrary engine requests back into narrower
+capabilities.
 
 ## Inspection and cleanup
 

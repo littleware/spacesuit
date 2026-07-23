@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 460" role="img" aria-labelledby="title desc">
-  <title id="title">Native Codex terminal connected to a fully equipped controlled environment</title>
-  <desc id="desc">A native terminal on the left connects through an authenticated cyan tether to a local Docker-backed environment on the right containing the Codex harness, managed workspace, tools, and services. Three labeled gated ports expose only configured host, network, and engine or external-target access.</desc>
+  <title id="title">Native Codex terminal connected to a shared fully equipped Dev Container</title>
+  <desc id="desc">A native Codex terminal on the left connects through an authenticated cyan tether to a local Docker-backed Dev Container on the right. The container holds an editor session, exact matching Codex harness, managed workspace and Git state, tools, builds, tests, and services. Three labeled gated ports expose only configured host, network, and engine or external-target access.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#09111F"/>
@@ -47,28 +47,28 @@
   <g aria-label="Controlled development environment">
     <rect x="600" y="52" width="448" height="356" rx="48" fill="url(#env)" stroke="#91A4BE" stroke-width="5"/>
     <rect x="619" y="71" width="410" height="318" rx="36" fill="none" stroke="#4CD7E8" stroke-width="3" opacity=".7"/>
-    <text x="646" y="103" fill="#F5F8FC" font-family="system-ui, sans-serif" font-weight="700" font-size="22">Spacesuit environment</text>
-    <text x="646" y="127" fill="#91A4BE" font-family="system-ui, sans-serif" font-size="14">one exact resolved plan</text>
+    <text x="646" y="103" fill="#F5F8FC" font-family="system-ui, sans-serif" font-weight="700" font-size="22">Shared Dev Container</text>
+    <text x="646" y="127" fill="#91A4BE" font-family="system-ui, sans-serif" font-size="14">human + Codex, one exact resolved plan</text>
 
     <rect x="646" y="151" width="169" height="64" rx="13" fill="#09111F" stroke="#4CD7E8" stroke-width="3"/>
-    <circle cx="674" cy="183" r="10" fill="#B8F05A"/>
-    <text x="696" y="180" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">Codex harness</text>
-    <text x="696" y="199" fill="#91A4BE" font-family="system-ui, sans-serif" font-size="12">exact matching release</text>
+    <circle cx="674" cy="183" r="10" fill="#4CD7E8"/>
+    <text x="696" y="180" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">editor session</text>
+    <text x="696" y="199" fill="#91A4BE" font-family="system-ui, sans-serif" font-size="12">extensions + debugger</text>
 
     <rect x="835" y="151" width="167" height="64" rx="13" fill="#09111F" stroke="#91A4BE" stroke-width="3"/>
-    <path d="M859 173h24v22h-24zM863 168h16" fill="none" stroke="#B8F05A" stroke-width="3" stroke-linejoin="round"/>
-    <text x="892" y="180" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">workspace</text>
-    <text x="892" y="199" fill="#91A4BE" font-family="system-ui, sans-serif" font-size="12">managed and durable</text>
+    <circle cx="862" cy="183" r="10" fill="#B8F05A"/>
+    <text x="883" y="180" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">Codex harness</text>
+    <text x="883" y="199" fill="#91A4BE" font-family="system-ui, sans-serif" font-size="12">exact matching release</text>
 
     <rect x="646" y="235" width="169" height="112" rx="13" fill="#09111F" stroke="#91A4BE" stroke-width="3"/>
-    <text x="669" y="263" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">tools</text>
+    <text x="669" y="263" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">workspace + Git</text>
     <g fill="#4CD7E8"><circle cx="676" cy="291" r="7"/><circle cx="706" cy="291" r="7"/><circle cx="736" cy="291" r="7"/></g>
-    <path d="M669 319h113" stroke="#91A4BE" stroke-width="8" stroke-linecap="round" opacity=".55"/>
+    <text x="669" y="324" fill="#91A4BE" font-family="system-ui, sans-serif" font-size="12">managed + durable</text>
 
     <rect x="835" y="235" width="167" height="112" rx="13" fill="#09111F" stroke="#91A4BE" stroke-width="3"/>
-    <text x="858" y="263" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">services + builds</text>
+    <text x="858" y="263" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">tools + services</text>
     <path d="M861 286h22v22h-22zM892 286h22v22h-22zM923 286h22v22h-22z" fill="#14233A" stroke="#B8F05A" stroke-width="2"/>
-    <path d="M861 326h108" stroke="#91A4BE" stroke-width="8" stroke-linecap="round" opacity=".55"/>
+    <text x="858" y="331" fill="#91A4BE" font-family="system-ui, sans-serif" font-size="12">builds + tests</text>
   </g>
 
   <g aria-label="Configured resource ports" font-family="system-ui, sans-serif">

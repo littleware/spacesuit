@@ -10,7 +10,7 @@ client, authentication service, or protocol implementation.
 partial version, channel alias, or `v`-prefixed value is rejected before
 discovery.
 
-For each session Spacesuit resolves exactly once:
+For each start or open, Spacesuit resolves exactly once:
 
 - the official native client for the host operating system and architecture;
 - the official Linux harness for the environment architecture;
@@ -22,9 +22,12 @@ architecture. Evidence for another release, platform, architecture, or test
 corpus cannot be attached to the session.
 
 With an exact pin, a verified private cache can survive a metadata outage.
-With `latest`, the last verified pair can be used only when no newer release is
-known, and the stale decision is prominent. A known newer but incompatible or
-unverified release blocks rather than silently running the older pair.
+`latest` is an explicit rolling-version policy: Spacesuit resolves the current
+official latest release on every start or open and acquires the matching native
+and Linux artifacts when needed. It never relabels an older cached pair as
+latest. If current metadata is unavailable, or the current release is
+incompatible or cannot be verified, the operation fails clearly instead of
+silently running an older pair.
 
 ## Transport
 

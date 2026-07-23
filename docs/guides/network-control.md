@@ -25,6 +25,40 @@ Common destinations include source and package hosts, model service endpoints,
 project APIs, an exact host service, a private registry, and an external
 development target. Credentials for those systems are configured separately.
 
+```yaml
+capabilities:
+  network:
+    enabled: true
+    dns:
+      enabled: true
+      mode: runtime
+    egress:
+      enabled: true
+      default: deny
+      rules:
+        - id: npm
+          destination:
+            kind: dns
+            names: [registry.npmjs.org]
+          protocol: tcp
+          ports: [443]
+        - id: development-api
+          destination:
+            kind: cidr
+            cidrs:
+              - family: ipv4
+                address: 203.0.113.0
+                prefixLength: 24
+          protocol: tcp
+          ports: [443]
+    ingress:
+      enabled: false
+```
+
+The example allows HTTPS only to the two named destinations. It does not grant
+general TCP, UDP, alternate DNS, a proxy, or host access. Removing or disabling
+`egress` leaves its authored rules inert and grants no route.
+
 ## Every workload origin counts
 
 The network boundary covers more than the interactive shell. Spacesuit keeps an
@@ -61,6 +95,28 @@ beyond the machine.
 Publication authority does not bypass service health. A required service must
 be ready, its realized listener must match the plan, and the selected port must
 still belong to the current environment before the publication opens.
+
+```yaml
+capabilities:
+  network:
+    enabled: true
+    ingress:
+      enabled: true
+      publications:
+        - id: web
+          service: web
+          protocol: tcp
+          environmentPort: 3000
+          host:
+            address:
+              family: ipv4
+              value: 127.0.0.1
+            port: auto
+```
+
+Status reports the allocated host port. A non-loopback address also requires
+`publicAcknowledgement: true`; port metadata in a Dev Container file cannot
+substitute for that grant.
 
 ## Admission probes
 

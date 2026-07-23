@@ -11,6 +11,7 @@ The runtime remains separately installed and licensed.
 - Sufficient runtime CPU, memory, and storage for the project definition.
 - The official Codex client or permission for Spacesuit to acquire the exact
   verified release selected by `codex.version`.
+- VS Code and the Dev Containers extension for the shared editor workflow.
 - Access to configured Git remotes, registries, package sources, and external
   targets.
 
@@ -44,13 +45,16 @@ copied input or reject the request.
 ## First open
 
 1. Verify the signed Spacesuit artifact and checksum.
-2. Add `spacesuit.yaml` and select `orbstack` or
-   `docker-desktop` with an exact context.
-3. Review preflight facts and the redacted authority plan.
-4. Resolve the matching native macOS Codex client and Linux harness.
-5. Create the managed workspace and environment.
-6. Confirm required denial probes before credentials are delivered.
-7. Attach the official native client.
+2. Run `spacesuit init`; review `spacesuit.yaml` and the generated
+   `.devcontainer/` entry point.
+3. Select `orbstack` or `docker-desktop` with an exact context.
+4. Review preflight facts and the redacted authority plan.
+5. Open VS Code and choose **Dev Containers: Reopen in Container**.
+6. Create the managed workspace and environment.
+7. Confirm required denial probes before credentials are delivered.
+8. Attach the editor to `/workspace`.
+9. Run `spacesuit open` in a native terminal to attach the matching official
+   Codex client and Linux harness.
 
 ## Restart and update behavior
 
@@ -70,5 +74,6 @@ before activation.
 - Required storage, port, network, or engine denial behavior is unavailable.
 
 See [first project](first-project.md),
+[Dev Containers and VS Code](../guides/dev-containers-and-vscode.md),
 [host integration](../guides/host-integration.md), and
 [troubleshooting](../operations/troubleshooting.md).

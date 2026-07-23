@@ -5,6 +5,11 @@ environment. It lets a developer give Codex the tools and project authority it
 needs without treating the rest of the laptop, network, credentials, engines,
 and development infrastructure as ambient workspace.
 
+That environment is also the developer's Dev Container. VS Code attaches with
+the standard Dev Containers extension, opens the same `/workspace` used by
+Codex, and runs its environment-side extensions, terminals, tasks, tests, and
+debuggers there.
+
 ## Product outcome
 
 A successful project has one reviewable `spacesuit.yaml` that answers:
@@ -13,6 +18,8 @@ A successful project has one reviewable `spacesuit.yaml` that answers:
   environment?
 - Which repository or empty managed workspace does it control?
 - Which Linux image, tools, hooks, services, caches, and resources does it use?
+- Which Dev Container and Compose definitions make the environment productive
+  for the human as well as Codex?
 - Which host inputs, credentials, routes, engines, devices, privileges,
   registries, and external targets can it reach?
 - Which state survives stop, replacement, worker reuse, update, and failure?
@@ -28,7 +35,8 @@ provider ownership receipts, and current verification evidence.
 Spacesuit combines five responsibilities that must agree:
 
 1. Resolve one exact compatible native Codex client and Linux harness.
-2. Build or select the development environment and its managed workspace.
+2. Build or select the shared Dev Container, its project services, and its
+   managed workspace.
 3. Compile hierarchical owner intent into one typed redacted authority plan.
 4. Realize and verify runtime, host, network, engine, credential, sharing, and
    external-target access without inventing grants.
@@ -37,12 +45,13 @@ Spacesuit combines five responsibilities that must agree:
 
 ## Primary workflows
 
-The product supports interactive native Codex sessions, headless prompts and
-machine events, arbitrary project commands, multiple independent revisions,
-reusable worker pools, custom tools and services, private Docker engines and
-registries, explicitly allowed host-engine access, narrowed authentication and
-context projection, governed network access, and exact external Kubernetes
-development targets.
+The product supports standard VS Code Dev Container reopening and attachment,
+interactive native Codex sessions, headless prompts and machine events,
+arbitrary project commands, multiple independent revisions, reusable worker
+pools, custom tools and services, private Docker engines and registries,
+explicitly allowed host-engine access, narrowed authentication and context
+projection, governed network access, and exact external Kubernetes development
+targets.
 
 Operational workflows cover planning, preflight, open, detach, resume, stop,
 status, inspection, bounded logs, credential refresh, checkpoint, export,
@@ -82,6 +91,7 @@ combination. Similarity, emulation, an ambient context, or a successful happy
 path does not imply support.
 
 See [how it works](../concepts/how-it-works.md),
+[Dev Containers and VS Code](../guides/dev-containers-and-vscode.md),
 [command-line reference](../reference/cli.md),
 [configuration](../reference/configuration.md), and
 [release quality](release-quality.md).

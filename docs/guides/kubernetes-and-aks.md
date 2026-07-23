@@ -24,6 +24,43 @@ name alone is not an identity because it can be rebound to another server.
 Spacesuit records and compares the exact target before every mutating
 operation.
 
+```yaml
+targets:
+  kubernetes:
+    - id: development
+      context:
+        source:
+          base: host-home
+          path: .kube/config
+        name: acme-development
+      server:
+        url: https://k8s.dev.example.test
+        certificateAuthoritySha256: sha256:0123456789abcdef
+      namespace: acme-api-einar
+      controllerRbac:
+        verify: exact
+      networkEnforcement:
+        required: true
+
+capabilities:
+  credentials:
+    enabled: true
+    kubernetes:
+      enabled: true
+      targets: [development]
+  kubernetesIdentity:
+    enabled: true
+    targets:
+      - id: development
+        serviceAccount: spacesuit-acme-api
+        privilege:
+          clusterAdmin: false
+```
+
+The target declaration identifies the external system. The two capability
+branches separately decide whether its credential and workload identity enter
+the environment.
+
 ## Context projection
 
 The projected context contains only the selected cluster, user, namespace, and

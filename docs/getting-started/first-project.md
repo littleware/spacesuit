@@ -1,129 +1,254 @@
 # First project journey
 
-This walkthrough explains the decisions involved in opening a project. Exact
-installation commands and artifact names are release-specific, but the
-configuration and safety model remain the same.
+This walkthrough takes a project from an ordinary host checkout to one shared
+Dev Container used by VS Code and Codex. The host checkout supplies project
+metadata and the launch files; it never becomes the environment workspace.
 
-## 1. Choose the workspace source
+## 1. Check the host
 
-A remote workspace names one HTTPS or SSH Git remote and optionally one branch,
-tag, commit, or detached ref. If the ref is omitted, Spacesuit resolves and
-records the remote's advertised default before creating the workspace.
+Install the native Spacesuit package, the official Codex CLI, a supported
+Docker runtime, VS Code, and Microsoft's Dev Containers extension. Then run:
 
-A local-only workspace starts as an empty managed repository on `main`, has no
-remote, and rejects push until one is added explicitly inside Git.
-
-Neither mode imports the current host checkout.
-
-## 2. Define the environment
-
-Select a verified immutable image or a reproducible build. Then declare the
-runtime user, init process, resources, tool checks, setup hooks, caches,
-services, health checks, and named persistent state.
-
-The smallest useful configuration still makes host-engine authority explicit:
-
-```yaml
-schemaVersion: "1"
-project:
-  id: example
-backend:
-  kind: docker
-  target:
-    product: docker-desktop
-    context: desktop-linux
-codex:
-  version: latest
-workspace:
-  mode: local-only
-capabilities:
-  enabled: true
-  engines:
-    enabled: false
-    host:
-      access: deny
+```console
+spacesuit doctor
 ```
 
-This is an excerpt, not a complete schema example. See the
-[configuration reference](../reference/configuration.md) for the full
-environment, lifecycle, and concurrency roots.
+Doctor checks the native host, selected Docker context, storage, networking,
+path behavior, Codex installation, and editor tooling without starting a
+project or reading secret contents.
 
-## 3. Add only required connections
+Use the [macOS](macos.md) or [Windows](windows.md) guide when a prerequisite
+fails.
 
-Declare each input or external capability by purpose:
+## 2. Initialize from the project
 
-- copy a host file when the environment should own an isolated snapshot;
-- use a live read-only view only when current host changes are required;
-- project a narrowed Git, SSH, cloud, or Kubernetes context instead of copying
-  a whole home directory;
-- deliver secrets through an opaque file, environment, forwarding, or
-  provider-store channel;
-- list exact DNS, egress, ingress, port, engine, device, privilege, and target
-  identity grants; and
-- name any cache or service-network sharing explicitly.
+From an existing Git checkout:
 
-Credentials do not imply network routes, and network routes do not imply
-credentials. A service definition cannot create a sharing or identity grant.
+```console
+cd ~/src/acme-api
+spacesuit init
+```
 
-## 4. Review the resolved plan
+Initialization may discover the remote, current branch, platform, available
+Docker context, and host Git identity as suggestions. It asks for decisions
+that affect authority, including host-engine access. It never treats discovery
+as permission.
 
-Run `spacesuit plan` from the directory containing `spacesuit.yaml`. The
-command is read-only: it validates the configuration, discovers runtime facts,
-and prints the redacted plan and authority diff without resolving secret bytes
-or creating provider resources.
-
-Before creation, review:
-
-- source configuration digest and selected project/environment identity;
-- effective capabilities and any descendants suppressed by a disabled parent;
-- exact paths, ports, sockets, routes, runtime context, and external target;
-- host-engine and private-engine decisions;
-- state durability and destructive scopes;
-- runtime support or rejection for each requested behavior; and
-- residual authority created by broad explicit grants.
-
-The plan is redacted. It identifies secret and host-private inputs by safe
-labels or digests, not by content.
-
-## 5. Preflight and create
-
-Preflight discovers the selected runtime and target read-only, verifies the
-Codex release pair, checks storage and path behavior, validates every provider
-capability, and reserves collision-prone resources. Unsupported or ambiguous
-behavior stops here.
-
-Creation then allocates owned resources, initializes `/workspace`, runs setup
-hooks, starts required services, applies network controls, inspects realized
-state, and runs denial probes. Credentials and Codex start only after the
-environment is ready and policy verification succeeds.
-
-Run `spacesuit doctor` first when a host or runtime prerequisite is uncertain.
-Then open the environment:
+The command writes:
 
 ```text
-spacesuit open -- [ordinary Codex arguments]
+spacesuit.yaml
+.devcontainer/
+  devcontainer.json
+  docker-compose.spacesuit.yml
 ```
 
-Everything after `--` belongs to the official Codex client. It cannot add a
-Spacesuit capability.
+Existing files are preserved unless an exact reviewed replacement is approved.
+No secret value is written to a generated project file.
 
-## 6. Work and operate
+The Dev Container descriptor is the standard editor entry point. Its
+`initializeCommand` invokes `spacesuit start`, its service is `devcontainer`,
+and its `workspaceFolder` is `/workspace`.
 
-The official Codex client attaches natively. Tool processes run inside the
-environment and see only the configured resources. You can detach without
-stopping, resume the same session, open another revision independently, or run
-headlessly using the same plan.
+## 3. Choose the workspace source
 
-Operational commands expose status, resource ownership, service health,
-authority, network evidence, locks, leases, and state. Reset and remove always
-preview their scopes. Recovery never assumes a user hook or external write is
-safe to repeat.
+A remote workspace names one HTTPS or SSH Git remote and optionally one branch,
+tag, commit, or pull request:
 
-Useful first commands are `spacesuit status`, `spacesuit inspect`,
-`spacesuit exec -- PROGRAM [ARG...]`, and `spacesuit stop`. Stopping compute
-preserves durable workspace and session state.
+```yaml
+workspace:
+  mode: remote
+  repository:
+    transport: ssh
+    url: git@github.com:acme/api.git
+  ref:
+    kind: branch
+    value: main
+```
 
-Next: [workspaces](../guides/workspaces.md),
-[custom environments](../guides/custom-environment.md), and
-[host integration](../guides/host-integration.md). The complete surface is in
-the [command-line reference](../reference/cli.md).
+If the ref is omitted, Spacesuit resolves and records the remote's advertised
+default before creating the workspace.
+
+A local-only workspace starts as an empty managed Git repository:
+
+```yaml
+workspace:
+  mode: local-only
+```
+
+It has no remote and cannot push until one is added explicitly from inside the
+environment.
+
+Both modes create `/workspace` in Spacesuit-owned durable state. Neither mode
+binds, copies, imports, or synchronizes the host checkout as the workspace.
+
+## 4. Define the development environment
+
+Select the Dev Container descriptor, Linux platform, image or reproducible
+build, environment user, init process, resources, tools, setup hooks, caches,
+services, health checks, and persistent state.
+
+```yaml
+environment:
+  devContainer:
+    path: .devcontainer/devcontainer.json
+  platform: linux/amd64
+  image:
+    kind: oci
+    reference: ghcr.io/acme/api-dev:2026.07
+    resolveToDigest: true
+  user: developer
+  init: [/usr/bin/tini, --]
+  resources:
+    cpu: "4"
+    memory: 8GiB
+    processes: 2048
+    storage: 40GiB
+  tools:
+    - id: node
+      check: [node, --version]
+    - id: pnpm
+      check: [pnpm, --version]
+```
+
+The Dev Container definition supplies standard editor customization and may
+select project Compose services. Spacesuit validates the fully resolved
+Dev Container and Compose model against `spacesuit.yaml`; a raw mount, port,
+socket, device, privilege, secret, or external network cannot bypass the
+capability tree.
+
+See [Dev Containers and VS Code](../guides/dev-containers-and-vscode.md) and
+[custom environments](../guides/custom-environment.md).
+
+## 5. Add explicit connections
+
+Start with what the project actually needs. Each connection declares its
+source, target, delivery behavior, lifetime, and applicable workload origins.
+
+- Copy a host file when the environment should receive an isolated snapshot.
+- Use a live read-only input only when current host changes are required.
+- Project a narrowed Git, SSH, cloud, or Kubernetes context instead of copying
+  a whole home directory.
+- Deliver secrets through an opaque file, environment, forwarding, stdin, or
+  configured credential-manager channel.
+- List exact DNS, egress, ingress, host-service, engine, device, privilege, and
+  external-target grants.
+- Name any cross-environment cache or service-network sharing explicitly.
+
+Credentials do not create routes. Routes do not create credentials. A Compose
+service or Dev Container field cannot create either one.
+
+Host-engine access is always an explicit `allow` or `deny`. The configuration
+is invalid when the decision is omitted or the selected runtime cannot enforce
+it.
+
+## 6. Review before creating anything
+
+Run:
+
+```console
+spacesuit plan
+```
+
+`plan` is read-only. It loads one stable configuration snapshot, rejects
+duplicate keys and unknown fields, resolves the capability hierarchy, inspects
+runtime feasibility, and displays the redacted requested/effective authority
+diff without resolving secret bytes or creating provider resources.
+
+Review:
+
+- the project, revision, environment, and Docker context;
+- the managed repository source and target `/workspace`;
+- image or build identity and exact platform;
+- effective capabilities and descendants made inert by disabled ancestors;
+- exact host inputs, routes, ports, sockets, devices, and external target;
+- host-engine denial or broad allowed authority;
+- service and state durability;
+- editor and Compose requests compiled from the Dev Container definition; and
+- every refusal, uncertainty, or residual risk.
+
+The plan identifies host-private or secret sources by redacted labels or
+digests, never by content.
+
+## 7. Reopen in the Dev Container
+
+Open the host project in VS Code:
+
+```console
+code .
+```
+
+Choose **Reopen in Container** when prompted, or run **Dev Containers: Reopen
+in Container** from the command palette.
+
+The Dev Containers extension calls `spacesuit start`. Spacesuit:
+
+1. validates the complete project and resolves a stable environment identity;
+2. verifies the selected Docker context and Codex release artifacts;
+3. creates owned storage, networks, compute, and project services;
+4. clones the configured repository into `/workspace` or initializes the
+   local-only repository;
+5. runs environment setup and service health checks;
+6. realizes and inspects the configured outer controls;
+7. runs required allow and denial probes from every governed workload origin;
+8. atomically projects credentials only after readiness and policy checks pass;
+   and
+9. admits the Dev Container attachment.
+
+VS Code then installs its environment-side server and extensions and opens
+`/workspace`. Explorer, Source Control, tasks, tests, debuggers, language
+servers, and integrated terminals now run against the environment.
+
+If creation fails, the editor does not attach to a falsely healthy container.
+Use `spacesuit status`, `spacesuit logs`, and `spacesuit inspect` for the exact
+failure stage and owned partial resources.
+
+## 8. Open the native Codex terminal
+
+From a native host terminal:
+
+```console
+spacesuit open
+```
+
+Spacesuit selects the same environment, verifies that the official native
+client and environment harness are the same exact resolved release, starts or
+reuses the harness, and launches the unmodified official Codex TUI.
+
+Everything after `--` passes to the official CLI. Ordinary Codex arguments
+cannot add a Spacesuit capability. Unknown arguments
+pass through unchanged unless a documented transport or safety conflict makes
+the combination invalid.
+
+The editor and Codex now share the same working tree, Git index, tools,
+services, processes, and network boundary. A file written by either side is
+immediately visible to the other.
+
+## 9. Work, detach, and resume
+
+Useful operating commands include:
+
+```console
+spacesuit status
+spacesuit inspect
+spacesuit exec -- pnpm test
+spacesuit logs --follow
+spacesuit stop
+```
+
+Closing VS Code detaches the editor. Exiting Codex detaches the native client.
+Neither action deletes the environment.
+
+`stop` stops compute while preserving the durable workspace and Codex session.
+After `spacesuit start`, **Reopen in Container** and `spacesuit open` reconnect
+to the same project state. Service data, caches, copied inputs, credentials,
+private-engine data, and registries follow their separately declared
+durability.
+
+Reset and removal always preview every affected scope. Cleanup acts only on
+resources whose ownership Spacesuit can prove.
+
+Continue with [workspaces](../guides/workspaces.md),
+[authentication and context](../guides/authentication-and-context.md),
+[host integration](../guides/host-integration.md), and the
+[command-line reference](../reference/cli.md).
