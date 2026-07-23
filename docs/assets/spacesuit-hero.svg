@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 460" role="img" aria-labelledby="title desc">
+  <title id="title">Native Codex terminal connected to a fully equipped controlled environment</title>
+  <desc id="desc">A native terminal on the left connects through an authenticated cyan tether to a local Docker-backed environment on the right containing the Codex harness, managed workspace, tools, and services. Three labeled gated ports expose only configured host, network, and engine or external-target access.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#09111F"/>
+      <stop offset="1" stop-color="#122744"/>
+    </linearGradient>
+    <linearGradient id="env" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1B3150"/>
+      <stop offset="1" stop-color="#101D31"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="1280" height="460" rx="28" fill="url(#bg)"/>
+  <g fill="#91A4BE" opacity=".35">
+    <circle cx="47" cy="48" r="2"/><circle cx="438" cy="76" r="2"/><circle cx="553" cy="411" r="2"/>
+    <circle cx="1153" cy="32" r="2"/><circle cx="1031" cy="426" r="2"/><circle cx="742" cy="30" r="2"/>
+  </g>
+
+  <g aria-label="Native terminal">
+    <rect x="54" y="96" width="340" height="272" rx="18" fill="#101D31" stroke="#91A4BE" stroke-width="3"/>
+    <rect x="54" y="96" width="340" height="42" rx="18" fill="#1B3150"/>
+    <path d="M54 122h340" stroke="#91A4BE" stroke-width="2" opacity=".55"/>
+    <circle cx="79" cy="117" r="6" fill="#FF786B"/><circle cx="99" cy="117" r="6" fill="#E9C46A"/><circle cx="119" cy="117" r="6" fill="#B8F05A"/>
+    <text x="224" y="123" fill="#F5F8FC" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15">official native Codex</text>
+    <text x="80" y="175" fill="#4CD7E8" font-family="ui-monospace, monospace" font-size="18">› open project</text>
+    <rect x="80" y="199" width="226" height="10" rx="5" fill="#91A4BE" opacity=".72"/>
+    <rect x="80" y="223" width="274" height="10" rx="5" fill="#91A4BE" opacity=".38"/>
+    <rect x="80" y="247" width="198" height="10" rx="5" fill="#91A4BE" opacity=".38"/>
+    <path d="M80 295h18l8 8-8 8H80" fill="none" stroke="#B8F05A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="120" y="298" width="118" height="8" rx="4" fill="#F5F8FC" opacity=".8"/>
+    <text x="224" y="401" fill="#91A4BE" text-anchor="middle" font-family="system-ui, sans-serif" font-size="16">macOS or native Windows</text>
+  </g>
+
+  <g aria-label="Authenticated tether">
+    <path d="M394 238c52 0 58-62 105-62s47 62 101 62" fill="none" stroke="#4CD7E8" stroke-width="8" stroke-linecap="round" filter="url(#glow)"/>
+    <circle cx="461" cy="190" r="10" fill="#09111F" stroke="#B8F05A" stroke-width="4"/>
+    <circle cx="544" cy="194" r="10" fill="#09111F" stroke="#B8F05A" stroke-width="4"/>
+    <text x="499" y="151" fill="#F5F8FC" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14">authenticated loopback</text>
+    <text x="499" y="169" fill="#91A4BE" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13">opaque protocol</text>
+  </g>
+
+  <g aria-label="Controlled development environment">
+    <rect x="600" y="52" width="448" height="356" rx="48" fill="url(#env)" stroke="#91A4BE" stroke-width="5"/>
+    <rect x="619" y="71" width="410" height="318" rx="36" fill="none" stroke="#4CD7E8" stroke-width="3" opacity=".7"/>
+    <text x="646" y="103" fill="#F5F8FC" font-family="system-ui, sans-serif" font-weight="700" font-size="22">Spacesuit environment</text>
+    <text x="646" y="127" fill="#91A4BE" font-family="system-ui, sans-serif" font-size="14">one exact resolved plan</text>
+
+    <rect x="646" y="151" width="169" height="64" rx="13" fill="#09111F" stroke="#4CD7E8" stroke-width="3"/>
+    <circle cx="674" cy="183" r="10" fill="#B8F05A"/>
+    <text x="696" y="180" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">Codex harness</text>
+    <text x="696" y="199" fill="#91A4BE" font-family="system-ui, sans-serif" font-size="12">exact matching release</text>
+
+    <rect x="835" y="151" width="167" height="64" rx="13" fill="#09111F" stroke="#91A4BE" stroke-width="3"/>
+    <path d="M859 173h24v22h-24zM863 168h16" fill="none" stroke="#B8F05A" stroke-width="3" stroke-linejoin="round"/>
+    <text x="892" y="180" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">workspace</text>
+    <text x="892" y="199" fill="#91A4BE" font-family="system-ui, sans-serif" font-size="12">managed and durable</text>
+
+    <rect x="646" y="235" width="169" height="112" rx="13" fill="#09111F" stroke="#91A4BE" stroke-width="3"/>
+    <text x="669" y="263" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">tools</text>
+    <g fill="#4CD7E8"><circle cx="676" cy="291" r="7"/><circle cx="706" cy="291" r="7"/><circle cx="736" cy="291" r="7"/></g>
+    <path d="M669 319h113" stroke="#91A4BE" stroke-width="8" stroke-linecap="round" opacity=".55"/>
+
+    <rect x="835" y="235" width="167" height="112" rx="13" fill="#09111F" stroke="#91A4BE" stroke-width="3"/>
+    <text x="858" y="263" fill="#F5F8FC" font-family="system-ui, sans-serif" font-size="15">services + builds</text>
+    <path d="M861 286h22v22h-22zM892 286h22v22h-22zM923 286h22v22h-22z" fill="#14233A" stroke="#B8F05A" stroke-width="2"/>
+    <path d="M861 326h108" stroke="#91A4BE" stroke-width="8" stroke-linecap="round" opacity=".55"/>
+  </g>
+
+  <g aria-label="Configured resource ports" font-family="system-ui, sans-serif">
+    <path d="M1048 145h39M1048 231h39M1048 317h39" stroke="#91A4BE" stroke-width="5"/>
+    <rect x="1074" y="130" width="24" height="30" rx="6" fill="#09111F" stroke="#B8F05A" stroke-width="4"/>
+    <rect x="1074" y="216" width="24" height="30" rx="6" fill="#09111F" stroke="#B8F05A" stroke-width="4"/>
+    <rect x="1074" y="302" width="24" height="30" rx="6" fill="#09111F" stroke="#FF786B" stroke-width="4"/>
+    <path d="M1098 145h29M1098 231h29M1098 317h29" stroke="#91A4BE" stroke-width="5"/>
+    <text x="1137" y="141" fill="#F5F8FC" font-size="13">host inputs</text><text x="1137" y="157" fill="#91A4BE" font-size="11">configured</text>
+    <text x="1137" y="227" fill="#F5F8FC" font-size="13">network</text><text x="1137" y="243" fill="#91A4BE" font-size="11">governed</text>
+    <text x="1137" y="313" fill="#F5F8FC" font-size="13">engine / target</text><text x="1137" y="329" fill="#91A4BE" font-size="11">explicit</text>
+  </g>
+</svg>
