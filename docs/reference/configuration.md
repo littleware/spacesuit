@@ -1,10 +1,17 @@
 # Configuration reference
 
+## File and schema
+
 `spacesuit.yaml` is UTF-8, versioned, duplicate-key rejecting, and closed at
 every object. Unknown fields, provider-native fragments, free-form child maps,
 and undeclared implementation fragments are invalid. Authored configuration
 contains intent only; ownership IDs, resource names, and other generated
 identities are derived later and never required in YAML.
+
+Spacesuit discovers exactly one project file named `spacesuit.yaml`. It does
+not merge ambient user configuration, image defaults, or command-line
+capability overrides into authority. Operational selectors may choose an
+environment already described by the file; they cannot add fields to it.
 
 The core roots are `schemaVersion`, `project`, `backend`, `codex`, `workspace`,
 `environment`, `capabilities`, `lifecycle`, and `concurrency`. The backend
@@ -14,6 +21,8 @@ route policy, and canonical identity capability grant cannot silently become
 an environment backend. Least-privilege target-boundary resources are derived
 from the resolved plan rather than authored provider-native fragments.
 
+## Workspace and Codex
+
 Workspace `mode: remote` requires a repository with a typed HTTPS or SSH Git
 remote. Windows, Unix, relative, UNC, device, and `file://` local repository
 locations are invalid before source I/O. Its optional ref is a typed `kind`
@@ -22,6 +31,8 @@ Omitted `submodules` and `lfs` resolve false. A remote workspace is not
 silently made shallow. `mode: local-only`
 forbids repository and ref. `codex.version` defaults to `latest`; otherwise it
 is one exact SemVer release.
+
+## Environment
 
 Environment configuration selects either a verified immutable image or a
 typed build for the declared supported Linux platforms. A build's
@@ -36,6 +47,13 @@ logging, cancellation, timeout, failure, and bounded idempotent retry.
 Services declare environment, dependencies, required/optional state, health,
 timeouts, resources, retry, network scope, secret/volume references, and a
 named `service-state` retention scope.
+
+Tools declare required identity and readiness checks; instruction files,
+skills, and MCP server content arrive through the workspace, immutable image,
+or an explicit projection. An installed client or server never creates its own
+credential, route, engine, host input, or privilege.
+
+## Capabilities
 
 Capability grants form one hierarchy:
 
@@ -55,6 +73,8 @@ require their own explicit grant. A disabled `sharing` ancestor leaves valid
 authored descendants inert and sends no sharing effect to a component or
 provider.
 
+## Network and engines
+
 Omitted non-engine families resolve disabled. `capabilities.engines.host.access`
 is always explicit `allow` or `deny`; an allowed explicit socket or named pipe
 must be host-absolute. An omitted private engine resolves denied with
@@ -70,6 +90,8 @@ mismatches, invalid prefixes, and CIDRs with host bits before network or
 provider I/O. Ingress binds a valid IP; non-loopback scope requires explicit
 public acknowledgement. Omitted `hostPort` requests controlled automatic
 allocation.
+
+## Paths and projections
 
 File-projection paths use explicit project, host-home, workspace,
 environment-home, or absolute bases. Relative bases reject absolute syntax;
@@ -87,11 +109,15 @@ files permit only `0400` or `0600`; non-file secret channels do not accept file
 permissions. The `required` field on copied, live-read-only, and environment
 host inputs is optional and resolves true when omitted.
 
+## Lifecycle and concurrency
+
 Lifecycle classifies compute, credentials, caches, copied inputs, runtime
 overlay, service state, and registry state. Workspace, Codex session, and controller journal resolve durable when
 omitted. Reusable pools declare capacity, leases, heartbeats, idle timeout,
 queue behavior, resources, and reset scopes. `service-state` is resettable;
 `controller-journal` is not.
+
+## Complete minimal environment
 
 ```yaml
 schemaVersion: "1"
@@ -147,6 +173,14 @@ concurrency:
   pools: []
 ```
 
+This is the complete minimum local-only environment. It deliberately denies
+host-engine access and omits all other capability families, which therefore
+resolve disabled. A remote project adds a typed repository and optional ref;
+tooling, services, and external connections are then added under their owning
+subtrees rather than through command-line flags.
+
+## Resolved plan
+
 Compilation keeps the raw requested plan internal. A persisted resolved plan
 contains a configuration digest, redacted selector scope, ordered hierarchical
 capability records, redaction classes, digest-only provenance and target
@@ -159,3 +193,8 @@ vocabulary with exact immediate-parent linkage. Plan diffs and policy reports
 are explicitly redacted at every nested level: identifiers/provenance are
 digests, reasons are closed codes, residual sources are public codes or
 digests, and change paths are canonical structural/capability paths or digests.
+
+Use `spacesuit plan` to render the plan and authority diff without mutation.
+See [the capability model](../concepts/capability-model.md),
+[command-line reference](cli.md), and
+[tools, instructions, skills, and MCP](../guides/tools-instructions-and-skills.md).

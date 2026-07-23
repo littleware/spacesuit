@@ -2,18 +2,54 @@
 
 Report a suspected vulnerability privately to the repository owner or through
 the repository's private vulnerability-reporting channel. Do not open a public
-issue containing credentials, private source, prompts, model output, or a
-sensitive diagnostic archive.
+issue containing credentials, private source, prompts, model output, target
+identities, or a sensitive diagnostic archive.
 
-A useful report includes:
+## Before reporting
 
-- the affected release and native host;
-- exact local-runtime and external-target facts;
-- the redacted resolved-plan fingerprint;
-- reproduction steps using synthetic data;
-- observed authority and the expected denial; and
-- whether durable, unowned, or external state changed.
+If it is safe to do so, stop affected work without deleting state. Preserve the
+operation identity, redacted plan fingerprint, and relevant status result. Do
+not broaden permissions, rotate a production credential through the failing
+path, or run a destructive cleanup merely to make the problem reproducible.
 
-Diagnostic bundles are local-only and preview their component/file manifest
-before creation. Share only the minimum redacted material needed to reproduce
-the issue.
+Use synthetic repositories, credentials, and targets when testing a report.
+Revoke any real credential that may have been exposed through the external
+provider's own controls.
+
+## What to include
+
+A useful report contains:
+
+- affected Spacesuit release and native artifact digest;
+- native host, architecture, local runtime, and exact version facts;
+- environment artifact identity and Codex native/harness pair;
+- external-target and network-enforcement versions where applicable;
+- redacted resolved-plan fingerprint and relevant capability paths;
+- minimal reproduction steps using synthetic data;
+- observed authority, expected denial, and the origin from which it was tested;
+- whether durable, unowned, host, or external state changed;
+- whether credentials were delivered before the failure; and
+- the smallest relevant machine records or redacted diagnostic components.
+
+Avoid attaching a complete home directory, runtime data directory, kubeconfig,
+Docker configuration, repository, or raw log collection.
+
+## Diagnostic bundles
+
+Bundles are local-only and explicit. Spacesuit previews their component and file
+manifest before creation and excludes secrets, prompts, model output, user file
+contents, and unredacted host-private paths. Review the resulting archive again
+before sharing it; redaction cannot know every project-specific sensitive
+identifier.
+
+Nothing uploads automatically. A maintainer request for additional data should
+identify the exact component and why it is required.
+
+## Disclosure
+
+Allow time for triage, reproduction, remediation, and release coordination
+before public disclosure. The repository's private channel is also the right
+place to ask whether unusual behavior crosses the documented boundary.
+
+See [security model](model.md), [limitations](limitations.md), and
+[doctor and diagnostics](../operations/doctor-and-diagnostics.md).

@@ -171,6 +171,7 @@ Start with the [macOS guide](docs/getting-started/macos.md),
   [capability model](docs/concepts/capability-model.md), and
   [Codex boundary](docs/concepts/codex-boundary.md)
 - **Development guides:** [custom environments](docs/guides/custom-environment.md),
+  [tools, instructions, skills, and MCP](docs/guides/tools-instructions-and-skills.md),
   [host integration](docs/guides/host-integration.md),
   [network control](docs/guides/network-control.md),
   [Docker and registries](docs/guides/docker-and-registry.md), and
@@ -179,7 +180,8 @@ Start with the [macOS guide](docs/getting-started/macos.md),
   [recovery](docs/operations/recovery.md),
   [updates](docs/operations/update-and-rollback.md), and
   [cleanup](docs/operations/cleanup.md)
-- **Reference:** [configuration](docs/reference/configuration.md),
+- **Reference:** [command line](docs/reference/cli.md),
+  [configuration](docs/reference/configuration.md),
   [machine output](docs/reference/machine-output.md), and
   [state and files](docs/reference/state-and-files.md)
 - **Project:** [product scope](docs/project/product-scope.md),

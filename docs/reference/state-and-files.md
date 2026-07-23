@@ -1,34 +1,103 @@
 # State and files
 
-State is divided into `compute`, `workspace`, `codex-session`, `credentials`,
-`caches`, `copied-input`, `runtime-overlay`, `service-state`,
-`controller-journal`, `engine`, and `registry`. The only valid
-dispositions are:
+Spacesuit separates state by purpose so that stopping compute, refreshing a
+credential, reclaiming a cache, and deleting a workspace can never be mistaken
+for the same operation.
 
-- compute: replaceable or ephemeral;
-- workspace and Codex session: durable;
-- credentials: refreshable or ephemeral;
-- caches, copied input, and runtime overlay: replaceable or ephemeral;
-- service state, engine, and registry: durable, replaceable, or
-  ephemeral;
-- controller journal: durable.
+## State scopes
 
-Retention does not authorize destruction. Reset and removal use a separate
-exact-scope authorization. The controller journal remains host-owned and is
-never delegated to a provider resource or destructive scope. Docker providers
-receive every other scope; the external Kubernetes target adapter owns no
-environment durability scope.
+| Scope | Allowed lifecycle | Typical contents |
+| --- | --- | --- |
+| `compute` | replaceable or ephemeral | Primary runtime and transient processes |
+| `workspace` | durable | Managed Git repository and working tree |
+| `codex-session` | durable | Official harness session state |
+| `credentials` | refreshable or ephemeral | Opaque auth and secret projections |
+| `caches` | replaceable or ephemeral | Dependency and runtime caches |
+| `copied-input` | replaceable or ephemeral | Owned snapshots of host inputs |
+| `runtime-overlay` | replaceable or ephemeral | Mutable non-durable environment layer |
+| `service-state` | durable, replaceable, or ephemeral | Databases, queues, emulators |
+| `controller-journal` | durable | Host-owned operation intents and receipts |
+| `engine` | durable, replaceable, or ephemeral | Private-engine images, containers, volumes |
+| `registry` | durable, replaceable, or ephemeral | Registry blobs and metadata |
 
-`/workspace` is never a hidden host-checkout mount or import. Other host files
-must use explicit typed projections with source, target, access, lifetime,
-refresh, and ownership. Host paths map only to copy or live read-only;
-generated and inline non-secret sources map only to generate; context and
-environment sources map only to their matching mechanisms; and secret/auth
-sources map only to their dedicated opaque channels. Copied targets are
-one-way owned snapshots. Live views must be read-only. Target overlaps,
-reserved destinations, and mechanism substitutions are invalid.
+Omitted workspace, Codex-session, and controller-journal lifecycle resolves to
+durable. Retention does not authorize destruction. Reset, remove, and garbage
+collection each require exact scopes, ownership proof, preview, and the
+appropriate authorization.
 
-Exports name included scopes and exclude secrets by default; including a
-secret requires a separate explicit export choice. Reset and removal always preview
-the exact scopes and ownership proof. Worker reuse may reset selected
-`service-state`, but never the controller journal.
+The controller journal remains on the host. It is never delegated to a Docker
+volume, external Kubernetes target, or other destructive provider scope.
+
+## Host locations
+
+Spacesuit follows native per-user data and cache conventions. The controller
+reports the resolved paths through `spacesuit inspect`; automation should use
+machine output rather than constructing them.
+
+| Host | Durable controller data | Replaceable cache |
+| --- | --- | --- |
+| macOS | `~/Library/Application Support/Spacesuit` | `~/Library/Caches/Spacesuit` |
+| Windows | `%LOCALAPPDATA%\Spacesuit\Data` | `%LOCALAPPDATA%\Spacesuit\Cache` |
+
+Project intent remains in `spacesuit.yaml`. Provider-owned state may live in
+runtime volumes or other provider storage and is referenced by immutable
+receipts in controller data. Secret storage uses host-protected permissions and
+is not mixed with replaceable caches or ordinary logs.
+
+## Workspace boundary
+
+`/workspace` is a remote clone in managed durable state or an empty local-only
+Git repository. It is not a hidden mount, copy, import, or inspection of the
+host checkout. Each revision gets its own workspace scope.
+
+Host inputs use explicit typed projections:
+
+- host paths map only to a copied snapshot or live read-only view;
+- generated and inline non-secret inputs map only to generated files;
+- selected contexts map only to their narrowed context mechanism;
+- environment values map only to declared environment projections; and
+- secrets and authentication map only to opaque credential channels.
+
+Mechanisms are not interchangeable. If a live read-only mount is unavailable,
+Spacesuit does not substitute a writable copy. Target overlaps, reserved paths,
+ancestor/descendant collisions, and path traversal are invalid.
+
+## Ownership
+
+Every provider object is bound to stable project, environment, operation, and
+nonce identities plus the immutable provider identity returned at creation.
+Human-readable names aid inspection but are not deletion proof.
+
+State records include their scope, lifecycle, provider, exact owner, current
+resource receipt, dependencies, and storage attribution. Unknown or ambiguous
+ownership prevents mutation even when the object appears stale.
+
+## Checkpoint and export
+
+A checkpoint records acknowledged durable state without changing its owner. An
+export copies selected scopes to a user-chosen destination and produces a
+manifest of included and excluded content.
+
+Credentials are excluded by default. Including them requires a separate
+explicit selection. Controller logs, caches, and replaceable overlays are not
+included merely because they share an environment identity.
+
+## Reset and removal
+
+Reset removes only selected resettable scopes and preserves the environment
+identity. Worker reuse may reset selected `service-state`; it cannot reset the
+workspace, Codex session, or controller journal.
+
+Removal previews every selected scope and its proof. Durable state not selected
+for removal remains, and unowned or ambiguous resources remain untouched.
+
+## Faults
+
+An absent compute object does not mean durable storage is absent or disposable.
+After interruption, Spacesuit compares the host journal, provider receipts, and
+fresh inspection before offering recovery. Repeating an operation with the same
+idempotency identity converges without inventing success or losing acknowledged
+workspace data.
+
+See [workspaces](../guides/workspaces.md), [recovery](../operations/recovery.md),
+and [cleanup](../operations/cleanup.md).

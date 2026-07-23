@@ -1,45 +1,116 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 340" role="img" aria-labelledby="title desc">
-  <title id="title">Spacesuit architecture and policy boundary</title>
-  <desc id="desc">The official native Codex terminal connects through authenticated loopback transport to the matching harness inside a controlled local Docker-backed Linux environment. A validated plan realizes that environment and gates explicit external-resource access.</desc>
-  <rect width="1000" height="340" rx="24" fill="#F5F8FC"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" role="img" aria-labelledby="title desc">
+  <title id="title">Spacesuit host, environment, and explicit-resource architecture</title>
+  <desc id="desc">The official native Codex client and Spacesuit controller remain on the host. A protected connection reaches the matching Codex harness inside a local Linux environment with its managed workspace, tools, builds, services, and workers. A validated hierarchical plan governs provider creation and explicit adapters for host inputs, credentials, network, engines, registries, and external development targets.</desc>
+  <defs>
+    <linearGradient id="environment" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#EAF9FC"/>
+      <stop offset="1" stop-color="#F5F8FC"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#09111F" flood-opacity=".10"/>
+    </filter>
+  </defs>
   <style>
-    .label{font:600 16px system-ui,sans-serif;fill:#09111F}.small{font:13px system-ui,sans-serif;fill:#40526B}.mono{font:14px ui-monospace,monospace;fill:#09111F}.box{fill:#fff;stroke:#91A4BE;stroke-width:3}.boundary{fill:#E9F8FB;stroke:#4CD7E8;stroke-width:4}.arrow{fill:none;stroke:#40526B;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+    .heading{font:700 18px system-ui,sans-serif;fill:#09111F}
+    .label{font:650 15px system-ui,sans-serif;fill:#09111F}
+    .small{font:13px system-ui,sans-serif;fill:#40526B}
+    .tiny{font:12px system-ui,sans-serif;fill:#40526B}
+    .mono{font:13px ui-monospace,monospace;fill:#09111F}
+    .card{fill:#FFFFFF;stroke:#91A4BE;stroke-width:2.5}
+    .arrow{fill:none;stroke:#40526B;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
   </style>
-  <rect class="box" x="35" y="102" width="190" height="120" rx="16"/>
-  <text class="label" x="130" y="139" text-anchor="middle">Native host</text>
-  <text class="small" x="130" y="164" text-anchor="middle">official Codex CLI</text>
-  <text class="small" x="130" y="185" text-anchor="middle">terminal + approvals</text>
-  <text class="small" x="130" y="206" text-anchor="middle">macOS / Windows</text>
 
-  <path class="arrow" d="M225 162h100"/>
-  <path d="m313 152 14 10-14 10" fill="none" stroke="#40526B" stroke-width="4"/>
-  <text class="small" x="276" y="137" text-anchor="middle">authenticated</text>
-  <text class="small" x="276" y="188" text-anchor="middle">loopback</text>
+  <rect width="1200" height="520" rx="28" fill="#F5F8FC"/>
 
-  <rect class="boundary" x="327" y="42" width="420" height="256" rx="32"/>
-  <text class="label" x="353" y="76">selected environment boundary</text>
-  <rect class="box" x="355" y="103" width="162" height="72" rx="13"/>
-  <text class="label" x="436" y="133" text-anchor="middle">Codex harness</text>
-  <text class="small" x="436" y="155" text-anchor="middle">exact matching release</text>
-  <rect class="box" x="548" y="103" width="170" height="72" rx="13"/>
-  <text class="label" x="633" y="133" text-anchor="middle">managed workspace</text>
-  <text class="small" x="633" y="155" text-anchor="middle">durable state</text>
-  <rect class="box" x="355" y="202" width="162" height="68" rx="13"/>
-  <text class="label" x="436" y="232" text-anchor="middle">tools + builds</text>
-  <text class="small" x="436" y="253" text-anchor="middle">inside boundary</text>
-  <rect class="box" x="548" y="202" width="170" height="68" rx="13"/>
-  <text class="label" x="633" y="232" text-anchor="middle">services + workers</text>
-  <text class="small" x="633" y="253" text-anchor="middle">equivalent policy</text>
+  <!-- Native host -->
+  <g filter="url(#shadow)">
+    <rect x="34" y="48" width="276" height="424" rx="24" fill="#FFFFFF" stroke="#91A4BE" stroke-width="3"/>
+  </g>
+  <text class="heading" x="62" y="82">Native host</text>
+  <text class="small" x="62" y="104">macOS or native Windows</text>
 
-  <path class="arrow" d="M747 162h84"/>
-  <path d="m819 152 14 10-14 10" fill="none" stroke="#40526B" stroke-width="4"/>
-  <rect class="box" x="833" y="81" width="132" height="162" rx="16"/>
-  <text class="label" x="899" y="115" text-anchor="middle">Explicit grants</text>
-  <text class="small" x="899" y="143" text-anchor="middle">host inputs</text>
-  <text class="small" x="899" y="165" text-anchor="middle">network + ports</text>
-  <text class="small" x="899" y="187" text-anchor="middle">credentials</text>
-  <text class="small" x="899" y="209" text-anchor="middle">engine / target</text>
+  <rect class="card" x="58" y="130" width="228" height="82" rx="14"/>
+  <circle cx="82" cy="157" r="7" fill="#B8F05A"/>
+  <text class="label" x="100" y="158">Official Codex client</text>
+  <text class="small" x="82" y="184">terminal • approvals • attachments</text>
 
-  <rect x="250" y="310" width="574" height="20" rx="10" fill="#09111F"/>
-  <text x="537" y="325" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" fill="#F5F8FC">validated plan → provider realization → inspection → negative probes → credentials</text>
+  <rect class="card" x="58" y="236" width="228" height="112" rx="14"/>
+  <path d="M78 264h18l9 9-9 9H78" fill="none" stroke="#4CD7E8" stroke-width="4" stroke-linejoin="round"/>
+  <text class="label" x="116" y="278">Spacesuit controller</text>
+  <text class="small" x="82" y="307">plan • journal • ownership</text>
+  <text class="small" x="82" y="329">lifecycle • machine output</text>
+
+  <rect x="58" y="372" width="228" height="72" rx="14" fill="#14233A"/>
+  <text x="82" y="401" font-family="ui-monospace,monospace" font-size="14" fill="#F5F8FC">spacesuit.yaml</text>
+  <text x="82" y="423" font-family="system-ui,sans-serif" font-size="12" fill="#91A4BE">owner-authored authority</text>
+  <path d="M172 372v-24" class="arrow"/>
+  <path d="m162 360 10-14 10 14" fill="none" stroke="#40526B" stroke-width="4"/>
+
+  <!-- Protected native-client transport -->
+  <path d="M286 171h105" class="arrow" stroke="#4CD7E8"/>
+  <path d="m379 160 14 11-14 11" fill="none" stroke="#4CD7E8" stroke-width="4"/>
+  <rect x="327" y="139" width="27" height="27" rx="8" fill="#F5F8FC" stroke="#B8F05A" stroke-width="4"/>
+  <text class="tiny" x="339" y="124" text-anchor="middle">authenticated</text>
+  <text class="tiny" x="339" y="204" text-anchor="middle">host loopback</text>
+
+  <!-- Resolved plan path -->
+  <path d="M286 292h64c19 0 29 10 29 29v57" class="arrow"/>
+  <path d="m369 366 10 14 10-14" fill="none" stroke="#40526B" stroke-width="4"/>
+
+  <!-- Selected environment -->
+  <g filter="url(#shadow)">
+    <rect x="392" y="48" width="506" height="424" rx="34" fill="url(#environment)" stroke="#4CD7E8" stroke-width="4"/>
+  </g>
+  <text class="heading" x="424" y="82">Selected local Linux environment</text>
+  <text class="small" x="424" y="104">one exact plan • one exact official release pair</text>
+
+  <rect class="card" x="424" y="130" width="204" height="82" rx="14"/>
+  <circle cx="450" cy="157" r="8" fill="#B8F05A"/>
+  <text class="label" x="470" y="159">Codex harness</text>
+  <text class="small" x="450" y="184">all direct tools run here</text>
+
+  <rect class="card" x="660" y="130" width="206" height="82" rx="14"/>
+  <path d="M684 151h25v27h-25zM689 146h15" fill="none" stroke="#B8F05A" stroke-width="3" stroke-linejoin="round"/>
+  <text class="label" x="722" y="159">Managed workspace</text>
+  <text class="small" x="684" y="184">managed durable Git state</text>
+
+  <rect class="card" x="424" y="238" width="204" height="104" rx="14"/>
+  <text class="label" x="450" y="269">Tools • hooks • builds</text>
+  <g fill="#4CD7E8"><circle cx="452" cy="298" r="7"/><circle cx="480" cy="298" r="7"/><circle cx="508" cy="298" r="7"/></g>
+  <path d="M450 320h136" stroke="#91A4BE" stroke-width="7" stroke-linecap="round" opacity=".55"/>
+
+  <rect class="card" x="660" y="238" width="206" height="104" rx="14"/>
+  <text class="label" x="686" y="269">Services • workers</text>
+  <path d="M687 290h22v22h-22zM719 290h22v22h-22zM751 290h22v22h-22z" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="2.5"/>
+  <path d="M687 320h136" stroke="#91A4BE" stroke-width="7" stroke-linecap="round" opacity=".55"/>
+
+  <rect x="424" y="374" width="442" height="70" rx="15" fill="#14233A"/>
+  <text x="450" y="402" font-family="system-ui,sans-serif" font-weight="650" font-size="14" fill="#F5F8FC">Selected Docker runtime</text>
+  <text x="450" y="425" font-family="system-ui,sans-serif" font-size="12" fill="#91A4BE">owned compute • networks • ports • volumes • receipts</text>
+
+  <!-- Explicit external resource adapters -->
+  <path d="M898 260h50" class="arrow"/>
+  <path d="m936 249 14 11-14 11" fill="none" stroke="#40526B" stroke-width="4"/>
+  <rect x="936" y="247" width="28" height="28" rx="8" fill="#F5F8FC" stroke="#B8F05A" stroke-width="4"/>
+
+  <g filter="url(#shadow)">
+    <rect x="950" y="48" width="216" height="424" rx="24" fill="#FFFFFF" stroke="#91A4BE" stroke-width="3"/>
+  </g>
+  <text class="heading" x="978" y="82">Explicit adapters</text>
+  <text class="small" x="978" y="104">only configured connections</text>
+
+  <g>
+    <rect x="976" y="130" width="164" height="48" rx="12" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="2"/>
+    <text class="label" x="1058" y="159" text-anchor="middle">Host inputs</text>
+    <rect x="976" y="192" width="164" height="48" rx="12" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="2"/>
+    <text class="label" x="1058" y="221" text-anchor="middle">Credentials</text>
+    <rect x="976" y="254" width="164" height="48" rx="12" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="2"/>
+    <text class="label" x="1058" y="283" text-anchor="middle">Network • ports</text>
+    <rect x="976" y="316" width="164" height="48" rx="12" fill="#F4FBE8" stroke="#B8F05A" stroke-width="2"/>
+    <text class="label" x="1058" y="345" text-anchor="middle">Engines • registries</text>
+    <rect x="976" y="378" width="164" height="48" rx="12" fill="#FFF4F2" stroke="#FF786B" stroke-width="2"/>
+    <text class="label" x="1058" y="407" text-anchor="middle">External targets</text>
+  </g>
+
+  <text x="645" y="500" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" fill="#40526B">resolve → preflight → realize → inspect and probe → deliver credentials → attach</text>
 </svg>

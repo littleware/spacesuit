@@ -1,17 +1,106 @@
 # External Kubernetes targets
 
-External development selects an exact server, cluster identity, context source,
-namespace, network routes, and opaque credential. Required controller RBAC is
-preflighted exactly. Project identity and privilege come from their canonical
-capability subtrees. Ambient contexts are never chosen silently.
+Spacesuit can give tools in a local Docker-backed environment controlled access
+to an external Kubernetes development target. The workspace, Codex harness,
+and primary environment stay local; selecting a target does not silently move
+them into the cluster.
 
-The Spacesuit environment remains local and Docker-backed. Its tools may act on
-the selected external target only through the resolved plan. Network denial
-requires active CNI and route proof for every governed target-side probe origin.
+## Select the target exactly
 
-Unavailable laptop-host mounts, node-root semantics, unsupported RBAC, missing
-CNI enforcement, and unverifiable identity are rejected rather than simulated.
-Cleanup is exact by target identity, namespace, UID, and owner, and never
-claims general authority over user resources. External-target mode keeps the
-workspace and Codex harness in their selected environment; it does not silently
-relocate them into the target.
+An external target declares:
+
+- API server and stable cluster identity;
+- host context source and the one selected context;
+- namespace or other owned target boundary;
+- opaque credential projection;
+- routes and certificate material;
+- required controller RBAC;
+- project workload identity and privilege under the canonical capability
+  tree; and
+- network enforcement and cleanup requirements.
+
+The host's current kubeconfig context is never an implicit selector. A context
+name alone is not an identity because it can be rebound to another server.
+Spacesuit records and compares the exact target before every mutating
+operation.
+
+## Context projection
+
+The projected context contains only the selected cluster, user, namespace, and
+referenced certificate or token files. Paths are relocated safely into owned
+credential storage. Unrelated clusters, users, extensions, and ambient plugin
+configuration are excluded.
+
+Loopback API endpoints require an explicit connectivity mechanism from the
+environment. Spacesuit does not rewrite an unreachable `127.0.0.1` server to a
+guessed host address. Context refresh is atomic and one-way.
+
+## Preflight
+
+Before credentials or project work reach the target, Spacesuit checks:
+
+1. the configured server and cluster identity;
+2. API compatibility and authentication without exposing token content;
+3. the exact controller operations required for ownership and inspection;
+4. namespace and name collision behavior;
+5. routes from the primary environment and every governed target-side origin;
+6. CNI or equivalent enforcement for every claimed network denial; and
+7. cleanup support by immutable UID and ownership metadata.
+
+Missing RBAC is reported as the specific missing operation. Spacesuit does not
+ask for cluster administrator as a generic fix. An unsupported CNI or
+unverifiable route rejects the requested denial instead of presenting a
+best-effort network boundary.
+
+## Project identity and authority
+
+The target adapter derives least-privilege resources from the resolved plan.
+Configuration does not contain arbitrary provider-native fragments that can
+bypass the capability hierarchy. Kubernetes identity, privilege, routes,
+secrets, publications, and sharing remain independent decisions.
+
+Tools may still use ordinary Kubernetes clients inside the environment. Their
+effective ability is the intersection of the projected credential, target
+RBAC, admission policy, namespace boundary, and network reachability. Spacesuit
+cannot reduce authority already embedded in an overprivileged external token.
+
+## Network control
+
+Target-side jobs or probes created by Spacesuit are separate governed workload
+origins. A default-deny claim must cover the primary environment, hooks,
+services, engine workloads, and applicable target-side origins. Required
+negative probes test direct IP, DNS, proxy, redirect, IP-family, metadata,
+private-range, and undeclared route bypasses.
+
+If target enforcement becomes unhealthy, new work and credentials are gated,
+Codex disconnects, and every origin is independently paused or stopped where
+the target can prove it. An origin that cannot be inspected is reported as
+unverified, not safe.
+
+## Ownership and cleanup
+
+Every Spacesuit-created target resource carries project, environment,
+operation, and nonce-bound ownership plus the provider UID returned at
+creation. Cleanup compares those immutable receipts with current server state.
+A resource recreated under the same display name is not the same resource and
+is left alone.
+
+User-managed resources reached by project tools are not automatically owned by
+Spacesuit. A namespace boundary does not authorize deleting every object in the
+namespace. Removal previews the exact owned objects and retains ambiguous or
+unowned state.
+
+## Unsupported target assumptions
+
+Laptop host mounts, node-root filesystem semantics, host Docker sockets,
+unrestricted privileged pods, ambient credentials, and a permissive cluster
+network are not portable environment features. A configuration that depends on
+one of them must declare the corresponding authority and pass target-specific
+preflight, or it is invalid.
+
+Use `spacesuit doctor` for host/runtime prerequisites, `spacesuit inspect` for
+the selected identity and effective authority, and `spacesuit status` for RBAC,
+route, enforcement, and owned-resource health.
+
+See [network control](network-control.md), [authentication and context](authentication-and-context.md),
+and [security limitations](../security/limitations.md).

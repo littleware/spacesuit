@@ -1,0 +1,138 @@
+# Command-line reference
+
+`spacesuit` is a native host controller. It prepares, verifies, and operates the
+environment, then launches the official Codex client for interactive work. It
+does not replace the Codex terminal interface.
+
+Commands use native argument arrays without shell interpolation. Global options
+select an existing scope, output format, or noninteractive behavior; they cannot
+add authority beyond `spacesuit.yaml`.
+
+## Project setup and planning
+
+| Command | Purpose |
+| --- | --- |
+| `spacesuit init` | Create a starter `spacesuit.yaml` from explicit answers and safe Git metadata |
+| `spacesuit plan` | Validate configuration and show the redacted resolved plan and authority diff |
+| `spacesuit doctor` | Inspect host, runtime, Codex, path, storage, and target prerequisites |
+
+`init` may suggest the current repository's remote and ref, but it never copies
+or imports host checkout content. It asks for the host-engine decision rather
+than inferring one. Existing files are preserved unless the user explicitly
+chooses a reviewed replacement.
+
+`plan` performs schema, hierarchy, collision, feasibility, path, target, and
+compatibility checks without creating provider resources or resolving secret
+bytes. Successful output includes a stable plan fingerprint used to bind later
+mutating operations.
+
+## Interactive work
+
+```text
+spacesuit open [environment selectors] -- [Codex arguments]
+```
+
+`open` creates or reconciles the selected environment, verifies the policy,
+projects credentials, starts the matching official harness, and launches the
+official native Codex client. Arguments after `--` pass to Codex unchanged
+unless a combination is demonstrably incompatible with the environment
+transport. Spacesuit does not keep a duplicate list of ordinary Codex options.
+
+Detaching the native client does not necessarily stop the environment or
+discard the Codex session. A later `open` resumes compatible durable state.
+
+## Headless and project commands
+
+```text
+spacesuit run [environment selectors] [--prompt-file PATH] -- [Codex arguments]
+spacesuit exec [environment selectors] [--tty|--no-tty] -- PROGRAM [ARG...]
+```
+
+`run` also accepts the prompt on stdin. It can wait for completion or return a
+run identity for asynchronous `follow`, `wait`, and `cancel`. Native Codex
+events remain opaque payloads inside the versioned machine envelope.
+
+`exec` runs one argument vector inside the environment. It does not implicitly
+invoke a shell. The command receives only the configured workspace, tools,
+services, projections, credentials, and capabilities.
+
+## Inspection and observation
+
+| Command | Purpose |
+| --- | --- |
+| `spacesuit list` | List known projects, revisions, environments, sessions, runs, or pools |
+| `spacesuit status` | Show lifecycle, health, policy, locks, leases, and current work |
+| `spacesuit inspect` | Show the redacted plan, authority stages, resources, and ownership |
+| `spacesuit logs` | Read bounded controller and lifecycle logs; optionally follow |
+| `spacesuit auth status` | Show configured authentication source and projection states |
+
+Read-only commands work for ready, stopped, partial, failed, and absent
+environments. They do not start a runtime to make the result look healthier.
+
+## Lifecycle and data
+
+| Command | Purpose |
+| --- | --- |
+| `spacesuit stop` | Stop selected compute while preserving declared state |
+| `spacesuit checkpoint` | Record durable workspace and selected state |
+| `spacesuit export` | Copy selected state scopes to a user destination |
+| `spacesuit auth refresh` | Atomically refresh configured credential projections |
+| `spacesuit recover` | Reconcile interrupted operations and observed resources |
+| `spacesuit reset` | Remove explicitly selected resettable state scopes |
+| `spacesuit remove` | Remove an environment and explicitly authorized owned scopes |
+| `spacesuit gc` | Inventory and remove selected ownership-proven garbage |
+
+`stop` is not `remove`. Compute may be replaceable while the workspace,
+Codex-session state, service data, private engine, or registry remains durable.
+
+Destructive commands always have a read-only preview. Interactive apply asks
+for confirmation of the exact operation, scope, plan fingerprint, and object
+set. Noninteractive apply requires an explicit authorization produced for that
+same preview. Reusing authorization for another scope or after the candidate
+set changes is rejected.
+
+## Updates
+
+```text
+spacesuit update check
+spacesuit update preview [release]
+spacesuit update apply [release]
+spacesuit update rollback [release]
+```
+
+Check and preview are read-only. Apply verifies signed artifacts, compatibility,
+migrations, durable-state impact, the exact Codex pair, and rollback support
+before activation. No command silently enables automatic installation.
+
+## Selecting a scope
+
+Commands operate at one closed scope: global, project, or environment. Project
+discovery starts from `spacesuit.yaml`; selectors can choose a configured
+environment or revision, but cannot fabricate a project identity or target.
+
+Mutations use the minimum lock. Unrelated environments remain operable while a
+single revision starts or recovers. Allocation operations serialize only the
+shared resources they actually affect, such as automatic host ports.
+
+## Output and exit behavior
+
+Human output is the default for a terminal. `--json` emits one versioned result
+on stdout. `--jsonl` emits ordered versioned events. Diagnostics and progress
+use stderr, so machine stdout remains parseable.
+
+Stable exit categories distinguish invalid request, configuration, missing
+prerequisite, policy refusal, backend failure, Codex failure, timeout,
+cancellation, destructive refusal, partial recovery, and internal failure.
+See [machine output](machine-output.md) for envelope and stream guarantees.
+
+## Environment variables
+
+Host environment variables do not grant capabilities or silently enter the
+environment. Process-level variables that affect presentation—such as
+`NO_COLOR`—are honored where documented. Secrets referenced by host environment
+name are resolved only through an explicit credential source in the accepted
+plan.
+
+See [first project](../getting-started/first-project.md),
+[doctor and diagnostics](../operations/doctor-and-diagnostics.md), and
+[cleanup](../operations/cleanup.md).

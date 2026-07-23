@@ -11,15 +11,16 @@ was opened or used.
 | `spacesuit-hero.svg` | README hero | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
 | `spacesuit-architecture.svg` | README architecture explanation | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
 
-Authoring environment: plain text SVG edited in a dedicated Spacesuit
-documentation worktree. No generative model or image-editing tool produced the
-artwork.
+Authoring environment: original plain-text SVG geometry edited in a dedicated
+Spacesuit documentation worktree from the local visual brief. No raster image
+generator, image-editing tool, traced artwork, or external visual reference was
+used.
 
 | Canonical source | SHA-256 |
 | --- | --- |
-| `spacesuit-architecture.svg` | `7998c4615db64f5dfeb7987a2252fb6cf2f468f32e1ecfc7f4c56863007427c2` |
+| `spacesuit-architecture.svg` | `4c6c142d333f831ecb98ae70fd4ebe7f86f857a06970c0b0c31cec555a5b5035` |
 | `spacesuit-hero.svg` | `4ccbc0e85f4638521d1ccc368cba80ea47f42700b288d90471594be2c56cb243` |
-| `spacesuit-mark.svg` | `4dd1fb76cbce078bfde0a3890338905350f3edae1f050194124077d7f2671ba2` |
+| `spacesuit-mark.svg` | `66f0a0421543ca594dc577719ed4bf980fa0a253a00a7ed29a45ee2ab6b4f8eb` |
 
 ## Verification properties
 
@@ -28,3 +29,5 @@ artwork.
 - Shape, label, and line style preserve meaning without relying on color.
 - Canonical sources remain editable and render legibly in wide and narrow
   README layouts.
+- The primary mark is reviewed at 16, 24, 32, 64, and 128 px on light and dark
+  backgrounds.
