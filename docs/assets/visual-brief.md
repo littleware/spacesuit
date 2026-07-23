@@ -64,13 +64,46 @@ padlocks as the sole metaphor, exaggerated armor, or claims of invulnerability.
 ## Asset family
 
 - `spacesuit-mark.svg`: scalable helmet-and-collar mark.
-- `spacesuit-hero.svg`: README overview of the native terminal, shared Dev
-  Container, authenticated tether, and explicit connections.
+- `spacesuit-hero.svg`: cinematic overview of one complete project world,
+  shared by a human and agent and entered through familiar cockpits.
+- `spacesuit-cockpits.svg`: terminal, editor, in-editor, and headless doors
+  into the same durable environment.
+- `spacesuit-shared-work.svg`: a human and agent working against one live
+  workspace, Git state, test loop, and service rail without a copy or sync
+  boundary between them.
+- `spacesuit-fleet.svg`: several independent project and pull-request
+  environments observed from one flight deck, including a visibly contained
+  service failure.
+- `spacesuit-connections.svg`: a capable internal work system with narrow,
+  capped, verified, and visibly broad connections beyond its boundary.
 - `spacesuit-architecture.svg`: native editor and Codex interfaces, shared Dev
-  Container, controller, plan, and explicit-adapter architecture diagram.
+  Container, controller, plan, and explicit-adapter diagram for deeper
+  technical documentation.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.
+
+## Narrative sequence
+
+The README illustrations are successive views of one idea rather than
+independent decorations:
+
+1. **Build a world, not a shell.** The hero introduces an entire project
+   workstation inside one recognizable environment.
+2. **Enter through any cockpit.** The same world remains in the center while
+   terminal, editor, combined, and automated interfaces change around it.
+3. **Share the live work.** Human and agent views meet at one workspace and one
+   running system, with no handoff or synchronization step.
+4. **Multiply worlds, not conflicts.** A fleet view gives each project,
+   revision, or pull request its own mutable state and failure boundary.
+5. **Open only deliberate connections.** A cutaway turns outside authority
+   into physical ports whose caps, checks, and widths make their posture
+   legible.
+
+Dark scenes communicate possibility, activity, and scale. Light scenes explain
+relationships and boundaries. A cyan mission path ties the sequence together;
+lime marks ready or verified state, and coral marks a broad grant or contained
+failure.
 
 ## Rendering and accessibility
 

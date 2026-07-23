@@ -1,0 +1,223 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" role="img" aria-labelledby="fleet-title fleet-desc">
+  <title id="fleet-title">Spacesuit fleet: one flight deck, four independent missions</title>
+  <desc id="fleet-desc">A dark flight deck observes four separate development pods. PR 142 runs an editor, PR 143 runs headless with a failed service safely contained, Release keeps an older toolchain, and Project B runs a terminal. Each pod owns its workspace, Git checkout, services, and saved state.</desc>
+
+  <defs>
+    <linearGradient id="deck-field" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14233A" stop-opacity=".42"/>
+      <stop offset=".55" stop-color="#09111F" stop-opacity="0"/>
+      <stop offset="1" stop-color="#4CD7E8" stop-opacity=".07"/>
+    </linearGradient>
+    <linearGradient id="pod-surface" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14233A"/>
+      <stop offset="1" stop-color="#09111F"/>
+    </linearGradient>
+    <filter id="pod-shadow" x="-12%" y="-18%" width="124%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#09111F" flood-opacity=".7"/>
+    </filter>
+    <style>
+      .sans { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
+      .headline { font-size: 28px; font-weight: 750; letter-spacing: .04em; }
+      .label { font-size: 18px; font-weight: 700; letter-spacing: .045em; }
+      .value { font-size: 18px; font-weight: 650; }
+      .pod-title { font-size: 20px; font-weight: 760; letter-spacing: .045em; }
+      .round { stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="540" fill="#09111F"/>
+  <rect width="1200" height="540" fill="url(#deck-field)"/>
+  <path d="M0 1H1200" stroke="#4CD7E8" stroke-width="2" opacity=".75"/>
+
+  <!-- Observational flight-deck sidebar; it has no state connection to any pod. -->
+  <g class="sans" aria-label="Flight deck observation sidebar">
+    <rect x="24" y="24" width="164" height="492" rx="22" fill="#14233A" stroke="#91A4BE" stroke-opacity=".34" stroke-width="2"/>
+    <path d="M46 76H166" stroke="#4CD7E8" stroke-width="3" class="round"/>
+    <circle cx="48" cy="52" r="7" fill="#4CD7E8"/>
+    <text x="64" y="59" fill="#F5F8FC" class="label">FLIGHT DECK</text>
+
+    <text x="42" y="111" fill="#91A4BE" class="label">FLEET</text>
+    <text x="151" y="111" fill="#F5F8FC" text-anchor="end" class="value">04</text>
+    <text x="42" y="148" fill="#91A4BE" class="label">ALERT</text>
+    <text x="151" y="148" fill="#FF786B" text-anchor="end" class="value">01</text>
+    <path d="M42 169H170" stroke="#91A4BE" stroke-opacity=".3"/>
+
+    <text x="42" y="201" fill="#4CD7E8" class="label">OBSERVE ONLY</text>
+    <g class="value">
+      <circle cx="49" cy="231" r="6" fill="#B8F05A"/>
+      <text x="65" y="238" fill="#F5F8FC">PR 142</text>
+      <circle cx="49" cy="270" r="6" fill="#FF786B"/>
+      <text x="65" y="277" fill="#F5F8FC">PR 143</text>
+      <circle cx="49" cy="309" r="6" fill="#B8F05A"/>
+      <text x="65" y="316" fill="#F5F8FC">RELEASE</text>
+      <circle cx="49" cy="348" r="6" fill="#B8F05A"/>
+      <text x="65" y="355" fill="#F5F8FC">PROJECT B</text>
+    </g>
+
+    <rect x="40" y="382" width="132" height="96" rx="15" fill="#09111F" stroke="#4CD7E8" stroke-opacity=".42"/>
+    <path d="M54 400h16v16H54z M58 404v8h8v-8z" fill="#4CD7E8" fill-rule="evenodd"/>
+    <text x="80" y="414" fill="#91A4BE" class="label">POLICY</text>
+    <text x="54" y="447" fill="#F5F8FC" class="value">BOUNDARIES</text>
+    <text x="54" y="469" fill="#B8F05A" class="value">VISIBLE</text>
+    <text x="42" y="504" fill="#91A4BE" class="label">LOCAL VIEW</text>
+  </g>
+
+  <g class="sans">
+    <text x="212" y="48" fill="#F5F8FC" class="headline">ONE FLIGHT DECK · INDEPENDENT MISSIONS</text>
+    <text x="212" y="76" fill="#91A4BE" class="label">OWN WORKSPACE · OWN GIT · OWN SERVICES · OWN STATE</text>
+  </g>
+
+  <!-- PR 142 editor pod -->
+  <g role="group" aria-label="PR 142 editor pod, ready" filter="url(#pod-shadow)">
+    <rect x="212" y="96" width="470" height="198" rx="20" fill="url(#pod-surface)" stroke="#4CD7E8" stroke-opacity=".62" stroke-width="2"/>
+    <path d="M214 132V116a18 18 0 0 1 18-18h28" fill="none" stroke="#4CD7E8" stroke-width="4" class="round"/>
+    <g class="sans">
+      <text x="234" y="129" class="pod-title">
+        <tspan fill="#F5F8FC">PR 142</tspan>
+        <tspan fill="#91A4BE"> · EDITOR</tspan>
+      </text>
+      <rect x="577" y="108" width="84" height="30" rx="15" fill="#B8F05A" fill-opacity=".14" stroke="#B8F05A"/>
+      <circle cx="593" cy="123" r="5" fill="#B8F05A"/>
+      <text x="605" y="130" fill="#B8F05A" class="value">READY</text>
+    </g>
+
+    <g aria-label="Editor preview">
+      <rect x="232" y="150" width="150" height="122" rx="13" fill="#09111F" stroke="#91A4BE" stroke-opacity=".38"/>
+      <path d="M232 175h150M267 175v97" stroke="#91A4BE" stroke-opacity=".34"/>
+      <circle cx="247" cy="163" r="4" fill="#FF786B"/>
+      <circle cx="260" cy="163" r="4" fill="#B8F05A"/>
+      <circle cx="273" cy="163" r="4" fill="#4CD7E8"/>
+      <path d="M244 191h11M244 206h15M244 221h9M244 236h14" stroke="#91A4BE" stroke-width="4" class="round"/>
+      <path d="M282 193h54M282 209h77M282 225h38M282 241h68M282 257h45" stroke="#4CD7E8" stroke-opacity=".75" stroke-width="5" class="round"/>
+      <path d="M342 193h18M325 225h28M333 257h23" stroke="#B8F05A" stroke-width="5" class="round"/>
+    </g>
+
+    <g class="sans" aria-label="PR 142 ownership">
+      <path d="M402 174H662M402 204H662M402 234H662" stroke="#91A4BE" stroke-opacity=".2"/>
+      <text x="402" y="169" fill="#91A4BE" class="label">WORKSPACE</text>
+      <text x="538" y="169" fill="#F5F8FC" class="value">OWNED</text>
+      <text x="402" y="199" fill="#91A4BE" class="label">GIT</text>
+      <text x="538" y="199" fill="#4CD7E8" class="value">PR/142</text>
+      <text x="402" y="229" fill="#91A4BE" class="label">SERVICE</text>
+      <text x="538" y="229" fill="#B8F05A" class="value">READY</text>
+      <text x="402" y="259" fill="#91A4BE" class="label">STATE</text>
+      <text x="538" y="259" fill="#F5F8FC" class="value">SAVED</text>
+    </g>
+  </g>
+
+  <!-- PR 143 headless pod: its failed service remains inside this boundary. -->
+  <g role="group" aria-label="PR 143 headless pod, service failed and contained" filter="url(#pod-shadow)">
+    <rect x="700" y="96" width="470" height="198" rx="20" fill="url(#pod-surface)" stroke="#FF786B" stroke-opacity=".74" stroke-width="2"/>
+    <path d="M702 132V116a18 18 0 0 1 18-18h28" fill="none" stroke="#FF786B" stroke-width="4" class="round"/>
+    <g class="sans">
+      <text x="722" y="129" class="pod-title">
+        <tspan fill="#F5F8FC">PR 143</tspan>
+        <tspan fill="#91A4BE"> · HEADLESS</tspan>
+      </text>
+      <rect x="1014" y="108" width="136" height="30" rx="15" fill="#FF786B" fill-opacity=".14" stroke="#FF786B"/>
+      <path d="M1029 118v10M1024 123h10" stroke="#FF786B" stroke-width="2.5" class="round"/>
+      <text x="1042" y="130" fill="#FF786B" class="value">CONTAINED</text>
+    </g>
+
+    <g aria-label="Headless process preview">
+      <rect x="720" y="150" width="150" height="122" rx="13" fill="#09111F" stroke="#FF786B" stroke-opacity=".48"/>
+      <path d="M720 175h150" stroke="#91A4BE" stroke-opacity=".34"/>
+      <circle cx="735" cy="163" r="4" fill="#91A4BE"/>
+      <circle cx="748" cy="163" r="4" fill="#91A4BE"/>
+      <circle cx="761" cy="163" r="4" fill="#91A4BE"/>
+      <path d="M739 194h16M763 194h61M739 215h16M763 215h75M739 236h16M763 236h46" stroke="#4CD7E8" stroke-opacity=".72" stroke-width="5" class="round"/>
+      <path d="M739 256h16M763 256h70" stroke="#FF786B" stroke-width="5" class="round"/>
+      <path d="M848 247v18M839 256h18" stroke="#FF786B" stroke-width="3" class="round"/>
+    </g>
+
+    <g class="sans" aria-label="PR 143 ownership">
+      <path d="M890 174H1150M890 204H1150M890 234H1150" stroke="#91A4BE" stroke-opacity=".2"/>
+      <text x="890" y="169" fill="#91A4BE" class="label">WORKSPACE</text>
+      <text x="1026" y="169" fill="#F5F8FC" class="value">OWNED</text>
+      <text x="890" y="199" fill="#91A4BE" class="label">GIT</text>
+      <text x="1026" y="199" fill="#4CD7E8" class="value">PR/143</text>
+      <text x="890" y="229" fill="#91A4BE" class="label">SERVICE</text>
+      <text x="1026" y="229" fill="#FF786B" class="value">FAILED</text>
+      <text x="890" y="259" fill="#91A4BE" class="label">STATE</text>
+      <text x="1026" y="259" fill="#FF786B" class="value">CONTAINED</text>
+    </g>
+  </g>
+
+  <!-- Release pod with an independently pinned older toolchain -->
+  <g role="group" aria-label="Release pod with older toolchain, ready" filter="url(#pod-shadow)">
+    <rect x="212" y="312" width="470" height="204" rx="20" fill="url(#pod-surface)" stroke="#4CD7E8" stroke-opacity=".62" stroke-width="2"/>
+    <path d="M214 348V332a18 18 0 0 1 18-18h28" fill="none" stroke="#4CD7E8" stroke-width="4" class="round"/>
+    <g class="sans">
+      <text x="234" y="345" class="pod-title">
+        <tspan fill="#F5F8FC">RELEASE</tspan>
+        <tspan fill="#91A4BE"> · OLDER TOOLCHAIN</tspan>
+      </text>
+      <rect x="577" y="324" width="84" height="30" rx="15" fill="#B8F05A" fill-opacity=".14" stroke="#B8F05A"/>
+      <circle cx="593" cy="339" r="5" fill="#B8F05A"/>
+      <text x="605" y="346" fill="#B8F05A" class="value">READY</text>
+    </g>
+
+    <g aria-label="Pinned toolchain preview">
+      <rect x="232" y="366" width="150" height="126" rx="13" fill="#09111F" stroke="#91A4BE" stroke-opacity=".38"/>
+      <path d="M253 465h108M263 443h88M274 421h66M285 399h44" fill="none" stroke="#91A4BE" stroke-width="12" class="round"/>
+      <path d="M253 465h47M263 443h38M274 421h28M285 399h18" fill="none" stroke="#4CD7E8" stroke-width="12" class="round"/>
+      <circle cx="338" cy="399" r="8" fill="#B8F05A"/>
+      <path d="M338 382v9M338 407v9M321 399h9M346 399h9" stroke="#B8F05A" stroke-width="3" class="round"/>
+    </g>
+
+    <g class="sans" aria-label="Release ownership">
+      <path d="M402 392H662M402 422H662M402 452H662" stroke="#91A4BE" stroke-opacity=".2"/>
+      <text x="402" y="387" fill="#91A4BE" class="label">WORKSPACE</text>
+      <text x="538" y="387" fill="#F5F8FC" class="value">OWNED</text>
+      <text x="402" y="417" fill="#91A4BE" class="label">GIT</text>
+      <text x="538" y="417" fill="#4CD7E8" class="value">RELEASE</text>
+      <text x="402" y="447" fill="#91A4BE" class="label">SERVICE</text>
+      <text x="538" y="447" fill="#B8F05A" class="value">READY</text>
+      <text x="402" y="477" fill="#91A4BE" class="label">STATE</text>
+      <text x="538" y="477" fill="#F5F8FC" class="value">PINNED</text>
+    </g>
+  </g>
+
+  <!-- Project B terminal pod -->
+  <g role="group" aria-label="Project B terminal pod, ready" filter="url(#pod-shadow)">
+    <rect x="700" y="312" width="470" height="204" rx="20" fill="url(#pod-surface)" stroke="#4CD7E8" stroke-opacity=".62" stroke-width="2"/>
+    <path d="M702 348V332a18 18 0 0 1 18-18h28" fill="none" stroke="#4CD7E8" stroke-width="4" class="round"/>
+    <g class="sans">
+      <text x="722" y="345" class="pod-title">
+        <tspan fill="#F5F8FC">PROJECT B</tspan>
+        <tspan fill="#91A4BE"> · TERMINAL</tspan>
+      </text>
+      <rect x="1065" y="324" width="84" height="30" rx="15" fill="#B8F05A" fill-opacity=".14" stroke="#B8F05A"/>
+      <circle cx="1081" cy="339" r="5" fill="#B8F05A"/>
+      <text x="1093" y="346" fill="#B8F05A" class="value">READY</text>
+    </g>
+
+    <g aria-label="Terminal preview">
+      <rect x="720" y="366" width="150" height="126" rx="13" fill="#09111F" stroke="#91A4BE" stroke-opacity=".38"/>
+      <path d="M720 391h150" stroke="#91A4BE" stroke-opacity=".34"/>
+      <circle cx="735" cy="379" r="4" fill="#FF786B"/>
+      <circle cx="748" cy="379" r="4" fill="#B8F05A"/>
+      <circle cx="761" cy="379" r="4" fill="#4CD7E8"/>
+      <g class="mono" font-size="18" font-weight="700">
+        <text x="738" y="418" fill="#4CD7E8">&gt;</text>
+        <text x="738" y="446" fill="#4CD7E8">&gt;</text>
+        <text x="738" y="474" fill="#B8F05A">&gt;</text>
+      </g>
+      <path d="M760 412h72M760 440h51M760 468h82" stroke="#91A4BE" stroke-width="5" class="round"/>
+      <path d="M818 440h25M827 468h19" stroke="#B8F05A" stroke-width="5" class="round"/>
+    </g>
+
+    <g class="sans" aria-label="Project B ownership">
+      <path d="M890 392H1150M890 422H1150M890 452H1150" stroke="#91A4BE" stroke-opacity=".2"/>
+      <text x="890" y="387" fill="#91A4BE" class="label">WORKSPACE</text>
+      <text x="1026" y="387" fill="#F5F8FC" class="value">OWNED</text>
+      <text x="890" y="417" fill="#91A4BE" class="label">GIT</text>
+      <text x="1026" y="417" fill="#4CD7E8" class="value">PROJECT-B</text>
+      <text x="890" y="447" fill="#91A4BE" class="label">SERVICE</text>
+      <text x="1026" y="447" fill="#B8F05A" class="value">READY</text>
+      <text x="890" y="477" fill="#91A4BE" class="label">STATE</text>
+      <text x="1026" y="477" fill="#F5F8FC" class="value">SAVED</text>
+    </g>
+  </g>
+</svg>

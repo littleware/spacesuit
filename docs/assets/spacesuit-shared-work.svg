@@ -1,0 +1,236 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" role="img" aria-labelledby="shared-work-title shared-work-desc">
+  <title id="shared-work-title">One shared workspace for you and your agent</title>
+  <desc id="shared-work-desc">A developer editor and an agent terminal work live inside one shared workspace centered on a common Git core. Browser, app, database, and test services connect beneath it. No copy, export, or sync is needed.</desc>
+
+  <defs>
+    <linearGradient id="background" x1="80" y1="0" x2="1120" y2="500" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#09111F"/>
+      <stop offset="0.52" stop-color="#0C1729"/>
+      <stop offset="1" stop-color="#09111F"/>
+    </linearGradient>
+    <linearGradient id="surface" x1="52" y1="72" x2="1148" y2="330" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#14233A"/>
+      <stop offset="0.5" stop-color="#101E33"/>
+      <stop offset="1" stop-color="#14233A"/>
+    </linearGradient>
+    <linearGradient id="core-surface" x1="430" y1="98" x2="770" y2="314" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#192B46"/>
+      <stop offset="1" stop-color="#101C30"/>
+    </linearGradient>
+    <linearGradient id="live-path" x1="340" y1="0" x2="860" y2="0" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4CD7E8"/>
+      <stop offset="0.5" stop-color="#B8F05A"/>
+      <stop offset="1" stop-color="#FF786B"/>
+    </linearGradient>
+    <linearGradient id="service-path" x1="160" y1="0" x2="1040" y2="0" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4CD7E8"/>
+      <stop offset="0.45" stop-color="#91A4BE"/>
+      <stop offset="0.7" stop-color="#B8F05A"/>
+      <stop offset="1" stop-color="#FF786B"/>
+    </linearGradient>
+    <radialGradient id="core-halo">
+      <stop stop-color="#4CD7E8" stop-opacity="0.2"/>
+      <stop offset="0.55" stop-color="#B8F05A" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#09111F" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="quiet-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#91A4BE" stroke-opacity="0.07" stroke-width="1"/>
+      <circle cx="1" cy="1" r="1" fill="#91A4BE" fill-opacity="0.12"/>
+    </pattern>
+    <filter id="soft-shadow" x="-20%" y="-30%" width="140%" height="170%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#020611" flood-opacity="0.55"/>
+    </filter>
+    <filter id="cyan-glow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="lime-glow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="500" rx="24" fill="url(#background)"/>
+  <rect width="1200" height="500" rx="24" fill="url(#quiet-grid)"/>
+  <ellipse cx="600" cy="205" rx="310" ry="188" fill="url(#core-halo)"/>
+
+  <text x="600" y="38" fill="#F5F8FC" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="26" font-weight="700" letter-spacing="3" text-anchor="middle">ONE SHARED WORKSPACE</text>
+
+  <g filter="url(#soft-shadow)">
+    <rect x="30" y="58" width="1140" height="282" rx="30" fill="url(#surface)" stroke="#36506E" stroke-width="2"/>
+    <path d="M58 59H1142" fill="none" stroke="url(#live-path)" stroke-width="2" stroke-linecap="round" opacity="0.85"/>
+  </g>
+
+  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif">
+    <circle cx="61" cy="82" r="5" fill="#B8F05A" filter="url(#lime-glow)"/>
+    <text x="75" y="88" fill="#B8F05A" font-size="18" font-weight="700" letter-spacing="2">LIVE NOW</text>
+  </g>
+
+  <!-- Continuous presence paths: live shared state, intentionally without arrows. -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M359 178C385 178 391 167 420 167" stroke="#4CD7E8" stroke-width="3" opacity="0.9"/>
+    <path d="M359 206H420" stroke="url(#live-path)" stroke-width="4"/>
+    <path d="M359 234C385 234 391 245 420 245" stroke="#91A4BE" stroke-width="2" opacity="0.55"/>
+    <path d="M780 167C809 167 815 178 841 178" stroke="#91A4BE" stroke-width="2" opacity="0.55"/>
+    <path d="M780 206H841" stroke="url(#live-path)" stroke-width="4"/>
+    <path d="M780 245C809 245 815 234 841 234" stroke="#FF786B" stroke-width="3" opacity="0.9"/>
+  </g>
+  <g>
+    <circle cx="390" cy="206" r="7" fill="#09111F" stroke="#4CD7E8" stroke-width="3" filter="url(#cyan-glow)"/>
+    <circle cx="810" cy="206" r="7" fill="#09111F" stroke="#FF786B" stroke-width="3"/>
+  </g>
+
+  <!-- You: editor pane. -->
+  <g filter="url(#soft-shadow)">
+    <rect x="55" y="101" width="325" height="208" rx="20" fill="#0D192A" stroke="#31506A" stroke-width="2"/>
+    <path d="M55 145H380" stroke="#31506A" stroke-width="2"/>
+  </g>
+  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif">
+    <circle cx="78" cy="123" r="6" fill="#4CD7E8" filter="url(#cyan-glow)"/>
+    <text x="94" y="130" fill="#F5F8FC" font-size="18" font-weight="700" letter-spacing="1.6">YOU · EDITOR</text>
+  </g>
+  <g fill="none" stroke-linecap="round">
+    <path d="M331 120H342" stroke="#91A4BE" stroke-width="3"/>
+    <path d="M350 120H361" stroke="#91A4BE" stroke-width="3" opacity="0.55"/>
+  </g>
+  <g>
+    <rect x="76" y="164" width="5" height="122" rx="2.5" fill="#243A55"/>
+    <rect x="94" y="163" width="82" height="8" rx="4" fill="#4CD7E8"/>
+    <rect x="184" y="163" width="56" height="8" rx="4" fill="#91A4BE" opacity="0.7"/>
+
+    <rect x="109" y="187" width="65" height="8" rx="4" fill="#B8F05A"/>
+    <rect x="182" y="187" width="110" height="8" rx="4" fill="#F5F8FC" opacity="0.82"/>
+
+    <rect x="109" y="211" width="37" height="8" rx="4" fill="#FF786B"/>
+    <rect x="154" y="211" width="145" height="8" rx="4" fill="#4CD7E8" opacity="0.78"/>
+
+    <rect x="94" y="235" width="124" height="8" rx="4" fill="#F5F8FC" opacity="0.72"/>
+    <rect x="226" y="235" width="78" height="8" rx="4" fill="#B8F05A" opacity="0.9"/>
+
+    <rect x="109" y="259" width="88" height="8" rx="4" fill="#91A4BE" opacity="0.74"/>
+    <rect x="205" y="259" width="52" height="8" rx="4" fill="#4CD7E8"/>
+
+    <rect x="299" y="205" width="3" height="21" rx="1.5" fill="#F5F8FC" filter="url(#cyan-glow)"/>
+    <circle cx="302" cy="281" r="6" fill="#4CD7E8"/>
+    <circle cx="302" cy="281" r="11" fill="none" stroke="#4CD7E8" stroke-opacity="0.24" stroke-width="2"/>
+  </g>
+
+  <!-- Agent: terminal pane. -->
+  <g filter="url(#soft-shadow)">
+    <rect x="820" y="101" width="325" height="208" rx="20" fill="#0D192A" stroke="#31506A" stroke-width="2"/>
+    <path d="M820 145H1145" stroke="#31506A" stroke-width="2"/>
+  </g>
+  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif">
+    <circle cx="843" cy="123" r="6" fill="#FF786B"/>
+    <text x="859" y="130" fill="#F5F8FC" font-size="18" font-weight="700" letter-spacing="1.35">AGENT · TERMINAL</text>
+  </g>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M1088 120L1094 126L1088 132" stroke="#B8F05A" stroke-width="2.5"/>
+    <path d="M1100 132H1110" stroke="#91A4BE" stroke-width="2.5"/>
+  </g>
+  <g>
+    <path d="M845 166L853 174L845 182" fill="none" stroke="#B8F05A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="865" y="169" width="96" height="8" rx="4" fill="#F5F8FC" opacity="0.86"/>
+    <rect x="969" y="169" width="74" height="8" rx="4" fill="#4CD7E8"/>
+
+    <rect x="866" y="195" width="48" height="8" rx="4" fill="#91A4BE" opacity="0.72"/>
+    <rect x="922" y="195" width="127" height="8" rx="4" fill="#B8F05A" opacity="0.88"/>
+
+    <path d="M845 218L853 226L845 234" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="865" y="221" width="142" height="8" rx="4" fill="#F5F8FC" opacity="0.78"/>
+
+    <rect x="866" y="247" width="102" height="8" rx="4" fill="#FF786B" opacity="0.9"/>
+    <rect x="976" y="247" width="58" height="8" rx="4" fill="#91A4BE" opacity="0.68"/>
+
+    <rect x="866" y="273" width="132" height="8" rx="4" fill="#4CD7E8" opacity="0.72"/>
+    <rect x="1007" y="270" width="3" height="15" rx="1.5" fill="#B8F05A" filter="url(#lime-glow)"/>
+    <circle cx="1098" cy="281" r="6" fill="#FF786B"/>
+    <circle cx="1098" cy="281" r="11" fill="none" stroke="#FF786B" stroke-opacity="0.24" stroke-width="2"/>
+  </g>
+
+  <!-- Shared workspace and Git core. -->
+  <g filter="url(#soft-shadow)">
+    <rect x="408" y="91" width="384" height="229" rx="26" fill="url(#core-surface)" stroke="url(#live-path)" stroke-width="2"/>
+  </g>
+  <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif">
+    <text x="600" y="124" fill="#F5F8FC" font-size="20" font-weight="700" letter-spacing="2.2" text-anchor="middle">SHARED WORKSPACE</text>
+  </g>
+
+  <path d="M477 175V165C477 156 484 149 493 149H548L566 166H707C716 166 723 173 723 182V291C723 300 716 307 707 307H493C484 307 477 300 477 291Z" fill="#0B1728" stroke="#36506E" stroke-width="2"/>
+  <path d="M477 176H723" stroke="#36506E" stroke-width="2"/>
+
+  <g fill="none" stroke-linecap="round">
+    <path d="M496 217H546" stroke="#4CD7E8" stroke-width="3"/>
+    <path d="M654 217H704" stroke="#FF786B" stroke-width="3"/>
+    <circle cx="496" cy="217" r="6" fill="#09111F" stroke="#4CD7E8" stroke-width="3"/>
+    <circle cx="704" cy="217" r="6" fill="#09111F" stroke="#FF786B" stroke-width="3"/>
+  </g>
+
+  <circle cx="600" cy="217" r="58" fill="#09111F" stroke="#29425E" stroke-width="2"/>
+  <circle cx="600" cy="217" r="48" fill="none" stroke="url(#live-path)" stroke-width="2" stroke-dasharray="3 8"/>
+  <circle cx="600" cy="217" r="35" fill="#101E33" stroke="#36506E" stroke-width="2"/>
+
+  <g fill="none" stroke-width="3" stroke-linecap="round">
+    <path d="M600 216L578 195" stroke="#4CD7E8"/>
+    <path d="M600 216L625 194" stroke="#B8F05A"/>
+    <path d="M600 216V243" stroke="#FF786B"/>
+  </g>
+  <g>
+    <circle cx="600" cy="216" r="7" fill="#F5F8FC"/>
+    <circle cx="578" cy="195" r="7" fill="#4CD7E8" filter="url(#cyan-glow)"/>
+    <circle cx="625" cy="194" r="7" fill="#B8F05A" filter="url(#lime-glow)"/>
+    <circle cx="600" cy="243" r="7" fill="#FF786B"/>
+  </g>
+  <text x="600" y="294" fill="#F5F8FC" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="700" letter-spacing="2" text-anchor="middle">GIT CORE</text>
+
+  <!-- Shared service rail. -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M600 320V356" stroke="#B8F05A" stroke-width="3"/>
+    <path d="M220 356H980" stroke="url(#service-path)" stroke-width="3"/>
+    <path d="M220 356V377M470 356V377M730 356V377M980 356V377" stroke="#91A4BE" stroke-width="2"/>
+  </g>
+  <g>
+    <circle cx="220" cy="356" r="5" fill="#4CD7E8"/>
+    <circle cx="470" cy="356" r="5" fill="#91A4BE"/>
+    <circle cx="600" cy="356" r="7" fill="#B8F05A" filter="url(#lime-glow)"/>
+    <circle cx="730" cy="356" r="5" fill="#B8F05A"/>
+    <circle cx="980" cy="356" r="5" fill="#FF786B"/>
+  </g>
+
+  <g fill="#101D31" stroke="#36506E" stroke-width="2">
+    <rect x="120" y="376" width="200" height="60" rx="16"/>
+    <rect x="370" y="376" width="200" height="60" rx="16"/>
+    <rect x="630" y="376" width="200" height="60" rx="16"/>
+    <rect x="880" y="376" width="200" height="60" rx="16"/>
+  </g>
+
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5">
+    <circle cx="153" cy="406" r="13" stroke="#4CD7E8"/>
+    <path d="M140 406H166M153 393C157 397 159 401 159 406C159 411 157 415 153 419M153 393C149 397 147 401 147 406C147 411 149 415 153 419" stroke="#4CD7E8"/>
+
+    <rect x="398" y="393" width="26" height="26" rx="6" stroke="#91A4BE"/>
+    <path d="M405 400H411V406H405ZM414 400H420V406H414ZM405 409H411V415H405ZM414 409H420V415H414Z" fill="#91A4BE" stroke="none"/>
+
+    <path d="M663 396C663 391 673 389 681 389C689 389 699 391 699 396V416C699 421 689 423 681 423C673 423 663 421 663 416Z" stroke="#B8F05A"/>
+    <path d="M663 396C663 401 673 403 681 403C689 403 699 401 699 396M663 406C663 411 673 413 681 413C689 413 699 411 699 406" stroke="#B8F05A"/>
+
+    <circle cx="913" cy="406" r="14" stroke="#FF786B"/>
+    <path d="M906 406L911 411L920 401" stroke="#FF786B"/>
+  </g>
+
+  <g fill="#F5F8FC" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="700" letter-spacing="1.4">
+    <text x="178" y="413">BROWSER</text>
+    <text x="439" y="413">APP</text>
+    <text x="713" y="413">DATABASE</text>
+    <text x="943" y="413">TESTS</text>
+  </g>
+
+  <path d="M338 452H862" stroke="#36506E" stroke-width="1.5" stroke-linecap="round"/>
+  <text x="600" y="484" fill="#F5F8FC" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="20" font-weight="800" letter-spacing="3.2" text-anchor="middle">NO COPY · NO EXPORT · NO SYNC</text>
+</svg>
