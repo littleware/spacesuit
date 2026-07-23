@@ -1,5 +1,9 @@
 # Command-line reference
 
+> [!NOTE]
+> This page defines the target release interface. No current Spacesuit binary
+> implements it yet; see [product status](../project/status.md).
+
 `spacesuit` is a native host controller. It prepares, verifies, and operates the
 environment, then launches the official Codex client for interactive work. It
 does not replace the Codex terminal interface.
@@ -28,6 +32,10 @@ chooses a reviewed replacement. The generated
 compatibility checks without creating provider resources or resolving secret
 bytes. Successful output includes a stable plan fingerprint used to bind later
 mutating operations.
+
+Initialization may suggest a host Git author identity, but it does not accept
+one implicitly. Git transport authentication, commit author identity, and
+agent attribution are separate reviewed settings.
 
 ## Start and editor attachment
 
@@ -99,6 +107,8 @@ environments. They do not start a runtime to make the result look healthier.
 | Command | Purpose |
 | --- | --- |
 | `spacesuit stop` | Stop selected compute while preserving declared state |
+| `spacesuit workspace refresh preview` | Resolve the configured moving ref and show the candidate Git transition without fetching into or mutating `/workspace` |
+| `spacesuit workspace refresh apply` | Apply the exact accepted refresh preview when current workspace and remote state still match it |
 | `spacesuit checkpoint` | Record durable workspace and selected state |
 | `spacesuit export` | Copy selected state scopes to a user destination |
 | `spacesuit auth refresh` | Atomically refresh configured credential projections |
@@ -110,11 +120,27 @@ environments. They do not start a runtime to make the result look healthier.
 `stop` is not `remove`. Compute may be replaceable while the workspace,
 Codex-session state, service data, private engine, or registry remains durable.
 
-Destructive commands always have a read-only preview. Interactive apply asks
-for confirmation of the exact operation, scope, plan fingerprint, and object
-set. Noninteractive apply requires an explicit authorization produced for that
-same preview. Reusing authorization for another scope or after the candidate
-set changes is rejected.
+Workspace refresh applies only to a dedicated remote workspace selected by a
+branch, tag, provider-qualified pull request, or explicit moving ref. A tag is
+therefore pinned to its acquired commit until an explicit refresh accepts a
+moved target; Spacesuit never assumes that a remote tag is immutable. Refresh
+never runs as a side effect of `start`, `open`, attach, resume, image
+replacement, or host restart. Preview records the old acquired commit, newly
+resolved candidate, remote observation, history relationship, and local Git
+state. Apply refuses if the workspace is dirty, contains an unfinished Git
+operation or unpublished commit, the remote candidate changed, or the preview
+no longer matches. It does not stash, clean, reset, rebase, force-push, or
+discard.
+
+A reusable worker lease does not use refresh; it acquires its declared
+revision into a new lease-scoped workspace. A local-only workspace has no
+configured remote selector and therefore cannot be refreshed.
+
+Destructive commands and workspace refresh always have a read-only preview.
+Interactive apply asks for confirmation of the exact operation, scope, plan
+fingerprint, candidate state, and object set. Noninteractive apply requires an
+explicit authorization produced for that same preview. Reusing authorization
+for another scope or after the candidate set changes is rejected.
 
 ## Updates
 
@@ -132,8 +158,27 @@ before activation. No command silently enables automatic installation.
 ## Selecting a scope
 
 Commands operate at one closed scope: global, project, or environment. Project
-discovery starts from `spacesuit.yaml`; selectors can choose a configured
-environment or revision, but cannot fabricate a project identity or target.
+discovery starts from `spacesuit.yaml`.
+
+| Selector | Meaning |
+| --- | --- |
+| `--project PATH` | Use the directory containing one exact `spacesuit.yaml` instead of upward discovery from the current directory |
+| `--revision ID` | Select one revision already declared under `workspace.revisions` |
+| `--environment ID` | Select one existing stable environment identity returned by `list` or `status` |
+
+Omitting `--revision` is valid when the workspace has one implicit `default`
+revision or the command is not revision-specific. An unknown revision ID is
+invalid. Selecting an existing environment verifies that its stored project,
+revision, and plan identities still match the loaded project contract.
+Conflicting selectors are rejected rather than resolved by precedence.
+
+Repository URLs, arbitrary refs, pull-request numbers, and local-only mode live
+in configuration rather than CLI overrides. A pull request is
+provider-qualified and includes the provider-side reference required to
+resolve it. When a source host has no supported pull-request mapping, the
+project uses an explicit remote ref instead of a guessed numeric convention.
+Revision selection cannot change capabilities, credentials, backend,
+environment, lifecycle, or targets.
 
 Mutations use the minimum lock. Unrelated environments remain operable while a
 single revision starts or recovers. Allocation operations serialize only the

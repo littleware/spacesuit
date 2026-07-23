@@ -110,7 +110,7 @@ capabilities:
           host:
             address:
               family: ipv4
-              value: 127.0.0.1
+              address: 127.0.0.1
             port: auto
 ```
 

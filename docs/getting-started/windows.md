@@ -1,10 +1,14 @@
 # Windows
 
-Spacesuit runs as a native Windows 11 x64 process. The official Codex client
-also runs natively when the native Codex path is selected. Development
-environments use Docker Desktop in Linux-container mode. Running only the
-client or controller inside WSL is a different host boundary and is not
-treated as native Windows behavior.
+> [!NOTE]
+> This page defines the target Windows support contract. No installable or
+> qualified Spacesuit release exists yet; see [product status](../project/status.md).
+
+The finished Spacesuit product runs as a native Windows 11 x64 process. The
+official Codex client also runs natively when the native Codex path is
+selected. Development environments use Docker Desktop in Linux-container
+mode. Running only the client or controller inside WSL is a different host
+boundary and is not treated as native Windows behavior.
 
 ## Prerequisites
 

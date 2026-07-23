@@ -100,8 +100,11 @@ The complete path is:
 3. `initializeCommand` invokes `spacesuit start` on the host.
 4. Spacesuit validates `spacesuit.yaml`, resolves the environment identity,
    checks the selected Docker context, and realizes the redacted plan.
-5. The configured repository is cloned into the owned `/workspace` volume, or
-   an empty local-only Git repository is initialized there.
+5. If the selected workspace does not exist, Spacesuit acquires its configured
+   revision into new owned `/workspace` storage or initializes an empty
+   local-only repository. Starting an existing dedicated environment preserves
+   its managed Git state; a reusable lease always receives new workspace
+   storage.
 6. Environment setup, required services, access controls, and readiness checks
    complete.
 7. The extension attaches, installs its environment-side server and selected
@@ -109,6 +112,24 @@ The complete path is:
 
 The host project window is only the launch point. The reopened window operates
 on the managed repository inside the environment.
+
+## Environment briefing
+
+Spacesuit generates a redacted human briefing and machine manifest from the
+resolved plan. They summarize the environment identity, workspace and resolved
+ref, tool checks, services, durability, and effective capabilities. They omit
+credential and secret source names, secret values, and host paths. Terminals,
+tasks, editor extensions, and other environment-side CLIs can discover the
+controller-owned paths through `SPACESUIT_CONTEXT` and
+`SPACESUIT_CONTEXT_JSON`.
+
+For native Codex, Spacesuit passes only a short pointer to the human briefing
+through an official additional-instructions or configuration surface supported
+by the selected release. It does not add to or edit the repository's
+`AGENTS.md`. `environment.briefing.codexDelivery` decides whether delivery is
+`required`, `best-effort`, or `disabled`. An unknown or unsupported upstream
+surface blocks readiness only in `required` mode; best-effort mode reports the
+omission and leaves the manifests available to environment-side tools.
 
 ## Choose where the agent terminal runs
 
@@ -240,7 +261,7 @@ restore a grant denied by an ancestor.
 
 | Dev Container or Compose request | Required Spacesuit grant |
 | --- | --- |
-| Host bind in `mounts`, `workspaceMount`, or a service volume | Exact copied, live read-only, or read-write host-input grant |
+| Host bind in `mounts`, `workspaceMount`, or a service volume | Exact copied, `liveReadOnly`, or `liveWritable` host-input grant |
 | Docker socket or named pipe | Explicit `engines.host.access: allow` and exact endpoint |
 | `forwardPorts` or a Compose host port | Matching ingress publication |
 | External network or host route | Matching network capability |
@@ -249,9 +270,21 @@ restore a grant denied by an ancestor.
 | Secret-bearing environment value or file | Opaque configured credential binding |
 | Shared cache, volume, or service network | Matching sharing grant |
 
-The managed `/workspace` mount is always Spacesuit-owned durable state. A
-project-supplied `workspaceMount` that binds or copies the host checkout is
-invalid.
+The managed `/workspace` mount is always Spacesuit-owned state: durable in a
+dedicated environment and fresh lease-scoped ephemeral state in a reusable
+worker. A project-supplied `workspaceMount` that binds or copies the host
+checkout is invalid.
+
+An ordinary read-write bind is valid only when it matches one enabled
+`hostInputs.liveWritable` item with `acknowledgeHostMutation: true`. The plan
+and authority report show its redacted host source identity, environment
+target, lifetime, runtime mechanism, and broad write-back residual. Before
+editor or agent attachment, the backend must inspect the exact realized mount
+and negative-test undeclared, adjacent, and live-read-only controller-owned
+canaries from every governed service origin. Unverifiable origin coverage or a
+broader realized path fails closed. A writable grant can target a deliberate
+exchange path; it still cannot make the host checkout the managed workspace or
+cover `/workspace`, `.git`, credential state, or controller-owned paths.
 
 Raw `runArgs`, Compose fragments, or Features are not trusted merely because
 they use standard Dev Container syntax. Spacesuit compiles their effects into

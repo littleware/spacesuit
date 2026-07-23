@@ -8,6 +8,47 @@ skills, and MCP servers without installing them across the developer's host.
 These inputs improve capability inside the boundary. They do not grant access
 outside it.
 
+## Environment briefing
+
+Every admitted environment exposes a generated, read-only briefing at
+`/run/spacesuit/context/environment.md` and the equivalent typed data at
+`/run/spacesuit/context/environment.json`. The briefing gives an agent or human
+the operational facts that are otherwise easy to miss:
+
+- stable project, environment, workspace, and selected-revision identities;
+- the current plan fingerprint and whether realized state still matches it;
+- available tools, required checks, services, and health;
+- workspace and state durability rules;
+- effective capability groups, including broad grants and disabled subtrees;
+- safe inspection, refresh, checkpoint, and recovery commands; and
+- paths to richer redacted status and evidence.
+
+The briefing contains no secret bytes, secret-source handles, host-native
+paths, raw runtime metadata, or unredacted credential and network details. It
+is generated from the accepted plan and observed state, not from workload
+claims. The environment cannot edit the authoritative copy, and the generated
+files do not appear in the managed repository or Git status.
+
+`SPACESUIT_CONTEXT` and `SPACESUIT_CONTEXT_JSON` expose the two paths to
+environment-side processes. For the native Codex path, Spacesuit can supply a
+short pointer through an official supported additional-instructions
+configuration surface; it does not edit `AGENTS.md`, replace Codex base
+instructions, or place generated instructions in the repository.
+
+`environment.briefing.codexDelivery` decides whether that pointer is
+`required`, `best-effort`, or `disabled`. Required delivery makes a Codex
+release without a supported pointer surface incompatible and blocks
+attachment. Best-effort delivery, the default, keeps the generated files and
+reports pointer support honestly without treating this non-authority-bearing
+convenience as an admission control. Disabled delivery never adds the pointer.
+Other environment-side CLIs receive the paths but read them only when their
+project-owned configuration or instructions request it.
+
+The files are republished atomically after a successful reconcile, capability
+change, credential-status change, or verification transition. A stale
+briefing remains visibly stale and cannot be used as proof that a denied path
+is currently enforced.
+
 ## System and language tools
 
 Put stable operating-system packages and large toolchains in the environment

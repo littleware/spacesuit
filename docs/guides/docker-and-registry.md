@@ -21,12 +21,27 @@ durability, resource, network, and registry configuration.
 
 ```yaml
 capabilities:
+  credentials:
+    enabled: true
+    secrets:
+      enabled: true
+      items:
+        - id: development-registry-auth
+          source:
+            kind: generator
+            generator: random-token
+          target:
+            kind: provider
+            provider: registry
+            consumer: development
+          lifetime: environment
   engines:
     enabled: true
     host:
       access: deny
     private:
       enabled: true
+      mechanism: rootless
       lifecycle: replaceable
       resources:
         cpu: "2"
@@ -79,6 +94,49 @@ storage scope, network, address, resource budget, and cleanup receipt. Its
 workloads are governed origins: network controls and enforcement-health
 handling cover them as well as the primary environment.
 
+Private does not mean unprivileged. The request selects one exact
+release-supported mechanism:
+
+- `rootless` receives no outer runtime privilege. Its feature and performance
+  limits are reported by preflight and cannot be bypassed by silently choosing
+  a privileged daemon.
+- `privileged` requires a matching enabled privilege leaf and an explicit
+  `acknowledgeOuterPrivilege: true` on the private-engine record. The plan
+  reports the exact added capabilities, namespaces, devices, mounts, and
+  residual host/runtime authority.
+
+The private-engine portion of a privileged request is:
+
+```yaml
+capabilities:
+  engines:
+    enabled: true
+    host:
+      access: deny
+    private:
+      enabled: true
+      mechanism: privileged
+      acknowledgeOuterPrivilege: true
+```
+
+This acknowledgement alone grants nothing: a privilege item scoped to the
+private-engine component must also be enabled. Conversely, that privilege item
+does not select or enable an engine.
+
+The backend records and inspects the realized mechanism. Rootless admission
+also runs negative probes from the primary environment and a subordinate
+engine workload for an undeclared host-engine endpoint, host namespace, mount,
+device, and added capability. Unavailable inspection or an unexpected success
+rejects the rootless claim. If a privileged private engine can bypass a
+requested filesystem, network, device, process, or host-engine denial,
+Spacesuit marks that denial unavailable and rejects the combination. It does
+not describe an engine as isolated merely because its daemon and storage have
+a project-specific name.
+
+A private engine is subordinate local container tooling. It does not create or
+manage an internal Kubernetes cluster, move the primary environment, workspace,
+Codex harness, or session, or change the Docker backend selected for v1.
+
 Durability is explicit:
 
 - `ephemeral` discards images, containers, and volumes with compute;
@@ -113,6 +171,7 @@ capabilities:
       access: deny
     private:
       enabled: true
+      mechanism: rootless
       registries:
         enabled: true
         items:
@@ -120,11 +179,11 @@ capabilities:
             listen:
               address:
                 family: ipv4
-                value: 127.0.0.1
+                address: 127.0.0.1
               port: auto
             lifecycle: replaceable
             authentication:
-              kind: generated
+              credential: development-registry-auth
 ```
 
 ## Builds, services, and Compose-style workloads

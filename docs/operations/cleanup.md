@@ -30,10 +30,13 @@ does not broaden its selection to a similarly named replacement.
 
 ## State scopes matter
 
-Replaceable logs and caches can be reclaimed under retention policy. Workspace,
-Codex-session state, the controller journal, and durable service, engine, or
-registry state require their own exact reset or removal operation. Retention
-classification never implies destructive authority.
+Replaceable logs and caches can be reclaimed under retention policy. A
+dedicated workspace, durable Codex-session state, the controller journal, and
+durable service, engine, or registry state require their own exact reset or
+removal operation. A pool lease workspace becomes eligible only after its run
+has stopped, required results have been published or exported, the lease is
+being released, and exact ownership is proven. Retention classification never
+implies destructive authority.
 
 `spacesuit reset` keeps the environment identity but removes only the selected
 authorized scopes. `spacesuit remove` removes the selected environment and its

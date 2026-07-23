@@ -2,115 +2,123 @@
 
 ## Communication goal
 
-Show a serious, self-contained development system that gives coding agents the
-tools needed for real work while making every connection beyond that system
-explicit. The visual should feel capable and calm, not punitive, toy-like,
-militarized, or falsely invulnerable.
+Spacesuit should look like a serious technical product: capable, calm, local,
+and exact about authority. The visual system must make three ideas legible at a
+glance:
 
-## Metaphor
+1. a complete development environment can give human and agent workflows room
+   to operate;
+2. owner-authored configuration is the sole source of connections outside that
+   environment; and
+3. runtime claims are inspected and actively verified rather than inferred.
 
-The core form is a compact suit helmet and collar: a capable working volume
-with a bright visor. Larger diagrams add authenticated tethers and visible
-ports for host, network, engine, and external-target resources. The suit is a
-life-support work system rather than an astronaut mascot or security shield.
+The diagrams explain product relationships. They are not imagined screenshots
+or decorative scenes.
+
+## Core mark
+
+The mark is a compact technical helmet with an open collar. It represents one
+self-contained development world, not armor, a mascot, or an invulnerability
+claim.
+
+The mark uses four large shapes: shell, visor field, visor signal, and collar.
+The cyan outline preserves recognition on light and dark surfaces. It must
+remain clear at 16, 24, 32, 64, and 128 pixels without relying on internal
+detail.
+
+The helmet form appears only in the mark and hero. Every other asset uses
+editorial grids, rules, and direct relationship diagrams so the metaphor never
+becomes repetitive.
 
 ## Graphic language
 
-- Rounded technical panels, one strong boundary, and generous internal space.
-- Tethers and port gates show explicit connection and direction.
-- Small status lights distinguish verified path, governed connection, warning,
-  and denied state without relying on color alone.
-- Diagrams use labels and simple geometry; decorative assets avoid tiny baked-
-  in explanatory text.
+- A crisp grid with aligned edges and a small number of strong horizontal
+  rules.
+- Generous negative space around titles, labels, and relationship lines.
+- Flat fields, square or lightly rounded outer canvases, and no depth effects.
+- Direct connectors with clear endpoints; dashed lines denote a path that does
+  not cross.
+- Large labels that remain useful after Markdown scaling.
+- Monospace only for literal commands, paths, and configuration filenames.
+- Risk coral appears only for a broad grant, denied path, fault, or enforcement
+  loss.
+- Light and dark canvases may alternate, but the same line weights, type scale,
+  and semantics apply.
 
-## Mark construction
-
-The primary mark uses five large shapes: helmet silhouette, light rim, dark
-visor, cyan visor reflection, and lime collar signal. Connection tethers and
-ports belong to the larger explanatory graphics, where their direction and
-meaning can be labeled. There are no decorative stars, orbit rings, miniature
-sockets, or status-light clusters.
-
-The silhouette must remain recognizable at 16 px and in a single color. Color
-adds hierarchy but does not carry the helmet or collar meaning. The SVG has a
-transparent background so it can sit on cloud, deep-space, or ordinary
-interface surfaces.
+Avoid gradients, glows, shadows, glossy panels, dashboard chrome, decorative
+star fields, fake status widgets, anthropomorphic agents, cute AI imagery,
+padlock shorthand, and miniature explanatory text.
 
 ## Palette
 
 | Token | Value | Purpose |
 | --- | --- | --- |
-| Deep space | `#09111F` | Primary dark field |
-| Panel | `#14233A` | Environment and terminal surfaces |
-| Oxygen cyan | `#4CD7E8` | Trusted connection and focus |
-| Signal lime | `#B8F05A` | Verified or ready state |
-| Warning coral | `#FF786B` | Explicit risk or denied transition |
-| Cloud | `#F5F8FC` | Light text and light-context field |
-| Slate | `#91A4BE` | Secondary text and inactive lines |
+| Ink | `#0B1220` / `#111D2E` / `#314157` | Primary dark field, text, and dark structural rules |
+| Cyan | `#21B8C7` | Controlled path, focus, and active relationship |
+| Slate | `#52667E` / `#8EA0B6` / `#C8D2DE` | Secondary text and light structural lines |
+| Paper | `#F6F8FB` / `#FFFFFF` | Light canvas and high-contrast text |
+| Risk coral | `#F05F55` / `#FFF2F0` | Broad authority, denial, fault, or enforcement loss |
 
-Shapes, labels, and line styles carry meaning in addition to color.
+Ink, cyan, and slate are the core colors. Paper is the neutral surface. Coral
+is the single exceptional accent and must stay sparse.
 
 ## Typography
 
-Use the reader's system sans-serif and monospace stacks. No bundled font or
-external font dependency is part of the identity. The wordmark is ordinary
-text, not a custom glyph that impairs accessibility.
+Use the reader's system sans-serif stack. Use the system monospace stack only
+for commands, paths, and filenames. No font is bundled or fetched.
+
+At canonical width:
+
+- diagram titles are 30–34 px;
+- primary labels are 21–29 px;
+- supporting labels are 17–19 px; and
+- uppercase category labels are 14–16 px with increased tracking.
+
+Do not encode essential meaning only in small uppercase labels.
+
+## Asset roles
+
+- `spacesuit-mark.svg` — the simplified helmet-and-collar identity.
+- `spacesuit-hero.svg` — the only metaphorical scene: one complete controlled
+  project environment with a directly shared workspace and visible configured
+  boundary crossings.
+- `spacesuit-cockpits.svg` — a precise two-by-two comparison of native Codex,
+  VS Code, an in-environment CLI, and headless automation, all converging on
+  the same environment.
+- `spacesuit-shared-work.svg` — human and Codex interfaces using
+  `/workspace + Git` directly, with the same browser, application, database,
+  and tests beneath it.
+- `spacesuit-fleet.svg` — an abstract inventory of independent revisions and
+  state, plus a separate optional flow that leases a worker, runs bounded work,
+  destroys the fresh lease workspace, resets reusable layers, and verifies
+  them before reuse.
+- `spacesuit-connections.svg` — explicit declared grants crossing the
+  capability gate, an honestly broad engine grant, and undeclared paths
+  stopping at the boundary.
+- `spacesuit-architecture.svg` — the canonical technical story:
+  owner contract → redacted plan → managed environment → active verification
+  evidence, with evidence controlling admission and enforcement loss closing
+  gates.
+
+Each asset owns one proposition. No asset should restate another asset's whole
+composition.
+
+## Responsive and accessible rendering
+
+- Every SVG uses a responsive `viewBox`, embedded title and description, and
+  no fixed external dependency.
+- Relationships must remain understandable at a 600 px documentation width.
+- At narrower widths the composition may become an overview, but primary
+  titles and the main relationship must remain recognizable.
+- Dense inventories use repeated geometry and a reading order that matches the
+  DOM order.
+- Markdown alt text describes the relationship rather than the filename.
+- Color is reinforced by labels, line style, width, or an explicit stop mark.
+- No external image, font, stylesheet, script, raster payload, filter, or
+  animation is embedded.
 
 ## Tone
 
-Precise, optimistic, and workmanlike. Avoid fear-based security imagery,
-padlocks as the sole metaphor, exaggerated armor, or claims of invulnerability.
-
-## Asset family
-
-- `spacesuit-mark.svg`: scalable helmet-and-collar mark.
-- `spacesuit-hero.svg`: cinematic overview of one complete project world,
-  shared by a human and agent and entered through familiar cockpits.
-- `spacesuit-cockpits.svg`: terminal, editor, in-editor, and headless doors
-  into the same durable environment.
-- `spacesuit-shared-work.svg`: a human and agent working against one live
-  workspace, Git state, test loop, and service rail without a copy or sync
-  boundary between them.
-- `spacesuit-fleet.svg`: several independent project and pull-request
-  environments observed from one flight deck, including a visibly contained
-  service failure.
-- `spacesuit-connections.svg`: a capable internal work system with narrow,
-  capped, verified, and visibly broad connections beyond its boundary.
-- `spacesuit-architecture.svg`: native editor and Codex interfaces, shared Dev
-  Container, controller, plan, and explicit-adapter diagram for deeper
-  technical documentation.
-
-The system stays diagrammatic, friendly, and technically precise across README,
-documentation, terminal, and release surfaces.
-
-## Narrative sequence
-
-The README illustrations are successive views of one idea rather than
-independent decorations:
-
-1. **Build a world, not a shell.** The hero introduces an entire project
-   workstation inside one recognizable environment.
-2. **Enter through any cockpit.** The same world remains in the center while
-   terminal, editor, combined, and automated interfaces change around it.
-3. **Share the live work.** Human and agent views meet at one workspace and one
-   running system, with no handoff or synchronization step.
-4. **Multiply worlds, not conflicts.** A fleet view gives each project,
-   revision, or pull request its own mutable state and failure boundary.
-5. **Open only deliberate connections.** A cutaway turns outside authority
-   into physical ports whose caps, checks, and widths make their posture
-   legible.
-
-Dark scenes communicate possibility, activity, and scale. Light scenes explain
-relationships and boundaries. A cyan mission path ties the sequence together;
-lime marks ready or verified state, and coral marks a broad grant or contained
-failure.
-
-## Rendering and accessibility
-
-- Primary mark checks run at 16, 24, 32, 64, and 128 px on light and dark
-  backgrounds.
-- Diagram text maintains strong light/dark contrast and uses no external font.
-- SVG titles and descriptions explain relationships that are not obvious from
-  the adjacent prose.
-- Markdown alt text describes meaning rather than repeating filenames.
-- No external image, stylesheet, font, script, or raster payload is embedded.
+Precise, optimistic, and workmanlike. Spacesuit reduces and reports authority;
+it does not promise a sealed or perfect boundary. The imagery should make
+capability and restraint feel complementary rather than punitive.

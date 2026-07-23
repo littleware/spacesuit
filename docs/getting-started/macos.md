@@ -1,8 +1,12 @@
 # macOS
 
-Spacesuit runs natively on Apple Silicon and Intel macOS. Linux development
-environments use an explicitly selected OrbStack or Docker Desktop context.
-The runtime remains separately installed and licensed.
+> [!NOTE]
+> This page defines the target macOS support contract. No installable or
+> qualified Spacesuit release exists yet; see [product status](../project/status.md).
+
+The finished Spacesuit product runs natively on Apple Silicon and Intel macOS.
+Linux development environments use an explicitly selected OrbStack or Docker
+Desktop context. The runtime remains separately installed and licensed.
 
 ## Prerequisites
 

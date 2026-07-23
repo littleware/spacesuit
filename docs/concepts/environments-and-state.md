@@ -9,14 +9,15 @@ keep has an explicit durability contract.
 | Scope | Allowed disposition | Typical contents |
 | --- | --- | --- |
 | `compute` | replaceable, ephemeral | Main runtime and process state |
-| `workspace` | durable | Git checkout, dirty files, untracked files, repository metadata |
-| `codex-session` | durable | Official session state and reconnect metadata |
+| `workspace` | durable in a dedicated environment; lease-scoped ephemeral in a reusable pool | Git checkout, dirty files, untracked files, repository metadata |
+| `codex-session` | durable in a dedicated environment; lease-scoped ephemeral in a reusable pool | Official session state and reconnect metadata |
 | `credentials` | refreshable, ephemeral | Owned snapshots whose source remains external |
 | `caches` | replaceable, ephemeral | Tool and runtime caches |
 | `copied-input` | replaceable, ephemeral | One-way owned host-input snapshots |
 | `runtime-overlay` | replaceable, ephemeral | Mutable runtime filesystem outside named durable state |
 | `service-state` | durable, replaceable, ephemeral | Named project-service data |
 | `controller-journal` | durable | Host-owned operation intent, receipts, and recovery state |
+| `environment-context` | replaceable | Redacted generated environment briefing |
 | `engine` | durable, replaceable, ephemeral | Environment-private engine state |
 | `registry` | durable, replaceable, ephemeral | Environment-private registry images and metadata |
 
@@ -27,13 +28,17 @@ destructive authorization.
 ## Environment lifecycle
 
 - **Create** allocates identities, storage, networks, and compute, then
-  materializes workspace, projections, hooks, services, policy, and Codex.
+  acquires a configured revision into new workspace storage and materializes
+  projections, hooks, services, policy, and Codex.
 - **Stop** leaves no runnable owned compute while preserving every selected
   state scope.
 - **Start** reconciles the same environment identity and reuses durable state.
 - **Detach** disconnects the client without implying stop or state mutation.
 - **Resume** attaches to the existing official session when compatible and
   healthy.
+- **Refresh workspace** explicitly resolves a new remote commit and previews
+  its effect; ordinary start, open, attach, and resume do not fetch or rewrite
+  managed Git state.
 - **Recreate** replaces selected replaceable resources while preserving
   declared durable scopes.
 - **Reset** previews and resets only explicitly named scopes.
@@ -42,6 +47,9 @@ destructive authorization.
 Controller, runtime, or host restart does not turn a dirty workspace into a
 fresh clone. Reconciliation inspects journal intent, provider receipts, and
 actual state before deciding whether to continue, repair, or stop for review.
+An operation that could replace workspace bytes refuses dirty, unfinished, or
+unpublished Git state until it is published, checkpointed, or exported through
+an explicit reviewed path.
 
 ## Ownership
 
@@ -63,14 +71,29 @@ deliberately selected through a secret-aware export channel.
 
 ## Reusable workers
 
-Worker pools lease complete environments. A worker is not returned to the pool
-until every configured resettable scope has been reset and independently
-verified. Dirty workspace, stale credentials, running services, uncertain
-engine state, or failed cleanup quarantines the worker instead of assigning it
-to another run.
+Worker pools lease reusable compute and service capacity, not a prior worker's
+project workspace. Each lease receives empty owned workspace storage and
+acquires its declared remote revision as one exact commit. Workspace,
+credentials, projections, run processes, and ordinary session state are
+lease-scoped. A moving branch or pull request can affect the next lease only;
+it cannot change a running lease.
 
-`service-state` can be included in a pool reset contract;
-`controller-journal` cannot.
+Before release, a lease must either have produced no workspace change or have
+published/exported every result to an explicit destination. Its workspace and
+other lease-only state are then removed and inspected. Every mutable reusable
+layer named by the pool contract is reset and independently verified before
+capacity returns to ready.
+
+Dirty or unpushed work, stale credentials, running processes, uncertain
+workspace removal, uncertain service or engine state, or failed reset
+quarantines the capacity instead of assigning it to another run. The
+host-owned controller journal retains the evidence; it is never reset.
+
+A durable project workspace and durable Codex-session state require a
+dedicated environment. Configurations that combine them with reusable pool
+membership, include either scope in a pool reset, combine a reusable pool with
+local-only mode, or retain mutable reusable state without a complete
+reset-and-verification contract fail validation.
 
 ## Fault behavior
 

@@ -15,11 +15,19 @@ capabilities
 │   ├── copied
 │   ├── generated
 │   ├── liveReadOnly
-│   ├── environment
-│   └── contexts
+│   ├── liveWritable
+│   └── environment
 ├── credentials
-│   ├── secrets
-│   └── authentication
+│   ├── codex
+│   ├── git
+│   │   └── hosts
+│   │       ├── https
+│   │       ├── ssh
+│   │       └── providerCli
+│   ├── contexts
+│   │   ├── kubernetes
+│   │   └── cloud
+│   └── secrets
 ├── network
 │   ├── dns
 │   ├── egress
@@ -48,15 +56,25 @@ dependency or weaken the requested behavior.
 
 ## Omission and explicit decisions
 
+The `capabilities` object is required. Its root `enabled` value defaults true
+when omitted, which is why focused configuration fragments can begin directly
+with one enabled family. Setting the root false suppresses every descendant;
+it does not make malformed descendants valid.
+
 Most omitted capability families resolve disabled. Host container-engine
 access is intentionally different: `capabilities.engines.host.access` must be
-explicitly `allow` or `deny`. This prevents the most consequential local grant
-from changing because of an image, runtime, or platform default.
+explicitly `allow` or `deny`, even when an ancestor suppresses it. This
+prevents the most consequential local grant from changing because of an image,
+runtime, or platform default.
 
 The environment-private engine is a separate decision. It can be enabled while
 host-engine access remains denied, disabled while host access is allowed, or
 combined with either choice. Each outcome has its own reachability and
-ownership proof.
+ownership proof. `private` describes ownership and scope, not the daemon's
+privilege level: a request selects either a supported rootless mechanism or a
+privileged mechanism backed by a separate privilege grant and explicit
+acknowledgement of outer privilege. A runtime cannot silently substitute
+between them.
 
 ## From configuration to proof
 
@@ -104,6 +122,60 @@ A runtime cannot satisfy a denied host engine by substituting a proxy, private
 engine, alternate socket, or credential. A network adapter cannot satisfy a
 route denial with documentation. A target adapter cannot select an ambient
 context when an explicit identity is missing.
+
+## Briefing without authority
+
+The optional `environment.briefing` record controls delivery of redacted
+environment context; it is not a capability leaf. Spacesuit derives human- and
+machine-readable manifests from the resolved plan after validation. They
+identify the environment, workspace and resolved ref, tool-check results,
+services, durability, and effective capability summary without credential or
+secret source names, secret values, or host paths.
+
+Environment-side CLIs discover the controller-owned human and machine
+manifests through `SPACESUIT_CONTEXT` and `SPACESUIT_CONTEXT_JSON`. Native
+Codex receives a short pointer through an official supported
+additional-instructions or configuration surface; Spacesuit does not edit
+repository `AGENTS.md`. A required delivery fails closed when the selected
+Codex release has no recognized compatible surface. Best-effort delivery
+reports that omission without failing the otherwise valid environment.
+Neither mode can add a grant or weaken the authority report.
+
+## External target declarations
+
+`targets` is a separate top-level, closed configuration subtree. It describes
+external systems by stable identity; it does not grant access to them. V1
+accepts typed entries under `targets.kubernetes`. Each entry names the exact
+server and cluster identity, namespace boundary, controller RBAC contract, and
+network-enforcement requirements.
+
+Using a declared target still requires the matching credential-context,
+network, and Kubernetes-identity leaves in the capability tree. An unused
+target declaration performs no source read, credential projection, route
+creation, or target API call. No target entry can select a backend or move the
+environment, workspace, Codex harness, or session out of the local Docker
+environment.
+
+## Live writable host inputs
+
+`hostInputs.liveWritable` is the explicit high-risk exception to the normal
+one-way input model. Each item names one exact host source, one environment
+target, and `acknowledgeHostMutation: true`. A process in any governed workload
+origin that receives the item can create, modify, rename, or delete host
+content inside that source.
+
+The resolved plan and authority report identify the writable grant, its
+redacted source identity, environment target, lifetime, runtime mechanism, and
+residual authority. The backend must prove that the realized mapping is no
+broader than the configured source. Admission includes negative write probes
+against controller-owned undeclared, adjacent, and live-read-only canaries from
+every applicable workload origin. If exact scope, read-only neighbors, or
+origin coverage cannot be inspected and proved, the request fails closed
+before attachment or credential delivery.
+
+The host checkout cannot be mapped as `/workspace`, even through this leaf.
+Writable inputs are for deliberately selected exchange or output locations,
+not a way to replace the managed durable workspace.
 
 ## Changing authority
 

@@ -1,16 +1,25 @@
 # First project journey
 
+> [!IMPORTANT]
+> This page describes the target release journey. No current Spacesuit binary
+> implements it yet. See [project status](../project/status.md).
+
 This walkthrough takes a project from an ordinary host checkout to one managed
 Dev Container that can be entered from an agent terminal, VS Code, an
 environment terminal, or automation. The host checkout supplies project
 metadata and the launch files; it never becomes the environment workspace.
+The controller reads the host-side `spacesuit.yaml` and `.devcontainer/`
+adapter, while `/workspace` receives only the acquired remote revision, an
+empty local-only repository, explicit projections, and work performed inside
+the environment.
 
 ## 1. Check the host
 
-Install the native Spacesuit package and a supported Docker runtime. Add the
-official native Codex CLI when you want the native Codex path. Add VS Code and
-Microsoft's Dev Containers extension when you want the editor path. Agent CLIs
-that will run inside the environment belong in its configured image. Then run:
+For a released build, install the signed native Spacesuit package and a
+supported Docker runtime. Add the official native Codex CLI when you want the
+native Codex path. Add VS Code and Microsoft's Dev Containers extension when
+you want the editor path. Agent CLIs that will run inside the environment
+belong in its configured image. Then run:
 
 ```console
 spacesuit doctor
@@ -35,7 +44,9 @@ spacesuit init
 Initialization may discover the remote, current branch, platform, available
 Docker context, and host Git identity as suggestions. It asks for decisions
 that affect authority, including host-engine access. It never treats discovery
-as permission.
+as permission. Git authentication, commit identity, and agent attribution are
+separate: a discovered author name is recorded only after review, and neither a
+credential nor an account name silently becomes commit attribution.
 
 The command writes:
 
@@ -53,10 +64,17 @@ The Dev Container descriptor is the standard editor entry point. Its
 `initializeCommand` invokes `spacesuit start`, its service is `devcontainer`,
 and its `workspaceFolder` is `/workspace`.
 
+These host control files are not copied into the managed workspace. If the
+selected remote revision tracks files at the same paths, `/workspace` receives
+the versions from that acquired commit; later host edits do not synchronize
+over them.
+
 ## 3. Choose the workspace source
 
 A remote workspace names one HTTPS or SSH Git remote and optionally one branch,
-tag, commit, or pull request:
+tag, commit, provider-qualified pull request, or explicit remote ref. A
+pull-request selector identifies its provider and provider-side reference; use
+an explicit remote ref when no supported provider-qualified selector applies.
 
 ```yaml
 workspace:
@@ -72,6 +90,22 @@ workspace:
 If the ref is omitted, Spacesuit resolves and records the remote's advertised
 default before creating the workspace.
 
+A project that needs several concurrent branches or pull requests can replace
+the single `ref` with a configuration-owned `revisions` list. Each item has a
+stable ID and typed ref under the same repository and outer capability
+contract. Commands select an existing item with `--revision ID`; they cannot
+invent an arbitrary ref. Use a separate project contract when a reviewer,
+author, or other role needs different authority rather than a different
+revision alone.
+
+Initial acquisition resolves the selected branch, tag, pull request, explicit
+remote ref, or advertised default to one exact commit and records both the
+selector and result. Later `start`, `open`, attach, resume, or compute
+replacement preserves that managed Git state even if the remote moves. Moving
+a dedicated workspace to a newer remote commit is a separate explicit refresh
+that previews the old and candidate commits and refuses to overwrite dirty or
+unpublished work.
+
 A local-only workspace starts as an empty managed Git repository:
 
 ```yaml
@@ -84,6 +118,9 @@ environment.
 
 Both modes create `/workspace` in Spacesuit-owned durable state. Neither mode
 binds, copies, imports, or synchronizes the host checkout as the workspace.
+Reusable worker pools are different: they require a reproducible remote
+revision and create a new disposable `/workspace` for every lease. Local-only
+or durable-workspace pool combinations fail validation.
 
 ## 4. Define the development environment
 
@@ -130,6 +167,8 @@ source, target, delivery behavior, lifetime, and applicable workload origins.
 
 - Copy a host file when the environment should receive an isolated snapshot.
 - Use a live read-only input only when current host changes are required.
+- Use a live writable input only for one deliberately selected exchange or
+  output path, with explicit host-mutation acknowledgement.
 - Project a narrowed Git, SSH, cloud, or Kubernetes context instead of copying
   a whole home directory.
 - Deliver secrets through an opaque file, environment, forwarding, stdin, or
@@ -187,14 +226,16 @@ Spacesuit:
 2. verifies the selected Docker context and prerequisites for the requested
    interfaces;
 3. creates owned storage, networks, compute, and project services;
-4. clones the configured repository into `/workspace` or initializes the
-   local-only repository;
+4. on initial creation, clones the configured exact revision into `/workspace`
+   or initializes the local-only repository; an existing dedicated workspace
+   is preserved rather than fetched or reset;
 5. runs environment setup and service health checks;
 6. realizes and inspects the configured outer controls;
 7. runs required allow and denial probes from every governed workload origin;
 8. atomically projects only the credentials needed by the selected interfaces
-   after readiness and policy checks pass; and
-9. admits the requested editor, terminal, or headless attachment.
+   after readiness and policy checks pass;
+9. publishes the redacted human and machine environment briefings; and
+10. admits the requested editor, terminal, or headless attachment.
 
 If creation fails, an interface does not attach to a falsely healthy
 environment. Use `spacesuit status`, `spacesuit logs`, and `spacesuit inspect`
@@ -277,7 +318,9 @@ that agent session. Neither action deletes the environment.
 session state. After `spacesuit start`, the editor and agent interfaces
 reconnect to the same project state. Service data, caches, copied inputs,
 credentials, private-engine data, and registries follow their separately
-declared durability.
+declared durability. Start and resume do not update a branch or pull request;
+use the explicit workspace refresh flow after publishing, checkpointing, or
+exporting any dirty or unpushed work.
 
 Reset and removal always preview every affected scope. Cleanup acts only on
 resources whose ownership Spacesuit can prove.

@@ -78,9 +78,20 @@ cross-revision sharing.
 
 ## Reusable worker pools
 
-A pool amortizes environment startup without treating a used worker as clean.
-Its configuration declares capacity, queue behavior, lease duration,
-heartbeat interval, idle retention, resources, and reset scopes.
+A pool amortizes startup by reusing owned compute and explicitly resettable
+service layers. It does not reuse a prior lease's workspace or treat a used
+worker as clean. Every lease receives new lease-scoped workspace storage,
+acquires the declared remote revision into it, and binds the resulting exact
+commit and accepted plan fingerprint to the lease.
+
+A mutable branch, pull request, or explicit remote ref is resolved once for
+each new lease. Movement after admission does not change the running lease.
+Another lease may acquire a later commit. This is a new acquisition, not a
+refresh or reset of the previous lease's Git state.
+
+Pool configuration declares capacity, queue behavior, lease duration,
+heartbeat interval, idle retention, resources, and reset scopes for reusable
+layers.
 
 ```yaml
 concurrency:
@@ -101,23 +112,47 @@ concurrency:
       reset:
         scopes:
           - caches
-          - copied-input
           - runtime-overlay
           - service-state:review-db
 ```
 
+Reusable pools require a reproducible remote workspace selector. A pool that
+requests a durable or reused workspace, a local-only workspace, durable
+Codex-session state, or reusable service/engine state without a complete
+reset-and-verification contract is invalid. The workspace,
+`codex-session`, and `controller-journal` scopes cannot appear in a pool reset
+list. Durable project work belongs to a dedicated environment.
+
 Allocation follows a strict lifecycle:
 
-1. Reserve a ready worker with an atomic lease.
-2. Bind the run and accepted plan fingerprint to that lease.
-3. Renew the lease while the controller and worker remain healthy.
-4. Stop work on cancellation, timeout, policy loss, or stale ownership.
-5. Reset every configured replaceable scope.
-6. Inspect the reset and return the worker to ready only after proof succeeds.
+1. Reserve reusable compute and service capacity with an atomic lease.
+2. Allocate empty lease-scoped workspace storage and acquire the declared
+   revision as one verified exact commit.
+3. Materialize lease-scoped projections and credentials, then bind the run,
+   workspace receipt, and accepted plan fingerprint to the lease.
+4. Renew the lease while the controller and worker remain healthy.
+5. Stop work on cancellation, timeout, policy loss, or stale ownership.
+6. Before release, require a clean no-result workspace or publish/export every
+   result to an explicit reviewed destination.
+7. Destroy and verify removal of the lease workspace, credentials, processes,
+   mounts, and other lease-only state.
+8. Reset and inspect every reusable compute, service, cache, runtime-overlay,
+   or service-side engine/registry scope selected by the pool contract.
+9. Return capacity to ready only after all removal and reset proofs succeed.
 
-An uncertain reset quarantines the worker. It is not returned to the pool for
-the next project. Durable workspace, Codex-session state, and the host-owned
-controller journal are never erased as a side effect of pool reuse.
+Dirty files, unfinished Git operations, or commits that have not been
+published or exported block normal lease release. Spacesuit does not silently
+stash, clean, reset, or discard them. Failed publication, uncertain workspace
+removal, stale credentials, or an uncertain reusable-layer reset quarantines
+the capacity instead of assigning it to another run.
+
+An explicitly authorized discard is a destructive lease-removal operation, not
+a successful publication or normal pool release. It still requires complete
+post-removal inspection before the underlying capacity can become ready.
+Dedicated durable workspaces and their Codex-session state are never converted
+to pooled capacity or erased as a side effect of pool reuse. The host-owned
+controller journal retains lease, acquisition, publication/export, reset, and
+quarantine receipts.
 
 ## Subagents and delegated work
 

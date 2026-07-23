@@ -70,10 +70,13 @@ not waive checks for other origins or bypasses.
 
 ## Durable user work
 
-Workspace and Codex-session state remain durable through compute recreation.
-Recovery never treats an absent container as evidence that its owned volumes
-should be deleted. When preservation cannot be proven, the safe outcome is an
-export or manual action—not silent data loss.
+Dedicated workspace and durable Codex-session state remain durable through
+compute recreation. A pool lease workspace is disposable only after required
+results are published or exported and the exact release operation owns it.
+Recovery never treats an absent container or expired lease as evidence that
+workspace bytes should be deleted. When preservation or publication cannot be
+proven, the safe outcome is quarantine, export, or manual action—not silent
+data loss.
 
 See [environments and state](../concepts/environments-and-state.md),
 [cleanup](cleanup.md), and [state and files](../reference/state-and-files.md).

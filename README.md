@@ -3,206 +3,228 @@
 **Give your development agents room to fly—without handing them the whole
 spacecraft.**
 
-Spacesuit turns a project, branch, or pull request into its own durable,
-fully equipped development world. The repository, toolchain, services, agent
-context, and working state live together inside it. You can enter from a
-terminal, attach VS Code, run work headlessly, or use several interfaces at
-once.
+> [!IMPORTANT]
+> **Spacesuit is being specified, not shipped.** This repository currently
+> contains the draft public contract for the finished product; it does not yet
+> publish an installable binary or claim that the behaviors below have passed
+> their release gates. See [product status](docs/project/status.md) for the
+> evidence behind each claim.
 
-Instead of giving an agent a loose path through your everyday machine,
-Spacesuit gives the work a place of its own—and gives you explicit control over
-the connections that place can make.
+Spacesuit is a local-first control plane for project-owned development
+environments. It turns a repository, branch, tag, commit, or pull request into
+a durable Dev Container, its declared services, and one managed workspace.
+The project brings its real tools, tests, browsers, debuggers, instructions,
+skills, and MCP servers. Spacesuit controls what that world can reach outside
+it.
 
-![A helmet-shaped Spacesuit project environment contains a shared editor, agent terminal, managed workspace, tools, tests, services, and a few visible connections to the outside](docs/assets/spacesuit-hero.svg)
+The official native Codex interface stays the interface. Its exact matching
+execution side and every tool it launches run inside the project environment.
+VS Code can attach to the same environment as a complete human workstation.
+Configured agent CLIs can run directly in an environment terminal, and
+automation can use the same world without an editor or interactive session.
+No hosted Spacesuit service or account sits in the middle.
 
-## The environment is the product
+![A clean cutaway of one Spacesuit development environment containing a managed workspace, editor, agent, tools, tests, application services, and only a few explicit connections beyond its boundary](docs/assets/spacesuit-hero.svg)
 
-Spacesuit is not another agent interface and it is not a container for one
-background process. Its central object is a complete project world that both
-humans and agents can inhabit: a managed Git workspace, the project’s real
-toolchain, editor services, tests, browsers, debuggers, databases, application
-processes, and project-specific agent context.
+## One project becomes one world
 
-The result feels like a complete project workstation, not a thin sandbox. An
-agent can reproduce a bug against the running application, inspect it in a
-browser, trace it through the services behind it, change the code, and verify
-the result without asking you to install a miniature data center on your
-laptop.
+Spacesuit isolates the development system, not merely one agent process. The
+workspace, compiler, package manager, editor server, language services, build
+artifacts, application processes, database, browser, and agent context belong
+to the same project world.
 
-That world outlives any terminal or editor attached to it. Close VS Code, leave
-an agent session, switch projects, or stop the compute: the managed workspace
-and every stateful component declared as durable remain ready when you return.
+That changes what an agent can realistically do. It can reproduce a bug
+against the running application, inspect the browser, follow the request into
+the database, change the code, run the actual validation suite, and leave the
+whole investigation intact for a human to inspect.
 
-The host checkout is a launch point, not the working tree smuggled into the
-environment. A broken build, destructive script, incompatible dependency, or
-adventurous agent stays with the project world that owns it.
+The host checkout is a control point, not the working tree quietly mounted into
+the environment. Work happens in a Spacesuit-owned workspace acquired from the
+declared source. Closing a terminal or editor does not discard it. Stopping or
+replacing compute does not silently erase state declared as durable.
 
-## Choose your cockpit
+## A project contract, made real
 
-The environment stays the same; choose the interface that fits the work.
+The center of Spacesuit is not the container. It is the reviewable contract
+that determines what the container and its surrounding controls are allowed to
+become.
 
-![Terminal, editor, in-editor CLI, and headless cockpits all enter the same Spacesuit project environment and shared state](docs/assets/spacesuit-cockpits.svg)
+![Spacesuit turns an owner-authored project contract into a redacted resolved plan, realizes one development environment, actively verifies its boundary, and returns inspectable evidence](docs/assets/spacesuit-architecture.svg)
 
-- **Agent terminal.** Use the official local Codex interface while its matching
-  execution side and tools run inside the environment, or attach a host
-  terminal directly to a configured in-environment CLI such as Codex or Claude
-  Code.
+Each project has one `spacesuit.yaml`. It declares the workspace source, Dev
+Container and services, tools and setup, agent entry points, state policy, and
+every allowed connection to host files, credentials, networks, engines,
+devices, registries, and external development targets.
 
-- **VS Code.** Attach through the standard Dev Containers workflow and use the
-  environment as a complete human workstation. No agent session needs to be
-  running.
+Spacesuit then follows one closed loop:
 
-- **Everything in one window.** Open VS Code’s integrated terminal inside the
-  environment and launch a configured agent CLI beside the Explorer, debugger,
-  tests, and visual diffs.
+1. **Resolve intent.** Validate the whole hierarchy, reject ambiguous or
+   contradictory combinations, and compile a deterministic redacted plan.
+2. **Show effective authority.** Make inherited, disabled, broad, and
+   platform-dependent access visible before resources are created.
+3. **Realize exactly that plan.** Create only owned resources and only through
+   mechanisms that can enforce the requested boundary.
+4. **Prove what exists.** Compare observed state with the plan and actively test
+   important allowed and denied paths.
 
-- **Headless.** Send bounded work from a script, hook, or automation system and
-  receive structured progress and results from the same kind of project world.
+A CLI option, repository file, editor extension, installed tool, or agent
+instruction cannot add authority missing from that contract. If the selected
+runtime cannot enforce and inspect the requested result, Spacesuit treats the
+configuration as invalid instead of silently substituting a weaker boundary.
 
-These modes are not separate products. Start in a terminal, attach the editor
-when a visual review or debugger becomes useful, detach it again, and leave the
-agent running. Or start with VS Code and never open a separate terminal window.
+## One world, any way in
 
-## Human and agent, one live workspace
+The environment remains the same while the interface changes.
 
-The most useful workflow is often not one cockpit, but two views into the same
-work.
+![Four precise entry paths—native Codex, VS Code, an environment terminal, and headless automation—converge on the same Spacesuit environment and workspace](docs/assets/spacesuit-cockpits.svg)
 
-![A developer in an editor and an agent in a terminal work against one live workspace, Git state, test loop, browser, application, and database with no copy or synchronization step](docs/assets/spacesuit-shared-work.svg)
+- **Native Codex:** use the official local terminal interface while the exact
+  matching harness and tools execute inside the environment. By default a
+  project follows the current release; it can instead pin one exact version.
+  The two sides are always resolved and verified as a pair.
+- **VS Code:** attach through the standard Dev Containers workflow. Use the
+  environment as a complete editor, terminal, debugger, and test workstation
+  with no agent session running at all.
+- **One-window development:** launch a configured environment-side CLI, such as
+  Codex or Claude Code, from VS Code’s integrated terminal beside the Explorer,
+  tests, debugger, browser, and visual diffs.
+- **Headless work:** start a bounded run or arbitrary project command from a
+  script or automation system, then consume structured progress and results.
 
-Let the agent work from a terminal while you follow its edits in VS Code,
-inspect a visual diff, set a breakpoint, change a file yourself, or exercise
-the application. There is no export step and no second copy to synchronize:
-both of you are working in the same development world, and the same test
-results, processes, browser, and data are visible from either side.
+Start in a terminal and attach the editor when a visual review becomes useful.
+Start in VS Code and open an agent later. Detach either interface without
+turning the other into a different environment or a stale copy.
 
-Each project can bring exactly the environment its work demands. One might
-carry a Rust toolchain, strict review instructions, a database-inspection
-skill, and access to a staging API. Another might carry Android tooling,
-browser automation, different MCP servers, and no staging credentials at all.
-Project-specific capability no longer requires one globally overpowered agent
-configuration.
+## Human and agent share the actual work
 
-The same durable world can move between a hands-on debugging session and a
-headless review, test repair, dependency update, or maintenance task. The
-interface changes; the project does not have to rebuild its universe.
+![A developer and an agent work simultaneously against one live managed workspace and Git state, with the same tests, browser, application, and database visible to both](docs/assets/spacesuit-shared-work.svg)
 
-## Parallel work without parallel chaos
+There is no export step, synchronization protocol, or second checkout between
+the human and agent views. Both operate on the same `/workspace`, Git state,
+dependencies, processes, services, and data.
 
-One project world makes focused work calmer. Several turn a laptop into a
-flight deck for independent missions instead of a pile of shared worktrees and
-crossed fingers.
+You can watch an agent’s edits appear in VS Code, inspect the diff, set a
+breakpoint, change a file yourself, or exercise the application while the
+agent follows the same state from its terminal. A review can remain
+lightweight, with source and tests but no deployment authority. An
+implementation environment can carry the full project stack. Each role gets a
+separate project contract when it needs a separate outer boundary.
 
-![A flight deck shows several independent Spacesuit environments for pull requests, a release, and another project; one failed service remains contained while the other environments stay ready](docs/assets/spacesuit-fleet.svg)
+The project can also carry reusable instructions, skills, MCP servers, and a
+redacted environment briefing that explains the tools and effective boundary
+available inside it. These inputs can improve how an agent works; they cannot
+rewrite the authority plan that contains it.
 
-Give three agents three pull requests from the same repository and each can
-have its own working tree, dependencies, build artifacts, databases, browsers,
-ports, caches, agent context, and external access. One agent can reset a
-database, rewrite a lockfile, or crash a service without changing what the
-other two see.
+## Parallel work without crossed wires
 
-Separate environments can also preserve different eras of the same codebase.
-Open a release tag with its older runtime and services while today’s main
-branch keeps moving elsewhere. When agents should collaborate on one mutable
-task, put them in one environment; when they need independence, give them
-separate ones.
+![Several independent Spacesuit environments represent different projects and revisions, while headless work can draw clean lease-scoped workers from reusable capacity](docs/assets/spacesuit-fleet.svg)
 
-You might keep Codex and VS Code on one pull request, run Claude Code from the
-environment terminal of another project, leave four reviews working
-headlessly, and hold a browser-and-test workspace ready for inspection. Any
-mixture is valid.
+Give several agents several pull requests and each can have its own workspace,
+dependencies, build output, services, ports, cache, browser, credentials, and
+network policy. One can reset a database, replace a lockfile, or crash a
+service without changing what the others see.
 
-On macOS, [CMUX](https://cmux.com/) is one useful optional flight deck for
-keeping those terminals, browsers, branches, ports, and notifications in view.
-Ordinary terminal tabs, VS Code windows, or another workspace manager work
-just as well. CMUX organizes the view; Spacesuit owns the environments and
-their boundaries.
+Keep a release tag alive with its older runtime while the main branch uses
+today’s toolchain. Give an author broad project tooling and a reviewer a
+narrower environment. Run several projects at once, or several independent
+missions within one project. Put agents in the same environment when they
+should collaborate on one mutable task; give them separate environments when
+they need isolation.
 
-More environments should not mean more ambient authority.
+Headless runs can be detached, followed, waited for, or cancelled through a
+versioned machine interface. Reusable pools can keep expensive compute and
+service layers warm while giving every lease a fresh disposable workspace;
+durable project workspaces remain dedicated and are never silently scrubbed
+for the next job.
+
+On macOS, [CMUX](https://cmux.com/) can organize a mixture of project terminals,
+browsers, revisions, ports, and notifications. Terminal tabs, VS Code windows,
+or another workspace manager work just as well. They organize the view;
+Spacesuit owns the environments and their boundaries.
 
 ## Power inside, deliberate connections outside
 
-Coding agents are useful because they can act. Spacesuit places the primary
-boundary around a whole development system, so an agent can install tools,
-compile code, run services, debug processes, and troubleshoot failures
-normally inside it.
+Coding agents are valuable because they can act. Inside the declared
+environment, an agent can install project dependencies, compile code, run
+services, control browsers, debug processes, and repair failures normally.
 
-![A capable Spacesuit project world reaches selected host files, network paths, an engine, and external systems only through visible configured ports; disabled ports are capped and a broad engine connection is clearly marked](docs/assets/spacesuit-connections.svg)
+![A capability gate gives the project environment declared host-input and network paths, visibly marks a broad host-engine grant, and terminates undeclared credential and external-target paths at the boundary](docs/assets/spacesuit-connections.svg)
 
-Connections across that boundary are explicit project choices. Host files,
-credentials, network paths, inbound ports, container engines, devices, and
-external targets are separate capability groups, controlled through one
-hierarchical configuration so an entire subtree can be disabled without
-missing a stray switch. Contradictory or unenforceable combinations are
-configuration errors, not invitations to quietly weaken the requested
-boundary.
+Every connection beyond that world is an explicit project choice:
 
-Installing a tool does not grant the authority it might want. A browser does
-not automatically receive arbitrary network access, a Docker CLI does not
-automatically receive an engine socket, and an editor extension does not
-automatically receive the host home directory. The project receives only the
-connections it has been given.
+- host inputs can be copied, generated, viewed live as read-only, or—when
+  deliberately declared—mounted writable as a visibly broad grant;
+- existing host authentication can be projected one way into exact consumers
+  without copying an entire home directory or exposing secret bytes in the
+  project configuration;
+- network destinations and inbound publications are independent from tool
+  installation and credential delivery;
+- container tooling can receive no engine, a private project engine, or an
+  explicitly acknowledged host engine; and
+- cloud credentials are narrowed to a selected identity and consumer, while
+  Kubernetes context is narrowed to one named external target; neither arrives
+  as an ambient current context.
 
-Broad access is still available when the work calls for it. A writable host
-mount or host engine is powerful enough to change the effective security
-posture, and Spacesuit reports that honestly. The goal is a smaller, legible
-blast radius—not a claim that containers are bulletproof against a compromised
-host, kernel, runtime, or deliberately granted capability.
+The hierarchy matters. A parent can disable an entire capability subtree, and
+disabled descendants stay disabled. Secrets never belong inline in
+`spacesuit.yaml`, command arguments, image layers, dry runs, or diagnostic
+archives.
 
-Read the [capability model](docs/concepts/capability-model.md), the
-[security model](docs/security/model.md), and the
-[security limitations](docs/security/limitations.md) for the complete
-contract. The lifecycle and trust boundaries are explained in
-[how Spacesuit works](docs/concepts/how-it-works.md), with the native pairing
-covered separately in the [Codex boundary](docs/concepts/codex-boundary.md).
+A writable host path, privileged private engine, host engine, device, or broad
+network route changes the effective security posture. Spacesuit reports that
+plainly. The goal is a smaller, understandable blast radius—not a promise that
+containers defeat a compromised host, kernel, runtime, or power the owner
+explicitly granted.
 
-## Start a project
+## The finished operator journey
 
-Install Spacesuit for [macOS](docs/getting-started/macos.md) or
-[Windows](docs/getting-started/windows.md), then initialize a project:
+The release contract has one straightforward path:
 
 ```console
 spacesuit init
+spacesuit plan
 spacesuit start
 spacesuit open
 ```
 
-`open` gives you the terminal-first path. To work in VS Code, open the project
-control directory and let the Dev Containers extension attach to the same
-managed environment. Use either path alone or both together.
+`init` creates the project contract and standard Dev Container entry point.
+`plan` shows the redacted resolved environment and authority diff without
+creating it. `start` realizes and verifies the environment without requiring an
+agent. `open` enters the native Codex path. VS Code attaches to the same
+environment; `run` and `exec` provide the headless paths.
 
-The [first-project guide](docs/getting-started/first-project.md) walks through
-runtime readiness, choosing a repository, reviewing effective access, opening
-the editor, and returning to durable work. Spacesuit runs natively on macOS
-Apple Silicon and Intel with OrbStack or Docker Desktop, and on Windows 11 x64
-with Docker Desktop Linux containers. The
-[platform capability matrix](docs/reference/platform-capability-matrix.md)
-defines the exact combinations and boundaries.
+Those commands describe the finished product contract. They are not an
+installation claim for the current documentation-only repository. Once release
+artifacts exist, the [macOS](docs/getting-started/macos.md) and
+[Windows](docs/getting-started/windows.md) pages will carry verified
+installation and platform-specific evidence.
 
-## Go deeper
+The target host matrix is macOS on Apple Silicon and Intel with OrbStack or
+Docker Desktop, and native Windows 11 x64 with Docker Desktop Linux
+containers. Support is earned per exact combination in the
+[platform capability matrix](docs/reference/platform-capability-matrix.md);
+similar-looking systems are not silently treated as equivalent.
 
-- **Start:** [documentation index](docs/README.md),
-  [first project](docs/getting-started/first-project.md), and
-  [CLI reference](docs/reference/cli.md)
+## Explore the design
 
-- **Understand:** [product scope](docs/project/product-scope.md),
-  [how it works](docs/concepts/how-it-works.md), and
-  [state and files](docs/reference/state-and-files.md)
-
-- **Customize and connect:** [custom environments](docs/guides/custom-environment.md),
-  [project tools and context](docs/guides/tools-instructions-and-skills.md),
-  [host integration](docs/guides/host-integration.md), and
-  [network control](docs/guides/network-control.md)
-
-- **Secure and operate:** [security model](docs/security/model.md),
-  [diagnostics](docs/operations/doctor-and-diagnostics.md),
-  [recovery](docs/operations/recovery.md), and
-  [release quality](docs/project/release-quality.md)
+- **See what becomes possible:** [common workflows](docs/guides/common-workflows.md),
+  [Dev Containers and VS Code](docs/guides/dev-containers-and-vscode.md), and
+  [headless work and pools](docs/guides/headless-and-pools.md)
+- **Understand the contract:** [product scope](docs/project/product-scope.md),
+  [how Spacesuit works](docs/concepts/how-it-works.md), and
+  [configuration](docs/reference/configuration.md)
+- **Review the boundary:** [capability model](docs/concepts/capability-model.md),
+  [security model](docs/security/model.md), and
+  [security limitations](docs/security/limitations.md)
+- **Operate it safely:** [state and files](docs/reference/state-and-files.md),
+  [diagnostics](docs/operations/doctor-and-diagnostics.md), and
+  [recovery](docs/operations/recovery.md)
+- **Browse everything:** [documentation index](docs/README.md)
 
 ## License
 
 Spacesuit-owned source and first-party behavior are licensed under the
 [Apache License 2.0](LICENSE). Codex, Claude Code, VS Code, Docker, OrbStack,
 CMUX, registries, source hosts, clouds, clusters, and other external systems
-remain under their own terms. They are not silently bundled or presented as
+remain under their own terms. They are not bundled or presented as
 Spacesuit-owned.

@@ -3,21 +3,21 @@
 Spacesuit can give tools in a local Docker-backed environment controlled access
 to an external Kubernetes development target. The workspace, Codex harness,
 and primary environment stay local; selecting a target does not silently move
-them into the cluster.
+them into the cluster. V1 does not create or manage an internal cluster, and a
+target declaration cannot select Kubernetes as an environment backend.
 
 ## Select the target exactly
 
 An external target declares:
 
 - API server and stable cluster identity;
-- host context source and the one selected context;
 - namespace or other owned target boundary;
-- opaque credential projection;
-- routes and certificate material;
 - required controller RBAC;
-- project workload identity and privilege under the canonical capability
-  tree; and
 - network enforcement and cleanup requirements.
+
+Credential-context sources, project workload identity and privilege, and routes
+are separate capability grants. Merely declaring the external identity reads
+no host context, projects no credential, creates no route, and contacts no API.
 
 The host's current kubeconfig context is never an implicit selector. A context
 name alone is not an identity because it can be rebound to another server.
@@ -28,15 +28,10 @@ operation.
 targets:
   kubernetes:
     - id: development
-      context:
-        source:
-          base: host-home
-          path: .kube/config
-        name: acme-development
       server:
         url: https://k8s.dev.example.test
-        certificateAuthoritySha256: sha256:0123456789abcdef
-      namespace: acme-api-einar
+        certificateAuthoritySha256: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      namespace: acme-api-development
       controllerRbac:
         verify: exact
       networkEnforcement:
@@ -45,9 +40,17 @@ targets:
 capabilities:
   credentials:
     enabled: true
-    kubernetes:
+    contexts:
       enabled: true
-      targets: [development]
+      kubernetes:
+        enabled: true
+        items:
+          - id: development-context
+            target: development
+            source:
+              base: host-home
+              path: .kube/config
+            name: acme-development
   kubernetesIdentity:
     enabled: true
     targets:
@@ -58,15 +61,17 @@ capabilities:
 ```
 
 The target declaration identifies the external system. The two capability
-branches separately decide whether its credential and workload identity enter
-the environment.
+branches separately decide whether its narrowed credential context and workload
+identity enter the environment. A matching network route is also required
+before either identity can reach the server.
 
 ## Context projection
 
-The projected context contains only the selected cluster, user, namespace, and
-referenced certificate or token files. Paths are relocated safely into owned
-credential storage. Unrelated clusters, users, extensions, and ambient plugin
-configuration are excluded.
+Each `credentials.contexts.kubernetes.items[].target` must match one
+`targets.kubernetes[].id`. The projected context contains only the selected
+cluster, user, context, namespace, and referenced certificate or token files.
+Paths are relocated safely into owned credential storage. Unrelated clusters,
+users, extensions, and ambient plugin configuration are excluded.
 
 Loopback API endpoints require an explicit connectivity mechanism from the
 environment. Spacesuit does not rewrite an unreachable `127.0.0.1` server to a
@@ -103,11 +108,14 @@ cannot reduce authority already embedded in an overprivileged external token.
 
 ## Network control
 
-Target-side jobs or probes created by Spacesuit are separate governed workload
-origins. A default-deny claim must cover the primary environment, hooks,
-services, engine workloads, and applicable target-side origins. Required
-negative probes test direct IP, DNS, proxy, redirect, IP-family, metadata,
-private-range, and undeclared route bypasses.
+Short-lived target-side verification probes or controller-owned adapter
+resources are bounded operations against the external target and are separate
+governed origins. Spacesuit does not create a Kubernetes Job, Pod, or session
+to host the primary workspace, Codex harness, or an agent runtime. A
+default-deny claim must cover the primary environment, hooks, services, engine
+workloads, and applicable target-side verification origins. Required negative
+probes test direct IP, DNS, proxy, redirect, IP-family, metadata, private-range,
+and undeclared route bypasses.
 
 If target enforcement becomes unhealthy, new work and credentials are gated,
 Codex disconnects, and every origin is independently paused or stopped where

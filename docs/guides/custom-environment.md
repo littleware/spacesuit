@@ -170,9 +170,12 @@ they reference an enabled named sharing grant. Caches are replaceable: losing
 one may cost time but must not lose source work. Database or emulator data is
 `service-state` and may be durable, replaceable, or ephemeral.
 
-Do not use a cache as the only copy of user work. The workspace and Codex
-session are distinct durable scopes and are never reset as part of worker
-reuse.
+Do not use a cache as the only copy of user work. In a dedicated environment,
+the workspace and Codex session are distinct durable scopes and are never
+reset as part of worker reuse. A reusable worker instead receives fresh
+lease-scoped ephemeral workspace and session state; those lease scopes are
+removed after required results are published or exported. Only explicitly
+resettable reusable compute, cache, overlay, and service layers are reset.
 
 ## Development and test parity
 

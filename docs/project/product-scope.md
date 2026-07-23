@@ -1,5 +1,9 @@
 # Product scope
 
+> [!NOTE]
+> This page defines the target release contract. It does not claim current
+> implementation or support; see [product status](status.md).
+
 Spacesuit is a local-first control plane for fully equipped coding-agent
 development environments. It lets a developer give an agent the tools and
 project authority it needs without treating the rest of the laptop, network,
@@ -45,7 +49,10 @@ Spacesuit combines six responsibilities that must agree:
 4. Compile hierarchical owner intent into one typed redacted authority plan.
 5. Realize and verify runtime, host, network, engine, credential, sharing, and
    external-target access without inventing grants.
-6. Preserve user work and operate owned resources safely through concurrency,
+6. Publish a redacted environment briefing so humans and agents can inspect
+   their tools, state rules, effective capabilities, and verification state
+   without changing repository instructions.
+7. Preserve user work and operate owned resources safely through concurrency,
    faults, updates, recovery, and cleanup.
 
 ## Primary workflows
@@ -58,6 +65,11 @@ pools, custom tools and services, private Docker engines and registries,
 explicitly allowed host-engine access, narrowed authentication and context
 projection, governed network access, and exact external Kubernetes development
 targets.
+
+Reusable pools retain verified compute and resettable service capacity, not a
+prior lease's workspace. Dedicated environments own durable workspaces; each
+reusable lease owns a fresh disposable workspace whose results must be
+published or exported before release.
 
 Operational workflows cover planning, preflight, open, detach, resume, stop,
 status, inspection, bounded logs, credential refresh, checkpoint, export,

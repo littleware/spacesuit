@@ -51,6 +51,9 @@ flowchart LR
   from the host checkout.
 - **Projection adapters** copy, generate, narrow, or securely deliver only
   configured host inputs.
+- The **environment briefing publisher** atomically exposes redacted identity,
+  tool, service, durability, capability, and verification facts without
+  modifying the managed repository or its instruction files.
 - **Network control** compiles the effective routes and publications, verifies
   them actively, and gates credentials on current denial evidence.
 - The **runtime adapter** creates, inspects, pauses, stops, and removes exact
@@ -77,7 +80,9 @@ Starting or opening an environment follows a fixed order:
 9. Run required allow and denial probes from every applicable workload origin.
 10. Materialize only the credentials and authentication required by the
     requested interfaces, and only after those checks pass.
-11. Admit the requested interfaces. A native Codex session starts the official
+11. Publish the redacted environment briefing from the accepted plan and
+    verified realized state.
+12. Admit the requested interfaces. A native Codex session starts the official
     matching harness and attaches the official native client. An
     environment-side agent CLI starts directly inside the admitted boundary.
 

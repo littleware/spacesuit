@@ -12,6 +12,7 @@ runtime.
 | --- | --- | --- |
 | A stable configuration or source file | Copied input | Never |
 | A host file whose latest contents are required | Live read-only view | Denied |
+| A deliberate host exchange or output location | Live writable view | Allowed inside the exact grant |
 | A file assembled from non-secret settings | Generated input | Never |
 | One profile from a larger host configuration | Narrowed context | Never |
 | Authentication or a secret | Opaque credential channel | Never |
@@ -68,6 +69,41 @@ capabilities:
           required: false
 ```
 
+`liveWritable` is a separate high-risk leaf, not a mode switch on
+`liveReadOnly`. Use it only when the project must deliberately exchange output
+with one selected host location:
+
+```yaml
+capabilities:
+  hostInputs:
+    enabled: true
+    liveWritable:
+      enabled: true
+      items:
+        - id: generated-output
+          source:
+            base: host-home
+            path: Spacesuit/Exports/acme-api
+          target: /exchange/output
+          required: true
+          acknowledgeHostMutation: true
+```
+
+Every governed workload origin that can reach `/exchange/output` can create,
+modify, rename, or delete content in that host location. The resolved plan and
+authority report disclose the grant, redacted source identity, target,
+lifetime, runtime mechanism, and broad write-back residual. The backend
+inspects the exact realized mapping and runs negative write probes against
+controller-owned undeclared, adjacent, and live-read-only canaries from every
+applicable origin. If scope or origin coverage cannot be proved, launch fails
+before attachment or credential delivery.
+
+The acknowledgement does not authorize overlap, path widening, or substitution.
+The host checkout cannot become `/workspace`, and no writable item may cover a
+reserved runtime, credential, ownership, or controller path. A runtime that
+cannot realize the exact writable source must reject it rather than fall back
+to a broader directory.
+
 Generate a non-secret environment file without exposing a host source:
 
 ```yaml
@@ -86,8 +122,11 @@ capabilities:
 ```
 
 Targets cannot overlap each other, reserved runtime paths, workspace state, or
-credential locations. Host source paths are resolved for drive, UNC, case,
-symlink, reparse point, socket, and device behavior before access.
+credential locations. The one exception is an explicitly selected ordinary
+file or subdirectory target inside `/workspace`; it still cannot replace
+`/workspace`, `.git`, or another managed state root. Host source paths are
+resolved for drive, UNC, case, symlink, reparse point, socket, and device
+behavior before access.
 
 ## Host services and callbacks
 
@@ -129,7 +168,7 @@ capabilities:
           host:
             address:
               family: ipv4
-              value: 127.0.0.1
+              address: 127.0.0.1
             port: auto
 ```
 
@@ -158,7 +197,7 @@ separate environment-private engine option.
 Before opening the environment, inspect:
 
 - every host source and environment target;
-- copy versus continuing live visibility;
+- copy versus continuing read-only visibility versus live host mutation;
 - all routes, publications, devices, and engine endpoints;
 - whether credentials have a matching network destination;
 - the runtime mechanism and verification evidence; and

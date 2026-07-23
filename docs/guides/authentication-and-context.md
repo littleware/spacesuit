@@ -17,6 +17,7 @@ visible. Each required connection needs both its credential and its capability.
 | Codex authentication | Official host Codex auth file | Opaque owned secret file | One-way synchronization only |
 | Git HTTPS identity | Configured host credential source | Host-scoped credential helper data | Limited to named Git hosts |
 | Git SSH identity | Selected agent or key material | Agent forwarding or restrictive file | Limited to declared hosts and keys |
+| Source-provider CLI identity | Configured per-host credential source | Client-specific owned auth file | Separate from Git transport auth |
 | Cloud identity | Environment, file, or credential manager entry | Opaque file or environment binding | No ambient profile directory |
 | Kubernetes context | Selected kubeconfig context | Rewritten minimal context and referenced files | No unrelated clusters or users |
 | Project secret | File, environment name, stdin binding, or manager entry | Opaque file, environment binding, or provider channel | Secret bytes never enter the plan |
@@ -57,9 +58,10 @@ Synchronization is deliberately conservative:
 
 If the source is missing, unreadable, empty, or changes while it is being read,
 Spacesuit reports source availability without revealing content. It retains the
-last complete environment snapshot or injects none. It never replaces usable
-authentication with a partial or empty file. Changes made inside the
-environment do not flow back to the host.
+last complete environment snapshot or injects none. A required first
+projection with no complete snapshot blocks admission; an optional projection
+remains absent. It never replaces usable authentication with a partial or
+empty file. Changes made inside the environment do not flow back to the host.
 
 ## Git over HTTPS
 
@@ -77,16 +79,18 @@ capabilities:
       hosts:
         - id: source
           host: github.com
-          transport: https
-          source:
-            kind: credential-store
-            entry: github.com/acme
+          https:
+            enabled: true
+            source:
+              kind: credential-store
+              entry: github.com/acme
         - id: internal
           host: git.example.test
-          transport: https
-          source:
-            kind: host-environment
-            name: INTERNAL_GIT_TOKEN
+          https:
+            enabled: true
+            source:
+              kind: host-environment
+              name: INTERNAL_GIT_TOKEN
 ```
 
 The environment receives host-scoped helper material, not a token embedded in
@@ -115,20 +119,58 @@ capabilities:
       hosts:
         - id: source-ssh
           host: github.com
-          transport: ssh
-          source:
-            kind: ssh-agent
-            socket: default
-          hostKey:
-            kind: known-hosts
+          ssh:
+            enabled: true
             source:
-              base: host-home
-              path: .ssh/known_hosts
+              kind: ssh-agent
+              socket: default
+            hostKey:
+              kind: known-hosts
+              source:
+                base: host-home
+                path: .ssh/known_hosts
 ```
 
 Private keys copied as files use restrictive permissions and remain in the
 credentials state scope. Known-host verification is not silently disabled to
 make a clone succeed. An unknown or changed host key stops the operation.
+
+## Source-provider CLI authentication
+
+Git transport authentication and source-provider CLI authentication are
+separate leaves under the same named host. A host can configure HTTPS, SSH, a
+provider CLI, or any required combination without reusing one credential
+implicitly:
+
+```yaml
+capabilities:
+  credentials:
+    enabled: true
+    git:
+      enabled: true
+      hosts:
+        - id: source
+          host: github.com
+          https:
+            enabled: true
+            source:
+              kind: credential-store
+              entry: github.com/acme
+          providerCli:
+            enabled: true
+            client: gh
+            source:
+              kind: credential-store
+              entry: github.com/acme-cli
+```
+
+`client` selects a closed adapter supported by the release and a matching tool
+declared in the environment. Spacesuit writes only the minimal client-specific
+authentication record for that host. It does not import the host client's
+complete configuration, active-host selection, aliases, or unrelated accounts.
+An HTTPS credential is not silently reused for the provider CLI, and a
+provider-CLI credential is not offered to Git, unless both leaves explicitly
+name the same source handle.
 
 ## Project secrets
 
@@ -168,17 +210,52 @@ namespace, and referenced certificate or token material. File references are
 relocated safely and loopback endpoints are rewritten only through a declared
 target connection. The host's current context is not an implicit selector.
 
+The external target declaration and the host credential source remain
+separate:
+
+```yaml
+capabilities:
+  credentials:
+    enabled: true
+    contexts:
+      enabled: true
+      kubernetes:
+        enabled: true
+        items:
+          - id: development-context
+            target: development
+            source:
+              base: host-home
+              path: .kube/config
+            name: acme-development
+```
+
+`target` must match one entry under `targets.kubernetes`. The target supplies
+the expected external server and namespace identity; this credential leaf
+selects one named host context and the minimum referenced material needed to
+reach it. A name or ambient `current-context` cannot replace either identity.
+
 Cloud profiles follow the same principle: select one profile or identity and
-its required files rather than mounting an entire configuration directory.
-Target authorization remains governed by the provider itself; Spacesuit can
-constrain which identity reaches the environment, but it cannot make an
-overprivileged cloud identity least-privileged after delivery.
+its required files under `credentials.contexts.cloud` rather than mounting an
+entire configuration directory. Every item uses a typed provider adapter,
+source handle, selected profile or identity, consumer, and lifetime. Unsupported
+provider adapters fail validation. Target authorization remains governed by
+the provider itself; Spacesuit can constrain which identity reaches the
+environment, but it cannot make an overprivileged cloud identity
+least-privileged after delivery.
 
 ## Refresh and revocation
 
 Refresh is an explicit environment-scoped operation. It revalidates the
 accepted plan, captures each configured source, and atomically replaces only
 successful projections. Refresh cannot add a source or widen a target.
+
+Initial admission captures the credential leaves required by the requested
+interfaces after policy checks pass. A reconnect reuses the last complete
+published snapshot; it does not silently recapture changed host state.
+Requesting a previously unused configured consumer captures only that
+consumer's required leaves. Use explicit refresh to publish later host-side
+changes.
 
 ```console
 spacesuit auth status
