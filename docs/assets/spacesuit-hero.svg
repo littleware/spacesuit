@@ -1,62 +1,139 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 560" role="img" aria-labelledby="title desc">
-  <title id="title">A controlled tether entering a complete development environment</title>
-  <desc id="desc">A cyan working line leaves a native prompt, passes through a lime port in a monumental protective visor, and branches through the environment. Undeclared paths stop at the outer shell.</desc>
-  <rect width="1280" height="560" rx="30" fill="#081426"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 760" role="img" aria-labelledby="title desc">
+  <title id="title">Spacesuit development environment</title>
+  <desc id="desc">Three local interfaces enter a complete development environment through separate ports. Inside, tools, workspace, builds, tests, and services share one working system. Only declared connections cross the outer boundary.</desc>
+  <defs>
+    <pattern id="microgrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#252B2C" stroke-width="1"/>
+      <circle cx="0" cy="0" r="1.5" fill="#515758"/>
+    </pattern>
+    <style>
+      .label{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:14px;letter-spacing:2px;fill:#AEB4B2}
+      .micro{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;letter-spacing:1.5px;fill:#89908E}
+      .white{stroke:#F4F1E8}.muted{stroke:#5C6362}.lime{stroke:#C7FF4A}.cyan{stroke:#53D6FF}.coral{stroke:#FF6B4A}
+    </style>
+  </defs>
 
-  <!-- Native interface, reduced to its essential prompt and working line. -->
-  <path d="m64 222 28 22-28 22" fill="none" stroke="#f3f6f3" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M112 266h78" fill="none" stroke="#f3f6f3" stroke-width="9"/>
-  <g fill="#8291a9">
-    <rect x="64" y="322" width="156" height="8"/>
-    <rect x="64" y="350" width="214" height="8"/>
-    <rect x="64" y="378" width="116" height="8"/>
+  <rect width="1440" height="760" fill="#0B0E0F"/>
+  <rect x="32" y="32" width="1376" height="696" fill="none" stroke="#252B2C"/>
+  <path d="M32 96h1376M96 32v696M1344 32v696M32 664h1376" stroke="#191E1F" fill="none"/>
+
+  <!-- Three independent local interfaces -->
+  <g transform="translate(104 185)">
+    <path d="M0 0h76v52H0zM14 17l9 9-9 9M31 35h18" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text class="label" x="0" y="79">NATIVE CODEX</text>
+    <circle cx="92" cy="26" r="4" fill="#C7FF4A"/>
+  </g>
+  <g transform="translate(104 334)">
+    <path d="M0 0h76v52H0zM0 12h76M15 25h19v14H15zM44 25h17v4H44zM44 35h12v4H44z" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text class="label" x="0" y="79">EDITOR</text>
+    <circle cx="92" cy="26" r="4" fill="#53D6FF"/>
+  </g>
+  <g transform="translate(104 483)">
+    <path d="M0 0h76v52H0zM13 17h9v9h-9zM29 17h9v9h-9zM45 17h9v9h-9zM13 33h41" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text class="label" x="0" y="79">HEADLESS / TTY</text>
+    <circle cx="92" cy="26" r="4" fill="#FFB84A"/>
   </g>
 
-  <!-- Quiet denied paths make the passing tether legible by contrast. -->
-  <g fill="none" stroke="#8291a9" stroke-width="6">
-    <path d="M64 112h376"/>
-    <path d="M64 456h376"/>
-  </g>
-  <g fill="#8291a9">
-    <rect x="64" y="101" width="22" height="22"/>
-    <rect x="64" y="445" width="22" height="22"/>
-  </g>
-  <g fill="#f06f69">
-    <rect x="428" y="94" width="12" height="36"/>
-    <rect x="428" y="438" width="12" height="36"/>
+  <!-- Shared environment boundary -->
+  <path d="M426 105H1122l32 32v108M1154 515v108l-32 32H426l-32-32V515M394 245V137l32-32M394 515V245"
+        fill="url(#microgrid)" stroke="#F4F1E8" stroke-width="2"/>
+  <path d="M426 105h696l32 32v108M1154 515v108l-32 32H426l-32-32V515M394 245V137l32-32"
+        fill="none" stroke="#F4F1E8" stroke-width="8" stroke-linecap="square"/>
+
+  <!-- Boundary title and identity tick -->
+  <g transform="translate(438 134)">
+    <path d="M0 0h38M0 0v38" class="lime" stroke-width="4"/>
+    <text class="label" x="56" y="8" fill="#F4F1E8">ONE MANAGED DEVELOPMENT ENVIRONMENT</text>
+    <text class="micro" x="56" y="31">DURABLE · REPRODUCIBLE · PROJECT-OWNED</text>
   </g>
 
-  <!-- The enlarged visor is both an environment and the project signature. -->
-  <path fill="#f3f6f3" d="M650 24h370c140 0 216 85 216 222v79c0 132-80 211-220 211H610c-80 0-120-42-120-126V150c0-84 40-126 120-126h40Z"/>
-  <path fill="#13223a" d="M646 70h359c116 0 181 64 181 180v71c0 108-62 169-172 169H626c-57 0-86-30-86-90V164c0-60 29-94 86-94h20Z"/>
-
-  <!-- A broad cyan plane turns the tether into useful work inside the shell. -->
-  <path fill="#35d3e1" d="M540 298c88-37 171-49 253-34 91 17 158 73 253 76 51 2 98-11 140-38v55c0 86-55 133-161 133H733c-119 0-193-56-193-174v-18Z"/>
-  <path d="M190 286h250c31 0 38-23 50-36 21-23 37-28 58-28 36 0 45 42 78 42h115c42 0 59 29 92 54 35 27 76 36 116 36h237" fill="none" stroke="#35d3e1" stroke-width="16" stroke-linecap="square" stroke-linejoin="round"/>
-
-  <!-- Controlled aperture. -->
-  <rect x="426" y="266" width="30" height="40" rx="4" fill="#c7f36b"/>
-
-  <!-- Developer-native structure lives in the plane rather than in UI cards. -->
-  <g fill="none" stroke="#081426" stroke-width="6">
-    <path d="M628 356h86l42 38h92"/>
-    <path d="M628 404h166l30-27h120"/>
-    <path d="M914 429h84l35-32h88"/>
+  <!-- Entrance ports and routes -->
+  <g fill="#0B0E0F" stroke-width="2">
+    <rect x="376" y="195" width="36" height="50" class="lime"/>
+    <rect x="376" y="344" width="36" height="50" class="cyan"/>
+    <rect x="376" y="493" width="36" height="50" stroke="#FFB84A"/>
   </g>
-  <g fill="#081426">
-    <rect x="614" y="346" width="20" height="20"/>
-    <rect x="838" y="384" width="20" height="20"/>
-    <rect x="1111" y="387" width="20" height="20"/>
-  </g>
-  <g fill="#f3f6f3">
-    <rect x="628" y="114" width="186" height="10"/>
-    <rect x="628" y="144" width="292" height="10"/>
-    <rect x="628" y="174" width="126" height="10"/>
-    <rect x="954" y="114" width="144" height="10"/>
-    <rect x="986" y="144" width="112" height="10"/>
+  <path d="M196 211H322v9h54M196 360h90v9h90M196 509h126v9h54" fill="none" stroke-width="3" class="muted"/>
+  <path d="M196 211H286" class="lime" stroke-width="3"/>
+  <path d="M196 360H254" class="cyan" stroke-width="3"/>
+  <path d="M196 509H286" stroke="#FFB84A" stroke-width="3"/>
+
+  <!-- Internal system bus -->
+  <path d="M412 220h86v298h-86M498 369h92M892 369h70" fill="none" stroke="#F4F1E8" stroke-width="3"/>
+  <circle cx="498" cy="220" r="6" fill="#C7FF4A"/>
+  <circle cx="498" cy="369" r="6" fill="#53D6FF"/>
+  <circle cx="498" cy="518" r="6" fill="#FFB84A"/>
+
+  <!-- Workspace core -->
+  <g transform="translate(590 246)">
+    <path d="M0 24 24 0h278l24 24v198l-24 24H24L0 222z" fill="#111617" stroke="#F4F1E8" stroke-width="2"/>
+    <path d="M24 0v246M302 0v246M0 24h326M0 222h326" fill="none" stroke="#343A3B"/>
+    <path d="M53 67h220M53 101h166M53 135h194M53 169h117" stroke="#F4F1E8" stroke-width="8"/>
+    <path d="M53 67h88M53 101h48M53 135h118M53 169h29" stroke="#C7FF4A" stroke-width="8"/>
+    <text x="53" y="211" class="label" fill="#F4F1E8">/WORKSPACE</text>
   </g>
 
-  <!-- A declared connection can leave; the shell itself stops the others. -->
-  <path d="M1186 354h58" fill="none" stroke="#c7f36b" stroke-width="16"/>
-  <rect x="1228" y="337" width="16" height="34" fill="#c7f36b"/>
+  <!-- Working system modules -->
+  <g transform="translate(502 194)">
+    <path d="M0 0h56v56H0zM13 14h30M13 28h21M13 42h14" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text class="micro" x="0" y="76">TOOLS</text>
+  </g>
+  <g transform="translate(502 461)">
+    <path d="M0 0h56v56H0zM14 39l10-12 8 7 12-17M14 15h8" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text class="micro" x="0" y="76">TESTS</text>
+  </g>
+  <g transform="translate(962 194)">
+    <path d="M0 0h56v56H0zM13 17h30v23H13zM19 11v6M28 11v6M37 11v6M19 40v6M28 40v6M37 40v6" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text class="micro" x="0" y="76">BUILDS</text>
+  </g>
+  <g transform="translate(962 461)">
+    <path d="M0 0h56v56H0zM15 18h26v20H15zM22 12v6M34 12v6M22 38v6M34 38v6" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text class="micro" x="0" y="76">SERVICES</text>
+  </g>
+  <path d="M558 222h32M916 222h46M558 489h32M916 489h46" fill="none" stroke="#5C6362" stroke-width="2"/>
+
+  <!-- Explicitly connected external authority -->
+  <g transform="translate(1242 178)">
+    <path d="M0 0h82v52H0zM15 15h52M15 26h30M15 37h42" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text class="micro" x="0" y="72">HOST INPUT</text>
+  </g>
+  <g transform="translate(1242 354)">
+    <circle cx="16" cy="16" r="8" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <circle cx="66" cy="16" r="8" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <path d="M24 16h34M41 16v22h41" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text class="micro" x="0" y="60">NETWORK</text>
+  </g>
+  <g transform="translate(1242 510)">
+    <path d="M0 0h82v52H0zM13 14h24v24H13zM45 14h24v24H45z" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text class="micro" x="0" y="72">ENGINE / K8S</text>
+  </g>
+
+  <!-- Only declared routes cross the right boundary -->
+  <g fill="#0B0E0F" stroke-width="2">
+    <rect x="1136" y="192" width="36" height="50" class="lime"/>
+    <rect x="1136" y="354" width="36" height="50" class="cyan"/>
+    <rect x="1136" y="506" width="36" height="50" class="white"/>
+  </g>
+  <path d="M1172 217h70M1172 379h70M1172 531h70" fill="none" stroke="#5C6362" stroke-width="3"/>
+  <path d="M1172 217h70" class="lime" stroke-width="3"/>
+  <path d="M1172 379h40" class="cyan" stroke-width="3"/>
+
+  <!-- Undeclared routes stop at the boundary -->
+  <g transform="translate(1073 292)">
+    <path d="M0 0h63" class="muted" stroke-width="2" stroke-dasharray="5 7"/>
+    <path d="M63-9v18" class="coral" stroke-width="5"/>
+    <text class="micro" x="-4" y="-14">UNDECLARED</text>
+  </g>
+  <g transform="translate(1073 455)">
+    <path d="M0 0h63" class="muted" stroke-width="2" stroke-dasharray="5 7"/>
+    <path d="M63-9v18" class="coral" stroke-width="5"/>
+  </g>
+
+  <!-- Footer notation -->
+  <g transform="translate(104 690)">
+    <path d="M0 0h104" class="lime" stroke-width="4"/>
+    <path d="M116 0h56" class="cyan" stroke-width="4"/>
+    <path d="M184 0h24" stroke="#FFB84A" stroke-width="4"/>
+    <text class="micro" x="228" y="4">INTERFACES INSIDE · AUTHORITY OUTSIDE</text>
+  </g>
 </svg>

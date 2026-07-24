@@ -1,16 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
-  <title id="title">Spacesuit ported visor mark</title>
-  <desc id="desc">A dark asymmetric shell surrounds a bright visor while one cyan tether enters through a controlled lime port and rises into the working interior.</desc>
-
-  <!-- A forward-weighted shell keeps the protection metaphor without a badge silhouette. -->
-  <path fill="#101d33" d="M66 12h76c66 0 102 38 102 104v24c0 66-38 104-104 104H66c-36 0-54-20-54-56V68c0-36 18-56 54-56Z"/>
-
-  <!-- The generous light rim survives favicon scale; its offset makes the mark ownable. -->
-  <path fill="#f3f6f3" d="M74 36h64c52 0 80 28 80 82v20c0 53-28 80-81 80H76c-26 0-40-14-40-40V76c0-26 12-40 38-40Z"/>
-  <path fill="#101d33" d="M84 55h51c41 0 62 21 62 64v18c0 42-21 62-63 62H86c-20 0-30-10-30-30V85c0-20 8-30 28-30Z"/>
-
-  <!-- One working line enters through one declared port, then becomes interior state. -->
-  <path d="M12 154h45c28 0 31-46 65-46h55" fill="none" stroke="#35d3e1" stroke-width="18" stroke-linecap="square"/>
-  <rect x="40" y="141" width="24" height="26" rx="3" fill="#c7f36b"/>
-  <rect x="167" y="98" width="20" height="20" fill="#35d3e1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">Spacesuit mark</title>
+  <desc id="desc">A controlled route crosses a four-corner boundary and bends into an S.</desc>
+  <path fill="#0B0E0F" d="M8 2h48l6 6v48l-6 6H8l-6-6V8z"/>
+  <g fill="none" stroke="#F4F1E8" stroke-width="5" stroke-linecap="square">
+    <path d="M19 10h-9v9"/>
+    <path d="M45 10h9v9"/>
+    <path d="M54 45v9h-9"/>
+    <path d="M19 54h-9v-9"/>
+  </g>
+  <path d="M0 20h39c5 0 8 2 8 6s-3 6-8 6H25c-5 0-8 2-8 6s3 6 8 6h39"
+        fill="none" stroke="#C7FF4A" stroke-width="5" stroke-linecap="square"/>
 </svg>

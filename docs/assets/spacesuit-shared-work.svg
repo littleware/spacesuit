@@ -1,70 +1,105 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
-  <title id="title">Different interfaces converge on one live development system</title>
-  <desc id="desc">Native Codex, VS Code, and headless or in-container command lines enter through separate lime ports in one managed Dev Container, then converge on the same workspace, Git state, tools, builds, tests, and services.</desc>
-  <style>
-    .sans { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
-  </style>
-  <rect width="1280" height="640" rx="28" fill="#081426"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 720" role="img" aria-labelledby="title desc">
+  <title id="title">Several interfaces, one environment</title>
+  <desc id="desc">Native Codex, VS Code, and headless or terminal work enter through separate ports and operate on the same workspace, tools, builds, tests, and services.</desc>
+  <defs>
+    <pattern id="dotfield" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#303637"/>
+    </pattern>
+    <style>
+      .label{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:15px;letter-spacing:2px;fill:#F4F1E8}
+      .micro{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;letter-spacing:1.5px;fill:#89908E}
+    </style>
+  </defs>
+  <rect width="1440" height="720" fill="#0B0E0F"/>
+  <rect x="32" y="32" width="1376" height="656" fill="none" stroke="#252B2C"/>
 
-  <text x="64" y="62" class="sans" font-size="18" font-weight="750" letter-spacing="2.4" fill="#35d3e1">01 / SHARED WORK</text>
-  <text x="64" y="108" class="sans" font-size="36" font-weight="700" fill="#f3f6f3">Different doors. Same live state.</text>
+  <text x="88" y="96" class="label">THREE DOORS</text>
+  <text x="1150" y="96" class="label">ONE LIVE SYSTEM</text>
+  <path d="M88 116h120M1150 116h202" stroke="#4B5151" stroke-width="2"/>
 
-  <!-- Labels attach directly to their paths: no miniature application windows. -->
-  <g class="sans" font-size="21" font-weight="750" letter-spacing="1.1" fill="#f3f6f3">
-    <text x="64" y="244">NATIVE CODEX</text>
-    <text x="64" y="354">VS CODE</text>
-    <text x="64" y="464">HEADLESS / CLI</text>
+  <!-- Interface cards -->
+  <g transform="translate(88 158)">
+    <path d="M0 0h270v112H0z" fill="#111617" stroke="#C7FF4A" stroke-width="2"/>
+    <path d="M24 26h60v44H24zM37 41l8 8-8 8M51 57h17" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text x="108" y="45" class="label">NATIVE CODEX</text>
+    <text x="108" y="68" class="micro">OFFICIAL LOCAL TUI</text>
+    <circle cx="270" cy="56" r="7" fill="#C7FF4A"/>
   </g>
-  <g fill="none" stroke="#8291a9" stroke-width="5">
-    <path d="M64 266h474"/>
-    <path d="M64 376h474"/>
-    <path d="M64 486h474"/>
+  <g transform="translate(88 304)">
+    <path d="M0 0h270v112H0z" fill="#111617" stroke="#53D6FF" stroke-width="2"/>
+    <path d="M24 26h60v44H24zM24 38h60M35 49h15v11H35zM58 49h14M58 58h10" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text x="108" y="45" class="label">VS CODE</text>
+    <text x="108" y="68" class="micro">DEV CONTAINER ATTACH</text>
+    <circle cx="270" cy="56" r="7" fill="#53D6FF"/>
   </g>
-  <g fill="#35d3e1">
-    <rect x="64" y="258" width="16" height="16"/>
-    <rect x="64" y="368" width="16" height="16"/>
-    <rect x="64" y="478" width="16" height="16"/>
-  </g>
-
-  <!-- The shell borrows the early protected-volume idea at editorial scale. -->
-  <path fill="#13223a" stroke="#f3f6f3" stroke-width="8" d="M744 148h282c123 0 190 68 190 190v60c0 120-66 186-186 186H727c-123 0-189-68-189-190v-57c0-121 69-189 206-189Z"/>
-  <text x="606" y="204" class="sans" font-size="18" font-weight="750" letter-spacing="2.1" fill="#c7f36b">ONE MANAGED DEV CONTAINER</text>
-
-  <!-- Three deliberate ports remain separate until they reach the shared plane. -->
-  <g fill="#c7f36b">
-    <rect x="524" y="248" width="28" height="36" rx="4"/>
-    <rect x="524" y="358" width="28" height="36" rx="4"/>
-    <rect x="524" y="468" width="28" height="36" rx="4"/>
-  </g>
-  <g fill="none" stroke="#35d3e1" stroke-width="10" stroke-linejoin="round">
-    <path d="M552 266h66c55 0 70 94 142 110"/>
-    <path d="M552 376h208"/>
-    <path d="M552 486h66c55 0 70-94 142-110"/>
+  <g transform="translate(88 450)">
+    <path d="M0 0h270v112H0z" fill="#111617" stroke="#FFB84A" stroke-width="2"/>
+    <path d="M24 26h60v44H24zM37 41h10v10H37zM54 41h10v10H54zM37 58h27" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text x="108" y="45" class="label">HEADLESS / TTY</text>
+    <text x="108" y="68" class="micro">SCRIPT OR ATTACHED SHELL</text>
+    <circle cx="270" cy="56" r="7" fill="#FFB84A"/>
   </g>
 
-  <!-- The shared live plane is the center of gravity, not a decorative card. -->
-  <path fill="#35d3e1" d="M760 310h386v132H760c-34 0-60-26-60-60v-12c0-34 26-60 60-60Z"/>
-  <text x="804" y="362" class="mono" font-size="30" font-weight="750" fill="#081426">/workspace</text>
-  <text x="804" y="402" class="sans" font-size="19" font-weight="650" fill="#081426">files · Git index · running system</text>
+  <!-- Independent routes to the boundary -->
+  <path d="M358 214h112v80h60" fill="none" stroke="#C7FF4A" stroke-width="4"/>
+  <path d="M358 360h172" fill="none" stroke="#53D6FF" stroke-width="4"/>
+  <path d="M358 506h112v-80h60" fill="none" stroke="#FFB84A" stroke-width="4"/>
+  <g fill="#0B0E0F" stroke-width="2">
+    <rect x="512" y="270" width="36" height="48" stroke="#C7FF4A"/>
+    <rect x="512" y="336" width="36" height="48" stroke="#53D6FF"/>
+    <rect x="512" y="402" width="36" height="48" stroke="#FFB84A"/>
+  </g>
 
-  <!-- Capabilities hang from the same live state. -->
-  <g fill="none" stroke="#f3f6f3" stroke-width="4">
-    <path d="M790 442v62"/>
-    <path d="M892 442v62"/>
-    <path d="M994 442v62"/>
-    <path d="M1096 442v62"/>
+  <!-- One environment -->
+  <path d="M548 134h752l52 52v348l-52 52H548z" fill="url(#dotfield)" stroke="#F4F1E8" stroke-width="3"/>
+  <path d="M548 134h752l52 52v348l-52 52H548" fill="none" stroke="#F4F1E8" stroke-width="9"/>
+
+  <!-- Merge bus -->
+  <path d="M548 294h72v132h-72M620 360h72" fill="none" stroke="#F4F1E8" stroke-width="4"/>
+  <circle cx="620" cy="294" r="7" fill="#C7FF4A"/>
+  <circle cx="620" cy="360" r="7" fill="#53D6FF"/>
+  <circle cx="620" cy="426" r="7" fill="#FFB84A"/>
+  <text x="592" y="554" class="micro">SEPARATE ENTRY · SHARED STATE</text>
+
+  <!-- Workspace core -->
+  <g transform="translate(692 232)">
+    <path d="M0 24 24 0h280l24 24v208l-24 24H24L0 232z" fill="#F4F1E8"/>
+    <path d="M34 59h224M34 94h182M34 129h206M34 164h124" stroke="#0B0E0F" stroke-width="9"/>
+    <path d="M34 59h92M34 94h46M34 129h132M34 164h28" stroke="#C7FF4A" stroke-width="9"/>
+    <text x="34" y="215" style="font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:18px;letter-spacing:2px;fill:#0B0E0F">/WORKSPACE</text>
   </g>
-  <g fill="#c7f36b">
-    <rect x="782" y="496" width="16" height="16"/>
-    <rect x="884" y="496" width="16" height="16"/>
-    <rect x="986" y="496" width="16" height="16"/>
-    <rect x="1088" y="496" width="16" height="16"/>
+  <path d="M692 360h-72M1020 360h78" stroke="#F4F1E8" stroke-width="4"/>
+
+  <!-- Shared capabilities ring -->
+  <g transform="translate(1098 198)" fill="#111617" stroke="#F4F1E8" stroke-width="2">
+    <rect width="186" height="64"/>
+    <path d="M22 17h30M22 31h22M22 45h15"/>
+    <text x="72" y="37" class="label" stroke="none">TOOLS</text>
   </g>
-  <g class="sans" text-anchor="middle" font-size="16" font-weight="750" letter-spacing="1.2" fill="#f3f6f3">
-    <text x="790" y="546">TOOLS</text>
-    <text x="892" y="546">BUILDS</text>
-    <text x="994" y="546">TESTS</text>
-    <text x="1096" y="546">SERVICES</text>
+  <g transform="translate(1098 284)" fill="#111617" stroke="#F4F1E8" stroke-width="2">
+    <rect width="186" height="64"/>
+    <path d="M22 40l9-12 8 7 12-18"/>
+    <text x="72" y="37" class="label" stroke="none">TESTS</text>
+  </g>
+  <g transform="translate(1098 370)" fill="#111617" stroke="#F4F1E8" stroke-width="2">
+    <rect width="186" height="64"/>
+    <path d="M22 18h30v28H22zM28 12v6M38 12v6M46 12v6"/>
+    <text x="72" y="37" class="label" stroke="none">BUILDS</text>
+  </g>
+  <g transform="translate(1098 456)" fill="#111617" stroke="#F4F1E8" stroke-width="2">
+    <rect width="186" height="64"/>
+    <circle cx="26" cy="32" r="8"/>
+    <circle cx="50" cy="32" r="8"/>
+    <path d="M34 32h8"/>
+    <text x="72" y="37" class="label" stroke="none">SERVICES</text>
+  </g>
+  <path d="M1020 360h42v-130h36M1062 316h36M1062 402h36M1062 488h36" fill="none" stroke="#5C6362" stroke-width="2"/>
+  <circle cx="1062" cy="360" r="6" fill="#F4F1E8"/>
+
+  <!-- One Git and process state -->
+  <g transform="translate(692 518)">
+    <path d="M0 0h328" stroke="#343A3B"/>
+    <path d="M0 0h92" stroke="#C7FF4A" stroke-width="3"/>
+    <text x="140" y="24" class="micro">ONE GIT INDEX · ONE PROCESS SPACE · ONE SET OF SERVICES</text>
   </g>
 </svg>

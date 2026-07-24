@@ -1,94 +1,111 @@
-# Spacesuit visual brief
+# Spacesuit visual system
 
-## Communication goal
+## Direction: controlled topology
 
-Make Spacesuit feel like a serious piece of developer infrastructure with a
-point of view: the working environment is complete and capable; every crossing
-beyond it is deliberate.
+Spacesuit is not depicted as a helmet, astronaut, shield, or sealed box. Its
+identity comes from the product's own operating language: one complete working
+system, several legitimate interfaces, and an outer boundary crossed only by
+declared authority.
 
-The art should be recognizable before it is explained. It must hold the energy
-of the branch's first visual direction without inheriting its miniature
-terminal windows, dashboard boxes, glow effects, or diagram clutter.
+The system uses four recurring forms:
 
-## Governing concept
+1. **Frames** identify managed environments and other owned boundaries.
+2. **Ports** are deliberate openings in a frame. Every crossing meets one.
+3. **Routes** show live access or shared state. A route never drifts across a
+   boundary without a port.
+4. **Stops** terminate undeclared, unsupported, or unverified paths before work
+   is admitted.
 
-The system is built from three inseparable forms:
+The result should feel like a piece of first-party systems engineering:
+precise, sparse, legible, and visually confident. The diagrams are part of the
+identity rather than generic illustrations placed beside it.
 
-1. **The visor:** an abstract, forward-weighted protective volume. It suggests
-   an engineered working interior without drawing an astronaut or a literal
-   piece of equipment.
-2. **The tether:** one continuous cyan line that begins at a native interface
-   and becomes useful state inside the volume.
-3. **The port:** a compact lime aperture that turns a crossing into a deliberate
-   act. Denied paths visibly end at the shell.
+## Mark
 
-This keeps the strongest ideas from the original Spacesuit artwork—dark field,
-bright working line, protected volume, and controlled connection—then compresses
-them into a distinctive editorial system.
+The mark is an `S` constructed as a continuous route through a four-corner
+boundary. The dark field is the managed environment; the warm corner brackets
+establish its boundary; the acid route is the one explicitly admitted
+connection.
 
-## Graphic language
+The route intentionally continues beyond both sides of the field. Spacesuit is
+not an air gap: it controls connections. At small sizes the silhouette remains
+a compact S and four registration corners; at larger sizes the boundary/route
+idea becomes visible.
 
-- Flat vector construction, large-scale forms, and decisive negative space.
-- Deep navy fields with frost-white shells and an electric cyan working plane.
-- One metaphor per asset; secondary detail supports the metaphor rather than
-  becoming a simulated user interface.
-- Direct labels and paths instead of floating cards, windows, or containers
-  within containers.
-- Square line endings, compact ports, and hard stop bars make crossings precise.
-- No gradients, glows, shadows, glass, texture, stars, rockets, astronaut
-  figures, stock icons, or decorative sci-fi.
-- No isometric rooms, dashboard grids, or generic SaaS illustration patterns.
+Do not add a helmet, visor, orbit, star, shield, lock, cloud, cube, or circuit
+board to the mark. Do not place the mark inside another container.
 
-## Mark construction
+## Graphic grammar
 
-The primary mark is a ported visor rather than a helmet illustration:
-
-- a forward-weighted navy shell;
-- a wide frost rim that stays legible at favicon size;
-- a cyan tether entering from the left;
-- one lime port at the boundary; and
-- a cyan endpoint held entirely inside the working volume.
-
-The asymmetry prevents the mark from becoming a generic shield or app-icon
-monogram. Its silhouette and light rim carry recognition even when accent
-colors are unavailable.
+- Use an orthographic grid, open space, and a small number of decisive forms.
+- Use square terminals, 45-degree chamfers, and four-corner registration marks.
+- Use warm white for structure, not pure white.
+- Use color only to identify routes, ports, and hard stops.
+- Keep all primary routes horizontal or vertical. Chamfers belong to frames,
+  not to connections.
+- Use one visual hierarchy: 8–12 px structural strokes, 3–4 px live routes,
+  2 px component outlines, and 1 px construction detail at a 1440 px canvas.
+- Prefer diagrams that explain the actual control model over metaphorical art.
+- Do not use gradients, shadows, glows, glass, depth effects, simulated
+  screens, stock iconography, or decorative sci-fi detail.
 
 ## Palette
 
-| Token | Value | Purpose |
+| Token | Value | Use |
 | --- | --- | --- |
-| Deep field | `#081426` | Primary background and maximum contrast |
-| Shell ink | `#101D33` / `#13223A` | Mark and interior structure |
-| Frost | `#F3F6F3` | Shell, primary type, and negative space |
-| Working cyan | `#35D3E1` | Tether, workspace, and active path |
-| Port lime | `#C7F36B` | Declared aperture or admitted crossing |
-| Stop coral | `#F06F69` | Physical stop on a denied path |
-| Slate | `#8291A9` | Secondary structure and quiet paths |
+| Field | `#0B0E0F` | Primary canvas and mark field |
+| Warm white | `#F4F1E8` | Boundaries, structure, primary type |
+| Panel | `#111617` | Interior modules |
+| Construction | `#252B2C` | Grids and quiet rules |
+| Muted | `#89908E` | Secondary labels |
+| Live | `#C7FF4A` | Primary admitted route and verified workspace state |
+| Interface | `#53D6FF` | Secondary interface or network route |
+| Worker | `#FFB84A` | Headless/attached-shell route |
+| Stop | `#FF6B4A` | Denial and fail-closed termination |
 
-Color does not carry state by itself. A passing line crosses a physical
-aperture; a denied line meets a visible stop.
+Color has semantic meaning. Do not recolor accents for variety.
 
 ## Typography
 
-Use the reader's system sans-serif for explanatory labels and the system
-monospace stack for paths, files, and runtime facts. Type is subordinate to the
-geometry, never baked into the mark, and never dependent on an external font.
+Graphics use a system monospace stack:
 
-## Asset family
+`ui-monospace, SFMono-Regular, Consolas, monospace`
 
-- `spacesuit-mark.svg`: the compact ported-visor signature.
-- `spacesuit-hero.svg`: a wordless macro composition in which a native prompt
-  sends one working tether through the shell.
-- `spacesuit-shared-work.svg`: three interfaces cross separate ports and
-  converge on one live workspace.
-- `spacesuit-architecture.svg`: one authority line crosses compile, realize,
-  and verify apertures; failed paths terminate at the exact gate that rejects
-  them.
+Labels are uppercase, short, and widely tracked. Explanatory prose belongs in
+the document, not inside the image. No font files are embedded, so the SVGs
+remain portable and license-neutral.
 
-## Rendering and accessibility
+## Asset roles
 
-- Review the mark at 16, 24, 32, 64, and 128 px on light and dark fields.
-- Keep diagram labels readable when the README column narrows to 640 px.
-- Provide SVG titles and descriptions plus meaningful Markdown alt text.
-- Embed no external image, stylesheet, font, script, or raster payload.
-- Preserve all canonical art as compact, editable SVG geometry.
+- `spacesuit-mark.svg` — primary icon and favicon-ready source.
+- `spacesuit-hero.svg` — the complete visual thesis: independent local
+  interfaces, one managed development world, and explicit external authority.
+- `spacesuit-shared-work.svg` — three interfaces operating on one live
+  workspace, process space, and set of services.
+- `spacesuit-architecture.svg` — the admission path from owner declaration
+  through compile, realize, and verify, including fail-closed exits.
+
+All four assets must read as one family. A new diagram should be assembled from
+the same frames, ports, routes, stops, palette, stroke hierarchy, and label
+style before any new motif is introduced.
+
+## Research principles
+
+The Oxide identity is useful as a process precedent because its visual system
+grows from computing's own notation, uses diagrams as brand material, and
+maintains discipline across mark, interface, pattern, and technical
+communication. Spacesuit applies those principles to its own vocabulary of
+managed environments and controlled authority. It does not copy Oxide's mark,
+glyphs, diagrams, layouts, or exact palette.
+
+Primary research:
+
+- [Pentagram — Oxide](https://www.pentagram.com/work/oxide/story)
+- [Oxide Computer Company](https://oxide.computer/)
+
+## Review standard
+
+Every asset is reviewed at its intended README width and the mark at 16, 24,
+32, 48, 64, and 96 px on both light and dark fields. Review checks silhouette,
+spacing, hierarchy, label collisions, contrast, SVG validity, accessible
+title/description, and semantic consistency.

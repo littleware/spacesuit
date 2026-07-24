@@ -1,69 +1,109 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
-  <title id="title">Only the declared and proven path reaches admitted work</title>
-  <desc id="desc">A cyan authority line begins at spacesuit.yaml and crosses compile, realize, and verify apertures before entering admitted work. Undeclared, unsupported, and unverified paths terminate against their corresponding gates.</desc>
-  <style>
-    .sans { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
-  </style>
-  <rect width="1280" height="640" rx="28" fill="#081426"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 720" role="img" aria-labelledby="title desc">
+  <title id="title">Declare, compile, realize, and verify</title>
+  <desc id="desc">An owner-authored Spacesuit configuration passes through compile, realize, and verify gates. Undeclared, unsupported, or unverified requests stop before work is admitted.</desc>
+  <defs>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M28 0H0V28" fill="none" stroke="#252B2C"/>
+    </pattern>
+    <style>
+      .label{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:15px;letter-spacing:2px;fill:#F4F1E8}
+      .micro{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;letter-spacing:1.5px;fill:#89908E}
+      .code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;fill:#B8BFBD}
+    </style>
+  </defs>
+  <rect width="1440" height="720" fill="#0B0E0F"/>
+  <rect x="32" y="32" width="1376" height="656" fill="none" stroke="#252B2C"/>
 
-  <text x="64" y="62" class="sans" font-size="18" font-weight="750" letter-spacing="2.4" fill="#35d3e1">02 / THE AUTHORITY PATH</text>
-  <text x="64" y="108" class="sans" font-size="36" font-weight="700" fill="#f3f6f3">Declared. Realized. Proven.</text>
-
-  <!-- Owner intent begins the only line that can become authority. -->
-  <text x="64" y="220" class="sans" font-size="17" font-weight="750" letter-spacing="1.8" fill="#8291a9">OWNER CONTRACT</text>
-  <text x="64" y="259" class="mono" font-size="27" font-weight="750" fill="#f3f6f3">spacesuit.yaml</text>
-  <rect x="64" y="302" width="24" height="24" fill="#c7f36b"/>
-
-  <!-- A single working line crosses three visibly strict apertures. -->
-  <path d="M88 314h960" fill="none" stroke="#35d3e1" stroke-width="14"/>
-  <g fill="#f3f6f3">
-    <path d="M354 166h54v116h-54zM354 346h54v116h-54z"/>
-    <path d="M590 166h54v116h-54zM590 346h54v116h-54z"/>
-    <path d="M826 166h54v116h-54zM826 346h54v116h-54z"/>
-  </g>
-  <g fill="#c7f36b">
-    <rect x="348" y="296" width="66" height="36" rx="4"/>
-    <rect x="584" y="296" width="66" height="36" rx="4"/>
-    <rect x="820" y="296" width="66" height="36" rx="4"/>
-  </g>
-  <g class="sans" text-anchor="middle" fill="#f3f6f3">
-    <text x="381" y="150" font-size="20" font-weight="800" letter-spacing="1.8">COMPILE</text>
-    <text x="617" y="150" font-size="20" font-weight="800" letter-spacing="1.8">REALIZE</text>
-    <text x="853" y="150" font-size="20" font-weight="800" letter-spacing="1.8">VERIFY</text>
-  </g>
-  <g class="sans" text-anchor="middle" fill="#8291a9" font-size="16" font-weight="650">
-    <text x="381" y="492">typed + redacted</text>
-    <text x="617" y="492">outer control</text>
-    <text x="853" y="492">allow + denial probes</text>
+  <!-- Owner-authored declaration -->
+  <g transform="translate(88 146)">
+    <path d="M0 0h254l34 34v358H0z" fill="#111617" stroke="#F4F1E8" stroke-width="2"/>
+    <path d="M254 0v34h34" fill="none" stroke="#F4F1E8" stroke-width="2"/>
+    <text x="26" y="48" class="label">SPACESUIT.YAML</text>
+    <text x="26" y="88" class="code">environment:</text>
+    <text x="42" y="112" class="code">image: project</text>
+    <text x="42" y="136" class="code">workspace: managed</text>
+    <text x="26" y="178" class="code">capabilities:</text>
+    <text x="42" y="202" class="code">hostInputs:</text>
+    <text x="58" y="226" class="code">enabled: false</text>
+    <text x="42" y="250" class="code">network:</text>
+    <text x="58" y="274" class="code">egress: [...]</text>
+    <path d="M26 316h126M26 340h178M26 364h96" stroke="#343A3B" stroke-width="7"/>
+    <path d="M26 316h54M26 340h88M26 364h32" stroke="#C7FF4A" stroke-width="7"/>
+    <text x="0" y="426" class="micro">OWNER INTENT · SOLE SOURCE OF AUTHORITY</text>
   </g>
 
-  <!-- The line becomes executable authority only inside the admitted shell. -->
-  <path fill="#f3f6f3" d="M1102 140h54c68 0 100 42 100 110v128c0 68-32 110-100 110h-54c-54 0-86-33-86-87V227c0-54 32-87 86-87Z"/>
-  <path fill="#13223a" d="M1110 174h36c48 0 72 27 72 76v128c0 49-24 76-72 76h-36c-38 0-58-20-58-59V233c0-39 20-59 58-59Z"/>
-  <rect x="1016" y="292" width="36" height="44" rx="4" fill="#c7f36b"/>
-  <text x="1135" y="269" class="sans" text-anchor="middle" font-size="17" font-weight="750" letter-spacing="1.8" fill="#c7f36b">WORK</text>
-  <text x="1135" y="302" class="sans" text-anchor="middle" font-size="22" font-weight="800" fill="#f3f6f3">ADMITTED</text>
-  <g class="mono" text-anchor="middle" font-size="16" fill="#8291a9">
-    <text x="1135" y="364">credentials</text>
-    <text x="1135" y="390">interfaces</text>
-    <text x="1135" y="416">execution</text>
+  <!-- Main admission route -->
+  <path d="M376 344h842" stroke="#343A3B" stroke-width="12"/>
+  <path d="M376 344h842" stroke="#C7FF4A" stroke-width="4"/>
+  <circle cx="376" cy="344" r="8" fill="#C7FF4A"/>
+
+  <!-- Three boundary gates -->
+  <g transform="translate(470 190)">
+    <path d="M0 0h176v308H0z" fill="#0B0E0F"/>
+    <path d="M46 20H18v28M130 20h28v28M158 260v28h-28M46 288H18v-28" fill="none" stroke="#F4F1E8" stroke-width="6"/>
+    <rect x="0" y="130" width="36" height="48" fill="#0B0E0F" stroke="#C7FF4A" stroke-width="2"/>
+    <rect x="140" y="130" width="36" height="48" fill="#0B0E0F" stroke="#C7FF4A" stroke-width="2"/>
+    <text x="45" y="146" class="label">COMPILE</text>
+    <text x="41" y="177" class="micro">CLOSED SCHEMA</text>
+    <text x="32" y="198" class="micro">AUTHORITY TREE</text>
+    <text x="45" y="219" class="micro">PLAN DIFF</text>
+  </g>
+  <g transform="translate(714 190)">
+    <path d="M0 0h176v308H0z" fill="#0B0E0F"/>
+    <path d="M46 20H18v28M130 20h28v28M158 260v28h-28M46 288H18v-28" fill="none" stroke="#F4F1E8" stroke-width="6"/>
+    <rect x="0" y="130" width="36" height="48" fill="#0B0E0F" stroke="#53D6FF" stroke-width="2"/>
+    <rect x="140" y="130" width="36" height="48" fill="#0B0E0F" stroke="#53D6FF" stroke-width="2"/>
+    <text x="48" y="146" class="label">REALIZE</text>
+    <text x="31" y="177" class="micro">OWNED RESOURCES</text>
+    <text x="39" y="198" class="micro">EXACT ADAPTERS</text>
+    <text x="42" y="219" class="micro">RECEIPTS</text>
+  </g>
+  <g transform="translate(958 190)">
+    <path d="M0 0h176v308H0z" fill="#0B0E0F"/>
+    <path d="M46 20H18v28M130 20h28v28M158 260v28h-28M46 288H18v-28" fill="none" stroke="#F4F1E8" stroke-width="6"/>
+    <rect x="0" y="130" width="36" height="48" fill="#0B0E0F" stroke="#FFB84A" stroke-width="2"/>
+    <rect x="140" y="130" width="36" height="48" fill="#0B0E0F" stroke="#FFB84A" stroke-width="2"/>
+    <text x="53" y="146" class="label">VERIFY</text>
+    <text x="43" y="177" class="micro">INSPECTION</text>
+    <text x="33" y="198" class="micro">ALLOW + DENY</text>
+    <text x="51" y="219" class="micro">PROBES</text>
   </g>
 
-  <!-- Failed paths are physically stopped, so color is not the only signal. -->
-  <g fill="none" stroke="#8291a9" stroke-width="5">
-    <path d="M64 544h290"/>
-    <path d="M64 574h526"/>
-    <path d="M64 604h762"/>
+  <!-- Admitted work -->
+  <g transform="translate(1218 272)">
+    <path d="M0 0h128l30 30v114l-30 30H0z" fill="url(#grid)" stroke="#F4F1E8" stroke-width="3"/>
+    <path d="M26 45h91M26 74h66M26 103h82" stroke="#F4F1E8" stroke-width="8"/>
+    <path d="M26 45h36M26 74h22M26 103h50" stroke="#C7FF4A" stroke-width="8"/>
+    <text x="17" y="207" class="label">WORK ADMITTED</text>
   </g>
-  <g fill="#f06f69">
-    <rect x="344" y="531" width="10" height="26"/>
-    <rect x="580" y="561" width="10" height="26"/>
-    <rect x="816" y="591" width="10" height="26"/>
+
+  <!-- Failure branches: failure exits before the next stage -->
+  <g>
+    <path d="M448 344v226" fill="none" stroke="#5B6261" stroke-width="2" stroke-dasharray="6 8"/>
+    <path d="M436 570h24" stroke="#FF6B4A" stroke-width="6"/>
+    <text x="380" y="604" class="micro">UNDECLARED</text>
+    <text x="393" y="624" class="micro">STOP</text>
   </g>
-  <g class="mono" font-size="15" font-weight="750" fill="#f3f6f3">
-    <text x="368" y="549">UNDECLARED</text>
-    <text x="604" y="579">UNSUPPORTED</text>
-    <text x="840" y="609">UNVERIFIED</text>
+  <g>
+    <path d="M692 344v226" fill="none" stroke="#5B6261" stroke-width="2" stroke-dasharray="6 8"/>
+    <path d="M680 570h24" stroke="#FF6B4A" stroke-width="6"/>
+    <text x="632" y="604" class="micro">UNSUPPORTED</text>
+    <text x="637" y="624" class="micro">FAIL CLOSED</text>
+  </g>
+  <g>
+    <path d="M936 344v226" fill="none" stroke="#5B6261" stroke-width="2" stroke-dasharray="6 8"/>
+    <path d="M924 570h24" stroke="#FF6B4A" stroke-width="6"/>
+    <text x="882" y="604" class="micro">UNVERIFIED</text>
+    <text x="881" y="624" class="micro">NO CREDENTIALS</text>
+  </g>
+
+  <!-- Stage numbering and explanatory rail -->
+  <g transform="translate(470 116)">
+    <text class="micro" x="0" y="0">01</text>
+    <path d="M28-4h148" stroke="#343A3B"/>
+    <text class="micro" x="244" y="0">02</text>
+    <path d="M272-4h148" stroke="#343A3B"/>
+    <text class="micro" x="488" y="0">03</text>
+    <path d="M516-4h148" stroke="#343A3B"/>
   </g>
 </svg>

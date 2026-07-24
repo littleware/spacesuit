@@ -8,7 +8,7 @@
   <strong>A complete development world for Codex, with every outside connection under your control.</strong>
 </p>
 
-![A cyan working tether leaves a native prompt, crosses one lime port in a monumental protective visor, and branches through the development environment while undeclared paths stop at the shell](docs/assets/spacesuit-hero.svg)
+![Native Codex, editor, and headless interfaces enter one managed development environment; only declared host, network, engine, or Kubernetes connections cross its boundary](docs/assets/spacesuit-hero.svg)
 
 Most coding agents are forced into one of two bad choices: a thin checkout
 without the tools to do real work, or an everyday shell with far more access
