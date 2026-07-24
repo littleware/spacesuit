@@ -47,6 +47,6 @@ working-tree hashes without changing the committed sources.
 - Canonical sources remain editable and render without clipping. Responsive
   wide and narrow compositions preserve the hierarchy and essential labels at
   their intended README sizes.
-- The primary mark is reviewed at 16, 24, 32, 64, 88, and 128 px on light and
-  dark fields. A cloud backing field may be used when a dark placement needs
-  stronger outer-silhouette contrast.
+- The primary mark is reviewed at 16, 24, 32, 64, 96, 128, and its 160 px
+  README placement on light and dark fields. A cloud backing field may be used
+  when a dark placement needs stronger outer-silhouette contrast.

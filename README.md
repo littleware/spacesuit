@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/spacesuit-mark.svg" width="96" alt="">
+  <img src="docs/assets/spacesuit-mark.svg" width="160" alt="">
 </p>
 
 <h1 align="center">Spacesuit</h1>
@@ -24,10 +24,12 @@
   <a href="docs/README.md">Documentation</a>
 </p>
 
-<picture>
-  <source media="(max-width: 600px)" srcset="docs/assets/spacesuit-hero-mobile.svg">
-  <img src="docs/assets/spacesuit-hero.svg" alt="The official native Codex terminal connects over authenticated loopback transport to a fully equipped development environment; host inputs, network access, and engine or external targets cross separate explicit gates">
-</picture>
+<div align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="docs/assets/spacesuit-hero-mobile.svg">
+    <img src="docs/assets/spacesuit-hero.svg" alt="The official native Codex terminal connects over authenticated loopback transport to a fully equipped development environment; host inputs, network access, and engine or external targets cross separate explicit gates">
+  </picture>
+</div>
 
 ## What Spacesuit does
 
@@ -64,10 +66,12 @@ back from a separate agent workspace.
    run a project command, or start a headless job. Every path operates against
    the same environment contract.
 
-<picture>
-  <source media="(max-width: 600px)" srcset="docs/assets/spacesuit-architecture-mobile.svg">
-  <img src="docs/assets/spacesuit-architecture.svg" alt="Spacesuit architecture: native Codex and VS Code connect to one shared development environment while the native controller compiles spacesuit.yaml into a resolved plan enforced by Docker and explicit resource adapters">
-</picture>
+<div align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="docs/assets/spacesuit-architecture-mobile.svg">
+    <img src="docs/assets/spacesuit-architecture.svg" alt="Spacesuit architecture: native Codex and VS Code connect to one shared development environment while the native controller compiles spacesuit.yaml into a resolved plan enforced by Docker and explicit resource adapters">
+  </picture>
+</div>
 
 Spacesuit manages the environment and its outer capability boundary. It does
 not replace the Codex TUI, interpret the model protocol, or run agent tools on

@@ -89,8 +89,9 @@ documentation, terminal, and release surfaces.
 
 ## Rendering and accessibility
 
-- Primary mark checks run at 16, 24, 32, 64, and 128 px on light backgrounds
-  and with the required cloud backing field on dark backgrounds.
+- Primary mark checks run at 16, 24, 32, 64, 128, and the 160 px README
+  placement on light backgrounds and with the required cloud backing field on
+  dark backgrounds.
 - Primary diagram text uses strong light/dark contrast and no external font.
   Responsive desktop and mobile compositions keep essential labels readable;
   the SVG description and README alt text carry the complete meaning.
