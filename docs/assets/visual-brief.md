@@ -31,9 +31,10 @@ rather than an astronaut mascot or security shield.
 
 The primary mark uses five large shapes: helmet silhouette, light rim, dark
 visor, cyan visor reflection, and lime collar signal. One secondary cyan tether
-meets a compact lime port on the lower-left outer shell. The tether stays
-behind the helmet, never enters the face opening, and remains visually
-subordinate to the five-shape core.
+meets a compact lime port centered halfway across the lower-left shell contour,
+matching the boundary connectors used in the diagrams. The tether stays behind
+the helmet, never enters the face opening, and remains visually subordinate to
+the five-shape core.
 
 There are no additional sockets, decorative stars, orbit rings, circuitry, or
 status-light clusters. The mark never appears inside explanatory diagrams;
