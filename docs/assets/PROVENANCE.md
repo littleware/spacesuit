@@ -14,10 +14,10 @@ copied for composition, geometry, palette, type, or iconography.
 | Asset | Purpose | Method | Fonts | License | Accessibility |
 | --- | --- | --- | --- | --- | --- |
 | `spacesuit-mark.svg` | Primary scalable mark | Hand-authored SVG geometry | None | Apache-2.0 with the repository | Embedded title and description; shape meaning does not depend on color |
-| `spacesuit-hero.svg` | README hero | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
-| `spacesuit-hero-mobile.svg` | Narrow-layout README hero | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; shares the README hero alt text |
-| `spacesuit-architecture.svg` | README architecture explanation | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
-| `spacesuit-architecture-mobile.svg` | Narrow-layout architecture explanation | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; shares the README architecture alt text |
+| `spacesuit-hero-vertical.svg` | Primary README hero | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
+| `spacesuit-hero.svg` | Wide hero companion | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
+| `spacesuit-architecture-vertical.svg` | Primary README architecture explanation | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
+| `spacesuit-architecture.svg` | Wide architecture companion | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
 
 Authoring environment: original plain-text SVG geometry edited in a dedicated
 Spacesuit documentation worktree from the local visual brief. Raster previews
@@ -28,9 +28,9 @@ embedded raster payload, or external design asset was used.
 | Canonical source | SHA-256 |
 | --- | --- |
 | `spacesuit-architecture.svg` | `99bb39cca7db8b47ca0a4ee3ef1432c2de9ffe058599dd41c5859cb9f1001837` |
-| `spacesuit-architecture-mobile.svg` | `aafff3e3de7d696ee3f987c150cc84eff4ea88e7974bdea5b9c1e6c7559c4a11` |
+| `spacesuit-architecture-vertical.svg` | `891ecbc0e891909ebe999a683430786e4fc7b1255e8eee447a7106c40b760d6a` |
 | `spacesuit-hero.svg` | `0441a36100a03e3493e7c0d306ab9a46f3f39acd32d1faca92c2688255c8fa79` |
-| `spacesuit-hero-mobile.svg` | `93818480135e81a34d6888b7f621ae53b0158e057585b6ad7b758bb1ab3c2211` |
+| `spacesuit-hero-vertical.svg` | `8022df6fda934824e153c223c5e1ba67fc167bdf1f9db1fe2cb4803248760703` |
 | `spacesuit-mark.svg` | `275f9f22a47ad230ac4a8ca65aa0cfaf73fb36995d09f77d6586a014f4dcc7bf` |
 
 The hashes are calculated from the LF-normalized bytes stored by Git. A
@@ -47,6 +47,6 @@ working-tree hashes without changing the committed sources.
 - Canonical sources remain editable and render without clipping. Responsive
   wide and narrow compositions preserve the hierarchy and essential labels at
   their intended README sizes.
-- The primary mark is reviewed at 16, 24, 32, 64, 96, 128, and its 160 px
+- The primary mark is reviewed at 16, 24, 32, 64, 96, 128, and its 256 px
   README placement on light and dark fields. A cloud backing field may be used
   when a dark placement needs stronger outer-silhouette contrast.

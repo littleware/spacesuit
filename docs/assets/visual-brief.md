@@ -75,26 +75,27 @@ padlocks as the sole metaphor, exaggerated armor, or claims of invulnerability.
 
 - `spacesuit-mark.svg`: scalable helmet, collar, port, and controlled-tether
   mark.
-- `spacesuit-hero.svg`: flat README overview of native Codex, the equipped
-  Spacesuit environment, authenticated tether, and explicit connections.
-- `spacesuit-architecture.svg`: two-lane interaction and control diagram for
-  native interfaces, environment-side work, resolved plan, Docker backend,
-  external-target adapters, and explicit access.
-- `spacesuit-hero-mobile.svg` and `spacesuit-architecture-mobile.svg`:
-  vertically composed companions that preserve the same content hierarchy and
-  increase essential label size in narrow README layouts.
+- `spacesuit-hero-vertical.svg`: primary README overview of native Codex, the
+  equipped Spacesuit environment, authenticated tether, and explicit
+  connections.
+- `spacesuit-architecture-vertical.svg`: primary README interaction and control
+  diagram for native interfaces, environment-side work, resolved plan, Docker
+  backend, external-target adapters, and explicit access.
+- `spacesuit-hero.svg` and `spacesuit-architecture.svg`: wide companions for
+  documentation and site layouts that can support their horizontal detail.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.
 
 ## Rendering and accessibility
 
-- Primary mark checks run at 16, 24, 32, 64, 128, and the 160 px README
+- Primary mark checks run at 16, 24, 32, 64, 128, and the 256 px README
   placement on light backgrounds and with the required cloud backing field on
   dark backgrounds.
 - Primary diagram text uses strong light/dark contrast and no external font.
-  Responsive desktop and mobile compositions keep essential labels readable;
-  the SVG description and README alt text carry the complete meaning.
+  The vertical README compositions keep essential labels readable at wide and
+  narrow sizes; the SVG description and README alt text carry the complete
+  meaning.
 - SVG titles and descriptions explain relationships that are not obvious from
   the adjacent prose.
 - Markdown alt text describes meaning rather than repeating filenames.

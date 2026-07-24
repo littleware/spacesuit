@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 920" role="img" aria-labelledby="title desc">
-  <title id="title">Native Codex connected to a Spacesuit environment</title>
+  <title id="title">Vertical view of native Codex connected to a Spacesuit environment</title>
   <desc id="desc">A vertical mobile composition shows the official native Codex terminal connected through an authenticated tether to a project-owned development environment with separate gates for host, network, and engine or target access.</desc>
 
   <style>

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 1180" role="img" aria-labelledby="title desc">
-  <title id="title">Spacesuit interaction and control architecture</title>
+  <title id="title">Vertical Spacesuit interaction and control architecture</title>
   <desc id="desc">A vertical mobile diagram separates interaction from control. Native VS Code and Codex connect to one project environment and its explicit access gates. Below, spacesuit.yaml passes through the native controller and resolved plan to the Docker backend and external-target adapters.</desc>
 
   <defs>
