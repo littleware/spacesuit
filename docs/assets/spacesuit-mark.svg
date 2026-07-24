@@ -1,10 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit helmet and controlled tether mark</title>
-  <desc id="desc">A compact space helmet with a bright cyan visor, lime suit collar, and one tether connected through a side port centered halfway across the shell boundary.</desc>
+  <desc id="desc">A compact space helmet with a bright cyan visor, lime suit collar, and one tether connected to an angled half-visible side port aligned with the shell boundary.</desc>
 
-  <!-- The tether stays behind the helmet and enters the port squarely at its midpoint. -->
+  <!-- The tether enters along the shell normal; the port follows the local shell tangent. -->
   <path fill="none" stroke="#4CD7E8" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"
-        d="M8 205c7 0 7-20 11-20h27"/>
+        d="M8 205c7 0 8-10 12-12l26-13"/>
+  <!-- The half-port body sits behind the shell; its outline is completed after the shell. -->
+  <path fill="#14233A" transform="rotate(-26 36 185)"
+        d="M36 173h-5a7 7 0 0 0-7 7v10a7 7 0 0 0 7 7h5Z"/>
 
   <!-- The dark helmet and collar form one silhouette that remains legible in one color. -->
   <path fill="#14233A" d="M128 16c-59 0-100 42-100 102v31c0 30 13 53 38 69v22h124v-22c25-16 38-39 38-69v-31c0-60-41-102-100-102Z"/>
@@ -14,8 +17,10 @@
   <path fill="#09111F" d="M128 52c-37 0-63 25-63 65v24c0 29 17 45 47 45h32c30 0 47-16 47-45v-24c0-40-26-65-63-65Z"/>
   <path fill="#4CD7E8" d="M78 113c4-30 23-47 50-47 28 0 47 18 50 50-22-7-43-10-63-8-13 1-25 3-37 5Z"/>
 
-  <!-- The compact port straddles the lower-left contour: half outside, half inside. -->
-  <rect x="24" y="173" width="24" height="24" rx="7" fill="#14233A" stroke="#B8F05A" stroke-width="5"/>
+  <!-- A true three-sided half-port follows the shell tangent; there is no fourth edge. -->
+  <path fill="none" stroke="#B8F05A" stroke-width="5" stroke-linejoin="round"
+        transform="rotate(-26 36 185)"
+        d="M36 173h-5a7 7 0 0 0-7 7v10a7 7 0 0 0 7 7h5"/>
 
   <!-- The open collar suggests a capable suit, not a sealed or invulnerable vault. -->
   <path fill="#B8F05A" d="M92 211h72v12H92z"/>
