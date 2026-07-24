@@ -5,10 +5,10 @@
 <h1 align="center">Spacesuit</h1>
 
 <p align="center">
-  <strong>Give your development agents room to fly—without handing them the whole spacecraft.</strong>
+  <strong>A complete development world for Codex, with every outside connection under your control.</strong>
 </p>
 
-![A complete development workspace held inside a precise boundary, with code, tools, tests, and data on one shared plane and only deliberate connections crossing outward](docs/assets/spacesuit-hero.svg)
+![An abstract S-shaped boundary surrounds a vivid development plane; several paths approach it, but only one declared signal crosses the opening](docs/assets/spacesuit-hero.svg)
 
 Most coding agents are forced into one of two bad choices: a thin checkout
 without the tools to do real work, or an everyday shell with far more access
@@ -43,7 +43,7 @@ Dedicated project environments keep a durable managed workspace. Reusable
 workers get a fresh disposable workspace for every job. Both get a controlled
 way to reach anything outside.
 
-The host checkout is the launch pad, not the working tree quietly mounted into
+The host checkout is the starting point, not the working tree quietly mounted into
 the environment. Close the editor, leave an agent session, stop the compute,
 or switch projects: the workspace and every stateful component declared as
 durable are still there when you return. A broken build, experimental
@@ -56,7 +56,7 @@ supported local Docker runtimes.
 
 ## Same work. Different doors.
 
-![Native Codex, VS Code, an environment terminal, and headless automation entering one boundary and connecting directly to the same live workspace and services](docs/assets/spacesuit-shared-work.svg)
+![Native Codex, VS Code, and terminal or headless work enter one managed environment and converge on the same live workspace, tools, builds, tests, and services](docs/assets/spacesuit-shared-work.svg)
 
 Use whichever interface fits the moment:
 
@@ -80,9 +80,7 @@ dependencies, services, sockets, and running processes. Start in a terminal,
 attach the editor when a visual review becomes useful, and detach either one
 without creating a stale copy of the work.
 
-## Turn one laptop into a flight deck
-
-![Three revision environments keep their work and failures separate while a reusable worker receives a fresh workspace, returns it, and passes inspection before reuse](docs/assets/spacesuit-fleet.svg)
+## Parallel work without collisions
 
 One environment makes focused work calmer. Several make parallel development
 feel ordinary.
@@ -102,12 +100,12 @@ Headless workers can keep expensive compute and resettable services warm while
 every job receives a fresh disposable workspace. Durable project workspaces
 stay dedicated; they are never silently scrubbed and handed to the next task.
 
-On macOS, [CMUX](https://cmux.com/) can arrange a whole flight deck of project
+On macOS, [CMUX](https://cmux.com/) can arrange a complete view of project
 terminals, browsers, revisions, ports, and notifications. Terminal tabs, VS
 Code windows, or any other workspace manager work just as well. They organize
 the view; Spacesuit owns the environments.
 
-## Full power inside. Your say at the airlock.
+## Full power inside. Explicit authority outside.
 
 Coding agents are useful because they can act. Inside its environment, an agent
 can install tools, run services, control browsers, debug processes, and build
@@ -127,7 +125,7 @@ protection from the host, kernel, runtime, or privileges you chose to expose.
 
 ## Declare it. See it. Prove it.
 
-![A project contract becoming a redacted plan and realized environment, where declared connections pass, undeclared connections stop, broad authority stays visible, and evidence returns before admission](docs/assets/spacesuit-architecture.svg)
+![A path from spacesuit.yaml crosses compile, realize, and verify gates before work is admitted; undeclared, unsupported, and unverified paths stop at their corresponding gate](docs/assets/spacesuit-architecture.svg)
 
 Every project has one reviewable `spacesuit.yaml`: what its world contains,
 what survives between sessions, and which connections cross the boundary.
@@ -144,7 +142,7 @@ engine, or one environment a named external Kubernetes development target.
 Each grant stays explicit; the workspace and agent harness remain local, and
 ambient host or cluster context stays outside.
 
-## Start your first mission
+## Start with one project
 
 Install Spacesuit for [macOS](docs/getting-started/macos.md) or
 [Windows](docs/getting-started/windows.md), then move through one short path:

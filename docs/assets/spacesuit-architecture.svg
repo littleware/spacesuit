@@ -1,103 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="700" viewBox="0 0 1400 700" role="img" aria-labelledby="architecture-title architecture-desc">
-  <title id="architecture-title">Project intent becomes a verified Spacesuit environment</title>
-  <desc id="architecture-desc">A project contract becomes a redacted resolved plan and then a realized development boundary. At the boundary, a mint declared route passes, an undeclared route meets a coral stop, and a deliberately broad coral route remains visibly broad. A mint evidence loop verifies the result before admission.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
+  <title id="title">Only declared and verified authority reaches admitted work</title>
+  <desc id="desc">A single signal path begins at spacesuit.yaml and crosses compile, realize, and verify gates before work is admitted. Undeclared, unsupported, and unverified paths stop at the corresponding gate.</desc>
+  <style>
+    .sans { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
+  </style>
+  <rect width="1280" height="640" fill="#f4f1e8"/>
 
-  <rect width="1400" height="700" fill="#F4F7F5"/>
+  <text x="64" y="70" class="sans" font-size="20" font-weight="700" letter-spacing="2.4" fill="#3157f6">02 / THE AUTHORITY PATH</text>
+  <text x="64" y="112" class="sans" font-size="34" font-weight="650" fill="#111827">Nothing ambient becomes a grant.</text>
 
-  <text x="60" y="58" fill="#6F8094" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700" letter-spacing="2.4">PROJECT INTENT BECOMES RUNTIME EVIDENCE</text>
+  <!-- Owner intent. -->
+  <text x="64" y="214" class="sans" font-size="20" font-weight="700" letter-spacing="2" fill="#111827">OWNER INTENT</text>
+  <text x="64" y="260" class="mono" font-size="32" font-weight="700" fill="#3157f6">spacesuit.yaml</text>
 
-  <g fill="#0B1422" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
-    <text x="74" y="124" font-size="14" font-weight="760" letter-spacing="2">01</text>
-    <text x="74" y="154" font-size="22" font-weight="780" letter-spacing=".9">DECLARE</text>
-    <text x="352" y="124" font-size="14" font-weight="760" letter-spacing="2">02</text>
-    <text x="352" y="154" font-size="22" font-weight="780" letter-spacing=".9">RESOLVE</text>
-    <text x="654" y="124" font-size="14" font-weight="760" letter-spacing="2">03</text>
-    <text x="654" y="154" font-size="22" font-weight="780" letter-spacing=".9">REALIZE</text>
-    <text x="352" y="610" font-size="14" font-weight="760" letter-spacing="2">04</text>
-    <text x="352" y="640" font-size="22" font-weight="780" letter-spacing=".9">VERIFY BEFORE ADMISSION</text>
+  <!-- The one path that survives all gates. -->
+  <path d="M64 320h1016" fill="none" stroke="#c8f04a" stroke-width="14"/>
+  <rect x="64" y="306" width="28" height="28" fill="#3157f6"/>
+
+  <!-- Three outer-control gates, sharing the same strict aperture. -->
+  <g fill="#111827">
+    <path d="M376 164h68v124h-68zM376 352h68v124h-68z"/>
+    <path d="M620 164h68v124h-68zM620 352h68v124h-68z"/>
+    <path d="M864 164h68v124h-68zM864 352h68v124h-68z"/>
+  </g>
+  <g class="sans" text-anchor="middle" fill="#111827">
+    <text x="410" y="146" font-size="22" font-weight="750" letter-spacing="1.8">COMPILE</text>
+    <text x="654" y="146" font-size="22" font-weight="750" letter-spacing="1.8">REALIZE</text>
+    <text x="898" y="146" font-size="22" font-weight="750" letter-spacing="1.8">VERIFY</text>
+  </g>
+  <g class="sans" text-anchor="middle" fill="#111827" font-size="19" font-weight="600">
+    <text x="410" y="510">typed + redacted</text>
+    <text x="654" y="510">outer control</text>
+    <text x="898" y="510">allow + denial probes</text>
   </g>
 
-  <!-- Owner-authored contract. -->
-  <path d="M74 188h154l42 42v242H74Z" fill="#0B1422"/>
-  <path d="M228 188v42h42" fill="#253246"/>
-  <g fill="none" stroke="#F4F7F5" stroke-width="5" stroke-linecap="round">
-    <path d="M108 255h100M108 286h118M108 317h78"/>
-  </g>
-  <g fill="#35D7C3">
-    <circle cx="110" cy="373" r="8"/>
-    <circle cx="110" cy="412" r="8"/>
-  </g>
-  <g fill="none" stroke="#A8B5C5" stroke-width="4" stroke-linecap="round">
-    <path d="M132 373h88M132 412h64"/>
-  </g>
-  <text x="96" y="452" fill="#F4F7F5" font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace" font-size="18" font-weight="680">spacesuit.yaml</text>
+  <!-- Admitted work is a consequence of the proved path, not a mode label. -->
+  <rect x="1036" y="164" width="180" height="312" fill="#3157f6"/>
+  <rect x="1036" y="292" width="22" height="56" fill="#c8f04a"/>
+  <text x="1126" y="250" class="sans" text-anchor="middle" font-size="20" font-weight="700" letter-spacing="2" fill="#f4f1e8">WORK</text>
+  <text x="1126" y="286" class="sans" text-anchor="middle" font-size="28" font-weight="750" fill="#f4f1e8">ADMITTED</text>
+  <text x="1080" y="380" class="mono" font-size="20" fill="#f4f1e8">credentials</text>
+  <text x="1080" y="410" class="mono" font-size="20" fill="#f4f1e8">interfaces</text>
+  <text x="1080" y="440" class="mono" font-size="20" fill="#f4f1e8">execution</text>
 
-  <!-- The contract is compiled into a redacted, reviewable plan. -->
-  <path d="m338 232 192-44 72 32-193 46Z" fill="#DDE5E9" stroke="#0B1422" stroke-width="3"/>
-  <path d="m338 290 192-44 72 32-193 46Z" fill="#DDE5E9" stroke="#0B1422" stroke-width="3"/>
-  <path d="m338 348 192-44 72 32-193 46Z" fill="#F4F7F5" stroke="#0B1422" stroke-width="3"/>
-  <g stroke="#0B1422" stroke-width="5" stroke-linecap="round">
-    <path d="m376 239 76-17M476 216l56-13"/>
-    <path d="m376 297 58-13M458 278l78-18"/>
-    <path d="m376 355 72-16M474 333l61-14"/>
+  <!-- Fail-closed paths: shape and stop bars carry meaning without color. -->
+  <g fill="none" stroke="#111827" stroke-width="5">
+    <path d="M64 548h312"/>
+    <path d="M64 574h556"/>
+    <path d="M64 600h800"/>
   </g>
-  <g stroke="#35D7C3" stroke-width="5" stroke-linecap="round">
-    <path d="m530 318 28-6"/>
-    <path d="m535 376 31-7"/>
+  <g fill="#111827">
+    <rect x="368" y="536" width="8" height="24"/>
+    <rect x="612" y="562" width="8" height="24"/>
+    <rect x="856" y="588" width="8" height="24"/>
   </g>
-  <text x="352" y="430" fill="#6F8094" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14" font-weight="720" letter-spacing="1.4">SECRET VALUES REDACTED</text>
-
-  <!-- One continuous intent line feeds the realized workspace. -->
-  <path d="M270 350h46c33 0 41 26 66 26h173c35 0 44-29 76-29h56" fill="none" stroke="#35D7C3" stroke-width="5" stroke-linecap="round"/>
-  <g fill="#35D7C3">
-    <circle cx="298" cy="350" r="7"/>
-    <circle cx="624" cy="347" r="7"/>
+  <g class="mono" font-size="18" font-weight="700" fill="#111827">
+    <text x="386" y="553">UNDECLARED</text>
+    <text x="630" y="579">UNSUPPORTED</text>
+    <text x="874" y="605">UNVERIFIED</text>
   </g>
-
-  <!-- Realized boundary and workspace plane. -->
-  <path d="M718 176h292c72 0 126 53 126 121v169c0 69-54 120-126 120H718c-72 0-126-51-126-120V297c0-68 54-121 126-121Z" fill="#0B1422"/>
-  <path d="M734 210h260c60 0 100 40 100 94v155c0 54-40 93-100 93H734c-60 0-100-39-100-93V304c0-54 40-94 100-94Z" fill="#DDE5E9"/>
-  <path d="m678 354 274-65 110 48-275 67Z" fill="#35D7C3"/>
-  <path d="m787 404 275-67v28l-275 68Z" fill="#1A9F99"/>
-  <path d="m678 354 109 50v29l-109-51Z" fill="#A8F1E5"/>
-  <g fill="#0B1422">
-    <path d="m720 332 70-17 34 15-71 17Z"/>
-    <path d="m836 305 70-17 34 15-71 17Z"/>
-    <path d="m806 375 70-17 34 15-71 17Z"/>
-  </g>
-  <g fill="#F4F7F5">
-    <circle cx="754" cy="331" r="6"/>
-    <circle cx="870" cy="304" r="6"/>
-    <circle cx="840" cy="374" r="6"/>
-  </g>
-
-  <!-- Apertures are physical interruptions in the outer boundary. -->
-  <g fill="#F4F7F5">
-    <rect x="1082" y="243" width="78" height="38"/>
-    <rect x="1082" y="331" width="78" height="38"/>
-    <rect x="1070" y="419" width="90" height="44"/>
-  </g>
-
-  <path d="M1010 262h330" fill="none" stroke="#35D7C3" stroke-width="5" stroke-linecap="round"/>
-  <path d="M1010 350h105" fill="none" stroke="#6F8094" stroke-width="5" stroke-linecap="round"/>
-  <path d="M1127 331v38" stroke="#FF6B63" stroke-width="10"/>
-  <path d="M1010 441h330" fill="none" stroke="#FF6B63" stroke-width="12" stroke-linecap="round"/>
-  <path d="M1092 425h45l20 16-20 16h-45Z" fill="#F4F7F5" stroke="#FF6B63" stroke-width="5"/>
-
-  <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="800" letter-spacing="1.8">
-    <text x="1262" y="246" fill="#1A9F99">PASS</text>
-    <text x="1160" y="338" fill="#FF6B63">STOP</text>
-    <text x="1244" y="480" fill="#FF6B63">BROAD</text>
-  </g>
-
-  <!-- Runtime evidence returns before the admission gate opens. -->
-  <path d="M936 505v28c0 34-23 52-60 52H180c-36 0-58-22-58-56v-23" fill="none" stroke="#35D7C3" stroke-width="5" stroke-linecap="round"/>
-  <path d="M122 506v-18M98 488h48" stroke="#0B1422" stroke-width="4" stroke-linecap="round"/>
-  <circle cx="684" cy="585" r="8" fill="#35D7C3"/>
-  <path d="m716 579 15 15 32-38" fill="none" stroke="#35D7C3" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- An enforcement fault breaks the evidence path rather than weakening it. -->
-  <path d="M1118 544v64h130" fill="none" stroke="#FF6B63" stroke-width="4" stroke-linecap="round"/>
-  <path d="m1110 571 16-18m-16 42 16-18" stroke="#FF6B63" stroke-width="9"/>
-  <text x="1262" y="596" fill="#FF6B63" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="780" letter-spacing="1.6" text-anchor="end">LOSS CLOSES ADMISSION</text>
 </svg>

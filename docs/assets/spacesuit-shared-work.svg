@@ -1,93 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="shared-work-title shared-work-desc">
-  <title id="shared-work-title">Four interfaces share one live Spacesuit workspace</title>
-  <desc id="shared-work-desc">Native Codex, VS Code, an environment terminal, and headless automation enter one boundary through four precise apertures. All four connect directly to the same mint workspace plane and the same application, database, browser, and test services.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
+  <title id="title">Many interfaces, one shared development environment</title>
+  <desc id="desc">Native Codex, VS Code, and terminal or headless work enter through separate ports. Inside the boundary, their processes converge on the same workspace, tools, builds, tests, and services.</desc>
+  <style>
+    .sans { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
+  </style>
+  <rect width="1280" height="640" fill="#f4f1e8"/>
 
-  <rect width="1200" height="560" fill="#F4F7F5"/>
+  <text x="64" y="70" class="sans" font-size="20" font-weight="700" letter-spacing="2.4" fill="#3157f6">01 / MANY DOORS</text>
+  <text x="64" y="112" class="sans" font-size="34" font-weight="650" fill="#111827">Choose the interface.</text>
+  <text x="64" y="152" class="sans" font-size="34" font-weight="650" fill="#111827">Keep the world.</text>
 
-  <g fill="#0B1422" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
-    <text x="56" y="74" font-size="14" font-weight="720" letter-spacing="2.1">01</text>
-    <text x="56" y="101" font-size="20" font-weight="760" letter-spacing=".8">NATIVE CODEX</text>
-    <text x="56" y="422" font-size="14" font-weight="720" letter-spacing="2.1">02</text>
-    <text x="56" y="449" font-size="20" font-weight="760" letter-spacing=".8">VS CODE</text>
-    <text x="938" y="74" font-size="14" font-weight="720" letter-spacing="2.1">03</text>
-    <text x="938" y="101" font-size="20" font-weight="760" letter-spacing=".8">ENVIRONMENT CLI</text>
-    <text x="1010" y="422" font-size="14" font-weight="720" letter-spacing="2.1">04</text>
-    <text x="1010" y="449" font-size="20" font-weight="760" letter-spacing=".8">HEADLESS</text>
+  <!-- Interface labels are set directly on their paths, not in floating cards. -->
+  <g class="sans" fill="#111827">
+    <text x="64" y="246" font-size="24" font-weight="700">NATIVE CODEX</text>
+    <text x="64" y="342" font-size="24" font-weight="700">VS CODE</text>
+    <text x="64" y="438" font-size="24" font-weight="700">TERMINAL / HEADLESS</text>
+  </g>
+  <g fill="none" stroke="#111827" stroke-width="4">
+    <path d="M64 266h372"/>
+    <path d="M64 362h372"/>
+    <path d="M64 458h372"/>
+  </g>
+  <g fill="#c8f04a">
+    <rect x="426" y="256" width="30" height="20"/>
+    <rect x="426" y="352" width="30" height="20"/>
+    <rect x="426" y="448" width="30" height="20"/>
   </g>
 
-  <!-- Four quiet routes arrive at four real openings. -->
-  <g fill="none" stroke="#35D7C3" stroke-width="4" stroke-linecap="round">
-    <path d="M195 118h74c39 0 56 18 74 53"/>
-    <path d="M156 401h104c39 0 59-17 81-53"/>
-    <path d="M1001 118h-72c-39 0-57 18-75 53"/>
-    <path d="M1102 401h-123c-39 0-61-17-83-53"/>
-  </g>
-  <g fill="#35D7C3">
-    <circle cx="195" cy="118" r="6"/>
-    <rect x="150" y="395" width="12" height="12" rx="3"/>
-    <path d="m1001 111 7 7-7 7-7-7Z"/>
-    <circle cx="1102" cy="401" r="6"/>
-  </g>
+  <!-- One environment field. The open left edge forms three deliberate ports. -->
+  <path d="M436 52h780v536H436V474h20v-32h-20v-64h20v-32h-20v-64h20v-32h-20V52Z" fill="#111827"/>
+  <text x="500" y="108" class="sans" font-size="20" font-weight="700" letter-spacing="2.2" fill="#c8f04a">ONE MANAGED DEV CONTAINER</text>
 
-  <!-- Signature boundary frame, opened exactly where interfaces enter. -->
-  <path
-    d="M430 62h340c78 0 138 58 138 132v172c0 76-60 132-138 132H430c-78 0-138-56-138-132V194c0-74 60-132 138-132Z"
-    fill="#0B1422"
-  />
-  <path
-    d="M446 98h308c66 0 112 45 112 104v156c0 59-46 104-112 104H446c-66 0-112-45-112-104V202c0-59 46-104 112-104Z"
-    fill="#DDE5E9"
-  />
-  <g fill="#F4F7F5">
-    <rect x="283" y="154" width="76" height="38"/>
-    <rect x="283" y="328" width="76" height="38"/>
-    <rect x="842" y="154" width="76" height="38"/>
-    <rect x="842" y="328" width="76" height="38"/>
+  <!-- Interface-side processes. -->
+  <g class="mono" font-size="22" fill="#f4f1e8">
+    <text x="500" y="196">official Codex harness</text>
+    <text x="806" y="196">editor server + extensions</text>
+    <text x="500" y="246">configured agent CLI</text>
+    <text x="806" y="246">project processes</text>
   </g>
+  <g fill="none" stroke="#f4f1e8" stroke-width="3">
+    <path d="M500 214h208v56"/>
+    <path d="M806 214H708"/>
+    <path d="M500 258h208"/>
+    <path d="M806 258h-98"/>
+  </g>
+  <rect x="696" y="258" width="24" height="24" fill="#c8f04a"/>
 
-  <!-- Every route lands on the same state plane. -->
-  <path d="m356 244 388-90 102 45-388 92Z" fill="#35D7C3"/>
-  <path d="m458 291 388-92v30l-388 93Z" fill="#1A9F99"/>
-  <path d="m356 244 102 47v31l-102-48Z" fill="#A8F1E5"/>
+  <!-- The shared plane. -->
+  <rect x="500" y="290" width="652" height="132" fill="#3157f6"/>
+  <text x="534" y="346" class="mono" font-size="44" font-weight="700" fill="#f4f1e8">/workspace</text>
+  <text x="534" y="390" class="sans" font-size="22" font-weight="600" fill="#f4f1e8">same files · same Git index · same running system</text>
 
-  <g fill="none" stroke="#0B1422" stroke-width="4" stroke-linecap="round">
-    <path d="M343 171h77l36 59"/>
-    <path d="M341 348h82l46-50"/>
-    <path d="M854 171h-75l-42 32"/>
-    <path d="M896 348h-95l-47-86"/>
+  <!-- Capabilities beneath the plane are structural, not separate worlds. -->
+  <g class="sans" font-size="22" font-weight="700" letter-spacing="1.5" fill="#f4f1e8">
+    <text x="500" y="500">TOOLS</text>
+    <text x="660" y="500">BUILDS</text>
+    <text x="830" y="500">TESTS</text>
+    <text x="982" y="500">SERVICES</text>
   </g>
-  <g fill="#0B1422">
-    <circle cx="456" cy="230" r="8"/>
-    <circle cx="469" cy="298" r="8"/>
-    <circle cx="737" cy="203" r="8"/>
-    <circle cx="754" cy="262" r="8"/>
+  <g fill="#3157f6">
+    <rect x="500" y="522" width="104" height="8"/>
+    <rect x="660" y="522" width="114" height="8"/>
+    <rect x="830" y="522" width="96" height="8"/>
+    <rect x="982" y="522" width="124" height="8"/>
   </g>
-
-  <text
-    x="494"
-    y="263"
-    fill="#0B1422"
-    font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace"
-    font-size="24"
-    font-weight="720"
-    transform="rotate(-13 494 263)"
-  >/workspace + Git</text>
-
-  <!-- Shared services sit below the plane in the same boundary. -->
-  <g fill="#0B1422">
-    <path d="M433 356h84v56h-84Z"/>
-    <path d="M558 346h84v66h-84Z"/>
-    <path d="M683 356h84v56h-84Z"/>
-  </g>
-  <g fill="none" stroke="#F4F7F5" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M448 372h54m-54 13h36"/>
-    <ellipse cx="600" cy="362" rx="27" ry="8"/>
-    <path d="M573 362v27c0 6 12 9 27 9s27-3 27-9v-27"/>
-    <path d="m700 385 15 13 35-34"/>
-  </g>
-  <g stroke="#35D7C3" stroke-width="4">
-    <path d="M475 322v34M600 322v24M725 322v34"/>
-  </g>
-
-  <text x="600" y="536" fill="#0B1422" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="760" letter-spacing="2.2" text-anchor="middle">ONE LIVE WORKSPACE · NO COPY LAYER</text>
 </svg>

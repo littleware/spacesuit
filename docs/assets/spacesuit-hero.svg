@@ -1,85 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="720" viewBox="0 0 1440 720" role="img" aria-labelledby="hero-title hero-desc">
-  <title id="hero-title">A complete development workspace inside a controlled boundary</title>
-  <desc id="hero-desc">A precise dark boundary frame holds one mint workspace plane with code, tools, application, test, and data instruments. Three narrow declared connections leave through matching apertures, while a separate coral connection shows deliberately broad authority.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 560" role="img" aria-labelledby="title desc">
+  <title id="title">A complete working environment with deliberate connections</title>
+  <desc id="desc">Two monumental opposing forms make an S-shaped boundary around a vivid development workspace. Multiple paths approach the boundary, but only one declared signal passes through its precise opening.</desc>
+  <rect width="1280" height="560" fill="#f4f1e8"/>
 
-  <rect width="1440" height="720" fill="#08111E"/>
+  <!-- Incoming interfaces: independent paths, one working plane. -->
+  <path d="M48 142h196" fill="none" stroke="#111827" stroke-width="8"/>
+  <path d="M48 280h196" fill="none" stroke="#111827" stroke-width="8"/>
+  <path d="M48 418h196" fill="none" stroke="#111827" stroke-width="8"/>
+  <rect x="48" y="132" width="20" height="20" fill="#3157f6"/>
+  <rect x="48" y="270" width="20" height="20" fill="#111827"/>
+  <rect x="48" y="408" width="20" height="20" fill="#111827"/>
 
-  <g fill="none" stroke="#253246" stroke-width="1">
-    <path d="M0 122H1440M0 598H1440"/>
-    <path d="M194 0V720M1246 0V720"/>
+  <!-- The mark enlarged into an editorial boundary. -->
+  <path d="M334 48h796v168H542c-39.8 0-72 32.2-72 72H244V138c0-49.7 40.3-90 90-90Z" fill="#111827"/>
+  <path d="M1130 272v150c0 49.7-40.3 90-90 90H244V344h588c39.8 0 72-32.2 72-72h226Z" fill="#3157f6"/>
+  <!-- A developer-native working texture, held inside the two forms. -->
+  <g fill="#f4f1e8">
+    <rect x="334" y="102" width="176" height="12"/>
+    <rect x="334" y="132" width="320" height="12"/>
+    <rect x="334" y="162" width="248" height="12"/>
+    <rect x="870" y="102" width="180" height="12"/>
+    <rect x="918" y="132" width="132" height="12"/>
+  </g>
+  <g fill="none" stroke="#f4f1e8" stroke-width="8">
+    <path d="M334 420h118l38-38h92"/>
+    <path d="M334 454h196l38-38h116"/>
+    <path d="M736 430h112l38-38h164"/>
+  </g>
+  <g fill="#c8f04a">
+    <rect x="324" y="410" width="20" height="20"/>
+    <rect x="520" y="444" width="20" height="20"/>
+    <rect x="726" y="420" width="20" height="20"/>
   </g>
 
-  <!-- One calm, continuous outer boundary. -->
-  <path
-    d="M238 74h740c134 0 238 102 238 232v126c0 124-98 214-224 214H238c-112 0-190-76-190-184V252C48 144 126 74 238 74Z"
-    fill="#F4F7F5"
-  />
-  <path
-    d="M258 116h704c120 0 210 86 210 198v112c0 104-82 178-190 178H258c-96 0-166-60-166-150V266c0-90 70-150 166-150Z"
-    fill="#111E2F"
-  />
-
-  <!-- The workspace is a physical plane, not a dashboard. -->
-  <path d="M174 416 880 248l218 92-708 174Z" fill="#35D7C3"/>
-  <path d="M390 514 1098 340v36L390 552Z" fill="#1A9F99"/>
-  <path d="m174 416 216 98v38l-216-99Z" fill="#A8F1E5"/>
-
-  <!-- Project instruments use large, quiet geometry. -->
-  <g fill="#0B1422" stroke="#F4F7F5" stroke-width="3" stroke-linejoin="round">
-    <path d="m270 364 152-36 72 31-152 38Z"/>
-    <path d="m492 310 134-32 65 27-135 34Z"/>
-    <path d="m699 260 128-30 61 25-129 32Z"/>
-    <path d="m572 403 136-33 65 27-137 34Z"/>
-    <path d="m789 350 126-30 60 25-126 31Z"/>
-  </g>
-
-  <g fill="none" stroke="#F4F7F5" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="m302 365 30 12 35-37m21 17 55-13"/>
-    <path d="m529 309 22 9 23-25m17 8 49-11"/>
-    <circle cx="778" cy="259" r="20"/>
-    <path d="m765 259 11 9 18-23"/>
-    <path d="m607 402 28 12 31-36m20 16 42-10"/>
-    <ellipse cx="876" cy="345" rx="35" ry="11"/>
-    <path d="M841 345v18c0 7 16 11 35 11s35-4 35-11v-18"/>
-  </g>
-
-  <text
-    x="410"
-    y="477"
-    fill="#0B1422"
-    font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace"
-    font-size="27"
-    font-weight="700"
-    letter-spacing=".3"
-    transform="rotate(-13 410 477)"
-  >/workspace</text>
-
-  <!-- Deliberate apertures interrupt the shell; connections never float through it. -->
-  <g fill="#08111E">
-    <rect x="1138" y="200" width="82" height="42"/>
-    <rect x="1161" y="300" width="82" height="42"/>
-    <rect x="1155" y="400" width="82" height="42"/>
-    <rect x="1118" y="506" width="120" height="52"/>
-  </g>
-
-  <g fill="none" stroke="#35D7C3" stroke-width="5" stroke-linecap="round">
-    <path d="M1036 221h354"/>
-    <path d="M1080 321h310"/>
-    <path d="M1072 421h318"/>
-  </g>
-  <g fill="#35D7C3">
-    <circle cx="1138" cy="221" r="9"/>
-    <rect x="1188" y="311" width="20" height="20" rx="4"/>
-    <path d="m1171 421 12-12 12 12-12 12Z"/>
-  </g>
-  <g fill="#F4F7F5">
-    <circle cx="1390" cy="221" r="6"/>
-    <circle cx="1390" cy="321" r="6"/>
-    <circle cx="1390" cy="421" r="6"/>
-  </g>
-
-  <path d="M1034 532h356" fill="none" stroke="#FF6B63" stroke-width="12" stroke-linecap="round"/>
-  <path d="M1135 516h42l18 16-18 16h-42Z" fill="#08111E" stroke="#FF6B63" stroke-width="5"/>
-  <text x="1244" y="569" fill="#FF6B63" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="750" letter-spacing="1.8">BROAD AUTHORITY</text>
-
+  <!-- Explicit outer connections. -->
+  <path d="M1130 140h102" fill="none" stroke="#111827" stroke-width="8"/>
+  <path d="M1130 280h102" fill="none" stroke="#c8f04a" stroke-width="12"/>
+  <path d="M1130 420h102" fill="none" stroke="#111827" stroke-width="8"/>
+  <rect x="1118" y="124" width="12" height="32" fill="#f4f1e8"/>
+  <rect x="1118" y="404" width="12" height="32" fill="#3157f6"/>
+  <rect x="1224" y="124" width="8" height="32" fill="#111827"/>
+  <rect x="1224" y="264" width="8" height="32" fill="#c8f04a"/>
+  <rect x="1224" y="404" width="8" height="32" fill="#111827"/>
 </svg>

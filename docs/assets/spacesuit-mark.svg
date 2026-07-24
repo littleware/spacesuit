@@ -1,24 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="mark-title mark-desc">
-  <title id="mark-title">Spacesuit boundary mark</title>
-  <desc id="mark-desc">A continuous path bends through a compact dark boundary, with a mint segment marking the controlled workspace crossing.</desc>
-
-  <path
-    d="M70 16h116c12 0 21 4 30 13l11 11c9 9 13 18 13 30v116c0 12-4 21-13 30l-11 11c-9 9-18 13-30 13H70c-12 0-21-4-30-13l-11-11c-9-9-13-18-13-30V70c0-12 4-21 13-30l11-11c9-9 18-13 30-13Z"
-    fill="#162437"
-  />
-  <path
-    d="M192 67H99C77 67 63 80 63 98s14 30 36 30h58c22 0 36 13 36 30s-14 31-36 31H64"
-    fill="none"
-    stroke="#F4F7F5"
-    stroke-width="34"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
-  <path
-    d="M99 128h58"
-    fill="none"
-    stroke="#35D7C3"
-    stroke-width="34"
-    stroke-linecap="round"
-  />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">Spacesuit mark</title>
+  <desc id="desc">Two opposing blue boundary forms create an S-shaped passage, with an ink working core and one deliberate signal port.</desc>
+  <style>.shell { fill: #3157f6; }</style>
+  <path class="shell" d="M20 4h40v20H28c-4.4 0-8 3.6-8 8H4V20C4 11.2 11.2 4 20 4Z"/>
+  <path class="shell" d="M60 32v12c0 8.8-7.2 16-16 16H4V40h32c4.4 0 8-3.6 8-8h16Z"/>
+  <rect x="24" y="26" width="16" height="12" fill="#111827"/>
+  <rect x="54" y="26" width="6" height="12" fill="#c8f04a"/>
 </svg>
