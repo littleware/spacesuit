@@ -1,50 +1,88 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" role="img" aria-labelledby="shared-title shared-desc">
-  <title id="shared-title">Human and Codex share one workspace and Git checkout directly</title>
-  <desc id="shared-desc">An editor on the left and a Codex terminal on the right connect directly to the same managed /workspace and Git checkout. Browser, application, database, and test services are shared beneath it with no copy, export, or synchronization layer.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="shared-work-title shared-work-desc">
+  <title id="shared-work-title">One Spacesuit workcell with four ways to enter the same workspace</title>
+  <desc id="shared-work-desc">An orthographic cutaway shows Native Codex, VS Code, the environment CLI, and headless automation connected to one continuous /workspace and Git state bus. Browser, app, database, and test services attach inside that same workcell, so every entry sees the same files, processes, and repository state without a copy or synchronization layer.</desc>
 
-  <rect width="1200" height="520" rx="24" fill="#0B1220"/>
+  <rect width="1200" height="560" fill="#F1EFE8"/>
 
-  <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
-    <text x="600" y="58" fill="#F6F8FB" text-anchor="middle" font-size="30" font-weight="720">One live workspace</text>
-    <text x="600" y="88" fill="#8EA0B6" text-anchor="middle" font-size="18">Human and Codex operate on the same files, Git state, processes, and services.</text>
+  <!-- Editorial plate heading -->
+  <g fill="#0A111B" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+    <text x="52" y="39" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700" letter-spacing="2.4">PLATE 02 / SHARED STATE</text>
+  </g>
+  <path d="M846 56H1135" fill="none" stroke="#243347" stroke-width="2"/>
+  <path d="M1135 48V64" fill="none" stroke="#19BBC4" stroke-width="4"/>
+  <text x="846" y="43" fill="#243347" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700" letter-spacing="1.5">SAME STATE AT EVERY ENTRY</text>
 
-    <text x="64" y="164" fill="#21B8C7" font-size="15" font-weight="750" letter-spacing="2">HUMAN</text>
-    <text x="64" y="199" fill="#F6F8FB" font-size="25" font-weight="700">Editor</text>
-    <text x="64" y="229" fill="#8EA0B6" font-size="18">diff · debug · test · edit</text>
-    <line x1="64" y1="252" x2="278" y2="252" stroke="#314157" stroke-width="2"/>
+  <!-- Structural outer shell -->
+  <path d="M214 168L260 122H424L448 98H752L776 122H940L986 168V388L946 428H752L726 454H454L428 428H252L214 390V366H178V202H214Z" fill="#0A111B"/>
+  <path d="M243 184L274 153H439L463 129H737L761 153H922L956 187V371L918 409H737L712 433H468L443 409H269L243 383Z" fill="#243347" stroke="#F1EFE8" stroke-width="2"/>
 
-    <text x="936" y="164" fill="#21B8C7" font-size="15" font-weight="750" letter-spacing="2">CODEX</text>
-    <text x="936" y="199" fill="#F6F8FB" font-size="25" font-weight="700">Terminal</text>
-    <text x="936" y="229" fill="#8EA0B6" font-size="18">inspect · change · run · verify</text>
-    <line x1="936" y1="252" x2="1136" y2="252" stroke="#314157" stroke-width="2"/>
+  <!-- Section hatching on exposed shell edges -->
+  <g fill="none" stroke="#F1EFE8" stroke-width="3" opacity=".68">
+    <path d="M221 174L254 141M231 184L273 142M243 191L280 154"/>
+    <path d="M929 151L959 181M920 158L955 193M921 174L955 208"/>
+    <path d="M263 399L291 427M279 397L310 428M296 398L326 428"/>
+    <path d="M900 409L927 382M916 413L944 385M929 418L956 391"/>
+  </g>
 
-    <line x1="278" y1="214" x2="366" y2="214" stroke="#21B8C7" stroke-width="4"/>
-    <line x1="834" y1="214" x2="936" y2="214" stroke="#21B8C7" stroke-width="4"/>
-    <circle cx="278" cy="214" r="7" fill="#0B1220" stroke="#21B8C7" stroke-width="3"/>
-    <circle cx="936" cy="214" r="7" fill="#0B1220" stroke="#21B8C7" stroke-width="3"/>
+  <!-- One uninterrupted state bus and its four entry traces -->
+  <g fill="none" stroke-linejoin="miter" stroke-linecap="square">
+    <path d="M242 343H274V280H926V343H958M363 157V280M840 157V280" stroke="#0A111B" stroke-width="20"/>
+    <path d="M242 343H274V280H926V343H958M363 157V280M840 157V280" stroke="#19BBC4" stroke-width="10"/>
+  </g>
+  <path d="M270 247H906L934 270V290L906 313H270L244 290V270Z" fill="#0A111B" stroke="#19BBC4" stroke-width="3"/>
+  <path d="M270 257H906M270 303H906" fill="none" stroke="#243347" stroke-width="3"/>
+  <text x="589" y="287" fill="#F1EFE8" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="27" font-weight="760" text-anchor="middle">/workspace + Git</text>
 
-    <rect x="366" y="130" width="468" height="168" fill="#111D2E" stroke="#F6F8FB" stroke-width="2"/>
-    <text x="600" y="179" fill="#8EA0B6" text-anchor="middle" font-size="15" font-weight="750" letter-spacing="2">DIRECTLY SHARED FILESYSTEM</text>
-    <text x="600" y="228" fill="#F6F8FB" text-anchor="middle" font-size="34" font-weight="720">/workspace + Git</text>
-    <text x="600" y="264" fill="#8EA0B6" text-anchor="middle" font-size="19">managed · durable · one working tree</text>
+  <!-- Access apertures sit above the shell and terminate the four traces -->
+  <path d="M280 116L302 94H422L446 118V157H280Z" fill="#0A111B" stroke="#19BBC4" stroke-width="3"/>
+  <path d="M307 105H325M333 105H351M359 105H377" fill="none" stroke="#F1EFE8" stroke-width="3"/>
+  <text x="363" y="138" fill="#F1EFE8" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="17" font-weight="720" text-anchor="middle">NATIVE CODEX</text>
 
-    <line x1="600" y1="298" x2="600" y2="340" stroke="#21B8C7" stroke-width="4"/>
-    <line x1="166" y1="340" x2="1034" y2="340" stroke="#21B8C7" stroke-width="3"/>
+  <path d="M760 118L784 94H920V157H760Z" fill="#0A111B" stroke="#19BBC4" stroke-width="3"/>
+  <path d="M793 104V118M807 104V118" fill="none" stroke="#F1EFE8" stroke-width="3"/>
+  <text x="840" y="138" fill="#F1EFE8" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="720" text-anchor="middle">ENVIRONMENT CLI</text>
 
-    <g fill="#F6F8FB" font-size="20" font-weight="650" text-anchor="middle">
-      <text x="166" y="390">Browser</text>
-      <text x="455" y="390">Application</text>
-      <text x="745" y="390">Database</text>
-      <text x="1034" y="390">Tests</text>
-    </g>
-    <g stroke="#21B8C7" stroke-width="3">
-      <line x1="166" y1="340" x2="166" y2="362"/>
-      <line x1="455" y1="340" x2="455" y2="362"/>
-      <line x1="745" y1="340" x2="745" y2="362"/>
-      <line x1="1034" y1="340" x2="1034" y2="362"/>
-    </g>
+  <path d="M72 297H198L222 321H263V365H198L178 385H72L54 367V315Z" fill="#0A111B" stroke="#19BBC4" stroke-width="3"/>
+  <path d="M72 313H92V369H72M105 325H126V357H105" fill="none" stroke="#F1EFE8" stroke-width="3"/>
+  <text x="169" y="349" fill="#F1EFE8" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="19" font-weight="740" text-anchor="middle">VS CODE</text>
 
-    <line x1="330" y1="438" x2="870" y2="438" stroke="#314157" stroke-width="2"/>
-    <text x="600" y="476" fill="#F6F8FB" text-anchor="middle" font-size="21" font-weight="700">No copy · no export · no sync</text>
+  <path d="M937 321H978L1002 297H1120L1144 321V361L1120 385H1002L978 365H937Z" fill="#0A111B" stroke="#19BBC4" stroke-width="3"/>
+  <path d="M1103 313L1121 331L1103 349M1084 331H1120" fill="none" stroke="#F1EFE8" stroke-width="3"/>
+  <text x="1042" y="359" fill="#F1EFE8" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="19" font-weight="740" text-anchor="middle">HEADLESS</text>
+
+  <!-- Directly attached service instruments -->
+  <g fill="none" stroke-linejoin="miter">
+    <path d="M338 313V344M505 313V344M672 313V344M839 313V344" stroke="#0A111B" stroke-width="16"/>
+    <path d="M338 313V344M505 313V344M672 313V344M839 313V344" stroke="#19BBC4" stroke-width="7"/>
+  </g>
+  <g fill="#0A111B" stroke="#19BBC4" stroke-width="3">
+    <path d="M293 346H383V395H293Z"/>
+    <path d="M467 346L484 337H526L543 346V395H467Z"/>
+    <path d="M628 350C628 340 648 336 672 336C696 336 716 340 716 350V386C716 396 696 400 672 400C648 400 628 396 628 386Z"/>
+    <path d="M791 347H816L827 337L839 347L851 337L862 347H887V395H791Z"/>
+  </g>
+  <g fill="none" stroke="#F1EFE8" stroke-width="3">
+    <path d="M303 358H373M303 366H373M314 380H362"/>
+    <path d="M485 359L505 376L526 353M485 384H526"/>
+    <ellipse cx="672" cy="350" rx="34" ry="8"/>
+    <path d="M629 367C629 376 648 380 672 380C696 380 715 376 715 367"/>
+    <path d="M806 373L822 386L865 353"/>
+  </g>
+  <path d="M589 454V463M421 463H757" fill="none" stroke="#19BBC4" stroke-width="2"/>
+  <text x="589" y="483" fill="#0A111B" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="740" letter-spacing="1.1" text-anchor="middle">BROWSER / APP / DATABASE / TESTS</text>
+
+  <!-- Proof annotations -->
+  <path d="M75 480H260L294 446" fill="none" stroke="#243347" stroke-width="2"/>
+  <path d="M67 472V488M75 472V488" fill="none" stroke="#19BBC4" stroke-width="3"/>
+  <text x="75" y="510" fill="#243347" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="16" font-weight="700" letter-spacing="1.2">ONE CONTINUOUS STATE BUS</text>
+
+  <path d="M1127 480H957L914 437" fill="none" stroke="#FF6257" stroke-width="2"/>
+  <rect x="1124" y="473" width="14" height="14" fill="#FF6257"/>
+  <text x="1128" y="510" fill="#0A111B" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="16" font-weight="760" letter-spacing="1.1" text-anchor="end">NO COPY / NO SYNC</text>
+
+  <!-- Registration marks -->
+  <g fill="none" stroke="#0A111B" stroke-width="2">
+    <path d="M27 28H43M35 20V36M1157 28H1173M1165 20V36"/>
+    <path d="M27 532H43M35 524V540M1157 532H1173M1165 524V540"/>
   </g>
 </svg>

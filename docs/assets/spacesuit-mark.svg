@@ -1,20 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="mark-title mark-desc">
-  <title id="mark-title">Spacesuit helmet mark</title>
-  <desc id="mark-desc">A simplified technical helmet with a cyan visor line and open collar.</desc>
+  <title id="mark-title">Spacesuit pressure-shell and workspace-rail mark</title>
+  <desc id="mark-desc">An asymmetric cyan-outlined pressure shell contains a warm-rimmed technical visor crossed by one rising workspace rail and anchored by an angular collar.</desc>
 
   <path
-    d="M128 22c-58 0-96 40-96 99v42c0 31 17 57 48 72h96c31-15 48-41 48-72v-42c0-59-38-99-96-99Z"
-    fill="#0B1220"
-    stroke="#21B8C7"
+    d="M31 168v-49C31 57 74 20 140 20h15c43 0 71 23 83 68l10 34c14 49-6 93-51 117H76c-30-13-45-40-45-71Z"
+    fill="#0A111B"
+    stroke="#19BBC4"
     stroke-width="8"
   />
   <path
-    d="M128 51c-40 0-66 27-66 70v34c0 29 19 47 51 47h30c32 0 51-18 51-47v-34c0-43-26-70-66-70Z"
-    fill="#F6F8FB"
+    d="M78 68c18-17 41-26 68-26 38 0 62 20 73 59l11 39-31 34H75l-13-26v-32c0-20 5-36 16-48Z"
+    fill="#F1EFE8"
   />
   <path
-    d="M76 119c8-31 26-46 52-46 27 0 45 16 52 49-18-7-36-10-54-10-17 0-34 2-50 7Z"
-    fill="#21B8C7"
+    d="M91 72c15-9 33-14 54-14 30 0 49 16 58 47l9 30-24 23H91l-11-17v-26c0-17 4-31 11-43Z"
+    fill="#243347"
   />
-  <path d="M91 218h74v14H91z" fill="#21B8C7"/>
+  <path
+    d="M58 134c47 29 101 17 169-41v35c-63 51-120 71-169 50Z"
+    fill="#19BBC4"
+  />
+  <path d="m73 236 38-35h65l31 28-18 14H87Z" fill="#19BBC4"/>
 </svg>
