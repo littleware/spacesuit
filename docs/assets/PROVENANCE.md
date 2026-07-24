@@ -1,75 +1,40 @@
-# Artwork provenance
+# Visual asset provenance
 
-## Ownership and license
+All assets in this directory were independently drawn as editable SVG from the
+[Spacesuit visual brief](visual-brief.md). No pre-existing product asset,
+template, stock illustration, external image, or visual generation reference
+was opened or used.
 
-The Spacesuit visual system and all SVG source in this directory are original
-first-party work for this repository. They are licensed with the repository
-under Apache-2.0. No stock artwork, icon set, font file, earlier-project asset,
-traced geometry, or third-party graphic is included.
+| Asset | Purpose | Method | Fonts | License | Accessibility |
+| --- | --- | --- | --- | --- | --- |
+| `spacesuit-mark.svg` | Primary scalable mark | Hand-authored SVG geometry | None | Apache-2.0 with the repository | Embedded title and description; shape meaning does not depend on color |
+| `spacesuit-hero.svg` | README hero | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
+| `spacesuit-architecture.svg` | README architecture explanation | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
 
-## Creation record
+Authoring environment: original plain-text SVG geometry edited in a dedicated
+Spacesuit documentation worktree from the local visual brief. No raster image
+generator, image-editing tool, traced artwork, or external visual reference was
+used.
 
-The current set was independently authored on 2026-07-24 as editable SVG/XML
-with OpenAI Codex. The working instruction was to create a new mark, hero, and
-two explanatory diagrams from Spacesuit's product contract, without opening or
-using the repository's prior artwork.
+| Canonical source | SHA-256 |
+| --- | --- |
+| `spacesuit-architecture.svg` | `d09dfd9260c599c871ea687ed18da1ea951f321e4e0dc1043eaa0d329e0ec0e0` |
+| `spacesuit-hero.svg` | `fff382f856cb1ce6ecbf193f97db0e4f8190df156333b073e37a3652fa2de4d1` |
+| `spacesuit-mark.svg` | `d5c4a8117a3ad0c5bfa2ce64deaf99c561ab7e93ad71628f01527c8c375d963c` |
 
-Design inputs were limited to:
+The hashes are calculated from the LF-normalized bytes stored by Git. A
+Windows checkout that converts those files to CRLF will have different raw
+working-tree hashes without changing the committed sources.
 
-- the Spacesuit product scope and README copy;
-- the local-interface/environment-harness boundary;
-- the hierarchical capability and fail-closed admission model; and
-- general design research on systems-native visual identity.
+## Verification properties
 
-The relevant public research references were:
-
-- [Pentagram — Oxide](https://www.pentagram.com/work/oxide/story)
-- [Oxide Computer Company](https://oxide.computer/)
-
-Those references informed general principles—derive identity from native
-technical notation, treat diagrams as first-class brand material, and use a
-strict reusable grammar. No Oxide mark, glyph, diagram, composition, wording,
-or exact color specification was copied or used as a tracing or generation
-reference.
-
-No raster image-generation model was used. The SVG geometry, symbols, layouts,
-labels, palette, and source code were created directly for Spacesuit.
-
-## Asset manifest
-
-| Asset | Source | Purpose | View box |
-| --- | --- | --- | --- |
-| `spacesuit-mark.svg` | Editable SVG | Primary mark; small-icon source | `0 0 64 64` |
-| `spacesuit-hero.svg` | Editable SVG | README visual thesis | `0 0 1440 760` |
-| `spacesuit-shared-work.svg` | Editable SVG | Several interfaces, one environment | `0 0 1440 720` |
-| `spacesuit-architecture.svg` | Editable SVG | Declare/compile/realize/verify admission path | `0 0 1440 720` |
-
-## Fonts and symbols
-
-SVG text uses the portable system stack
-`ui-monospace, SFMono-Regular, Consolas, monospace`. No font binary is bundled
-or converted to outlines. All interface and component symbols are original
-path or primitive geometry assembled in the SVG sources; they are not copied
-from product logos or icon libraries.
-
-## Color and export
-
-The canonical palette and usage rules are recorded in
-[`visual-brief.md`](visual-brief.md). SVGs use solid sRGB colors, no raster
-embeds, no filters, no gradients, and no external resources. Stroke and text
-sizes are designed for the declared view box and README display width.
-
-## Verification
-
-The current sources were checked for:
-
-- well-formed XML;
-- accessible `title` and `desc` elements;
-- absence of external image/font dependencies;
-- mark legibility at 16–96 px on light and dark fields;
-- full-set rendering at a 980 px README content width;
-- label overlap, clipping, and route/boundary consistency; and
-- repository whitespace and link integrity.
-
-README alt text carries the essential explanation. Small labels inside the
-diagrams reinforce structure but are not the sole source of product meaning.
+- Titles, descriptions, and Markdown alt text are meaningful.
+- SVGs contain no external resource, script, raster payload, or font link.
+- Shape, label, and line style preserve meaning without relying on color.
+- Canonical sources remain editable and render without clipping in wide and
+  narrow README layouts. Fine embedded labels are intended for the wide
+  rendering; the SVG descriptions and Markdown alt text preserve the
+  essential relationships when those labels are scaled down.
+- The primary mark is reviewed at 16, 24, 32, 64, and 128 px. The supplied
+  color source is used on light or cloud surfaces; dark placements need a
+  cloud backing field to preserve the complete outer silhouette.

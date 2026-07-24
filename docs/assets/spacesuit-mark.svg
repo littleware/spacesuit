@@ -1,13 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
-  <title id="title">Spacesuit mark</title>
-  <desc id="desc">A controlled route crosses a four-corner boundary and bends into an S.</desc>
-  <path fill="#0B0E0F" d="M8 2h48l6 6v48l-6 6H8l-6-6V8z"/>
-  <g fill="none" stroke="#F4F1E8" stroke-width="5" stroke-linecap="square">
-    <path d="M19 10h-9v9"/>
-    <path d="M45 10h9v9"/>
-    <path d="M54 45v9h-9"/>
-    <path d="M19 54h-9v-9"/>
-  </g>
-  <path d="M0 20h39c5 0 8 2 8 6s-3 6-8 6H25c-5 0-8 2-8 6s3 6 8 6h39"
-        fill="none" stroke="#C7FF4A" stroke-width="5" stroke-linecap="square"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Spacesuit helmet mark</title>
+  <desc id="desc">A compact space helmet with a bright cyan visor and lime suit collar.</desc>
+
+  <!-- The dark helmet and collar form one silhouette that remains legible in one color. -->
+  <path fill="#14233A" d="M128 16c-59 0-100 42-100 102v31c0 30 13 53 38 69v22h124v-22c25-16 38-39 38-69v-31c0-60-41-102-100-102Z"/>
+
+  <!-- A broad rim and visor keep the mark recognizable at favicon size. -->
+  <path fill="#F5F8FC" d="M128 38c-45 0-77 32-77 80v25c0 36 23 58 60 58h34c37 0 60-22 60-58v-25c0-48-32-80-77-80Z"/>
+  <path fill="#09111F" d="M128 52c-37 0-63 25-63 65v24c0 29 17 45 47 45h32c30 0 47-16 47-45v-24c0-40-26-65-63-65Z"/>
+  <path fill="#4CD7E8" d="M78 113c4-30 23-47 50-47 28 0 47 18 50 50-22-7-43-10-63-8-13 1-25 3-37 5Z"/>
+
+  <!-- The open collar suggests a capable suit, not a sealed or invulnerable vault. -->
+  <path fill="#B8F05A" d="M92 211h72v12H92z"/>
 </svg>

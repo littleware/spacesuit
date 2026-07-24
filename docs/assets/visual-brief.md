@@ -1,111 +1,86 @@
-# Spacesuit visual system
+# Spacesuit visual brief
 
-## Direction: controlled topology
+## Communication goal
 
-Spacesuit is not depicted as a helmet, astronaut, shield, or sealed box. Its
-identity comes from the product's own operating language: one complete working
-system, several legitimate interfaces, and an outer boundary crossed only by
-declared authority.
+Show a serious, self-contained development system that gives Codex the tools
+needed for real work while making every connection beyond that system explicit.
+The visual should feel capable and calm, not punitive, toy-like, militarized, or
+falsely invulnerable.
 
-The system uses four recurring forms:
+## Metaphor
 
-1. **Frames** identify managed environments and other owned boundaries.
-2. **Ports** are deliberate openings in a frame. Every crossing meets one.
-3. **Routes** show live access or shared state. A route never drifts across a
-   boundary without a port.
-4. **Stops** terminate undeclared, unsupported, or unverified paths before work
-   is admitted.
+The core form is a compact suit helmet and collar: a capable working volume
+with a bright visor. Larger diagrams add authenticated tethers and visible
+ports for host, network, engine, and external-target resources. The suit is a
+life-support work system rather than an astronaut mascot or security shield.
 
-The result should feel like a piece of first-party systems engineering:
-precise, sparse, legible, and visually confident. The diagrams are part of the
-identity rather than generic illustrations placed beside it.
+## Graphic language
 
-## Mark
+- Rounded technical panels, one strong boundary, and generous internal space.
+- Tethers and port gates show explicit connection and direction.
+- Small status lights distinguish verified path, governed connection, warning,
+  and denied state without relying on color alone.
+- Diagrams use labels and simple geometry; decorative assets avoid tiny baked-
+  in explanatory text.
 
-The mark is an `S` constructed as a continuous route through a four-corner
-boundary. The dark field is the managed environment; the warm corner brackets
-establish its boundary; the acid route is the one explicitly admitted
-connection.
+## Mark construction
 
-The route intentionally continues beyond both sides of the field. Spacesuit is
-not an air gap: it controls connections. At small sizes the silhouette remains
-a compact S and four registration corners; at larger sizes the boundary/route
-idea becomes visible.
+The primary mark uses five large shapes: helmet silhouette, light rim, dark
+visor, cyan visor reflection, and lime collar signal. Connection tethers and
+ports belong to the larger explanatory graphics, where their direction and
+meaning can be labeled. There are no decorative stars, orbit rings, miniature
+sockets, or status-light clusters.
 
-Do not add a helmet, visor, orbit, star, shield, lock, cloud, cube, or circuit
-board to the mark. Do not place the mark inside another container.
-
-## Graphic grammar
-
-- Use an orthographic grid, open space, and a small number of decisive forms.
-- Use square terminals, 45-degree chamfers, and four-corner registration marks.
-- Use warm white for structure, not pure white.
-- Use color only to identify routes, ports, and hard stops.
-- Keep all primary routes horizontal or vertical. Chamfers belong to frames,
-  not to connections.
-- Use one visual hierarchy: 8–12 px structural strokes, 3–4 px live routes,
-  2 px component outlines, and 1 px construction detail at a 1440 px canvas.
-- Prefer diagrams that explain the actual control model over metaphorical art.
-- Do not use gradients, shadows, glows, glass, depth effects, simulated
-  screens, stock iconography, or decorative sci-fi detail.
+The silhouette must remain recognizable at 16 px and in a single color. Color
+adds hierarchy but does not carry the helmet or collar meaning. The supplied
+color SVG has a transparent background and is optimized for cloud or other
+light surfaces. Place it on a cloud backing field when it appears on deep-space
+or similarly dark surfaces so the complete outer silhouette remains visible.
 
 ## Palette
 
-| Token | Value | Use |
+| Token | Value | Purpose |
 | --- | --- | --- |
-| Field | `#0B0E0F` | Primary canvas and mark field |
-| Warm white | `#F4F1E8` | Boundaries, structure, primary type |
-| Panel | `#111617` | Interior modules |
-| Construction | `#252B2C` | Grids and quiet rules |
-| Muted | `#89908E` | Secondary labels |
-| Live | `#C7FF4A` | Primary admitted route and verified workspace state |
-| Interface | `#53D6FF` | Secondary interface or network route |
-| Worker | `#FFB84A` | Headless/attached-shell route |
-| Stop | `#FF6B4A` | Denial and fail-closed termination |
+| Deep space | `#09111F` | Primary dark field |
+| Panel | `#14233A` | Environment and terminal surfaces |
+| Oxygen cyan | `#4CD7E8` | Trusted connection and focus |
+| Signal lime | `#B8F05A` | Verified or ready state |
+| Warning coral | `#FF786B` | Explicit risk or denied transition |
+| Cloud | `#F5F8FC` | Light text and light-context field |
+| Slate | `#91A4BE` | Secondary text and inactive lines |
 
-Color has semantic meaning. Do not recolor accents for variety.
+Shapes, labels, and line styles carry meaning in addition to color.
 
 ## Typography
 
-Graphics use a system monospace stack:
+Use the reader's system sans-serif and monospace stacks. No bundled font or
+external font dependency is part of the identity. The wordmark is ordinary
+text, not a custom glyph that impairs accessibility.
 
-`ui-monospace, SFMono-Regular, Consolas, monospace`
+## Tone
 
-Labels are uppercase, short, and widely tracked. Explanatory prose belongs in
-the document, not inside the image. No font files are embedded, so the SVGs
-remain portable and license-neutral.
+Precise, optimistic, and workmanlike. Avoid fear-based security imagery,
+padlocks as the sole metaphor, exaggerated armor, or claims of invulnerability.
 
-## Asset roles
+## Asset family
 
-- `spacesuit-mark.svg` — primary icon and favicon-ready source.
-- `spacesuit-hero.svg` — the complete visual thesis: independent local
-  interfaces, one managed development world, and explicit external authority.
-- `spacesuit-shared-work.svg` — three interfaces operating on one live
-  workspace, process space, and set of services.
-- `spacesuit-architecture.svg` — the admission path from owner declaration
-  through compile, realize, and verify, including fail-closed exits.
+- `spacesuit-mark.svg`: scalable helmet-and-collar mark.
+- `spacesuit-hero.svg`: README overview of the native terminal, shared Dev
+  Container, authenticated tether, and explicit connections.
+- `spacesuit-architecture.svg`: native editor and Codex interfaces, shared Dev
+  Container, controller, plan, and explicit-adapter architecture diagram.
 
-All four assets must read as one family. A new diagram should be assembled from
-the same frames, ports, routes, stops, palette, stroke hierarchy, and label
-style before any new motif is introduced.
+The system stays diagrammatic, friendly, and technically precise across README,
+documentation, terminal, and release surfaces.
 
-## Research principles
+## Rendering and accessibility
 
-The Oxide identity is useful as a process precedent because its visual system
-grows from computing's own notation, uses diagrams as brand material, and
-maintains discipline across mark, interface, pattern, and technical
-communication. Spacesuit applies those principles to its own vocabulary of
-managed environments and controlled authority. It does not copy Oxide's mark,
-glyphs, diagrams, layouts, or exact palette.
-
-Primary research:
-
-- [Pentagram — Oxide](https://www.pentagram.com/work/oxide/story)
-- [Oxide Computer Company](https://oxide.computer/)
-
-## Review standard
-
-Every asset is reviewed at its intended README width and the mark at 16, 24,
-32, 48, 64, and 96 px on both light and dark fields. Review checks silhouette,
-spacing, hierarchy, label collisions, contrast, SVG validity, accessible
-title/description, and semantic consistency.
+- Primary mark checks run at 16, 24, 32, 64, and 128 px on light backgrounds
+  and with the required cloud backing field on dark backgrounds.
+- Primary diagram text uses strong light/dark contrast and no external font.
+  Small status copy is supplementary; the SVG description and README alt text
+  carry the essential meaning at reduced display sizes.
+- SVG titles and descriptions explain relationships that are not obvious from
+  the adjacent prose.
+- Markdown alt text describes meaning rather than repeating filenames.
+- No external image, stylesheet, font, script, or raster payload is embedded.

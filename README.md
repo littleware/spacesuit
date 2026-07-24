@@ -8,7 +8,7 @@
   <strong>A complete development world for Codex, with every outside connection under your control.</strong>
 </p>
 
-![Native Codex, editor, and headless interfaces enter one managed development environment; only declared host, network, engine, or Kubernetes connections cross its boundary](docs/assets/spacesuit-hero.svg)
+![A native Codex terminal connected through an authenticated tether to a shared, fully equipped Dev Container with explicit host, network, engine, and external-target ports](docs/assets/spacesuit-hero.svg)
 
 Most coding agents are forced into one of two bad choices: a thin checkout
 without the tools to do real work, or an everyday shell with far more access
@@ -55,8 +55,6 @@ runs natively on your machine; the development world runs in one of the
 supported local Docker runtimes.
 
 ## Same work. Different doors.
-
-![Native Codex, VS Code, and headless or in-container command lines enter separate ports in one managed Dev Container and converge on the same live workspace, tools, builds, tests, and services](docs/assets/spacesuit-shared-work.svg)
 
 Use whichever interface fits the moment:
 
@@ -125,7 +123,7 @@ protection from the host, kernel, runtime, or privileges you chose to expose.
 
 ## Declare it. See it. Prove it.
 
-![A path from spacesuit.yaml crosses compile, realize, and verify gates before work is admitted; undeclared, unsupported, and unverified paths stop at their corresponding gate](docs/assets/spacesuit-architecture.svg)
+![VS Code attaches to one shared Dev Container while the official native Codex CLI stays on the host and connects to its exact matching harness inside; spacesuit.yaml compiles through the native controller into a resolved plan enforced by Docker and explicit resource adapters](docs/assets/spacesuit-architecture.svg)
 
 Every project has one reviewable `spacesuit.yaml`: what its world contains,
 what survives between sessions, and which connections cross the boundary.
