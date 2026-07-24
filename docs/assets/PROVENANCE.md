@@ -31,7 +31,7 @@ embedded raster payload, or external design asset was used.
 | `spacesuit-architecture-vertical.svg` | `891ecbc0e891909ebe999a683430786e4fc7b1255e8eee447a7106c40b760d6a` |
 | `spacesuit-hero.svg` | `0441a36100a03e3493e7c0d306ab9a46f3f39acd32d1faca92c2688255c8fa79` |
 | `spacesuit-hero-vertical.svg` | `8022df6fda934824e153c223c5e1ba67fc167bdf1f9db1fe2cb4803248760703` |
-| `spacesuit-mark.svg` | `44f83e7fe5ce2727b26f385a3c90e5950c14eadffa593e4950acf1e20c09f856` |
+| `spacesuit-mark.svg` | `be59159085668241de798a25bab49582197ee1e8bae24bfd19ea853001cbcb9e` |
 
 The hashes are calculated from the LF-normalized bytes stored by Git. A
 Windows checkout that converts those files to CRLF will have different raw

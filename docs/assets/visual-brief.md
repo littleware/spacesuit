@@ -33,10 +33,11 @@ The primary mark uses five large shapes: helmet silhouette, light rim, dark
 visor, cyan visor reflection, and lime collar signal. One secondary cyan tether
 meets a compact lime half-port on the lower-left shell contour. The port is a
 deliberate three-sided form with no hidden fourth edge: its body sits beneath
-the shell while its open outline follows the local tangent. The tether enters
-along the corresponding normal rather than forcing an axis-aligned connector
-onto a curved surface. It stays behind the helmet, never enters the face
-opening, and remains visually subordinate to the five-shape core.
+the shell while its open outline follows the local tangent and overlaps beneath
+the contour for a seamless edge. The tether enters along the corresponding
+normal rather than forcing an axis-aligned connector onto a curved surface. It
+stays behind the helmet, never enters the face opening, and remains visually
+subordinate to the five-shape core.
 
 There are no additional sockets, decorative stars, orbit rings, circuitry, or
 status-light clusters. The mark never appears inside explanatory diagrams;
