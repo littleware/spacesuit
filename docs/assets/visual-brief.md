@@ -10,26 +10,35 @@ falsely invulnerable.
 ## Metaphor
 
 The core form is a compact suit helmet and collar: a capable working volume
-with a bright visor. Larger diagrams add authenticated tethers and visible
-ports for host, network, engine, and external-target resources. The suit is a
-life-support work system rather than an astronaut mascot or security shield.
+with a bright visor and one controlled tether. Larger diagrams extend that
+language with authenticated connections and visible gates for host, network,
+engine, and external-target resources. The suit is a life-support work system
+rather than an astronaut mascot or security shield.
 
 ## Graphic language
 
-- Rounded technical panels, one strong boundary, and generous internal space.
+- Flat vector geometry, rounded technical panels, one strong boundary, and
+  generous internal space.
 - Tethers and port gates show explicit connection and direction.
 - Small status lights distinguish verified path, governed connection, warning,
   and denied state without relying on color alone.
 - Diagrams use labels and simple geometry; decorative assets avoid tiny baked-
   in explanatory text.
+- Diagrams use crisp fields and strokes without gradients, glow, filters,
+  shadow effects, decorative stars, or generic AI imagery.
 
 ## Mark construction
 
 The primary mark uses five large shapes: helmet silhouette, light rim, dark
-visor, cyan visor reflection, and lime collar signal. Connection tethers and
-ports belong to the larger explanatory graphics, where their direction and
-meaning can be labeled. There are no decorative stars, orbit rings, miniature
-sockets, or status-light clusters.
+visor, cyan visor reflection, and lime collar signal. One secondary cyan tether
+meets a compact lime port on the lower-left outer shell. The tether stays
+behind the helmet, never enters the face opening, and remains visually
+subordinate to the five-shape core.
+
+There are no additional sockets, decorative stars, orbit rings, circuitry, or
+status-light clusters. The mark never appears inside explanatory diagrams;
+their shared palette, connection geometry, and boundary shapes carry the
+identity instead.
 
 The silhouette must remain recognizable at 16 px and in a single color. Color
 adds hierarchy but does not carry the helmet or collar meaning. The supplied
@@ -64,11 +73,16 @@ padlocks as the sole metaphor, exaggerated armor, or claims of invulnerability.
 
 ## Asset family
 
-- `spacesuit-mark.svg`: scalable helmet-and-collar mark.
-- `spacesuit-hero.svg`: README overview of the native terminal, shared Dev
-  Container, authenticated tether, and explicit connections.
-- `spacesuit-architecture.svg`: native editor and Codex interfaces, shared Dev
-  Container, controller, plan, and explicit-adapter architecture diagram.
+- `spacesuit-mark.svg`: scalable helmet, collar, port, and controlled-tether
+  mark.
+- `spacesuit-hero.svg`: flat README overview of native Codex, the equipped
+  Spacesuit environment, authenticated tether, and explicit connections.
+- `spacesuit-architecture.svg`: two-lane interaction and control diagram for
+  native interfaces, environment-side work, resolved plan, Docker backend,
+  external-target adapters, and explicit access.
+- `spacesuit-hero-mobile.svg` and `spacesuit-architecture-mobile.svg`:
+  vertically composed companions that preserve the same content hierarchy and
+  increase essential label size in narrow README layouts.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.
@@ -78,8 +92,8 @@ documentation, terminal, and release surfaces.
 - Primary mark checks run at 16, 24, 32, 64, and 128 px on light backgrounds
   and with the required cloud backing field on dark backgrounds.
 - Primary diagram text uses strong light/dark contrast and no external font.
-  Small status copy is supplementary; the SVG description and README alt text
-  carry the essential meaning at reduced display sizes.
+  Responsive desktop and mobile compositions keep essential labels readable;
+  the SVG description and README alt text carry the complete meaning.
 - SVG titles and descriptions explain relationships that are not obvious from
   the adjacent prose.
 - Markdown alt text describes meaning rather than repeating filenames.

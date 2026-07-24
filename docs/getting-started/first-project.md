@@ -277,20 +277,19 @@ Explorer, Source Control, tasks, tests, debuggers, language servers, and
 integrated terminals now run against the environment. This is a complete
 editor-only workflow; no agent session has to be running.
 
-### Agent CLI inside the environment
+### Codex CLI inside the environment
 
-After VS Code attaches, open its integrated terminal and launch a configured
-official CLI such as `codex` or `claude`. The terminal and agent process are
-inside the Dev Container.
+After VS Code attaches, open its integrated terminal and launch `codex`. The
+terminal and Codex process are inside the Dev Container.
 
 Without VS Code, attach a host terminal to the same environment:
 
 ```console
-spacesuit exec --tty -- claude
+spacesuit exec --tty -- codex
 ```
 
-The configured image must contain the selected CLI, and its authentication,
-configuration, and network access remain explicit project decisions.
+The configured image must contain Codex, and its authentication, configuration,
+and network access remain explicit project decisions.
 
 ### Combine them
 

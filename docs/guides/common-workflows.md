@@ -85,9 +85,9 @@ current branch uses a new one. When a pull request advances, refresh its
 workspace explicitly; Spacesuit never overwrites dirty or unpushed work merely
 because a remote ref changed.
 
-Use ordinary terminal tabs and editor windows, or place many of them in a
-workspace manager such as CMUX. The manager arranges what the developer sees;
-Spacesuit owns environment identity, lifecycle, and boundaries.
+Use ordinary terminal tabs, editor windows, or any workspace manager to arrange
+what the developer sees. Spacesuit owns environment identity, lifecycle, and
+boundaries.
 
 ## Many agents on one mutable task
 

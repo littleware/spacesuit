@@ -1,187 +1,243 @@
 <p align="center">
-  <img src="docs/assets/spacesuit-mark.svg" width="96" alt="Spacesuit">
+  <img src="docs/assets/spacesuit-mark.svg" width="96" alt="">
 </p>
 
 <h1 align="center">Spacesuit</h1>
 
 <p align="center">
-  <strong>A complete development world for Codex, with every outside connection under your control.</strong>
+  <strong>The fully equipped, policy-controlled development environment for Codex.</strong>
 </p>
 
-![A native Codex terminal connected through an authenticated tether to a shared, fully equipped Dev Container with explicit host, network, engine, and external-target ports](docs/assets/spacesuit-hero.svg)
+<p align="center">
+  Use the official Codex CLI on macOS or Windows while its matching harness and
+  every tool run inside a reproducible Linux environment with your repository,
+  services, and tests. Choose exactly what can cross the boundary.
+</p>
 
-Most coding agents are forced into one of two bad choices: a thin checkout
-without the tools to do real work, or an everyday shell with far more access
-than the task deserves.
+<p align="center">
+  <a href="docs/getting-started/first-project.md">Get started</a>
+  &middot;
+  <a href="docs/concepts/how-it-works.md">How it works</a>
+  &middot;
+  <a href="docs/security/model.md">Security</a>
+  &middot;
+  <a href="docs/README.md">Documentation</a>
+</p>
 
-Spacesuit gives the work a place of its own. Every project, branch, or pull
-request gets a complete development environment with its repository,
-toolchain, services, editor support, agent context, and working state together
-inside it. The rest of your machine stays outside unless you choose to connect
-it.
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/spacesuit-hero-mobile.svg">
+  <img src="docs/assets/spacesuit-hero.svg" alt="The official native Codex terminal connects over authenticated loopback transport to a fully equipped development environment; host inputs, network access, and engine or external targets cross separate explicit gates">
+</picture>
 
-Ask an agent to repair a failing checkout flow. It can start the application
-and database, drive the browser, trace the request, inspect the logs, change
-the code, and run the real test suite. Open VS Code and you can watch those
-edits appear, inspect the same processes, set a breakpoint, or take over
-without exporting or synchronizing anything.
+## What Spacesuit does
 
-That is the difference between giving an agent some files and giving it
-somewhere to work.
+Spacesuit gives each project a complete, project-defined workstation. Codex
+gets the repository, compilers, language servers, debuggers, browsers,
+databases, build tools, credentials, instructions, skills, and MCP servers it
+needs to do real work. The environment is reproducible, customizable, and
+durable across editor and terminal sessions.
 
-## The work gets a world of its own
+For native Codex sessions, the official interface stays on your machine. Its
+exact matching harness and every agent-launched process run in the environment.
+VS Code can attach to the same `/workspace`, tools, services, and Git state
+through the standard Dev Containers workflow, so human and agent work remain
+immediately visible to each other.
 
-Real software is more than source code. It is compilers and package managers,
-language servers and debuggers, databases and queues, browsers and emulators,
-build caches, credentials, instructions, and the half-running system that
-finally reproduces the bug.
+**Native interface. Complete environment. Explicit authority.**
 
-Spacesuit gathers that whole working system into a project-owned Dev
-Container. The project brings the image, tools, extensions, services, setup
-hooks, instructions, skills, and MCP servers that make its work possible.
-Dedicated project environments keep a durable managed workspace. Reusable
-workers get a fresh disposable workspace for every job. Both get a controlled
-way to reach anything outside.
+Ask Codex to diagnose a failing checkout flow and it can start the application
+and database, drive a browser, trace the request, inspect logs, change the
+code, and run the real test suite. Attach VS Code to inspect the same files and
+processes, set a breakpoint, or take over directly. Nothing needs to be copied
+back from a separate agent workspace.
 
-The host checkout is the starting point, not the working tree quietly mounted into
-the environment. Close the editor, leave an agent session, stop the compute,
-or switch projects: the workspace and every stateful component declared as
-durable are still there when you return. A broken build, experimental
-dependency, reset database, or adventurous command stays with the environment
-that owns it.
+## How Spacesuit works
 
-No Spacesuit account or hosted control plane sits in the middle. The controller
-runs natively on your machine; the development world runs in one of the
-supported local Docker runtimes.
+1. **Describe the environment.** `spacesuit.yaml` defines the workspace,
+   toolchain, services, durable state, interfaces, and every permitted
+   connection beyond the environment.
+2. **Resolve and verify it.** The native Spacesuit controller compiles that
+   contract into one typed, redacted plan. It creates only resources the
+   selected backend can enforce and verifies the resulting boundary before
+   admitting work or credentials.
+3. **Enter through the interface you need.** Use native Codex, attach VS Code,
+   run a project command, or start a headless job. Every path operates against
+   the same environment contract.
 
-## Same work. Different doors.
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/spacesuit-architecture-mobile.svg">
+  <img src="docs/assets/spacesuit-architecture.svg" alt="Spacesuit architecture: native Codex and VS Code connect to one shared development environment while the native controller compiles spacesuit.yaml into a resolved plan enforced by Docker and explicit resource adapters">
+</picture>
 
-Use whichever interface fits the moment:
+Spacesuit manages the environment and its outer capability boundary. It does
+not replace the Codex TUI, interpret the model protocol, or run agent tools on
+the host when the environment is unavailable. Native and environment-side
+Codex versions must be an exact validated pair.
 
-- **Native Codex.** Keep the official terminal interface on macOS or Windows
-  while its exact matching harness and every tool it launches run inside the
-  environment. Spacesuit resolves the current official latest release by
-  default and requires its exact native/Linux pair, or keeps a project on the
-  exact version you select.
-- **VS Code.** Attach through the standard Dev Containers workflow and use the
-  environment as a complete human workstation—editor server, extensions,
-  terminals, tasks, tests, and debugger included. No agent needs to be running.
-- **One window.** Open an integrated terminal inside VS Code and launch a
-  configured environment-side CLI such as Codex or Claude Code beside the
-  Explorer, visual diffs, browser, and debugger.
-- **Headless.** Send bounded work from a script or automation system and receive
-  structured progress and results from the same kind of project world.
+## Get started
 
-These are different doors, not different environments. A native Codex session
-and VS Code can work simultaneously against the same `/workspace`, Git index,
-dependencies, services, sockets, and running processes. Start in a terminal,
-attach the editor when a visual review becomes useful, and detach either one
-without creating a stale copy of the work.
+Install the native CLI and use a supported local container runtime.
 
-## Parallel work without collisions
+**macOS**
 
-One environment makes focused work calmer. Several make parallel development
-feel ordinary.
+```console
+brew install littleware/tap/spacesuit
+```
 
-Give three agents three pull requests and each gets its own workspace,
-dependencies, build output, services, ports, caches, browser, credentials, and
-network boundary. One agent can replace a lockfile, crash a service, or rebuild
-a database without changing what the others see. Keep an older release alive
-with its historical toolchain while the main branch moves on somewhere else.
+**Windows 11**
 
-When agents should collaborate on one mutable task, put them in the same
-environment. When they need independence—or different credentials, networks,
-or host access—give them separate environments. The boundary follows the work,
-not the agent’s job title.
+```powershell
+winget install Emyhrer.Spacesuit
+```
 
-Headless workers can keep expensive compute and resettable services warm while
-every job receives a fresh disposable workspace. Durable project workspaces
-stay dedicated; they are never silently scrubbed and handed to the next task.
+Initialize an existing project, review the complete redacted plan, and open
+the native Codex experience:
 
-On macOS, [CMUX](https://cmux.com/) can arrange a complete view of project
-terminals, browsers, revisions, ports, and notifications. Terminal tabs, VS
-Code windows, or any other workspace manager work just as well. They organize
-the view; Spacesuit owns the environments.
-
-## Full power inside. Explicit authority outside.
-
-Coding agents are useful because they can act. Inside its environment, an agent
-can install tools, run services, control browsers, debug processes, and build
-images without stopping for every ordinary operation.
-
-Crossing the environment boundary is different. Host files, credentials,
-network destinations, published ports, engines, devices, cloud identities, and
-Kubernetes targets are connected deliberately. Project content and agent
-instructions cannot open those doors. Controls are hierarchical, so closing a
-parent closes the whole capability family, and Spacesuit refuses any request
-the selected runtime cannot enforce.
-
-When a task truly needs broad access, grant it openly. Spacesuit reports the
-resulting posture and remaining authority instead of disguising a powerful
-environment as isolated. It limits and explains blast radius; it does not claim
-protection from the host, kernel, runtime, or privileges you chose to expose.
-
-## Declare it. See it. Prove it.
-
-![VS Code attaches to one shared Dev Container while the official native Codex CLI stays on the host and connects to its exact matching harness inside; spacesuit.yaml compiles through the native controller into a resolved plan enforced by Docker and explicit resource adapters](docs/assets/spacesuit-architecture.svg)
-
-Every project has one reviewable `spacesuit.yaml`: what its world contains,
-what survives between sessions, and which connections cross the boundary.
-Before anything starts, `spacesuit plan` shows the complete effective
-environment and authority diff with secret values redacted.
-
-Spacesuit creates only what the selected runtime can enforce, then checks both
-the paths you opened and the paths you meant to keep closed. If reality drifts
-or enforcement becomes unhealthy, it stops new work and credential delivery
-until the boundary is trustworthy again.
-
-The same contract can give one tool a host credential, one project a private
-engine, or one environment a named external Kubernetes development target.
-Each grant stays explicit; the workspace and agent harness remain local, and
-ambient host or cluster context stays outside.
-
-## Start with one project
-
-Install Spacesuit for [macOS](docs/getting-started/macos.md) or
-[Windows](docs/getting-started/windows.md), then move through one short path:
-`spacesuit init` → `spacesuit plan` → `spacesuit start` → `spacesuit open`.
+```console
+cd path/to/project
+spacesuit doctor
+spacesuit init
+spacesuit plan
+spacesuit start
+spacesuit open
+```
 
 `init` creates the project contract and standard Dev Container entry point.
-`plan` shows the complete redacted environment and authority diff before it
-exists. `start` creates or resumes the verified development world without
-requiring an agent. `open` enters through the native Codex door. Open the same
-project in VS Code whenever you want the editor, debugger, or an
-environment-side terminal alongside it.
+It never treats discovered host files, credentials, engines, or Kubernetes
+contexts as permission. `plan` shows the resolved environment and authority
+diff without exposing secret values or creating resources. `start` prepares
+the environment for editors and other clients; `open` creates or resumes it
+when needed and launches the official native Codex CLI.
 
-Spacesuit runs natively on macOS with Apple Silicon or Intel using OrbStack or
-Docker Desktop, and on Windows 11 x64 using Docker Desktop Linux containers.
-Every release identifies the exact host, runtime, Codex pair, environment
-artifact, external target, and enforcement combinations it verifies in the
+The project contract keeps the environment and its outside authority together.
+For example, this excerpt selects a pinned development image while explicitly
+denying access to the host container engine:
+
+```yaml
+environment:
+  image:
+    kind: oci
+    reference: ghcr.io/acme/api-dev:2026.07
+    resolveToDigest: true
+
+capabilities:
+  enabled: true
+  engines:
+    enabled: true
+    host:
+      access: deny
+```
+
+For the complete walkthrough, including managed Git workspaces, custom images,
+VS Code attachment, and a complete minimal configuration, read [your first
+project](docs/getting-started/first-project.md) and the [configuration
+reference](docs/reference/configuration.md).
+
+## Declare the boundary
+
+Spacesuit does not hide authority behind named security modes. `spacesuit.yaml`
+is the only source that can grant it, and the resolved plan exposes the exact
+effective capability tree:
+
+- host inputs are copied, generated, live read-only, or deliberately writable;
+- credentials are selected by source, consumer, and lifetime;
+- DNS, routes, ingress, and published ports are declared independently;
+- host and private engines, registries, devices, and privilege stay explicit;
+- each external Kubernetes target has its own route, identity, namespace, and
+  RBAC.
+
+Disabling a parent disables its entire subtree. Command-line arguments,
+environment variables, Dev Container settings, Compose files, and project
+content cannot create or broaden a grant. If the selected runtime cannot
+enforce a requested denial, Spacesuit refuses to start.
+
+## Development capabilities
+
+- **Project-defined workstation.** Bring an OCI image or project Dockerfile,
+  then add tools, Compose services, setup hooks, debuggers, browsers, caches,
+  identity, instructions, skills, MCP configuration, and persistent data.
+- **Independent revisions.** Give a branch, commit, tag, or pull request its
+  own workspace, ports, networks, services, caches, engine, registry,
+  credentials, external-target scope, and Codex state. Concurrent work cannot
+  collide accidentally.
+- **Interactive and automated work.** Native Codex, VS Code, headless Codex,
+  ordinary environment commands, official Codex subagents, and reusable
+  workers all operate under the same project contract.
+- **Durable where it matters.** Stop and replace compute without losing the
+  managed workspace or other state declared durable. Reset, export, remove,
+  recovery, and garbage collection operate on explicit ownership-proven
+  scopes.
+
+## Docker and Kubernetes
+
+An environment can use no container engine, a deliberately granted host
+engine, or an environment-private engine. Private engines can own isolated
+registries, networks, ports, and storage, allowing several revisions of the
+same system to build and test independently.
+
+The development environment itself runs on the selected local Docker runtime;
+v1 does not place it in Kubernetes or create a cluster. Spacesuit can grant
+access from that environment to configured exact external Kubernetes targets,
+such as k3d or AKS, each with explicit identity, namespace, routes,
+credentials, and RBAC.
+
+Read [Docker, k3d, and registries](docs/guides/docker-and-registry.md) and
+[Kubernetes and AKS](docs/guides/kubernetes-and-aks.md).
+
+## Supported platforms
+
+| Native host | Local runtime | Environment |
+| --- | --- | --- |
+| macOS on Apple Silicon | OrbStack or Docker Desktop | Linux arm64 |
+| macOS on Intel | OrbStack or Docker Desktop | Linux amd64 |
+| Windows 11 x64, native invocation | Docker Desktop Linux containers | Linux amd64 |
+
+Releases publish the exact tested combinations of host, runtime, Codex pair,
+environment artifact, and external target. WSL-only testing does
+not substitute for native Windows qualification. See the
 [platform capability matrix](docs/reference/platform-capability-matrix.md).
-Unsupported combinations stop before work is admitted.
 
-## Go deeper
+## Security model and limits
 
-- **Take the tour:** [common workflows](docs/guides/common-workflows.md),
-  [Dev Containers and VS Code](docs/guides/dev-containers-and-vscode.md), and
-  [workspaces and revisions](docs/guides/workspaces.md)
-- **Build the world:** [custom environments](docs/guides/custom-environment.md),
-  [tools, instructions, skills, and MCP](docs/guides/tools-instructions-and-skills.md),
-  and [authentication and context](docs/guides/authentication-and-context.md)
-- **Choose the connections:** [capability model](docs/concepts/capability-model.md),
-  [host integration](docs/guides/host-integration.md),
+Codex has administrative freedom inside its development environment. Controls
+that must resist project content or agent-launched processes are enforced
+outside that environment and verified before sensitive inputs are delivered.
+
+Spacesuit limits undeclared access; it is not a claim of VM-grade isolation,
+host compromise protection, hostile multi-tenant security, or data-loss
+prevention. A process can use any host path, credential, engine, route, device,
+port, or external identity you deliberately grant, and Codex can send
+authorized project content to its model provider.
+
+Read the [security model](docs/security/model.md),
+[known limitations](docs/security/limitations.md), and
+[responsible disclosure policy](docs/security/reporting.md).
+
+## Documentation
+
+- **Start:** [macOS](docs/getting-started/macos.md),
+  [Windows](docs/getting-started/windows.md), and
+  [your first project](docs/getting-started/first-project.md)
+- **Understand:** [how it works](docs/concepts/how-it-works.md),
+  [the Codex boundary](docs/concepts/codex-boundary.md),
+  [capabilities](docs/concepts/capability-model.md), and
+  [environments and state](docs/concepts/environments-and-state.md)
+- **Configure:** [project configuration](docs/reference/configuration.md),
+  [custom environments](docs/guides/custom-environment.md),
+  [workspaces](docs/guides/workspaces.md), and
+  [authentication and context](docs/guides/authentication-and-context.md)
+- **Control access:** [host integration](docs/guides/host-integration.md),
   [network control](docs/guides/network-control.md), and
-  [external Kubernetes targets](docs/guides/kubernetes-and-aks.md)
-- **Run it well:** [headless work and pools](docs/guides/headless-and-pools.md),
+  [platform capabilities](docs/reference/platform-capability-matrix.md)
+- **Operate:** [CLI reference](docs/reference/cli.md),
   [diagnostics](docs/operations/doctor-and-diagnostics.md),
   [recovery](docs/operations/recovery.md), and
-  [security limitations](docs/security/limitations.md)
-- **Browse everything:** [documentation index](docs/README.md)
+  [cleanup](docs/operations/cleanup.md)
+- **Contribute:** [contribution guide](docs/project/contributing.md) and
+  [release quality](docs/project/release-quality.md)
+
+Browse the complete [documentation index](docs/README.md).
 
 ## License
 
-Spacesuit-owned source and first-party behavior are licensed under the
-[Apache License 2.0](LICENSE). Codex, Claude Code, VS Code, Docker, OrbStack,
-CMUX, registries, source hosts, clouds, clusters, and other external systems
-remain under their own terms. They are not bundled or presented as
-Spacesuit-owned.
+Spacesuit is licensed under the [Apache License 2.0](LICENSE).

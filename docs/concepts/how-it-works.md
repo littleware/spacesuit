@@ -101,10 +101,9 @@ managed state:
 - **Native Codex** is launched by `spacesuit open`. The official native TUI
   connects through authenticated opaque host-loopback transport to the exact
   matching harness inside the environment.
-- **An environment-side agent CLI** runs in an attached TTY or the VS Code
+- **An environment-side Codex CLI** runs in an attached TTY or the VS Code
   integrated terminal. Its process, tools, and account state live inside the
-  environment; Codex and Claude Code are examples of official CLIs that can be
-  configured this way.
+  environment.
 - **A headless caller** starts bounded work in the same environment without an
   interactive terminal or editor.
 

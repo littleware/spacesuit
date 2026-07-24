@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 920" role="img" aria-labelledby="title desc">
+  <title id="title">Native Codex connected to a Spacesuit environment</title>
+  <desc id="desc">A vertical mobile composition shows the official native Codex terminal connected through an authenticated tether to a project-owned development environment with separate gates for host, network, and engine or target access.</desc>
+
+  <style>
+    .heading{font:700 26px system-ui,sans-serif;fill:#F5F8FC}
+    .label{font:650 21px system-ui,sans-serif;fill:#F5F8FC}
+    .caption{font:700 16px system-ui,sans-serif;letter-spacing:1.5px;fill:#91A4BE}
+    .card{fill:#09111F;stroke:#91A4BE;stroke-width:3}
+  </style>
+
+  <rect width="640" height="920" rx="30" fill="#09111F"/>
+
+  <g aria-label="Official native Codex on the host">
+    <rect x="70" y="48" width="500" height="238" rx="22" fill="#101D31" stroke="#91A4BE" stroke-width="4"/>
+    <path d="M70 96h500" stroke="#40526B" stroke-width="3"/>
+    <circle cx="98" cy="72" r="7" fill="#FF786B"/>
+    <circle cx="121" cy="72" r="7" fill="#4CD7E8"/>
+    <circle cx="144" cy="72" r="7" fill="#B8F05A"/>
+    <text x="540" y="78" text-anchor="end" class="caption">NATIVE CODEX</text>
+    <text x="105" y="142" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="24" fill="#4CD7E8">&gt; open project</text>
+    <rect x="105" y="172" width="290" height="12" rx="6" fill="#91A4BE"/>
+    <rect x="105" y="201" width="368" height="12" rx="6" fill="#40526B"/>
+    <path d="M105 244h24l10 10-10 10h-24" fill="none" stroke="#B8F05A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="158" y="249" width="142" height="10" rx="5" fill="#F5F8FC" opacity=".85"/>
+  </g>
+
+  <g aria-label="Authenticated opaque loopback connection">
+    <path d="M320 288c0 43-42 51-42 88s42 43 42 80" fill="none" stroke="#4CD7E8" stroke-width="10" stroke-linecap="round"/>
+    <rect x="302" y="273" width="36" height="30" rx="9" fill="#09111F" stroke="#B8F05A" stroke-width="6"/>
+    <rect x="302" y="442" width="36" height="30" rx="9" fill="#09111F" stroke="#B8F05A" stroke-width="6"/>
+  </g>
+
+  <g aria-label="Fully equipped Spacesuit environment">
+    <rect x="40" y="458" width="560" height="354" rx="48" fill="#14233A" stroke="#91A4BE" stroke-width="7"/>
+    <rect x="62" y="480" width="516" height="310" rx="35" fill="none" stroke="#4CD7E8" stroke-width="4"/>
+    <text class="heading" x="94" y="531">Project environment</text>
+    <path d="M94 557h452" stroke="#40526B" stroke-width="3"/>
+
+    <rect class="card" x="94" y="584" width="204" height="82" rx="15" stroke="#4CD7E8"/>
+    <circle cx="127" cy="625" r="11" fill="#B8F05A"/>
+    <text class="label" x="153" y="632">Harness</text>
+
+    <rect class="card" x="322" y="584" width="224" height="82" rx="15"/>
+    <path d="M352 614h31v29h-31zM358 607h14" fill="none" stroke="#4CD7E8" stroke-width="4" stroke-linejoin="round"/>
+    <text class="label" x="399" y="632">Workspace</text>
+
+    <rect class="card" x="94" y="690" width="452" height="72" rx="15"/>
+    <circle cx="128" cy="726" r="8" fill="#4CD7E8"/>
+    <circle cx="151" cy="726" r="8" fill="#4CD7E8"/>
+    <circle cx="174" cy="726" r="8" fill="#4CD7E8"/>
+    <text class="caption" x="198" y="732">TOOLS</text>
+    <path d="M286 706v40" stroke="#40526B" stroke-width="3"/>
+    <rect x="316" y="716" width="19" height="19" fill="#14233A" stroke="#B8F05A" stroke-width="3"/>
+    <rect x="344" y="716" width="19" height="19" fill="#14233A" stroke="#B8F05A" stroke-width="3"/>
+    <text class="caption" x="379" y="732">SERVICES</text>
+  </g>
+
+  <g aria-label="Explicit external capabilities">
+    <path d="M125 812v34M320 812v34M515 812v34" stroke="#91A4BE" stroke-width="6"/>
+    <rect x="108" y="837" width="34" height="38" rx="9" fill="#09111F" stroke="#B8F05A" stroke-width="6"/>
+    <rect x="303" y="837" width="34" height="38" rx="9" fill="#09111F" stroke="#B8F05A" stroke-width="6"/>
+    <rect x="498" y="837" width="34" height="38" rx="9" fill="#09111F" stroke="#FF786B" stroke-width="6"/>
+    <text class="caption" x="125" y="904" text-anchor="middle">HOST</text>
+    <text class="caption" x="320" y="904" text-anchor="middle">NETWORK</text>
+    <text class="caption" x="515" y="904" text-anchor="middle">ENGINE / TARGET</text>
+  </g>
+</svg>

@@ -174,12 +174,6 @@ user can launch it there:
 codex
 ```
 
-or:
-
-```console
-claude
-```
-
 In this mode the CLI process, its tools, and its account state are already
 inside the environment. The TUI appears in the integrated terminal beside the
 Explorer, visual diffs, tests, debugger, and application output. There is no
@@ -190,13 +184,12 @@ The same in-environment CLI can be used without VS Code by attaching a host
 TTY to the selected environment:
 
 ```console
-spacesuit exec --tty -- claude
+spacesuit exec --tty -- codex
 ```
 
-Codex and Claude Code are separate upstream products. Each CLI must be present
-in the configured image, receive its own explicitly selected authentication
-and configuration, and be allowed the network access it requires. Installing
-either CLI does not imply those grants.
+The Codex CLI must be present in the configured image, receive its explicitly
+selected authentication and configuration, and be allowed the network access
+it requires. Installing the CLI does not imply those grants.
 
 The integrated terminal remains useful without an agent as well. It is the
 right place for builds, tests, database clients, package managers, and
