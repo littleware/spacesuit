@@ -8,7 +8,7 @@
   <strong>A complete development world for Codex, with every outside connection under your control.</strong>
 </p>
 
-![An abstract S-shaped boundary surrounds a vivid development plane; several paths approach it, but only one declared signal crosses the opening](docs/assets/spacesuit-hero.svg)
+![A cyan working tether leaves a native prompt, crosses one lime port in a monumental protective visor, and branches through the development environment while undeclared paths stop at the shell](docs/assets/spacesuit-hero.svg)
 
 Most coding agents are forced into one of two bad choices: a thin checkout
 without the tools to do real work, or an everyday shell with far more access
@@ -56,7 +56,7 @@ supported local Docker runtimes.
 
 ## Same work. Different doors.
 
-![Native Codex, VS Code, and terminal or headless work enter one managed environment and converge on the same live workspace, tools, builds, tests, and services](docs/assets/spacesuit-shared-work.svg)
+![Native Codex, VS Code, and headless or in-container command lines enter separate ports in one managed Dev Container and converge on the same live workspace, tools, builds, tests, and services](docs/assets/spacesuit-shared-work.svg)
 
 Use whichever interface fits the moment:
 

@@ -1,45 +1,62 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 560" role="img" aria-labelledby="title desc">
-  <title id="title">A complete working environment with deliberate connections</title>
-  <desc id="desc">Two monumental opposing forms make an S-shaped boundary around a vivid development workspace. Multiple paths approach the boundary, but only one declared signal passes through its precise opening.</desc>
-  <rect width="1280" height="560" fill="#f4f1e8"/>
+  <title id="title">A controlled tether entering a complete development environment</title>
+  <desc id="desc">A cyan working line leaves a native prompt, passes through a lime port in a monumental protective visor, and branches through the environment. Undeclared paths stop at the outer shell.</desc>
+  <rect width="1280" height="560" rx="30" fill="#081426"/>
 
-  <!-- Incoming interfaces: independent paths, one working plane. -->
-  <path d="M48 142h196" fill="none" stroke="#111827" stroke-width="8"/>
-  <path d="M48 280h196" fill="none" stroke="#111827" stroke-width="8"/>
-  <path d="M48 418h196" fill="none" stroke="#111827" stroke-width="8"/>
-  <rect x="48" y="132" width="20" height="20" fill="#3157f6"/>
-  <rect x="48" y="270" width="20" height="20" fill="#111827"/>
-  <rect x="48" y="408" width="20" height="20" fill="#111827"/>
-
-  <!-- The mark enlarged into an editorial boundary. -->
-  <path d="M334 48h796v168H542c-39.8 0-72 32.2-72 72H244V138c0-49.7 40.3-90 90-90Z" fill="#111827"/>
-  <path d="M1130 272v150c0 49.7-40.3 90-90 90H244V344h588c39.8 0 72-32.2 72-72h226Z" fill="#3157f6"/>
-  <!-- A developer-native working texture, held inside the two forms. -->
-  <g fill="#f4f1e8">
-    <rect x="334" y="102" width="176" height="12"/>
-    <rect x="334" y="132" width="320" height="12"/>
-    <rect x="334" y="162" width="248" height="12"/>
-    <rect x="870" y="102" width="180" height="12"/>
-    <rect x="918" y="132" width="132" height="12"/>
-  </g>
-  <g fill="none" stroke="#f4f1e8" stroke-width="8">
-    <path d="M334 420h118l38-38h92"/>
-    <path d="M334 454h196l38-38h116"/>
-    <path d="M736 430h112l38-38h164"/>
-  </g>
-  <g fill="#c8f04a">
-    <rect x="324" y="410" width="20" height="20"/>
-    <rect x="520" y="444" width="20" height="20"/>
-    <rect x="726" y="420" width="20" height="20"/>
+  <!-- Native interface, reduced to its essential prompt and working line. -->
+  <path d="m64 222 28 22-28 22" fill="none" stroke="#f3f6f3" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M112 266h78" fill="none" stroke="#f3f6f3" stroke-width="9"/>
+  <g fill="#8291a9">
+    <rect x="64" y="322" width="156" height="8"/>
+    <rect x="64" y="350" width="214" height="8"/>
+    <rect x="64" y="378" width="116" height="8"/>
   </g>
 
-  <!-- Explicit outer connections. -->
-  <path d="M1130 140h102" fill="none" stroke="#111827" stroke-width="8"/>
-  <path d="M1130 280h102" fill="none" stroke="#c8f04a" stroke-width="12"/>
-  <path d="M1130 420h102" fill="none" stroke="#111827" stroke-width="8"/>
-  <rect x="1118" y="124" width="12" height="32" fill="#f4f1e8"/>
-  <rect x="1118" y="404" width="12" height="32" fill="#3157f6"/>
-  <rect x="1224" y="124" width="8" height="32" fill="#111827"/>
-  <rect x="1224" y="264" width="8" height="32" fill="#c8f04a"/>
-  <rect x="1224" y="404" width="8" height="32" fill="#111827"/>
+  <!-- Quiet denied paths make the passing tether legible by contrast. -->
+  <g fill="none" stroke="#8291a9" stroke-width="6">
+    <path d="M64 112h376"/>
+    <path d="M64 456h376"/>
+  </g>
+  <g fill="#8291a9">
+    <rect x="64" y="101" width="22" height="22"/>
+    <rect x="64" y="445" width="22" height="22"/>
+  </g>
+  <g fill="#f06f69">
+    <rect x="428" y="94" width="12" height="36"/>
+    <rect x="428" y="438" width="12" height="36"/>
+  </g>
+
+  <!-- The enlarged visor is both an environment and the project signature. -->
+  <path fill="#f3f6f3" d="M650 24h370c140 0 216 85 216 222v79c0 132-80 211-220 211H610c-80 0-120-42-120-126V150c0-84 40-126 120-126h40Z"/>
+  <path fill="#13223a" d="M646 70h359c116 0 181 64 181 180v71c0 108-62 169-172 169H626c-57 0-86-30-86-90V164c0-60 29-94 86-94h20Z"/>
+
+  <!-- A broad cyan plane turns the tether into useful work inside the shell. -->
+  <path fill="#35d3e1" d="M540 298c88-37 171-49 253-34 91 17 158 73 253 76 51 2 98-11 140-38v55c0 86-55 133-161 133H733c-119 0-193-56-193-174v-18Z"/>
+  <path d="M190 286h250c31 0 38-23 50-36 21-23 37-28 58-28 36 0 45 42 78 42h115c42 0 59 29 92 54 35 27 76 36 116 36h237" fill="none" stroke="#35d3e1" stroke-width="16" stroke-linecap="square" stroke-linejoin="round"/>
+
+  <!-- Controlled aperture. -->
+  <rect x="426" y="266" width="30" height="40" rx="4" fill="#c7f36b"/>
+
+  <!-- Developer-native structure lives in the plane rather than in UI cards. -->
+  <g fill="none" stroke="#081426" stroke-width="6">
+    <path d="M628 356h86l42 38h92"/>
+    <path d="M628 404h166l30-27h120"/>
+    <path d="M914 429h84l35-32h88"/>
+  </g>
+  <g fill="#081426">
+    <rect x="614" y="346" width="20" height="20"/>
+    <rect x="838" y="384" width="20" height="20"/>
+    <rect x="1111" y="387" width="20" height="20"/>
+  </g>
+  <g fill="#f3f6f3">
+    <rect x="628" y="114" width="186" height="10"/>
+    <rect x="628" y="144" width="292" height="10"/>
+    <rect x="628" y="174" width="126" height="10"/>
+    <rect x="954" y="114" width="144" height="10"/>
+    <rect x="986" y="144" width="112" height="10"/>
+  </g>
+
+  <!-- A declared connection can leave; the shell itself stops the others. -->
+  <path d="M1186 354h58" fill="none" stroke="#c7f36b" stroke-width="16"/>
+  <rect x="1228" y="337" width="16" height="34" fill="#c7f36b"/>
 </svg>

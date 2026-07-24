@@ -2,83 +2,88 @@
 
 ## Communication goal
 
-Express one idea with unusual clarity: Spacesuit gives the work a complete
-world of its own, then makes every crossing beyond that world deliberate,
-inspectable, and provable.
+Make Spacesuit feel like a serious piece of developer infrastructure with a
+point of view: the working environment is complete and capable; every crossing
+beyond it is deliberate.
 
-The identity should feel engineered but not institutional, serious but not
-severe, and memorable without leaning on literal space imagery.
+The art should be recognizable before it is explained. It must hold the energy
+of the branch's first visual direction without inheriting its miniature
+terminal windows, dashboard boxes, glow effects, or diagram clutter.
 
 ## Governing concept
 
-Two opposing boundary forms create a continuous S-shaped passage. The forms are
-neither a shield nor a container icon. They are an abstract interface between a
-powerful working interior and the world beyond it.
+The system is built from three inseparable forms:
 
-The negative-space passage is the defining device:
+1. **The visor:** an abstract, forward-weighted protective volume. It suggests
+   an engineered working interior without drawing an astronaut or a literal
+   piece of equipment.
+2. **The tether:** one continuous cyan line that begins at a native interface
+   and becomes useful state inside the volume.
+3. **The port:** a compact lime aperture that turns a crossing into a deliberate
+   act. Denied paths visibly end at the shell.
 
-- At mark scale it creates the letterform and the controlled opening.
-- At hero scale it becomes an editorial field that can hold developer-native
-  structure.
-- In diagrams it becomes a port or gate whose state is carried by geometry,
-  not decoration.
-
-One small signal block marks a deliberate crossing. It is an accent, never a
-constellation of status lights.
+This keeps the strongest ideas from the original Spacesuit artwork—dark field,
+bright working line, protected volume, and controlled connection—then compresses
+them into a distinctive editorial system.
 
 ## Graphic language
 
-- Flat vector geometry with hard editorial scale and generous quiet space.
-- Two opposing shell forms, straight tracks, precise apertures, and square
-  signal points.
-- No gradients, shadows, glass, depth effects, texture, or simulated UI.
-- No astronauts, helmets, rockets, planets, miniature rooms, floating cards,
-  generic blobs, or decorative sci-fi.
-- One visual proposition per image.
-- Labels sit directly on structures and paths; they do not float in panels.
-- Monospace type is reserved for developer-owned artifacts and runtime facts.
+- Flat vector construction, large-scale forms, and decisive negative space.
+- Deep navy fields with frost-white shells and an electric cyan working plane.
+- One metaphor per asset; secondary detail supports the metaphor rather than
+  becoming a simulated user interface.
+- Direct labels and paths instead of floating cards, windows, or containers
+  within containers.
+- Square line endings, compact ports, and hard stop bars make crossings precise.
+- No gradients, glows, shadows, glass, texture, stars, rockets, astronaut
+  figures, stock icons, or decorative sci-fi.
+- No isometric rooms, dashboard grids, or generic SaaS illustration patterns.
 
 ## Mark construction
 
-The primary mark uses four elements:
+The primary mark is a ported visor rather than a helmet illustration:
 
-1. a cobalt upper boundary form;
-2. an opposing cobalt lower boundary form;
-3. an ink working core placed in the negative passage; and
-4. a narrow chartreuse signal port at the outer edge.
+- a forward-weighted navy shell;
+- a wide frost rim that stays legible at favicon size;
+- a cyan tether entering from the left;
+- one lime port at the boundary; and
+- a cyan endpoint held entirely inside the working volume.
 
-The two boundary forms alone preserve the S-shaped silhouette in one color and
-at favicon scale. Accent colors add meaning but are not required for
-recognition.
+The asymmetry prevents the mark from becoming a generic shield or app-icon
+monogram. Its silhouette and light rim carry recognition even when accent
+colors are unavailable.
 
 ## Palette
 
 | Token | Value | Purpose |
 | --- | --- | --- |
-| Ink | `#111827` | Boundary, structure, primary type |
-| Paper | `#F4F1E8` | Quiet field and negative space |
-| Working blue | `#3157F6` | The active development plane |
-| Signal | `#C8F04A` | A declared, passing, or verified path |
+| Deep field | `#081426` | Primary background and maximum contrast |
+| Shell ink | `#101D33` / `#13223A` | Mark and interior structure |
+| Frost | `#F3F6F3` | Shell, primary type, and negative space |
+| Working cyan | `#35D3E1` | Tether, workspace, and active path |
+| Port lime | `#C7F36B` | Declared aperture or admitted crossing |
+| Stop coral | `#F06F69` | Physical stop on a denied path |
+| Slate | `#8291A9` | Secondary structure and quiet paths |
 
-Color never carries meaning alone. A passing path crosses a visible aperture;
-a denied path terminates against a stop bar.
+Color does not carry state by itself. A passing line crosses a physical
+aperture; a denied line meets a visible stop.
 
 ## Typography
 
-Use the reader's system sans-serif for explanation and the system monospace
-stack for paths, files, processes, and runtime facts. No font file or external
-font dependency is part of the identity.
+Use the reader's system sans-serif for explanatory labels and the system
+monospace stack for paths, files, and runtime facts. Type is subordinate to the
+geometry, never baked into the mark, and never dependent on an external font.
 
 ## Asset family
 
-- `spacesuit-mark.svg`: the compact S-shaped boundary mark.
-- `spacesuit-hero.svg`: a wordless editorial expansion of the mark, showing a
-  capable working plane and deliberate outer connections.
-- `spacesuit-shared-work.svg`: “many doors, one world”—native Codex, VS Code,
-  and terminal or headless use converge on the same live environment.
-- `spacesuit-architecture.svg`: “only the proven path opens”—owner intent must
-  compile, be realized by an outer control, and pass verification before work
-  is admitted.
+- `spacesuit-mark.svg`: the compact ported-visor signature.
+- `spacesuit-hero.svg`: a wordless macro composition in which a native prompt
+  sends one working tether through the shell.
+- `spacesuit-shared-work.svg`: three interfaces cross separate ports and
+  converge on one live workspace.
+- `spacesuit-architecture.svg`: one authority line crosses compile, realize,
+  and verify apertures; failed paths terminate at the exact gate that rejects
+  them.
 
 ## Rendering and accessibility
 
@@ -86,4 +91,4 @@ font dependency is part of the identity.
 - Keep diagram labels readable when the README column narrows to 640 px.
 - Provide SVG titles and descriptions plus meaningful Markdown alt text.
 - Embed no external image, stylesheet, font, script, or raster payload.
-- Preserve all canonical art as editable SVG with no generated path noise.
+- Preserve all canonical art as compact, editable SVG geometry.
