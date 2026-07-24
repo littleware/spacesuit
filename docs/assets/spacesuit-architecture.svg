@@ -1,180 +1,103 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1400" height="700" viewBox="0 0 1400 700" role="img" aria-labelledby="architecture-title architecture-desc">
-  <title id="architecture-title">Exploded Spacesuit workcell from owner contract to verified admission</title>
-  <desc id="architecture-desc">An orthographic technical section separates four aligned physical layers: the owner contract, a redacted resolved template, the realized development workcell, and an inspection rail. A magnified boundary feedthrough shows a declared cyan connector passing, an undeclared connector stopping, and a thick coral engine cable passing as an explicit broad grant. A cyan measurement trace returns verification evidence to admission, while a parallel coral fault trace breaks and closes the gate.</desc>
+  <title id="architecture-title">Project intent becomes a verified Spacesuit environment</title>
+  <desc id="architecture-desc">A project contract becomes a redacted resolved plan and then a realized development boundary. At the boundary, a mint declared route passes, an undeclared route meets a coral stop, and a deliberately broad coral route remains visibly broad. A mint evidence loop verifies the result before admission.</desc>
 
-  <rect width="1400" height="700" fill="#F1EFE8"/>
+  <rect width="1400" height="700" fill="#F4F7F5"/>
 
-  <g fill="none" stroke="#243347" stroke-width="1.5" opacity="0.28">
-    <path d="M36 58V36h22M1342 36h22v22M36 642v22h22M1342 664h22v-22"/>
-    <path d="M245 48v566M900 48v566" stroke-dasharray="5 8"/>
-    <path d="M96 130h860M96 216h860M96 546h860" stroke-dasharray="5 8"/>
+  <text x="60" y="58" fill="#6F8094" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700" letter-spacing="2.4">PROJECT INTENT BECOMES RUNTIME EVIDENCE</text>
+
+  <g fill="#0B1422" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+    <text x="74" y="124" font-size="14" font-weight="760" letter-spacing="2">01</text>
+    <text x="74" y="154" font-size="22" font-weight="780" letter-spacing=".9">DECLARE</text>
+    <text x="352" y="124" font-size="14" font-weight="760" letter-spacing="2">02</text>
+    <text x="352" y="154" font-size="22" font-weight="780" letter-spacing=".9">RESOLVE</text>
+    <text x="654" y="124" font-size="14" font-weight="760" letter-spacing="2">03</text>
+    <text x="654" y="154" font-size="22" font-weight="780" letter-spacing=".9">REALIZE</text>
+    <text x="352" y="610" font-size="14" font-weight="760" letter-spacing="2">04</text>
+    <text x="352" y="640" font-size="22" font-weight="780" letter-spacing=".9">VERIFY BEFORE ADMISSION</text>
   </g>
 
-  <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
-    <!-- Layer 01: owner contract plate -->
-    <g>
-      <path d="M146 72H850l72 34H218Z" fill="#0A111B" stroke="#0A111B" stroke-width="3"/>
-      <path d="M218 106h704v18H218Z" fill="#243347" stroke="#0A111B" stroke-width="3"/>
-      <g stroke="#F1EFE8" stroke-width="1.5" opacity="0.58">
-        <path d="M226 122l18-16M254 122l18-16M282 122l18-16M310 122l18-16M338 122l18-16"/>
-        <path d="M366 122l18-16M394 122l18-16M422 122l18-16M450 122l18-16M478 122l18-16"/>
-        <path d="M506 122l18-16M534 122l18-16M562 122l18-16M590 122l18-16M618 122l18-16"/>
-        <path d="M646 122l18-16M674 122l18-16M702 122l18-16M730 122l18-16M758 122l18-16"/>
-        <path d="M786 122l18-16M814 122l18-16M842 122l18-16M870 122l18-16M898 122l18-16"/>
-      </g>
-      <text x="184" y="101" fill="#F1EFE8" font-size="22" font-weight="780" letter-spacing="2">01  OWNER CONTRACT</text>
-      <g stroke="#F1EFE8" stroke-width="3" opacity="0.72">
-        <path d="M465 87h88M575 87h112M709 87h72"/>
-      </g>
-      <g fill="#19BBC4">
-        <circle cx="291" cy="110" r="5"/>
-        <circle cx="851" cy="110" r="5"/>
-      </g>
-    </g>
-
-    <!-- Exploded alignment between contract and template -->
-    <g fill="none" stroke="#243347" stroke-width="1.5" opacity="0.48" stroke-dasharray="5 7">
-      <path d="M291 124v42M851 124v42"/>
-      <path d="M277 145h28M837 145h28"/>
-    </g>
-
-    <!-- Layer 02: resolved template / stencil -->
-    <g>
-      <path d="M184 166H888l46 22H230Z" fill="#F1EFE8" stroke="#243347" stroke-width="3"/>
-      <path d="M230 188h704v16H230Z" fill="#F1EFE8" stroke="#243347" stroke-width="3"/>
-      <text x="184" y="156" fill="#0A111B" font-size="22" font-weight="780" letter-spacing="2">02  REDACTED TEMPLATE</text>
-      <g fill="#0A111B">
-        <path d="M668 174h62l17 8h-62Z"/>
-        <path d="M754 174h72l17 8h-72Z"/>
-        <path d="M850 174h24l17 8h-24Z"/>
-      </g>
-      <g fill="none" stroke="#19BBC4" stroke-width="3">
-        <circle cx="291" cy="188" r="8"/>
-        <circle cx="851" cy="188" r="8"/>
-        <path d="M287 188h8M291 184v8M847 188h8M851 184v8"/>
-      </g>
-      <g stroke="#243347" stroke-width="1.5" opacity="0.6">
-        <path d="M240 202l18-14M270 202l18-14M300 202l18-14M330 202l18-14M360 202l18-14"/>
-        <path d="M390 202l18-14M420 202l18-14M450 202l18-14M480 202l18-14M510 202l18-14"/>
-        <path d="M540 202l18-14M570 202l18-14M600 202l18-14M630 202l18-14M660 202l18-14"/>
-        <path d="M690 202l18-14M720 202l18-14M750 202l18-14M780 202l18-14M810 202l18-14"/>
-        <path d="M840 202l18-14M870 202l18-14M900 202l18-14"/>
-      </g>
-    </g>
-
-    <!-- Exploded alignment between template and workcell -->
-    <g fill="none" stroke="#243347" stroke-width="1.5" opacity="0.48" stroke-dasharray="5 7">
-      <path d="M291 204v62M851 204v62"/>
-      <path d="M277 236h28M837 236h28"/>
-    </g>
-
-    <!-- Layer 03: realized workcell, orthographic cutaway -->
-    <g>
-      <path d="M180 266H885l65 36H245Z" fill="#F1EFE8" stroke="#0A111B" stroke-width="3"/>
-      <path d="M245 302h705v220H245Z" fill="#F1EFE8" stroke="#0A111B" stroke-width="3"/>
-      <rect x="245" y="302" width="18" height="220" fill="#0A111B"/>
-      <rect x="263" y="504" width="607" height="18" fill="#0A111B"/>
-      <text x="276" y="294" fill="#0A111B" font-size="22" font-weight="780" letter-spacing="2">03  REALIZED WORKCELL</text>
-
-      <!-- Work surface and controlled internal connections -->
-      <text x="303" y="350" fill="#243347" font-size="20" font-weight="740" letter-spacing="1.1">WORKSPACE · TOOLS · SERVICES</text>
-      <g fill="none" stroke="#243347" stroke-width="3">
-        <path d="M300 392h231v82H300Z"/>
-        <path d="M316 408h116M316 426h156M316 444h92"/>
-        <path d="M330 474v30M500 474v30"/>
-        <path d="M574 382h72v96h-72ZM672 358h70v120h-70ZM766 398h70v80h-70Z"/>
-        <path d="M590 402h40M590 422h40M688 380h38M688 400h38M688 420h38M782 420h38M782 440h38"/>
-      </g>
-      <g fill="#19BBC4">
-        <circle cx="552" cy="430" r="8"/>
-        <circle cx="659" cy="430" r="8"/>
-        <circle cx="754" cy="430" r="8"/>
-      </g>
-      <g fill="none" stroke="#19BBC4" stroke-width="3">
-        <path d="M531 430h21M560 430h99M667 430h87M762 430h74"/>
-      </g>
-
-      <!-- Sectioned boundary with three keyed feedthrough positions -->
-      <rect x="870" y="302" width="80" height="220" fill="#243347" stroke="#0A111B" stroke-width="3"/>
-      <g stroke="#F1EFE8" stroke-width="1.5" opacity="0.68">
-        <path d="M872 326l34-24M872 350l64-46M872 374l76-54M872 398l76-54"/>
-        <path d="M872 422l76-54M872 446l76-54M872 470l76-54M872 494l76-54"/>
-        <path d="M884 522l64-46M918 522l30-22"/>
-      </g>
-      <path d="M864 332h92v28h-92Z" fill="#F1EFE8" stroke="#0A111B" stroke-width="3"/>
-      <path d="M864 397h92v28h-92Z" fill="#F1EFE8" stroke="#0A111B" stroke-width="3"/>
-      <path d="M864 461h92v38h-92Z" fill="#F1EFE8" stroke="#0A111B" stroke-width="3"/>
-      <path d="M822 346h52m82 0h70" fill="none" stroke="#19BBC4" stroke-width="3"/>
-      <path d="M822 411h49" fill="none" stroke="#243347" stroke-width="3"/>
-      <path d="M866 398v27" stroke="#FF6257" stroke-width="10"/>
-      <path d="M822 480h204" fill="none" stroke="#FF6257" stroke-width="10"/>
-    </g>
-
-    <!-- Magnified keyed feedthrough section -->
-    <g>
-      <circle cx="1178" cy="405" r="151" fill="#F1EFE8" stroke="#0A111B" stroke-width="3"/>
-      <path d="M1154 258h52v294h-52Z" fill="#243347" stroke="#0A111B" stroke-width="3"/>
-      <g stroke="#F1EFE8" stroke-width="1.5" opacity="0.72">
-        <path d="M1156 288l48-22M1156 328l48-22M1156 368l48-22M1156 448l48-22"/>
-        <path d="M1156 488l48-22M1156 528l48-22"/>
-      </g>
-
-      <!-- Declared, keyed connector passes -->
-      <path d="M1048 326h91l10-10h18l10 10h137" fill="none" stroke="#19BBC4" stroke-width="3"/>
-      <path d="M1145 309h42v34h-42Z" fill="#F1EFE8" stroke="#0A111B" stroke-width="3"/>
-      <path d="M1150 326h8l6-7 6 7h12" fill="none" stroke="#19BBC4" stroke-width="3"/>
-      <text x="1240" y="306" fill="#19BBC4" font-size="20" font-weight="820" letter-spacing="1.5">PASS</text>
-
-      <!-- Undeclared connector meets a physical stop -->
-      <path d="M1048 405h91" fill="none" stroke="#243347" stroke-width="3"/>
-      <path d="M1144 387v36" stroke="#FF6257" stroke-width="10"/>
-      <circle cx="1136" cy="405" r="5" fill="#243347"/>
-      <text x="1060" y="382" fill="#FF6257" font-size="20" font-weight="820" letter-spacing="1.5">STOP</text>
-
-      <!-- Explicit broad engine cable remains visibly broad -->
-      <path d="M1048 484h267" fill="none" stroke="#FF6257" stroke-width="10"/>
-      <path d="M1142 464h48v40h-48Z" fill="#F1EFE8" stroke="#0A111B" stroke-width="3"/>
-      <path d="M1144 484h44" stroke="#FF6257" stroke-width="10"/>
-      <text x="1178" y="520" fill="#FF6257" font-size="20" font-weight="820" letter-spacing="1.2" text-anchor="middle">BROAD ENGINE</text>
-    </g>
-
-    <!-- Layer 04: inspection rail and evidence capture -->
-    <g>
-      <path d="M222 570h728l-28 28H250Z" fill="#F1EFE8" stroke="#0A111B" stroke-width="3"/>
-      <path d="M250 598h672v16H250Z" fill="#243347" stroke="#0A111B" stroke-width="3"/>
-      <text x="270" y="591" fill="#0A111B" font-size="22" font-weight="780" letter-spacing="1.8">04  INSPECTION + EVIDENCE</text>
-      <g fill="none" stroke="#19BBC4" stroke-width="1.5" opacity="0.82">
-        <path d="M340 562V498M500 562V498M660 562V498M820 562V498"/>
-        <path d="M332 550l8 12 8-12M492 550l8 12 8-12M652 550l8 12 8-12M812 550l8 12 8-12"/>
-      </g>
-      <g fill="#19BBC4">
-        <circle cx="340" cy="562" r="5"/>
-        <circle cx="500" cy="562" r="5"/>
-        <circle cx="660" cy="562" r="5"/>
-        <circle cx="820" cy="562" r="5"/>
-      </g>
-    </g>
-
-    <!-- Cyan measurement trace returns to admission -->
-    <g fill="none" stroke="#19BBC4" stroke-width="3">
-      <path d="M610 614h62l12-14 18 28 18-28 12 14h264V92h70"/>
-      <circle cx="610" cy="614" r="6" fill="#19BBC4" stroke="none"/>
-      <circle cx="1066" cy="92" r="6" fill="#19BBC4" stroke="none"/>
-    </g>
-
-    <!-- Admission gate -->
-    <g>
-      <text x="1104" y="66" fill="#0A111B" font-size="20" font-weight="820" letter-spacing="1.8" text-anchor="middle">ADMISSION</text>
-      <path d="M1072 76v34M1136 76v34" stroke="#0A111B" stroke-width="3"/>
-      <path d="M1072 92h64" stroke="#19BBC4" stroke-width="10"/>
-    </g>
-
-    <!-- Fault-state trace: enforcement loss breaks before admission -->
-    <g>
-      <path d="M900 614v18h126V218" fill="none" stroke="#FF6257" stroke-width="3"/>
-      <path d="M1026 172V126h40" fill="none" stroke="#FF6257" stroke-width="3"/>
-      <path d="M1016 218l20-22M1016 194l20-22" stroke="#FF6257" stroke-width="10"/>
-      <text x="1054" y="194" fill="#FF6257" font-size="20" font-weight="820" letter-spacing="1.25">LOSS CLOSES GATE</text>
-    </g>
+  <!-- Owner-authored contract. -->
+  <path d="M74 188h154l42 42v242H74Z" fill="#0B1422"/>
+  <path d="M228 188v42h42" fill="#253246"/>
+  <g fill="none" stroke="#F4F7F5" stroke-width="5" stroke-linecap="round">
+    <path d="M108 255h100M108 286h118M108 317h78"/>
   </g>
+  <g fill="#35D7C3">
+    <circle cx="110" cy="373" r="8"/>
+    <circle cx="110" cy="412" r="8"/>
+  </g>
+  <g fill="none" stroke="#A8B5C5" stroke-width="4" stroke-linecap="round">
+    <path d="M132 373h88M132 412h64"/>
+  </g>
+  <text x="96" y="452" fill="#F4F7F5" font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace" font-size="18" font-weight="680">spacesuit.yaml</text>
+
+  <!-- The contract is compiled into a redacted, reviewable plan. -->
+  <path d="m338 232 192-44 72 32-193 46Z" fill="#DDE5E9" stroke="#0B1422" stroke-width="3"/>
+  <path d="m338 290 192-44 72 32-193 46Z" fill="#DDE5E9" stroke="#0B1422" stroke-width="3"/>
+  <path d="m338 348 192-44 72 32-193 46Z" fill="#F4F7F5" stroke="#0B1422" stroke-width="3"/>
+  <g stroke="#0B1422" stroke-width="5" stroke-linecap="round">
+    <path d="m376 239 76-17M476 216l56-13"/>
+    <path d="m376 297 58-13M458 278l78-18"/>
+    <path d="m376 355 72-16M474 333l61-14"/>
+  </g>
+  <g stroke="#35D7C3" stroke-width="5" stroke-linecap="round">
+    <path d="m530 318 28-6"/>
+    <path d="m535 376 31-7"/>
+  </g>
+  <text x="352" y="430" fill="#6F8094" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14" font-weight="720" letter-spacing="1.4">SECRET VALUES REDACTED</text>
+
+  <!-- One continuous intent line feeds the realized workspace. -->
+  <path d="M270 350h46c33 0 41 26 66 26h173c35 0 44-29 76-29h56" fill="none" stroke="#35D7C3" stroke-width="5" stroke-linecap="round"/>
+  <g fill="#35D7C3">
+    <circle cx="298" cy="350" r="7"/>
+    <circle cx="624" cy="347" r="7"/>
+  </g>
+
+  <!-- Realized boundary and workspace plane. -->
+  <path d="M718 176h292c72 0 126 53 126 121v169c0 69-54 120-126 120H718c-72 0-126-51-126-120V297c0-68 54-121 126-121Z" fill="#0B1422"/>
+  <path d="M734 210h260c60 0 100 40 100 94v155c0 54-40 93-100 93H734c-60 0-100-39-100-93V304c0-54 40-94 100-94Z" fill="#DDE5E9"/>
+  <path d="m678 354 274-65 110 48-275 67Z" fill="#35D7C3"/>
+  <path d="m787 404 275-67v28l-275 68Z" fill="#1A9F99"/>
+  <path d="m678 354 109 50v29l-109-51Z" fill="#A8F1E5"/>
+  <g fill="#0B1422">
+    <path d="m720 332 70-17 34 15-71 17Z"/>
+    <path d="m836 305 70-17 34 15-71 17Z"/>
+    <path d="m806 375 70-17 34 15-71 17Z"/>
+  </g>
+  <g fill="#F4F7F5">
+    <circle cx="754" cy="331" r="6"/>
+    <circle cx="870" cy="304" r="6"/>
+    <circle cx="840" cy="374" r="6"/>
+  </g>
+
+  <!-- Apertures are physical interruptions in the outer boundary. -->
+  <g fill="#F4F7F5">
+    <rect x="1082" y="243" width="78" height="38"/>
+    <rect x="1082" y="331" width="78" height="38"/>
+    <rect x="1070" y="419" width="90" height="44"/>
+  </g>
+
+  <path d="M1010 262h330" fill="none" stroke="#35D7C3" stroke-width="5" stroke-linecap="round"/>
+  <path d="M1010 350h105" fill="none" stroke="#6F8094" stroke-width="5" stroke-linecap="round"/>
+  <path d="M1127 331v38" stroke="#FF6B63" stroke-width="10"/>
+  <path d="M1010 441h330" fill="none" stroke="#FF6B63" stroke-width="12" stroke-linecap="round"/>
+  <path d="M1092 425h45l20 16-20 16h-45Z" fill="#F4F7F5" stroke="#FF6B63" stroke-width="5"/>
+
+  <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="800" letter-spacing="1.8">
+    <text x="1262" y="246" fill="#1A9F99">PASS</text>
+    <text x="1160" y="338" fill="#FF6B63">STOP</text>
+    <text x="1244" y="480" fill="#FF6B63">BROAD</text>
+  </g>
+
+  <!-- Runtime evidence returns before the admission gate opens. -->
+  <path d="M936 505v28c0 34-23 52-60 52H180c-36 0-58-22-58-56v-23" fill="none" stroke="#35D7C3" stroke-width="5" stroke-linecap="round"/>
+  <path d="M122 506v-18M98 488h48" stroke="#0B1422" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="684" cy="585" r="8" fill="#35D7C3"/>
+  <path d="m716 579 15 15 32-38" fill="none" stroke="#35D7C3" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- An enforcement fault breaks the evidence path rather than weakening it. -->
+  <path d="M1118 544v64h130" fill="none" stroke="#FF6B63" stroke-width="4" stroke-linecap="round"/>
+  <path d="m1110 571 16-18m-16 42 16-18" stroke="#FF6B63" stroke-width="9"/>
+  <text x="1262" y="596" fill="#FF6B63" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="780" letter-spacing="1.6" text-anchor="end">LOSS CLOSES ADMISSION</text>
 </svg>

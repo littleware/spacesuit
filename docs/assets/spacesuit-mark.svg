@@ -1,24 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="mark-title mark-desc">
-  <title id="mark-title">Spacesuit pressure-shell and workspace-rail mark</title>
-  <desc id="mark-desc">An asymmetric cyan-outlined pressure shell contains a warm-rimmed technical visor crossed by one rising workspace rail and anchored by an angular collar.</desc>
+  <title id="mark-title">Spacesuit boundary mark</title>
+  <desc id="mark-desc">A continuous path bends through a compact dark boundary, with a mint segment marking the controlled workspace crossing.</desc>
 
   <path
-    d="M31 168v-49C31 57 74 20 140 20h15c43 0 71 23 83 68l10 34c14 49-6 93-51 117H76c-30-13-45-40-45-71Z"
-    fill="#0A111B"
-    stroke="#19BBC4"
-    stroke-width="8"
+    d="M70 16h116c12 0 21 4 30 13l11 11c9 9 13 18 13 30v116c0 12-4 21-13 30l-11 11c-9 9-18 13-30 13H70c-12 0-21-4-30-13l-11-11c-9-9-13-18-13-30V70c0-12 4-21 13-30l11-11c9-9 18-13 30-13Z"
+    fill="#162437"
   />
   <path
-    d="M78 68c18-17 41-26 68-26 38 0 62 20 73 59l11 39-31 34H75l-13-26v-32c0-20 5-36 16-48Z"
-    fill="#F1EFE8"
+    d="M192 67H99C77 67 63 80 63 98s14 30 36 30h58c22 0 36 13 36 30s-14 31-36 31H64"
+    fill="none"
+    stroke="#F4F7F5"
+    stroke-width="34"
+    stroke-linecap="round"
+    stroke-linejoin="round"
   />
   <path
-    d="M91 72c15-9 33-14 54-14 30 0 49 16 58 47l9 30-24 23H91l-11-17v-26c0-17 4-31 11-43Z"
-    fill="#243347"
+    d="M99 128h58"
+    fill="none"
+    stroke="#35D7C3"
+    stroke-width="34"
+    stroke-linecap="round"
   />
-  <path
-    d="M58 134c47 29 101 17 169-41v35c-63 51-120 71-169 50Z"
-    fill="#19BBC4"
-  />
-  <path d="m73 236 38-35h65l31 28-18 14H87Z" fill="#19BBC4"/>
 </svg>

@@ -1,121 +1,76 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-labelledby="fleet-title fleet-desc">
-  <title id="fleet-title">Isolated revision workcells and clean reusable capacity</title>
-  <desc id="fleet-desc">Three separate cutaway workcells represent two pull requests and an older release. Each cell owns its workspace, services, and state; a service fault in PR 143 remains inside that cell. At right, a reusable compute and services chassis receives a fresh lease-scoped workspace cartridge, publishes or exports results, removes the cartridge, and passes inspection before the chassis is reused.</desc>
+  <title id="fleet-title">Independent revision environments and a clean reusable worker</title>
+  <desc id="fleet-desc">Three separate boundary frames contain three revision-specific workspace planes. A coral failure remains inside the middle environment. At right, a reusable worker accepts one fresh mint workspace cartridge, returns results, removes the cartridge, and verifies the worker before its next lease.</desc>
 
-  <rect width="1200" height="620" fill="#F1EFE8"/>
+  <rect width="1200" height="620" fill="#08111E"/>
 
-  <!-- Editorial plate heading -->
-  <g fill="#0A111B" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
-    <text x="50" y="38" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700" letter-spacing="2.4">PLATE 03 / FLEET ISOLATION</text>
-    <text x="50" y="75" font-size="30" font-weight="780" letter-spacing="-0.7">REVISION CELLS / CLEAN LEASES</text>
-  </g>
-  <path d="M820 55H1148" fill="none" stroke="#243347" stroke-width="2"/>
-  <path d="M1148 47V63" fill="none" stroke="#FF6257" stroke-width="4"/>
-  <text x="820" y="42" fill="#243347" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700" letter-spacing="1.4">FAULTS STOP AT THE CELL WALL</text>
+  <text x="54" y="50" fill="#A8B5C5" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="680" letter-spacing="2.3">PARALLEL WORK WITHOUT CROSSED STATE</text>
 
-  <!-- Revision cell A -->
+  <!-- PR 142 -->
   <g>
-    <path d="M72 139H234L280 185V310L248 342H78L44 308V173Z" fill="#0A111B"/>
-    <path d="M84 158H224L260 195V297L236 321H90L65 296V181Z" fill="#243347" stroke="#F1EFE8" stroke-width="2"/>
-    <g fill="none" stroke="#F1EFE8" stroke-width="3" opacity=".65">
-      <path d="M52 172L78 146M60 184L91 153M250 325L271 304M238 328L265 301"/>
-    </g>
-    <text x="92" y="190" fill="#F1EFE8" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="20" font-weight="760">PR 142</text>
-    <path d="M88 207H239L252 220L239 237H88L77 224Z" fill="#19BBC4" stroke="#0A111B" stroke-width="3"/>
-    <path d="M102 220H218" fill="none" stroke="#F1EFE8" stroke-width="3"/>
-    <path d="M91 257H162V303H91Z" fill="#0A111B" stroke="#19BBC4" stroke-width="3"/>
-    <path d="M180 251H243V303H180Z" fill="#0A111B" stroke="#F1EFE8" stroke-width="2"/>
-    <path d="M191 261L231 291M191 278L211 298M213 256L236 273" fill="none" stroke="#F1EFE8" stroke-width="2" opacity=".7"/>
-    <path d="M103 271H150M103 283H137" fill="none" stroke="#F1EFE8" stroke-width="3"/>
+    <text x="70" y="116" fill="#F4F7F5" font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace" font-size="19" font-weight="720">PR 142</text>
+    <path d="M104 130h150c34 0 56 22 56 54v70c0 32-22 54-56 54H104c-34 0-56-22-56-54v-70c0-32 22-54 56-54Z" fill="#F4F7F5"/>
+    <path d="M112 146h134c28 0 46 18 46 44v58c0 26-18 44-46 44H112c-28 0-46-18-46-44v-58c0-26 18-44 46-44Z" fill="#111E2F"/>
+    <path d="m91 209 127-30 50 22-128 31Z" fill="#35D7C3"/>
+    <path d="m140 232 128-31v18l-128 32Z" fill="#1A9F99"/>
+    <circle cx="113" cy="265" r="7" fill="#F4F7F5"/>
+    <path d="M138 265h53M209 265h44" fill="none" stroke="#6F8094" stroke-width="4" stroke-linecap="round"/>
   </g>
 
-  <!-- Revision cell B -->
+  <!-- PR 143 -->
   <g>
-    <path d="M323 235H492L542 285V430L510 462H323L294 433V264Z" fill="#0A111B"/>
-    <path d="M336 255H480L520 295V417L498 439H335L315 419V277Z" fill="#243347" stroke="#F1EFE8" stroke-width="2"/>
-    <g fill="none" stroke="#F1EFE8" stroke-width="3" opacity=".65">
-      <path d="M303 268L329 242M312 281L344 249M512 440L534 418M499 444L527 416"/>
-    </g>
-    <text x="342" y="287" fill="#F1EFE8" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="20" font-weight="760">PR 143</text>
-    <path d="M339 309H491L505 322L491 340H339L327 326Z" fill="#19BBC4" stroke="#0A111B" stroke-width="3"/>
-    <path d="M352 323H470" fill="none" stroke="#F1EFE8" stroke-width="3"/>
-    <path d="M340 361H420V415H340Z" fill="#FF6257" stroke="#0A111B" stroke-width="3"/>
-    <path d="M443 357H499V415H443Z" fill="#0A111B" stroke="#F1EFE8" stroke-width="2"/>
-    <path d="M453 368L489 402M453 389L469 406M474 363L493 381" fill="none" stroke="#F1EFE8" stroke-width="2" opacity=".72"/>
-    <path d="M360 376L401 400M401 376L360 400" fill="none" stroke="#0A111B" stroke-width="5"/>
+    <text x="356" y="258" fill="#F4F7F5" font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace" font-size="19" font-weight="720">PR 143</text>
+    <path d="M390 272h150c34 0 56 22 56 54v70c0 32-22 54-56 54H390c-34 0-56-22-56-54v-70c0-32 22-54 56-54Z" fill="#F4F7F5"/>
+    <path d="M398 288h134c28 0 46 18 46 44v58c0 26-18 44-46 44H398c-28 0-46-18-46-44v-58c0-26 18-44 46-44Z" fill="#111E2F"/>
+    <path d="m377 351 127-30 50 22-128 31Z" fill="#35D7C3"/>
+    <path d="m426 374 128-31v18l-128 32Z" fill="#1A9F99"/>
+    <circle cx="405" cy="407" r="12" fill="#FF6B63"/>
+    <path d="m399 401 12 12m0-12-12 12" stroke="#08111E" stroke-width="4" stroke-linecap="round"/>
+    <path d="M425 407h135" fill="none" stroke="#FF6B63" stroke-width="4" stroke-linecap="round"/>
+    <path d="M569 392v30" stroke="#FF6B63" stroke-width="9"/>
   </g>
 
-  <!-- Revision cell C -->
+  <!-- Historical release -->
   <g>
-    <path d="M590 109H762L816 163V298L784 330H588L558 300V140Z" fill="#0A111B"/>
-    <path d="M603 129H749L794 174V285L772 307H600L579 286V151Z" fill="#243347" stroke="#F1EFE8" stroke-width="2"/>
-    <g fill="none" stroke="#F1EFE8" stroke-width="3" opacity=".65">
-      <path d="M566 145L594 117M575 158L607 126M785 308L807 286M772 312L801 283"/>
+    <text x="634" y="88" fill="#F4F7F5" font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace" font-size="19" font-weight="720">RELEASE 1.8</text>
+    <path d="M668 102h150c34 0 56 22 56 54v70c0 32-22 54-56 54H668c-34 0-56-22-56-54v-70c0-32 22-54 56-54Z" fill="#F4F7F5"/>
+    <path d="M676 118h134c28 0 46 18 46 44v58c0 26-18 44-46 44H676c-28 0-46-18-46-44v-58c0-26 18-44 46-44Z" fill="#111E2F"/>
+    <path d="m655 181 127-30 50 22-128 31Z" fill="#35D7C3"/>
+    <path d="m704 204 128-31v18l-128 32Z" fill="#1A9F99"/>
+    <circle cx="677" cy="237" r="7" fill="#F4F7F5"/>
+    <path d="M702 237h53M773 237h44" fill="none" stroke="#6F8094" stroke-width="4" stroke-linecap="round"/>
+  </g>
+
+  <text x="378" y="486" fill="#FF6B63" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="750" letter-spacing="1.8">FAULT STOPS HERE</text>
+
+  <!-- Reusable capacity with one deliberate cartridge slot. -->
+  <g>
+    <text x="900" y="264" fill="#F4F7F5" font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace" font-size="18" font-weight="720">REUSABLE WORKER</text>
+    <path d="M936 278h182c34 0 56 22 56 56v116c0 34-22 56-56 56H936c-34 0-56-22-56-56V334c0-34 22-56 56-56Z" fill="#F4F7F5"/>
+    <path d="M944 294h166c28 0 46 18 46 46v104c0 28-18 46-46 46H944c-28 0-46-18-46-46V340c0-28 18-46 46-46Z" fill="#111E2F"/>
+    <rect x="868" y="351" width="76" height="46" fill="#08111E"/>
+
+    <path d="m760 345 207-49 80 35-208 50Z" fill="#35D7C3"/>
+    <path d="m839 381 208-50v24l-208 51Z" fill="#1A9F99"/>
+    <path d="m760 345 79 36v25l-79-37Z" fill="#A8F1E5"/>
+    <path d="M785 353h118" stroke="#0B1422" stroke-width="4" stroke-linecap="round"/>
+    <path d="M785 367h74" stroke="#0B1422" stroke-width="4" stroke-linecap="round"/>
+
+    <g fill="#0B1422" stroke="#35D7C3" stroke-width="3">
+      <rect x="1050" y="357" width="66" height="48"/>
+      <rect x="1050" y="423" width="66" height="48"/>
     </g>
-    <text x="609" y="161" fill="#F1EFE8" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="19" font-weight="760">RELEASE 1.8</text>
-    <path d="M604 183H759L774 196L759 215H604L591 201Z" fill="#19BBC4" stroke="#0A111B" stroke-width="3"/>
-    <path d="M618 198H738" fill="none" stroke="#F1EFE8" stroke-width="3"/>
-    <path d="M604 237H681V286H604Z" fill="#0A111B" stroke="#19BBC4" stroke-width="3"/>
-    <path d="M704 232H765V286H704Z" fill="#0A111B" stroke="#F1EFE8" stroke-width="2"/>
-    <path d="M715 242L754 274M715 260L734 280M736 237L759 255" fill="none" stroke="#F1EFE8" stroke-width="2" opacity=".72"/>
-    <path d="M617 251H667M617 263H650" fill="none" stroke="#F1EFE8" stroke-width="3"/>
+    <g stroke="#F4F7F5" stroke-width="3" stroke-linecap="round">
+      <path d="M1064 372h38m-38 12h26M1064 438h38m-38 12h26"/>
+    </g>
   </g>
 
-  <!-- Fault proof stays local to the middle shell -->
-  <path d="M421 389H554L576 411" fill="none" stroke="#FF6257" stroke-width="3"/>
-  <rect x="568" y="404" width="15" height="15" fill="#FF6257"/>
-  <text x="554" y="441" fill="#0A111B" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="15" font-weight="760" letter-spacing="1.1">SERVICE FAULT / CONTAINED</text>
+  <!-- Remove, inspect, then lease again. -->
+  <path d="M978 407v118c0 25-20 40-46 40h-86" fill="none" stroke="#35D7C3" stroke-width="5" stroke-linecap="round"/>
+  <path d="m850 554-13 11 13 11" fill="none" stroke="#35D7C3" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="m1008 550 16 16 34-39" fill="none" stroke="#35D7C3" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="748" y="596" fill="#A8B5C5" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700" letter-spacing="1.8">FRESH WORKSPACE · REMOVE · VERIFY · REUSE</text>
 
-  <!-- Clean workspace cartridge entering a reusable chassis -->
-  <path d="M925 151H1152V393H925L894 362V315H932V230H894V183Z" fill="#0A111B"/>
-  <path d="M966 184H1118V359H966L948 341V211Z" fill="#243347" stroke="#F1EFE8" stroke-width="2"/>
-  <text x="1039" y="174" fill="#F1EFE8" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="760" letter-spacing=".9" text-anchor="middle">REUSABLE CAPACITY</text>
-  <g fill="none" stroke="#F1EFE8" stroke-width="3" opacity=".64">
-    <path d="M903 182L931 154M911 195L944 162M1125 379L1147 357M1112 383L1141 354"/>
-  </g>
-  <path d="M832 226H1006L1034 249V292H832L810 274V244Z" fill="#19BBC4" stroke="#0A111B" stroke-width="4"/>
-  <path d="M846 242H976M846 254H976M846 266H934" fill="none" stroke="#F1EFE8" stroke-width="3"/>
-  <path d="M1034 258H1060" fill="none" stroke="#19BBC4" stroke-width="8"/>
-  <path d="M1061 213H1117V260H1061ZM1061 279H1117V330H1061Z" fill="#0A111B" stroke="#19BBC4" stroke-width="3"/>
-  <path d="M1073 226H1105M1073 238H1095M1073 293H1105M1073 305H1095" fill="none" stroke="#F1EFE8" stroke-width="3"/>
-
-  <path d="M858 137V184L884 225" fill="none" stroke="#19BBC4" stroke-width="2"/>
-  <path d="M850 129H866V145H850Z" fill="#19BBC4"/>
-  <text x="881" y="122" fill="#0A111B" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="16" font-weight="760" letter-spacing="1.1">FRESH WORKSPACE / EACH LEASE</text>
-
-  <!-- Publish port -->
-  <path d="M1118 270H1171" fill="none" stroke="#19BBC4" stroke-width="6"/>
-  <path d="M1179 270L1165 260V280Z" fill="#19BBC4"/>
-  <path d="M1138 106V254" fill="none" stroke="#243347" stroke-width="2"/>
-  <rect x="1016" y="78" width="162" height="27" fill="#F1EFE8"/>
-  <text x="1172" y="98" fill="#0A111B" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="760" letter-spacing=".9" text-anchor="end">PUBLISH / EXPORT</text>
-
-  <!-- Cartridge removal and inspection rail -->
-  <path d="M984 292V426L960 449" fill="none" stroke="#0A111B" stroke-width="14"/>
-  <path d="M984 292V426L960 449" fill="none" stroke="#19BBC4" stroke-width="6"/>
-  <path d="M951 449L966 438L972 455Z" fill="#19BBC4"/>
-  <path d="M845 455H1009L1033 475V517H845L824 499V473Z" fill="#F1EFE8" stroke="#19BBC4" stroke-width="4"/>
-  <path d="M857 471H982M857 483H982M857 495H942" fill="none" stroke="#243347" stroke-width="3"/>
-  <path d="M864 443V531M989 443V531" fill="none" stroke="#FF6257" stroke-width="3"/>
-  <path d="M855 447H873M855 459H873M980 447H998M980 459H998M855 515H873M980 515H998" fill="none" stroke="#FF6257" stroke-width="3"/>
-  <path d="M1049 471L1065 486L1095 454" fill="none" stroke="#19BBC4" stroke-width="5"/>
-  <text x="827" y="554" fill="#0A111B" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="16" font-weight="760" letter-spacing="1.1">REMOVE + INSPECT BEFORE REUSE</text>
-
-  <!-- Shared anatomy key; the geometry repeats, the state does not -->
-  <path d="M50 523H739" fill="none" stroke="#243347" stroke-width="2"/>
-  <path d="M50 515V531" fill="none" stroke="#19BBC4" stroke-width="4"/>
-  <text x="50" y="555" fill="#0A111B" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="15" font-weight="760" letter-spacing="1">EACH CELL OWNS</text>
-  <path d="M218 540H258L267 547L258 556H218Z" fill="#19BBC4" stroke="#0A111B" stroke-width="2"/>
-  <text x="278" y="555" fill="#243347" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="720">WORKSPACE</text>
-  <rect x="394" y="538" width="27" height="20" fill="#0A111B" stroke="#19BBC4" stroke-width="2"/>
-  <text x="432" y="555" fill="#243347" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="720">SERVICES</text>
-  <rect x="537" y="538" width="27" height="20" fill="#0A111B"/>
-  <path d="M540 541L561 555M549 540L563 549" fill="none" stroke="#F1EFE8" stroke-width="2"/>
-  <text x="575" y="555" fill="#243347" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="720">STATE</text>
-
-  <!-- Registration marks -->
-  <g fill="none" stroke="#0A111B" stroke-width="2">
-    <path d="M26 28H42M34 20V36M1158 28H1174M1166 20V36"/>
-    <path d="M26 592H42M34 584V600M1158 592H1174M1166 584V600"/>
-  </g>
+  <path d="M54 542h560" stroke="#253246" stroke-width="2"/>
+  <text x="54" y="576" fill="#F4F7F5" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="17" font-weight="720" letter-spacing="1.6">FILES · SERVICES · PORTS · CREDENTIALS · STATE</text>
 </svg>

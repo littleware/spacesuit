@@ -8,7 +8,7 @@
   <strong>Give your development agents room to fly—without handing them the whole spacecraft.</strong>
 </p>
 
-![An asymmetric technical cutaway of a Spacesuit workcell, with one managed workspace connecting human and agent tools, application services, tests, and a few deliberately keyed paths beyond the environment boundary](docs/assets/spacesuit-hero.svg)
+![A complete development workspace held inside a precise boundary, with code, tools, tests, and data on one shared plane and only deliberate connections crossing outward](docs/assets/spacesuit-hero.svg)
 
 Most coding agents are forced into one of two bad choices: a thin checkout
 without the tools to do real work, or an everyday shell with far more access
@@ -56,7 +56,7 @@ supported local Docker runtimes.
 
 ## Same work. Different doors.
 
-![A top-down workcell cutaway where native Codex, VS Code, an environment terminal, and headless automation enter through different apertures but connect directly to one workspace, Git state, browser, application, database, and test system](docs/assets/spacesuit-shared-work.svg)
+![Native Codex, VS Code, an environment terminal, and headless automation entering one boundary and connecting directly to the same live workspace and services](docs/assets/spacesuit-shared-work.svg)
 
 Use whichever interface fits the moment:
 
@@ -82,7 +82,7 @@ without creating a stale copy of the work.
 
 ## Turn one laptop into a flight deck
 
-![Three independent Spacesuit workcells carry two pull requests and an older release without sharing state; a fault remains inside one cell while reusable capacity receives a fresh disposable workspace and is inspected before reuse](docs/assets/spacesuit-fleet.svg)
+![Three revision environments keep their work and failures separate while a reusable worker receives a fresh workspace, returns it, and passes inspection before reuse](docs/assets/spacesuit-fleet.svg)
 
 One environment makes focused work calmer. Several make parallel development
 feel ordinary.
@@ -127,7 +127,7 @@ protection from the host, kernel, runtime, or privileges you chose to expose.
 
 ## Declare it. See it. Prove it.
 
-![An exploded technical plate where the owner-authored project contract aligns with a redacted plan and realized workcell, keyed feedthroughs allow declared paths while stopping undeclared ones, and an inspection trace returns runtime evidence to admission](docs/assets/spacesuit-architecture.svg)
+![A project contract becoming a redacted plan and realized environment, where declared connections pass, undeclared connections stop, broad authority stays visible, and evidence returns before admission](docs/assets/spacesuit-architecture.svg)
 
 Every project has one reviewable `spacesuit.yaml`: what its world contains,
 what survives between sessions, and which connections cross the boundary.

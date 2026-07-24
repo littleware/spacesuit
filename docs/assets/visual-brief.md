@@ -2,149 +2,152 @@
 
 ## Communication goal
 
-Spacesuit should feel like a serious piece of development equipment: capable,
-local, inspectable, and unusually generous about the work it enables.
+Spacesuit should look like serious development infrastructure with unusually
+good product taste: capable, local, controlled, and calm.
 
 The visual story has four beats:
 
-1. a project receives a complete working environment, not a thin sandbox;
-2. humans and agents can enter that same live environment in several ways;
-3. many independent environments can work in parallel without crossed state;
-   and
-4. only owner-declared connections cross the boundary, with runtime evidence
-   returning before work is admitted.
+1. a project receives a complete working environment, not a thin checkout;
+2. people and agents can enter the same live workspace in several ways;
+3. independent environments can run in parallel without crossed state; and
+4. declared access becomes a realized boundary that is verified before work is
+   admitted.
 
-The illustrations should make the reader want that experience before asking
-them to study the architecture.
+The illustrations should communicate those ideas in one glance and still feel
+distinctive when seen without the surrounding copy.
 
-## Creative direction: instrumented workcell atlas
+## Creative direction: boundary and plane
 
-Each environment is drawn as an instrumented laboratory workcell in
-orthographic section. It is neither a generic container nor a literal
-spacecraft. The shell is the operating boundary, its interior bays are the
-actual development system, and its keyed feedthroughs are the only paths to
-host or external resources.
+The suite is built from two signature forms.
 
-The reference is a well-used aerospace or industrial field manual: decisive
-geometry, a limited ink system, section hatching, direct leader lines, and
-enough physical logic that the illustration rewards a second look. It is not a
-dashboard, product screenshot, flowchart, or decorative sci-fi scene.
+The **boundary** is a continuous frame around a complete working system. It is
+quiet, substantial, and interrupted only by deliberate apertures. It is not a
+container icon, a security badge, a literal spacecraft, or a piece of
+protective armor.
 
-The suite uses a small vocabulary:
+The **workspace plane** is a mint, slightly dimensional surface that carries
+source, tools, services, tests, and state together. It passes through the
+illustrations as the stable place where work happens. Flat facets provide
+depth without gradients, lighting effects, or faux realism.
 
-- **workcell shell** — one project's controlled outer boundary;
-- **workspace rail** — the shared `/workspace + Git` state used directly by
-  human and agent interfaces;
-- **equipment bay** — tools, tests, application processes, or data services;
-- **aperture** — an interface entering the existing workcell;
-- **keyed feedthrough** — one declared path across the boundary;
-- **cap** — an undeclared path that stops at the boundary;
-- **inspection trace** — observed runtime evidence returning to admission;
-- **workspace cartridge** — fresh lease-scoped work inserted into reusable
-  compute or service capacity.
+The name Spacesuit is expressed through the idea of a useful working volume
+with controlled crossings. The artwork does not need helmets, astronauts,
+missions, stars, or other literal space imagery.
 
-Geometry, line weight, and labels carry these meanings along with color.
+## Visual vocabulary
+
+- **Boundary frame** — the outer capability boundary for one environment.
+- **Workspace plane** — the live repository and working state.
+- **Instrument** — a large, simple form for tools, tests, applications, or
+  data services.
+- **Aperture** — a real interruption in the boundary where an interface or
+  grant enters.
+- **Declared route** — a fine mint connection that passes through an aperture.
+- **Stop** — a coral bar that physically ends an undeclared route.
+- **Broad authority** — a deliberately heavy coral route that stays visually
+  different from a narrow grant.
+- **Evidence loop** — a mint return path that verifies realization before
+  admission.
+- **Workspace cartridge** — a removable plane inserted into reusable worker
+  capacity for exactly one lease.
+
+Shape, line weight, and placement carry these meanings along with color.
 
 ## Core mark
 
-The mark is a compact helmet/workcell symbol with an open visor and collar. It
-represents a complete place in which work can happen, not armor, a mascot, or
-an invulnerability claim.
+The mark is a compact boundary containing one continuous S-shaped path. A mint
+segment marks the controlled crossing at its center.
 
-Use no more than five large shapes. The silhouette must remain recognizable at
-16, 24, and 32 pixels, with no side appendage or detail that becomes visual
-noise. It should share the shell, visor, and signal colors used by the atlas
-plates without reproducing their internal detail.
+It must:
+
+- remain immediately recognizable at 16, 24, and 32 pixels;
+- use one strong silhouette with no peripheral detail;
+- work on light and dark fields;
+- avoid a literal helmet, character, shield, padlock, or swoosh; and
+- share the dark boundary, paper path, and mint signal colors used by the
+  illustration family.
 
 ## Graphic language
 
-- Use orthographic cutaways, exploded assemblies, curved routing, and
-  asymmetric compositions instead of rows of cards.
-- Alternate full-bleed carbon plates with warm technical-paper plates to give
-  the README rhythm.
-- Use sparse 45-degree hatching only where a cut boundary or removable module
-  needs physical emphasis.
-- Use three stroke weights: fine annotation, normal relationship, and heavy
-  boundary or broad authority.
-- Keep labels outside the object when possible and connect them with simple
-  leader lines.
-- Give each illustration one dominant proposition and one visual surprise.
-- Keep visible text to roughly six to ten large labels per plate. Put the full
-  explanation in the accessible description and surrounding Markdown.
-- Use monospace only for literal paths, commands, revision IDs, and
-  configuration filenames.
-- Coral is not decoration. It marks a fault, denied path, enforcement loss, or
-  deliberately broad authority.
+- Build every illustration around one dominant form and one clear proposition.
+- Use large Bézier shapes, exact apertures, consistent radii, and generous
+  negative space.
+- Use flat color facets for depth; never use gradients, shadows, glows, blur,
+  or simulated lighting.
+- Keep structural lines thin and boundary or broad-authority lines visibly
+  heavier.
+- Use text only for interface names, literal paths, short state labels, and
+  the four-step contract sequence.
+- Let the README heading carry the illustration title.
+- Keep decorative detail out. Every node, line, break, and color change must
+  explain a product relationship.
+- Alternate dark and light fields to create rhythm through the README.
 
-Avoid rounded dashboard canvases, nested cards, repeated title bars, fake
-status widgets, faux product UI, generic network nodes, gradients, glows,
-shadows, glossy depth, star fields, planets, astronauts, mascots, padlock
-shorthand, and decorative microtext.
+Avoid technical-plate furniture, registration marks, hatching, diagram
+legends, dashboard cards, fake windows, decorative microtext, repeated title
+bars, generic network nodes, mascots, and security theater.
 
 ## Palette
 
 | Token | Value | Purpose |
 | --- | --- | --- |
-| Carbon | `#0A111B` | Primary dark field and strongest structure |
-| Deep slate | `#243347` | Interior equipment, secondary structure, dark paper ink |
-| Warm paper | `#F1EFE8` | Light plate and high-contrast text |
-| Signal cyan | `#19BBC4` | Shared workspace, declared path, and inspection evidence |
-| Proof coral | `#FF6257` | Fault, stop, enforcement loss, or broad authority |
+| Space | `#08111E` | Dark field |
+| Ink | `#0B1422` | Strong structure and text |
+| Structure | `#253246` | Secondary structure |
+| Paper | `#F4F7F5` | Light field and high-contrast linework |
+| Signal mint | `#35D7C3` | Workspace, declared routes, and evidence |
+| Proof coral | `#FF6B63` | Stops, faults, and broad authority |
 
-Tints may be derived from these tokens only when needed for legibility.
-Meaning must never depend on hue alone.
+Derived surface and signal tints are allowed for flat facets and accessible
+contrast: deep panels, slate labels, cloud interiors, mint highlights, and
+mint shaded edges. Meaning never depends on hue alone.
 
 ## Typography
 
 Use the reader's system sans-serif stack. Use the system monospace stack only
-for literal project artifacts.
+for literal paths, configuration filenames, and revision identifiers.
 
 At canonical width:
 
-- primary callouts are 24–32 px;
-- object labels are 18–24 px;
-- plate keys are 15–18 px with restrained tracking; and
-- no essential visible label is smaller than 15 px.
+- sequence and interface labels are 18–22 px;
+- supporting labels are 14–18 px;
+- literal paths are 18–27 px; and
+- no essential relationship depends on small text inside an image.
 
-The README heading supplies each illustration's title. Do not repeat that
-heading as a large title inside the SVG.
+The surrounding Markdown and embedded SVG description carry the complete
+explanation.
 
 ## Asset roles
 
-- `spacesuit-mark.svg` — the small helmet/workcell identity.
-- `spacesuit-hero.svg` — one complete workcell in section: workspace rail,
-  human and agent bays, tools, application, tests, services, and deliberately
-  keyed external connections.
-- `spacesuit-shared-work.svg` — four interface apertures entering one live
-  workcell and using one workspace and service system directly.
-- `spacesuit-fleet.svg` — independent revision workcells, a contained fault,
-  and a separate reusable chassis receiving and removing a fresh lease
-  workspace.
-- `spacesuit-architecture.svg` — the technical finale: owner contract,
-  redacted plan, realized workcell, keyed feedthrough detail, inspection
-  evidence, and fail-closed admission.
+- `spacesuit-mark.svg` — compact boundary/S identity.
+- `spacesuit-hero.svg` — one complete working system on a workspace plane,
+  held inside a boundary with narrow grants and visibly broad authority.
+- `spacesuit-shared-work.svg` — four interfaces entering through four
+  apertures and landing on one live workspace and service system.
+- `spacesuit-fleet.svg` — three independent revision environments, one local
+  failure, and a reusable worker receiving a fresh workspace cartridge.
+- `spacesuit-architecture.svg` — declare, resolve, realize, and verify;
+  declared, denied, and broad boundary crossings remain visibly distinct.
 
-The README uses these four plates as a sequence. Detailed matrices belong in
-the handbook, not inside the illustration suite.
+The README uses the four illustrations as a sequence. Detailed matrices and
+configuration belong in the handbook.
 
 ## Responsive and accessible rendering
 
 - Every SVG uses a responsive `viewBox`, embedded title and description,
   `role="img"`, and explicit ARIA references.
-- The main relationship must remain legible at a 600 px documentation width.
-- Primary labels must survive approximately 50% rasterization without overlap
-  or clipping.
-- DOM order should follow the visual reading order.
-- Markdown alt text describes the relationship rather than repeating the
-  filename or nearby heading.
-- Color is reinforced by shape, label, line weight, hatching, or a physical
-  stop.
+- The main proposition remains legible at a 720 px documentation width.
+- The mark is inspected at 16, 24, 32, 80, and 96 px on light and dark fields.
+- DOM order follows the intended visual reading order.
+- Markdown alt text describes the relationship, not the filename.
+- Color is reinforced by apertures, line weight, stops, and physical
+  separation.
 - No external image, font, stylesheet, script, raster payload, filter,
-  gradient, or animation is embedded.
+  gradient, mask, animation, or network resource is embedded.
 
 ## Tone
 
-Confident, useful, and a little adventurous. Spacesuit makes powerful
-development feel possible while remaining exact about what crosses the
-boundary. The art should feel authored by an engineer with excellent taste,
-not generated by a design trend or decorated with security theater.
+Modern, exact, and quietly compelling. The work should feel drawn as a coherent
+vector identity, not assembled from diagram components and not decorated to
+look technical. Spacesuit enables ambitious development while staying honest
+about every connection beyond the boundary.
