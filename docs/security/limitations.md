@@ -24,7 +24,6 @@ controlling an allowed engine.
 
 Important broad grants include:
 
-- a writable host location or host-synchronized credential source;
 - a host container-engine endpoint;
 - a privileged private engine or runtime;
 - a general-purpose forwarded SSH agent;
@@ -46,6 +45,13 @@ channel covered by the allowance, or any other reachable service.
 
 Destination narrowing reduces opportunities; it does not provide semantic
 data-loss prevention.
+
+Radio intentionally sends selected prompts, attachments, progress, and results
+through Slack. Slack can process and retain that plaintext content and its
+metadata, and workspace administrators or a compromised paired account remain
+provider-side risks. V1 does not add end-to-end encryption. Radio also cannot
+make a sleeping or offline host execute or guarantee that Slack displayed a
+notification.
 
 ## External side effects
 
@@ -83,5 +89,6 @@ to establish a hostile multi-user host boundary between administrators or
 other principals who can access the same runtime, state directories, sockets,
 or process memory.
 
-See [security model](model.md), [platform matrix](../reference/platform-capability-matrix.md),
+See [security model](model.md), [authority guarantees](authority-guarantees.md),
+[platform matrix](../reference/platform-matrix.md),
 and [reporting](reporting.md).

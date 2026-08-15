@@ -1,10 +1,6 @@
 # macOS
 
-> [!NOTE]
-> This page defines the target macOS support contract. No installable or
-> qualified Spacesuit release exists yet; see [product status](../project/status.md).
-
-The finished Spacesuit product runs natively on Apple Silicon and Intel macOS.
+Spacesuit runs natively on Apple Silicon and Intel macOS.
 Linux development environments use an explicitly selected OrbStack or Docker
 Desktop context. The runtime remains separately installed and licensed.
 
@@ -16,10 +12,10 @@ Desktop context. The runtime remains separately installed and licensed.
 - For the native Codex path, the official Codex client or permission for
   Spacesuit to acquire the exact verified release selected by `codex.version`.
 - For the editor path, VS Code and the Dev Containers extension.
-- For an environment-side agent path, the selected official CLI in the project
-  image.
 - Access to configured Git remotes, registries, package sources, and external
   targets.
+- For Radio, a Slack client on any device plus permission to install a
+  workspace-local app.
 
 ## Runtime selection
 
@@ -51,15 +47,14 @@ copied input or reject the request.
 ## First open
 
 1. Verify the signed Spacesuit artifact and checksum.
-2. Run `spacesuit init`; review `spacesuit.yaml` and the generated
-   `.devcontainer/` entry point.
+2. Run `spacesuit init` and review its complete preview and generated project
+   contract.
 3. Select `orbstack` or `docker-desktop` with an exact context.
 4. Review preflight facts and the redacted authority plan.
 5. Run `spacesuit start` to create the managed workspace and environment.
 6. Confirm required denial probes before credentials are delivered.
 7. Choose one interface or several: reopen VS Code in the Dev Container, run
-   `spacesuit open` for native Codex, or attach a TTY to an environment-side
-   agent CLI.
+   bare `spacesuit` for native Codex, or bind Slack Radio.
 
 ## Restart and update behavior
 
@@ -81,5 +76,6 @@ before activation.
 
 See [first project](first-project.md),
 [Dev Containers and VS Code](../guides/dev-containers-and-vscode.md),
+[Radio and Slack](../guides/radio-and-slack.md),
 [host integration](../guides/host-integration.md), and
 [troubleshooting](../operations/troubleshooting.md).

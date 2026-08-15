@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 460" role="img" aria-labelledby="title desc">
+  <title id="title">Spacesuit Radio through Slack without an inbound endpoint</title>
+  <desc id="desc">The owner uses ordinary Slack clients on a phone, tablet, or computer. Slack stores the private channel and can access its content. A host-owned Radio connector opens outbound Socket Mode and Web API connections over TCP port 443, exchanges tasks, steering, receipts, questions, and results, and relays work to the official Codex SDK driver inside the project environment. Spacesuit requires no inbound listener, VPN, hosted Spacesuit cloud, or custom client.</desc>
+
+  <defs>
+    <marker id="arrow-cyan" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M1 1l10 5-10 5z" fill="#4CD7E8"/>
+    </marker>
+    <marker id="arrow-lime" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M1 1l10 5-10 5z" fill="#B8F05A"/>
+    </marker>
+  </defs>
+
+  <style>
+    .lane{font:700 14px system-ui,sans-serif;letter-spacing:2.2px;fill:#40526B}
+    .heading{font:700 19px system-ui,sans-serif;fill:#09111F}
+    .label{font:650 16px system-ui,sans-serif;fill:#09111F}
+    .small{font:14px system-ui,sans-serif;fill:#40526B}
+    .tiny{font:700 12px system-ui,sans-serif;letter-spacing:1.1px;fill:#40526B}
+    .card{fill:#FFFFFF;stroke:#91A4BE;stroke-width:2.5}
+    .duplex{fill:none;stroke:#4CD7E8;stroke-width:4;stroke-linecap:round;marker-start:url(#arrow-cyan);marker-end:url(#arrow-cyan)}
+  </style>
+
+  <rect width="1200" height="460" rx="28" fill="#F5F8FC"/>
+  <text class="lane" x="38" y="45">RADIO · OPTIONAL</text>
+
+  <g aria-label="Mission Control through Slack clients">
+    <rect class="card" x="48" y="82" width="214" height="242" rx="24"/>
+    <text class="heading" x="76" y="120">Mission Control</text>
+    <text class="small" x="76" y="146">mobile + desktop</text>
+
+    <rect x="76" y="174" width="158" height="58" rx="14" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="2.5"/>
+    <text class="label" x="100" y="208">Slack client</text>
+    <text class="tiny" x="76" y="266">TO AGENT</text>
+    <text class="small" x="76" y="291">task · steer · interrupt</text>
+  </g>
+
+  <g aria-label="Slack provider boundary">
+    <rect x="322" y="82" width="220" height="242" rx="24" fill="#FFFFFF" stroke="#91A4BE" stroke-width="3" stroke-dasharray="8 7"/>
+    <text class="heading" x="350" y="120">Slack cloud</text>
+    <text class="small" x="350" y="146">channel · threads</text>
+    <path d="M350 177h164" stroke="#D8E0EA" stroke-width="2"/>
+    <text class="tiny" x="350" y="212">PROVIDER DISCLOSURE</text>
+    <text x="350" y="244" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#FF786B">Slack sees content</text>
+    <text class="small" x="350" y="273">not E2E encrypted</text>
+  </g>
+
+  <path class="duplex" d="M262 203h60"/>
+
+  <g aria-label="Host-owned Radio connector">
+    <rect x="638" y="82" width="228" height="242" rx="24" fill="#14233A" stroke="#91A4BE" stroke-width="3"/>
+    <text x="666" y="120" font-family="system-ui,sans-serif" font-size="19" font-weight="700" fill="#F5F8FC">Trusted host</text>
+    <text x="666" y="146" font-family="system-ui,sans-serif" font-size="14" fill="#91A4BE">owner-controlled</text>
+
+    <rect x="666" y="174" width="172" height="72" rx="15" fill="#09111F" stroke="#4CD7E8" stroke-width="2.5"/>
+    <path d="M691 198h22v22h-22zM696 192h12" fill="none" stroke="#4CD7E8" stroke-width="2.5" stroke-linejoin="round"/>
+    <text x="716" y="211" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#F5F8FC">Radio connector</text>
+    <text x="691" y="235" font-family="system-ui,sans-serif" font-size="14" fill="#91A4BE">secrets stay here</text>
+
+    <text x="666" y="280" font-family="system-ui,sans-serif" font-size="12" font-weight="700" letter-spacing="1.1" fill="#91A4BE">FROM AGENT</text>
+    <text x="666" y="306" font-family="system-ui,sans-serif" font-size="14" fill="#91A4BE">receipts · results</text>
+  </g>
+
+  <path d="M638 170H542" fill="none" stroke="#B8F05A" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow-lime)"/>
+  <text class="tiny" x="590" y="151" text-anchor="middle">HOST OPENS</text>
+  <text class="small" x="590" y="205" text-anchor="middle">WSS + HTTPS</text>
+  <text class="small" x="590" y="228" text-anchor="middle">TCP 443</text>
+  <path class="duplex" d="M542 274h96"/>
+
+  <g aria-label="Official Codex SDK driver inside the environment">
+    <rect x="926" y="64" width="226" height="278" rx="30" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="4"/>
+    <text x="946" y="104" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#09111F">Project environment</text>
+    <text class="small" x="946" y="131">same governed boundary</text>
+
+    <rect class="card" x="954" y="160" width="170" height="70" rx="15"/>
+    <path d="M979 184h22v22h-22zM984 178h12" fill="none" stroke="#4CD7E8" stroke-width="2.5" stroke-linejoin="round"/>
+    <text class="label" x="1014" y="199">SDK driver</text>
+
+    <path d="M1039 230v31" stroke="#40526B" stroke-width="3"/>
+    <rect class="card" x="954" y="261" width="170" height="54" rx="14"/>
+    <circle cx="980" cy="288" r="7" fill="#B8F05A"/>
+    <text class="label" x="999" y="294">Codex + tools</text>
+  </g>
+
+  <path class="duplex" d="M866 203h60"/>
+  <rect x="882" y="185" width="28" height="36" rx="9" fill="#F5F8FC" stroke="#B8F05A" stroke-width="4"/>
+
+  <g aria-label="No network setup owned by Spacesuit">
+    <rect x="112" y="370" width="232" height="50" rx="25" fill="#FFFFFF" stroke="#91A4BE" stroke-width="2"/>
+    <text class="label" x="228" y="401" text-anchor="middle">No inbound listener</text>
+    <rect x="418" y="370" width="160" height="50" rx="25" fill="#FFFFFF" stroke="#91A4BE" stroke-width="2"/>
+    <text class="label" x="498" y="401" text-anchor="middle">No VPN</text>
+    <rect x="652" y="370" width="322" height="50" rx="25" fill="#FFFFFF" stroke="#91A4BE" stroke-width="2"/>
+    <text class="label" x="813" y="401" text-anchor="middle">No Spacesuit cloud or client</text>
+  </g>
+</svg>

@@ -1,73 +1,83 @@
 # Spacesuit documentation
 
-This handbook describes the draft contract for the complete Spacesuit product
-experience, configuration model, operating boundary, and supported workflows.
-Spacesuit is not yet shipped; [product status](project/status.md) separates the
-documented target from implementation, verification, and release evidence.
+Spacesuit is the fully equipped, policy-controlled development environment for
+coding agents. It gives Codex a complete project-defined Linux workstation,
+keeps the official local Codex experience intact, and puts the owner in
+Mission Control. Radio extends that relationship through Slack when the owner
+is away from the terminal.
 
-Start with the common workflows and first-project journey for the narrative
-path, then choose the interface and environment arrangement that fit the work.
-Use the guides for a particular connection and the reference pages for exact
-operational contracts.
+Use this handbook to understand the product, configure an exact authority
+boundary, connect the interfaces you need, and operate environments without
+losing work or widening access silently.
 
 ## Start here
 
-- [Product status](project/status.md)
-- [Common workflows](guides/common-workflows.md)
-- [macOS readiness](getting-started/macos.md)
-- [Windows readiness](getting-started/windows.md)
-- [First project journey](getting-started/first-project.md)
-- [Dev Containers and VS Code](guides/dev-containers-and-vscode.md)
+- [Your first project](getting-started/first-project.md)
+- [macOS](getting-started/macos.md)
+- [Windows](getting-started/windows.md)
+- [Mission Control](concepts/mission-control.md)
 - [How Spacesuit works](concepts/how-it-works.md)
-- [Capability model](concepts/capability-model.md)
+- [Radio](concepts/radio.md)
+- [Common workflows](guides/common-workflows.md)
+- [Product scope](project/product-scope.md)
+
+## Understand the system
+
+- [Capabilities and authority](concepts/capabilities-and-authority.md)
 - [Codex boundary](concepts/codex-boundary.md)
 - [Environments and state](concepts/environments-and-state.md)
 - [Security model](security/model.md)
-- [Product scope](project/product-scope.md)
+- [Authority guarantees](security/authority-guarantees.md)
+- [Known limitations](security/limitations.md)
 
-## Guides and reference
+## Configure and connect
 
-- [Common workflows](guides/common-workflows.md)
-- [Dev Containers and VS Code](guides/dev-containers-and-vscode.md)
+- [Configuration reference](reference/configuration.md)
 - [Custom environments](guides/custom-environment.md)
-- [Tools, instructions, skills, and MCP](guides/tools-instructions-and-skills.md)
+- [Dev Containers and VS Code](guides/dev-containers-and-vscode.md)
 - [Workspaces](guides/workspaces.md)
-- [Authentication and context](guides/authentication-and-context.md)
+- [Authentication and Git](guides/auth-and-git.md)
+- [Files, environment, instructions, skills, and MCP](guides/files-environment-and-skills.md)
 - [Host integration](guides/host-integration.md)
 - [Network control](guides/network-control.md)
 - [Docker and registries](guides/docker-and-registry.md)
-- [External Kubernetes targets](guides/kubernetes-and-aks.md)
-- [Headless use and pools](guides/headless-and-pools.md)
-- [Command-line reference](reference/cli.md)
-- [Configuration reference](reference/configuration.md)
-- [Platform matrix](reference/platform-capability-matrix.md)
+- [External Kubernetes targets](guides/kubernetes-targets.md)
+- [Headless work and pools](guides/headless-and-pools.md)
+- [Radio and Slack](guides/radio-and-slack.md)
+
+## Reference
+
+- [Command-line interface](reference/cli.md)
 - [Machine output](reference/machine-output.md)
+- [Platform matrix](reference/platform-matrix.md)
 - [State and files](reference/state-and-files.md)
 
-## Operations and project
+## Operate and recover
 
-- [Product status](project/status.md)
 - [Doctor and diagnostics](operations/doctor-and-diagnostics.md)
+- [Troubleshooting](operations/troubleshooting.md)
 - [Recovery](operations/recovery.md)
 - [Update and rollback](operations/update-and-rollback.md)
 - [Cleanup](operations/cleanup.md)
-- [Troubleshooting](operations/troubleshooting.md)
+
+## Project
+
 - [Product scope](project/product-scope.md)
+- [Release evidence](project/release-evidence.md)
 - [Contributing](project/contributing.md)
-- [Release quality](project/release-quality.md)
+- [Security reporting](security/reporting.md)
 
-## Reading paths
+## Choose a reading path
 
-- **I want to understand the finished product:** common workflows → product
-  scope → how it works.
-- **I want one unified editor window:** common workflows → Dev Containers and
-  VS Code → authentication and context.
-- **I want several projects or pull requests at once:** common workflows →
-  workspaces → custom environments → headless use and pools.
-- **I need another host resource:** capability model → host integration →
-  authentication or network control.
-- **I need a serious tool environment:** Dev Containers and VS Code → custom
-  environments → tools and MCP → Docker and registries → state and files.
-- **I am automating work:** headless use and pools → machine output → recovery.
-- **I am reviewing claims:** product status → security model → limitations →
-  platform matrix → release quality.
+- **I want the complete picture:** Mission Control → how it works → product
+  scope → security model.
+- **I want to begin working:** platform setup → first project → configuration →
+  common workflows.
+- **I want to work from my phone:** Radio → Radio and Slack → limitations →
+  troubleshooting.
+- **I need another host or cloud resource:** capabilities and authority → host
+  integration or network control → authentication and Git → authority
+  guarantees.
+- **I am automating work:** headless work and pools → machine output → recovery.
+- **I am reviewing a release:** platform matrix → release evidence →
+  limitations.

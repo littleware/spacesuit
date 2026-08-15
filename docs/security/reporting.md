@@ -31,6 +31,12 @@ A useful report contains:
 - whether credentials were delivered before the failure; and
 - the smallest relevant machine records or redacted diagnostic components.
 
+For a Radio issue, also include the Radio state/error code, stable job and
+binding pseudonyms from the local diagnostic view, delivery state, and whether
+the event was live or reconciled. Do not include Slack tokens, temporary WSS or
+private-file URLs, raw workspace/user/channel/thread IDs, prompt or response
+text, content digests, or attachment bytes.
+
 Avoid attaching a complete home directory, runtime data directory, kubeconfig,
 Docker configuration, repository, or raw log collection.
 

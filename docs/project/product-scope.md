@@ -1,118 +1,120 @@
 # Product scope
 
-> [!NOTE]
-> This page defines the target release contract. It does not claim current
-> implementation or support; see [product status](status.md).
-
-Spacesuit is a local-first control plane for fully equipped coding-agent
-development environments. It lets a developer give an agent the tools and
-project authority it needs without treating the rest of the laptop, network,
-credentials, engines, and development infrastructure as ambient workspace.
-
-That environment is also the developer's Dev Container. VS Code attaches with
-the standard Dev Containers extension, opens the same `/workspace` used by
-agent processes, and runs its environment-side extensions, terminals, tasks,
-tests, and debuggers there. A user can instead work from a terminal, use VS
-Code without an agent, launch an official agent CLI in the integrated terminal,
-or combine those interfaces.
+Spacesuit is the fully equipped, policy-controlled development environment for
+coding agents. Its first version makes the official Codex experience practical
+for serious, repeatable engineering while the owner retains explicit control
+of the workstation and every connection beyond it.
 
 ## Product outcome
 
-A successful project has one reviewable `spacesuit.yaml` that answers:
+A developer can open a project from native macOS or Windows and receive:
 
-- Which agent interface is requested, and when native Codex is selected, which
-  exact official Codex release runs on the host and in the environment?
-- Which repository or empty managed workspace does it control?
-- Which Linux image, tools, hooks, services, caches, and resources does it use?
-- Which Dev Container and Compose definitions make the environment productive
-  for the human as well as Codex?
-- Which host inputs, credentials, routes, engines, devices, privileges,
-  registries, and external targets can it reach?
-- Which state survives stop, replacement, worker reuse, update, and failure?
-- How are concurrent revisions kept independent?
-- What did the selected runtime actually realize and verify?
-- Which owned resources may an operation recover, reset, remove, or collect?
+- the unmodified official native Codex TUI connected to its exact matching
+  official harness inside a managed Linux environment;
+- a complete project-defined workstation with source, tools, builds, tests,
+  services, debuggers, browsers, caches, and durable state;
+- standard VS Code Dev Container attachment to the same `/workspace`;
+- one strictly validated configuration tree compiled into a typed, redacted,
+  backend-specific authority plan;
+- explicit host inputs, credentials, network paths, engines, devices,
+  privilege, sharing, and external Kubernetes identity;
+- managed lifecycle, diagnostics, recovery, checkpoint, export, update,
+  rollback, and ownership-safe cleanup;
+- bounded headless work, independent environments for concurrent revisions,
+  and reusable worker pools; and
+- optional Slack-first Radio for remote threaded turns, attachments,
+  notifications, status, steering, interruption, and named-job cancellation.
 
-The answer is a deterministic redacted plan, an effective-authority report,
-provider ownership receipts, and current verification evidence.
+Together these surfaces put the owner in Mission Control: the owner defines the
+mission and outer authority, observes execution, and intervenes without
+turning Spacesuit into a replacement agent UI or hosted service.
 
-## Core responsibilities
+## Required first-version boundaries
 
-Spacesuit combines six responsibilities that must agree:
+### Hosts and runtimes
 
-1. Build or select the shared Dev Container, its project services, and its
-   managed workspace.
-2. Resolve one exact compatible native Codex client and Linux harness when the
-   native Codex path is requested.
-3. Start configured official environment-side agent CLIs without replacing
-   their interfaces, protocols, or account systems.
-4. Compile hierarchical owner intent into one typed redacted authority plan.
-5. Realize and verify runtime, host, network, engine, credential, sharing, and
-   external-target access without inventing grants.
-6. Publish a redacted environment briefing so humans and agents can inspect
-   their tools, state rules, effective capabilities, and verification state
-   without changing repository instructions.
-7. Preserve user work and operate owned resources safely through concurrency,
-   faults, updates, recovery, and cleanup.
+- Native macOS on Apple Silicon and Intel with OrbStack and Docker Desktop.
+- Native Windows 11 x64 with Docker Desktop Linux containers. WSL-only user
+  invocation is not equivalent evidence.
+- Linux environments matching the selected image platforms.
 
-## Primary workflows
+### Source and state
 
-The product supports standard VS Code Dev Container reopening and attachment,
-VS Code without an agent, interactive native Codex sessions, configured
-environment-side agent CLIs, headless prompts and machine events, arbitrary
-project commands, multiple independent projects and revisions, reusable worker
-pools, custom tools and services, private Docker engines and registries,
-explicitly allowed host-engine access, narrowed authentication and context
-projection, governed network access, and exact external Kubernetes development
-targets.
+- One managed remote or local-only Git workspace per environment, independent
+  from the host checkout.
+- Exact branch, tag, commit, pull-request, remote-ref, or advertised-default
+  resolution to a recorded commit.
+- Separate durability for compute, workspace, Codex session, credentials,
+  caches, copied inputs, runtime overlay, and controller journal.
 
-Reusable pools retain verified compute and resettable service capacity, not a
-prior lease's workspace. Dedicated environments own durable workspaces; each
-reusable lease owns a fresh disposable workspace whose results must be
-published or exported before release.
+### Environment and interfaces
 
-Operational workflows cover planning, preflight, open, detach, resume, stop,
-status, inspection, bounded logs, credential refresh, checkpoint, export,
-recovery, reset, removal, garbage collection, update, and rollback.
+- Reproducible image or build, exact platform set, runtime user and init,
+  resources, tools, hooks, caches, services, and health checks.
+- Official native Codex, standard VS Code attachment, bounded headless Codex,
+  and explicit project commands.
+- Exact Codex compatibility pairing with no private protocol or host-side
+  harness fallback.
 
-## Boundaries
+### Authority
 
-Official agent CLIs remain the terminal user interfaces. Spacesuit does not
-implement a model API, replace agent approval or tool semantics, decode an
-application protocol, or define a competing skill, MCP, or subagent format.
-Native Codex and an environment-side agent CLI are different execution paths
-with distinct version, authentication, and lifecycle contracts; Spacesuit does
-not pretend that one path's guarantees automatically apply to the other.
+- One hierarchical `spacesuit.yaml` grant model; no named security profiles.
+- Host files only through copied, generated, or explicit live read-only inputs.
+- Typed credential and authentication delivery with explicit consumer and
+  lifetime.
+- Independent DNS, egress, ingress, host-service, engine, registry, device,
+  privilege, GPU, Kubernetes identity, cache, and service-network decisions.
+- Active allow and denial evidence from every workload origin for which an
+  enforcement claim is made.
 
-The primary development environment is local and Docker-backed. External
-Kubernetes systems are governed development targets, not an ambient current
-context and not an implicit place to relocate the workspace or harness.
+### Container and Kubernetes development
 
-External runtimes, registries, Git hosts, package services, clouds, clusters,
-and credential managers remain separately installed, licensed, administered,
-and authoritative systems.
+- Deliberate host-engine access or an environment-private engine, including
+  builds, isolated resources, and private registries.
+- External k3d and AKS development targets with exact route, identity,
+  namespace, RBAC, ownership, and cleanup.
+- The Spacesuit environment itself remains on the selected local runtime.
 
-## Security position
+### Radio
 
-Agents and every project-controlled process may be malicious. Spacesuit gives
-them full authority inside the configured environment and relies on selected
-outer controls for claimed denials. It reduces and reports granted authority;
-it does not promise perfect containment.
+- One allowlisted owner, one workspace-local Slack app, one private
+  non-Slack-Connect project channel and bot-created thread, and one selected
+  environment.
+- Slack Socket Mode and Web API over host-initiated outbound DNS and TCP 443;
+  no public callback, VPN, or Spacesuit cloud endpoint.
+- Host-only Slack credentials and an official Codex SDK driver inside the
+  environment.
+- Ordinary message turns, final-response follow-up, coalesced progress,
+  bounded attachments, native Slack notifications, status, steer, interrupt,
+  cancellation, reconnect, and visible delivery uncertainty.
+- No remote configuration, grants, approval escalation, secret management,
+  arbitrary host commands, or environment selection/lifecycle authority.
 
-A broad explicit grant remains broad. If the exact requested boundary cannot
-be enforced and actively verified on the selected platform, the configuration
-is rejected rather than weakened.
+## Deliberately outside the first version
 
-## Support contract
+- A Spacesuit browser, mobile, desktop messaging, or replacement Codex client.
+- A Spacesuit-operated cloud endpoint, account, relay, or hosted control plane.
+- Matrix/E2EE and other Radio transports.
+- Claude or another agent driver in the shipped product; the internal seam is
+  kept provider-neutral for later.
+- Multiple Radio owners, multiple simultaneous Spacesuit instances in one
+  thread, role-based agent teams, voting, consensus, or distributed leases.
+- Kubernetes-hosted Spacesuit environments, a product-managed internal
+  cluster, or recursive Spacesuit-managed environments.
+- Podman, remote Docker, Windows ARM64, Windows Server, general microVMs, and
+  automatic backend substitution.
+- Host-checkout bind, copy, import, or live writable workspace modes.
+- VM-grade isolation, hostile multi-tenant containment, deterministic model
+  behavior, or data-loss-prevention guarantees.
 
-Support is an exact matrix of native host, architecture, local runtime, agent
-interface and release, environment artifact, configuration/state interface,
-external target, and enforcement mechanism. Public support requires evidence
-on the real combination. Similarity, emulation, an ambient context, or a
-successful happy path does not imply support.
+## Open local core
 
-See [how it works](../concepts/how-it-works.md),
-[Dev Containers and VS Code](../guides/dev-containers-and-vscode.md),
-[command-line reference](../reference/cli.md),
-[configuration](../reference/configuration.md), and
-[release quality](release-quality.md).
+All required Spacesuit-owned first-version behavior belongs in the open local
+core. Third-party runtimes, Slack, Codex, cloud targets, and platform package
+managers retain their own licenses, accounts, acquisition, availability, and
+support boundaries. A future paid product may add hosting or fleet operations;
+it cannot make a required local behavior depend on a Spacesuit cloud service.
+
+See [How Spacesuit works](../concepts/how-it-works.md), [Mission
+Control](../concepts/mission-control.md), [Radio](../concepts/radio.md), and the
+[security model](../security/model.md).

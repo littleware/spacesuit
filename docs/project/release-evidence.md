@@ -1,4 +1,4 @@
-# Release quality
+# Release evidence
 
 Every public Spacesuit claim is backed by a traceable behavior, interface,
 automated test, real-platform result, and documentation statement. If evidence
@@ -22,6 +22,12 @@ resume, headless work, arbitrary commands, concurrent revisions, pools,
 workspace preservation, services, engines, registries, external targets,
 checkpoint, export, recovery, reset, removal, and garbage collection.
 
+Radio journeys cover workspace-local Slack app setup, exact scope validation,
+local pairing, binding, ordinary turns, queued follow-ups, status, steer,
+interrupt, named-job cancellation, inbound and selected outbound attachments,
+notifications, reconnect, retention gaps, provider rate limits, revocation,
+host restart, and local panic on native macOS and Windows hosts.
+
 Machine contracts have golden request/result, JSON, JSONL, stdout/stderr, exit,
 unknown-field, and compatibility tests. Configuration has schema, semantic,
 hierarchy, collision, path, selector, plan-diff, and redaction tests.
@@ -38,6 +44,12 @@ Failure injection removes or corrupts enforcement controls while work is
 active and verifies admission closure, Codex disconnection, per-origin
 containment reporting, durable-state preservation, and complete recovery
 verification.
+
+Radio security evidence proves that Slack credentials, private URLs, raw
+provider identities, and connector IPC do not enter the environment; Slack
+messages cannot alter outer policy or lifecycle; unauthorized users, channels,
+threads, edits, reactions, replays, malformed controls, unsafe files, and
+model-authored Slack markup are rejected or rendered inert.
 
 Secret scans cover source, fixtures, arguments, process metadata, logs, images,
 layers, build cache, provenance, machine output, diagnostics, archives, and
@@ -64,8 +76,8 @@ allocation, pool lease/reset, log rotation, and large-state inspection.
 
 Sustained-use tests cover log and cache bounds, repeated start/stop, many
 revisions, port churn, runtime restart, credential refresh, pool quarantine,
-and garbage collection without durable-resource growth or cross-project
-collisions.
+Radio reconnect and queue pressure, and garbage collection without
+durable-resource growth or cross-project collisions.
 
 ## Supply chain and packaging
 
@@ -86,5 +98,5 @@ private authoring inputs, unshipped files, external asset dependencies,
 credentials, and unsupported status claims. Visual assets have recorded
 clean-room provenance and small-size rendering checks.
 
-See [platform matrix](../reference/platform-capability-matrix.md),
+See [platform matrix](../reference/platform-matrix.md),
 [security model](../security/model.md), and [contributing](contributing.md).

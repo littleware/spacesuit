@@ -1,154 +1,176 @@
 # How Spacesuit works
 
-Spacesuit coordinates three things that should remain separate:
+Spacesuit separates four concerns that are often collapsed into one agent
+container:
 
-1. **Human and agent interaction** can use a native agent terminal, VS Code,
-   an environment terminal, or a headless caller. These are independent doors,
-   not separate environment types.
-2. **Project execution** happens inside one shared managed Linux Dev Container
-   containing `/workspace`, the editor server, configured agent harnesses or
-   CLIs, tools, builds, tests, services, and state.
-3. **Authority** comes only from the owner-authored configuration and is
-   enforced by controls outside the workload wherever a denial is claimed.
+1. **Mission Control** is the owner’s experience of defining, observing, and
+   directing work.
+2. **Interaction surfaces** are the official native Codex TUI, standard VS
+   Code Dev Container attachment, bounded headless operations, and optional
+   Slack Radio.
+3. **Project execution** happens inside one managed Linux environment with the
+   workspace, matching Codex harness, tools, builds, tests, and services.
+4. **Outer authority** comes only from owner-authored configuration and is
+   enforced by trusted components outside agent-controlled processes wherever
+   a denial is claimed.
 
-Keeping these responsibilities separate lets Spacesuit add lifecycle and
-policy without becoming another agent client, editor, or model gateway.
+That separation lets Spacesuit add a complete workstation, durable lifecycle,
+and verifiable authority without becoming a replacement Codex client, editor,
+model gateway, or hosted control plane.
 
-## Components
+## System topology
 
 ```mermaid
-flowchart LR
-  V["Native VS Code"] -->|"Dev Container attach"| D["Editor server + extensions"]
-  C["Official native Codex client"] -->|"authenticated opaque loopback transport"| H["Official Codex harness"]
-  T["Attached TTY, integrated terminal, or headless caller"] --> A["Configured official agent CLI"]
-  D --> E["One managed Dev Container"]
-  H --> E
-  A --> E
-  E --> W["/workspace, tools, hooks, builds, tests, services"]
+flowchart TB
+  subgraph MC["MISSION CONTROL"]
+    C["Official native Codex"]
+    V["VS Code"]
+    U["Slack clients"]
+  end
+
+  U <--> S["Slack cloud"]
+
+  subgraph H["TRUSTED HOST"]
+    N["Native controller"]
+    B["Official Codex session bridge"]
+    R["Radio connector"]
+  end
+
+  C <--> B
+  V --> N
+  S <-->|"host-initiated WSS + HTTPS"| R
+
+  subgraph E["MANAGED PROJECT ENVIRONMENT"]
+    CH["Official Codex harness"]
+    RD["Official Codex SDK driver"]
+    W["/workspace + tools + services + tests"]
+    CH --> W
+    RD --> CH
+  end
+
+  B <--> CH
+  N --> E
+  R <--> RD
 
   Y["spacesuit.yaml"] --> P["Typed redacted resolved plan"]
-  P --> R["Selected local runtime"]
-  P --> X["Host and external-target adapters"]
-  R --> E
-  E -->|"only explicit grants"| X
-  R --> O["Owned resources and receipts"]
-  X --> O
+  P --> N
+  N --> A["Runtime and resource adapters"]
+  A --> E
+  E -->|"only explicit grants"| X["Host inputs · network · engines · targets"]
 ```
 
-- The generated **Dev Container adapter** gives standard editors a stable
-  `initializeCommand`, service, user, and `/workspace` entry point. It does not
-  grant authority.
-- The **native controller** loads configuration, resolves the plan, owns
-  identities, locks and journals operations, and renders human or machine
-  output.
-- The **configuration compiler** validates the complete hierarchy, suppresses
-  disabled descendants, detects collisions, compares requests with observed
-  runtime support, and emits a deterministic fingerprint.
-- The **environment manager** resolves the Dev Container and Compose model,
-  creates the tool image, hook graph, caches, services, resource limits, and
-  governed workload-origin inventory.
+Slack is a provider boundary, not a direct route into the environment. The
+Radio connector retains Slack credentials on the trusted host and talks to an
+official Codex SDK driver inside the selected environment over a narrow private
+channel. The driver receives no Slack token and owns no policy decision.
+
+## Core components
+
+- The **native controller** resolves project identity, loads one stable
+  configuration snapshot, compiles policy, owns resource identities, locks and
+  journals operations, and renders human or machine output.
+- The **configuration compiler** rejects unknown or ambiguous input, resolves
+  the hierarchy from parent to child, distinguishes configured values from
+  effective grants, compares requested behavior with backend support, and
+  emits a deterministic fingerprint.
+- The **environment manager** creates the image/build, runtime, user, init,
+  resource limits, tools, hooks, caches, services, and health model.
 - The **workspace manager** creates and preserves `/workspace` independently
   from the host checkout.
-- **Projection adapters** copy, generate, narrow, or securely deliver only
-  configured host inputs.
-- The **environment briefing publisher** atomically exposes redacted identity,
-  tool, service, durability, capability, and verification facts without
-  modifying the managed repository or its instruction files.
-- **Network control** compiles the effective routes and publications, verifies
-  them actively, and gates credentials on current denial evidence.
-- The **runtime adapter** creates, inspects, pauses, stops, and removes exact
-  owned resources. External-target adapters use the same plan and ownership
-  principles without becoming implicit environment backends.
+- **Projection adapters** fetch or materialize only configured files, Git
+  context, credentials, identities, and other inputs through their typed
+  channels.
+- **Network and resource adapters** enforce exact DNS, egress, ingress, engine,
+  device, privilege, and external-target grants and report what the backend
+  actually realized.
+- The **Codex bridge** launches the exact official environment-side harness and
+  connects the unmodified official native client over authenticated host-local
+  transport.
+- **Radio** authenticates one exact Slack owner and thread, persists ordered
+  delivery, and supervises the official SDK driver without exposing provider
+  credentials to the workload.
 
 ## Opening a project
 
-Starting or opening an environment follows a fixed order:
+Bare `spacesuit` and `spacesuit open` follow the same path:
 
-1. Resolve project identity and load one stable snapshot of `spacesuit.yaml`.
-2. Reject duplicate keys, unknown fields, invalid types, ambiguous targets, and
-   authority-bearing command-line overrides.
-3. Resolve capability ancestors from the root downward and build the effective
-   authority tree.
-4. Discover host, runtime, and target capabilities read-only.
-5. Reject any requested behavior that cannot be represented, enforced, or
-   inspected exactly.
-6. Lock the minimum affected scope and journal the operation intent.
-7. Validate the fully resolved Dev Container and Compose consequences, then
-   create or reconcile owned storage, networks, compute, services, and
-   transport with stable idempotency keys.
-8. Inspect realized state and compare it with the plan fingerprint.
-9. Run required allow and denial probes from every applicable workload origin.
-10. Materialize only the credentials and authentication required by the
-    requested interfaces, and only after those checks pass.
-11. Publish the redacted environment briefing from the accepted plan and
-    verified realized state.
-12. Admit the requested interfaces. A native Codex session starts the official
-    matching harness and attaches the official native client. An
-    environment-side agent CLI starts directly inside the admitted boundary.
+1. Resolve the project and read one stable `spacesuit.yaml` snapshot.
+2. Reject duplicate keys, unknown fields, invalid types, ambiguous selectors,
+   and authority-bearing command-line overrides.
+3. Compile the requested capability tree and its effective descendants.
+4. Discover the host, selected runtime, Codex pair, and declared external
+   targets without changing them.
+5. Refuse any requested behavior that cannot be represented, enforced,
+   inspected, and verified exactly.
+6. Lock the minimum owned scope and journal the operation intent.
+7. Create or reconcile the managed workspace, storage, network, compute,
+   services, and authenticated Codex transport using stable identities.
+8. Inspect realized state and compare it with the accepted plan fingerprint.
+9. Run required allow and denial probes from every governed workload origin.
+10. Deliver only the credentials needed by the admitted interfaces after the
+    boundary is healthy.
+11. Publish the redacted environment briefing and launch the official native
+    Codex TUI.
 
-A failure before step 6 creates no provider resources. A later failure leaves
-an inspectable partial operation with receipts; it is never reported as a
-successful environment.
+A failure before provider mutation creates nothing. A later failure leaves an
+inspectable journal and owned receipts; it is never reported as success.
 
-## Several doors, one environment
+## Several surfaces, one environment
 
-Every interface selects an existing environment identity and operates on its
-managed state:
+- **Official native Codex** connects to the exact matching official harness
+  inside the environment. Its arguments and terminal behavior remain upstream.
+- **VS Code** uses the standard Dev Containers workflow to attach its
+  environment-side server and extensions to `/workspace`.
+- **Headless Codex** performs bounded asynchronous work through the accepted
+  official machine interface, with structured output, cancellation, and the
+  same policy.
+- **Radio** starts or resumes the bound Codex session through the accepted
+  official SDK driver. Ordinary messages are turns; typed controls provide
+  status, steer, interrupt, and named-job cancellation.
 
-- **VS Code** reads `.devcontainer/devcontainer.json`. Its host-side
-  `initializeCommand` runs `spacesuit start`; the extension then connects its
-  environment-side server and opens `/workspace`.
-- **Native Codex** is launched by `spacesuit open`. The official native TUI
-  connects through authenticated opaque host-loopback transport to the exact
-  matching harness inside the environment.
-- **An environment-side Codex CLI** runs in an attached TTY or the VS Code
-  integrated terminal. Its process, tools, and account state live inside the
-  environment.
-- **A headless caller** starts bounded work in the same environment without an
-  interactive terminal or editor.
+These surfaces do not copy files among themselves. They operate on the same
+managed filesystem, so editor changes, Codex changes, the Git index, tools,
+services, and tests are immediately consistent.
 
-The interfaces do not synchronize files with each other. They use the same
-managed filesystem directly. Integrated terminals, editor tasks, debugger
-adapters, language servers, tests, and agent tools therefore see the same Git
-state, dependencies, services, and processes.
+## Policy and proof
 
-VS Code is also useful with no agent running. In that case Spacesuit does not
-start an agent harness or project agent session, and agent-specific
-authentication is not a prerequisite for editor attachment.
+`spacesuit.yaml` is the sole grant source. Environment variables, CLI flags,
+Dev Container metadata, Compose files, repository content, Slack messages, and
+model output can select work only within the already accepted plan; they cannot
+broaden it.
 
-## While the environment runs
+The resolved plan reports:
 
-Spacesuit supervises lifecycle and enforcement metadata, not model payloads.
-It tracks process state, service health, resource use, network-control health,
-transport state, credential lifetime, ownership receipts, locks, and leases.
-Prompts, model output, official agent protocol frames, and user file contents
-do not enter controller logs.
+- configured, effective, suppressed, denied, unsupported, and unverified
+  values separately;
+- the selected backend and compatibility facts;
+- exact resource identities and durability;
+- every sensitive projection and intended consumer without secret content;
+- required allow and deny probes; and
+- an immutable fingerprint used to fence sessions and Radio bindings.
 
-If an outer control becomes unhealthy or unverifiable, Spacesuit closes new
-start, attachment, publication, and credential gates first. It disconnects
-Codex and independently proves each governed origin paused or stopped. Any
-running or uninspectable origin is reported as critical and uncontained; the
-system does not retain a reassuring denial claim.
+If enforcement health is lost, Spacesuit quiesces affected workloads, blocks
+new sensitive delivery, and requires explicit recovery. It never silently
+falls back to host execution or a weaker approximation.
 
-Resume requires the same plan fingerprint, repaired realized state, stabilized
-control health, and a fresh complete negative-probe suite. Durable workspace
-and session state remain intact throughout.
+## Lifecycle and recovery
 
-## What Spacesuit deliberately does not own
+Compute, workspace, Codex session state, credentials, caches, copied inputs,
+runtime overlay, and controller journal have separate declared durability.
+Stopping compute does not imply deleting durable work. Reset, recreate,
+checkpoint, export, recovery, garbage collection, and removal act only on the
+selected scopes and only when Spacesuit can prove ownership.
 
-Spacesuit does not:
+Radio has its own opt-in lifecycle and bounded private spool. Disabling it
+closes Slack and driver sessions without affecting normal local Codex use.
 
-- implement the model API or understand model requests;
-- parse, rewrite, or proxy an agent application protocol;
-- implement an editor or require a custom editor extension;
-- replace official agent commands, approvals, attachments, skills, MCP, or
-  subagent behavior;
-- infer grants from repository content, runtime defaults, or ambient contexts;
-- treat labels or resource names alone as ownership proof; or
-- silently switch runtimes, targets, engine choices, paths, or network
-  mechanisms after a failure.
+## What Spacesuit does not own
 
-Continue with the [Codex boundary](codex-boundary.md),
-[capability model](capability-model.md), and
-[environments and state](environments-and-state.md). For the editor path, see
-[Dev Containers and VS Code](../guides/dev-containers-and-vscode.md).
+Spacesuit does not implement the Codex TUI, application protocol, or model API;
+provide a general remote shell; run a Spacesuit environment in Kubernetes;
+create a product-managed internal cluster; recursively manage Spacesuit from
+inside Spacesuit; or operate a cloud account, endpoint, relay, or mobile client.
+
+Continue with [Mission Control](mission-control.md), [capabilities and
+authority](capabilities-and-authority.md), [the Codex boundary](codex-boundary.md),
+and [Radio](radio.md).

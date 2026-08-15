@@ -1,216 +1,113 @@
 # Host integration
 
-Spacesuit is local-first, not host-blind. A project can use host files,
-services, credentials, ports, devices, and container engines when the owner
-configures them. The important property is that each connection is explicit,
-typed, visible in the authority report, and enforceable by the selected
-runtime.
+Spacesuit is local-first, not host-blind. A project can use selected host files,
+credentials, services, ports, devices, and container engines when the owner
+declares them. Each connection is typed, visible in the authority report, and
+accepted only when the selected runtime can enforce and inspect it.
 
-## Choose the narrowest useful connection
+## Choose the narrowest connection
 
-| Need | Preferred mechanism | Write-back |
+| Need | Mechanism | Host write-back |
 | --- | --- | --- |
-| A stable configuration or source file | Copied input | Never |
-| A host file whose latest contents are required | Live read-only view | Denied |
-| A deliberate host exchange or output location | Live writable view | Allowed inside the exact grant |
-| A file assembled from non-secret settings | Generated input | Never |
-| One profile from a larger host configuration | Narrowed context | Never |
-| Authentication or a secret | Opaque credential channel | Never |
-| A host service | Exact route and port | Service-defined |
-| A browser or application callback | Explicit publication | Network only |
-| A hardware resource | Named device grant | Device-defined |
+| Stable file or directory snapshot | Copied input | Never |
+| Non-secret content built from settings | Generated input | Never |
+| Current host content | Live read-only input | Denied and verified |
+| Selected Git/file/environment context | Context input | Never |
+| Authentication or secret | Typed credential channel | Never through the input path |
+| Host service | Exact network route and port | Protocol-defined only |
+| Environment service on the host | Explicit ingress publication | Network only |
+| Hardware | Exact device or GPU grant | Device-defined |
 | Host container engine | Exact allowed endpoint | Broad engine authority |
 
-The current project directory is not automatically mounted as `/workspace`.
-If a host file is required, declare it as a projection even when it lives next
-to `spacesuit.yaml`.
+V1 has no live writable host projection. Results leave through explicit,
+controller-owned export or result-delivery operations after path and ownership
+verification; they do not turn a host directory into a writable workload mount.
 
-## Copied and live inputs
+The current project directory is never mounted as `/workspace`. It is a host
+control location only. Files enter the managed environment through an exact
+remote commit, local-only repository creation, or a declared projection.
 
-A copied input is captured into owned environment state. It has a source,
-target, required flag, refresh behavior, and lifetime. Changes in the host file
-do not appear until refresh, and changes in the environment never flow back.
+## Copied, generated, and live read-only inputs
 
-```yaml
-capabilities:
-  hostInputs:
-    enabled: true
-    copied:
-      enabled: true
-      items:
-        - id: editorconfig
-          source:
-            base: project
-            path: .editorconfig
-          target: /workspace/.editorconfig
-          required: true
-          refresh: on-start
-```
+A copied input is captured into owned environment state with one source,
+target, required flag, refresh trigger, and lifetime. Later host changes do not
+appear until the declared refresh, and environment changes never flow back.
 
-A live input reflects current host content and must be enforced read-only. It
-is appropriate for large immutable tool data or rapidly changing non-secret
-context that cannot be copied economically. It is also a continuing host
-visibility grant: every process in the environment with file access may read
-the current contents. If the runtime cannot prove read-only behavior for the
-exact path, launch fails.
+A generated input is assembled by the trusted controller from declared
+non-secret settings. It exposes no host source. Secret or authentication values
+use the credential contract instead.
 
-```yaml
-capabilities:
-  hostInputs:
-    enabled: true
-    liveReadOnly:
-      enabled: true
-      items:
-        - id: sdk-reference
-          source:
-            base: host-home
-            path: Reference/SDK
-          target: /opt/reference/sdk
-          required: false
-```
+A live read-only input reflects current host content. That continuing
+visibility is itself authority: every governed workload origin that can reach
+the target may read the current bytes. Admission therefore requires exact path
+resolution and negative write probes from the main runtime, services, builds,
+private-engine workloads, and any other applicable origin. If the backend
+cannot prove read-only semantics for all of them, Spacesuit refuses the input.
 
-`liveWritable` is a separate high-risk leaf, not a mode switch on
-`liveReadOnly`. Use it only when the project must deliberately exchange output
-with one selected host location:
+Inputs cannot replace `/workspace`, `.git`, credentials, controller state,
+ownership metadata, or another reserved scope. Source and target collision
+checks cover case differences, ancestors, symlinks, junctions, reparse points,
+UNC paths, devices, sockets, and link-swap races before access.
 
-```yaml
-capabilities:
-  hostInputs:
-    enabled: true
-    liveWritable:
-      enabled: true
-      items:
-        - id: generated-output
-          source:
-            base: host-home
-            path: Spacesuit/Exports/acme-api
-          target: /exchange/output
-          required: true
-          acknowledgeHostMutation: true
-```
+## Git and reusable context
 
-Every governed workload origin that can reach `/exchange/output` can create,
-modify, rename, or delete content in that host location. The resolved plan and
-authority report disclose the grant, redacted source identity, target,
-lifetime, runtime mechanism, and broad write-back residual. The backend
-inspects the exact realized mapping and runs negative write probes against
-controller-owned undeclared, adjacent, and live-read-only canaries from every
-applicable origin. If scope or origin coverage cannot be proved, launch fails
-before attachment or credential delivery.
+Additional Git-backed context is fetched by the trusted host at an exact ref,
+resolved commit, and selected-content digest, then cached immutably and
+projected read-only. Repository content cannot choose its credential, source
+URL, ref, host path, overlay, precedence, or refresh behavior.
 
-The acknowledgement does not authorize overlap, path widening, or substitution.
-The host checkout cannot become `/workspace`, and no writable item may cover a
-reserved runtime, credential, ownership, or controller path. A runtime that
-cannot realize the exact writable source must reject it rather than fall back
-to a broader directory.
+Local overlays are separate explicit inputs. Their target and precedence are
+owner-authored; a collision without an exact override rule is invalid.
 
-Generate a non-secret environment file without exposing a host source:
+## Host services and ingress
 
-```yaml
-capabilities:
-  hostInputs:
-    enabled: true
-    generated:
-      enabled: true
-      items:
-        - id: tool-config
-          target: /home/developer/.config/acme/tool.yaml
-          format: yaml
-          values:
-            endpoint: https://dev.api.example.test
-            color: false
-```
-
-Targets cannot overlap each other, reserved runtime paths, workspace state, or
-credential locations. The one exception is an explicitly selected ordinary
-file or subdirectory target inside `/workspace`; it still cannot replace
-`/workspace`, `.git`, or another managed state root. Host source paths are
-resolved for drive, UNC, case, symlink, reparse point, socket, and device
-behavior before access.
-
-## Host services and callbacks
-
-Access to a host service declares its destination identity, address family,
-protocol, and ports. A friendly hostname is not sufficient if it can resolve
-to a different target. Runtime-specific host gateway behavior is discovered
-and bound to the plan rather than assumed.
-
-```yaml
-capabilities:
-  network:
-    enabled: true
-    hostServices:
-      enabled: true
-      items:
-        - id: local-license-server
-          protocol: tcp
-          address:
-            kind: runtime-host
-          ports: [5053]
-```
+A host-service route declares destination identity, protocol, address family,
+and ports. Friendly names and runtime gateway aliases are observations, not
+authority, and are bound to the plan before use.
 
 Publishing an environment service back to the host is a separate ingress
-decision. Loopback is the normal scope. LAN or public binding requires an
-explicit acknowledgement and appears as residual authority. Automatic host
-ports are allocated under a lock and reported in status.
+decision. Loopback is the normal target. LAN or public binding needs its own
+explicit acknowledgement and appears as residual authority. Automatic ports
+are allocated under a lock and reported in status.
 
-```yaml
-capabilities:
-  network:
-    enabled: true
-    ingress:
-      enabled: true
-      publications:
-        - id: web
-          service: web
-          protocol: tcp
-          environmentPort: 3000
-          host:
-            address:
-              family: ipv4
-              address: 127.0.0.1
-            port: auto
-```
+## Devices, GPUs, and privilege
 
-## Devices and privileges
+Devices name an exact host device or provider identity and environment target.
+GPU grants name vendor, all or selected devices, and admitted functions.
+Privilege independently controls root behavior, `noNewPrivileges`, Linux
+capability add/drop, seccomp, user namespace, host namespaces, and a dedicated
+`SYS_PTRACE` choice.
 
-Devices name either an exact host-absolute device path or a provider device
-identifier plus its environment destination. Privilege is its own hierarchy;
-granting a device does not imply a privileged environment, and granting
-privilege does not select a device.
-
-Both are high-impact connections. Device drivers, desktop runtime behavior,
-and native host controls may make the effective boundary broader than the
-requested node. Spacesuit reports the observed result and rejects platforms
-where the exact request cannot be verified.
+One grant never implies another. A GPU does not imply broad devices; a device
+does not imply privileged mode; privileged mode does not select a host
+namespace. When runtime realization is broader than requested, the authority
+report states that fact and the request fails if it violates the contract.
 
 ## Container-engine access
 
-Host-engine access is always an explicit allow or deny and identifies one
-endpoint exactly. It is not inferred from a mounted socket, environment
-variable, runtime selection, or tool installation. See
-[Docker and registries](docker-and-registry.md) for its consequences and the
-separate environment-private engine option.
+Host-engine access is an explicit `allow` or `deny` bound to one endpoint. It is
+never inferred from a socket, named pipe, environment variable, Docker context,
+or installed client. Engine access can provide host-level container control;
+the plan reports that real residual authority.
 
-## Reviewing host authority
+An environment-private engine is a separate capability with its own resources,
+durability, storage, snapshotter, registry, rootless or privileged mechanism,
+and ownership. See [Docker and registries](docker-and-registry.md).
 
-Before opening the environment, inspect:
+## Review checklist
+
+Before opening work, review:
 
 - every host source and environment target;
-- copy versus continuing read-only visibility versus live host mutation;
-- all routes, publications, devices, and engine endpoints;
-- whether credentials have a matching network destination;
-- the runtime mechanism and verification evidence; and
-- residual risk from any broad grant.
+- snapshot versus continuing read-only visibility;
+- every credential consumer and matching route;
+- routes, publications, devices, GPUs, privilege, and engine endpoints;
+- the backend mechanism and verification evidence; and
+- residual authority from any broad grant.
 
-Command-line options can choose an already configured environment or output
-mode, but cannot add a host mount, route, credential, engine, or privilege.
+CLI selectors and Slack messages can choose work inside an accepted plan; they
+cannot add a host input, credential, route, engine, device, or privilege.
 
-If a configured connection cannot be realized, correct the configuration or
-choose a runtime that supports it. Spacesuit does not turn read-only into a
-writable copy, swap a denied engine for a proxy, or recommend mounting a whole
-home directory as a generic troubleshooting step.
-
-See [authentication and context](authentication-and-context.md),
-[network control](network-control.md), and
-[the capability model](../concepts/capability-model.md).
+See [authentication and Git](auth-and-git.md), [network
+control](network-control.md), and [capabilities and
+authority](../concepts/capabilities-and-authority.md).

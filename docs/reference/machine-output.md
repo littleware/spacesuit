@@ -1,124 +1,132 @@
 # Machine output
 
-Every Spacesuit operation has one closed request kind and one matching result
-family. Human, JSON, and JSONL output are renderings of those typed records;
-machine behavior is not inferred by scraping terminal prose.
+Spacesuit machine output is a typed interface, not terminal prose to scrape.
+This page documents host-control contract `1.0.0`, machine envelope
+`spacesuit.machine/v1`, and headless Codex event envelope
+`spacesuit.codex-event/v1`.
 
-## Streams
+## Selecting output
+
+```text
+spacesuit status --format json
+spacesuit logs --format jsonl
+```
 
 | Mode | stdout | stderr |
 | --- | --- | --- |
-| Human | Result intended for a terminal | Progress, warnings, diagnostics |
-| JSON | One versioned operation result or typed error | Progress and diagnostics |
-| JSONL | Ordered versioned event envelopes | Progress not selected as events, diagnostics |
-| Headless Codex | Requested native events/final output in versioned envelopes | Environment lifecycle and diagnostics |
+| Human | Terminal-oriented result | Progress, warnings, diagnostics |
+| JSON | One versioned final result or typed error | Progress and diagnostics |
+| JSONL | Ordered versioned envelopes | Diagnostics not selected as events |
+| Headless Codex | Caller-selected official events/final output in Codex event envelopes | Environment lifecycle and controller diagnostics |
 
-Machine stdout contains payload only. Color, spinners, prompts, and advisory
-text never appear there. `NO_COLOR` affects human rendering but not machine
-records.
+Machine stdout contains payload only. It never contains color, spinners,
+prompts, or advisory prose. JSON and JSONL force color off; `NO_COLOR` and
+`--no-color` affect human rendering only.
 
-## Envelope
+## Host-control envelope
 
-Every machine record includes an envelope version, event kind, operation
-identity, sequence where ordering applies, timestamp, scope identity, and one
-payload whose type matches the event kind. For example:
+Every host-control machine record has exactly three fields:
 
 ```json
 {
-  "envelopeVersion": "1.0.0",
-  "kind": "operation.completed",
-  "operationId": "op_01…",
-  "sequence": 14,
-  "occurredAt": "2026-07-22T18:04:31Z",
-  "scope": {
-    "kind": "environment",
-    "projectId": "example",
-    "environmentId": "env_01…"
-  },
+  "schema": "spacesuit.machine/v1",
+  "operationId": "op_01JEXAMPLE",
   "payload": {
-    "operationKind": "open",
-    "outcome": "succeeded",
-    "planFingerprint": "sha256:…"
+    "kind": "progress",
+    "progress": {
+      "operationId": "op_01JEXAMPLE",
+      "sequence": 4,
+      "timestamp": "2026-08-15T18:04:31Z",
+      "phase": "environment-start",
+      "state": "running",
+      "message": "Waiting for required services"
+    }
   }
 }
 ```
 
-This example abbreviates opaque identities; emitted values are complete. An
-unknown envelope version, event kind, operation/result mismatch, or field in a
-closed record is rejected by strict readers rather than silently reinterpreted.
+The example conforms to host-control contract `1.0.0`; identities are
+illustrative but structurally complete. The closed payload kinds are:
+
+| `payload.kind` | Typed body |
+| --- | --- |
+| `operation-outcome` | Terminal status, operation kind, times, receipts, and its operation-specific result or error. |
+| `progress` | Per-operation sequence, timestamp, phase, state, and optional safe message. |
+| `lifecycle` | An environment state transition bound to operation and intent identities. |
+| `error` | Stable code/category, safe message, retryability, and typed safe references. |
+| `resource-receipt` | Immutable provider observation and ownership proof. |
+| `enforcement-state` | Healthy, quiescing, critical-uncontained, quiesced, or recovery-verification state. |
+
+Unknown fields or payload kinds are invalid. A reader checks `schema`, the
+payload discriminator, and the operation/result relationship before consuming
+fields.
 
 ## JSON and JSONL
 
-JSON is appropriate for bounded request/response operations such as `plan`,
-`status`, or a synchronous `exec`. It emits exactly one final record.
+JSON emits one terminal envelope for a bounded operation. JSONL carries the
+ordered progress, lifecycle, receipt, enforcement, and terminal envelopes for
+streaming work. Sequences are monotonic inside their owning operation or
+stream; different operations are correlated by stable IDs rather than by
+wall-clock order.
 
-JSONL is appropriate for progress, logs, follow, asynchronous runs, and large
-inventories. Sequences are monotonic within one operation, but events from
-different operations require their stable identities rather than wall-clock
-ordering. The terminal record states whether the stream is complete, cancelled,
-timed out, truncated, or ended because the consumer closed the pipe.
+A stalled or closed consumer does not create unbounded retention. Spacesuit
+applies the operation's bounded backpressure and cancellation contract and
+reports a typed terminal outcome. Cancellation is idempotent and cannot turn a
+completed operation into replacement work.
 
-## Codex payloads
+## Version and status records
 
-Native Codex events pass through only where the accepted official contract
-supports them. Spacesuit does not reinterpret prompts, model output, tool-call
-content, or the application protocol. The envelope may therefore contain an
-opaque upstream event or identifiable final output requested by the caller.
+`spacesuit --version --format json` returns the closed
+`spacesuit.version/v1` report: product version, build identity, source revision,
+build target, and supported configuration/state/journal/machine/host-control
+schema sets. It performs no project discovery or backend access.
 
-That caller-selected stdout is a data plane. Its contents are not copied into
-controller logs, metrics, traces, evidence records, diagnostic bundles, or
-support archives.
+`spacesuit status --format json` returns one
+`spacesuit.environment-compatibility/v1` report for the selected environment.
+It identifies product/build, resolved schema versions, project/environment,
+nullable plan fingerprint, nullable backend/image/Codex/session records,
+evidence references, evaluation time, and one aggregate verdict:
 
-## Errors and exit categories
+- any incompatible required component makes the result `incompatible`;
+- otherwise, any missing or unverified required plan/backend/image/Codex fact
+  makes it `unverified`; and
+- only complete matching compatible required facts make it `compatible`.
 
-A typed error includes a stable category and code, safe message, retryability,
-operation and scope identities, current lifecycle state, and structured safe
-next actions. Secret values, user file content, raw host-private paths, and
-generic unredacted detail maps are forbidden.
+A null session means no session is active and does not by itself change the
+aggregate verdict.
 
-Exit categories distinguish:
+## Headless Codex events
 
-- success;
-- invalid request or configuration;
-- missing or incompatible prerequisite;
-- policy refusal or unverifiable enforcement;
-- backend or external-target failure;
-- Codex pair, transport, or harness failure;
-- timeout or cancellation;
-- destructive authorization refusal;
-- partial or recovery-required outcome; and
-- internal invariant failure.
+Caller-selected official headless data uses
+`spacesuit.codex-event/v1`. Each event contains `runId`, contiguous `sequence`,
+`timestamp`, `kind`, and an opaque JSON `payload`. The closed kinds are
+`status`, `upstream-event`, `final-output`, and `diagnostic`.
 
-A child process exit is carried as typed child termination and mapped to the
-documented `exec` outcome. It is not confused with a controller crash.
+Spacesuit preserves supported upstream event and final-output values without
+interpreting the Codex application protocol. This stdout is the caller's data
+plane. Prompts, model output, tool payloads, and attachment bytes are not
+copied into controller logs, metrics, traces, diagnostics, evidence, or support
+archives.
 
-## Prompts and noninteractive safety
+Headless runs declare positive timeout, buffer, retained-byte, retention-time,
+and consumer-stall limits before launch. Natural exit, cancellation, timeout,
+backpressure, signal, and launch failure remain distinct typed terminations.
 
-Machine mode never blocks for an interactive answer. A destructive request
-without exact authorization returns a refusal and performs zero mutation. A
-credential requested from stdin uses a configured stdin binding identity, not
-an opportunistic terminal prompt.
+## Errors and exits
 
-## Backpressure and cancellation
+A machine error has a stable code; one of the closed categories
+`configuration`, `prerequisite`, `policy`, `backend`, `codex`, `timeout`,
+`cancellation`, `destructive-refusal`, or `internal`; a safe message;
+retryability; and optional safe actions or typed references.
 
-Writers use bounded queues. If a JSONL consumer stalls or closes stdout,
-Spacesuit records the last delivered sequence, applies the operation's
-cancellation policy, and returns a typed broken-pipe outcome on stderr or the
-controller result channel where one remains available.
+Secret values, provider tokens, Slack/user content, user file contents, raw
+host-private paths, and generic unredacted detail maps are forbidden. A child
+process exit is preserved as typed process termination and is not confused
+with a controller crash.
 
-Cancellation is idempotent. Repeating it cannot convert a completed run into a
-different result or start replacement work.
-
-## Compatibility
-
-Envelope and component contract versions use explicit compatibility rules.
-Additive behavior requires a compatible version and cannot rely on permissive
-unknown-field handling in security-sensitive records. Automation should check
-the envelope version and discriminators before consuming payload fields.
-
-Operational records, controller logs, diagnostics, evidence, and archives
-exclude credentials, prompts, model payloads or output, user file contents,
-and unredacted host-private paths.
+Machine mode never waits for an interactive answer. If exact destructive
+authorization or diagnostic consent is missing, the request returns a typed
+refusal with zero mutation.
 
 See [command-line reference](cli.md),
 [headless use and pools](../guides/headless-and-pools.md), and

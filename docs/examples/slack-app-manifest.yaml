@@ -1,0 +1,24 @@
+_metadata:
+  major_version: 1
+display_information:
+  name: Spacesuit Radio
+features:
+  bot_user:
+    display_name: Spacesuit
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - files:read
+      - files:write
+      - groups:history
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - message.groups
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  is_hosted: false

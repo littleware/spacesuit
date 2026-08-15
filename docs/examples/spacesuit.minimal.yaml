@@ -1,0 +1,61 @@
+schemaVersion: "1"
+project:
+  id: example-local
+backend:
+  kind: docker
+  target:
+    product: docker-desktop
+    context: desktop-linux
+codex: {}
+workspace:
+  mode: local-only
+environment:
+  image:
+    kind: image
+    image:
+      reference: registry.example.test/spacesuit/tools
+      digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    verification:
+      sbom: true
+      provenance: true
+      vulnerabilityScan: true
+  runtime:
+    user: developer
+    init:
+      - /sbin/tini
+      - --
+    resources:
+      cpuMilli: 2000
+      memoryBytes: 4294967296
+      processLimit: 1024
+      storageBytes: 21474836480
+  tools: []
+  hooks:
+    hooks: []
+    edges: []
+  caches: []
+  services: []
+capabilities:
+  enabled: true
+  engines:
+    enabled: false
+    host:
+      access: deny
+lifecycle:
+  compute: replaceable
+  workspace: durable
+  codexSession: durable
+  credentials: refreshable
+  caches: replaceable
+  copiedInputs: replaceable
+  runtimeOverlay: replaceable
+  controllerJournal: durable
+concurrency:
+  enabled: false
+  maximumEnvironments: 1
+  maximumSessions: 1
+  maximumRuns: 1
+  pools: []

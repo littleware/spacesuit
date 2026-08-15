@@ -1,167 +1,142 @@
 # Network control
 
-Spacesuit treats network access as a closed program: declared DNS behavior,
-default-deny egress routes, authenticated Codex transport, and explicit ingress
-publications. Anything not represented in that program remains denied.
+Spacesuit compiles network authority as one closed program: selected DNS
+servers, default-deny egress routes, and explicit ingress publications. A
+configuration is not merely a list of intentions. Spacesuit reports a denial
+only when the selected backend can install, inspect, and actively test it for
+every governed workload origin.
 
-Network configuration is authority, not a documentation list. Spacesuit claims
-a denial only when the selected runtime can install, inspect, and actively test
-the corresponding outer control.
+## Declare the route, not just the hostname
 
-## Declare destinations precisely
-
-An egress rule names a destination kind, address family, protocol, and ports.
-TCP and UDP require ports. ICMP has no port and cannot be mixed with a transport
-rule. IP addresses and CIDRs are typed values; malformed addresses, family
-mismatches, invalid prefixes, and CIDRs with host bits are rejected before the
-runtime is touched.
-
-DNS names are resolved under declared DNS policy. Allowing a name does not mean
-allowing every address it might resolve to forever without revalidation, and
-allowing an address does not implicitly permit alternate DNS, proxies, or
-redirect targets.
-
-Common destinations include source and package hosts, model service endpoints,
-project APIs, an exact host service, a private registry, and an external
-development target. Credentials for those systems are configured separately.
+An egress route names one destination, one or more protocols, and the exact
+ports. TCP and UDP require ports. ICMP uses its own route with an empty port
+list. IP addresses and CIDRs carry an explicit family; malformed addresses,
+family mismatches, invalid prefixes, and CIDRs with host bits are rejected
+before provider or credential I/O.
 
 ```yaml
+# Schema 1 excerpt: $defs/CapabilitiesTree
 capabilities:
+  enabled: true
   network:
     enabled: true
     dns:
       enabled: true
-      mode: runtime
+      servers:
+        - family: ipv4
+          address: 1.1.1.1
     egress:
       enabled: true
       default: deny
-      rules:
-        - id: npm
+      routes:
+        - id: npm-registry
           destination:
-            kind: dns
-            names: [registry.npmjs.org]
-          protocol: tcp
+            kind: dns-name
+            value: registry.npmjs.org
+          protocols: [tcp]
           ports: [443]
         - id: development-api
           destination:
             kind: cidr
-            cidrs:
-              - family: ipv4
-                address: 203.0.113.0
-                prefixLength: 24
-          protocol: tcp
+            network:
+              family: ipv4
+              address: 203.0.113.0
+              prefixLength: 24
+          protocols: [tcp]
           ports: [443]
-    ingress:
-      enabled: false
-```
-
-The example allows HTTPS only to the two named destinations. It does not grant
-general TCP, UDP, alternate DNS, a proxy, or host access. Removing or disabling
-`egress` leaves its authored rules inert and grants no route.
-
-## Every workload origin counts
-
-The network boundary covers more than the interactive shell. Spacesuit keeps an
-inventory of each origin that can execute project-controlled work:
-
-- the primary environment and Codex harness;
-- setup and lifecycle hooks;
-- long-running services;
-- image-build steps where a networked build is allowed;
-- private-engine containers and registry clients; and
-- applicable owned workloads on an external target.
-
-A provider that can restrict the primary container but not a required service
-or private-engine workload cannot satisfy a whole-environment denial. The plan
-is rejected or the uncovered origin is reported as explicitly unverified with
-no denial claim.
-
-## Codex transport
-
-The official native Codex client reaches the environment harness through an
-authenticated host-loopback transport. The listener is not published to the
-LAN, and possession of a local port number is not sufficient to attach. The
-transport carries opaque official protocol bytes; it is not a general network
-proxy and does not create project egress.
-
-## Ingress publications
-
-An ingress rule names the environment service, protocol, bind address, and host
-port. Omitting the host port requests a collision-safe allocation. Loopback is
-the normal developer-facing scope. Binding to a LAN or public address requires
-an explicit acknowledgement because it makes a project service reachable
-beyond the machine.
-
-Publication authority does not bypass service health. A required service must
-be ready, its realized listener must match the plan, and the selected port must
-still belong to the current environment before the publication opens.
-
-```yaml
-capabilities:
-  network:
-    enabled: true
     ingress:
       enabled: true
       publications:
-        - id: web
+        - id: web-loopback
           service: web
           protocol: tcp
           environmentPort: 3000
-          host:
-            address:
-              family: ipv4
-              address: 127.0.0.1
-            port: auto
+          hostAddress:
+            family: ipv4
+            address: 127.0.0.1
+          bindScope: loopback
+  engines:
+    enabled: false
+    host:
+      access: deny
 ```
 
-Status reports the allocated host port. A non-loopback address also requires
-`publicAcknowledgement: true`; port metadata in a Dev Container file cannot
+The egress routes allow TCP port 443 to the named DNS destination and the
+declared CIDR; DNS is limited to the selected resolver. The `web` service is
+published only on host loopback. Because `hostPort` is omitted, Spacesuit
+allocates a collision-safe port and reports it in status. A non-loopback
+publication must set `bindScope: non-loopback` and
+`publicAcknowledged: true`; Dev Container or Compose port metadata cannot
 substitute for that grant.
 
-## Admission probes
+DNS-name rules are continuously bound to their resolved address set. Allowing
+a name does not permit every address forever, and allowing an IP does not
+permit alternate DNS, proxy, or redirect paths. Credentials for a destination
+are configured separately.
 
-Before credentials are delivered, Spacesuit tests allowed paths and denial
-bypasses from every applicable origin. The suite includes:
+## Cover every origin
 
-- direct IP access around an allowed DNS name;
-- alternate DNS servers and environment-supplied proxy settings;
-- redirects from an allowed destination to a denied destination;
-- IPv4/IPv6 substitution and UDP where applicable;
-- runtime host gateways and container bridge addresses;
-- LAN, private, link-local, and cloud metadata ranges;
-- undeclared inbound publications; and
-- target-specific routes that avoid the intended CNI or firewall control.
+The governed-origin inventory includes the primary environment and Codex
+harness, hooks, services, permitted networked build steps, private-engine
+workloads and registry clients, and bounded external-target probes. A backend
+that can restrict only the primary container cannot support a denial whose
+claim covers an ungoverned sidecar or engine workload.
 
-A blocked probe proves only the exact path, origin, runtime, and plan that were
-tested. Evidence records those identities and expires when relevant state
-changes.
+Before credential delivery, Spacesuit tests both intended routes and common
+bypasses from each applicable origin. Probes cover direct IP access around DNS,
+alternate resolvers, resolver rebinding, DNS tunnels and encoded queries,
+proxies, redirects, IPv4/IPv6 substitution, UDP, multicast, host-gateway and
+bridge paths, LAN/private/link-local/metadata ranges, undeclared publications,
+target-specific enforcement bypasses, and the managed Codex negative
+general-egress canary. A negative probe proves only the exact origin, runtime,
+program, and plan represented by its evidence.
 
-## Enforcement-health loss
+## Managed Codex egress and TLS
 
-Spacesuit continuously inspects the controls needed for the accepted plan. If
-one becomes unhealthy, contradictory, or uninspectable, it first closes new
-start, attachment, publication, and credential gates. It then disconnects
-Codex and asks every governed origin to pause or stop while preserving durable
-state.
+In an effective default-deny isolated posture, required Codex model and
+authentication routes come from a versioned, integrity-checked route set bound
+to the exact official Codex release pair. Admission requires exact lowercase
+DNS and SNI identities, TLS over TCP port 443, pinned model/authentication/TLS
+canaries, and a conclusively denied non-manifest general-egress canary.
 
-Status distinguishes:
+A generic `provider-endpoint`, wildcard, or general-egress route cannot satisfy
+that contract. A changed latest-upstream route set is an inactive candidate
+until its integrity, compatibility, and canaries pass. Spacesuit preserves
+end-to-end provider TLS: its gateway never terminates or intercepts TLS,
+injects a trust anchor, substitutes a certificate, or inspects plaintext.
 
-- **quiescing** — containment is in progress with visible bounded progress;
-- **critical-uncontained** — at least one origin is running or unverified; and
-- **quiesced** — every origin is independently proven paused or stopped.
+## Protected product transports
 
-Recovery keeps the gates closed and origins contained. It requires the same
-plan fingerprint, stabilized enforcement, realized-state inspection, and a
-fresh full negative-probe suite before admission reopens.
+The official native Codex client reaches its matched Linux harness through an
+authenticated host-loopback transport. That listener is not a LAN publication,
+does not carry arbitrary project traffic, and does not create environment
+egress.
 
-## Troubleshooting without widening access
+Radio is also separate from project egress. The trusted host Radio controller
+opens outbound Slack Socket Mode and Web API connections, while the accepted
+official Codex SDK driver communicates through its authenticated bounded
+product channel. Enabling Radio does not give project workloads a Slack route.
+See [Radio and Slack](radio-and-slack.md).
 
-Use the authority report to identify the exact rule and origin, then inspect
-runtime support, resolved addresses, route identity, and probe results. A
-network failure is not fixed by adding a broad `0.0.0.0/0` route, disabling
-certificate verification, or turning off the firewall unless that broad
-authority is genuinely the intended configuration.
+## Enforcement loss and recovery
 
-See [the capability model](../concepts/capability-model.md),
+If required enforcement becomes unhealthy, contradictory, or uninspectable,
+Spacesuit closes start, attachment, and credential gates before
+containment. It disconnects Codex and asks every governed origin to pause or
+stop while preserving durable state.
+
+The resulting aggregate is `quiesced` only when every origin is independently
+proven paused or stopped, `stopped` only when all are proven stopped, and
+`critical-uncontained` when any origin remains running or unverified. Recovery
+keeps gates closed until the same plan fingerprint has stabilized enforcement,
+fresh realized-state inspection, and the complete required probe suite.
+
+Use `spacesuit policy` to find the exact requested and effective rule,
+`spacesuit status --format json` for enforcement and origin facts, and
+`spacesuit doctor inspect` for backend prerequisites. A denied connection is
+not repaired by silently adding general egress, disabling TLS verification, or
+turning off enforcement.
+
+See [capabilities and authority](../concepts/capabilities-and-authority.md),
 [host integration](host-integration.md), and
 [doctor and diagnostics](../operations/doctor-and-diagnostics.md).

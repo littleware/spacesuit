@@ -1,80 +1,106 @@
 # Update and rollback
 
-Spacesuit never silently updates its own controller, environment contract, or
-state schema. Update checks are requested explicitly or enabled by the owner,
-and applying a Spacesuit update is a separate authorized operation.
+Spacesuit never silently installs its own controller, environment contract, or
+state migration. Host-control contract `1.0.0` exposes exactly three global
+update actions:
 
-Codex pairing follows the project's `codex.version` policy instead. An exact
-version remains pinned. `latest` explicitly authorizes Spacesuit to resolve and
-acquire the current official native-client/Linux-harness pair on every start or
-open. The resolved release and artifact changes are shown before launch; an
-older cached pair is never presented as latest.
+```text
+spacesuit update preview [release]
+spacesuit update apply [release]
+spacesuit update rollback [release]
+```
+
+Preview is read-only. Apply and rollback require destructive authorization
+bound to the exact release, current state, and candidate plan.
 
 ## Preview
 
-`spacesuit update check` reports available signed artifacts and compatibility
-facts without downloading or changing state. `spacesuit update preview`
-evaluates the selected release against:
+Preview evaluates the selected verified release against:
 
-- native host, architecture, and local runtime;
-- current configuration schema and resolved capability plan;
-- controller journal and every durable state schema;
-- exact environment image and external-target compatibility;
-- current native Codex client and environment harness pair;
-- required migration order, interruption behavior, and disk space; and
-- supported rollback point and any irreversible effects.
+- native host OS, architecture, package trust, and local runtime window;
+- configuration, resolved-plan, host-control, machine-output, journal, and
+  every durable state schema;
+- environment image/build digest and both Linux architectures;
+- current official native Codex client/Linux harness pair;
+- enabled Radio state, official Codex SDK/runtime pair, Slack app manifest,
+  and provider-contract versions;
+- external Kubernetes target and enforcement compatibility;
+- required migration order, interruption behavior, capacity, and locks; and
+- the supported rollback point and every irreversible effect.
 
-The preview identifies authority changes separately from implementation
-changes. An update cannot add a host path, route, engine, credential, device,
-or privilege that is absent from `spacesuit.yaml`.
+The result separates implementation/state changes from authority changes. An
+update cannot add a host path, route, credential, engine, privilege, device,
+GPU, publication, target identity, sharing grant, or Radio capability absent
+from `spacesuit.yaml`.
+
+If any required artifact, schema transition, environment, active Codex pair,
+Radio driver, or target is incompatible or unverified, preview reports it and
+apply performs no installation or migration.
 
 ## Artifact verification
 
-Native artifacts and images are fetched into private staging. Spacesuit checks
-the published digest, signature, provenance, software bill of materials,
-platform identity, and release compatibility manifest before activation.
-Verification failure removes only the incomplete staging object and leaves the
-active installation unchanged.
+Native packages and environment artifacts are acquired into private owned
+staging. Before activation, Spacesuit verifies the published digest, signature,
+provenance, software bill of materials, target platform, and signed
+compatibility manifest. Failure removes only the incomplete owned staging
+object and leaves the active installation and durable state unchanged.
 
-`codex.version: latest` is resolved to one exact release for each start or open
-decision. Spacesuit retrieves and caches matching official native and Linux
-artifacts, then verifies that pair before use. Failure to resolve, acquire, or
-verify the current latest pair blocks launch rather than falling back to an
-older cache entry. A pinned exact version does not advance during a Spacesuit
-update unless the configuration changes.
+Versions outside the signed manifest fail preflight. Reader tolerance for an
+unknown field is not evidence that a release supports that schema.
+
+## Codex version selection
+
+Spacesuit release updates and `codex.version` are separate contracts. An exact
+Codex SemVer remains pinned until configuration changes. `latest` resolves
+once for each new session to one exact verified native-client/Linux-harness
+pair.
+
+During a transient discovery outage, an exact pin may use its verified cache.
+`latest` may use only the last previously verified exact pair when no newer
+release is known, and Spacesuit emits a prominent stale warning. A known newer
+incompatible or unverified release blocks `latest`; it is never hidden by
+silently selecting an older cached pair.
+
+An existing session retains its exact selected pair. Updating Spacesuit does
+not replace that pair or terminate the session without the previewed operation
+contract and authorization.
 
 ## Apply
 
-Apply acquires the affected locks, records an update intent, checkpoints the
-current controller metadata, performs compatible migrations in declared
-order, and activates verified artifacts atomically where the host supports it.
-Existing durable workspace and session state remain distinct from replaceable
-compute and images.
+Apply reacquires and revalidates the preview, obtains the affected locks,
+journals update intent, checkpoints required controller metadata, performs
+compatible migrations in declared order, and activates verified artifacts
+atomically where the host supports it.
 
-If the environment needs recreation, the preview says so and shows which state
-is retained. A current session is never terminated without the operation's
-explicit policy and authorization.
+Durable workspace, Codex-session, service, engine, registry, controller-journal,
+and Radio state remain distinct from replaceable compute, images, caches, and
+staging. If recreation is required, preview identifies every affected scope
+and what remains retained.
 
-## Interrupted updates
+## Interrupted update
 
-Each migration has an input schema, output schema, integrity check, recovery
-artifact, and interruption point. On restart, Spacesuit inspects the journal
-and stored version markers before continuing or rolling back. It never assumes
-that a partially written state directory belongs to either version.
+Every migration names its input/output schema, integrity check, recovery
+artifact, and interruption points. On restart, Spacesuit compares the journal,
+stored version markers, immutable receipts, and current files before continuing
+or rolling back. It never guesses whether partially written state belongs to
+the old or new release.
 
-An incompatible or unknown schema blocks the new binary from mutating it. The
-old binary is retained when its rollback contract remains valid.
+An unknown or incompatible schema blocks mutation. The prior binary and
+recovery material remain available whenever their rollback contract is still
+valid.
 
 ## Rollback
 
-Rollback support is declared per release. A rollback preview identifies the
-native artifact, configuration reader, state schema, environment artifact,
-Codex pair, and durable data effects. Reader tolerance for an unknown field is
-not evidence that an older release supports the newer state.
+Rollback support is declared by the signed release manifest. Preview identifies
+the native artifact, configuration reader, state/journal schemas, environment
+artifact, Codex pair, Radio contracts, external targets, and durable-data
+effects.
 
-If a migration is intentionally irreversible, Spacesuit requires a durable
-export or checkpoint before apply and states that the prior release cannot be
-reactivated against the migrated state.
+Rollback applies only with verified artifacts, a supported reverse transition,
+and exact authorization. If a migration is intentionally irreversible, apply
+requires the declared durable checkpoint/export first and reports that the
+prior release cannot be reactivated against migrated state.
 
-See [release quality](../project/release-quality.md), [recovery](recovery.md),
-and [the Codex boundary](../concepts/codex-boundary.md).
+See [release evidence](../project/release-evidence.md),
+[recovery](recovery.md), and
+[the Codex boundary](../concepts/codex-boundary.md).

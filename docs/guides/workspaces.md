@@ -42,19 +42,15 @@ mistaken for a successful copy.
 
 ## Remote workspaces
 
-A remote workspace names one HTTPS or SSH Git URL and either one optional
-typed ref or a configuration-owned list of named revisions. A ref is a branch,
-tag, commit, provider-qualified pull request, or explicit remote ref. A
-pull-request selector must identify its provider and provider-side reference;
-Spacesuit does not guess pull-request ref syntax from a number or repository
-hostname. A source that cannot use a supported provider-qualified selector can
-name an explicit remote ref instead.
+A remote workspace names one HTTPS or SSH Git URL and one optional typed ref.
+A ref is a branch, tag, commit, pull request, or explicit remote ref. Its
+`kind` and `value` remain opaque enough for the selected provider adapter to
+resolve without guessing from the host checkout or an ambient current branch.
 
-If a single ref is omitted, Spacesuit resolves and records the remote's
-advertised default branch. It does not assume `main` or reuse the host
-checkout's current branch. A named revision list must give every item a stable
-ID and exact typed ref. Runtime selectors can choose only those IDs; arbitrary
-CLI refs and local-only overrides are invalid.
+If the ref is omitted, Spacesuit resolves and records the remote's advertised
+default branch. It does not assume `main` or reuse the host checkout's current
+branch. A command cannot replace the configured remote or invent an unrelated
+ref as an authority-bearing override.
 
 Local paths, drive paths, UNC paths, device paths, and `file://` URLs are not
 remote workspaces. This rule prevents a repository-shaped path from becoming
@@ -66,7 +62,7 @@ It is complete unless the configuration explicitly defines another supported
 history policy. Submodules and Git LFS are opt-in and run with the same
 configured Git-host credentials and network boundaries as the parent clone.
 
-## Initial acquisition and explicit refresh
+## Initial acquisition and stable state
 
 Workspace acquisition turns the configured repository and symbolic selector
 into one exact commit before publishing `/workspace` as ready. The receipt
@@ -81,12 +77,11 @@ replacement reuses that managed Git state. None of those operations fetches,
 fast-forwards, rebases, resets, or changes the acquired commit merely because a
 remote branch or pull request moved.
 
-Moving to newer remote state is an explicit workspace refresh. Refresh resolves
-and records a new candidate commit, compares it with the current acquired
-commit and local Git state, and reports the proposed effect before mutation. It
-does not silently stash, discard, force-push, or rewrite work. A reusable pool
-does not refresh an old workspace: each lease performs a new acquisition into
-new lease-scoped storage.
+Moving ordinary development to newer remote state is normal Git work performed
+inside the admitted environment or a newly configured environment selection.
+Spacesuit never silently stashes, discards, force-pushes, resets, or rewrites
+an existing managed workspace. Each reusable-pool lease performs a new exact
+acquisition into fresh lease-scoped storage.
 
 ## Local-only workspaces
 
@@ -123,10 +118,9 @@ not treated as deterministic attribution.
 
 ## Independent revisions
 
-One project contract may list several revision IDs under the same repository
-and outer authority. A selected revision ID is part of the environment
-identity. Two branches, tags, commits, or pull requests are therefore separate
-environments with independent:
+Two branches, tags, commits, or pull requests run as separately named
+environments with separately resolved source selections. They therefore have
+independent:
 
 - Git histories and working trees;
 - Codex-session state and projections;
@@ -139,10 +133,10 @@ Replaceable caches or service networks are shared only through named active
 sharing grants. Matching repository URLs, branch names, internal ports, or
 image tags never cause accidental sharing.
 
-The revision list cannot override capabilities, credentials, environment
+A source selection cannot override capabilities, credentials, environment
 shape, lifecycle, backend, or targets. When an author and reviewer need
-different outer authority, each uses a separate project contract rather than a
-revision-level policy fragment.
+different outer authority, each uses a separately reviewed project contract
+rather than a revision-level policy fragment.
 
 ## Dirty work and lifecycle
 
@@ -151,8 +145,8 @@ unfinished Git operations, and commits not known to be published as potentially
 valuable work. Stopping compute, attaching another interface, or updating an
 image preserves a dedicated workspace and does not contact its remote.
 
-An explicit refresh, reset, recreate, remove, or other operation that could
-replace or rewrite workspace bytes fails safe when such work exists. It never
+An explicit reset, recreate, remove, or other operation that could replace or
+rewrite workspace bytes fails safe when such work exists. It never
 silently stashes, cleans, resets, rebases, discards, or force-pushes it. The
 owner must first publish the result to an explicitly configured remote or
 checkpoint/export it to a reviewed destination, then request any remaining
@@ -190,12 +184,13 @@ host-workspace mounts are not inferred from convenience or current directory.
 
 ## Inspection and recovery
 
-`spacesuit status` reports workspace identity, selected ref, cleanliness,
-durability, storage attribution, and active operations without exposing file
-contents. `spacesuit inspect` shows the redacted source selection and ownership
-records. `spacesuit recover` reconciles an interrupted clone, checkpoint,
-export, or mutation without assuming an external Git action is safe to repeat.
+`spacesuit status --format json` reports workspace identity, selected ref,
+cleanliness, durability, storage attribution, and active operations without
+exposing file contents. `spacesuit policy` shows the redacted source selection
+and accepted authority. `spacesuit recover inspect` reconciles an interrupted
+clone, checkpoint, export, or mutation without assuming an external Git action
+is safe to repeat.
 
-See [authentication and context](authentication-and-context.md),
+See [authentication and Git](auth-and-git.md),
 [state and files](../reference/state-and-files.md), and
 [recovery](../operations/recovery.md).

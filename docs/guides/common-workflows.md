@@ -1,157 +1,119 @@
 # Common workflows
 
-Spacesuit has one environment model and several ways to use it. The following
-patterns are arrangements of the same managed workspace, project tools,
-services, state, and capability contract—not separate product modes.
+Every workflow below uses the same project contract, managed environment, and
+outer authority. Choosing another interface does not create another security
+mode or another copy of the workspace.
 
-These are target workflows from the draft product contract. They are not yet
-released commands; see [product status](../project/status.md).
+## Official Codex from the native terminal
 
-## Native agent terminal
+From an initialized project, run either form:
 
-Use `spacesuit open` when the official native Codex terminal is the primary
-interface. Spacesuit prepares and verifies the selected environment, starts the
-exact matching harness inside it, and then launches the unchanged native
-client.
+```console
+spacesuit
+spacesuit open
+```
 
-The agent receives the managed workspace, environment tools, project services,
-and only the external capabilities declared for that project. Ordinary Codex
-arguments continue to belong to Codex and pass through unchanged unless they
-conflict with the environment attachment contract.
+They are equivalent. Spacesuit creates or reuses the selected environment,
+verifies the exact official Codex client/harness pair and accepted plan, then
+launches the unmodified native Codex TUI. Every model-launched tool runs inside
+the environment.
 
-This arrangement suits focused implementation, investigation, or maintenance
-work where the terminal already provides the right interaction model.
+## VS Code beside Codex
 
-## VS Code without an agent
+Start the environment and open the project’s Dev Container entry point:
 
-Open the project control directory in VS Code and use the standard Dev
-Containers workflow. Spacesuit starts or selects the environment, then the
-editor server, extensions, terminals, tasks, tests, and debugger operate
-against `/workspace`.
+```console
+spacesuit start
+code .
+```
 
-No agent session or agent authentication is required. This is useful whenever
-the project’s isolated toolchain and services are valuable on their own:
-onboarding, release reproduction, database investigation, debugging, or
-working on projects with incompatible dependencies.
+Choose **Dev Containers: Reopen in Container**. VS Code and native Codex now
+see the same `/workspace`, Git index, language servers, tests, debuggers,
+services, and running processes. A change made in either surface is immediately
+visible in the other because there is no synchronization layer between them.
 
-## Native Codex and VS Code together
+## VS Code without an agent session
 
-Open Codex from a terminal and attach VS Code to the same environment. The
-native agent client and editor remain independent interfaces, but both sides
-operate on the same files, Git state, processes, tests, browser, and services.
-
-This is the high-feedback workflow:
-
-- watch agent edits appear immediately in the editor;
-- inspect visual diffs and diagnostics;
-- add a breakpoint or make a small human edit;
-- exercise the running application in a browser; and
-- let the agent continue from the state you just changed.
-
-There is no copy, export, or synchronization step between the two interfaces.
-
-## One-window editor and agent
-
-Attach VS Code, open its integrated terminal inside the environment, and launch
-any configured environment-side agent CLI. The Explorer, tests, debugger,
-browser tooling, diffs, and agent terminal then share one native editor window.
-
-An environment-side CLI owns its own installation, account, configuration, and
-update behavior. Spacesuit supplies the declared environment and boundary; it
-does not claim the exact native Codex pairing guarantee for another CLI.
+The editor workflow does not require Codex to be running. `spacesuit start`
+prepares the same environment and standard Dev Containers attachment path;
+the editor server, extensions, terminals, tasks, and debugger operate inside
+the managed boundary.
 
 ## A narrow review environment
 
-A reviewer often needs less authority than an author. Give the review
-environment source, build tools, tests, and issue or pull-request context while
-omitting deployment credentials, writable host paths, host engines, and
-unrelated network destinations.
+Create a separate environment for an exact pull request or commit and give it
+only the inputs and routes needed for review. Deny host-engine access, omit
+deployment identity, and use copied or generated context rather than broad
+host views. The resolved policy and environment briefing make the reduced
+authority visible without introducing a named “review profile.”
 
-The reviewer can inspect the change, reproduce failures, run the real test
-suite, and produce evidence without inheriting the author environment’s wider
-connections. If the author and reviewer need different outer boundaries, they
-use separate top-level environments even when they inspect the same revision.
+## Several revisions in parallel
 
-## Several pull requests in parallel
-
-Declare one revision ID for each pull request or explicit source ref, then
-select the ID for each environment. Each receives its own managed workspace,
-dependencies, caches, services, ports, credentials, and effective capability
-report. CLI selectors cannot introduce a ref absent from the project contract.
-
-An agent can rewrite a lockfile or reset a database in one environment without
-altering another. An old release can keep its historical runtime while a
-current branch uses a new one. When a pull request advances, refresh its
-workspace explicitly; Spacesuit never overwrites dirty or unpushed work merely
-because a remote ref changed.
-
-Use ordinary terminal tabs, editor windows, or any workspace manager to arrange
-what the developer sees. Spacesuit owns environment identity, lifecycle, and
-boundaries.
-
-## Many agents on one mutable task
-
-When agents are meant to collaborate on the same evolving work, attach their
-official processes to one environment. They then share the workspace and outer
-capability boundary.
-
-Repository instructions or official agent configuration may define specialist
-roles, but a role name does not create a new security boundary. Use a separate
-top-level environment whenever a role needs different credentials, routes,
-host inputs, engine access, or durability.
+Use independently named environments for branches, pull requests, or commits.
+Each environment receives its own managed workspace, ports, networks, service
+state, Codex session, and resource ownership. Sharing exists only through
+explicit cache-import or service-network grants; there is no implicit shared
+registry, mutable workspace, credential, or writer lease.
 
 ## Headless maintenance and review
 
-Use a bounded headless run for stable work that does not need a live terminal:
-reviewing a change, updating dependencies, repairing tests, performing routine
-maintenance, or preparing a structured result for another system.
+Submit a bounded headless Codex prompt against an admitted environment and
+consume structured machine output. The official headless interface, time and
+resource limits, cancellation, and environment policy remain explicit. A
+headless run cannot silently become an interactive terminal or add authority.
 
-A caller can wait synchronously or receive a stable run identity and later
-follow, wait for, or cancel it. Versioned events use stdout; controller
-diagnostics use stderr. The caller must validate the envelope version, terminal
-state, and exit category rather than scraping human progress text.
+Use `spacesuit exec -- <argv...>` for a typed project command that does not
+need Codex:
 
-Reusable pools keep expensive compute and service layers warm. Each reusable
-lease receives a fresh disposable workspace acquired from the declared
-revision. Required commits, pushes, reports, or exports complete before the
-lease is released. Durable project workspaces remain dedicated environments and
-are not cleaned behind the user’s back.
+```console
+spacesuit exec -- pnpm test
+```
+
+## Container builds and private registries
+
+Grant either the selected host engine or an environment-private engine. The
+plan reports the endpoint, privilege and namespace consequences, storage and
+snapshotter facts, registry identity, credentials, publications, and cleanup
+ownership. Several environments can build the same project without colliding
+when each uses its own private-engine resources.
+
+## Work against an external Kubernetes target
+
+Declare one exact k3d or AKS development target. Project its narrowed context
+and workload identity, allow only the required network path, constrain
+namespace and RBAC, and label every resource with Spacesuit ownership. The
+environment stays on the local runtime; the cluster is a governed target, not
+the Spacesuit backend.
+
+## Leave the desk and continue through Radio
+
+Bind one private Slack thread to the selected environment. An ordinary message
+starts or resumes its Codex session; Slack receives the receipt, progress,
+result, attachments, and native notifications. Use exact app-mention controls
+to check status, steer or interrupt the active turn, or cancel a named queued
+job.
+
+Radio operates within the already accepted environment plan. Configuration,
+grants, approvals, secrets, environment selection, and lifecycle stay local.
+See [Radio and Slack](radio-and-slack.md).
+
+## Recover an interrupted operation
+
+Use status and recovery inspection to read the journal, receipts, current
+ownership, and safe next actions. Apply only a returned typed recovery action.
+Spacesuit never infers that an uncertain external side effect succeeded and
+never deletes a resource whose ownership it cannot prove.
 
 ## Reproduce an older project state
 
-Select an exact tag or commit and let that environment carry the toolchain,
-services, caches, and state policy required by that revision. Because the
-workspace and environment are independent from current development, a legacy
-runtime can remain usable without downgrading the host or disturbing another
-project.
+Create a new environment from an exact tag, commit, pull request, or remote ref
+and the recorded image/tool inputs. Do not reset an existing dirty workspace
+to make it match. Independent environments keep the historical reproduction
+and current development isolated.
 
-Use this pattern for release verification, regression investigation, data
-migration rehearsal, or support work against a historical branch.
+## Start without a remote repository
 
-## Start with an empty local-only repository
-
-A project can select an empty managed Git workspace instead of a remote
-repository. Spacesuit initializes the repository inside the environment and
-does not invent a remote, route, or Git credential.
-
-This suits prototypes, generated projects, sensitive local experiments, and
-work that should acquire a remote only after the owner changes the project
-contract. A process inside the environment may still edit Git configuration;
-preventing it from reaching an undeclared destination depends on the outer
-network policy, not on the absence of an initial `origin`.
-
-## Work against an external development target
-
-Give an environment a selected cloud identity or named Kubernetes development
-target only when the task requires it. The route, credential, provider profile
-or target namespace, and consumer are separate declarations. Installing a
-cloud or Kubernetes CLI does not grant any of them.
-
-The primary workspace and agent harness remain in the local Spacesuit
-environment. An external cluster is a governed target, not an ambient context
-and not an alternate Spacesuit execution backend.
-
-Continue with [Dev Containers and VS Code](dev-containers-and-vscode.md),
-[workspaces](workspaces.md), [headless use and pools](headless-and-pools.md),
-[authentication and context](authentication-and-context.md), and
-[machine output](../reference/machine-output.md).
+Use `workspace.mode: local-only`. Spacesuit creates an empty managed Git
+repository in durable `/workspace` with no remote or ambient credentials. Add
+a remote later from inside the environment only when the project explicitly
+needs one.

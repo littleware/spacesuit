@@ -71,5 +71,5 @@ configuration, limitations, platform claims, links, examples, and evidence in
 the same contribution. New visual assets must be independently created from the
 Spacesuit brief, accessible, dependency-free, and recorded in provenance.
 
-See [release quality](release-quality.md), [security model](../security/model.md),
+See [release evidence](release-evidence.md), [security model](../security/model.md),
 and [configuration](../reference/configuration.md).

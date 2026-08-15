@@ -23,11 +23,13 @@ corpus cannot be attached to the session.
 
 With an exact pin, a verified private cache can survive a metadata outage.
 `latest` is an explicit rolling-version policy: Spacesuit resolves the current
-official latest release on every start or open and acquires the matching native
-and Linux artifacts when needed. It never relabels an older cached pair as
-latest. If current metadata is unavailable, or the current release is
-incompatible or cannot be verified, the operation fails clearly instead of
-silently running an older pair.
+official latest release on every new session and acquires the matching native
+and Linux artifacts when needed. During a transient discovery outage it may
+use only the most recent exact pair that previously passed integrity,
+equality, compatibility, and the accepted scenario corpus, with a prominent
+stale-discovery warning and the concrete version. If discovery succeeds and a
+newer release is known but incompatible or unverifiable, `latest` fails rather
+than silently choosing the older cache.
 
 ## Transport
 
@@ -85,6 +87,20 @@ limits are explicit. If backpressure cannot be handled without dropping or
 reordering events, Spacesuit terminates the run with a distinct bounded
 backpressure outcome.
 
+## Radio interaction
+
+Radio uses a verified official Codex SDK driver inside the selected
+environment. It starts or resumes the opaque upstream session, streams bounded
+progress and final output, and invokes only accepted steering and interruption
+surfaces. Spacesuit does not rebuild session context from Slack history or
+translate Slack messages into Codex application-protocol frames.
+
+The trusted host Radio controller holds Slack credentials and outer authority;
+the SDK driver holds neither. An unexpected in-band approval or interactive
+question surface that the accepted SDK contract cannot represent fails visibly
+instead of being answered, screen-scraped, or synthesized. A question in
+ordinary final prose is answered by the next normal Radio turn.
+
 ## Failure behavior
 
 - A corrupt or unverifiable artifact is discarded and never executed.
@@ -99,6 +115,6 @@ Controller logs contain release keys, public error codes, digests, process
 states, and timing metadata—not prompts, model payloads, auth values, or
 protocol frames.
 
-See [authentication and context](../guides/authentication-and-context.md),
-[headless use and worker pools](../guides/headless-and-pools.md), and
-[machine output](../reference/machine-output.md).
+See [authentication and Git](../guides/auth-and-git.md),
+[headless use and worker pools](../guides/headless-and-pools.md),
+[machine output](../reference/machine-output.md), and [Radio](radio.md).

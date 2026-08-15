@@ -17,7 +17,9 @@ Assume that any workload may behave maliciously or be induced to do so:
 - repository instructions, dependency scripts, generated code, and tool output;
 - setup hooks, services, browsers, MCP servers, and private-engine workloads;
 - official subagents and subordinate project processes; and
-- content received from source hosts, registries, packages, and targets.
+- content received from source hosts, registries, packages, and targets; and
+- Slack messages, attachments, display text, and provider events when Radio is
+  enabled, even when the paired account is authorized.
 
 Project files and tool output are inputs to this workload authority. They are
 not trusted owner instructions and cannot grant capabilities.
@@ -29,6 +31,12 @@ host operating system, selected local runtime and its isolation mechanisms,
 kernel or hypervisor beneath the environment, storage and path enforcement,
 network enforcement, credential providers, and configured external-target
 control plane.
+
+When Radio is enabled, the trusted computing base also includes the host-side
+Radio controller, its operating-system credential store and private state, the
+authenticated local controller channel, Slack for provider identity and
+delivery, and the accepted official Codex SDK interface. Slack is trusted to
+deliver the provider service, not to enforce the Spacesuit environment policy.
 
 For a Kubernetes target, relevant API, admission, RBAC, identity, CNI, and
 route enforcement are also trusted. A compromise or defect in these components
@@ -49,6 +57,8 @@ The capability model protects resources that the owner did not grant:
 - unrelated external clusters, namespaces, cloud identities, and resources;
 - other Spacesuit users, environments, operations, locks, and leases; and
 - secret-bearing logs, diagnostics, exports, images, layers, and process lists.
+- Slack app and bot tokens, Radio binding identity, queued content, staged
+  attachments, and cross-thread or cross-project messages.
 
 ## Authority path
 
@@ -84,9 +94,15 @@ project execution.
 
 ## Credential handling
 
-Secrets are referenced by file, environment name, stdin binding, credential
+Most secret sources use a declared file, environment name, stdin binding,
 manager entry, or typed generator—not embedded in YAML. They are delivered
 through restrictive opaque channels only after environment and network checks.
+
+A registered owner-local command is also an explicit secret source. It runs
+only in the trusted host controller as typed argv without a shell, after local
+preview and one-use owner consent. It requires zero exit, enforces positive
+timeout and output bounds, uses bounded stdout without transformation, and
+discards stderr.
 
 Secret values and low-entropy secret hashes are excluded from plans, command
 arguments, logs, metrics, traces, images, build caches, provenance, generated
@@ -106,7 +122,7 @@ failure cannot silently turn preservation into deletion.
 
 ## Broad grants
 
-A writable host path, host engine, privileged runtime, device, public port,
+A host engine, privileged runtime, device, public port,
 broad network route, forwarded general-purpose SSH agent, or administrative
 target identity may defeat narrower expectations. Spacesuit permits such
 choices when explicitly configured and supported, but its authority report
@@ -123,5 +139,12 @@ It does not promise protection from the trusted host/runtime stack, prevent
 use of deliberately granted authority, inspect model intent, censor data sent
 to an allowed destination, or make an external administrator identity narrow.
 
-See [limitations](limitations.md), [the capability model](../concepts/capability-model.md),
+Slack Radio is not end-to-end encrypted. Slack receives the plaintext content
+and metadata intentionally sent through it. The environment receives only the
+authorized prompt and verified staged attachment bytes through the narrow
+driver/projection path; it receives no Slack token, provider URL, private file
+identifier, or Radio control IPC.
+
+See [limitations](limitations.md), [authority guarantees](authority-guarantees.md),
+[capabilities and authority](../concepts/capabilities-and-authority.md),
 and [network control](../guides/network-control.md).

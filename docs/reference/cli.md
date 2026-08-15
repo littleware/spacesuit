@@ -1,209 +1,199 @@
 # Command-line reference
 
-> [!NOTE]
-> This page defines the target release interface. No current Spacesuit binary
-> implements it yet; see [product status](../project/status.md).
+This page documents the Spacesuit host-control contract `1.0.0`. `spacesuit`
+is a native host controller: it resolves and verifies an environment, then
+uses the official Codex client and environment-side components. It does not
+replace the Codex terminal interface or provide a generic host-side agent
+runner.
 
-`spacesuit` is a native host controller. It prepares, verifies, and operates the
-environment, then launches the official Codex client for interactive work. It
-does not replace the Codex terminal interface.
+Commands are parsed as argument arrays without shell interpolation. A command,
+selector, environment variable, or output option can select existing intent;
+it cannot add authority beyond `spacesuit.yaml`.
 
-Commands use native argument arrays without shell interpolation. Global options
-select an existing scope, output format, or noninteractive behavior; they cannot
-add authority beyond `spacesuit.yaml`.
+## Front door
 
-## Project setup and planning
+```text
+spacesuit
+spacesuit open
+```
+
+Inside an initialized project, bare `spacesuit` is exactly the same operation
+as `spacesuit open`: both discover the same project, create or reuse the same
+environment, and open the official Codex TUI through the same verified path.
+
+```text
+spacesuit init
+```
+
+`init` previews and atomically creates one minimal valid `spacesuit.yaml` plus
+only the project-local extension files named by the selected initialization
+template. It refuses every existing or conflicting target. It does not compile
+a plan, contact a backend, create an environment, read credentials, or start
+Codex.
+
+## Environment and Codex operations
 
 | Command | Purpose |
 | --- | --- |
-| `spacesuit init` | Create `spacesuit.yaml` and the standard Dev Container entry point from explicit answers and safe Git metadata |
-| `spacesuit plan` | Validate configuration and show the redacted resolved plan and authority diff |
-| `spacesuit doctor` | Inspect host, runtime, Codex, path, storage, and target prerequisites |
+| `spacesuit start` | Create or reconcile the selected environment without opening the Codex TUI. |
+| `spacesuit open` | Create or reuse the environment and open the official native Codex TUI. |
+| `spacesuit codex -- [Codex arguments]` | Invoke the official Codex path and pass arguments through unchanged unless they conflict with protected transport fields or an accepted compatibility rule. |
+| `spacesuit exec -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |
+| `spacesuit stop` | Stop selected compute while retaining state according to its declared disposition. |
+| `spacesuit reconnect` | Reconnect to the same compatible session while enforcement remains verified. |
+| `spacesuit reconcile` | Reconcile declared and observed owned resources for the selected environment. |
 
-`init` may suggest the current repository's remote and ref, but it never copies
-or imports host checkout content. It asks for the host-engine decision rather
-than inferring one. Existing files are preserved unless the user explicitly
-chooses a reviewed replacement. The generated
-`.devcontainer/devcontainer.json` uses `spacesuit start` as its host-side
-`initializeCommand`, selects the `devcontainer` service, and opens
-`/workspace`.
+The optional project-local `codex` shim is off by default. When explicitly
+activated for one project, it delegates byte-for-byte to
+`spacesuit codex --`; it does not edit a global `PATH` or replace an upstream
+Codex installation. Official interactive and headless behavior is selected by
+the accepted Codex arguments, not by a second Spacesuit agent implementation.
 
-`plan` performs schema, hierarchy, collision, feasibility, path, target, and
-compatibility checks without creating provider resources or resolving secret
-bytes. Successful output includes a stable plan fingerprint used to bind later
-mutating operations.
+`exec` receives only the workspace, tools, services, projections, credentials,
+and capabilities in the accepted plan. Model-generated commands never enter a
+host runner.
 
-Initialization may suggest a host Git author identity, but it does not accept
-one implicitly. Git transport authentication, commit author identity, and
-agent attribution are separate reviewed settings.
-
-## Start and editor attachment
-
-```text
-spacesuit start [environment selectors]
-```
-
-`start` creates or reconciles the selected environment without opening Codex.
-It is idempotent and is the command used by the generated Dev Container
-descriptor. A successful result means the managed workspace, required services,
-outer controls, and attachment contract are ready; it does not mean the editor
-or Codex is currently attached.
-
-Open the project in VS Code and choose **Dev Containers: Reopen in Container**.
-The extension invokes `start`, connects to the exact `devcontainer` service,
-and opens `/workspace`. Manual **Attach to Running Container...** remains
-available for an environment that is already active.
-
-`start` does not make the editor responsible for environment lifetime. Closing
-the editor detaches it; `spacesuit stop` controls compute.
-
-## Interactive Codex work
-
-```text
-spacesuit open [environment selectors] -- [Codex arguments]
-```
-
-`open` creates or reconciles the selected environment, verifies the policy,
-projects credentials, starts the matching official harness, and launches the
-official native Codex client. Arguments after `--` pass to Codex unchanged
-unless a combination is demonstrably incompatible with the environment
-transport. Spacesuit does not keep a duplicate list of ordinary Codex options.
-
-Detaching the native client does not necessarily stop the environment or
-discard the Codex session. A later `open` resumes compatible durable state.
-An attached Dev Container remains connected to the same `/workspace`
-independently of the Codex client.
-
-## Headless and project commands
-
-```text
-spacesuit run [environment selectors] [--prompt-file PATH] -- [Codex arguments]
-spacesuit exec [environment selectors] [--tty|--no-tty] -- PROGRAM [ARG...]
-```
-
-`run` also accepts the prompt on stdin. It can wait for completion or return a
-run identity for asynchronous `follow`, `wait`, and `cancel`. Native Codex
-events remain opaque payloads inside the versioned machine envelope.
-
-`exec` runs one argument vector inside the environment. It does not implicitly
-invoke a shell. The command receives only the configured workspace, tools,
-services, projections, credentials, and capabilities.
-
-## Inspection and observation
+## Read-only views
 
 | Command | Purpose |
 | --- | --- |
-| `spacesuit list` | List known projects, revisions, environments, sessions, runs, or pools |
-| `spacesuit status` | Show lifecycle, health, policy, locks, leases, and current work |
-| `spacesuit inspect` | Show the redacted plan, authority stages, resources, and ownership |
-| `spacesuit logs` | Read bounded controller and lifecycle logs; optionally follow |
-| `spacesuit auth status` | Show configured authentication source and projection states |
+| `spacesuit --version` | Report product/build identity and supported configuration, state, journal, machine-output, and host-control schema versions without project or backend access. |
+| `spacesuit list` | List known records at global or project scope. |
+| `spacesuit status` | Return the selected environment's typed compatibility and lifecycle view. |
+| `spacesuit policy` | Render the redacted requested, effective, realized, verified, and residual authority view for a project or environment. |
+| `spacesuit logs` | Read a bounded number of controller and lifecycle records. |
+| `spacesuit auth status` | Report configured authentication-source and projection availability without values. |
+| `spacesuit doctor inspect` | Inspect host, runtime, Codex, path, storage, target, and compatibility prerequisites without mutation. |
 
-Read-only commands work for ready, stopped, partial, failed, and absent
-environments. They do not start a runtime to make the result look healthier.
+Read-only operations do not start a runtime to improve the result. Missing
+required facts remain null or unverified; stale receipts are never presented
+as current success.
 
-## Lifecycle and data
+## Synchronization, state, and recovery
 
 | Command | Purpose |
 | --- | --- |
-| `spacesuit stop` | Stop selected compute while preserving declared state |
-| `spacesuit workspace refresh preview` | Resolve the configured moving ref and show the candidate Git transition without fetching into or mutating `/workspace` |
-| `spacesuit workspace refresh apply` | Apply the exact accepted refresh preview when current workspace and remote state still match it |
-| `spacesuit checkpoint` | Record durable workspace and selected state |
-| `spacesuit export` | Copy selected state scopes to a user destination |
-| `spacesuit auth refresh` | Atomically refresh configured credential projections |
-| `spacesuit recover` | Reconcile interrupted operations and observed resources |
-| `spacesuit reset` | Remove explicitly selected resettable state scopes |
-| `spacesuit remove` | Remove an environment and explicitly authorized owned scopes |
-| `spacesuit gc` | Inventory and remove selected ownership-proven garbage |
+| `spacesuit sync` | Refresh only eligible configured projections for the selected environment and publish them atomically. |
+| `spacesuit auth refresh` | Refresh configured authentication projections for the selected environment. |
+| `spacesuit checkpoint` | Record an acknowledged checkpoint of selected durable state. |
+| `spacesuit export` | Copy selected state to an owner-selected destination and emit an inclusion/exclusion manifest. |
+| `spacesuit recover inspect` | Compare the host journal, immutable receipts, and fresh provider inspection and return supported recovery actions. |
+| `spacesuit recover apply` | Apply one exact recovery action from the current inspection result. |
+| `spacesuit reset` | Remove explicitly selected resettable scopes while retaining the environment identity. |
+| `spacesuit remove` | Remove the selected environment and only the authorized, proven-owned scopes. |
+| `spacesuit recreate` | Recreate selected replaceable scopes after exact preview and authorization. |
+| `spacesuit gc preview` | Inventory ownership-proven cleanup candidates without mutation. |
+| `spacesuit gc apply` | Remove only the authorized candidates that still pass ownership and liveness checks. |
 
-`stop` is not `remove`. Compute may be replaceable while the workspace,
-Codex-session state, service data, private engine, or registry remains durable.
+`sync` refreshes the generated project projection. A configured workspace has
+one optional ref, resolved to an exact commit when the workspace is acquired.
 
-Workspace refresh applies only to a dedicated remote workspace selected by a
-branch, tag, provider-qualified pull request, or explicit moving ref. A tag is
-therefore pinned to its acquired commit until an explicit refresh accepts a
-moved target; Spacesuit never assumes that a remote tag is immutable. Refresh
-never runs as a side effect of `start`, `open`, attach, resume, image
-replacement, or host restart. Preview records the old acquired commit, newly
-resolved candidate, remote observation, history relationship, and local Git
-state. Apply refuses if the workspace is dirty, contains an unfinished Git
-operation or unpublished commit, the remote candidate changed, or the preview
-no longer matches. It does not stash, clean, reset, rebase, force-push, or
-discard.
+`stop` is not `remove`. Durable workspace, Codex-session, service, engine,
+registry, controller-journal, and Radio state remain separate from replaceable
+compute and caches.
 
-A reusable worker lease does not use refresh; it acquires its declared
-revision into a new lease-scoped workspace. A local-only workspace has no
-configured remote selector and therefore cannot be refreshed.
+## Long-running work
 
-Destructive commands and workspace refresh always have a read-only preview.
-Interactive apply asks for confirmation of the exact operation, scope, plan
-fingerprint, candidate state, and object set. Noninteractive apply requires an
-explicit authorization produced for that same preview. Reusing authorization
-for another scope or after the candidate set changes is rejected.
+| Command | Purpose |
+| --- | --- |
+| `spacesuit follow` | Follow one operation, session, run, or pool lease by its stable identity. |
+| `spacesuit wait` | Wait, optionally with a positive timeout, for one named subject. |
+| `spacesuit cancel` | Cancel one exact operation, session, run, or pool lease idempotently. |
+| `spacesuit pool status` | Inspect one worker pool. |
+| `spacesuit pool acquire` | Acquire one fenced worker lease for a named holder. |
+| `spacesuit pool release` | Release one exact lease after its reset and publication contract completes. |
+| `spacesuit pool recover` | Reconcile stale or partial pool state; uncertain workers are quarantined. |
+
+Headless Codex uses the same accepted environment and exact official release
+pair as interactive use. JSON/JSONL output, timeouts, cancellation, signals,
+final results, and backpressure remain typed and bounded.
+
+## External Kubernetes targets
+
+`spacesuit k8s-target` is the closed external-target operation family. Its
+actions are `preflight`, `status`, `reconcile`, `inspect`, and `remove`.
+Kubernetes is not an environment backend in v1. Each action is bound to the
+configured target and cannot select an ambient current context or grant route,
+credential, RBAC, or cluster authority.
 
 ## Updates
 
 ```text
-spacesuit update check
 spacesuit update preview [release]
 spacesuit update apply [release]
 spacesuit update rollback [release]
 ```
 
-Check and preview are read-only. Apply verifies signed artifacts, compatibility,
-migrations, durable-state impact, the exact Codex pair, and rollback support
-before activation. No command silently enables automatic installation.
+`preview` is read-only. `apply` and `rollback` require verified compatible
+artifacts and authorization bound to that exact operation. Spacesuit never
+silently installs an update. See
+[update and rollback](../operations/update-and-rollback.md).
 
-## Selecting a scope
+## Radio
 
-Commands operate at one closed scope: global, project, or environment. Project
-discovery starts from `spacesuit.yaml`.
+Radio is an opt-in local operation family. Slack is the v1 transport, using an
+owner-created Slack app, outbound Socket Mode/Web API connections, and an
+official Codex SDK driver inside the selected environment.
 
-| Selector | Meaning |
-| --- | --- |
-| `--project PATH` | Use the directory containing one exact `spacesuit.yaml` instead of upward discovery from the current directory |
-| `--revision ID` | Select one revision already declared under `workspace.revisions` |
-| `--environment ID` | Select one existing stable environment identity returned by `list` or `status` |
+| Command | Scope | Effect |
+| --- | --- | --- |
+| `spacesuit radio enable` | Global | Record the fixed Slack plaintext disclosure and host OS-credential-store handles. |
+| `spacesuit radio start` | Global | Start the user-scoped connector and establish a healthy outbound provider connection. |
+| `spacesuit radio pair-begin` | Global | Create a cryptographically random, one-use 12-character challenge that expires after five minutes. |
+| `spacesuit radio pair-confirm` | Global | Locally review and atomically confirm the one immutable Slack installation, owner, and private non-Connect channel candidate. |
+| `spacesuit radio bind` | Environment | Bind a new bot-authored thread to one project, environment, accepted plan, driver, and fenced writer lease. |
+| `spacesuit radio status` | Global | Show redacted connector, pairing, binding, queue, spool, environment, and reconciliation health. |
+| `spacesuit radio unbind` | Environment | Remove one exact binding without altering environment authority. |
+| `spacesuit radio stop` | Global | Stop the connector without deleting retained Radio state. |
+| `spacesuit radio disable` | Global | Disable dispatch while retaining owned state and its OS-stored content key. |
+| `spacesuit radio panic` | Global | Close provider routes, reject queued dispatch, cancel Radio-owned work where safe, and require local re-enable. |
+| `spacesuit radio uninstall` | Global | Revoke provider credentials, delete the content key, and remove only authorized owned Radio state. |
 
-Omitting `--revision` is valid when the workspace has one implicit `default`
-revision or the command is not revision-specific. An unknown revision ID is
-invalid. Selecting an existing environment verifies that its stored project,
-revision, and plan identities still match the loaded project contract.
-Conflicting selectors are rejected rather than resolved by precedence.
+Only `bind` consumes an accepted environment-plan fingerprint; `bind` and
+`unbind` are the only environment-scoped Radio actions. Only `uninstall`
+requires destructive authorization. Slack events and agent processes cannot
+invoke this lifecycle surface.
 
-Repository URLs, arbitrary refs, pull-request numbers, and local-only mode live
-in configuration rather than CLI overrides. A pull request is
-provider-qualified and includes the provider-side reference required to
-resolve it. When a source host has no supported pull-request mapping, the
-project uses an explicit remote ref instead of a guessed numeric convention.
-Revision selection cannot change capabilities, credentials, backend,
-environment, lifecycle, or targets.
+## Destructive authorization
 
-Mutations use the minimum lock. Unrelated environments remain operable while a
-single revision starts or recovers. Allocation operations serialize only the
-shared resources they actually affect, such as automatic host ports.
+`remove`, `reset`, `recreate`, `recover apply`, `gc apply`, `update apply`,
+`update rollback`, and `radio uninstall` require authorization bound to the
+exact operation, scope, accepted plan where applicable, and current candidate
+set. A noninteractive request without that authorization returns a refusal and
+performs zero mutation. Authorization for another operation or a changed
+candidate set cannot be replayed.
 
-## Output and exit behavior
+## Output and color
 
-Human output is the default for a terminal. `--json` emits one versioned result
-on stdout. `--jsonl` emits ordered versioned events. Diagnostics and progress
-use stderr, so machine stdout remains parseable.
+Human output is the terminal default. Contract v1 selects machine output with:
 
-Stable exit categories distinguish invalid request, configuration, missing
-prerequisite, policy refusal, backend failure, Codex failure, timeout,
-cancellation, destructive refusal, partial recovery, and internal failure.
-See [machine output](machine-output.md) for envelope and stream guarantees.
+```text
+spacesuit status --format json
+spacesuit logs --format jsonl
+```
 
-## Environment variables
+`--format json` emits one versioned result. `--format jsonl` emits ordered
+versioned envelopes. Machine stdout is payload-only; progress and diagnostics
+use stderr unless selected as typed events. Machine modes force color off.
+Human color is also disabled by `--no-color`, by any present `NO_COLOR`
+variable (including an empty value), or independently for a redirected stream.
 
-Host environment variables do not grant capabilities or silently enter the
-environment. Process-level variables that affect presentation—such as
-`NO_COLOR`—are honored where documented. Secrets referenced by host environment
-name are resolved only through an explicit credential source in the accepted
-plan.
+Stable typed errors distinguish configuration, prerequisite, policy, backend,
+Codex, timeout, cancellation, destructive refusal, and internal failures. See
+[machine output](machine-output.md).
 
-See [first project](../getting-started/first-project.md),
-[Dev Containers and VS Code](../guides/dev-containers-and-vscode.md),
+## Scope and environment variables
+
+Every request normalizes to one closed global, project, or environment scope.
+Project discovery starts from exactly one `spacesuit.yaml`; environment
+identities come from Spacesuit records. Conflicting scopes are rejected rather
+than resolved by precedence.
+
+Host environment variables do not grant capabilities or enter the environment
+implicitly. A named host variable can supply a secret only through an explicit
+configured secret source, and its value never appears in argv, plans, logs,
+diagnostics, exports, or evidence.
+
+See [configuration](configuration.md),
 [doctor and diagnostics](../operations/doctor-and-diagnostics.md), and
 [cleanup](../operations/cleanup.md).

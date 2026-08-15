@@ -1,17 +1,25 @@
 <p align="center">
-  <img src="docs/assets/spacesuit-mark.svg" width="256" alt="">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/spacesuit-mark-dark.svg">
+    <img src="docs/assets/spacesuit-mark.svg" width="360" alt="">
+  </picture>
 </p>
 
 <h1 align="center">Spacesuit</h1>
 
 <p align="center">
-  <strong>The fully equipped, policy-controlled development environment for Codex.</strong>
+  <strong>The fully equipped, policy-controlled development environment for coding agents.</strong>
 </p>
 
 <p align="center">
-  Use the official Codex CLI on macOS or Windows while its matching harness and
-  every tool run inside a reproducible Linux environment with your repository,
-  services, and tests. Choose exactly what can cross the boundary.
+  <strong>Everything your agent needs. Exactly the access you allow.</strong>
+</p>
+
+<p align="center">
+  Spacesuit puts you in Mission Control. Give Codex a complete,
+  project-defined Linux workstation, decide what can cross its boundary, and
+  direct the work through the official Codex experience or through Radio in
+  Slack—wherever you are.
 </p>
 
 <p align="center">
@@ -19,220 +27,246 @@
   &middot;
   <a href="docs/concepts/how-it-works.md">How it works</a>
   &middot;
+  <a href="docs/concepts/mission-control.md">Mission Control</a>
+  &middot;
+  <a href="docs/guides/radio-and-slack.md">Radio</a>
+  &middot;
   <a href="docs/security/model.md">Security</a>
   &middot;
   <a href="docs/README.md">Documentation</a>
 </p>
 
 <div align="center">
-  <img src="docs/assets/spacesuit-hero-vertical.svg" width="640" alt="The official native Codex terminal connects over authenticated loopback transport to a fully equipped development environment; host inputs, network access, and engine or external targets cross separate explicit gates">
+  <picture>
+    <source media="(max-width: 800px)" srcset="docs/assets/spacesuit-hero-vertical.svg">
+    <img src="docs/assets/spacesuit-hero.svg" width="1280" alt="Spacesuit gives Codex a fully equipped managed development environment inside an explicit authority boundary, with the owner directing work locally or through Radio in Slack">
+  </picture>
 </div>
 
-## What Spacesuit does
+## Spacesuit in 30 seconds
 
-Spacesuit gives each project a complete, project-defined workstation. Codex
-gets the repository, compilers, language servers, debuggers, browsers,
-databases, build tools, credentials, instructions, skills, and MCP servers it
-needs to do real work. The environment is reproducible, customizable, and
-durable across editor and terminal sessions.
+Spacesuit gives each project a complete development workstation: managed Git
+state, toolchains, language servers, debuggers, browsers, databases, services,
+caches, credentials, instructions, skills, and MCP servers. The workstation is
+reproducible and durable, while the authority outside it is explicit.
 
-For native Codex sessions, the official interface stays on your machine. Its
-exact matching harness and every agent-launched process run in the environment.
-VS Code can attach to the same `/workspace`, tools, services, and Git state
-through the standard Dev Containers workflow, so human and agent work remain
-immediately visible to each other.
+The official native Codex interface stays upstream. Its exact matching harness
+and every model-launched tool run inside the selected environment. VS Code can
+attach to the same `/workspace`, processes, services, and Git state through the
+standard Dev Containers workflow.
 
-**Native interface. Complete environment. Explicit authority.**
+When you leave your desk, **Radio** carries prompts, progress, results,
+attachments, steering, and interruption through Slack. The connection is
+outbound from your machine to Slack: no public listener, VPN, Spacesuit cloud
+service, or custom client is required.
 
-Ask Codex to diagnose a failing checkout flow and it can start the application
-and database, drive a browser, trace the request, inspect logs, change the
-code, and run the real test suite. Attach VS Code to inspect the same files and
-processes, set a breakpoint, or take over directly. Nothing needs to be copied
-back from a separate agent workspace.
+## You are Mission Control
 
-## How Spacesuit works
+The agent does the work; you define the mission and the limits. Spacesuit keeps
+four responsibilities with the owner:
 
-1. **Describe the environment.** `spacesuit.yaml` defines the workspace,
-   toolchain, services, durable state, interfaces, and every permitted
-   connection beyond the environment.
-2. **Resolve and verify it.** The native Spacesuit controller compiles that
-   contract into one typed, redacted plan. It creates only resources the
-   selected backend can enforce and verifies the resulting boundary before
-   admitting work or credentials.
-3. **Enter through the interface you need.** Use native Codex, attach VS Code,
-   run a project command, or start a headless job. Every path operates against
-   the same environment contract.
+- **Equip it.** Choose the exact source, image, tools, services, state, and
+  development targets the work needs.
+- **Authorize it.** Grant host inputs, credentials, routes, ports, engines,
+  devices, and external identities through one typed configuration tree.
+- **Direct it.** Work in the official Codex TUI, alongside it in VS Code, or
+  from Slack through Radio. Observe, follow up, steer, interrupt, or stop.
+- **Verify it.** Inspect the requested and effective authority, realized
+  resources, health, ownership, and recovery evidence.
+
+Mission Control is the complete owner experience, not a server or a second
+agent UI. Radio is its optional communication medium. Radio can direct work
+inside the already accepted environment boundary; it cannot remotely grant
+new authority, change configuration, approve escalation, or select and mutate
+environment lifecycle.
+
+## How it works
+
+1. **Describe the workstation and its authority.** `spacesuit.yaml` defines the
+   managed workspace, toolchain, services, durable state, interfaces, and every
+   permitted connection beyond the environment.
+2. **Compile and verify one plan.** The native controller resolves that
+   configuration into a typed, redacted plan, creates only supported resources,
+   and tests claimed allow and deny paths before releasing sensitive inputs.
+3. **Choose the right control surface.** Open the official native Codex TUI,
+   attach VS Code, run a bounded headless job, or continue the same Codex thread
+   through Radio. Every path uses the same environment and outer policy.
 
 <div align="center">
-  <img src="docs/assets/spacesuit-architecture-vertical.svg" width="700" alt="Spacesuit architecture: native Codex and VS Code connect to one shared development environment while the native controller compiles spacesuit.yaml into a resolved plan enforced by Docker and explicit resource adapters">
+  <picture>
+    <source media="(max-width: 800px)" srcset="docs/assets/spacesuit-architecture-vertical.svg">
+    <img src="docs/assets/spacesuit-architecture.svg" width="1280" alt="Spacesuit architecture: official Codex, VS Code, and optional Slack Radio converge on one managed environment, while the native controller compiles spacesuit.yaml into a verified plan enforced by the selected runtime and explicit resource adapters">
+  </picture>
 </div>
 
-Spacesuit manages the environment and its outer capability boundary. It does
-not replace the Codex TUI, interpret the model protocol, or run agent tools on
-the host when the environment is unavailable. Native and environment-side
-Codex versions must be an exact validated pair.
+Spacesuit manages the environment and its outer authority boundary. It does not
+replace the Codex TUI, implement the Codex application protocol or model API,
+or fall back to running agent tools on the host. Native and environment-side
+Codex releases must be an exact validated pair; Radio uses a verified official
+Codex SDK inside the environment.
 
-## Get started
+## What you can build with it
 
-Install the native CLI and use a supported local container runtime.
-
-**macOS**
-
-```console
-brew install littleware/tap/spacesuit
-```
-
-**Windows 11**
-
-```powershell
-winget install Emyhrer.Spacesuit
-```
-
-Initialize an existing project, review the complete redacted plan, and open
-the native Codex experience:
-
-```console
-cd path/to/project
-spacesuit doctor
-spacesuit init
-spacesuit plan
-spacesuit start
-spacesuit open
-```
-
-`init` creates the project contract and standard Dev Container entry point.
-It never treats discovered host files, credentials, engines, or Kubernetes
-contexts as permission. `plan` shows the resolved environment and authority
-diff without exposing secret values or creating resources. `start` prepares
-the environment for editors and other clients; `open` creates or resumes it
-when needed and launches the official native Codex CLI.
-
-The project contract keeps the environment and its outside authority together.
-For example, this excerpt selects a pinned development image while explicitly
-denying access to the host container engine:
-
-```yaml
-environment:
-  image:
-    kind: oci
-    reference: ghcr.io/acme/api-dev:2026.07
-    resolveToDigest: true
-
-capabilities:
-  enabled: true
-  engines:
-    enabled: true
-    host:
-      access: deny
-```
-
-For the complete walkthrough, including managed Git workspaces, custom images,
-VS Code attachment, and a complete minimal configuration, read [your first
-project](docs/getting-started/first-project.md) and the [configuration
-reference](docs/reference/configuration.md).
-
-## Declare the boundary
-
-Spacesuit does not hide authority behind named security modes. `spacesuit.yaml`
-is the only source that can grant it, and the resolved plan exposes the exact
-effective capability tree:
-
-- host inputs are copied, generated, live read-only, or deliberately writable;
-- credentials are selected by source, consumer, and lifetime;
-- DNS, routes, ingress, and published ports are declared independently;
-- host and private engines, registries, devices, and privilege stay explicit;
-- each external Kubernetes target has its own route, identity, namespace, and
-  RBAC.
-
-Disabling a parent disables its entire subtree. Command-line arguments,
-environment variables, Dev Container settings, Compose files, and project
-content cannot create or broaden a grant. If the selected runtime cannot
-enforce a requested denial, Spacesuit refuses to start.
-
-## Development capabilities
-
-- **Project-defined workstation.** Bring an OCI image or project Dockerfile,
-  then add tools, Compose services, setup hooks, debuggers, browsers, caches,
-  identity, instructions, skills, MCP configuration, and persistent data.
-- **Independent revisions.** Give a branch, commit, tag, or pull request its
-  own workspace, ports, networks, services, caches, engine, registry,
-  credentials, external-target scope, and Codex state. Concurrent work cannot
-  collide accidentally.
-- **Interactive and automated work.** Native Codex, VS Code, headless Codex,
-  ordinary environment commands, official Codex subagents, and reusable
-  workers all operate under the same project contract.
-- **Durable where it matters.** Stop and replace compute without losing the
-  managed workspace or other state declared durable. Reset, export, remove,
-  recovery, and garbage collection operate on explicit ownership-proven
-  scopes.
-
-## Docker and Kubernetes
-
-An environment can use no container engine, a deliberately granted host
-engine, or an environment-private engine. Private engines can own isolated
-registries, networks, ports, and storage, allowing several revisions of the
-same system to build and test independently.
-
-The development environment itself runs on the selected local Docker runtime;
-v1 does not place it in Kubernetes or create a cluster. Spacesuit can grant
-access from that environment to configured exact external Kubernetes targets,
-such as k3d or AKS, each with explicit identity, namespace, routes,
-credentials, and RBAC.
-
-Read [Docker, k3d, and registries](docs/guides/docker-and-registry.md) and
-[Kubernetes and AKS](docs/guides/kubernetes-and-aks.md).
+| Outcome | What Spacesuit provides |
+| --- | --- |
+| A serious agent workstation | Custom images or reproducible builds, tools, hooks, services, health checks, browsers, debuggers, caches, and persistent state |
+| Managed project state | Remote or local-only Git workspaces that remain independent from the host checkout and survive compute replacement |
+| Explicit outside access | Typed, reviewable grants for files, credentials, DNS, egress, ingress, engines, devices, privilege, and Kubernetes identity |
+| Human and agent collaboration | Official native Codex plus standard VS Code Dev Container attachment to the same files, processes, services, and Git state |
+| Real container development | Deliberate host-engine or environment-private-engine access, image builds, isolated registries, and Compose-style services |
+| Governed external targets | Exact k3d and AKS development targets with explicit routes, identity, namespace, RBAC, ownership, and cleanup |
+| Parallel and automated work | Headless Codex, independent environment revisions, bounded concurrency, cancellation, and reusable worker pools |
+| Anywhere communication | Slack-first Radio with threaded turns, attachments, native notifications, progress, results, steering, interruption, and named-job cancellation |
+| Durable operations | Doctor, compatibility reporting, checkpoints, exports, recovery, updates, rollback, and ownership-proven cleanup |
 
 ## Supported platforms
 
-| Native host | Local runtime | Environment |
+| Native host | Local runtime | Managed environment |
 | --- | --- | --- |
-| macOS on Apple Silicon | OrbStack or Docker Desktop | Linux arm64 |
+| macOS on Apple Silicon | OrbStack or Docker Desktop | Linux arm64 or amd64 when the image supports it |
 | macOS on Intel | OrbStack or Docker Desktop | Linux amd64 |
 | Windows 11 x64, native invocation | Docker Desktop Linux containers | Linux amd64 |
 
-Releases publish the exact tested combinations of host, runtime, Codex pair,
-environment artifact, and external target. WSL-only testing does
-not substitute for native Windows qualification. See the
-[platform capability matrix](docs/reference/platform-capability-matrix.md).
+External k3d and AKS clusters are development targets reached from these local
+environments; Spacesuit does not run its own environment inside Kubernetes.
+Radio uses the official Slack clients on iPhone, iPad, macOS, and Windows,
+while the trusted Spacesuit Radio service runs on the supported host.
+
+See the exact [platform matrix](docs/reference/platform-matrix.md).
+
+## Quick start
+
+Install the signed native Spacesuit artifact from a configured, verified
+release channel and one supported local runtime. Follow the platform setup for
+[macOS](docs/getting-started/macos.md) or
+[Windows 11](docs/getting-started/windows.md), including signature and
+checksum verification.
+
+Initialize a project, inspect the host, review the effective policy, and open
+the official Codex experience:
+
+```console
+cd path/to/project
+spacesuit doctor inspect
+spacesuit init
+spacesuit policy
+spacesuit
+```
+
+Bare `spacesuit` is exactly equivalent to `spacesuit open`: it resolves,
+creates or reuses the selected environment, verifies the Codex pair and
+boundary, and launches the unmodified official Codex TUI. `spacesuit init`
+only previews and writes its minimal project contract; it does not start an
+environment or access credentials.
+
+Authority stays in the project contract. This focused excerpt enables Radio
+while explicitly denying host-engine access:
+
+```yaml
+# Schema 1 excerpt: $defs/CapabilitiesTree
+capabilities:
+  enabled: true
+  engines:
+    enabled: false
+    host:
+      access: deny
+  radio:
+    enabled: true
+```
+
+The [first-project journey](docs/getting-started/first-project.md) contains a
+complete schema-valid configuration and the editor workflow.
+
+### Put Radio on the air
+
+<div align="center">
+  <picture>
+    <source media="(max-width: 800px)" srcset="docs/assets/spacesuit-radio-vertical.svg">
+    <img src="docs/assets/spacesuit-radio.svg" width="1200" alt="Spacesuit Radio topology: the trusted host opens outbound WSS and HTTPS connections to Slack cloud, which carries messages to ordinary Slack clients; a narrow official Codex SDK driver connects the host Radio controller to the bound project environment">
+  </picture>
+</div>
+
+1. Create a workspace-local Slack app from the supplied
+   [Spacesuit Radio manifest](docs/examples/slack-app-manifest.yaml), enable
+   Socket Mode, install it in your workspace, and invite it to one private,
+   non-Slack-Connect project channel.
+2. Store the app-level and bot tokens through host credential handles. Tokens
+   never enter the environment or `spacesuit.yaml`.
+3. Enable and start Radio locally, create a one-use pairing challenge, post it
+   in the private channel, confirm the observed immutable Slack identity
+   locally, and bind the bot-created thread to the selected environment.
+4. Send an ordinary message in that thread to start or resume a Codex turn.
+   Slack delivers the reply and its native notification on your other devices.
+
+The complete [Radio and Slack guide](docs/guides/radio-and-slack.md) defines
+the exact setup, commands, thread grammar, attachments, offline behavior, and
+privacy boundary.
+
+## One workflow, end to end
+
+Start a feature in its own managed revision. Ask Codex to run the application
+and database, reproduce a failure in a browser, inspect logs, change the code,
+and run the real test suite. Attach VS Code to the same `/workspace` to inspect
+the changes, use the language server, or stop at a breakpoint. If the project
+needs images or a deployment rehearsal, grant a private engine and registry or
+one exact external k3d or AKS target—without granting either implicitly.
+
+Leave the desk and continue in the bound Slack thread. Radio posts a receipt,
+coalesced progress, and the final result; you can follow up, steer the active
+turn, interrupt it, or cancel a named queued job. Return later and inspect the
+same Git state and operation receipts. Stop or replace compute without losing
+durable work, then checkpoint, export, or remove only the scopes you select.
 
 ## Security model and limits
 
-Codex has administrative freedom inside its development environment. Controls
-that must resist project content or agent-launched processes are enforced
-outside that environment and verified before sensitive inputs are delivered.
+Codex has broad freedom inside its development environment. Controls that must
+resist repository content or model-launched processes are enforced by trusted
+components outside that environment and verified before sensitive material is
+delivered. If a requested denial cannot be represented, enforced, and tested
+on the selected backend, Spacesuit refuses to admit the workload.
 
-Spacesuit limits undeclared access; it is not a claim of VM-grade isolation,
-host compromise protection, hostile multi-tenant security, or data-loss
-prevention. A process can use any host path, credential, engine, route, device,
-port, or external identity you deliberately grant, and Codex can send
-authorized project content to its model provider.
+Spacesuit limits undeclared access; it does not claim VM-grade isolation, host
+compromise protection, hostile multi-tenant security, deterministic model
+obedience, or data-loss prevention. A deliberately granted host path,
+credential, route, engine, device, port, or external identity carries its real
+authority.
 
-Read the [security model](docs/security/model.md),
-[known limitations](docs/security/limitations.md), and
-[responsible disclosure policy](docs/security/reporting.md).
+Radio adds Slack as a trusted provider boundary. Slack receives the plaintext
+messages, files, results, and associated metadata sent through Radio; v1 Slack
+Radio is not end-to-end encrypted. The host must be awake, online, and running
+Radio to execute or steer work. Provider outages, retention, rate limits, and
+notification settings remain Slack behavior.
+
+Read the [security model](docs/security/model.md), [authority guarantees](docs/security/authority-guarantees.md),
+and [known limitations](docs/security/limitations.md).
 
 ## Documentation
 
 - **Start:** [macOS](docs/getting-started/macos.md),
   [Windows](docs/getting-started/windows.md), and
   [your first project](docs/getting-started/first-project.md)
-- **Understand:** [how it works](docs/concepts/how-it-works.md),
+- **Understand:** [Mission Control](docs/concepts/mission-control.md),
+  [how it works](docs/concepts/how-it-works.md),
   [the Codex boundary](docs/concepts/codex-boundary.md),
-  [capabilities](docs/concepts/capability-model.md), and
-  [environments and state](docs/concepts/environments-and-state.md)
+  [capabilities and authority](docs/concepts/capabilities-and-authority.md),
+  [environments and state](docs/concepts/environments-and-state.md), and
+  [Radio](docs/concepts/radio.md)
 - **Configure:** [project configuration](docs/reference/configuration.md),
   [custom environments](docs/guides/custom-environment.md),
-  [workspaces](docs/guides/workspaces.md), and
-  [authentication and context](docs/guides/authentication-and-context.md)
-- **Control access:** [host integration](docs/guides/host-integration.md),
+  [workspaces](docs/guides/workspaces.md),
+  [authentication and Git](docs/guides/auth-and-git.md), and
+  [files, environment, and skills](docs/guides/files-environment-and-skills.md)
+- **Connect:** [Radio and Slack](docs/guides/radio-and-slack.md),
+  [host integration](docs/guides/host-integration.md),
   [network control](docs/guides/network-control.md), and
-  [platform capabilities](docs/reference/platform-capability-matrix.md)
+  [external Kubernetes targets](docs/guides/kubernetes-targets.md)
 - **Operate:** [CLI reference](docs/reference/cli.md),
   [diagnostics](docs/operations/doctor-and-diagnostics.md),
   [recovery](docs/operations/recovery.md), and
   [cleanup](docs/operations/cleanup.md)
-- **Contribute:** [contribution guide](docs/project/contributing.md) and
-  [release quality](docs/project/release-quality.md)
+- **Project:** [contribution guide](docs/project/contributing.md),
+  [release evidence](docs/project/release-evidence.md), and
+  [responsible disclosure](docs/security/reporting.md)
 
 Browse the complete [documentation index](docs/README.md).
 

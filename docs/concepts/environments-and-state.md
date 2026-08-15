@@ -20,6 +20,9 @@ keep has an explicit durability contract.
 | `environment-context` | replaceable | Redacted generated environment briefing |
 | `engine` | durable, replaceable, ephemeral | Environment-private engine state |
 | `registry` | durable, replaceable, ephemeral | Environment-private registry images and metadata |
+| `radio-state` | durable | Binding, lease, queue, cursor, and delivery records |
+| `radio-spool` | durable with bounded content TTL | Encrypted accepted ingress and pending egress user content |
+| `radio-staging` | replaceable, ephemeral | Verified inbound files and per-job result staging |
 
 Durability says what survives; it does not authorize deletion. Reset, remove,
 garbage collection, migration, and uninstall have separate scope selection and
@@ -36,9 +39,6 @@ destructive authorization.
 - **Detach** disconnects the client without implying stop or state mutation.
 - **Resume** attaches to the existing official session when compatible and
   healthy.
-- **Refresh workspace** explicitly resolves a new remote commit and previews
-  its effect; ordinary start, open, attach, and resume do not fetch or rewrite
-  managed Git state.
 - **Recreate** replaces selected replaceable resources while preserving
   declared durable scopes.
 - **Reset** previews and resets only explicitly named scopes.
@@ -50,6 +50,9 @@ actual state before deciding whether to continue, repair, or stop for review.
 An operation that could replace workspace bytes refuses dirty, unfinished, or
 unpublished Git state until it is published, checkpointed, or exported through
 an explicit reviewed path.
+
+Ordinary start, open, attach, resume, and compute replacement never fetch,
+reset, or rewrite managed Git state merely because the remote moved.
 
 ## Ownership
 

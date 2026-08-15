@@ -4,8 +4,10 @@
 
 Show a serious, self-contained development system that gives Codex the tools
 needed for real work while making every connection beyond that system explicit.
-The visual should feel capable and calm, not punitive, toy-like, militarized, or
-falsely invulnerable.
+The owner is Mission Control: local and remote paths converge on one governed
+environment, and Radio is the communication medium that keeps that relationship
+intact away from the desk. The visual should feel capable and calm, not
+punitive, toy-like, militarized, or falsely invulnerable.
 
 ## Metaphor
 
@@ -22,8 +24,8 @@ rather than an astronaut mascot or security shield.
 - Tethers and port gates show explicit connection and direction.
 - Small status lights distinguish verified path, governed connection, warning,
   and denied state without relying on color alone.
-- Diagrams use labels and simple geometry; decorative assets avoid tiny baked-
-  in explanatory text.
+- Diagrams use labels and simple geometry; decorative assets avoid tiny
+  baked-in explanatory text.
 - Diagrams use crisp fields and strokes without gradients, glow, filters,
   shadow effects, decorative stars, or generic AI imagery.
 
@@ -49,6 +51,9 @@ adds hierarchy but does not carry the helmet or collar meaning. The supplied
 color SVG has a transparent background and is optimized for cloud or other
 light surfaces. Place it on a cloud backing field when it appears on deep-space
 or similarly dark surfaces so the complete outer silhouette remains visible.
+The dark-theme placement asset repeats the canonical geometry without change
+over one cloud rounded-square field; it is a presentation variant, not a second
+mark.
 
 ## Palette
 
@@ -79,23 +84,30 @@ padlocks as the sole metaphor, exaggerated armor, or claims of invulnerability.
 
 - `spacesuit-mark.svg`: scalable helmet, collar, port, and controlled-tether
   mark.
-- `spacesuit-hero-vertical.svg`: primary README overview of native Codex, the
-  equipped Spacesuit environment, authenticated tether, and explicit
-  connections.
+- `spacesuit-mark-dark.svg`: the unchanged mark geometry on a cloud
+  rounded-square backing for dark-theme placement.
+- `spacesuit-hero-vertical.svg`: primary README overview of Mission Control,
+  the local official Codex path, Slack-first Radio, and the equipped Spacesuit
+  environment.
 - `spacesuit-architecture-vertical.svg`: primary README interaction and control
-  diagram for native interfaces, environment-side work, resolved plan, Docker
-  backend, external-target adapters, and explicit access.
+  diagram for native interfaces, environment-side work, policy compilation,
+  runtime enforcement, external-target adapters, and explicit access.
+- `spacesuit-radio-vertical.svg`: primary README Radio explanation: ordinary
+  Slack clients reach a trusted host over outbound Slack connections, then a
+  narrow official SDK driver inside the selected environment.
 - `spacesuit-hero.svg` and `spacesuit-architecture.svg`: wide companions for
   documentation and site layouts that can support their horizontal detail.
+- `spacesuit-radio.svg`: wide Radio companion for documentation and site
+  layouts.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.
 
 ## Rendering and accessibility
 
-- Primary mark checks run at 16, 24, 32, 64, 128, and the 256 px README
-  placement on light backgrounds and with the required cloud backing field on
-  dark backgrounds.
+- Primary mark checks run at 16, 24, 32, 64, 128, the 360 px README placement,
+  and 2000 px seam-inspection size on light backgrounds and with the required
+  cloud backing field on dark backgrounds.
 - Primary diagram text uses strong light/dark contrast and no external font.
   The vertical README compositions keep essential labels readable at wide and
   narrow sizes; the SVG description and README alt text carry the complete

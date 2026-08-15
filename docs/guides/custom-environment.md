@@ -2,18 +2,21 @@
 
 The environment is the developer machine Codex is allowed to control. Put the
 project's compilers, debuggers, language servers, browsers, infrastructure
-clients, test dependencies, and diagnostic tools there. Project work must not
-quietly fall back to an unrelated executable on the host.
+clients, test dependencies, and diagnostic tools there. Project work never
+quietly falls back to an unrelated executable on the host.
 
-The project expresses its ordinary developer experience with standard Dev
-Container files. Spacesuit adds the managed workspace, exact Codex harness,
-lifecycle, ownership, and configured outer boundary.
+Standard Dev Container and Compose files can describe editor and workload
+topology. `spacesuit.yaml` remains the authority contract: it selects the
+verified environment artifact, runtime graph, lifecycle, and every capability
+that crosses the boundary.
 
 ## Start with the Dev Container
 
-`spacesuit init` creates `.devcontainer/devcontainer.json` and a Spacesuit
-Compose adapter. The descriptor is intentionally compatible with the normal
-Dev Containers workflow:
+`spacesuit init` previews the selected frozen initialization template and
+writes one minimal `spacesuit.yaml` plus only that template's project-local
+extension files, without overwriting any existing path. When the selected
+template includes a Dev Containers adapter, it can produce a descriptor that
+uses ordinary Dev Containers tooling:
 
 ```jsonc
 {
@@ -38,166 +41,140 @@ Dev Containers workflow:
 }
 ```
 
-Use the descriptor for editor extensions and settings, the environment user,
-Features, lifecycle commands, and Compose service selection. Use
-`spacesuit.yaml` for the environment contract and every capability that reaches
-outside the environment.
+Use the descriptor for editor settings and attachment to the already running
+environment. Keep the managed workspace at `/workspace`; do not replace it with
+a host-checkout bind. A Dev Container or Compose declaration cannot grant a
+host path, socket, port, route, device, privilege, external network, secret, or
+cross-environment share. Contradictory provider-native intent is rejected.
 
-Spacesuit resolves the descriptor and all Compose files before starting
-Docker. A project Compose file can define useful workloads, but it cannot add a
-host bind, socket, port, route, device, privilege, external network, secret, or
-cross-environment share unless the equivalent typed capability is active.
+## Select a verified image or build
 
-The `devcontainer` service is the shared human-and-Codex environment. Keep its
-workspace at `/workspace`; Spacesuit supplies that mount from owned durable
-state. Do not add a host checkout bind.
-
-## Choose an image or a build
-
-Use an immutable image when the project already publishes a development image.
-Pin its digest and declare the supported Linux platforms. Spacesuit verifies
-the selected artifact, platform, software bill of materials, provenance, and
-vulnerability result according to the release policy before use.
-
-Use a build when the environment must be produced with the project. A build
-declares its context, Dockerfile, target, platform, cache policy, resources,
-and step-scoped secret or SSH inputs. Paths are resolved inside the context
-after symlink and reparse-point checks; traversal, device paths, and context
-escape are invalid before the builder starts.
-
-Build credentials are ephemeral inputs. They must not appear in build
-arguments, the sent context, cache records, layers, image history, logs, or
-provenance. If the selected builder cannot provide a non-persistent secret or
-SSH mechanism, the build is rejected.
-
-## Define the runtime contract
-
-The runtime section states what a ready environment looks like:
-
-- Linux user and group identity;
-- init argument vector and working directory;
-- CPU, memory, process, and storage limits;
-- required tools and version or behavior checks;
-- environment variables and explicit file projections;
-- ports and health endpoints; and
-- lifecycle class for every mutable state scope.
-
-Tool checks should test behavior that matters, not merely the presence of a
-filename. A browser tool may need its system libraries, a container client may
-need a configured private engine, and an infrastructure client may need an
-exact plugin version. Failed required checks block readiness; optional checks
-remain visible in status.
-
-## Setup hooks
-
-Hooks form an ordered dependency graph instead of one opaque shell script. A
-hook declares:
-
-- argument vector, working directory, and environment;
-- predecessors and the stage in which it runs;
-- timeout, cancellation, and log treatment;
-- whether failure blocks readiness; and
-- a bounded retry rule only when the action is explicitly idempotent.
-
-Typical stages prepare the workspace, install project dependencies, migrate a
-local service, or verify a toolchain. Independent hooks may run concurrently.
-A failed or interrupted external action is never guessed to be safe to repeat;
-recovery shows the last acknowledged step and its configured retry behavior.
-
-Repository-controlled hooks run with environment workload authority. They do
-not receive additional host paths, credentials, engine access, or routes just
-because they run during setup.
-
-## Services and health
-
-Services describe long-running development dependencies such as databases,
-queues, emulators, and local web applications. Each service declares its
-command, dependencies, resources, environment, network scope, secret and
-volume references, readiness and liveness checks, restart behavior, and state
-retention.
-
-Required services must become healthy before Codex starts. Optional services
-can fail without blocking the environment, but their failure remains visible.
-A service can use a named shared network only when a matching active grant
-exists under `capabilities.sharing`; service configuration cannot create that
-authority itself.
-
-Compose is the natural project-level representation for many service stacks:
+A prebuilt environment names one immutable digest, both required Linux
+platforms, and mandatory SBOM, provenance, and vulnerability-scan
+verification. A complete minimal environment section looks like this:
 
 ```yaml
-services:
-  devcontainer:
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_started
-
-  postgres:
-    image: postgres:17
-    environment:
-      POSTGRES_DB: acme
-    healthcheck:
-      test: [CMD-SHELL, "pg_isready -U postgres"]
-      interval: 2s
-      timeout: 2s
-      retries: 30
-    volumes:
-      - database:/var/lib/postgresql/data
-
-  redis:
-    image: redis:7-alpine
-
-volumes:
-  database: {}
+# Schema 1 excerpt: $defs/EnvironmentConfiguration
+environment:
+  image:
+    kind: image
+    image:
+      reference: registry.example.test/spacesuit/acme-api
+      digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    verification:
+      sbom: true
+      provenance: true
+      vulnerabilityScan: true
+  runtime:
+    user: developer
+    init:
+      - /sbin/tini
+      - --
+    resources:
+      cpuMilli: 2000
+      memoryBytes: 4294967296
+      processLimit: 1024
+      storageBytes: 21474836480
+  tools:
+    - id: node
+      kind: runtime
+      version: 24.x
+      check: [node, --version]
+  hooks:
+    hooks: []
+    edges: []
+  caches: []
+  services: []
 ```
 
-Spacesuit rewrites outer Compose identities so the `main` and
-`feature/payments` environments can each use a service named `postgres`, an
-internal port `5432`, and a volume named `database` without colliding. The
-resolved plan records the service, network, volume, state class, health gate,
-and every effective capability.
+A project build instead declares a context, context-contained forward-slash
+Dockerfile path, optional target, both platforms, cache policy, build-secret
+and SSH mounts, resource bounds, and verification. Absolute, drive, UNC,
+device, backslash, traversal, symlink-escape, and reparse-point-escape
+Dockerfile paths fail before the builder or any secret source is touched.
 
-Environment network policy applies to all selected service origins, not only
-the primary `devcontainer` process. If the selected backend can restrict the
-primary container but not a required sidecar, a denial claim that depends on
-that restriction is unavailable and start fails.
+Build credentials use opaque step-scoped BuildKit channels. They never appear
+in build arguments, context files, layers, image history, caches, logs,
+diagnostics, or provenance.
 
-## Caches and persistent state
+## Define tools and runtime
 
-Dependency caches and build-cache imports are private to an environment unless
-they reference an enabled named sharing grant. Caches are replaceable: losing
-one may cost time but must not lose source work. Database or emulator data is
-`service-state` and may be durable, replaceable, or ephemeral.
+The runtime fixes the Linux user, init argv, and CPU, memory, process, and
+storage limits. Each tool requirement names its kind, expected version, and an
+argv check executed in the environment. A required check that fails blocks
+readiness; the host executable with the same name is irrelevant.
 
-Do not use a cache as the only copy of user work. In a dedicated environment,
-the workspace and Codex session are distinct durable scopes and are never
-reset as part of worker reuse. A reusable worker instead receives fresh
-lease-scoped ephemeral workspace and session state; those lease scopes are
-removed after required results are published or exported. Only explicitly
-resettable reusable compute, cache, overlay, and service layers are reset.
+Codex may administer the environment as root or through passwordless elevation
+when the resolved runtime and privilege contract permits it. That authority is
+reported and remains inside the outer environment boundary.
 
-## Development and test parity
+## Order setup with hooks
 
-The same environment definition drives interactive Codex, headless work,
-arbitrary project commands, tool checks, and automated validation. That makes
-differences explicit: a headless run can choose a new disposable compute
-instance, but it cannot silently use a different tool image or authority tree.
+Hooks form a closed dependency graph. Each hook declares an ID, lifecycle
+phase, argv, environment working directory, projected environment bindings,
+positive timeout, failure disposition, retry policy, bounded redacted or
+discarded logging, and cancellation signal with grace period. Edges declare
+`before` and `after` IDs.
 
-Multiple project revisions may use identical internal service names and ports.
-Spacesuit assigns collision-free outer identities, networks, and host ports so
-the instances remain independent unless sharing was configured deliberately.
+The phases are `pre-create`, `post-create`, `start`, `ready`, `stop`, and
+`reset`. A bounded automatic retry is valid only for an explicitly idempotent
+hook. Repository-controlled hooks run with ordinary environment authority and
+receive no extra host paths, credentials, engine, route, device, or privilege
+because they run during setup.
+
+## Model services explicitly
+
+Every service has an immutable image, argv, projected environment bindings,
+dependencies, required/optional readiness, typed health check, private or
+granted shared-service-network scope, startup and shutdown bounds, retry rule,
+resource limits, service-state retention, volume references, and secret
+references.
+
+Required services must become healthy before Codex attaches. Environment
+network policy covers every service origin, not only the primary container. A
+service may reference a shared network only through a matching active named
+`capabilities.sharing.serviceNetworks` grant; the service record cannot create
+that authority.
+
+Spacesuit assigns collision-free outer identities so independent environments
+can use the same internal service names and ports without joining networks or
+state. Provider-native volumes remain environment-owned. There is no
+shared-volume or shared-registry capability.
+
+## Caches and durable state
+
+Runtime caches are replaceable or ephemeral and must be credential-free. They
+are environment-private unless they reference an active named
+`capabilities.sharing.caches` grant. Build-cache imports can similarly use a
+named import grant, while exports remain private.
+
+Do not use a cache as the only copy of source work. Workspace, Codex session,
+service state, private-engine state, registry state, runtime overlay, copied
+inputs, and the host-owned controller journal are separate lifecycle scopes.
+Retention does not authorize deletion; reset and removal still require exact
+scope, ownership proof, preview, and authorization.
+
+## One definition for every workflow
+
+Interactive Codex, official headless Codex, `spacesuit exec`, IDE attachment,
+tool checks, and automated validation all use the same accepted environment.
+Parallel revisions receive independent resources and outer identities unless
+one of the supported named sharing leaves is explicitly enabled.
 
 ## When creation fails
 
-Failures are reported by stage: artifact verification, build, tool check, hook,
-service health, resource allocation, policy realization, or denial probe.
-Every successful mutation has an ownership receipt. A partial creation remains
-inspectable and recoverable; it is never described as ready.
+Failures identify the exact stage: artifact verification, build, tool check,
+hook, service health, resource allocation, policy realization, or denial probe.
+Every successful mutation has an ownership receipt. Partial creation remains
+inspectable and recoverable; it is never reported as ready.
 
-Use `spacesuit inspect` to compare the requested environment with realized
-resources, `spacesuit logs` for bounded controller and workload lifecycle
-events, and `spacesuit recover` after an interrupted mutation.
+Use `spacesuit policy` to review requested and effective authority,
+`spacesuit status --format json` to compare accepted and realized state,
+`spacesuit logs` for bounded controller and workload lifecycle events, and
+`spacesuit recover inspect` after an interrupted mutation.
 
 See [Dev Containers and VS Code](dev-containers-and-vscode.md),
 [configuration](../reference/configuration.md),

@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1170" role="img" aria-labelledby="title desc">
+  <title id="title">Vertical Spacesuit Radio path through Slack</title>
+  <desc id="desc">The owner uses an ordinary Slack client. Slack stores the private channel and can access its content. The trusted host opens outbound Socket Mode and Web API connections over TCP port 443, then its Radio connector relays work to the official Codex SDK driver inside the governed project environment. Spacesuit needs no inbound listener, VPN, hosted Spacesuit cloud, or custom client.</desc>
+
+  <defs>
+    <marker id="arrow-cyan" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M1 1l10 5-10 5z" fill="#4CD7E8"/>
+    </marker>
+    <marker id="arrow-lime" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M1 1l10 5-10 5z" fill="#B8F05A"/>
+    </marker>
+  </defs>
+
+  <style>
+    .lane{font:700 20px system-ui,sans-serif;letter-spacing:2.5px;fill:#40526B}
+    .heading{font:700 28px system-ui,sans-serif;fill:#09111F}
+    .label{font:650 22px system-ui,sans-serif;fill:#09111F}
+    .small{font:20px system-ui,sans-serif;fill:#40526B}
+    .caption{font:700 20px system-ui,sans-serif;letter-spacing:1.3px;fill:#40526B}
+    .card{fill:#FFFFFF;stroke:#91A4BE;stroke-width:3}
+    .duplex{fill:none;stroke:#4CD7E8;stroke-width:5;stroke-linecap:round;marker-start:url(#arrow-cyan);marker-end:url(#arrow-cyan)}
+  </style>
+
+  <rect width="640" height="1170" rx="30" fill="#F5F8FC"/>
+  <text class="lane" x="40" y="52">RADIO · OPTIONAL</text>
+
+  <g aria-label="Mission Control through Slack clients">
+    <rect class="card" x="40" y="74" width="560" height="184" rx="26"/>
+    <text class="heading" x="70" y="118">Mission Control</text>
+    <text class="small" x="70" y="151">phone · tablet · desktop</text>
+
+    <rect x="70" y="174" width="210" height="58" rx="15" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="3"/>
+    <text class="label" x="96" y="211">Slack client</text>
+    <text class="caption" x="314" y="195">TASK · STEER</text>
+    <text class="caption" x="314" y="224">INTERRUPT</text>
+  </g>
+
+  <path class="duplex" d="M320 258v60"/>
+
+  <g aria-label="Slack provider boundary">
+    <rect x="40" y="318" width="560" height="204" rx="26" fill="#FFFFFF" stroke="#91A4BE" stroke-width="4" stroke-dasharray="9 8"/>
+    <text class="heading" x="70" y="364">Slack cloud</text>
+    <text class="small" x="70" y="397">private channel · threads</text>
+    <path d="M70 421h500" stroke="#D8E0EA" stroke-width="3"/>
+    <text class="caption" x="70" y="454">PROVIDER DISCLOSURE</text>
+    <text x="70" y="484" font-family="system-ui,sans-serif" font-size="22" font-weight="650" fill="#FF786B">Slack can read content</text>
+    <text class="small" x="70" y="513">not end-to-end encrypted</text>
+  </g>
+
+  <path d="M286 610v-88" fill="none" stroke="#B8F05A" stroke-width="4" stroke-linecap="round" marker-end="url(#arrow-lime)"/>
+  <path class="duplex" d="M354 522v88"/>
+  <text class="caption" x="70" y="570">HOST OPENS WSS + HTTPS · TCP 443</text>
+
+  <g aria-label="Host-owned Radio connector">
+    <rect x="40" y="610" width="560" height="204" rx="28" fill="#14233A" stroke="#91A4BE" stroke-width="4"/>
+    <text x="70" y="655" font-family="system-ui,sans-serif" font-size="28" font-weight="700" fill="#F5F8FC">Trusted host</text>
+    <text x="70" y="688" font-family="system-ui,sans-serif" font-size="20" fill="#91A4BE">owner-controlled · secrets stay local</text>
+
+    <rect x="70" y="716" width="500" height="70" rx="15" fill="#09111F" stroke="#4CD7E8" stroke-width="3"/>
+    <path d="M100 737h23v23h-23zM105 731h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
+    <text x="140" y="746" font-family="system-ui,sans-serif" font-size="22" font-weight="650" fill="#F5F8FC">Radio connector</text>
+    <text x="140" y="775" font-family="system-ui,sans-serif" font-size="20" fill="#91A4BE">receipts · questions · results</text>
+  </g>
+
+  <rect x="302" y="842" width="36" height="40" rx="10" fill="#F5F8FC" stroke="#B8F05A" stroke-width="5"/>
+  <path d="M310 878v-56" fill="none" stroke="#4CD7E8" stroke-width="5" stroke-linecap="round" marker-end="url(#arrow-cyan)"/>
+  <path d="M330 822v56" fill="none" stroke="#4CD7E8" stroke-width="5" stroke-linecap="round" marker-end="url(#arrow-cyan)"/>
+
+  <g aria-label="Official Codex SDK driver inside the environment">
+    <rect x="40" y="886" width="560" height="188" rx="32" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="5"/>
+    <text class="heading" x="70" y="932">Project environment</text>
+    <text class="small" x="70" y="964">same governed boundary</text>
+
+    <rect class="card" x="70" y="986" width="228" height="62" rx="15"/>
+    <path d="M100 1005h23v23h-23zM105 999h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
+    <text class="label" x="140" y="1023">SDK driver</text>
+
+    <path d="M298 1017h44" stroke="#40526B" stroke-width="4"/>
+    <rect class="card" x="342" y="986" width="228" height="62" rx="15"/>
+    <circle cx="372" cy="1017" r="8" fill="#B8F05A"/>
+    <text class="label" x="393" y="1024">Codex + tools</text>
+  </g>
+
+  <g aria-label="No network setup owned by Spacesuit">
+    <rect x="40" y="1086" width="190" height="70" rx="27" fill="#FFFFFF" stroke="#91A4BE" stroke-width="2.5"/>
+    <text class="label" x="135" y="1116" text-anchor="middle">No inbound</text>
+    <text class="label" x="135" y="1142" text-anchor="middle">listener</text>
+    <rect x="250" y="1094" width="140" height="54" rx="27" fill="#FFFFFF" stroke="#91A4BE" stroke-width="2.5"/>
+    <text class="label" x="320" y="1128" text-anchor="middle">No VPN</text>
+    <rect x="410" y="1086" width="190" height="70" rx="27" fill="#FFFFFF" stroke="#91A4BE" stroke-width="2.5"/>
+    <text class="small" x="505" y="1116" text-anchor="middle">No Spacesuit</text>
+    <text class="small" x="505" y="1142" text-anchor="middle">cloud or client</text>
+  </g>
+</svg>

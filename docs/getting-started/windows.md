@@ -1,10 +1,6 @@
 # Windows
 
-> [!NOTE]
-> This page defines the target Windows support contract. No installable or
-> qualified Spacesuit release exists yet; see [product status](../project/status.md).
-
-The finished Spacesuit product runs as a native Windows 11 x64 process. The
+Spacesuit runs as a native Windows 11 x64 process. The
 official Codex client also runs natively when the native Codex path is
 selected. Development environments use Docker Desktop in Linux-container
 mode. Running only the client or controller inside WSL is a different host
@@ -18,10 +14,10 @@ boundary and is not treated as native Windows behavior.
 - For the native Codex path, the official Codex client or permission for
   Spacesuit to acquire the selected verified release.
 - For the editor path, VS Code and the Dev Containers extension.
-- For an environment-side agent path, the selected official CLI in the project
-  image.
 - Access to configured Git remotes, registries, package sources, and external
   targets.
+- For Radio, a Slack client on any device plus permission to install a
+  workspace-local app.
 
 ## Native path handling
 
@@ -46,8 +42,8 @@ a host path.
 ## First open
 
 1. Verify the signed Spacesuit artifact and checksum.
-2. Run `spacesuit init`; review `spacesuit.yaml` and the generated
-   `.devcontainer/` entry point.
+2. Run `spacesuit init` and review its complete preview and generated project
+   contract.
 3. Select Docker Desktop's Linux context.
 4. Run preflight to verify container mode, path sharing, storage, networking,
    engine endpoints, and inspection support.
@@ -55,8 +51,8 @@ a host path.
 6. Run `spacesuit start` to create the managed workspace and environment.
 7. Confirm required denial probes before credentials are delivered.
 8. Choose one interface or several: reopen VS Code in the Dev Container, run
-   `spacesuit open` in native PowerShell or Windows Terminal for native Codex,
-   or attach a TTY to an environment-side agent CLI.
+   bare `spacesuit` in native PowerShell or Windows Terminal for native Codex,
+   or bind Slack Radio.
 
 ## Docker engine endpoints
 
@@ -84,5 +80,6 @@ not process names alone.
 
 See [first project](first-project.md),
 [Dev Containers and VS Code](../guides/dev-containers-and-vscode.md),
+[Radio and Slack](../guides/radio-and-slack.md),
 [host integration](../guides/host-integration.md), and
 [troubleshooting](../operations/troubleshooting.md).
