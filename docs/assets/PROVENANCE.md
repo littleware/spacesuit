@@ -15,12 +15,12 @@ copied for composition, geometry, palette, type, or iconography.
 | --- | --- | --- | --- | --- | --- |
 | `spacesuit-mark.svg` | Primary scalable mark | Hand-authored SVG geometry | None | Apache-2.0 with the repository | Embedded title and description; shape meaning does not depend on color |
 | `spacesuit-mark-dark.svg` | Dark-theme mark placement | Exact primary-mark geometry over one hand-authored cloud backing field | None | Apache-2.0 with the repository | Embedded title and description; backing preserves the complete silhouette on dark surfaces |
-| `spacesuit-hero-vertical.svg` | Primary README hero | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
-| `spacesuit-hero.svg` | Wide hero companion | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
-| `spacesuit-architecture-vertical.svg` | Primary README architecture explanation | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
-| `spacesuit-architecture.svg` | Wide architecture companion | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
-| `spacesuit-radio-vertical.svg` | Primary README Radio topology | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful README alt text |
-| `spacesuit-radio.svg` | Wide Radio topology companion | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
+| `spacesuit-hero-vertical.svg` | Narrow Mission Control documentation overview | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful documentation alt text |
+| `spacesuit-hero.svg` | Wide Mission Control documentation overview | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
+| `spacesuit-architecture-vertical.svg` | Narrow architecture documentation explanation | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful documentation alt text |
+| `spacesuit-architecture.svg` | Wide architecture documentation explanation | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
+| `spacesuit-radio-vertical.svg` | Narrow Radio documentation topology | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful documentation alt text |
+| `spacesuit-radio.svg` | Wide Radio documentation topology | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
 
 Authoring environment: original plain-text SVG geometry edited in a dedicated
 Spacesuit documentation worktree from the local visual brief. Raster previews
@@ -51,8 +51,8 @@ working-tree hashes without changing the committed sources.
   animation dependency.
 - Shape, label, and line style preserve meaning without relying on color.
 - Canonical sources remain editable and render without clipping. Responsive
-  wide and narrow compositions preserve the hierarchy and essential labels at
-  their intended README sizes.
+  wide and narrow compositions preserve the hierarchy and essential labels in
+  their focused documentation contexts.
 - The transparent primary mark is reviewed at 16, 24, 32, 64, 96, 128, its
   360 px README placement, and 2000 px seam-inspection size. The dark-theme
   placement repeats the exact mark paths over a cloud backing field and is

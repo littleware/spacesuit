@@ -5,6 +5,13 @@ equip the agent, set its outer authority, observe the work, and intervene when
 needed. It spans every supported control surface without becoming another
 runtime component or agent client.
 
+<div align="center">
+  <picture>
+    <source media="(max-width: 800px)" srcset="../assets/spacesuit-hero-vertical.svg">
+    <img src="../assets/spacesuit-hero.svg" width="1280" alt="Spacesuit gives Codex a fully equipped managed development environment inside an explicit authority boundary, with the owner directing work locally or through Radio in Slack">
+  </picture>
+</div>
+
 ## What the owner controls
 
 The owner chooses:

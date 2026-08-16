@@ -86,19 +86,18 @@ padlocks as the sole metaphor, exaggerated armor, or claims of invulnerability.
   mark.
 - `spacesuit-mark-dark.svg`: the unchanged mark geometry on a cloud
   rounded-square backing for dark-theme placement.
-- `spacesuit-hero-vertical.svg`: primary README overview of Mission Control,
+- `spacesuit-hero-vertical.svg`: narrow documentation overview of Mission Control,
   the local official Codex path, Slack-first Radio, and the equipped Spacesuit
   environment.
-- `spacesuit-architecture-vertical.svg`: primary README interaction and control
+- `spacesuit-architecture-vertical.svg`: narrow architecture and control
   diagram for native interfaces, environment-side work, policy compilation,
   runtime enforcement, external-target adapters, and explicit access.
-- `spacesuit-radio-vertical.svg`: primary README Radio explanation: ordinary
+- `spacesuit-radio-vertical.svg`: narrow Radio explanation: ordinary
   Slack clients reach a trusted host over outbound Slack connections, then a
   narrow official SDK driver inside the selected environment.
-- `spacesuit-hero.svg` and `spacesuit-architecture.svg`: wide companions for
-  documentation and site layouts that can support their horizontal detail.
-- `spacesuit-radio.svg`: wide Radio companion for documentation and site
-  layouts.
+- `spacesuit-hero.svg`, `spacesuit-architecture.svg`, and
+  `spacesuit-radio.svg`: wide companions for focused documentation and site
+  layouts that can support their horizontal detail.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.
@@ -109,9 +108,9 @@ documentation, terminal, and release surfaces.
   and 2000 px seam-inspection size on light backgrounds and with the required
   cloud backing field on dark backgrounds.
 - Primary diagram text uses strong light/dark contrast and no external font.
-  The vertical README compositions keep essential labels readable at wide and
-  narrow sizes; the SVG description and README alt text carry the complete
-  meaning.
+  The vertical documentation compositions keep essential labels readable at
+  narrow sizes; the SVG description and adjacent Markdown alt text carry the
+  complete meaning.
 - SVG titles and descriptions explain relationships that are not obvious from
   the adjacent prose.
 - Markdown alt text describes meaning rather than repeating filenames.

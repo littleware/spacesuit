@@ -7,15 +7,12 @@ Spacesuit-hosted cloud service.
 
 ## The v1 connection
 
-```mermaid
-flowchart LR
-  U["Owner in Slack"] <-->|"thread messages, files, notifications"| S["Slack cloud"]
-  S <-->|"outbound WSS + HTTPS"| R["Trusted host Radio controller"]
-  R <-->|"private authenticated control channel"| D["Official Codex SDK driver"]
-  D --> C["Codex thread + tools inside the environment"]
-  P["Accepted resolved plan"] --> R
-  P --> D
-```
+<div align="center">
+  <picture>
+    <source media="(max-width: 800px)" srcset="../assets/spacesuit-radio-vertical.svg">
+    <img src="../assets/spacesuit-radio.svg" width="1200" alt="Spacesuit Radio topology: the trusted host opens outbound WSS and HTTPS connections to Slack cloud, which carries messages to ordinary Slack clients; a narrow official Codex SDK driver connects the host Radio controller to the bound project environment">
+  </picture>
+</div>
 
 The owner creates a workspace-local Slack app from the supplied manifest. The
 host controller stores its tokens in the operating-system credential store,

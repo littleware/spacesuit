@@ -20,44 +20,12 @@ model gateway, or hosted control plane.
 
 ## System topology
 
-```mermaid
-flowchart TB
-  subgraph MC["MISSION CONTROL"]
-    C["Official native Codex"]
-    V["VS Code"]
-    U["Slack clients"]
-  end
-
-  U <--> S["Slack cloud"]
-
-  subgraph H["TRUSTED HOST"]
-    N["Native controller"]
-    B["Official Codex session bridge"]
-    R["Radio connector"]
-  end
-
-  C <--> B
-  V --> N
-  S <-->|"host-initiated WSS + HTTPS"| R
-
-  subgraph E["MANAGED PROJECT ENVIRONMENT"]
-    CH["Official Codex harness"]
-    RD["Official Codex SDK driver"]
-    W["/workspace + tools + services + tests"]
-    CH --> W
-    RD --> CH
-  end
-
-  B <--> CH
-  N --> E
-  R <--> RD
-
-  Y["spacesuit.yaml"] --> P["Typed redacted resolved plan"]
-  P --> N
-  N --> A["Runtime and resource adapters"]
-  A --> E
-  E -->|"only explicit grants"| X["Host inputs · network · engines · targets"]
-```
+<div align="center">
+  <picture>
+    <source media="(max-width: 800px)" srcset="../assets/spacesuit-architecture-vertical.svg">
+    <img src="../assets/spacesuit-architecture.svg" width="1280" alt="Spacesuit architecture: official Codex, VS Code, and optional Slack Radio converge on one managed environment, while the native controller compiles spacesuit.yaml into a verified plan enforced by the selected runtime and explicit resource adapters">
+  </picture>
+</div>
 
 Slack is a provider boundary, not a direct route into the environment. The
 Radio connector retains Slack credentials on the trusted host and talks to an
