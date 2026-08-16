@@ -86,7 +86,8 @@ workspaces; later Git movement is ordinary work inside that admitted boundary.
 `codex.version` defaults to `latest`. Otherwise it is one exact SemVer such as
 `1.2.3`; ranges, partial versions, `v` prefixes, and channels are invalid.
 Each new session resolves the selector once to an exact verified official
-native-client/Linux-harness pair.
+in-environment official app-server/runtime and generated public protocol
+schema.
 
 ## Environment
 
@@ -109,9 +110,40 @@ capability tree, and contradictory intent is rejected.
 ## Capability tree
 
 `capabilities.enabled` and `capabilities.engines` are required. The host-engine
-decision is always explicit `allow` or `deny`, even when the engine family is
-disabled. Every other omitted family resolves disabled. A disabled ancestor
+decision is always explicit `deny`, `mediated`, or `raw`, even when the engine
+family is disabled. Every other omitted family resolves disabled. A disabled ancestor
 suppresses all descendants without changing their authored meaning.
+
+The frozen `spacesuit init` template explicitly enables the engine family and
+selects raw access to the selected backend's host container-engine endpoint. This is a
+convenience choice written visibly into the generated file, not an implicit
+schema, runtime, or provider default. It grants host-administrative container
+authority and must appear that way in `spacesuit policy`.
+
+For a strict configuration with no host container-engine access, author the
+denial and remove the endpoint:
+
+```yaml
+# Schema 1 excerpt; not a complete spacesuit.yaml.
+capabilities:
+  enabled: true
+  engines:
+    enabled: false
+    host:
+      access: deny
+```
+
+`mediated` exposes only Spacesuit's closed native operations. It is not a
+Docker socket or compatible API. Every requested child is validated, attached
+to the governed network policy, externally verified, and only then started.
+All raw engine transports must remain unreachable.
+
+If an environment-private engine is needed without host-engine access, keep
+`engines.enabled: true`, keep `host.access: deny`, and configure the separate
+`private` decision. A host denial is called enforced only after every
+applicable workload origin fails current socket, named pipe, TCP endpoint,
+vsock path, runtime API, proxy, credential, environment indirection, and
+alternate control path probes.
 
 The closed v1 families are:
 
@@ -154,7 +186,8 @@ capabilities:
 This grant only permits the plan-bound Radio component. Slack credentials,
 pairing, binding, provider IDs, and service lifecycle remain host-local state
 and never appear in `spacesuit.yaml`. Slack content cannot enable Radio or
-change any other capability.
+change any other capability. The explicit host-engine denial in this excerpt
+also demonstrates that Radio does not depend on host engine access.
 
 ## Inputs, context, and secrets
 
@@ -256,9 +289,11 @@ environment:
 capabilities:
   enabled: true
   engines:
-    enabled: false
+    enabled: true
     host:
-      access: deny
+      access: raw
+      endpoint:
+        kind: selected-backend
 lifecycle:
   compute: replaceable
   workspace: durable
@@ -276,8 +311,11 @@ concurrency:
   pools: []
 ```
 
-The example deliberately denies host-engine access and omits every optional
-capability family, including Radio.
+This example matches the generated initialization default. It explicitly
+selects raw access to the selected host container engine and therefore grants broad
+host-administrative container authority. It omits every other optional
+capability family, including Radio. Use the strict denial excerpt above when
+that engine authority is not wanted.
 
 ## Validation and policy output
 

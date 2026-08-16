@@ -2,7 +2,7 @@
 
 This page documents the Spacesuit host-control contract `1.0.0`. `spacesuit`
 is a native host controller: it resolves and verifies an environment, then
-uses the official Codex client and environment-side components. It does not
+uses the official Codex client and environment-side app-server. It does not
 replace the Codex terminal interface or provide a generic host-side agent
 runner.
 
@@ -19,7 +19,8 @@ spacesuit open
 
 Inside an initialized project, bare `spacesuit` is exactly the same operation
 as `spacesuit open`: both discover the same project, create or reuse the same
-environment, and open the official Codex TUI through the same verified path.
+environment, and open the official Codex Remote TUI through the same verified
+path when that surface is selected.
 
 ```text
 spacesuit init
@@ -42,6 +43,13 @@ Codex.
 | `spacesuit stop` | Stop selected compute while retaining state according to its declared disposition. |
 | `spacesuit reconnect` | Reconnect to the same compatible session while enforcement remains verified. |
 | `spacesuit reconcile` | Reconcile declared and observed owned resources for the selected environment. |
+
+For a restricted local start, the controller creates one persistent primary
+container behind closed admission. It runs and removes a pinned short-lived
+setup helper before releasing project execution or credentials. No persistent
+controller, firewall, DNS, gateway, or engine mediation sidecar container is
+created; policy DNS and pass-through routing stay in the native host
+controller. A required provider cell that cannot prove this sequence fails.
 
 The optional project-local `codex` shim is off by default. When explicitly
 activated for one project, it delegates byte-for-byte to
@@ -68,6 +76,12 @@ host runner.
 Read-only operations do not start a runtime to improve the result. Missing
 required facts remain null or unverified; stale receipts are never presented
 as current success.
+
+`status`, `policy`, and `doctor inspect` expose the one-primary-container
+topology, departed setup-helper proof, namespace-scoped policy identity, native
+host DNS and gateway health, and raw, mediated, or denied engine disposition.
+Raw host-engine access is expanded authority and voids verified policy
+containment.
 
 ## Synchronization, state, and recovery
 
@@ -133,7 +147,12 @@ silently installs an update. See
 
 Radio is an opt-in local operation family. Slack is the v1 transport, using an
 owner-created Slack app, outbound Socket Mode/Web API connections, and an
-official Codex SDK driver inside the selected environment.
+official Codex app-server inside the selected environment. The native Rust
+controller drives app-server standard input and output over backend exec/attach
+when Remote is off, so Radio requires no app-server listener. When official
+Codex Remote is enabled, a controller-owned authenticated backend raw tunnel
+exposes its WebSocket only on host loopback as a separate protected transport,
+with no container port publication or general forwarding path.
 
 | Command | Scope | Effect |
 | --- | --- | --- |
@@ -141,8 +160,8 @@ official Codex SDK driver inside the selected environment.
 | `spacesuit radio start` | Global | Start the user-scoped connector and establish a healthy outbound provider connection. |
 | `spacesuit radio pair-begin` | Global | Create a cryptographically random, one-use 12-character challenge that expires after five minutes. |
 | `spacesuit radio pair-confirm` | Global | Locally review and atomically confirm the one immutable Slack installation, owner, and private non-Connect channel candidate. |
-| `spacesuit radio bind` | Environment | Bind a new bot-authored thread to one project, environment, accepted plan, driver, and fenced writer lease. |
-| `spacesuit radio status` | Global | Show redacted connector, pairing, binding, queue, spool, environment, and reconciliation health. |
+| `spacesuit radio bind` | Environment | Bind a new bot-authored Slack thread to one project, environment, accepted plan, canonical app-server thread, and fenced controller lease. |
+| `spacesuit radio status` | Global | Show redacted connector, pairing, binding, app-server transport and server-request capability, active controller generation, queue, spool, environment, and reconciliation health. |
 | `spacesuit radio unbind` | Environment | Remove one exact binding without altering environment authority. |
 | `spacesuit radio stop` | Global | Stop the connector without deleting retained Radio state. |
 | `spacesuit radio disable` | Global | Disable dispatch while retaining owned state and its OS-stored content key. |
@@ -153,6 +172,12 @@ Only `bind` consumes an accepted environment-plan fingerprint; `bind` and
 `unbind` are the only environment-scoped Radio actions. Only `uninstall`
 requires destructive authorization. Slack events and agent processes cannot
 invoke this lifecycle surface.
+
+Radio and official Codex Remote continue the same app-server thread. Handoff is
+a controller state transition, not transcript copying or a new Codex session.
+The fenced lease serializes active turns, supported app-server questions and
+inner approvals, steer, interrupt, and cancellation across both surfaces.
+Handoff requires no active turn or pending app-server request.
 
 ## Destructive authorization
 

@@ -6,18 +6,40 @@ host/runtime/target controls are the primary boundary; restrictions implemented
 only inside a workload that Codex controls are not treated as durable security
 claims.
 
+The official Codex app-server, workspace, tools, and primary project processes
+run inside the managed environment. Every claimed firewall, DNS, credential,
+engine, ingress, and external-target restriction is enforced by a trusted host,
+backend-VM, runtime, provider, or namespace-scoped kernel layer outside workload
+authority.
+
+The ordinary restricted realization keeps one persistent primary environment
+container and no persistent controller, firewall, DNS, gateway, or engine
+mediation sidecar container. A pinned short-lived setup helper installs and
+proves the complete namespace-scoped kernel policy while project execution and
+credentials remain blocked, then drops every handle, exits, and is removed.
+The primary container lacks the capabilities, namespaces, devices, raw engine
+path, and writable enforcement state required to alter that policy.
+
+Policy-aware DNS and pass-through gateway logic run in bounded native host
+controller components. Hostname grants traverse that gateway; direct upstream
+packets are admitted only for explicit IP or CIDR grants. Every required
+provider cell must inspect and negatively test the complete realization. A cell
+that cannot prove it fails instead of weakening the restriction. The kernel or
+provider data plane stays default-deny, or removes connectivity, if the
+controller, resolver, gateway, inspector, or health path fails.
+
 This is a practical blast-radius model, not a promise of escape-proof isolation.
 
 ## Threat model
 
 Assume that any workload may behave maliciously or be induced to do so:
 
-- the official harness and direct agent tools;
+- the official app-server and direct agent tools;
 - shell commands, compilers, package managers, tests, and build steps;
 - repository instructions, dependency scripts, generated code, and tool output;
 - setup hooks, services, browsers, MCP servers, and private-engine workloads;
 - official subagents and subordinate project processes; and
-- content received from source hosts, registries, packages, and targets; and
+- content received from source hosts, registries, packages, and targets;
 - Slack messages, attachments, display text, and provider events when Radio is
   enabled, even when the paired account is authorized.
 
@@ -29,20 +51,22 @@ not trusted owner instructions and cannot grant capabilities.
 Spacesuit trusts the owner-controlled native binary and configuration, native
 host operating system, selected local runtime and its isolation mechanisms,
 kernel or hypervisor beneath the environment, storage and path enforcement,
-network enforcement, credential providers, and configured external-target
-control plane.
+pinned setup-helper artifact and provider admission path, native policy DNS
+and gateway components, network enforcement, credential providers, and
+configured external-target control plane.
 
 When Radio is enabled, the trusted computing base also includes the host-side
 Radio controller, its operating-system credential store and private state, the
 authenticated local controller channel, Slack for provider identity and
-delivery, and the accepted official Codex SDK interface. Slack is trusted to
-deliver the provider service, not to enforce the Spacesuit environment policy.
+delivery, and the accepted official Codex app-server interface. Slack is
+trusted to deliver the provider service, not to enforce the Spacesuit
+environment policy.
 
 For a Kubernetes target, relevant API, admission, RBAC, identity, CNI, and
 route enforcement are also trusted. A compromise or defect in these components
 may invalidate the boundary.
 
-The official Codex client/harness pair is trusted for protocol compatibility
+The official Codex client/app-server pair is trusted for protocol compatibility
 and authentication handling, but its project-execution side remains inside the
 workload boundary and is not trusted to enforce host denials against itself.
 
@@ -129,6 +153,20 @@ choices when explicitly configured and supported, but its authority report
 states their consequences and residual risk instead of assigning a comforting
 mode label.
 
+An unrestricted raw engine endpoint is expanded authority and voids any
+verified policy-containment verdict. A mediated endpoint is
+containment-eligible only when its native host implementation exposes closed
+typed operations, constrains every relevant operation, governs every created
+workload before start, remains inspectable, and passes current negative tests.
+Merely proxying an engine API without proving those properties does not narrow
+the grant.
+
+The initialization template explicitly selects raw host-engine access as its
+generated convenience default, so that environment carries the host-engine
+limitation above. The strict configuration explicitly denies it and is
+admitted only while the outer boundary and negative probes prove every
+applicable workload origin cannot reach an equivalent engine control path.
+
 ## Security properties and non-properties
 
 Spacesuit is designed to provide least-authority configuration, deterministic
@@ -142,8 +180,25 @@ to an allowed destination, or make an external administrator identity narrow.
 Slack Radio is not end-to-end encrypted. Slack receives the plaintext content
 and metadata intentionally sent through it. The environment receives only the
 authorized prompt and verified staged attachment bytes through the narrow
-driver/projection path; it receives no Slack token, provider URL, private file
-identifier, or Radio control IPC.
+app-server/projection path; it receives no Slack token, provider URL, private
+file identifier, or Radio control IPC.
+
+A native inner approval appears in Slack only for a G1R-accepted production
+tuple. Experimental `requestUserInput` appears only when that exact pinned
+operation passes its G1R fixtures; otherwise the turn fails visibly as
+unsupported. The trusted host controller authors and signs the Block Kit
+approval action or question modal and binds its single-use correlation to the
+exact owner, thread, turn, request, expiry, controller generation, and frozen
+outer plan. Ordinary text and model-authored markup cannot approve. No Slack
+action can change Spacesuit configuration, capabilities, lifecycle, host
+authority, or destructive authorization.
+
+The official app-server thread is canonical conversation state. The host Radio
+state and controller journal are canonical for accepted provider commands,
+ordering, delivery, and controller handoff. The encrypted spool holds bounded
+in-flight content under hard retention limits. Slack is a provider projection
+and input surface whose retention, edits, deletions, and availability cannot
+rewrite those local records.
 
 See [limitations](limitations.md), [authority guarantees](authority-guarantees.md),
 [capabilities and authority](../concepts/capabilities-and-authority.md),

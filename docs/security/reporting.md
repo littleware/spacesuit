@@ -22,7 +22,7 @@ A useful report contains:
 
 - affected Spacesuit release and native artifact digest;
 - native host, architecture, local runtime, and exact version facts;
-- environment artifact identity and Codex native/harness pair;
+- environment artifact identity and exact Codex native-client/app-server pair;
 - external-target and network-enforcement versions where applicable;
 - redacted resolved-plan fingerprint and relevant capability paths;
 - minimal reproduction steps using synthetic data;

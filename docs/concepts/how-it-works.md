@@ -8,11 +8,12 @@ container:
 2. **Interaction surfaces** are the official native Codex TUI, standard VS
    Code Dev Container attachment, bounded headless operations, and optional
    Slack Radio.
-3. **Project execution** happens inside one managed Linux environment with the
-   workspace, matching Codex harness, tools, builds, tests, and services.
-4. **Outer authority** comes only from owner-authored configuration and is
-   enforced by trusted components outside agent-controlled processes wherever
-   a denial is claimed.
+3. **Project execution** happens inside one primary managed Linux container
+   with the workspace, official Codex app-server, tools, builds, tests, and
+   services.
+4. **Outer authority** comes only from owner-authored configuration. Trusted
+   host, backend-VM, and provider controls enforce every claimed denial outside
+   the primary container and outside agent authority.
 
 That separation lets Spacesuit add a complete workstation, durable lifecycle,
 and verifiable authority without becoming a replacement Codex client, editor,
@@ -23,14 +24,34 @@ model gateway, or hosted control plane.
 <div align="center">
   <picture>
     <source media="(max-width: 800px)" srcset="../assets/spacesuit-architecture-vertical.svg">
-    <img src="../assets/spacesuit-architecture.svg" width="1280" alt="Spacesuit architecture: official Codex, VS Code, and optional Slack Radio converge on one managed environment, while the native controller compiles spacesuit.yaml into a verified plan enforced by the selected runtime and explicit resource adapters">
+    <img src="../assets/spacesuit-architecture.svg" width="1280" alt="Spacesuit architecture: Codex Remote uses an authenticated host-loopback tunnel and Slack Radio uses standard input and output to reach the same official app-server in one primary environment; the native Rust controller compiles spacesuit.yaml into an enforced plan with explicit authority gates">
   </picture>
 </div>
 
 Slack is a provider boundary, not a direct route into the environment. The
-Radio connector retains Slack credentials on the trusted host and talks to an
-official Codex SDK driver inside the selected environment over a narrow private
-channel. The driver receives no Slack token and owns no policy decision.
+Radio connector retains Slack credentials on the trusted host and talks
+directly to the official Codex app-server inside the selected environment.
+With Radio alone, that connection uses app-server standard input and output
+through backend exec/attach and creates no listener. When the owner also
+enables official Codex Remote, a controller-owned authenticated backend raw
+tunnel exposes one app-server WebSocket endpoint only on host loopback, with no
+container port publication or general forwarding path. Neither mode gives the
+environment a Slack credential or an outer policy decision.
+
+The ordinary restricted realization has one persistent primary environment
+container and no persistent controller, firewall, DNS, gateway, or engine
+mediation sidecar container. A pinned short-lived setup helper installs and
+proves the namespace-scoped kernel policy before Codex, project code, or
+credentials are admitted, then drops every handle, exits, and is removed.
+The environment receives none of the capabilities, namespaces, devices,
+engine paths, or writable enforcement state needed to alter that policy.
+
+Policy-aware DNS and pass-through routing are bounded native host-controller
+components. Hostname grants traverse the policy gateway; explicit IP and CIDR
+grants may use direct packets. Optional project workloads, including service
+and engine-created containers, are admitted only after their outer controls
+are realized and verified. A required provider cell that cannot prove this
+design fails instead of adding a control-plane sidecar or weakening policy.
 
 ## Core components
 
@@ -41,22 +62,25 @@ channel. The driver receives no Slack token and owns no policy decision.
   the hierarchy from parent to child, distinguishes configured values from
   effective grants, compares requested behavior with backend support, and
   emits a deterministic fingerprint.
-- The **environment manager** creates the image/build, runtime, user, init,
-  resource limits, tools, hooks, caches, services, and health model.
+- The **environment manager** creates the one primary environment container,
+  including its image/build, runtime, user, init, resource limits, tools,
+  hooks, caches, services, and health model.
 - The **workspace manager** creates and preserves `/workspace` independently
   from the host checkout.
 - **Projection adapters** fetch or materialize only configured files, Git
   context, credentials, identities, and other inputs through their typed
   channels.
-- **Network and resource adapters** enforce exact DNS, egress, ingress, engine,
-  device, privilege, and external-target grants and report what the backend
-  actually realized.
-- The **Codex bridge** launches the exact official environment-side harness and
-  connects the unmodified official native client over authenticated host-local
-  transport.
+- **Network and resource adapters** use provider controls, a departed setup
+  helper, and native host DNS and gateway components to enforce exact DNS,
+  egress, ingress, engine, device, privilege, and external-target grants
+  outside agent authority and report what the backend actually realized.
+- The **Codex bridge** launches the exact official environment-side app-server.
+  It uses backend exec/attach to reach standard input and output for local
+  controller operations, and opens the controller-owned authenticated raw
+  tunnel only when official Codex Remote is requested.
 - **Radio** authenticates one exact Slack owner and thread, persists ordered
-  delivery, and supervises the official SDK driver without exposing provider
-  credentials to the workload.
+  delivery, and drives the official app-server directly without exposing
+  provider credentials to the workload.
 
 ## Opening a project
 
@@ -71,13 +95,15 @@ Bare `spacesuit` and `spacesuit open` follow the same path:
 5. Refuse any requested behavior that cannot be represented, enforced,
    inspected, and verified exactly.
 6. Lock the minimum owned scope and journal the operation intent.
-7. Create or reconcile the managed workspace, storage, network, compute,
-   services, and authenticated Codex transport using stable identities.
-8. Inspect realized state and compare it with the accepted plan fingerprint.
+7. Create or reconcile the managed workspace, storage, and primary container
+   with project execution still blocked.
+8. Run the pinned setup helper, install and inspect the namespace-scoped kernel
+   policy, prove the helper has exited and its handles are gone, then remove it.
 9. Run required allow and denial probes from every governed workload origin.
-10. Deliver only the credentials needed by the admitted interfaces after the
+10. Admit optional governed workloads only after their own controls pass.
+11. Deliver only the credentials needed by admitted interfaces after the
     boundary is healthy.
-11. Publish the redacted environment briefing and launch the official native
+12. Publish the redacted environment briefing and launch the official native
     Codex TUI.
 
 A failure before provider mutation creates nothing. A later failure leaves an
@@ -85,20 +111,30 @@ inspectable journal and owned receipts; it is never reported as success.
 
 ## Several surfaces, one environment
 
-- **Official native Codex** connects to the exact matching official harness
-  inside the environment. Its arguments and terminal behavior remain upstream.
+- **Official native Codex Remote** optionally connects to the exact matching
+  official app-server inside the environment. Its terminal behavior remains
+  upstream, and its WebSocket is authenticated and bound only to host loopback.
 - **VS Code** uses the standard Dev Containers workflow to attach its
   environment-side server and extensions to `/workspace`.
 - **Headless Codex** performs bounded asynchronous work through the accepted
   official machine interface, with structured output, cancellation, and the
   same policy.
-- **Radio** starts or resumes the bound Codex session through the accepted
-  official SDK driver. Ordinary messages are turns; typed controls provide
-  status, steer, interrupt, and named-job cancellation.
+- **Radio** starts or resumes the bound app-server thread directly. It does not
+  require Codex Remote or a WebSocket listener. Ordinary messages are turns;
+  exact controls provide status, steer, interrupt, and named-job cancellation.
+  Required native inner approvals, plus experimental `requestUserInput` when
+  its exact pinned G1R fixtures pass, use signed controller-authored Slack
+  actions bound to the frozen plan.
 
 These surfaces do not copy files among themselves. They operate on the same
 managed filesystem, so editor changes, Codex changes, the Git index, tools,
 services, and tests are immediately consistent.
+
+Slack and official Codex Remote can also continue the same app-server thread.
+The host controller records the provider-thread mapping and serializes active
+turns, pending app-server requests, steering, interruption, and cancellation
+through one fenced controller lease. Handoff occurs only while quiescent and
+changes the active control surface, not the Codex conversation or workspace.
 
 ## Policy and proof
 
@@ -121,6 +157,12 @@ If enforcement health is lost, Spacesuit quiesces affected workloads, blocks
 new sensitive delivery, and requires explicit recovery. It never silently
 falls back to host execution or a weaker approximation.
 
+An unrestricted raw host-engine endpoint is expanded authority and voids a
+verified policy-containment verdict. Only explicit denial or a proved mediated
+engine path can retain a narrower containment claim. Every optional workload
+created through an allowed engine must enter the governed-origin inventory and
+pass the applicable controls before it starts.
+
 ## Lifecycle and recovery
 
 Compute, workspace, Codex session state, credentials, caches, copied inputs,
@@ -130,14 +172,16 @@ checkpoint, export, recovery, garbage collection, and removal act only on the
 selected scopes and only when Spacesuit can prove ownership.
 
 Radio has its own opt-in lifecycle and bounded private spool. Disabling it
-closes Slack and driver sessions without affecting normal local Codex use.
+closes Slack delivery without deleting the canonical app-server thread or
+affecting official Codex Remote use.
 
 ## What Spacesuit does not own
 
-Spacesuit does not implement the Codex TUI, application protocol, or model API;
-provide a general remote shell; run a Spacesuit environment in Kubernetes;
-create a product-managed internal cluster; recursively manage Spacesuit from
-inside Spacesuit; or operate a cloud account, endpoint, relay, or mobile client.
+Spacesuit does not implement the Codex TUI, a private Codex protocol, or the
+model API; provide a general remote shell; run a Spacesuit environment in
+Kubernetes; create a product-managed internal cluster; recursively manage
+Spacesuit from inside Spacesuit; or operate a cloud account, endpoint, relay,
+or mobile client.
 
 Continue with [Mission Control](mission-control.md), [capabilities and
 authority](capabilities-and-authority.md), [the Codex boundary](codex-boundary.md),

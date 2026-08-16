@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1640" role="img" aria-labelledby="title desc">
   <title id="title">Vertical Spacesuit Mission Control and policy architecture</title>
-  <desc id="desc">A mobile layout shows Mission Control through local official Codex and VS Code interfaces or optional Slack Radio. The paths cross the trusted host into a managed project environment containing the official Codex harness, SDK driver, workspace, tools, services, and tests. The policy lane shows spacesuit.yaml compiled into a typed redacted plan and applied by backends and resource adapters.</desc>
+  <desc id="desc">A mobile layout shows Mission Control through optional official Codex Remote, VS Code, or Slack Radio. The trusted host native Rust controller uses an authenticated host-loopback opaque tunnel for Remote or standard input and output with no listener for Radio to control the same official Codex app-server and thread inside one primary environment. The policy lane shows spacesuit.yaml compiled into a typed redacted plan and applied by backends and resource adapters through explicit authority gates.</desc>
 
   <defs>
     <marker id="arrow-slate" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="6" markerHeight="6" orient="auto">
@@ -33,7 +33,7 @@
 
     <rect x="70" y="170" width="300" height="70" rx="15" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="3"/>
     <circle cx="100" cy="205" r="8" fill="#B8F05A"/>
-    <text class="label" x="122" y="212">Official Codex</text>
+    <text class="label" x="122" y="212">Codex Remote</text>
 
     <rect class="card" x="390" y="170" width="180" height="70" rx="15"/>
     <text class="label" x="420" y="212">VS Code</text>
@@ -61,36 +61,33 @@
 
     <rect x="70" y="598" width="230" height="72" rx="16" fill="#09111F" stroke="#4CD7E8" stroke-width="3"/>
     <circle cx="100" cy="634" r="8" fill="#B8F05A"/>
-    <text x="121" y="630" font-family="system-ui,sans-serif" font-size="24" font-weight="650" fill="#F5F8FC">Session</text>
-    <text x="121" y="658" font-family="system-ui,sans-serif" font-size="22" fill="#91A4BE">bridge</text>
+    <text x="121" y="630" font-family="system-ui,sans-serif" font-size="24" font-weight="650" fill="#F5F8FC">Remote tunnel</text>
+    <text x="121" y="658" font-family="system-ui,sans-serif" font-size="22" fill="#91A4BE">auth loopback</text>
 
     <rect x="324" y="598" width="246" height="72" rx="16" fill="#09111F" stroke="#4CD7E8" stroke-width="3"/>
     <path d="M353 623h23v23h-23zM358 617h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
     <text x="390" y="630" font-family="system-ui,sans-serif" font-size="24" font-weight="650" fill="#F5F8FC">Radio</text>
-    <text x="390" y="658" font-family="system-ui,sans-serif" font-size="22" fill="#91A4BE">connector</text>
+    <text x="354" y="658" font-family="system-ui,sans-serif" font-size="18" fill="#91A4BE">stdio · no listener</text>
 
     <rect x="70" y="690" width="500" height="50" rx="14" fill="#F5F8FC" stroke="#91A4BE" stroke-width="3"/>
-    <text class="label" x="100" y="722">Native Spacesuit controller</text>
+    <text class="label" x="100" y="722">Native Rust Spacesuit controller</text>
   </g>
 
   <g aria-label="Managed project environment">
     <path class="active" d="M185 766v68M455 766v68"/>
     <rect x="167" y="808" width="36" height="40" rx="10" fill="#F5F8FC" stroke="#B8F05A" stroke-width="5"/>
     <rect x="437" y="808" width="36" height="40" rx="10" fill="#F5F8FC" stroke="#B8F05A" stroke-width="5"/>
+    <text x="185" y="798" text-anchor="middle" font-family="system-ui,sans-serif" font-size="17" font-weight="700" fill="#40526B">OPAQUE TUNNEL</text>
+    <text x="455" y="798" text-anchor="middle" font-family="system-ui,sans-serif" font-size="17" font-weight="700" fill="#40526B">STDIO</text>
 
     <rect x="40" y="834" width="560" height="344" rx="34" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="5"/>
-    <text class="heading" x="74" y="881">Managed project environment</text>
-    <text class="small" x="74" y="914">one workspace · one boundary</text>
+    <text class="heading" x="74" y="881">Primary project environment</text>
+    <text class="small" x="74" y="914">one container · one app-server</text>
 
-    <rect class="card" x="74" y="942" width="230" height="86" rx="16"/>
+    <rect class="card" x="74" y="942" width="492" height="86" rx="16"/>
     <circle cx="104" cy="976" r="8" fill="#B8F05A"/>
-    <text class="label" x="125" y="983">Codex</text>
-    <text class="small" x="104" y="1015">official harness</text>
-
-    <rect class="card" x="328" y="942" width="238" height="86" rx="16"/>
-    <path d="M358 969h24v23h-24zM363 963h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
-    <text class="label" x="396" y="983">SDK driver</text>
-    <text class="small" x="358" y="1015">Radio path</text>
+    <text class="label" x="125" y="983">Official Codex app-server</text>
+    <text class="small" x="104" y="1015">runtime · one thread · agent tools</text>
 
     <rect class="card" x="74" y="1052" width="492" height="88" rx="16"/>
     <text class="label" x="104" y="1087">Workspace + Git state</text>

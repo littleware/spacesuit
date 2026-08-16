@@ -94,10 +94,24 @@ padlocks as the sole metaphor, exaggerated armor, or claims of invulnerability.
   runtime enforcement, external-target adapters, and explicit access.
 - `spacesuit-radio-vertical.svg`: narrow Radio explanation: ordinary
   Slack clients reach a trusted host over outbound Slack connections, then a
-  narrow official SDK driver inside the selected environment.
+  native Rust controller drives the official app-server inside the selected
+  environment. The Radio-only path uses backend exec/attach and standard input
+  and output with no listener; an optional official Codex Remote path uses an
+  authenticated controller-owned backend raw tunnel to expose the WebSocket
+  only on host loopback, with no container port publication or general
+  forwarding path, and continues the same app-server thread.
 - `spacesuit-hero.svg`, `spacesuit-architecture.svg`, and
   `spacesuit-radio.svg`: wide companions for focused documentation and site
   layouts that can support their horizontal detail.
+
+Architecture diagrams show one persistent primary environment container and no
+persistent controller, firewall, DNS, gateway, or engine mediation sidecar
+container. A departed setup-helper marker shows that namespace-scoped kernel
+policy was installed and proved before workload admission. Policy DNS and the
+pass-through gateway belong to the native host controller, with hostname routes
+through the gateway and direct arrows only for explicit IP or CIDR grants.
+Slack is a provider projection, not canonical storage, and its handoff with
+optional official Codex Remote is quiescent and continues the same thread.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.

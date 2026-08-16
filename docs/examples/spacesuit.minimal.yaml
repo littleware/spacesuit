@@ -41,9 +41,11 @@ environment:
 capabilities:
   enabled: true
   engines:
-    enabled: false
+    enabled: true
     host:
-      access: deny
+      access: raw
+      endpoint:
+        kind: selected-backend
 lifecycle:
   compute: replaceable
   workspace: durable

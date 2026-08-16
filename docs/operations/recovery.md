@@ -70,24 +70,36 @@ system critical-uncontained.
 
 Recovery keeps every gate closed while it proves:
 
-1. enforcement health has stabilized;
-2. realized resources match the same unchanged plan fingerprint; and
-3. the full required negative-probe suite passes for every applicable origin.
+1. the recreated primary container or network namespace is again behind closed
+   provider admission;
+2. a pinned short-lived setup helper installed and inspected the complete
+   namespace-scoped kernel policy, then dropped every handle, exited, and was
+   removed;
+3. the native host policy DNS and pass-through gateway are healthy;
+4. realized resources match the same unchanged plan fingerprint; and
+5. the full required negative-probe suite passes for every applicable origin.
 
 Only a same-plan passed aggregate reopens admission. Repairing one firewall
 rule or stopping one container never waives the remaining inspections.
+A required provider cell that cannot prove the one-primary-container topology,
+departed helper, workload-inaccessible policy, and restart closure remains
+failed.
 
 ## Radio recovery
 
-Radio has three separate scopes: durable `radio-state`, encrypted TTL-bound
-`radio-spool`, and replaceable/ephemeral `radio-staging`. On controller or
-connector restart it reconciles stable provider-event, Radio-job, command,
-session, delivery, and watermark identities before retrying anything.
+Radio has three separate provider-control scopes: durable `radio-state`,
+encrypted TTL-bound `radio-spool`, and replaceable/ephemeral `radio-staging`.
+The durable `codex-session` scope separately holds the canonical app-server
+thread. On controller or connector restart, Spacesuit reconciles stable
+provider-event, Radio-job, command, app-server-thread, controller-generation,
+delivery, and watermark identities before retrying anything.
 
 Provider redelivery or presentation uncertainty may produce a repeated Slack
 post, but never a second agent command. Per-thread FIFO order is preserved;
 out-of-order events wait only within bounded buffers. A Slack history gap is
-reported as degraded and ambiguous messages are not dispatched.
+reported as degraded and ambiguous unaccepted provider messages are not
+dispatched. The gap never causes Slack history to replace, rebuild, or truncate
+the canonical app-server thread or local accepted-command journal.
 
 After host sleep, provider outage, or network change, only unambiguous work
 inside the 24-hour admission bound may resume. Pending final presentation may
@@ -96,10 +108,22 @@ and verify before dispatch; failure after Socket acknowledgement terminates the
 job visibly rather than sending a text-only partial turn.
 
 Plan drift, stale binding/lease, token revocation, missing/corrupt spool key,
-or incompatible official SDK blocks new Radio dispatch without harming the
-local CLI/TUI or unrelated environments. A missing key is never regenerated
-over retained ciphertext. Local `radio panic` closes provider routes and
-cancels Radio-owned work where safe; re-entry requires local enablement.
+or incompatible official app-server contract blocks new Radio dispatch without
+harming official Codex Remote or unrelated environments. A missing key is never
+regenerated over retained ciphertext. Local `radio panic` closes provider
+routes and cancels Radio-owned work where safe; re-entry requires local
+enablement.
+
+Recovery also fences the active control surface. Slack and official Codex
+Remote may resume the same app-server thread, but a stale controller generation
+cannot submit a turn, steer, interrupt, or cancel. An uncertain handoff remains
+blocked until the controller proves the last generation quiescent and records
+one new owner.
+
+Radio-only recovery uses app-server standard input and output over backend
+exec/attach and never creates a Remote WebSocket listener. Loss of the optional
+authenticated raw tunnel to the host-loopback Remote transport does not delete
+the app-server thread or stop Slack recovery.
 
 ## Durable user work
 

@@ -21,9 +21,15 @@ Preview evaluates the selected verified release against:
 - configuration, resolved-plan, host-control, machine-output, journal, and
   every durable state schema;
 - environment image/build digest and both Linux architectures;
-- current official native Codex client/Linux harness pair;
-- enabled Radio state, official Codex SDK/runtime pair, Slack app manifest,
-  and provider-contract versions;
+- one-primary-container realization, pinned short-lived setup-helper artifact,
+  namespace-scoped kernel-policy contract, native host policy DNS and gateway,
+  departed-helper proof, and provider-cell evidence window;
+- current official native Codex client/Linux app-server pair and public
+  app-server contract;
+- enabled Radio state, backend exec/attach and standard-input/output
+  capabilities, optional Remote raw-tunnel and loopback-WebSocket capabilities,
+  Slack app manifest, provider-contract versions, and active controller
+  generation;
 - external Kubernetes target and enforcement compatibility;
 - required migration order, interruption behavior, capacity, and locks; and
 - the supported rollback point and every irreversible effect.
@@ -34,8 +40,9 @@ GPU, publication, target identity, sharing grant, or Radio capability absent
 from `spacesuit.yaml`.
 
 If any required artifact, schema transition, environment, active Codex pair,
-Radio driver, or target is incompatible or unverified, preview reports it and
-apply performs no installation or migration.
+Radio app-server contract, handoff state, enforcement topology, or target is
+incompatible or unverified, preview reports it and apply performs no
+installation or migration.
 
 ## Artifact verification
 
@@ -52,7 +59,7 @@ unknown field is not evidence that a release supports that schema.
 
 Spacesuit release updates and `codex.version` are separate contracts. An exact
 Codex SemVer remains pinned until configuration changes. `latest` resolves
-once for each new session to one exact verified native-client/Linux-harness
+once for each new session to one exact verified native-client/Linux-app-server
 pair.
 
 During a transient discovery outage, an exact pin may use its verified cache.

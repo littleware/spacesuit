@@ -11,7 +11,7 @@ prevents an agent from modifying the developer's unrelated working tree by
 default.
 
 The managed workspace is also the collaboration point. VS Code opens it through
-the Dev Containers extension, the environment-side Codex harness uses it for
+the Dev Containers extension, the environment-side Codex app-server/runtime uses it for
 all direct tools, and integrated terminals, tasks, tests, debuggers, language
 servers, and project services operate around the same filesystem. A change is
 visible to the human and Codex immediately because there is no file-sync layer

@@ -2,7 +2,7 @@
 
 Spacesuit lets tools in a local Docker-backed environment work against an
 external k3d or AKS development target. The managed workspace, official Codex
-harness, and primary environment remain local. Kubernetes is not a Spacesuit
+app-server/runtime, and primary environment remain local. Kubernetes is not a Spacesuit
 environment backend, and Spacesuit does not create an internal cluster.
 
 ## Bind one exact target
@@ -106,7 +106,7 @@ admission, namespace, and network policy. Spacesuit cannot make an already
 overprivileged external credential least-privileged after delivery.
 
 The adapter does not create a project Pod or Job, PVC, workspace, Codex
-harness, or session in the target. Its bounded probe workloads exist only to
+app-server/runtime, or session in the target. Its bounded probe workloads exist only to
 verify the declared boundary.
 
 ## Enforcement, ownership, and cleanup

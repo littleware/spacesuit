@@ -22,22 +22,22 @@ copied for composition, geometry, palette, type, or iconography.
 | `spacesuit-radio-vertical.svg` | Narrow Radio documentation topology | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description; meaningful documentation alt text |
 | `spacesuit-radio.svg` | Wide Radio documentation topology | Hand-authored SVG geometry and text | System sans/monospace fallback | Apache-2.0 with the repository | Embedded title and description |
 
-Authoring environment: original plain-text SVG geometry edited in a dedicated
-Spacesuit documentation worktree from the local visual brief. Raster previews
+Authoring environment: original plain-text SVG geometry edited inside the
+Spacesuit repository from the local visual brief. Raster previews
 at full README width, 720 px, true 360 px mobile width, and icon sizes were
 produced only for visual quality review. No image generator, traced artwork,
 embedded raster payload, or external design asset was used.
 
 | Canonical source | SHA-256 |
 | --- | --- |
-| `spacesuit-architecture.svg` | `a22dc442ced497cf9ca98544a33f5cc44cb7a636a5d94d20dc5969322d6bb71b` |
-| `spacesuit-architecture-vertical.svg` | `ae386548a23cd408d192fd75ff6898445bb22a24eed95e10edb76d3e801e3eb2` |
-| `spacesuit-hero.svg` | `e95042d0344fdfab3dc0eba8a9849621d1f728e3b24afce2c75373dc37f9a150` |
-| `spacesuit-hero-vertical.svg` | `4cf611e269431d4014d023bdd0d55a45aafa494163ed451fc4972c85a01ef2fb` |
+| `spacesuit-architecture.svg` | `2bb3845515cc270764f9fa134a1baef8807869cf71d8a34401f95374aac54585` |
+| `spacesuit-architecture-vertical.svg` | `d5e0d941a2695fdc19fc733e9801f9a0a3aef21989d86e2d5ba986ffb1adc7d5` |
+| `spacesuit-hero.svg` | `a2209eec3bb678c0f881edcd0f772402ec0081ef3b58acf83cbe7969ab14a6c0` |
+| `spacesuit-hero-vertical.svg` | `8c245334242948f966043fa5509d6e4d5f426f0ce8bba811f56dc7fb1c46c0fa` |
 | `spacesuit-mark.svg` | `be59159085668241de798a25bab49582197ee1e8bae24bfd19ea853001cbcb9e` |
 | `spacesuit-mark-dark.svg` | `9841f48b7135bb8d9e0c80795ecfc7597bbf534da014346875a82a26655a5684` |
-| `spacesuit-radio.svg` | `826704c9c4397eac3331de46927e17ce22d147b3956a24a0164dfe06b509db96` |
-| `spacesuit-radio-vertical.svg` | `e72ea2751a335addf6472fa693a3adce4bbbfc06f7e7f9154bd65f56e01c4ef4` |
+| `spacesuit-radio.svg` | `20359c57233568126b454ed71bd447e4fa772e7cd4be07008f9e3436c351d60f` |
+| `spacesuit-radio-vertical.svg` | `6aa2798a11e59e034713eda925aa807da75ca24fc87121643b80f43d43cc5cf6` |
 
 The hashes are calculated from the LF-normalized bytes stored by Git. A
 Windows checkout that converts those files to CRLF will have different raw

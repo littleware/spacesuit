@@ -62,6 +62,13 @@ report. A denied engine must be unreachable through named pipes, sockets,
 proxies, alternate endpoints, and credentials. Docker Desktop availability by
 itself does not grant engine access to the environment.
 
+The generated initialization file explicitly allows the selected Docker
+Desktop endpoint. Keep that broad grant only when the project needs it. For the
+strict boundary, change the generated configuration to explicit deny, remove
+the endpoint, and verify all named-pipe, socket, TCP, vsock, runtime API, proxy,
+credential, environment indirection, and alternate-path denial probes before
+opening Codex.
+
 ## Restart and update behavior
 
 Docker Desktop restart, Windows restart, terminal closure, detach, and ordinary
