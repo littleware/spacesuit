@@ -25,11 +25,11 @@ environment, and open the official Codex TUI through the same verified path.
 spacesuit init
 ```
 
-`init` previews and atomically creates one minimal valid `spacesuit.yaml` plus
-only the project-local extension files named by the selected initialization
-template. It refuses every existing or conflicting target. It does not compile
-a plan, contact a backend, create an environment, read credentials, or start
-Codex.
+`init` previews and atomically creates exactly one minimal valid
+`spacesuit.yaml`. The default template creates no editor, extension, Compose,
+or other integration files. It refuses every existing or conflicting target.
+It does not compile a plan, contact a backend, create an environment, read
+credentials, or start Codex.
 
 ## Environment and Codex operations
 

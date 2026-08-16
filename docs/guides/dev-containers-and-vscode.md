@@ -1,17 +1,18 @@
 # Dev Containers and VS Code
 
 VS Code is a standard human interface to the same managed environment Codex
-uses. Spacesuit does not implement an editor extension or a second workspace;
-it supplies a project-local Dev Containers entry point that starts or reuses
-the accepted environment and opens `/workspace`.
+uses. Spacesuit does not implement an editor extension or a second workspace.
+A project can use an ordinary Dev Containers descriptor as its editor entry
+point to the accepted environment and `/workspace`.
 
 ## Initialize the entry point
 
-`spacesuit init` previews the complete selected template and writes it only
-after every destination is absent and safe. The template contains one minimal
-valid `spacesuit.yaml` plus only its declared project-local integration files.
-It never overwrites, merges, follows a symlink or reparse point, starts a
-runtime, or reads credentials.
+`spacesuit init` previews its complete manifest and writes exactly one minimal
+valid `spacesuit.yaml` after that destination is absent and safe. It creates no
+Dev Containers descriptor or other integration file. Add the project-owned
+descriptor separately when you want the editor path. Init never overwrites,
+merges, follows a symlink or reparse point, starts a runtime, or reads
+credentials.
 
 The Dev Container descriptor is an adapter, not an authority source. Its
 `initializeCommand` invokes `spacesuit start`, its selected service opens

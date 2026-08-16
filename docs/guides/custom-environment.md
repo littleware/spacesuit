@@ -12,11 +12,10 @@ that crosses the boundary.
 
 ## Start with the Dev Container
 
-`spacesuit init` previews the selected frozen initialization template and
-writes one minimal `spacesuit.yaml` plus only that template's project-local
-extension files, without overwriting any existing path. When the selected
-template includes a Dev Containers adapter, it can produce a descriptor that
-uses ordinary Dev Containers tooling:
+`spacesuit init` previews the frozen default template and writes exactly one
+minimal `spacesuit.yaml`, without overwriting any existing path. It creates no
+extension or editor integration files. When you want VS Code attachment, add a
+project-owned descriptor that uses ordinary Dev Containers tooling:
 
 ```jsonc
 {

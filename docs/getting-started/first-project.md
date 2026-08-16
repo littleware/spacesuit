@@ -30,11 +30,12 @@ From the project’s host control directory:
 spacesuit init
 ```
 
-Initialization previews its complete file manifest, then atomically writes one
-minimal, strictly valid project contract and only the selected project-local
-integration files. It refuses every existing or conflicting destination,
-including symlink and reparse-point targets. It does not inspect a backend,
-create an environment, resolve credentials, or start Codex.
+Initialization previews its complete file manifest, then atomically writes
+exactly one minimal, strictly valid `spacesuit.yaml`. The default template
+creates no editor or integration files. It refuses every existing or
+conflicting destination, including symlink and reparse-point targets. It does
+not inspect a backend, create an environment, resolve credentials, or start
+Codex.
 
 Existing files are never silently replaced, and no secret value is written to
 a generated project file.
