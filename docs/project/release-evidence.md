@@ -13,7 +13,7 @@ external target, API, CNI, and resolved-plan identities. Boundary versions are
 tested on real hardware and real targets.
 
 The matrix covers installation, normal operation, failures, update, rollback,
-and uninstall—not merely environment creation.
+and uninstall, not merely environment creation.
 
 ## Functional evidence
 

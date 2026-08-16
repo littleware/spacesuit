@@ -1,9 +1,9 @@
 # Product scope
 
-Spacesuit is the fully equipped, policy-controlled development environment for
-coding agents. Its first version makes the official Codex experience practical
-for serious, repeatable engineering while the owner retains explicit control
-of the workstation and every connection beyond it.
+Spacesuit is a fully equipped development environment for coding agents, with
+you in control. Its first version makes the official Codex experience
+practical for serious, repeatable engineering while the owner controls the
+workstation and every connection beyond it.
 
 ## Product outcome
 

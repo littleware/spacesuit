@@ -95,7 +95,7 @@ project execution.
 ## Credential handling
 
 Most secret sources use a declared file, environment name, stdin binding,
-manager entry, or typed generator—not embedded in YAML. They are delivered
+manager entry, or typed generator, not embedded in YAML. They are delivered
 through restrictive opaque channels only after environment and network checks.
 
 A registered owner-local command is also an explicit secret source. It runs

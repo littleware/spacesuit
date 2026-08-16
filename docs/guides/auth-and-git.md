@@ -153,7 +153,7 @@ refresh: explicit
 
 The accepted plan must capture explicit owner consent and the registered typed
 argv before the command can run. The host controller invokes that argv
-directly—never through a shell—enforces the timeout and stdout byte bound,
+directly, never through a shell, enforces the timeout and stdout byte bound,
 accepts only exit code zero, and discards stderr without capture. It never logs
 argv or output. Repository content cannot define the command or provide
 consent. A `one-time` command source is instead restricted to

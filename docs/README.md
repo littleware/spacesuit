@@ -1,10 +1,9 @@
 # Spacesuit documentation
 
-Spacesuit is the fully equipped, policy-controlled development environment for
-coding agents. It gives Codex a complete project-defined Linux workstation,
-keeps the official local Codex experience intact, and puts the owner in
-Mission Control. Radio extends that relationship through Slack when the owner
-is away from the terminal.
+Spacesuit is a fully equipped development environment for coding agents, with
+you in control. It gives Codex a complete project-defined workstation, keeps
+the official local Codex experience intact, and lets you stay in touch through
+Slack from anywhere without opening ports or setting up a VPN.
 
 Use this handbook to understand the product, configure an exact authority
 boundary, connect the interfaces you need, and operate environments without

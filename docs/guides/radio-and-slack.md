@@ -101,7 +101,7 @@ the intended private channel, then confirm the one observed candidate locally:
 spacesuit radio pair-confirm --pairing-intent-id <intent-id>
 ```
 
-Review the immutable workspace, app, owner-user, and channel identifiers—not
+Review the immutable workspace, app, owner-user, and channel identifiers, not
 display names or email addresses. The result returns a pairing ID. Select the
 intended project and environment, then bind that pairing to a stable binding
 ID:

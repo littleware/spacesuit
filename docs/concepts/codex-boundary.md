@@ -112,7 +112,7 @@ ordinary final prose is answered by the next normal Radio turn.
   only safe one-way delivery of the host authentication snapshot.
 
 Controller logs contain release keys, public error codes, digests, process
-states, and timing metadata—not prompts, model payloads, auth values, or
+states, and timing metadata, not prompts, model payloads, auth values, or
 protocol frames.
 
 See [authentication and Git](../guides/auth-and-git.md),

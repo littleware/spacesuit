@@ -42,7 +42,7 @@ only when the selected backend can represent, enforce, inspect, and test it.
 If that proof is unavailable or later becomes unhealthy, Spacesuit fails
 closed for the affected work and credentials.
 
-This is control of the system around the agent—not a promise that a probabilistic
+This is control of the system around the agent, not a promise that a probabilistic
 model will obey every instruction perfectly. Review, tests, branch protection,
 and normal engineering judgment still matter.
 

@@ -8,13 +8,14 @@
 <h1 align="center">Spacesuit</h1>
 
 <p align="center">
-  <strong>The fully equipped, policy-controlled development environment for coding agents.</strong>
+  <strong>A fully equipped development environment for coding agents, with you in control.</strong>
 </p>
 
 <p align="center">
-  Spacesuit gives Codex a complete, reproducible Linux workstation with the
-  repository, tools, services, and state a project needs—while you decide
-  exactly what can cross its boundary.
+  Spacesuit gives Codex a complete, reproducible workstation with the
+  repository, tools, services, and state a project needs. You decide what it
+  can access, and you can stay connected from anywhere through Slack without
+  opening ports, hosting an endpoint, or setting up a VPN.
 </p>
 
 <p align="center">
@@ -30,41 +31,44 @@
 ## What Spacesuit does
 
 Spacesuit turns each project into a self-contained development environment
-built for real engineering work—not just code generation.
+built for real engineering work, not just code generation.
 
 - **Ready for the whole job.** Give Codex the repository, compilers, language
   servers, debuggers, browsers, databases, build tools, services, tests,
   instructions, skills, and MCP servers the project requires.
 - **One workspace for agent and developer.** Use the official Codex interface
   or attach VS Code against the same files, Git state, processes, and services.
+- **Reach your agent from anywhere.** Continue the same work from Slack on
+  your phone, tablet, computer, or the web. Because the connection starts from
+  your computer, you do not need a public endpoint, VPN, port forwarding, or a
+  Spacesuit cloud service.
 - **Reproducible and durable.** Define the environment with the project,
   preserve the state that matters, and keep independent work from colliding.
-- **Explicit outside access.** Host files, credentials, network routes, ports,
-  engines, devices, and external development targets are available only when
-  the project deliberately grants them.
+- **You choose what the project can reach.** Host files, credentials, network
+  routes, ports, engines, devices, and external development targets are
+  available only when you allow them.
 
 That means Codex can reproduce a failure with the real application and
 database, drive a browser, inspect logs, change the code, and run the actual
 test suite. You can inspect or take over the same work without copying it out
 of a separate agent workspace.
 
-**Native interface. Complete environment. Explicit authority.**
+**Native Codex. Complete workspace. You stay in control.**
 
 ## How Spacesuit works
 
-1. **Describe the environment.** `spacesuit.yaml` defines the workspace,
-   toolchain, services, durable state, and every permitted connection beyond
-   the environment.
-2. **Resolve and verify it.** The native Spacesuit controller compiles that
-   contract into one typed, redacted plan, creates only supported resources,
-   and verifies the resulting boundary before admitting work or credentials.
-3. **Work through the interface you need.** Open Codex or attach VS Code. Both
-   use the same managed environment and authority contract.
+1. **Describe the project.** `spacesuit.yaml` defines the workspace, tools,
+   services, saved state, and the resources the project may use.
+2. **Let Spacesuit build it.** Spacesuit creates the environment, checks that
+   it matches the project settings, and keeps credentials and access within
+   the limits you chose.
+3. **Use the interface that fits.** Open Codex, attach VS Code, or continue
+   through Slack from another device. Each works with the same project
+   environment.
 
-The official native Codex interface stays on the host. Its exact matching
-official harness and every model-launched tool run inside the selected
-environment. Spacesuit does not replace the Codex UI or model protocol, and it
-does not silently fall back to running agent tools on the host.
+The official Codex interface stays on your computer, while the tools started
+by the agent run inside the project environment. Spacesuit does not replace
+Codex or silently run those tools directly on your computer.
 
 Read [how Spacesuit works](docs/concepts/how-it-works.md) for the full
 architecture, lifecycle, and trust-boundary diagrams.
@@ -76,8 +80,8 @@ channel and one supported local runtime. Follow the setup guide for
 [macOS](docs/getting-started/macos.md) or
 [Windows 11](docs/getting-started/windows.md).
 
-Then initialize a project, inspect its effective authority, and open the
-official Codex experience:
+Then initialize a project, review what its environment can access, and open
+the official Codex experience:
 
 ```console
 cd path/to/project
@@ -87,10 +91,10 @@ spacesuit policy
 spacesuit
 ```
 
-`spacesuit init` writes the project contract without starting an environment.
-`spacesuit policy` shows the resolved authority without exposing secrets. Bare
-`spacesuit` is equivalent to `spacesuit open` and launches the official Codex
-interface against the selected environment.
+`spacesuit init` writes the project settings without starting an environment.
+`spacesuit policy` shows exactly what the environment can access without
+exposing secrets. Bare `spacesuit` is equivalent to `spacesuit open` and
+launches the official Codex interface against the selected environment.
 
 Continue with [your first project](docs/getting-started/first-project.md) and
 the [configuration reference](docs/reference/configuration.md).
@@ -100,6 +104,7 @@ the [configuration reference](docs/reference/configuration.md).
 - [How Spacesuit works](docs/concepts/how-it-works.md)
 - [The Codex boundary](docs/concepts/codex-boundary.md)
 - [Capabilities and authority](docs/concepts/capabilities-and-authority.md)
+- [Work from anywhere with Slack](docs/guides/radio-and-slack.md)
 - [Configuration reference](docs/reference/configuration.md)
 - [Security model](docs/security/model.md) and
   [known limitations](docs/security/limitations.md)
