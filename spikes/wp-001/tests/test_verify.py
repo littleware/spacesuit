@@ -193,7 +193,7 @@ class EvidenceFactory:
         if surface == "trusted-host":
             path = (
                 r"C:\Program Files\Spacesuit WP001\codex.exe"
-                if cell["host"]["os"] == "windows"  # type: ignore[index]
+                if str(cell["host"]["os"]).startswith("windows")  # type: ignore[index]
                 else "/Applications/Spacesuit WP001/codex"
             )
             asset = native_asset

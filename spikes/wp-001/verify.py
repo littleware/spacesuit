@@ -830,7 +830,7 @@ def _require_native_executable_path(value: Any, host_os: str, location: str) -> 
         raise ValidationError(
             "UNRESOLVED_PLACEHOLDER", location, "executable path is unresolved"
         )
-    if host_os == "windows":
+    if host_os.startswith("windows"):
         parsed_windows = PureWindowsPath(path)
         valid = parsed_windows.is_absolute() and bool(parsed_windows.drive)
     else:
