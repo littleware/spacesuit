@@ -1214,6 +1214,23 @@ class VerifierTests(unittest.TestCase):
                     ),
                 )
 
+    def test_windows_11_requires_a_drive_qualified_native_path(self) -> None:
+        native_path = r"C:\Program Files\Spacesuit WP001\codex.exe"
+        self.assertEqual(
+            wp001._require_native_executable_path(
+                native_path, "windows-11", "test.executable"
+            ),
+            native_path,
+        )
+        self.assert_validation_code(
+            "ABSOLUTE_PATH_REQUIRED",
+            lambda: wp001._require_native_executable_path(
+                "/Applications/Spacesuit WP001/codex",
+                "windows-11",
+                "test.executable",
+            ),
+        )
+
     def test_sshsig_armor_has_one_canonical_representation(self) -> None:
         def ssh_string(value: bytes) -> bytes:
             return struct.pack(">I", len(value)) + value
