@@ -34,7 +34,28 @@ Important broad grants include:
 
 A host engine may create containers with host mounts, alternate networks, or
 privileges beyond the primary environment. Spacesuit reports this residual
-authority and does not claim that narrower inner controls contain it.
+authority. Raw host-engine access voids a verified policy-containment verdict;
+narrower inner controls do not contain it.
+
+The generated initialization configuration explicitly selects raw access to
+the selected host engine for convenience. This default therefore carries the
+limitation above. Projects that require the strict boundary must explicitly
+deny host-engine access and pass the complete current denial probes before
+work starts.
+
+A mediated engine path may retain narrower containment only after its trusted
+native host implementation exposes only closed typed operations, constrains
+every relevant engine operation, admits each created workload under the same
+policy before start, and passes current inspection and negative probes. Calling
+an endpoint mediated or proxied is not itself a security property.
+
+The one-container restricted design depends on a required backend proving that
+a short-lived setup helper can install and inspect namespace-scoped kernel
+policy before admission and leave no workload-reachable administration path.
+It also depends on native host policy DNS and gateway components remaining
+healthy. If a required provider cell cannot prove those facts, that cell fails;
+Spacesuit does not retain the containment claim by adding a persistent policy
+sidecar or approximating the control.
 
 ## Allowed data flow
 
@@ -52,6 +73,19 @@ metadata, and workspace administrators or a compromised paired account remain
 provider-side risks. V1 does not add end-to-end encryption. Radio also cannot
 make a sleeping or offline host execute or guarantee that Slack displayed a
 notification.
+
+A compromised paired Slack account can submit a valid supported inner approval
+and cause work within the already frozen outer plan. Signed controller-authored
+actions prevent model markup or ordinary text from becoming an approval, but
+they do not make the paired owner account trustworthy after compromise. Slack
+can never use that path to expand Spacesuit configuration, capabilities,
+lifecycle, host authority, or destructive authorization.
+
+Slack is a provider projection, not canonical Spacesuit storage. Workspace
+retention, message edits or deletions, exports, search, and provider outages can
+change or remove that projection. They do not rewrite the canonical app-server
+thread or the host Radio journal, and Slack history is not a backup or recovery
+authority for either one.
 
 ## External side effects
 

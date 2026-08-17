@@ -8,9 +8,9 @@ rejected rather than silently offered with weaker behavior.
 ## Compatibility evidence
 
 Each release records exact native host, architecture, local runtime, Codex
-client and harness, environment image, configuration and state schema,
-external target, API, CNI, and resolved-plan identities. Boundary versions are
-tested on real hardware and real targets.
+client and app-server, public app-server contract, environment image,
+configuration and state schema, external target, API, CNI, and resolved-plan
+identities. Boundary versions are tested on real hardware and real targets.
 
 The matrix covers installation, normal operation, failures, update, rollback,
 and uninstall, not merely environment creation.
@@ -24,9 +24,27 @@ checkpoint, export, recovery, reset, removal, and garbage collection.
 
 Radio journeys cover workspace-local Slack app setup, exact scope validation,
 local pairing, binding, ordinary turns, queued follow-ups, status, steer,
-interrupt, named-job cancellation, inbound and selected outbound attachments,
-notifications, reconnect, retention gaps, provider rate limits, revocation,
-host restart, and local panic on native macOS and Windows hosts.
+interrupt, final-response follow-up, named-job cancellation, inbound and
+selected outbound attachments, notifications, reconnect, retention gaps,
+provider rate limits, revocation, host restart, and local panic on native
+macOS and Windows hosts.
+
+Native inner-approval evidence is required for every production tuple and
+covers controller-authored signed Block Kit actions, exact binding to the owner,
+thread, turn, request, expiry, generation, and frozen plan, single-use and stale
+or replayed action rejection, and proof that ordinary text cannot approve or
+expand authority. Experimental `requestUserInput` has signed-modal G1R fixtures
+when advertised and a visible unsupported outcome otherwise.
+
+Radio-only journeys prove direct native-Rust app-server control through standard
+input and output over backend exec/attach with no app-server listener. Remote
+journeys prove a controller-owned authenticated backend raw tunnel exposes the
+WebSocket only on host loopback, with no container port publication or general
+forwarding path. Cross-surface journeys prove both handoff directions on the
+same canonical app-server thread, one serialized active controller, quiescent
+handoff with no active turn or pending app-server request, stale-generation
+rejection, and independent transport recovery without prompt replay or
+duplicate work.
 
 Machine contracts have golden request/result, JSON, JSONL, stdout/stderr, exit,
 unknown-field, and compatibility tests. Configuration has schema, semantic,
@@ -40,6 +58,22 @@ credentials, engine endpoints, devices, privilege, ingress, direct and proxy
 egress bypasses, metadata routes, sharing, cross-revision state, external
 target identity, RBAC, and cleanup ownership.
 
+Engine evidence distinguishes unrestricted raw access from denial and mediated
+access. Raw access voids a verified policy-containment verdict. A mediated
+result supports containment only after a closed typed native host interface
+constrains every exposed operation, governs every created workload before
+start, and passes current negative probes from every applicable origin.
+
+Restricted local cells prove one persistent primary environment container and
+no persistent controller, firewall, DNS, gateway, or engine mediation sidecar
+container. Evidence records the pinned short-lived setup helper, closed initial
+admission, installed namespace-scoped IPv4/IPv6/DNS/ingress/egress/anti-spoof
+policy, independent inspection and probes, helper exit and removal, dropped
+handles, and workload denial of every policy-administration path. It also
+proves hostname routing through native host policy DNS and the pass-through
+gateway, direct packets only for explicit IP/CIDR grants, restart closure, and
+required-cell failure when any fact is unprovable.
+
 Failure injection removes or corrupts enforcement controls while work is
 active and verifies admission closure, Codex disconnection, per-origin
 containment reporting, durable-state preservation, and complete recovery
@@ -50,6 +84,12 @@ provider identities, and connector IPC do not enter the environment; Slack
 messages cannot alter outer policy or lifecycle; unauthorized users, channels,
 threads, edits, reactions, replays, malformed controls, unsafe files, and
 model-authored Slack markup are rejected or rendered inert.
+
+Radio storage evidence proves the app-server thread remains canonical
+conversation state, the local journal remains canonical accepted-command and
+delivery state, and Slack remains a provider projection. Retention, edits,
+deletions, reconnect gaps, and provider loss cannot rewrite local accepted work
+or trigger history-based session reconstruction.
 
 Secret scans cover source, fixtures, arguments, process metadata, logs, images,
 layers, build cache, provenance, machine output, diagnostics, archives, and
@@ -71,7 +111,8 @@ after preview is retained.
 ## Performance and sustained use
 
 Measurements include plan compilation, warm attach, local cold start, status,
-headless event throughput, controller-added transport latency, concurrent
+headless event throughput, app-server standard-input/output and optional
+loopback-WebSocket controller-added latency, handoff latency, concurrent
 allocation, pool lease/reset, log rotation, and large-state inspection.
 
 Sustained-use tests cover log and cache bounds, repeated start/stop, many

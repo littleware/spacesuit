@@ -2,15 +2,23 @@
 
 The Docker runtime that hosts a Spacesuit environment is not automatically an
 engine the project may control. Engine authority is an explicit capability
-with two independent decisions: access to one exact host endpoint and access
-to an environment-private engine.
+with two independent decisions: denied, mediated, or raw host access and
+access to an environment-private engine.
+
+`spacesuit init` writes an explicit raw host grant for the selected backend as the
+generated convenience default. Backend selection still grants nothing by
+itself. The generated YAML is the grant, and `spacesuit policy` reports it as
+host-administrative authority. Use an explicit host deny when the project must
+remain inside the stricter engine boundary.
 
 | Host engine | Private engine | Project container tooling |
 | --- | --- | --- |
 | Denied | Denied | No engine endpoint |
 | Denied | Allowed | Environment-private engine only |
-| Allowed | Denied | Configured host endpoint only |
-| Allowed | Allowed | Both endpoints, kept distinguishable |
+| Mediated | Denied | Closed Spacesuit operations only |
+| Mediated | Allowed | Closed Spacesuit operations plus the private engine |
+| Raw | Denied | Configured host endpoint only, expanded authority |
+| Raw | Allowed | Raw host and private endpoints, kept distinguishable |
 
 ## An environment-private engine
 
@@ -66,7 +74,7 @@ capabilities:
   engines:
     enabled: true
     host:
-      access: allow
+      access: raw
       endpoint:
         kind: selected-backend
     private:
@@ -74,8 +82,8 @@ capabilities:
       durability: not-applicable
 ```
 
-Other closed endpoint kinds are an explicit Unix socket, Windows named pipe,
-or supported managed proxy. The endpoint identity is preserved from plan
+Other raw endpoint kinds are an explicit Unix socket or Windows named pipe.
+The endpoint identity is preserved from plan
 resolution through post-start inspection. A missing, substituted, or changed
 endpoint fails the contract.
 
@@ -85,9 +93,18 @@ networks, or acquire authority outside narrower controls. `spacesuit policy`
 reports that residual authority; Spacesuit does not describe the environment
 as isolated when the engine can bypass its boundary.
 
-When host access is denied, no host socket, pipe, proxy, endpoint credential,
-or equivalent handle enters the environment. Denial and private-engine
-availability are verified independently.
+When host access is denied, no host socket, pipe, TCP endpoint, vsock path,
+runtime API, proxy, endpoint credential, environment-variable indirection,
+alternate control path, or equivalent handle enters the environment.
+Spacesuit probes every applicable workload origin and blocks startup if any
+path is reachable or cannot be verified. Denial and private-engine availability
+are verified independently.
+
+Mediated mode is not a Docker-compatible endpoint. It exposes a small closed
+native Spacesuit API, rejects unknown or unsafe mounts, namespaces, devices,
+networks, and privileges, and enrolls each resulting child into the same
+verified network boundary before start. A generic socket proxy or Docker
+authorization plugin does not qualify.
 
 ## Private registries
 

@@ -11,7 +11,7 @@ controller resolves the value only when the accepted plan permits delivery.
 
 ## Codex authentication
 
-Codex authentication is a one-way projection for the official Codex harness.
+Codex authentication is a one-way projection for the official Codex app-server/runtime.
 Use the official per-user Codex home, or name one explicit host auth file. The
 target shape is fixed so the projection cannot be redirected to another
 consumer.

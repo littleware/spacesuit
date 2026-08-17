@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1160" role="img" aria-labelledby="title desc">
   <title id="title">Vertical Mission Control view of one governed Spacesuit environment</title>
-  <desc id="desc">The owner uses the official Codex interface locally or optional Slack Radio from anywhere. Both routes pass through the trusted host into one project environment containing Codex, its SDK driver, the managed workspace, tools, services, and tests, with separate gates for host, network, and engine or target authority.</desc>
+  <desc id="desc">The owner uses official Codex Remote locally or optional Slack Radio from anywhere. The trusted host native Rust controller uses an authenticated host-loopback opaque tunnel for Remote or standard input and output with no listener for Radio, connecting both routes to the same official Codex app-server and thread inside one primary project environment behind explicit authority gates.</desc>
 
   <style>
     .lane{font:700 20px system-ui,sans-serif;letter-spacing:2.5px;fill:#91A4BE}
@@ -22,8 +22,8 @@
 
     <rect class="card" x="64" y="108" width="238" height="188" rx="20"/>
     <text class="caption" x="88" y="143">LOCAL</text>
-    <text class="label" x="88" y="181">Official Codex</text>
-    <text x="88" y="220" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="22" fill="#4CD7E8">&gt; open project</text>
+    <text class="label" x="88" y="181">Codex Remote</text>
+    <text x="88" y="220" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="22" fill="#4CD7E8">&gt; codex --remote</text>
     <path d="M88 254h22l9 9-9 9H88" fill="none" stroke="#B8F05A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
     <rect x="132" y="258" width="90" height="10" rx="5" fill="#F5F8FC" opacity=".82"/>
 
@@ -45,13 +45,13 @@
 
     <rect class="card" x="70" y="446" width="230" height="92" rx="17"/>
     <circle cx="100" cy="476" r="8" fill="#B8F05A"/>
-    <text class="label" x="120" y="483">Session</text>
-    <text class="small" x="100" y="518">verified bridge</text>
+    <text class="label" x="120" y="483">Remote tunnel</text>
+    <text class="small" x="100" y="518">host loopback</text>
 
     <rect class="card" x="324" y="446" width="246" height="92" rx="17"/>
     <path d="M354 470h23v23h-23zM359 464h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
     <text class="label" x="390" y="483">Radio</text>
-    <text class="small" x="354" y="518">host connector</text>
+    <text class="small" x="354" y="518">Rust · stdio</text>
 
     <path d="M183 570v64M452 570v64" class="tether"/>
     <rect x="165" y="612" width="36" height="40" rx="10" class="gate"/>
@@ -61,19 +61,14 @@
   <g aria-label="One project environment">
     <rect x="40" y="632" width="560" height="390" rx="48" fill="#14233A" stroke="#91A4BE" stroke-width="7"/>
     <rect x="62" y="654" width="516" height="346" rx="35" fill="none" stroke="#4CD7E8" stroke-width="4"/>
-    <text class="heading" x="92" y="705">Project environment</text>
-    <text class="small" x="92" y="739">one workspace · one plan · one boundary</text>
+    <text class="heading" x="92" y="705">Primary environment</text>
+    <text class="small" x="92" y="739">one container · one app-server</text>
     <path d="M92 762h456" class="rule"/>
 
-    <rect class="card" x="92" y="786" width="206" height="82" rx="16" stroke="#4CD7E8"/>
+    <rect class="card" x="92" y="786" width="456" height="82" rx="16" stroke="#4CD7E8"/>
     <circle cx="122" cy="827" r="9" fill="#B8F05A"/>
-    <text class="label" x="143" y="834">Codex</text>
-    <text class="small" x="122" y="858">official harness</text>
-
-    <rect class="card" x="322" y="786" width="226" height="82" rx="16"/>
-    <path d="M352 814h25v23h-25zM357 808h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
-    <text class="label" x="390" y="829">SDK driver</text>
-    <text class="small" x="352" y="858">Radio path</text>
+    <text class="label" x="143" y="824">Official Codex app-server</text>
+    <text class="small" x="122" y="858">runtime · one thread · agent tools</text>
 
     <rect class="card" x="92" y="892" width="456" height="78" rx="16"/>
     <path d="M122 916h27v26h-27zM127 910h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>

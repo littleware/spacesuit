@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1170" role="img" aria-labelledby="title desc">
   <title id="title">Vertical Spacesuit Radio path through Slack</title>
-  <desc id="desc">The owner uses an ordinary Slack client. Slack stores the private channel and can access its content. The trusted host opens outbound Socket Mode and Web API connections over TCP port 443, then its Radio connector relays work to the official Codex SDK driver inside the governed project environment. Spacesuit needs no inbound listener, VPN, hosted Spacesuit cloud, or custom client.</desc>
+  <desc id="desc">The owner uses an ordinary Slack client. Slack stores the private channel and can access its content. The trusted host native Rust controller opens outbound Socket Mode and Web API connections over TCP port 443, then controls the one official Codex app-server and thread inside the project environment through standard input and output with no listener. Spacesuit needs no inbound endpoint, VPN, hosted Spacesuit cloud, or custom client.</desc>
 
   <defs>
     <marker id="arrow-cyan" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
@@ -51,34 +51,35 @@
   <path class="duplex" d="M354 522v88"/>
   <text class="caption" x="70" y="570">HOST OPENS WSS + HTTPS · TCP 443</text>
 
-  <g aria-label="Host-owned Radio connector">
+  <g aria-label="Host-owned native Rust Radio controller">
     <rect x="40" y="610" width="560" height="204" rx="28" fill="#14233A" stroke="#91A4BE" stroke-width="4"/>
     <text x="70" y="655" font-family="system-ui,sans-serif" font-size="28" font-weight="700" fill="#F5F8FC">Trusted host</text>
     <text x="70" y="688" font-family="system-ui,sans-serif" font-size="20" fill="#91A4BE">owner-controlled · secrets stay local</text>
 
     <rect x="70" y="716" width="500" height="70" rx="15" fill="#09111F" stroke="#4CD7E8" stroke-width="3"/>
     <path d="M100 737h23v23h-23zM105 731h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
-    <text x="140" y="746" font-family="system-ui,sans-serif" font-size="22" font-weight="650" fill="#F5F8FC">Radio connector</text>
-    <text x="140" y="775" font-family="system-ui,sans-serif" font-size="20" fill="#91A4BE">receipts · questions · results</text>
+    <text x="140" y="746" font-family="system-ui,sans-serif" font-size="22" font-weight="650" fill="#F5F8FC">Native Rust controller</text>
+    <text x="140" y="775" font-family="system-ui,sans-serif" font-size="20" fill="#91A4BE">stdio · no listener · signed actions</text>
   </g>
 
   <rect x="302" y="842" width="36" height="40" rx="10" fill="#F5F8FC" stroke="#B8F05A" stroke-width="5"/>
   <path d="M310 878v-56" fill="none" stroke="#4CD7E8" stroke-width="5" stroke-linecap="round" marker-end="url(#arrow-cyan)"/>
   <path d="M330 822v56" fill="none" stroke="#4CD7E8" stroke-width="5" stroke-linecap="round" marker-end="url(#arrow-cyan)"/>
 
-  <g aria-label="Official Codex SDK driver inside the environment">
+  <g aria-label="One official Codex app-server and runtime inside the environment">
     <rect x="40" y="886" width="560" height="188" rx="32" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="5"/>
     <text class="heading" x="70" y="932">Project environment</text>
     <text class="small" x="70" y="964">same governed boundary</text>
 
     <rect class="card" x="70" y="986" width="228" height="62" rx="15"/>
     <path d="M100 1005h23v23h-23zM105 999h13" fill="none" stroke="#4CD7E8" stroke-width="3" stroke-linejoin="round"/>
-    <text class="label" x="140" y="1023">SDK driver</text>
+    <text class="label" x="140" y="1015">App-server</text>
+    <text class="small" x="100" y="1040">official Codex</text>
 
     <path d="M298 1017h44" stroke="#40526B" stroke-width="4"/>
     <rect class="card" x="342" y="986" width="228" height="62" rx="15"/>
     <circle cx="372" cy="1017" r="8" fill="#B8F05A"/>
-    <text class="label" x="393" y="1024">Codex + tools</text>
+    <text class="label" x="393" y="1024">Runtime + tools</text>
   </g>
 
   <g aria-label="No network setup owned by Spacesuit">

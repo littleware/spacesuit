@@ -1,10 +1,10 @@
 # Platform matrix
 
 Each Spacesuit release publishes a signed compatibility manifest that binds
-the native controller, official Codex pair or SDK, environment image, runtime,
-schemas, and external targets to exact tested version windows. Shared code does
-not make two host/runtime combinations equivalent; every required row is
-qualified independently on real hardware.
+the native Rust controller, official Codex client/app-server pair, environment
+image, runtime, schemas, and external targets to exact tested version windows.
+Shared code does not make two host/runtime combinations equivalent; every
+required row is qualified independently on real hardware.
 
 ## Native hosts and local runtimes
 
@@ -32,7 +32,7 @@ Every local row covers the same v1 behavior:
 
 - clean install, `init`, policy compilation, start, open, detach, reconnect,
   resume, stop, and project-local Codex shim behavior;
-- pinned and `latest` exact official native-client/Linux-harness pairs;
+- pinned and `latest` exact official native-client/Linux-app-server pairs;
 - official interactive and headless Codex, arbitrary typed `exec`,
   cancellation, timeouts, JSON/JSONL, follow, and backpressure;
 - remote and local-only managed workspaces, HTTPS/SSH Git, submodules, LFS,
@@ -40,11 +40,15 @@ Every local row covers the same v1 behavior:
 - image/build paths, tools, hooks, services, caches, and typed projections;
 - default-deny network controls, ingress publications, bypass probes, and
   fail-closed enforcement-loss recovery;
-- explicit host-engine allow/deny, independent private-engine allow/deny,
+- one persistent primary environment container, no persistent policy-control
+  sidecar container, a departed pinned setup helper, and native host policy DNS
+  and pass-through gateway components;
+- explicit host-engine raw/mediated/deny, independent private-engine allow/deny,
   private registries, runtime security, devices, GPUs, and named sharing;
 - checkpoints, diagnostics, update, rollback, recovery, reset, removal,
   ownership-proven garbage collection, concurrency, and worker leases; and
-- opt-in Slack Radio through the official Codex SDK inside the environment.
+- opt-in Slack Radio through the official Codex app-server inside the
+  environment, with official Codex Remote independently optional.
 
 macOS coverage includes native owner/group permissions, Unix sockets,
 runtime file sharing, privacy grants, executable bits, case-sensitive and
@@ -60,10 +64,15 @@ rejection for each mechanism.
 
 Radio qualification runs on every local-runtime row. The host controller uses
 ordinary DNS plus outbound Socket Mode WSS and Slack Web API HTTPS on TCP 443.
-There is no inbound Spacesuit listener, public callback, VPN, port forward,
+There is no public inbound Spacesuit listener, callback, VPN, port forward,
 Spacesuit relay, or Spacesuit-hosted cloud endpoint. The exact accepted
-official Codex SDK/runtime pair runs inside the selected environment; private
-Codex protocol clients and TUI/PTY driving are forbidden.
+official Codex app-server runs inside the selected environment; private Codex
+protocol clients and TUI/PTY driving are forbidden. Radio-only cells use the
+app-server standard-input/output transport over backend exec/attach and prove
+that no app-server network listener exists. Remote-enabled cells use an
+authenticated controller-owned backend raw tunnel to expose the high-entropy
+app-server WebSocket only on host loopback, with no container port publication
+or general forwarding path.
 
 Client journeys are verified with the official Slack clients for:
 
@@ -74,16 +83,28 @@ Client journeys are verified with the official Slack clients for:
 
 Each journey covers prompt, progress, final answer containing a question,
 reply-as-resume, native steer, interrupt, exact-job cancel, attachment,
-notification presentation, and thread continuity. The release records exact
-client and provider/API versions. Slack owns service internals and final
-notification delivery; Spacesuit reports only the integration behavior it can
-observe.
+notification presentation, and thread continuity. Every production tuple also
+covers native inner approval through signed controller-authored Block Kit
+actions or modals, frozen-plan binding, stale-action rejection, and proof that
+ordinary text cannot approve. Experimental `requestUserInput` is either
+accepted by exact pinned G1R fixtures or fails visibly as unsupported. The
+release records exact client and provider/API versions. Slack owns service
+internals and final notification delivery; Spacesuit reports only the
+integration behavior it can observe.
 
 Radio evidence also proves exact owner/workspace/app/private-channel/thread
 binding, one fenced writer lease, retry/deduplication, persistence before Socket
 acknowledgement, asynchronous complete attachment staging, bounded queues and
 retention, reconnect/history-gap behavior, credential revocation, and zero
 Slack-token or user-content bytes in evidence.
+
+Cross-surface evidence proves Slack-to-Remote and Remote-to-Slack continuation
+of the same app-server thread without prompt replay, transcript import, or
+duplicate work. It covers simultaneous read-only observation where upstream
+supports it, serialized active control, stale controller rejection, quiescent
+handoff, pending app-server-request races, and independent recovery of either
+transport. Slack retention or deletion must not damage canonical app-server
+or local Radio state.
 
 ## External Kubernetes targets
 
@@ -115,13 +136,20 @@ If a denial cannot be enforced and negatively verified from every applicable
 origin, that request is unsupported for the combination. Spacesuit does not
 replace it with a warning or a broader mechanism.
 
+A raw host-engine endpoint is expanded authority and cannot receive a verified
+policy-containment verdict. Every required provider cell must prove the
+short-lived setup transaction, departed-helper state, workload-inaccessible
+kernel policy, native host policy DNS and gateway, restart closure, and bypass
+matrix. An unprovable required cell fails the release.
+
 ## Version windows
 
 Each release manifest binds:
 
 - native controller artifact, digest, host OS, and architecture;
 - local runtime product, engine API, context, and tested version window;
-- official Codex release pair and official Radio SDK/runtime compatibility;
+- official Codex client/app-server release pair, public app-server contract,
+  and Radio/Remote capability compatibility;
 - environment image digest and both Linux architectures;
 - configuration, state, journal, machine-output, and component contract
   versions;
@@ -138,8 +166,8 @@ silently selecting an older pair.
 
 Required rows use real hosts, runtimes, architectures, clients, and targets.
 A skipped row, emulator-only result, WSL-only Windows invocation, silently
-broadened policy, missing official SDK operation, private-protocol fallback, or
-unverifiable control cannot support the corresponding claim.
+broadened policy, missing required app-server operation, private-protocol
+fallback, or unverifiable control cannot support the corresponding claim.
 
 Every result records traced test IDs, source revision, artifact digests, exact
 command, timestamps, host/runtime/environment versions, resolved-plan and

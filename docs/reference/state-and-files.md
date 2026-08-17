@@ -10,7 +10,7 @@ workspace are distinct operations with distinct authority.
 | --- | --- | --- |
 | `compute` | replaceable or ephemeral | Primary runtime and transient processes |
 | `workspace` | durable | Independent managed Git repository and working tree |
-| `codex-session` | durable | Official Codex session state |
+| `codex-session` | durable | Official app-server thread and session state |
 | `credentials` | refreshable or ephemeral | Opaque authentication and secret projections |
 | `caches` | replaceable or ephemeral | Dependency and runtime caches |
 | `copied-input` | replaceable or ephemeral | Owned snapshots of selected host inputs |
@@ -19,7 +19,7 @@ workspace are distinct operations with distinct authority.
 | `controller-journal` | durable | Host-owned operation intents, progress, and receipts |
 | `engine` | durable, replaceable, or ephemeral | Private-engine images, containers, volumes, and metadata |
 | `registry` | durable, replaceable, or ephemeral | Private-registry blobs and metadata |
-| `radio-state` | durable | Bindings, delivery/job state, watermarks, and recovery metadata |
+| `radio-state` | durable | Provider-to-app-server mappings, controller generations, bindings, delivery/job state, watermarks, and recovery metadata |
 | `radio-spool` | durable with hard TTLs | Encrypted provider ingress and normalized bounded message bodies |
 | `radio-staging` | replaceable or ephemeral | Owned attachment and result staging |
 
@@ -31,6 +31,12 @@ require exact scope, ownership proof, preview, and the applicable authorization.
 The controller journal remains on the trusted host. It is never delegated to a
 Docker volume, external Kubernetes target, agent process, or provider
 destructive scope.
+
+The pinned network setup helper is a short-lived provider object, not a
+persistent state scope or policy sidecar. Its immutable artifact identity,
+installed-policy digest, inspection result, dropped-handle proof, exit, and
+removal receipts live in the controller journal. Native host policy DNS and
+gateway processes retain only bounded controller-owned operational state.
 
 ## Host-owned data
 
@@ -85,13 +91,26 @@ authority.
 
 Radio data is user content, not logs or evidence:
 
+- `codex-session` is the canonical app-server conversation state used by Radio
+  and optional official Codex Remote;
+- `radio-state` and the host controller journal are canonical for accepted
+  provider commands, authorization, ordering, delivery, controller handoff,
+  and recovery;
+- Slack messages and files are a provider projection and input surface, not a
+  canonical state scope, backup, audit record, or recovery authority;
 - `radio-state` privately retains the immutable IDs and keyed digests needed
-  for authorization, deduplication, ordering, and recovery;
+  for authorization, deduplication, ordering, active controller generations,
+  handoff, and recovery;
 - `radio-spool` encrypts every record independently with
   XChaCha20-Poly1305, a fresh non-repeating 192-bit nonce, and authenticated
   schema/scope/installation/binding/record identity; and
 - `radio-staging` holds only owned, bounded attachments and result files for
   the exact job.
+
+Slack retention, edits, deletions, exports, search results, or provider outages
+cannot rewrite an accepted local record or the app-server thread. History may
+help reconcile an unaccepted provider message after reconnect, but it never
+reconstructs Codex context or proves that a local mutation occurred.
 
 One binding admits at most 100 queued jobs and 512 MiB of spool content. A job
 older than 24 hours is never newly dispatched; ingress and staging have a

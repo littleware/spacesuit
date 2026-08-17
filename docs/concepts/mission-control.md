@@ -8,7 +8,7 @@ runtime component or agent client.
 <div align="center">
   <picture>
     <source media="(max-width: 800px)" srcset="../assets/spacesuit-hero-vertical.svg">
-    <img src="../assets/spacesuit-hero.svg" width="1280" alt="Spacesuit gives Codex a fully equipped managed development environment inside an explicit authority boundary, with the owner directing work locally or through Radio in Slack">
+    <img src="../assets/spacesuit-hero.svg" width="1280" alt="Spacesuit gives the owner Codex Remote or Slack Radio control of the same official Codex app-server and thread inside one primary environment with explicit authority gates">
   </picture>
 </div>
 
@@ -53,16 +53,29 @@ interface. VS Code can attach to the same environment through the standard Dev
 Containers flow. The Spacesuit CLI owns environment selection, policy,
 lifecycle, diagnostics, recovery, and other outer operations.
 
-Spacesuit does not replace the Codex UI or implement the Codex application
-protocol. The official native client connects to its exact matching official
-harness inside the environment.
+Spacesuit does not replace the Codex UI or implement a private Codex protocol.
+When selected, official Codex Remote connects to the exact matching official
+app-server inside the environment through a controller-owned authenticated raw
+tunnel whose WebSocket endpoint exists only on host loopback. It creates no
+container port publication or general forwarding path. Remote is optional, and
+Radio does not depend on it.
 
 ## Remote control through Radio
 
 Radio keeps Mission Control connected through Slack. An ordinary message starts
-or resumes a turn; typed controls can request status, steer or interrupt the
-active turn, or cancel a named queued job. Results, attachments, and native
-Slack notifications return in the bound thread.
+or resumes a turn; native actions can resolve required inner approvals, answer
+G1R-accepted experimental app-server questions, request status, steer or
+interrupt the active turn, or cancel a named queued job. Every approval remains
+inside the frozen outer plan, and ordinary text never approves anything.
+Results, attachments, and native Slack notifications return in the bound
+thread.
+
+Slack and official Codex Remote can continue the same canonical app-server
+thread. One fenced controller lease serializes mutations, and an explicit
+quiescent handoff records whether Slack or Remote controls the next turn.
+Unless the accepted corpus proves an official read-only TUI mode, Remote
+disconnects before Radio becomes controller. Slack remains a provider
+projection rather than conversation storage.
 
 Radio deliberately has less outer authority than the local CLI. It cannot
 change `spacesuit.yaml`, grant capabilities, approve escalation, select or

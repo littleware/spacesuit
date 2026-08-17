@@ -37,7 +37,7 @@ The editor now sees the same:
 - effective outer authority.
 
 No file synchronization is needed. Native Codex can run at the same time; its
-matching harness works on the same filesystem and processes.
+matching app-server and runtime work on the same filesystem and processes.
 
 ## What the descriptor may configure
 

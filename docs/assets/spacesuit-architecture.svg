@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 700" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit Mission Control, trusted host, environment, and policy architecture</title>
-  <desc id="desc">Mission Control spans local official Codex and editor access plus optional Slack Radio. Local sessions and the host-owned Radio connector cross the trusted host into the project environment, where the official Codex harness and SDK driver share one workspace and toolchain. Below, spacesuit.yaml feeds the native controller, which emits a typed redacted plan for backends and resource adapters to create, verify, and enforce the environment and its explicit authority gates.</desc>
+  <desc id="desc">Mission Control spans optional official Codex Remote, editor access, and Slack Radio. The trusted host native Rust controller uses an authenticated host-loopback opaque tunnel for Remote or standard input and output with no listener for Radio to control the same official Codex app-server and thread inside one primary environment. Below, spacesuit.yaml becomes a typed redacted plan that backends and resource adapters create, verify, and enforce through explicit authority gates.</desc>
 
   <defs>
     <marker id="arrow-slate" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
@@ -34,8 +34,8 @@
 
     <rect x="78" y="145" width="202" height="76" rx="14" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="2.5"/>
     <circle cx="103" cy="173" r="7" fill="#B8F05A"/>
-    <text class="label" x="122" y="179">Official Codex</text>
-    <text class="small" x="103" y="205">native CLI · local</text>
+    <text class="label" x="122" y="179">Codex Remote</text>
+    <text class="small" x="103" y="205">native TUI · optional</text>
 
     <rect class="card" x="78" y="239" width="94" height="70" rx="14"/>
     <text class="label" x="99" y="270">VS Code</text>
@@ -60,20 +60,20 @@
 
     <rect x="554" y="147" width="222" height="58" rx="14" fill="#09111F" stroke="#4CD7E8" stroke-width="2.5"/>
     <circle cx="580" cy="176" r="7" fill="#B8F05A"/>
-    <text x="598" y="182" font-family="system-ui,sans-serif" font-size="16" font-weight="650" fill="#F5F8FC">Session bridge</text>
+    <text x="598" y="182" font-family="system-ui,sans-serif" font-size="16" font-weight="650" fill="#F5F8FC">Remote · loopback</text>
 
     <rect x="554" y="220" width="222" height="58" rx="14" fill="#09111F" stroke="#4CD7E8" stroke-width="2.5"/>
     <path d="M578 241h20v20h-20zM583 235h10" fill="none" stroke="#4CD7E8" stroke-width="2.5" stroke-linejoin="round"/>
-    <text x="612" y="255" font-family="system-ui,sans-serif" font-size="16" font-weight="650" fill="#F5F8FC">Radio connector</text>
+    <text x="612" y="255" font-family="system-ui,sans-serif" font-size="16" font-weight="650" fill="#F5F8FC">Radio · stdio</text>
 
     <rect x="554" y="292" width="222" height="58" rx="14" fill="#F5F8FC" stroke="#91A4BE" stroke-width="2.5"/>
-    <text class="label" x="580" y="326">Native controller</text>
+    <text class="label" x="580" y="326">Native Rust controller</text>
   </g>
 
   <g aria-label="Local and Radio paths into the environment">
     <path class="active" d="M280 183h274"/>
     <rect x="410" y="165" width="28" height="36" rx="9" fill="#F5F8FC" stroke="#B8F05A" stroke-width="4"/>
-    <text class="tiny" x="421" y="153" text-anchor="middle">AUTHENTICATED</text>
+    <text class="tiny" x="421" y="153" text-anchor="middle">AUTH HOST LOOPBACK</text>
 
     <path d="M554 249h-60" fill="none" stroke="#B8F05A" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow-cyan)"/>
     <text class="tiny" x="524" y="214" text-anchor="middle">HOST OPENS 443</text>
@@ -81,18 +81,13 @@
 
   <g aria-label="Managed project environment">
     <rect x="838" y="42" width="374" height="306" rx="31" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="4"/>
-    <text class="heading" x="868" y="82">Managed project environment</text>
-    <text class="small" x="868" y="107">one workspace · one plan · one boundary</text>
+    <text class="heading" x="868" y="82">Primary project environment</text>
+    <text class="small" x="868" y="107">one container · one app-server</text>
 
-    <rect class="card" x="868" y="132" width="150" height="76" rx="14"/>
+    <rect class="card" x="868" y="132" width="314" height="76" rx="14"/>
     <circle cx="893" cy="160" r="7" fill="#B8F05A"/>
-    <text class="label" x="912" y="166">Codex</text>
-    <text class="small" x="893" y="192">official harness</text>
-
-    <rect class="card" x="1034" y="132" width="148" height="76" rx="14"/>
-    <path d="M1058 155h22v21h-22zM1063 149h12" fill="none" stroke="#4CD7E8" stroke-width="2.5" stroke-linejoin="round"/>
-    <text class="label" x="1093" y="166">SDK driver</text>
-    <text class="small" x="1058" y="192">Radio</text>
+    <text class="label" x="912" y="166">Official Codex app-server</text>
+    <text class="small" x="893" y="192">runtime · one thread · agent tools</text>
 
     <rect class="card" x="868" y="226" width="314" height="88" rx="14"/>
     <path d="M894 251h25v23h-25zM899 245h13" fill="none" stroke="#4CD7E8" stroke-width="2.5" stroke-linejoin="round"/>
@@ -101,7 +96,7 @@
   </g>
 
   <path class="active" d="M776 176h92"/>
-  <path class="active" d="M776 249h32v-79h226"/>
+  <path class="active" d="M776 249h32v-53h60"/>
 
   <g aria-label="Explicit authority gates">
     <path class="flow" d="M1025 348v46"/>

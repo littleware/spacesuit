@@ -14,7 +14,7 @@ spacesuit open
 ```
 
 They are equivalent. Spacesuit creates or reuses the selected environment,
-verifies the exact official Codex client/harness pair and accepted plan, then
+verifies the exact official Codex native-client/app-server pair and accepted plan, then
 launches the unmodified native Codex TUI. Every model-launched tool runs inside
 the environment.
 

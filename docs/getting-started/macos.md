@@ -28,6 +28,13 @@ If both supported runtimes are installed, each project can select its own. A
 failure in one does not cause automatic fallback to the other because path,
 network, engine, and storage semantics may differ.
 
+The generated initialization configuration explicitly allows the selected
+runtime's host container-engine endpoint. Keep that broad grant only when the
+project needs it. For the strict boundary, explicitly deny host-engine access,
+remove the endpoint, and require current socket, TCP, vsock, runtime API,
+proxy, credential, environment-indirection, and alternate-path denial probes
+from every applicable workload origin before opening Codex.
+
 ## File behavior
 
 macOS qualification covers:
@@ -71,7 +78,7 @@ before activation.
 - Runtime is in an unsupported version window or architecture mode.
 - A host path is outside an allowed sharing root.
 - Read-only semantics cannot be verified.
-- The selected Codex client and harness do not form an exact pair.
+- The selected Codex native client and app-server do not form an exact pair.
 - Required storage, port, network, or engine denial behavior is unavailable.
 
 See [first project](first-project.md),

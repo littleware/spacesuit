@@ -1,8 +1,9 @@
 # Codex boundary
 
-Spacesuit uses the official Codex client and environment harness as a matched
-pair. It supplies the execution boundary around them without becoming a new
-client, authentication service, or protocol implementation.
+Spacesuit uses the official Codex client and environment-side app-server as a
+matched pair. It supplies the execution boundary around them without becoming
+a replacement client, authentication service, model gateway, or private
+protocol implementation.
 
 ## Exact release pairs
 
@@ -13,11 +14,11 @@ discovery.
 For each start or open, Spacesuit resolves exactly once:
 
 - the official native client for the host operating system and architecture;
-- the official Linux harness for the environment architecture;
+- the official Linux Codex app-server for the environment architecture;
 - verified artifact identities and digests; and
 - compatibility evidence for that exact pair and scenario corpus.
 
-The client and harness must report the same release and compatible
+The client and app-server must report the same release and compatible
 architecture. Evidence for another release, platform, architecture, or test
 corpus cannot be attached to the session.
 
@@ -33,14 +34,28 @@ than silently choosing the older cache.
 
 ## Transport
 
-The harness is published only through authenticated host-loopback transport.
-The endpoint and authentication material are protected fields owned by
-Spacesuit. Project configuration and pass-through Codex arguments cannot
-replace them, bind them publicly, or redirect them to a host harness.
+Exactly one pinned official app-server runs inside the primary container of the
+selected environment. Radio and other controller-owned operations launch it
+through backend exec/attach and use its standard input and output directly.
+That path creates no TCP listener and does not depend on official Codex Remote.
 
-Official protocol bytes remain opaque. Spacesuit supervises transport state,
-process state, attach/reconnect timing, and termination, but does not decode
-frames or copy them into logs and diagnostics.
+When the owner requests official Codex Remote, Spacesuit enables the upstream
+app-server WebSocket through a controller-owned authenticated backend raw
+tunnel and exposes one high-entropy endpoint only on host loopback. This is not
+a container port publication or general forwarding path. The endpoint and
+authentication material are protected controller fields. Project configuration
+and pass-through Codex arguments cannot replace them, bind them publicly, or
+redirect execution to a host-side app-server.
+
+The native Rust controller implements only the accepted public app-server
+request and event contract needed for Radio, lifecycle, and handoff. Unknown
+methods, fields, requests, or capability changes fail closed. Prompts, model
+output, tool payloads, and raw app-server frames are never copied into
+controller logs, diagnostics, or evidence.
+
+No environment-side Spacesuit driver, Python or TypeScript SDK, second
+app-server, second agent container, TUI/PTY driver, or host-side Codex fallback
+participates.
 
 ## Where tools run
 
@@ -50,7 +65,7 @@ The following execute inside the selected environment:
 - MCP servers started for the project;
 - hooks, skills, and project instructions;
 - Git, file search, builds, tests, browsers, and infrastructure clients;
-- official Codex subagents and their direct tools; and
+- the official Codex app-server, subagents, and their direct tools; and
 - other processes launched by those tools.
 
 Host executables are not a fallback. Host resources are reachable only through
@@ -58,16 +73,18 @@ their configured projections or capabilities.
 
 ## Native interaction
 
-Spacesuit preserves official interactive behavior: new and resumed sessions,
-forks, reconnect, interruption, concurrent sessions, approvals, attachments,
-slash commands, status lines, MCP, skills, hooks, Git, search, and subagents.
+Official Codex Remote owns the full-fidelity terminal experience. Spacesuit
+preserves new and resumed threads, forks, reconnect, interruption, concurrent
+sessions, approvals, questions, attachments, slash commands, status lines,
+MCP, skills, hooks, Git, search, and subagents to the extent the accepted exact
+release exposes them through its supported Remote and app-server surfaces.
 
 Clipboard images, dragged files, and path attachments use the official native
 client behavior. When the client transfers attachment bytes through the
-official connection, Spacesuit treats those bytes as opaque session data; it
+official connection, Spacesuit treats those bytes as private session data; it
 does not create a general host mount or copy them into controller logs. The
 complete attachment and terminal-resize corpus is qualified for every supported
-native-client/Linux-harness pair. A release whose attachment behavior requires
+native-client/Linux-app-server pair. A release whose attachment behavior requires
 an unconfigured host path or a host-side tool is incompatible rather than
 quietly reduced.
 
@@ -89,23 +106,42 @@ backpressure outcome.
 
 ## Radio interaction
 
-Radio uses a verified official Codex SDK driver inside the selected
-environment. It starts or resumes the opaque upstream session, streams bounded
-progress and final output, and invokes only accepted steering and interruption
-surfaces. Spacesuit does not rebuild session context from Slack history or
-translate Slack messages into Codex application-protocol frames.
+The native Rust Radio controller talks directly to the verified official
+app-server inside the selected environment. It starts or resumes the bound
+thread, streams bounded progress and final output, and invokes accepted
+steering and interruption methods. Native inner approval is a required G1R
+capability and stays inside the frozen outer plan. Experimental
+`requestUserInput` questions are represented only when the exact pinned release
+advertises the operation and its G1R fixtures pass. With Remote disabled, this
+uses the app-server standard-input/output transport and opens no listener.
 
 The trusted host Radio controller holds Slack credentials and outer authority;
-the SDK driver holds neither. An unexpected in-band approval or interactive
-question surface that the accepted SDK contract cannot represent fails visibly
-instead of being answered, screen-scraped, or synthesized. A question in
-ordinary final prose is answered by the next normal Radio turn.
+the app-server holds neither. Spacesuit does not rebuild session context from
+Slack history. It translates authenticated Radio actions only into the closed,
+versioned public app-server operations accepted for that exact release.
+
+## Same-thread handoff
+
+One local binding maps the Slack provider thread to one canonical app-server
+thread. Official Codex Remote can attach to that same thread, and Radio can
+continue it after the terminal detaches. No prompt replay, transcript import,
+or conversation fork is used for handoff.
+
+One fenced controller lease serializes active turns and every accepted
+question, inner approval, steer, interrupt, and cancellation decision. Both
+surfaces may show the current state, but only the active controller can mutate
+the thread at a time. A handoff requires no active turn or pending app-server
+request, then records the new controller generation before accepting another
+mutation. Unless the pinned G1R corpus proves an official read-only TUI mode,
+the Remote TUI disconnects before Radio becomes controller.
 
 ## Failure behavior
 
 - A corrupt or unverifiable artifact is discarded and never executed.
 - A compatibility mismatch does not retry another version silently.
-- Ordinary transport loss may reconnect the same exact pair and session.
+- Ordinary transport loss may reconnect the same exact pair and thread.
+- Radio-only recovery never creates a Remote listener, and Remote loss does not
+  destroy the canonical app-server thread.
 - Enforcement loss disconnects immediately and blocks reconnect until the
   unchanged plan and denial evidence are verified again.
 - Authentication rejection remains official Codex behavior; Spacesuit owns
@@ -113,7 +149,7 @@ ordinary final prose is answered by the next normal Radio turn.
 
 Controller logs contain release keys, public error codes, digests, process
 states, and timing metadata, not prompts, model payloads, auth values, or
-protocol frames.
+app-server frames.
 
 See [authentication and Git](../guides/auth-and-git.md),
 [headless use and worker pools](../guides/headless-and-pools.md),

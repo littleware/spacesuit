@@ -6,6 +6,38 @@ configuration is not merely a list of intentions. Spacesuit reports a denial
 only when the selected backend can install, inspect, and actively test it for
 every governed workload origin.
 
+Every claimed control is enforced outside the authority of the workload it
+governs. An environment-local firewall rule, proxy setting, resolver file, or
+process that Codex can replace is not sufficient evidence. Required local
+Docker-compatible cells use the ordinary topology below. External targets and
+provider-plane controls may realize their boundaries differently, but
+Spacesuit admits work only after the exact outer mechanism is inspectable and
+its required positive and negative probes pass.
+
+## Ordinary local topology
+
+The ordinary restricted local realization has one persistent primary project
+environment container. It has no persistent controller, firewall, DNS,
+gateway, or engine mediation sidecar container.
+
+The runtime creates the primary container behind closed admission. A pinned
+short-lived setup helper joins its network namespace with only the authority
+needed to install the complete IPv4, IPv6, DNS, ingress, egress, and anti-spoof
+kernel program. It verifies the realized policy, drops every handle, exits,
+and is removed before Codex, project code, or credentials are admitted. The
+environment receives no `NET_ADMIN`, `NET_RAW`, BPF, `SYS_ADMIN`,
+namespace-entry authority, TUN/TAP device, raw host-engine endpoint, writable
+enforcement state, or inherited helper handle.
+
+Policy-aware DNS and any pass-through gateway are bounded native host
+controller components or provider-plane facilities. They are not containers
+in the project environment. A restart or recreated network namespace returns
+to closed admission and repeats the setup and proof transaction. A required
+provider cell that cannot realize and independently prove this design fails;
+Spacesuit does not add a persistent policy sidecar or weaken the denial. Loss
+of the controller, resolver, gateway, inspector, or health path leaves the
+kernel or provider data plane default-deny or removes connectivity.
+
 ## Declare the route, not just the hostname
 
 An egress route names one destination, one or more protocols, and the exact
@@ -61,26 +93,33 @@ capabilities:
       access: deny
 ```
 
-The egress routes allow TCP port 443 to the named DNS destination and the
-declared CIDR; DNS is limited to the selected resolver. The `web` service is
+The egress routes allow TCP port 443 to the named DNS destination through the
+native policy gateway and directly to the explicit CIDR; DNS is limited to the
+native policy resolver and its configured upstream. The `web` service is
 published only on host loopback. Because `hostPort` is omitted, Spacesuit
 allocates a collision-safe port and reports it in status. A non-loopback
-publication must set `bindScope: non-loopback` and
-`publicAcknowledged: true`; Dev Container or Compose port metadata cannot
-substitute for that grant.
+publication must set `bindScope: non-loopback` and `publicAcknowledged: true`;
+Dev Container or Compose port metadata cannot substitute for that grant.
 
-DNS-name rules are continuously bound to their resolved address set. Allowing
-a name does not permit every address forever, and allowing an IP does not
-permit alternate DNS, proxy, or redirect paths. Credentials for a destination
-are configured separately.
+Every hostname grant traverses the native pass-through policy gateway so
+shared addresses, rebinding, expiry, and controller loss cannot turn a stale
+resolution into a broader grant. Only explicit IP-address and CIDR grants may
+send direct upstream packets. A changed permitted address set uses another
+short-lived atomic setup transaction while work is quiesced or connectivity
+remains denied. Credentials for a destination are configured separately.
 
 ## Cover every origin
 
 The governed-origin inventory includes the primary environment and Codex
-harness, hooks, services, permitted networked build steps, private-engine
+app-server, hooks, services, permitted networked build steps, private-engine
 workloads and registry clients, and bounded external-target probes. A backend
 that can restrict only the primary container cannot support a denial whose
 claim covers an ungoverned sidecar or engine workload.
+
+Optional services, build workers, and engine-created workloads are governed
+origins. Spacesuit applies and verifies their network controls before they can
+start. It does not start a workload and then attempt to contain it from inside
+that workload.
 
 Before credential delivery, Spacesuit tests both intended routes and common
 bypasses from each applicable origin. Probes cover direct IP access around DNS,
@@ -102,28 +141,52 @@ canaries, and a conclusively denied non-manifest general-egress canary.
 A generic `provider-endpoint`, wildcard, or general-egress route cannot satisfy
 that contract. A changed latest-upstream route set is an inactive candidate
 until its integrity, compatibility, and canaries pass. Spacesuit preserves
-end-to-end provider TLS: its gateway never terminates or intercepts TLS,
-injects a trust anchor, substitutes a certificate, or inspects plaintext.
+end-to-end provider TLS: the selected outer enforcement path never terminates
+or intercepts TLS, injects a trust anchor, substitutes a certificate, or
+inspects plaintext.
 
 ## Protected product transports
 
-The official native Codex client reaches its matched Linux harness through an
-authenticated host-loopback transport. That listener is not a LAN publication,
-does not carry arbitrary project traffic, and does not create environment
-egress.
+The official Codex app-server runs inside the selected environment. Radio can
+drive it through backend exec/attach using standard input and output. In that
+mode there is no app-server network listener, and Radio does not depend on
+official Codex Remote.
+
+When the owner enables official Codex Remote, its matched native client reaches
+the app-server WebSocket through a controller-owned authenticated backend raw
+tunnel whose endpoint exists only on host loopback. This is not a runtime
+container port publication or general forwarding path, does not carry arbitrary
+project traffic, and does not create environment egress. It is absent when
+Remote is disabled.
 
 Radio is also separate from project egress. The trusted host Radio controller
-opens outbound Slack Socket Mode and Web API connections, while the accepted
-official Codex SDK driver communicates through its authenticated bounded
-product channel. Enabling Radio does not give project workloads a Slack route.
-See [Radio and Slack](radio-and-slack.md).
+opens outbound Slack Socket Mode and Web API connections over TLS. Enabling
+Radio does not give project workloads a Slack route or provider credential.
+The Slack WebSocket and the optional Codex Remote WebSocket are unrelated:
+Slack is host-initiated provider connectivity, while Remote is a protected
+host-loopback product transport. See [Radio and Slack](radio-and-slack.md).
+
+## Engines and containment
+
+An unrestricted raw host-engine endpoint is expanded authority and voids a
+verified policy-containment verdict. A process that controls it may create
+workloads with alternate networking, mounts, or privilege, so narrower network
+controls cannot be claimed to contain that authority.
+
+Containment is eligible only when host-engine access is denied or when a
+closed typed native host engine interface constrains every relevant operation
+outside workload authority. The selected mechanism must cover equivalent
+sockets, named pipes, TCP or vsock endpoints, proxies, credentials,
+environment indirection, and engine-created workloads. Every created workload
+must be enrolled before start. Current negative tests from every applicable
+origin must prove the result before Spacesuit calls it enforced.
 
 ## Enforcement loss and recovery
 
 If required enforcement becomes unhealthy, contradictory, or uninspectable,
-Spacesuit closes start, attachment, and credential gates before
-containment. It disconnects Codex and asks every governed origin to pause or
-stop while preserving durable state.
+Spacesuit closes start, attachment, and credential gates immediately. It
+disconnects Codex and asks every governed origin to pause or stop while
+preserving durable state.
 
 The resulting aggregate is `quiesced` only when every origin is independently
 proven paused or stopped, `stopped` only when all are proven stopped, and

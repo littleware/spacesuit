@@ -85,10 +85,19 @@ report states that fact and the request fails if it violates the contract.
 
 ## Container-engine access
 
-Host-engine access is an explicit `allow` or `deny` bound to one endpoint. It is
+Host-engine access is an explicit `deny`, `mediated`, or `raw` decision. Raw is bound to one endpoint. It is
 never inferred from a socket, named pipe, environment variable, Docker context,
 or installed client. Engine access can provide host-level container control;
 the plan reports that real residual authority.
+
+The generated initialization file explicitly selects raw access to the selected backend
+endpoint. For the strict boundary, author `host.access: deny`, provide no host
+endpoint, and require current negative probes from every applicable workload
+origin before opening the environment.
+
+Mediated access exposes only Spacesuit's closed native operation set. No raw
+Docker transport is reachable, and each child is validated, policy-enrolled,
+externally verified, and only then started. It is not a generic socket proxy.
 
 An environment-private engine is a separate capability with its own resources,
 durability, storage, snapshotter, registry, rootless or privileged mechanism,

@@ -31,13 +31,20 @@ spacesuit init
 ```
 
 Initialization previews its complete file manifest, then atomically writes one
-minimal, strictly valid project contract and only the selected project-local
-integration files. It refuses every existing or conflicting destination,
-including symlink and reparse-point targets. It does not inspect a backend,
-create an environment, resolve credentials, or start Codex.
+minimal, strictly valid `spacesuit.yaml` and no extension or integration file.
+It refuses every existing or conflicting destination, including symlink and
+reparse-point targets. It does not inspect a backend, create an environment,
+resolve credentials, or start Codex.
 
 Existing files are never silently replaced, and no secret value is written to
 a generated project file.
+
+The generated contract visibly selects raw access to the selected host container
+engine. This provides the convenient default for projects that need ordinary
+Docker tooling, but it is a broad grant. Before opening the environment,
+review that decision in the preview and in `spacesuit policy`. To use the
+strict boundary instead, set `capabilities.engines.enabled: false`, set
+`capabilities.engines.host.access: deny`, and remove the host endpoint.
 
 ## 3. Choose the managed workspace
 
@@ -85,9 +92,9 @@ hooks, caches, services, capabilities, durability, and concurrency.
 
 The checked [minimal configuration](../examples/spacesuit.minimal.yaml) is a
 complete schema-valid starting point. Replace its example image reference and
-digest with an artifact that contains the official matching Codex harness and
-your project tools. On macOS with OrbStack, select `product: orbstack` and the
-explicit OrbStack context instead of Docker Desktop.
+digest with an artifact that contains the official matching Codex app-server
+and your project tools. On macOS with OrbStack, select `product: orbstack` and
+the explicit OrbStack context instead of Docker Desktop.
 
 The image contract verifies its digest, platform set, SBOM, provenance, and
 vulnerability evidence before use. Runtime resources use exact milli-CPU and
@@ -115,7 +122,10 @@ Start with no more authority than the project needs:
 
 Credentials do not create routes. Routes do not create credentials. Dev
 Container or Compose metadata cannot add either. Host-engine access remains an
-explicit `allow` or `deny` decision whenever the engine subtree is active.
+explicit `raw`, `mediated`, or `deny` decision whenever the engine subtree is
+active. The initialization template authors `raw` for the selected backend;
+strict projects author `deny`. Spacesuit never turns backend availability alone
+into an engine grant.
 
 ## 6. Review the effective policy
 
@@ -137,6 +147,18 @@ Policy resolution is read-only. Review:
 
 Secret values and private file contents never appear in the plan.
 
+For a restricted plan, the preview identifies one persistent primary project
+environment container and no persistent controller, firewall, DNS, gateway, or
+engine mediation sidecar container. At start, a pinned short-lived setup helper
+installs and proves namespace-scoped kernel policy while project execution and
+credentials remain blocked, then drops every handle, exits, and is removed.
+Policy DNS and hostname pass-through routing remain native host-controller
+components. A required provider cell that cannot prove this sequence fails.
+
+An explicit raw host-engine grant changes the result to expanded authority and
+voids verified policy containment. Use denial, or a separately proved closed
+typed mediated interface, when that containment verdict matters.
+
 ## 7. Open Codex
 
 ```console
@@ -145,8 +167,11 @@ spacesuit
 
 Bare `spacesuit` and `spacesuit open` are identical. Spacesuit creates or
 reuses the environment, verifies realized state and the exact official Codex
-pair, then launches the unmodified native TUI. Every model-launched process
-runs inside the environment; there is no host fallback.
+client/app-server pair, then launches the unmodified native Codex Remote TUI.
+The app-server and every model-launched process run inside the environment;
+there is no host fallback. Only while Remote is enabled, an authenticated
+controller-owned backend raw tunnel exposes the app-server WebSocket on host
+loopback, with no container port publication or general forwarding path.
 
 To run a project command without Codex:
 
@@ -177,9 +202,16 @@ and complete the local enable, start, pairing, and binding sequence in [Radio
 and Slack](../guides/radio-and-slack.md).
 
 Send an ordinary message in the bot-created thread. Radio acknowledges the
-stable job and starts or resumes the official Codex session through the SDK
-driver inside this environment. Slack receives progress and the final result;
-the next ordinary reply is the next turn.
+stable job and starts or resumes the official app-server thread directly inside
+this environment. Radio works without Codex Remote and uses app-server standard
+input and output over backend exec/attach without a listener in that mode.
+Slack receives progress and the final result; the next ordinary reply is the
+next turn.
+
+If you later open official Codex Remote, it can continue the same app-server
+thread. Spacesuit allows handoff only with no active turn or pending app-server
+request, then records the new controller generation. It never copies either
+transcript into a new conversation.
 
 ## 10. Detach, stop, and recover
 

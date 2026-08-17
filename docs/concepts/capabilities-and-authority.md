@@ -53,9 +53,19 @@ Spacesuit does not re-enable a dependency or approximate the request.
 ## Explicit consequential decisions
 
 Omitted optional families add no authority. Host-engine access is always an
-explicit `allow` or `deny` when the engine family is active. A mounted socket,
+explicit `deny`, `mediated`, or `raw` when the engine family is active. A mounted socket,
 Docker environment variable, installed client, selected runtime, or ambient
 context cannot make that decision.
+
+The generated initialization file itself explicitly selects raw access to the selected host
+container engine. It is an authored broad grant, not an ambient default, and
+the authority report identifies its source and host-administrative residual
+authority. A strict configuration explicitly denies host access and carries no
+host endpoint. `mediated` is a separate closed native Spacesuit interface, not
+a Docker API or socket proxy. It validates and enrolls each child before start
+while every raw engine transport remains unreachable. A denial is verified
+against every applicable workload origin before Spacesuit makes a containment
+claim.
 
 The environment-private engine is separate. Its rootless or privileged
 realization, storage driver and snapshotter, resources, registries, durability,
@@ -63,9 +73,10 @@ and outer privilege are typed and reported. A backend cannot silently
 substitute between mechanisms.
 
 Radio is also an explicit opt-in leaf. Enabling it permits the trusted host
-Radio controller and accepted environment SDK driver to use the closed remote
-action set. It does not add a Slack route or token to the environment and does
-not grant policy, lifecycle, approval, secret, engine, or Kubernetes authority.
+Radio controller's native Rust client to use the pinned environment
+app-server's closed accepted surface. It does not add a Slack route or token
+to the environment and does not grant policy, lifecycle, outer approval,
+secret, engine, or Kubernetes authority.
 
 ## From configuration to proof
 
@@ -131,6 +142,14 @@ main runtime, project services, builds, private-engine containers, registry
 clients, and owned external-target probes. If enforcement later becomes
 unhealthy, affected work is quiesced and new sensitive delivery stops until
 the unchanged plan is realized and verified again.
+
+For a verified restricted local project, one persistent primary environment
+container runs behind an externally installed kernel guard. A pinned temporary
+helper installs and proves that guard while project execution and credentials
+remain blocked, then exits and is removed. The admitted environment has no
+capability, device, engine endpoint, writable state, or namespace operation
+that can change it. Policy DNS and the pass-through gateway stay in the native
+host controller, so no persistent firewall sidecar is required.
 
 ## Changing authority
 

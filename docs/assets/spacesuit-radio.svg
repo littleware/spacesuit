@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 460" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit Radio through Slack without an inbound endpoint</title>
-  <desc id="desc">The owner uses ordinary Slack clients on a phone, tablet, or computer. Slack stores the private channel and can access its content. A host-owned Radio connector opens outbound Socket Mode and Web API connections over TCP port 443, exchanges tasks, steering, receipts, questions, and results, and relays work to the official Codex SDK driver inside the project environment. Spacesuit requires no inbound listener, VPN, hosted Spacesuit cloud, or custom client.</desc>
+  <desc id="desc">The owner uses ordinary Slack clients on a phone, tablet, or computer. Slack stores the private channel and can access its content. The host native Rust controller opens outbound Socket Mode and Web API connections over TCP port 443, then controls the one official Codex app-server and thread inside the project environment through standard input and output with no listener. Spacesuit requires no inbound endpoint, VPN, hosted Spacesuit cloud, or custom client.</desc>
 
   <defs>
     <marker id="arrow-cyan" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
@@ -32,7 +32,7 @@
     <rect x="76" y="174" width="158" height="58" rx="14" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="2.5"/>
     <text class="label" x="100" y="208">Slack client</text>
     <text class="tiny" x="76" y="266">TO AGENT</text>
-    <text class="small" x="76" y="291">task · steer · interrupt</text>
+    <text x="76" y="291" font-family="system-ui,sans-serif" font-size="13" fill="#40526B">task · steer · interrupt</text>
   </g>
 
   <g aria-label="Slack provider boundary">
@@ -47,15 +47,15 @@
 
   <path class="duplex" d="M262 203h60"/>
 
-  <g aria-label="Host-owned Radio connector">
+  <g aria-label="Host-owned native Rust Radio controller">
     <rect x="638" y="82" width="228" height="242" rx="24" fill="#14233A" stroke="#91A4BE" stroke-width="3"/>
     <text x="666" y="120" font-family="system-ui,sans-serif" font-size="19" font-weight="700" fill="#F5F8FC">Trusted host</text>
-    <text x="666" y="146" font-family="system-ui,sans-serif" font-size="14" fill="#91A4BE">owner-controlled</text>
+    <text x="666" y="146" font-family="system-ui,sans-serif" font-size="14" fill="#91A4BE">secrets stay local</text>
 
     <rect x="666" y="174" width="172" height="72" rx="15" fill="#09111F" stroke="#4CD7E8" stroke-width="2.5"/>
     <path d="M691 198h22v22h-22zM696 192h12" fill="none" stroke="#4CD7E8" stroke-width="2.5" stroke-linejoin="round"/>
-    <text x="716" y="211" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#F5F8FC">Radio connector</text>
-    <text x="691" y="235" font-family="system-ui,sans-serif" font-size="14" fill="#91A4BE">secrets stay here</text>
+    <text x="716" y="211" font-family="system-ui,sans-serif" font-size="15" font-weight="650" fill="#F5F8FC">Rust controller</text>
+    <text x="691" y="235" font-family="system-ui,sans-serif" font-size="14" fill="#91A4BE">stdio · no listener</text>
 
     <text x="666" y="280" font-family="system-ui,sans-serif" font-size="12" font-weight="700" letter-spacing="1.1" fill="#91A4BE">FROM AGENT</text>
     <text x="666" y="306" font-family="system-ui,sans-serif" font-size="14" fill="#91A4BE">receipts · results</text>
@@ -67,19 +67,20 @@
   <text class="small" x="590" y="228" text-anchor="middle">TCP 443</text>
   <path class="duplex" d="M542 274h96"/>
 
-  <g aria-label="Official Codex SDK driver inside the environment">
+  <g aria-label="One official Codex app-server and runtime inside the environment">
     <rect x="926" y="64" width="226" height="278" rx="30" fill="#EAF9FC" stroke="#4CD7E8" stroke-width="4"/>
     <text x="946" y="104" font-family="system-ui,sans-serif" font-size="18" font-weight="700" fill="#09111F">Project environment</text>
     <text class="small" x="946" y="131">same governed boundary</text>
 
     <rect class="card" x="954" y="160" width="170" height="70" rx="15"/>
     <path d="M979 184h22v22h-22zM984 178h12" fill="none" stroke="#4CD7E8" stroke-width="2.5" stroke-linejoin="round"/>
-    <text class="label" x="1014" y="199">SDK driver</text>
+    <text class="label" x="1014" y="199">App-server</text>
+    <text class="small" x="979" y="220">official Codex</text>
 
     <path d="M1039 230v31" stroke="#40526B" stroke-width="3"/>
     <rect class="card" x="954" y="261" width="170" height="54" rx="14"/>
     <circle cx="980" cy="288" r="7" fill="#B8F05A"/>
-    <text class="label" x="999" y="294">Codex + tools</text>
+    <text class="label" x="999" y="294">Runtime + tools</text>
   </g>
 
   <path class="duplex" d="M866 203h60"/>

@@ -6,8 +6,9 @@ is the integration identity that lets the trusted Spacesuit controller receive
 and post messages; it is not a replacement Slack client.
 
 Radio uses Slack’s cloud service exactly for the problem it solves well:
-addressability, stored threads, attachments, and native notifications across
-devices. Spacesuit does not host an endpoint between Slack and your machine.
+addressability, thread presentation, attachments, and native notifications
+across devices. Spacesuit does not host an endpoint between Slack and your
+machine, and Slack is not the canonical conversation store.
 
 ## Connection model
 
@@ -21,11 +22,21 @@ host:
 There is no public request URL, inbound firewall rule, public DNS record, port
 forward, VPN, or Spacesuit relay. Socket Mode is still a connection to Slack’s
 cloud; “socket” describes how Slack delivers app events over the host-initiated
-WebSocket.
+WebSocket. Controller-authored Block Kit action and modal payloads return over
+that same Socket Mode connection, so they add no callback endpoint.
 
 Slack documents this topology in [Using Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/).
 Socket Mode apps cannot be listed in the public Slack Marketplace, so each v1
 owner creates and installs a workspace-local app from the reusable manifest.
+
+The Slack connection is independent of Codex Remote. The native Rust Radio
+controller starts or attaches to the official Codex app-server inside the
+selected environment through backend exec/attach. When Remote is off, the
+app-server uses standard input and output and opens no listener. When Remote is
+enabled, a controller-owned authenticated backend raw tunnel exposes its
+WebSocket only on host loopback, without a container port publication or
+general forwarding path. That local product transport is not the Slack Socket
+Mode connection.
 
 ## Prerequisites
 
@@ -37,6 +48,8 @@ You need:
 - a selected Spacesuit project and environment with `capabilities.radio.enabled`
   set to `true`; and
 - host-local credential handles for the Slack app-level and bot tokens.
+
+Official Codex Remote is not a prerequisite.
 
 The Slack workspace can be personal. Workspace plan, retention, administration,
 and notification settings remain Slack choices.
@@ -114,8 +127,15 @@ spacesuit radio bind \
 
 Spacesuit creates the bot-authored root message. Only original messages from
 the paired owner in that exact thread are eligible. The first successful Codex
-turn establishes the opaque upstream session reference; later messages resume
-it rather than reconstructing context from Slack history.
+turn establishes the canonical app-server thread reference; later messages
+resume it rather than reconstructing context from Slack history.
+
+The durable local mapping from Slack thread to app-server thread, Radio state,
+and controller journal are authoritative for authorization, ordering,
+accepted commands, delivery, and recovery. The encrypted spool retains only
+bounded in-flight content. Slack is the visible provider projection. Slack
+edits, deletions, reactions, search results, and retention cannot rewrite
+accepted local work.
 
 ## Talk to Codex
 
@@ -126,12 +146,21 @@ Find the cause of the failing checkout integration test and propose a fix.
 ```
 
 Radio posts an immediate receipt with the stable Radio job ID, project,
-environment, ref, and policy fingerprint. It coalesces progress and posts the
-final response in the same thread. If Codex asks a question in its final prose,
-reply normally; that reply is the next turn.
+environment, ref, and policy fingerprint. It streams or coalesces bounded
+progress and posts the final response in the same thread. If that final prose
+asks a question, an ordinary reply is the next resumed turn. Native inner
+approval requests are required by G1R. Experimental `requestUserInput`
+questions are available only when the exact pinned method is advertised and
+its G1R fixtures pass. The host controller renders inner approvals as signed
+Block Kit actions and accepted `requestUserInput` questions as signed modals.
+Each single-use correlation is bound to the owner, thread, turn, request,
+controller generation, expiry, and frozen outer plan. Ordinary text remains a
+prompt or follow-up and never approves anything. Model-authored Slack markup
+is inert.
 
-While a turn is active, ordinary new messages queue in Slack timestamp order.
-They are never injected into a running terminal process.
+While a turn is active, ordinary new messages queue in accepted local order.
+They are never injected into a running terminal process. An explicit steer
+action targets only the exact active turn and controller generation.
 
 ## Control grammar
 
@@ -145,7 +174,7 @@ lowercase command:
 @spacesuit cancel radio-job-01J...
 ```
 
-- `status` is read-only and works even when the driver is unhealthy.
+- `status` is read-only and works even when the app-server is unhealthy.
 - `steer` targets the exact active Codex turn and fails visibly when there is
   no active turn.
 - `interrupt` targets the exact active turn. Completion or failure can win a
@@ -156,6 +185,36 @@ lowercase command:
 A malformed leading app mention is rejected, not turned into a prompt. A
 control message with files is also rejected. Mentions later in prose, quotes,
 or code remain ordinary prompt content.
+
+Slack inner-approval actions and supported question modals are
+controller-authored controls. Every payload is signed and reauthenticated
+against the immutable owner, workspace, app, channel, thread, action identity,
+expiry, frozen outer plan, and active controller generation. The experimental
+`requestUserInput` surface is enabled only when the exact pinned app-server
+advertises it and the G1R corpus passes; otherwise Radio reports a visible
+unsupported failure. Text controls remain available for status, steer,
+interrupt, and cancellation, but text is never an approval.
+
+Immediately before forwarding an inner approval, the controller revalidates
+that the decision adds no configuration, capability, lifecycle, host,
+destructive, or other outer authority. A request that could cross that boundary
+is denied visibly.
+
+## Continue in official Codex Remote
+
+Radio and official Codex Remote can use the same canonical app-server thread.
+Opening Remote does not copy Slack messages into a new session. Returning to
+Slack does not replay a terminal transcript. Both resume the recorded upstream
+thread directly.
+
+One fenced controller lease serializes turns, accepted questions and inner
+approvals, steer, interrupt, and cancellation. Status reports whether Slack or
+Remote currently owns active control. A handoff requires no active turn or
+pending app-server request, advances the controller generation, and only then
+admits a mutation from the new surface. Read-only presentation may continue on
+both surfaces only when the accepted G1R corpus proves an official read-only
+TUI mode. Otherwise, the Remote TUI disconnects before Radio becomes
+controller.
 
 ## Attachments and results
 
@@ -190,9 +249,11 @@ receipt, progress, result, or failure; it does not claim that an operating
 system displayed a push notification.
 
 If the host or provider disconnects, Radio persists accepted bounded work,
-reconnects, and reconciles original messages after its per-conversation
-watermark. It deduplicates retries and reports any retention or permission gap
-it cannot fill. Expired work is reported rather than executed unexpectedly.
+reconnects, and reconciles unaccepted original provider messages after its
+per-conversation watermark. It deduplicates retries and reports any retention
+or permission gap it cannot fill. Slack history is never used to reconstruct
+the app-server thread or prove that a local mutation was accepted. Expired work
+is reported rather than executed unexpectedly.
 
 A sleeping or offline host cannot compute. Messages may wait in Slack, but live
 execution, steering, and interruption require the host controller and selected
@@ -231,6 +292,12 @@ Slack account can submit the closed Radio action set and cause bounded work or
 denial of service; it cannot change the resolved plan, add a route or mount,
 approve escalation, select an environment, or obtain the host-only Slack
 tokens through the agent environment.
+
+Slack retention can delete the provider projection, and authorized Slack users
+or administrators may edit or delete provider content. Those operations do not
+delete or rewrite the canonical app-server thread or local Radio journal. A
+provider transcript is useful to the owner, but it is not a backup, audit log,
+or recovery authority for Spacesuit.
 
 Read [Radio](../concepts/radio.md), [Mission Control](../concepts/mission-control.md),
 [authority guarantees](../security/authority-guarantees.md), and

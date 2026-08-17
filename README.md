@@ -70,6 +70,15 @@ The official Codex interface stays on your computer, while the tools started
 by the agent run inside the project environment. Spacesuit does not replace
 Codex or silently run those tools directly on your computer.
 
+For a restricted project, Spacesuit installs the network guard in the backend
+kernel before Codex starts, verifies it, and removes the temporary setup
+helper. Codex cannot change that guard from inside the environment. The normal
+setup keeps one persistent project container and needs no firewall sidecar.
+The starter configuration favors convenience by allowing the project to use
+your container engine, so Spacesuit reports broader authority and makes no
+containment claim. Turn that access off, or use the narrower mediated access,
+when you want Spacesuit to verify the restricted boundary.
+
 Read [how Spacesuit works](docs/concepts/how-it-works.md) for the full
 architecture, lifecycle, and trust-boundary diagrams.
 
