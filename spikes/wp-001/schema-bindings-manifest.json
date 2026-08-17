@@ -1,0 +1,2308 @@
+{
+  "schema": "spacesuit.wp001.rust-bindings-manifest/v1",
+  "codexVersion": "0.147.0",
+  "protocol": {
+    "title": "CodexAppServerProtocolV2",
+    "major": 2,
+    "jsonSchemaDraft": "draft-07"
+  },
+  "schemaCommand": {
+    "argv": [
+      "codex",
+      "app-server",
+      "generate-json-schema",
+      "--out",
+      "spikes/wp-001/schema/0.147.0"
+    ],
+    "binarySha256": "sha256:cb0a15567e9a60a5820d54b0f6ae86d504dc3805c1eab21a47f70e3eb7b73a40"
+  },
+  "schemaTree": {
+    "domain": "spacesuit.wp001.schema-tree.v1",
+    "algorithm": "sha256 over domain, big-endian u64 counts/lengths, sorted UTF-8 relative paths, and exact file bytes",
+    "sha256": "sha256:2f93b991a488a6fd240d6543e51ffb88b80ebb64b751d2e3c5bf1520167e8e7d",
+    "fileCount": 285,
+    "byteCount": 2925973,
+    "files": [
+      {
+        "path": "ApplyPatchApprovalParams.json",
+        "byteCount": 2657,
+        "sha256": "sha256:179d91081c3c84d0f79fc544a3d6d423f280c0f9d93512cdd0344c80e09b99a3"
+      },
+      {
+        "path": "ApplyPatchApprovalResponse.json",
+        "byteCount": 3989,
+        "sha256": "sha256:7157060306bb48d56d1544be17c104abf571722123cfe3ad72746f98f84e95dc"
+      },
+      {
+        "path": "AttestationGenerateParams.json",
+        "byteCount": 118,
+        "sha256": "sha256:b85df8f169cfbca98724df3a5f7550fc4649fa69b23f5160aafdb52e027133a8"
+      },
+      {
+        "path": "AttestationGenerateResponse.json",
+        "byteCount": 277,
+        "sha256": "sha256:2eb86b2a37bca01a8cb5d0822f28cf13d46dd106c8b1d38e7ba097e436b5ab30"
+      },
+      {
+        "path": "ChatgptAuthTokensRefreshParams.json",
+        "byteCount": 971,
+        "sha256": "sha256:03b7a734b8b3180d9cb477b33564385d29b22a2528165a614891f13849060503"
+      },
+      {
+        "path": "ChatgptAuthTokensRefreshResponse.json",
+        "byteCount": 406,
+        "sha256": "sha256:06d6b30436fc962d80b5d7920f8f323de12a052214d9148c5f0dfbaedd5eec6c"
+      },
+      {
+        "path": "ClientNotification.json",
+        "byteCount": 431,
+        "sha256": "sha256:706cf248d75027c84a3c63348d0ed507182e8eba40069dd17541793de029145a"
+      },
+      {
+        "path": "ClientRequest.json",
+        "byteCount": 183754,
+        "sha256": "sha256:6ba8920b1eb51583d43829d73a353bb069a888d08ed763a44272440c14efc88f"
+      },
+      {
+        "path": "CommandExecutionRequestApprovalParams.json",
+        "byteCount": 14992,
+        "sha256": "sha256:4e47e8fdb5432c9a709377064b3bed28f0a491fef4ca1e60ef3893dbbf98b9ad"
+      },
+      {
+        "path": "CommandExecutionRequestApprovalResponse.json",
+        "byteCount": 3202,
+        "sha256": "sha256:6d0767113e22f311381809b6b236b0dde2b99b01992879c26bf7b1ea0e003cb7"
+      },
+      {
+        "path": "DynamicToolCallParams.json",
+        "byteCount": 519,
+        "sha256": "sha256:401bba20cfbd95762bef0467d840430c46be53369093ad9f26425ba757e34efc"
+      },
+      {
+        "path": "DynamicToolCallResponse.json",
+        "byteCount": 2010,
+        "sha256": "sha256:abb082cad67f11fcc98ba75f2eff75d7d1723af0c657655329b83ff160451a02"
+      },
+      {
+        "path": "ExecCommandApprovalParams.json",
+        "byteCount": 3768,
+        "sha256": "sha256:653116614df1aa5011c3cc399cf79bae6b9eb28c1d527df27275abf61ceb1365"
+      },
+      {
+        "path": "ExecCommandApprovalResponse.json",
+        "byteCount": 3990,
+        "sha256": "sha256:ab2d399e9b3ff769fd32e54160a96bd13158247f73e1b08a0c1175f291b2487a"
+      },
+      {
+        "path": "FileChangeRequestApprovalParams.json",
+        "byteCount": 968,
+        "sha256": "sha256:13848b26814c286ad6425a20d01c1691c86790e1f9e2529399677a8a22fe0d18"
+      },
+      {
+        "path": "FileChangeRequestApprovalResponse.json",
+        "byteCount": 1158,
+        "sha256": "sha256:b95b03ee6be674e25cee2e863cc135a28620e1070addd2f34685aadee27cde08"
+      },
+      {
+        "path": "FuzzyFileSearchParams.json",
+        "byteCount": 413,
+        "sha256": "sha256:0291dbb87a7c3d8ef7f7cdf8d5d61f929deabab8c0ea79f064da95984d7d5f4f"
+      },
+      {
+        "path": "FuzzyFileSearchResponse.json",
+        "byteCount": 1332,
+        "sha256": "sha256:4984c3dba591e240407c39531d41c6b499c4816017de70a3371c7d6fa2d0951f"
+      },
+      {
+        "path": "FuzzyFileSearchSessionCompletedNotification.json",
+        "byteCount": 244,
+        "sha256": "sha256:d3af2e301142ac0cb2462d95b052162ff4f25d83f9c1b21e319d5ce9c860d401"
+      },
+      {
+        "path": "FuzzyFileSearchSessionUpdatedNotification.json",
+        "byteCount": 1474,
+        "sha256": "sha256:b8626521028e0c68611c57d458f27dbc9bf8be542e804865ae0d14acd78cf2e6"
+      },
+      {
+        "path": "JSONRPCError.json",
+        "byteCount": 893,
+        "sha256": "sha256:d7ea353d4875ae204625da5a00a1ecb5afc69101d5778b9acc253a49f8932992"
+      },
+      {
+        "path": "JSONRPCErrorError.json",
+        "byteCount": 314,
+        "sha256": "sha256:12cc5cd5d9df9246defa609c472375020fe5250f3aeabd7d529076cecd9f541e"
+      },
+      {
+        "path": "JSONRPCMessage.json",
+        "byteCount": 2888,
+        "sha256": "sha256:6da4cc373a7ccd01f5608ad4496eeb4d44b6a9b0d3158e85ed66b59f3c0b5114"
+      },
+      {
+        "path": "JSONRPCNotification.json",
+        "byteCount": 303,
+        "sha256": "sha256:c2b43f26880db331393fe09f34bdd76dfeb4dc30d8418d1c26e18db166d6c8c8"
+      },
+      {
+        "path": "JSONRPCRequest.json",
+        "byteCount": 1093,
+        "sha256": "sha256:31bd6f360b2dd8a7ceaf682708105d40d38cb0b9d0821357a04da67028438f73"
+      },
+      {
+        "path": "JSONRPCResponse.json",
+        "byteCount": 520,
+        "sha256": "sha256:4796738c04c74288213a08fb8d820c7b4df19e0977cdcd35b65ffcb43cfc93ab"
+      },
+      {
+        "path": "McpServerElicitationRequestParams.json",
+        "byteCount": 13251,
+        "sha256": "sha256:d056440b1c92d660364b671a39156b87dac4ab6537178499289d4b7204743c61"
+      },
+      {
+        "path": "McpServerElicitationRequestResponse.json",
+        "byteCount": 741,
+        "sha256": "sha256:792a012fdfe53ac211575a6c37ffbd492be848d15cb313d1bb4b534ade1f54ac"
+      },
+      {
+        "path": "PermissionsRequestApprovalParams.json",
+        "byteCount": 7719,
+        "sha256": "sha256:c6d165e1b0c65d5dcf1e099b4c226c7e4dad79fe2b88b03621a1fc6c1d3c86c2"
+      },
+      {
+        "path": "PermissionsRequestApprovalResponse.json",
+        "byteCount": 7068,
+        "sha256": "sha256:23f3f24e9dbf35db3e0b85703f0d934da5a1cff3cbb611fba8bcd41f3b4a04b0"
+      },
+      {
+        "path": "RequestId.json",
+        "byteCount": 197,
+        "sha256": "sha256:9c72d59a306d827113020c6d31a14c326d55210d9bd6954f825196a52009f1c7"
+      },
+      {
+        "path": "ServerNotification.json",
+        "byteCount": 175668,
+        "sha256": "sha256:558aab11da20cd0d278ec6f9067a46444f0566be7e3953f443dcc5d7cb23736f"
+      },
+      {
+        "path": "ServerRequest.json",
+        "byteCount": 49248,
+        "sha256": "sha256:e5ae9078cddac333262ae392fe25558d6054b77e4beb00784b77cf606849d063"
+      },
+      {
+        "path": "ToolRequestUserInputParams.json",
+        "byteCount": 2143,
+        "sha256": "sha256:fda15b62e7446105b59c8ed85c908abed2a47db70653e57c92c47a2f204fa77a"
+      },
+      {
+        "path": "ToolRequestUserInputResponse.json",
+        "byteCount": 793,
+        "sha256": "sha256:5073b245f741fa8ce62ec52e4dd1809b7831f9c4284c279a78abc9b171f8e3f2"
+      },
+      {
+        "path": "codex_app_server_protocol.schemas.json",
+        "byteCount": 606351,
+        "sha256": "sha256:f72b2caa3cbfa4298de9e85c62dda6dfbaf2266ffeb916fed30615ca69ff8c74"
+      },
+      {
+        "path": "codex_app_server_protocol.v2.schemas.json",
+        "byteCount": 513375,
+        "sha256": "sha256:f3dec1e031d99a420b137b903f02196d4325eece57620c925bb7130b25f168d2"
+      },
+      {
+        "path": "v1/InitializeParams.json",
+        "byteCount": 2143,
+        "sha256": "sha256:6f0094be9a65242ec779a40794cbd4fdfa32fca1e45084a16adfb50501d33ea2"
+      },
+      {
+        "path": "v1/InitializeResponse.json",
+        "byteCount": 1286,
+        "sha256": "sha256:62ad689c2cb6379913c1d72749cfd8de5089d35760214123518eb92eef11acc9"
+      },
+      {
+        "path": "v2/AccountLoginCompletedNotification.json",
+        "byteCount": 720,
+        "sha256": "sha256:d81e8821fd5a4a9ad118dfc3506ea156d32dcb18da388b336501bbc6a5ccb4a6"
+      },
+      {
+        "path": "v2/AccountRateLimitsUpdatedNotification.json",
+        "byteCount": 4493,
+        "sha256": "sha256:3187c452ad240a5ba5717f1b2898f38b7607feb4d287636b4206e19ffcc22e31"
+      },
+      {
+        "path": "v2/AccountUpdatedNotification.json",
+        "byteCount": 2516,
+        "sha256": "sha256:8fbd02e12546f39a500eb04f9d39bb5529c0f165c9514497cfe5668a52d21aab"
+      },
+      {
+        "path": "v2/AgentMessageDeltaNotification.json",
+        "byteCount": 406,
+        "sha256": "sha256:996e6c0ea65e57bed5a00f410b94381fe5ebf804333e5d00c2b6e6d47e5c55f6"
+      },
+      {
+        "path": "v2/AppListUpdatedNotification.json",
+        "byteCount": 5703,
+        "sha256": "sha256:2c67a3bc676309afdd0d6952ad454c2a040a3d4c09d38c8f63ca7fb632034cce"
+      },
+      {
+        "path": "v2/AppsInstalledParams.json",
+        "byteCount": 570,
+        "sha256": "sha256:c2027510d5d041c2205349036f9c2bea10b20df309de5330beab9de8a9e50bdb"
+      },
+      {
+        "path": "v2/AppsInstalledResponse.json",
+        "byteCount": 1343,
+        "sha256": "sha256:d8ef8dd14dcba8aaaaaf2b0b80db90d66edf8f4ff422589b844ae2b0edcb46d4"
+      },
+      {
+        "path": "v2/AppsListParams.json",
+        "byteCount": 904,
+        "sha256": "sha256:e880d0c24811118a2d3c2c7f0569a14aae5b12a31b0efe56809ccca8bbd85802"
+      },
+      {
+        "path": "v2/AppsListResponse.json",
+        "byteCount": 5888,
+        "sha256": "sha256:5811fda68d6274decfc11744ad72bbe93e601d8514549e94f361ba3131d1adeb"
+      },
+      {
+        "path": "v2/AppsReadParams.json",
+        "byteCount": 645,
+        "sha256": "sha256:37fe98157865858c5bf384dbd37c2b1bef46ec09c5f54f4f2372268d4738a424"
+      },
+      {
+        "path": "v2/AppsReadResponse.json",
+        "byteCount": 2443,
+        "sha256": "sha256:f3b73c2c31f16a2cff013c9682dfea48f26571f94002195c93ce10722a288791"
+      },
+      {
+        "path": "v2/CancelLoginAccountParams.json",
+        "byteCount": 221,
+        "sha256": "sha256:a4570a7542b82b918f69199f1e214ef747151c678473a5af58c58b088fdf58b6"
+      },
+      {
+        "path": "v2/CancelLoginAccountResponse.json",
+        "byteCount": 404,
+        "sha256": "sha256:06bc17624df01600fdc399d3c0f222f875c010d2d952c1d1191cb84de9b59014"
+      },
+      {
+        "path": "v2/CommandExecOutputDeltaNotification.json",
+        "byteCount": 1585,
+        "sha256": "sha256:28e74454b211ab677a256129e623fc5a2a29ce5394da1c69d3bc5136f7e37c57"
+      },
+      {
+        "path": "v2/CommandExecParams.json",
+        "byteCount": 7397,
+        "sha256": "sha256:e4f20080b92c6199cf132941840c4bd0fb9a90e3fec197ceb0e1ce9084346e18"
+      },
+      {
+        "path": "v2/CommandExecResizeParams.json",
+        "byteCount": 1216,
+        "sha256": "sha256:b748fee19979d2c32ac17a460ccfdc761e125cc2939bc551945e1e2c2af34197"
+      },
+      {
+        "path": "v2/CommandExecResizeResponse.json",
+        "byteCount": 188,
+        "sha256": "sha256:01da20d70957fa5b43cf41365c5fee4fb3a69927947a45f92866f9bcf0895d0f"
+      },
+      {
+        "path": "v2/CommandExecResponse.json",
+        "byteCount": 699,
+        "sha256": "sha256:dec52d187121e8dd48124b47a4a8d8428ef3717b98b9200345bb404f73b62c9d"
+      },
+      {
+        "path": "v2/CommandExecTerminateParams.json",
+        "byteCount": 404,
+        "sha256": "sha256:979ece7059c6713d0909ab1690daec27149510f4ea2ec10014600bfb1d631c97"
+      },
+      {
+        "path": "v2/CommandExecTerminateResponse.json",
+        "byteCount": 194,
+        "sha256": "sha256:d46aa76d952bb3ac95d0bd64de609fb8a82efd98d9ee38264fe3673fd184ce5d"
+      },
+      {
+        "path": "v2/CommandExecWriteParams.json",
+        "byteCount": 716,
+        "sha256": "sha256:3e8e849ce321c85987bbe96ce1f913df0047696a5207bc97dfa1409b0142eda8"
+      },
+      {
+        "path": "v2/CommandExecWriteResponse.json",
+        "byteCount": 186,
+        "sha256": "sha256:22887250f84443b2a6f5fc6f9c46cf9e2af072ff631574340018c48771411571"
+      },
+      {
+        "path": "v2/CommandExecutionOutputDeltaNotification.json",
+        "byteCount": 416,
+        "sha256": "sha256:841fa94098ddb63a71acf1bf5f9e3fac1b0491f4ed3fa8ef86f9a6ca1260b539"
+      },
+      {
+        "path": "v2/ConfigBatchWriteParams.json",
+        "byteCount": 1325,
+        "sha256": "sha256:d11e244258ffaf8a37a0ca4afdbe589d07cb7881b72f06b7f730fddbab9ad613"
+      },
+      {
+        "path": "v2/ConfigReadParams.json",
+        "byteCount": 495,
+        "sha256": "sha256:257c54a423b47c1d209ff1076765a1564d82322fd5161670fd489a2874de1bac"
+      },
+      {
+        "path": "v2/ConfigReadResponse.json",
+        "byteCount": 21502,
+        "sha256": "sha256:4f680fc2b603c5a0d8ade367d46d9814e65b58a5d2dba11abf7e262a69f9503b"
+      },
+      {
+        "path": "v2/ConfigRequirementsReadResponse.json",
+        "byteCount": 15929,
+        "sha256": "sha256:aa35a2d7536e09cf89a261c63f778ee6e42ecfe6846bfbf26e5ff25edb1310b8"
+      },
+      {
+        "path": "v2/ConfigValueWriteParams.json",
+        "byteCount": 763,
+        "sha256": "sha256:b9032e35bf64d4628bfc72e22b58b71bbcf754aeb720a86eacb091e0137547c9"
+      },
+      {
+        "path": "v2/ConfigWarningNotification.json",
+        "byteCount": 1640,
+        "sha256": "sha256:533e713405b582cce4d772d0b4ebbc75e840f0fe71cedbb17c2c83da285a21d4"
+      },
+      {
+        "path": "v2/ConfigWriteResponse.json",
+        "byteCount": 7913,
+        "sha256": "sha256:0307fe8dbb0e1c6a430fdc4f34d4907ba49c66705e536b1e14563d13a85b46de"
+      },
+      {
+        "path": "v2/ConsumeAccountRateLimitResetCreditParams.json",
+        "byteCount": 594,
+        "sha256": "sha256:ce36a9f59ce3b8138fccdca042538f723e93d0e34d08441e6846d3153ee0b291"
+      },
+      {
+        "path": "v2/ConsumeAccountRateLimitResetCreditResponse.json",
+        "byteCount": 1177,
+        "sha256": "sha256:6d4144c00dcb7f73be6ad24693ff7e539bad56064e4432f7f2bf8d20b3bab724"
+      },
+      {
+        "path": "v2/ContextCompactedNotification.json",
+        "byteCount": 362,
+        "sha256": "sha256:c9f9a58ef680e09d568cff5f24b45895841e1cf138b650bae64dcf6c85f177af"
+      },
+      {
+        "path": "v2/DeprecationNoticeNotification.json",
+        "byteCount": 457,
+        "sha256": "sha256:29fdb44fc0a09bfdc5c4924ff34e33679acc9201730fa4fe9be7ed1978af0b72"
+      },
+      {
+        "path": "v2/EnvironmentConnectionNotification.json",
+        "byteCount": 306,
+        "sha256": "sha256:007e9a6ccae0003a56476bb7cdc9a097141e964c168e7ae43d213a763c93fb56"
+      },
+      {
+        "path": "v2/ErrorNotification.json",
+        "byteCount": 5424,
+        "sha256": "sha256:0c20c2cdee947cc249a1ea70063469e6fdde83dfa1b7b6abc04dfe050902241d"
+      },
+      {
+        "path": "v2/ExperimentalFeatureEnablementSetParams.json",
+        "byteCount": 509,
+        "sha256": "sha256:00aaf2ef719cc336e4d20eb26dd6158be1eb26161fb7647372804b80a02e3131"
+      },
+      {
+        "path": "v2/ExperimentalFeatureEnablementSetResponse.json",
+        "byteCount": 386,
+        "sha256": "sha256:5ecd92ee95380d7cadc4c109091530aa71245e41b9f1b530a5e9d5c5c9eda95b"
+      },
+      {
+        "path": "v2/ExperimentalFeatureListParams.json",
+        "byteCount": 827,
+        "sha256": "sha256:4db92977e59fea4125710babb4cd2128dc2cebef8292e3619d0844089e7fc1f5"
+      },
+      {
+        "path": "v2/ExperimentalFeatureListResponse.json",
+        "byteCount": 3066,
+        "sha256": "sha256:4084a25f32333b3f58eb5e9803a5983739b57f945c4e7e4002e85851622ce597"
+      },
+      {
+        "path": "v2/ExternalAgentConfigDetectParams.json",
+        "byteCount": 1414,
+        "sha256": "sha256:db6c6ea654efb4095dc745a1e65bee76d0d063b03f2bc3202b9077a1569211f8"
+      },
+      {
+        "path": "v2/ExternalAgentConfigDetectResponse.json",
+        "byteCount": 5240,
+        "sha256": "sha256:36c4173d5f30ebd04be3d40389c904bc4ecadfbb8e5d1dd46b9b589254f7e1d9"
+      },
+      {
+        "path": "v2/ExternalAgentConfigImportCompletedNotification.json",
+        "byteCount": 3025,
+        "sha256": "sha256:c54702d40c3a40bcb3e3e835d99860473831725acbd3576fc26d2d4fa3a7617a"
+      },
+      {
+        "path": "v2/ExternalAgentConfigImportHistoriesReadResponse.json",
+        "byteCount": 3890,
+        "sha256": "sha256:1c09641e957333a2f602a350532acd99cf538a73ea45f39a2294289907a0bd96"
+      },
+      {
+        "path": "v2/ExternalAgentConfigImportHistoryRecordParams.json",
+        "byteCount": 3237,
+        "sha256": "sha256:6a3e8071854771b0f34c6623fb7dcfbeaa7518a90779cc4a40c97fe92ac6f3ed"
+      },
+      {
+        "path": "v2/ExternalAgentConfigImportHistoryRecordResponse.json",
+        "byteCount": 245,
+        "sha256": "sha256:a252a2c2a03b4460bf3635d517c0735fa487a2f8a97de1aa0637f930419ae656"
+      },
+      {
+        "path": "v2/ExternalAgentConfigImportParams.json",
+        "byteCount": 5152,
+        "sha256": "sha256:6b8d0a8fbd5a7ddd455ec0dea6d1b578f56841480c8a5fffbfcd045db79458ee"
+      },
+      {
+        "path": "v2/ExternalAgentConfigImportProgressNotification.json",
+        "byteCount": 3024,
+        "sha256": "sha256:dae7bfc12026811ba24cc6f32dc01ae9ffaee7d9340d7768f9afce94575c23d2"
+      },
+      {
+        "path": "v2/ExternalAgentConfigImportResponse.json",
+        "byteCount": 232,
+        "sha256": "sha256:0ad2fc7dff7b1bdc471cc365985f559490f253ea127263417f0a0a1edcb33cef"
+      },
+      {
+        "path": "v2/FeedbackUploadParams.json",
+        "byteCount": 726,
+        "sha256": "sha256:aa958cd74b37fb28cc49ce22345a1efcda9d4cf5fa47e7cce6949e5366ff8b2e"
+      },
+      {
+        "path": "v2/FeedbackUploadResponse.json",
+        "byteCount": 221,
+        "sha256": "sha256:604390e864944eed2c4268675978dd8082f0884909d73cc79fda59dbe03a2d58"
+      },
+      {
+        "path": "v2/FileChangeOutputDeltaNotification.json",
+        "byteCount": 544,
+        "sha256": "sha256:04c3df83d46725ffc048577e7a5aa25de9a6c8ea9eff713bbae2b408672481c5"
+      },
+      {
+        "path": "v2/FileChangePatchUpdatedNotification.json",
+        "byteCount": 2159,
+        "sha256": "sha256:cfb69d18658610a0510f213e09c6847f70517410ed91cf99cc4713c15a795213"
+      },
+      {
+        "path": "v2/FsChangedNotification.json",
+        "byteCount": 1061,
+        "sha256": "sha256:197693fcb852a85fedfbcf1cd00c9a3cc74dddfa09bdf6b11fdafebbcd12ea2d"
+      },
+      {
+        "path": "v2/FsCopyParams.json",
+        "byteCount": 1198,
+        "sha256": "sha256:bc1135070827681e4d9a14f79b5b06a4f5652e538ae6a89642d27dbc8b2a2af1"
+      },
+      {
+        "path": "v2/FsCopyResponse.json",
+        "byteCount": 162,
+        "sha256": "sha256:c88392d6c3ff394441231cdf5614794ba0c2b4ba683811f6033a01fe65528a59"
+      },
+      {
+        "path": "v2/FsCreateDirectoryParams.json",
+        "byteCount": 1047,
+        "sha256": "sha256:405fd718ebafe7f47ffd82c86540ab4af663659c737ea2b25acd3e04a1bc94ea"
+      },
+      {
+        "path": "v2/FsCreateDirectoryResponse.json",
+        "byteCount": 184,
+        "sha256": "sha256:a658fbd34d5e3d6300bcb7015f10fc1764aa8aca3088abc79af9caa2e848e527"
+      },
+      {
+        "path": "v2/FsGetMetadataParams.json",
+        "byteCount": 851,
+        "sha256": "sha256:382bbf3a8b5c7e8cb16a1a29f853ce49c2904e563325e33a9e41dcbf632dab5e"
+      },
+      {
+        "path": "v2/FsGetMetadataResponse.json",
+        "byteCount": 1005,
+        "sha256": "sha256:b8355f112eda37d7ff25ad0eda7dae912dba695961855c5cb8444a7f867d66c2"
+      },
+      {
+        "path": "v2/FsReadDirectoryParams.json",
+        "byteCount": 862,
+        "sha256": "sha256:c4ca6cdc129d70375fe638c723c1b1bb07a9716101525970cf77bf7560fec657"
+      },
+      {
+        "path": "v2/FsReadDirectoryResponse.json",
+        "byteCount": 1139,
+        "sha256": "sha256:2cfb28c3c1ab1487f6b778f4d76871e3a9f590597bdf0da502cc41b202269dbc"
+      },
+      {
+        "path": "v2/FsReadFileParams.json",
+        "byteCount": 844,
+        "sha256": "sha256:74b325108195fe955e6ffcb6032e9380d3bfdee8aed7d115f5f1e4b127c5d706"
+      },
+      {
+        "path": "v2/FsReadFileResponse.json",
+        "byteCount": 354,
+        "sha256": "sha256:fd67dd725b5bf5c7f27e78cc3d66fe24314f08913fc00ace9dbb663bf2f487e1"
+      },
+      {
+        "path": "v2/FsRemoveParams.json",
+        "byteCount": 1199,
+        "sha256": "sha256:c453f8ae4b3311f5da88f67f743fdabbcdc323dc3d9eaa40d750ceae147bb630"
+      },
+      {
+        "path": "v2/FsRemoveResponse.json",
+        "byteCount": 166,
+        "sha256": "sha256:6371aba2cae2f92be487be05c1ce531ca4139da5004b740a0010ccfdba548100"
+      },
+      {
+        "path": "v2/FsUnwatchParams.json",
+        "byteCount": 368,
+        "sha256": "sha256:3134d42c231f40769a4d1ac4adcf051be5205e7a1b70bb32c4a8655fea730175"
+      },
+      {
+        "path": "v2/FsUnwatchResponse.json",
+        "byteCount": 168,
+        "sha256": "sha256:9c59c3473df1f1873ee0d87ed33cecec0766b24c8357ee7dc8b29a57ca21e104"
+      },
+      {
+        "path": "v2/FsWatchParams.json",
+        "byteCount": 1042,
+        "sha256": "sha256:10bd9c01b3819db1ed8e2487a277f20b35e3a9f74ae77214654f1a529fc1444d"
+      },
+      {
+        "path": "v2/FsWatchResponse.json",
+        "byteCount": 864,
+        "sha256": "sha256:d32e77e7d6f619c5f4183c335ecddd3c4ffb95a51761198985c47838ae891a6c"
+      },
+      {
+        "path": "v2/FsWriteFileParams.json",
+        "byteCount": 970,
+        "sha256": "sha256:2167e05c7f3eb26d475f9c1ce71697ba3b635efd8761a00b22abfd6af175bd2f"
+      },
+      {
+        "path": "v2/FsWriteFileResponse.json",
+        "byteCount": 172,
+        "sha256": "sha256:0e4153ee7baa5c1203c2c573504baaa40e1dd8738d78e4c1e3a179fb49df6b16"
+      },
+      {
+        "path": "v2/GetAccountParams.json",
+        "byteCount": 485,
+        "sha256": "sha256:30b545275f60975b55bd6fbaafd70f15505801d14168ee82d3931b6e93c78aab"
+      },
+      {
+        "path": "v2/GetAccountRateLimitsResponse.json",
+        "byteCount": 7220,
+        "sha256": "sha256:c67762e486f5a9b081ec42650fce657781669e6b1261c09c47bc8085d8cf2fc1"
+      },
+      {
+        "path": "v2/GetAccountResponse.json",
+        "byteCount": 2360,
+        "sha256": "sha256:dc770d8377dfe9b93b67e857e22ba7f99726265c8ca5cae63c5ad06e78b70b9d"
+      },
+      {
+        "path": "v2/GetAccountTokenUsageResponse.json",
+        "byteCount": 1589,
+        "sha256": "sha256:12d8cb7692bb1d953cd8f76f2ae34d30f361cd4c9ab4a810704cdc38dfc0e8f9"
+      },
+      {
+        "path": "v2/GetWorkspaceMessagesResponse.json",
+        "byteCount": 1565,
+        "sha256": "sha256:3ebd00f0acca088e5ee0309ec09b9a571e7f2eea5b63a32cda67be01c6886d67"
+      },
+      {
+        "path": "v2/GuardianWarningNotification.json",
+        "byteCount": 423,
+        "sha256": "sha256:5325551d2efb47d578665e3deb846f6369e05f98fbc5bfbffc5d9fe0cb0bd167"
+      },
+      {
+        "path": "v2/HookCompletedNotification.json",
+        "byteCount": 4247,
+        "sha256": "sha256:b541437e04a8beb5667f021faf44f4d8d51df25de758fff6ad7e9eced3a2305c"
+      },
+      {
+        "path": "v2/HookStartedNotification.json",
+        "byteCount": 4245,
+        "sha256": "sha256:34fd93a3d7adc7be8b21719ba65f9f121351e77b9bc832f78c3036fc96b09896"
+      },
+      {
+        "path": "v2/HooksListParams.json",
+        "byteCount": 311,
+        "sha256": "sha256:07638c3a8a3690cf368fa92c7ff697fdd0132865e8c59d53f6e5789e5a260053"
+      },
+      {
+        "path": "v2/HooksListResponse.json",
+        "byteCount": 4533,
+        "sha256": "sha256:5bffc797c1271816b89f20f2d3f4039be8626bae76bc9064453d7403cabaee23"
+      },
+      {
+        "path": "v2/ItemCompletedNotification.json",
+        "byteCount": 40116,
+        "sha256": "sha256:cfbd72e98b6103825a1e6b2393fc82472b7f2d85d57a5263cc6e4fff5fde1b5f"
+      },
+      {
+        "path": "v2/ItemGuardianApprovalReviewCompletedNotification.json",
+        "byteCount": 15879,
+        "sha256": "sha256:c13715f6e08d69345f0eca65a87682cfb4abef7decdfd9317d479c9ccd1d1f99"
+      },
+      {
+        "path": "v2/ItemGuardianApprovalReviewStartedNotification.json",
+        "byteCount": 15381,
+        "sha256": "sha256:438ec1febf8c9b77b699084a1372789b0d3ab28b0f0216e8a2f8df56f85030c8"
+      },
+      {
+        "path": "v2/ItemStartedNotification.json",
+        "byteCount": 40108,
+        "sha256": "sha256:f6677d223483607c666c56b2b1cf1e872046cdbed4d025deadd853f23831656c"
+      },
+      {
+        "path": "v2/ListMcpServerStatusParams.json",
+        "byteCount": 1030,
+        "sha256": "sha256:33b1933595d844c61f76bdcfbc874c8456b65079877fed6e86e2710ea3d49f1b"
+      },
+      {
+        "path": "v2/ListMcpServerStatusResponse.json",
+        "byteCount": 4895,
+        "sha256": "sha256:ca43eb88a56a130a362868d62d36e1e47136c9e203f326463af0dac7fffb92a2"
+      },
+      {
+        "path": "v2/LoginAccountParams.json",
+        "byteCount": 3518,
+        "sha256": "sha256:68cbb2156f0c9d449af9356915c7c2fb73d2ce1cbce1e6e2e6b6bb3e6fb7f646"
+      },
+      {
+        "path": "v2/LoginAccountResponse.json",
+        "byteCount": 2521,
+        "sha256": "sha256:72e6d77f49bc5809c3af50f183e2a0862dd8f7836816d4796ff69bb13eae0e89"
+      },
+      {
+        "path": "v2/LogoutAccountResponse.json",
+        "byteCount": 114,
+        "sha256": "sha256:ac14ddfca2ec6092b0039be8720262d5a9930484d23e62544d2ef0b7e1db7926"
+      },
+      {
+        "path": "v2/MarketplaceAddParams.json",
+        "byteCount": 431,
+        "sha256": "sha256:e6c92ca2a3889641ca2281cca7684569b1187653b25b57f9beabf85519d638a2"
+      },
+      {
+        "path": "v2/MarketplaceAddResponse.json",
+        "byteCount": 865,
+        "sha256": "sha256:a37633e9ecc2fdd87ea582861bcdcbf7963a8fab6db9fbc1bc8eac7d2f7f9a8b"
+      },
+      {
+        "path": "v2/MarketplaceRemoveParams.json",
+        "byteCount": 236,
+        "sha256": "sha256:220c2475a96f32ca095f80f3ecbad427477b4ba37dfad7fb48a0acabdeb1f4eb"
+      },
+      {
+        "path": "v2/MarketplaceRemoveResponse.json",
+        "byteCount": 869,
+        "sha256": "sha256:98deb2f721d57ed727f7cc7b4f478db5f604b6b6d40e6261928dfd5f586405e3"
+      },
+      {
+        "path": "v2/MarketplaceUpgradeParams.json",
+        "byteCount": 228,
+        "sha256": "sha256:93fc5d331d353b1b89262625c38eed54c6c16b2fb8aa0eac718245c7bdcbe4dc"
+      },
+      {
+        "path": "v2/MarketplaceUpgradeResponse.json",
+        "byteCount": 1348,
+        "sha256": "sha256:2402379cb0ed1168a7dc327c412fd61bafdea2ad13ea7a3b3ebaee3b43c45963"
+      },
+      {
+        "path": "v2/McpResourceReadParams.json",
+        "byteCount": 352,
+        "sha256": "sha256:a6461bf743708fc4397dd2723fbf9b56dc349f4c7a92eb6181a97cdda3c3f64c"
+      },
+      {
+        "path": "v2/McpResourceReadResponse.json",
+        "byteCount": 1482,
+        "sha256": "sha256:e1d875e135a4df3d434d4136bcad432a12623c1cefefe4d477e97b9008d1410b"
+      },
+      {
+        "path": "v2/McpServerOauthLoginCompletedNotification.json",
+        "byteCount": 455,
+        "sha256": "sha256:d3b7ca4f2626a623b4b5a97eeedc711cc27d41b3ee56fed8b0304857c5c9b13c"
+      },
+      {
+        "path": "v2/McpServerOauthLoginParams.json",
+        "byteCount": 539,
+        "sha256": "sha256:fd8a9da8bbab606ea0147fd97c9f84f7e1b754a46048611c97bc88ab216bc8ee"
+      },
+      {
+        "path": "v2/McpServerOauthLoginResponse.json",
+        "byteCount": 242,
+        "sha256": "sha256:95d7d00622866ac49dbe459164b8be665b2c9ad7b26772eadfc610a0537aa6d4"
+      },
+      {
+        "path": "v2/McpServerRefreshResponse.json",
+        "byteCount": 117,
+        "sha256": "sha256:54a77812db02175dc69053870e582d3b314af6f161f0c76846f3563b0f9487c4"
+      },
+      {
+        "path": "v2/McpServerStatusUpdatedNotification.json",
+        "byteCount": 973,
+        "sha256": "sha256:d6f4cb120b2363d321247592f03b9afbbf2762ad6d8af31b88c1b1bf39c4c7aa"
+      },
+      {
+        "path": "v2/McpServerToolCallParams.json",
+        "byteCount": 380,
+        "sha256": "sha256:7039a7583a1cbf38e9e0f5fe6398ff3711acd4d654b81b0be562514087fce6ba"
+      },
+      {
+        "path": "v2/McpServerToolCallResponse.json",
+        "byteCount": 374,
+        "sha256": "sha256:04a59b2064922c37b0c49bdb2470b8fff08d943e56dba4f7280a6b34bfa52c68"
+      },
+      {
+        "path": "v2/McpToolCallProgressNotification.json",
+        "byteCount": 412,
+        "sha256": "sha256:64a32b8282226876e749bc107a81db89d20d5ce5cb86ee6a043b960763214b1d"
+      },
+      {
+        "path": "v2/ModelListParams.json",
+        "byteCount": 688,
+        "sha256": "sha256:de29a536c00a5b8f46f34dba417dabd93365305571a8ed200e33bea85db68b5a"
+      },
+      {
+        "path": "v2/ModelListResponse.json",
+        "byteCount": 5254,
+        "sha256": "sha256:4d4fe3b0c52f71d7ed33eeda1e67e00673851f4af4ce1cca6b2b5cf1f3a2495f"
+      },
+      {
+        "path": "v2/ModelProviderCapabilitiesReadParams.json",
+        "byteCount": 128,
+        "sha256": "sha256:9db732188a15476cabb42cf05e495ae0803a1ada993fca7348c21c30a998388d"
+      },
+      {
+        "path": "v2/ModelProviderCapabilitiesReadResponse.json",
+        "byteCount": 395,
+        "sha256": "sha256:5c42590f728289daaa441b947617398a0ca3aa17479013b3c564a5d314a3c9cf"
+      },
+      {
+        "path": "v2/ModelReroutedNotification.json",
+        "byteCount": 636,
+        "sha256": "sha256:37cd3c1b3a3560b85b01d4061a07d830fc9ed93b80e4663f975f9197cdb501ef"
+      },
+      {
+        "path": "v2/ModelSafetyBufferingUpdatedNotification.json",
+        "byteCount": 746,
+        "sha256": "sha256:4cf853e3a2f968fdfde75206fd497d3d530b26769026bee343c3ef09ce438cfd"
+      },
+      {
+        "path": "v2/ModelVerificationNotification.json",
+        "byteCount": 574,
+        "sha256": "sha256:4f27a99d0c8664c29abb4d65384ab16853bbc29b61de5e749111cefdc6994655"
+      },
+      {
+        "path": "v2/PermissionProfileListParams.json",
+        "byteCount": 667,
+        "sha256": "sha256:576d405f6c94cbde982a9f65c9301717043683b83ca35d564247907feb16b1b4"
+      },
+      {
+        "path": "v2/PermissionProfileListResponse.json",
+        "byteCount": 1174,
+        "sha256": "sha256:4a290b5b9d47c2fc671033e22754671161bc563027ba387e861bd935398f0def"
+      },
+      {
+        "path": "v2/PlanDeltaNotification.json",
+        "byteCount": 565,
+        "sha256": "sha256:a5cf42ccfc6cf905ede0fa9041e9c951ea7870aba4e3a7c7f68d85f01416d3af"
+      },
+      {
+        "path": "v2/PluginInstallParams.json",
+        "byteCount": 950,
+        "sha256": "sha256:82e91c9df2e92eb522e838a7a93b772bdb0beeadfd70efa0033d4e16e6aa061d"
+      },
+      {
+        "path": "v2/PluginInstallResponse.json",
+        "byteCount": 1190,
+        "sha256": "sha256:ae283e1ecb9f454f7614c6a4348fda5a7aba5af99e9ab9177b9a0cd3e1cd7db7"
+      },
+      {
+        "path": "v2/PluginInstalledParams.json",
+        "byteCount": 1174,
+        "sha256": "sha256:0b56f55a817b6e82ea104496281cd43714ee96800f9b984412a3a858f444f68c"
+      },
+      {
+        "path": "v2/PluginInstalledResponse.json",
+        "byteCount": 15679,
+        "sha256": "sha256:8afc8a16fa5c21d67f66d1855bf29890bad10a6229bafc960b3503281fc878e2"
+      },
+      {
+        "path": "v2/PluginListParams.json",
+        "byteCount": 1629,
+        "sha256": "sha256:bc6b499161306df7082c5a8cc51fd793cd6d28dda93555b12ae299445132270a"
+      },
+      {
+        "path": "v2/PluginListResponse.json",
+        "byteCount": 15802,
+        "sha256": "sha256:a405d2514d6236df75130c87c749e0e070b946a889f143a0448bbcd27d1d8501"
+      },
+      {
+        "path": "v2/PluginReadParams.json",
+        "byteCount": 947,
+        "sha256": "sha256:f15952a2828c90501cc32f347c1e1691ea65cd2d97f503ab40e7be08757de74d"
+      },
+      {
+        "path": "v2/PluginReadResponse.json",
+        "byteCount": 23615,
+        "sha256": "sha256:faf15dc05b09363dc367471b69ccd94cbc317d88df869a8557cfbdb1a75aa909"
+      },
+      {
+        "path": "v2/PluginShareCheckoutParams.json",
+        "byteCount": 236,
+        "sha256": "sha256:25fd868fff9500ff244150a4ecd36322c0d31b339a4709649594b79aa1349185"
+      },
+      {
+        "path": "v2/PluginShareCheckoutResponse.json",
+        "byteCount": 1187,
+        "sha256": "sha256:d6271afa9bba5531574ba255d22b03f70fe10b8ef159185355625d92b6f9fac6"
+      },
+      {
+        "path": "v2/PluginShareDeleteParams.json",
+        "byteCount": 234,
+        "sha256": "sha256:d422a3fdecf91612bdf839d4fea6f1cddccb794869dc03ad3b8998bcb8e27fff"
+      },
+      {
+        "path": "v2/PluginShareDeleteResponse.json",
+        "byteCount": 118,
+        "sha256": "sha256:ae881a7f898f5287354de5adf6f42094cef9029a9b9376bfd12aa1b0fe0b3106"
+      },
+      {
+        "path": "v2/PluginShareListParams.json",
+        "byteCount": 114,
+        "sha256": "sha256:0d71280d2a655ffc26375044ec1693203848614f99fdb4563e0cb5a4ee40122b"
+      },
+      {
+        "path": "v2/PluginShareListResponse.json",
+        "byteCount": 14477,
+        "sha256": "sha256:d349a496947956fd5f4d125b8348faa2ef0c91daf7f3cd74ae0616f55c8e328b"
+      },
+      {
+        "path": "v2/PluginShareSaveParams.json",
+        "byteCount": 1974,
+        "sha256": "sha256:ec937521a40437506ceb2dcfe79cedd03812dd1b8233c651b89c2ddd76e148fe"
+      },
+      {
+        "path": "v2/PluginShareSaveResponse.json",
+        "byteCount": 417,
+        "sha256": "sha256:3eb7c0ed6e6c72126c7bb3d845e73d5de98ad0d4ea8639d2f227fecd16c15411"
+      },
+      {
+        "path": "v2/PluginShareUpdateTargetsParams.json",
+        "byteCount": 1369,
+        "sha256": "sha256:0ecf16212022bca115211cbf13a1302f8995d7be5664ca268b926b7d00add7b0"
+      },
+      {
+        "path": "v2/PluginShareUpdateTargetsResponse.json",
+        "byteCount": 1380,
+        "sha256": "sha256:caf42dec67940f9e686ac7b4e77484921d62fee400b3af73fc85e6f46eaa03f4"
+      },
+      {
+        "path": "v2/PluginSkillReadParams.json",
+        "byteCount": 388,
+        "sha256": "sha256:8850a9a45b9cf6e8b016f014c7c65f7062937be896d4fa0eafdaccc816909a56"
+      },
+      {
+        "path": "v2/PluginSkillReadResponse.json",
+        "byteCount": 220,
+        "sha256": "sha256:dedaf95c4a8f70c022f5cac6fe3882603ed2b27d5efef710b52ae370869956cc"
+      },
+      {
+        "path": "v2/PluginUninstallParams.json",
+        "byteCount": 220,
+        "sha256": "sha256:4c9e1da7048fc99ef5269d4c3f4c6c3297dac01992c2756340fa210ae8f800cc"
+      },
+      {
+        "path": "v2/PluginUninstallResponse.json",
+        "byteCount": 116,
+        "sha256": "sha256:f6a0c9c8dfd9e3fc4a535ecfa606f12922c09e469a37d6b1c6e189f45cacb89e"
+      },
+      {
+        "path": "v2/ProcessExitedNotification.json",
+        "byteCount": 1419,
+        "sha256": "sha256:06cb5f39c67f84c227063d7f40e5e78fb62afdb76778c3d603687181896e8440"
+      },
+      {
+        "path": "v2/ProcessOutputDeltaNotification.json",
+        "byteCount": 1436,
+        "sha256": "sha256:c31714aa83297b83fd69dee98db877be7d4a3f98551dbeb517750efba0ecd79d"
+      },
+      {
+        "path": "v2/RawResponseCompletedNotification.json",
+        "byteCount": 1525,
+        "sha256": "sha256:dab430b6c6e2ebb51d1fa2acdc597418ce68b12710382d4d93b652efd47fb61a"
+      },
+      {
+        "path": "v2/RawResponseItemCompletedNotification.json",
+        "byteCount": 31067,
+        "sha256": "sha256:00b511b8a25c599d859163100af913693d28afbd0fcf1d0921dba318e5f2ce4b"
+      },
+      {
+        "path": "v2/ReasoningSummaryPartAddedNotification.json",
+        "byteCount": 454,
+        "sha256": "sha256:c8dfcb82d773d0f5d297ae1a47749e2b719013e82030a3af5d4550f9feb8eed6"
+      },
+      {
+        "path": "v2/ReasoningSummaryTextDeltaNotification.json",
+        "byteCount": 512,
+        "sha256": "sha256:895bdca00b4674634c25a5c4d1f82e55e65767d81ddcac4bb7b00aa3d438e62f"
+      },
+      {
+        "path": "v2/ReasoningTextDeltaNotification.json",
+        "byteCount": 505,
+        "sha256": "sha256:16cdc13080a7523b44f00fb6fdb660c56a7c4c8cda96b2f9b87b7e72264170fb"
+      },
+      {
+        "path": "v2/RemoteControlStatusChangedNotification.json",
+        "byteCount": 800,
+        "sha256": "sha256:56aa1d58294238557cd8b16199909c2c157a7542b9259ef2deddf40fe4c02c91"
+      },
+      {
+        "path": "v2/ReviewStartParams.json",
+        "byteCount": 3200,
+        "sha256": "sha256:c55c510988a34d2e95752aeb95e5d165f7083724a0945d7fccd1c568ad85dbb0"
+      },
+      {
+        "path": "v2/ReviewStartResponse.json",
+        "byteCount": 47659,
+        "sha256": "sha256:2b8dc29f39b84d77d0c140b56a8d9c6a9e40dff49db6d12e826de56c2539ff29"
+      },
+      {
+        "path": "v2/SendAddCreditsNudgeEmailParams.json",
+        "byteCount": 420,
+        "sha256": "sha256:91b380293f5685573f8dcdf46c99eba6f8a2adb7a206df9ac987f7fe6cb282a1"
+      },
+      {
+        "path": "v2/SendAddCreditsNudgeEmailResponse.json",
+        "byteCount": 417,
+        "sha256": "sha256:389978f741476c7cbcaec716b11a5bfb7f17581a28013e18cbf7a73ec8a45ae6"
+      },
+      {
+        "path": "v2/ServerRequestResolvedNotification.json",
+        "byteCount": 514,
+        "sha256": "sha256:4f03d586a5af04edd912cad08cc97eceb658e7e06744565e6d41a93e04a55966"
+      },
+      {
+        "path": "v2/SkillsChangedNotification.json",
+        "byteCount": 341,
+        "sha256": "sha256:84f7f1d327c5c774899992f32c98e9e95ee3e010a410d233ec0c33221e4ccbfb"
+      },
+      {
+        "path": "v2/SkillsConfigWriteParams.json",
+        "byteCount": 1011,
+        "sha256": "sha256:6e7dea83b649bfd118828b60446eb2eab2f5ce3cafe287c933b830c9cae9b170"
+      },
+      {
+        "path": "v2/SkillsConfigWriteResponse.json",
+        "byteCount": 241,
+        "sha256": "sha256:628bc112ca64f5475eb02a0eda718e82d670c40299444494e02a8dc278a772c7"
+      },
+      {
+        "path": "v2/SkillsExtraRootsSetParams.json",
+        "byteCount": 761,
+        "sha256": "sha256:bb60389a0c7d4b73f625b9a40965e5e67b56b6503989f2d732cae12e9ca9698a"
+      },
+      {
+        "path": "v2/SkillsExtraRootsSetResponse.json",
+        "byteCount": 120,
+        "sha256": "sha256:b659ec17a196eaa3a23273a3e2d5596460ea329bc3ade249971576bc723d9e96"
+      },
+      {
+        "path": "v2/SkillsListParams.json",
+        "byteCount": 453,
+        "sha256": "sha256:1d245374e64c5acc9739dfc68a4fe5114c6c9147af04c480886f1846d2ca6239"
+      },
+      {
+        "path": "v2/SkillsListResponse.json",
+        "byteCount": 5102,
+        "sha256": "sha256:de701e72b6b1e9f0b13ed67b1da13ac96e368cd6d2830b4ea9a1d7cc065d3348"
+      },
+      {
+        "path": "v2/TerminalInteractionNotification.json",
+        "byteCount": 474,
+        "sha256": "sha256:5383b3d9681d3c071c9845fd4f043afd60fbe1bcc3650939356cb03848a7d627"
+      },
+      {
+        "path": "v2/ThreadApproveGuardianDeniedActionParams.json",
+        "byteCount": 360,
+        "sha256": "sha256:082e5278ed4fb1fc23eafbe658e95ec21d81c446bb6daf2b57e25e8cd3aebd5e"
+      },
+      {
+        "path": "v2/ThreadApproveGuardianDeniedActionResponse.json",
+        "byteCount": 134,
+        "sha256": "sha256:628336c7cdabd508d5202695502bb0f9ce42fdde380f5efdd4b033cf215d93e5"
+      },
+      {
+        "path": "v2/ThreadArchiveParams.json",
+        "byteCount": 218,
+        "sha256": "sha256:dc2c0b133b814a5d9d543cc37afdb3f4f22feca35b7cea4272834b20a1e47705"
+      },
+      {
+        "path": "v2/ThreadArchiveResponse.json",
+        "byteCount": 114,
+        "sha256": "sha256:2e021dabd0930ae3e2beb68cd0ddbafc40fc20cfbf8dbcb5e2f9c0493d06a08c"
+      },
+      {
+        "path": "v2/ThreadArchivedNotification.json",
+        "byteCount": 225,
+        "sha256": "sha256:54ca94956719ade8682c766f31419ee9953dee8f4587b5b30efd0927de6ca26e"
+      },
+      {
+        "path": "v2/ThreadClosedNotification.json",
+        "byteCount": 223,
+        "sha256": "sha256:d504cceb70e3397ad684924b08d3bff328a927be02ef4e3d482a18e27bab73de"
+      },
+      {
+        "path": "v2/ThreadCompactStartParams.json",
+        "byteCount": 223,
+        "sha256": "sha256:684b20adf20213a9fcbca31b59108feadcd5a8b693c16431c20d701049df3737"
+      },
+      {
+        "path": "v2/ThreadCompactStartResponse.json",
+        "byteCount": 119,
+        "sha256": "sha256:74674e47f33e37d7d97d144eac1789ef0580a1fc12d45a5675bb97caa08d803a"
+      },
+      {
+        "path": "v2/ThreadDeleteParams.json",
+        "byteCount": 217,
+        "sha256": "sha256:0d5425d94af95e3dd20971cee052b2cb8c7d0d23195db1d17fde4e59cfbdec4a"
+      },
+      {
+        "path": "v2/ThreadDeleteResponse.json",
+        "byteCount": 113,
+        "sha256": "sha256:333c0c5df96d78d1bcbdb19b57ddfa941de9a02bdae1c29d13c5311c2cdf6527"
+      },
+      {
+        "path": "v2/ThreadDeletedNotification.json",
+        "byteCount": 224,
+        "sha256": "sha256:6f8d6fa96700ec6fff4b8c2bddf6768539b7ec7ba5dc05483aba53f5183386f9"
+      },
+      {
+        "path": "v2/ThreadForkParams.json",
+        "byteCount": 4995,
+        "sha256": "sha256:e49e4faa510ab0120c91aa210140e2401635d510e1d41426d4496da42ef51e82"
+      },
+      {
+        "path": "v2/ThreadForkResponse.json",
+        "byteCount": 65626,
+        "sha256": "sha256:967f779d17674f97ff4f9c348ae993f2373da448b40931499c3c662a9d623b1f"
+      },
+      {
+        "path": "v2/ThreadGoalClearParams.json",
+        "byteCount": 220,
+        "sha256": "sha256:896c8b1997edf913382393f7d0f20ced4344714b9f0e8ce1f6564a11403e1675"
+      },
+      {
+        "path": "v2/ThreadGoalClearResponse.json",
+        "byteCount": 221,
+        "sha256": "sha256:2652c2d0072be8ccb71c8dcaaa054aa74f974e68156a73451baf72c8597669c2"
+      },
+      {
+        "path": "v2/ThreadGoalClearedNotification.json",
+        "byteCount": 228,
+        "sha256": "sha256:ad6c2cf53970e45cae55d36dbddd84ecc7b34837846616493efa7b132a35a051"
+      },
+      {
+        "path": "v2/ThreadGoalGetParams.json",
+        "byteCount": 218,
+        "sha256": "sha256:1a5de89b3c5c49528af404a65411a73ef05dc7c9c49c3f00c90d9926dfe34137"
+      },
+      {
+        "path": "v2/ThreadGoalGetResponse.json",
+        "byteCount": 1491,
+        "sha256": "sha256:f610000963194731c96ce2b45e46722ca700f1b6ccc1fc55a2fd95e526018fd9"
+      },
+      {
+        "path": "v2/ThreadGoalSetParams.json",
+        "byteCount": 804,
+        "sha256": "sha256:93162f095e9b3b5a051ceb24318b8922c663edefc1f8c67bd378085c0d6c01d2"
+      },
+      {
+        "path": "v2/ThreadGoalSetResponse.json",
+        "byteCount": 1428,
+        "sha256": "sha256:b1c61b6068b3b73dd3d97b38f8a269593f8f7added4643bfdb2016315b71ad8e"
+      },
+      {
+        "path": "v2/ThreadGoalUpdatedNotification.json",
+        "byteCount": 1580,
+        "sha256": "sha256:52010479c7efcc6dc749e2d9bf1e27c134453d92a1f0b367193d8125eec1fedc"
+      },
+      {
+        "path": "v2/ThreadInjectItemsParams.json",
+        "byteCount": 397,
+        "sha256": "sha256:8d7e754402a2bb71bd817882076d2f8ac4cd75d4573306db082a83b841aa3532"
+      },
+      {
+        "path": "v2/ThreadInjectItemsResponse.json",
+        "byteCount": 118,
+        "sha256": "sha256:93d909e5b49b44da02072d340f8ad0ecd417d448ccf27fe50be7e369c7864159"
+      },
+      {
+        "path": "v2/ThreadListParams.json",
+        "byteCount": 3628,
+        "sha256": "sha256:b227bb78acf9b91060d03c56d3f2072cdd9f1bd08290c11e8869f1a663b16da2"
+      },
+      {
+        "path": "v2/ThreadListResponse.json",
+        "byteCount": 59226,
+        "sha256": "sha256:08d5ffb0a799cf0d1c42c11b12c8bc4b04d6e515f96c6789bbec532eba1b2612"
+      },
+      {
+        "path": "v2/ThreadLoadedListParams.json",
+        "byteCount": 489,
+        "sha256": "sha256:42c2d124ab2b2998d84f0126daae2d32b0bf9c5a7ea7266e3a0814e5e37cf00d"
+      },
+      {
+        "path": "v2/ThreadLoadedListResponse.json",
+        "byteCount": 565,
+        "sha256": "sha256:1ea02c4710083e552b2a3a89b931b9049d5bf05b7db46278b8352cf9fd80cd52"
+      },
+      {
+        "path": "v2/ThreadMetadataUpdateParams.json",
+        "byteCount": 1465,
+        "sha256": "sha256:190da07d8c7c89c44b1e44b4e57fb5d803f356953534498a7a7f39fe29a8a6a4"
+      },
+      {
+        "path": "v2/ThreadMetadataUpdateResponse.json",
+        "byteCount": 58572,
+        "sha256": "sha256:999324a92eb6611e95d7f26e941236914454eb036e01a18674f4946d144d8ff6"
+      },
+      {
+        "path": "v2/ThreadNameUpdatedNotification.json",
+        "byteCount": 312,
+        "sha256": "sha256:06d5e6b0e1eaf03eb88891af58eff14368a76e300a40a9bed71bacce2093b960"
+      },
+      {
+        "path": "v2/ThreadReadParams.json",
+        "byteCount": 355,
+        "sha256": "sha256:7222da641029c071811f6bcb651de347fe037e6689db22b3fad0c5b17b7f1c21"
+      },
+      {
+        "path": "v2/ThreadReadResponse.json",
+        "byteCount": 58562,
+        "sha256": "sha256:755212bcb52ddd605501cdf6b7bde73a141605a22ea8037912ad9a7e79d1c20a"
+      },
+      {
+        "path": "v2/ThreadRealtimeClosedNotification.json",
+        "byteCount": 393,
+        "sha256": "sha256:5290a73f8d4652b59d2f82d89c7bd289003fe2981fb0c628a61e801fa2123364"
+      },
+      {
+        "path": "v2/ThreadRealtimeErrorNotification.json",
+        "byteCount": 377,
+        "sha256": "sha256:aeba7e4b477b4825b41990a4da69b0f3cb3a00f44cf9e2e42e275b944b7cb040"
+      },
+      {
+        "path": "v2/ThreadRealtimeItemAddedNotification.json",
+        "byteCount": 358,
+        "sha256": "sha256:48aabfcbfd2361b5830a93257bc9eb31a6933f6e390694e188bfb287acbad9b4"
+      },
+      {
+        "path": "v2/ThreadRealtimeOutputAudioDeltaNotification.json",
+        "byteCount": 1261,
+        "sha256": "sha256:4f73a5c606fda4984da4fc14e4cd98f62c8f9aa75b2db17cff76562c2d176ec0"
+      },
+      {
+        "path": "v2/ThreadRealtimeSdpNotification.json",
+        "byteCount": 376,
+        "sha256": "sha256:1e276f48d346e6cace65551f84ef9b0bc8daba2a3ce93499f3a902551de239fc"
+      },
+      {
+        "path": "v2/ThreadRealtimeStartedNotification.json",
+        "byteCount": 661,
+        "sha256": "sha256:483d324381a8ced04c8ab158c825bca2b64c06a4e85b350a086730050fe8f188"
+      },
+      {
+        "path": "v2/ThreadRealtimeTranscriptDeltaNotification.json",
+        "byteCount": 533,
+        "sha256": "sha256:1a6add677534de891026eb56aac815b2585fbd4a6d6475f679a722c52b778703"
+      },
+      {
+        "path": "v2/ThreadRealtimeTranscriptDoneNotification.json",
+        "byteCount": 528,
+        "sha256": "sha256:0000453425e300fd19ac2bc5fba4ebf3fbce48ac9a9b62ceb8bc5db8b6c77fff"
+      },
+      {
+        "path": "v2/ThreadResumeParams.json",
+        "byteCount": 37333,
+        "sha256": "sha256:7d9ff4b7d83702448715ada355a9713af6f71beaf6fcfcb08c4f03ac52842813"
+      },
+      {
+        "path": "v2/ThreadResumeResponse.json",
+        "byteCount": 66102,
+        "sha256": "sha256:1da0ef836c3b2e57f133b7fc55f40a934b5ad39e82b79af44d95d7c98b500c64"
+      },
+      {
+        "path": "v2/ThreadRollbackParams.json",
+        "byteCount": 667,
+        "sha256": "sha256:27002ceab514bcbab10ad2e0a7b9b842f9ae51bd5e8c084ed14960889b422ebd"
+      },
+      {
+        "path": "v2/ThreadRollbackResponse.json",
+        "byteCount": 58893,
+        "sha256": "sha256:9c3b00ccd615d74917bed0c131bf34c1ba5c870c4b06892ea073983a467d3375"
+      },
+      {
+        "path": "v2/ThreadSectionCreateParams.json",
+        "byteCount": 365,
+        "sha256": "sha256:739495d13692425845b59d8b3ef83db20bea988bde2abea6e2b5abe93cfcc269"
+      },
+      {
+        "path": "v2/ThreadSectionCreateResponse.json",
+        "byteCount": 846,
+        "sha256": "sha256:c7cb6779c0e36fd0a76284e8e239efd0b8e425f1d7bf8851acd7dacfec390dc7"
+      },
+      {
+        "path": "v2/ThreadSectionDeleteParams.json",
+        "byteCount": 401,
+        "sha256": "sha256:93cc3d12bd5580966b59bbab8f2ccddd31b3b4bce56f76d49cfe41f1916b5deb"
+      },
+      {
+        "path": "v2/ThreadSectionDeleteResponse.json",
+        "byteCount": 201,
+        "sha256": "sha256:9bbee5cca1fca02e4a65c2481dc3b24f090bca7afb786923ee481017b133b091"
+      },
+      {
+        "path": "v2/ThreadSectionListParams.json",
+        "byteCount": 570,
+        "sha256": "sha256:6aea71b3fba46351fcaf648eab0da564080ba424599a012648abd9fd44464cf8"
+      },
+      {
+        "path": "v2/ThreadSectionListResponse.json",
+        "byteCount": 1058,
+        "sha256": "sha256:ce1f6075f09ea813cb44c60697f1c36fb90860b5caaa6a7148f7ffd1305f4363"
+      },
+      {
+        "path": "v2/ThreadSectionMoveParams.json",
+        "byteCount": 768,
+        "sha256": "sha256:48bc921055838df25c5595c96be7bd25beef3accb8bd1d28026fcaa7d81487b1"
+      },
+      {
+        "path": "v2/ThreadSectionMoveResponse.json",
+        "byteCount": 118,
+        "sha256": "sha256:243299d7eebd4fb264d4e75efeb5058982681202371c2b83ff1a63b3369ddbb6"
+      },
+      {
+        "path": "v2/ThreadSectionUpdateParams.json",
+        "byteCount": 527,
+        "sha256": "sha256:d804a54cc844dee32b7b9ecea4b90fc171bed3a730b26a1ac933063c28e720cb"
+      },
+      {
+        "path": "v2/ThreadSectionUpdateResponse.json",
+        "byteCount": 850,
+        "sha256": "sha256:e331c104cd1927c5178f4fb0479977238742c58f61aea9993fded9adabcbb586"
+      },
+      {
+        "path": "v2/ThreadSetNameParams.json",
+        "byteCount": 274,
+        "sha256": "sha256:8e334c816bbaeb80f807aca61bf659246f3f60c245c21b5cb7e3ca4ee3ce4820"
+      },
+      {
+        "path": "v2/ThreadSetNameResponse.json",
+        "byteCount": 114,
+        "sha256": "sha256:f8763716433feea94f7c1ebd59b6cea4c261432e83240c13a8d49ba8185aa567"
+      },
+      {
+        "path": "v2/ThreadSettingsUpdatedNotification.json",
+        "byteCount": 10318,
+        "sha256": "sha256:e601ede3c6947f6df0aea6b1c091c01e38ef7909df939f5ef11c8f836fc8a2ed"
+      },
+      {
+        "path": "v2/ThreadShellCommandParams.json",
+        "byteCount": 567,
+        "sha256": "sha256:7f3e8b33d33c23746e07c1f173ddff03a6f04bfbd1cea1b27092139316fdc664"
+      },
+      {
+        "path": "v2/ThreadShellCommandResponse.json",
+        "byteCount": 119,
+        "sha256": "sha256:fd4911613f6a6da2ca13b75342501d4d61f64e00a1083c6d60038369b8caeefe"
+      },
+      {
+        "path": "v2/ThreadStartParams.json",
+        "byteCount": 10180,
+        "sha256": "sha256:792e2f32e37cece971bd616664ea2053741acbed4e9c92e9d1766427718f2ecd"
+      },
+      {
+        "path": "v2/ThreadStartResponse.json",
+        "byteCount": 65627,
+        "sha256": "sha256:86d37438580ac2da25fa144ee9b4dda1269953cd92c9f9c94d7a2904a28a9517"
+      },
+      {
+        "path": "v2/ThreadStartedNotification.json",
+        "byteCount": 58569,
+        "sha256": "sha256:23564ee066724ea02da74faeaa0b2ba5a092de2686fc9209cf41026b15b6ae3c"
+      },
+      {
+        "path": "v2/ThreadStatusChangedNotification.json",
+        "byteCount": 2207,
+        "sha256": "sha256:26f3c60c1b73f7fa2d31c74429cdc36f8746c76c33e3d314b3fb61d3661f05f6"
+      },
+      {
+        "path": "v2/ThreadTokenUsageUpdatedNotification.json",
+        "byteCount": 1727,
+        "sha256": "sha256:aba4f6c7e4a19b2b842c08ee793b57000c07dafd57b922ad0d8e7c76609108c2"
+      },
+      {
+        "path": "v2/ThreadUnarchiveParams.json",
+        "byteCount": 220,
+        "sha256": "sha256:a1d5d847b61ea16ab09d5b9d1c1461134a7829292aae02a7e11b0a69b00c76ca"
+      },
+      {
+        "path": "v2/ThreadUnarchiveResponse.json",
+        "byteCount": 58567,
+        "sha256": "sha256:00ab76e3faea8c9e38ab5eeab7d170f0dd778b9988fe2ad961caded77da3d5d7"
+      },
+      {
+        "path": "v2/ThreadUnarchivedNotification.json",
+        "byteCount": 227,
+        "sha256": "sha256:fc00949cdc588b84800a26403647eda0e22d6f28663dc032a90db9c20dfa822d"
+      },
+      {
+        "path": "v2/ThreadUnsubscribeParams.json",
+        "byteCount": 222,
+        "sha256": "sha256:77c67e0dc0a729af2d4612f30ed63f1297160232e96cd32b7cb9cc3e7fff0233"
+      },
+      {
+        "path": "v2/ThreadUnsubscribeResponse.json",
+        "byteCount": 431,
+        "sha256": "sha256:9cad5e71a589c3c20e0980ce34a894a29e2898a075b10b1493bc87f32500081a"
+      },
+      {
+        "path": "v2/TurnCompletedNotification.json",
+        "byteCount": 47466,
+        "sha256": "sha256:be5938b288e6b36b3f46585f2878f7a88150fc3f56fb373a6c961eea838cfdd6"
+      },
+      {
+        "path": "v2/TurnDiffUpdatedNotification.json",
+        "byteCount": 494,
+        "sha256": "sha256:59a02535094b591b926cdc11a8e5f5babf73b442323a02cace1661c62f0c2918"
+      },
+      {
+        "path": "v2/TurnInterruptParams.json",
+        "byteCount": 278,
+        "sha256": "sha256:6dff382dae73d1dbc58406ed045605f647e7a49660e2540fbd2c6c24d60c5f2b"
+      },
+      {
+        "path": "v2/TurnInterruptResponse.json",
+        "byteCount": 114,
+        "sha256": "sha256:531de6be06fe979b5963f249bab82498a175e614bf65ac12fb2e849dfe60bcf1"
+      },
+      {
+        "path": "v2/TurnModerationMetadataNotification.json",
+        "byteCount": 331,
+        "sha256": "sha256:90fe9ade83c46fd42af9d023737a9990595dac71e059158744950f538e802876"
+      },
+      {
+        "path": "v2/TurnPlanUpdatedNotification.json",
+        "byteCount": 948,
+        "sha256": "sha256:2522f743be0a1e9666dec5ad4f18d8ecba3c4f16e66d510b1491d4117d1dd0ba"
+      },
+      {
+        "path": "v2/TurnStartParams.json",
+        "byteCount": 16606,
+        "sha256": "sha256:ff2e7e0796fbe2ad99e5ec7d489cc8c8630b75f2ab8f17857711107587e3197d"
+      },
+      {
+        "path": "v2/TurnStartResponse.json",
+        "byteCount": 47394,
+        "sha256": "sha256:888a437b6c818b10fb2ec3c255cb71c82293b378d9ce47e7be9c0028ed9e8a34"
+      },
+      {
+        "path": "v2/TurnStartedNotification.json",
+        "byteCount": 47464,
+        "sha256": "sha256:15cb5196aa661487fce238c0f918dd629ea85cbc89a08fce846f296c5e33268c"
+      },
+      {
+        "path": "v2/TurnSteerParams.json",
+        "byteCount": 6385,
+        "sha256": "sha256:4a52eb76e7a717bb388484ccd7538737fca0df35481fc30a21e259f1bfe96e37"
+      },
+      {
+        "path": "v2/TurnSteerResponse.json",
+        "byteCount": 212,
+        "sha256": "sha256:866ba9a77c12b5d570c837d58f73bf40b24e50fa93404bdf792dd984d313b1aa"
+      },
+      {
+        "path": "v2/WarningNotification.json",
+        "byteCount": 454,
+        "sha256": "sha256:f83c400591b923400ca0beaaaab1341c712d5ac0dee4ce6868a8e590f46490f9"
+      },
+      {
+        "path": "v2/WindowsSandboxReadinessResponse.json",
+        "byteCount": 435,
+        "sha256": "sha256:077f60a3d6d1fc226c45059472b29caf675fdc3fdebb29569eaab94bd05ceb00"
+      },
+      {
+        "path": "v2/WindowsSandboxSetupCompletedNotification.json",
+        "byteCount": 556,
+        "sha256": "sha256:dc5383ae8fc2a46badbc2dab3ccd0447fed97729c2d5a177e28c4a7e2a60c329"
+      },
+      {
+        "path": "v2/WindowsSandboxSetupStartParams.json",
+        "byteCount": 1002,
+        "sha256": "sha256:8610d077fff4fc5811f2e33dea82617a15ffb82f08e55e1540aef877133f5b4f"
+      },
+      {
+        "path": "v2/WindowsSandboxSetupStartResponse.json",
+        "byteCount": 230,
+        "sha256": "sha256:830bf89deac3e73e36b7d9799ceed32ee25e782c30b1d25266374aa020d3bc7e"
+      },
+      {
+        "path": "v2/WindowsWorldWritableWarningNotification.json",
+        "byteCount": 478,
+        "sha256": "sha256:bfa34d4890c8121a04412b8d53314a13adf98289fdd948857fd97b808dcbe79e"
+      }
+    ]
+  },
+  "generator": {
+    "name": "spacesuit-wp001-schema-codegen",
+    "version": "0.1.0",
+    "typifyVersion": "0.7.0",
+    "schemarsVersion": "0.8.22",
+    "serdeJsonVersion": "1.0.151",
+    "sha2Version": "0.10.9",
+    "jsonschemaVersion": "0.49.9",
+    "adapterRulesVersion": "spacesuit.wp001.codex-schema-adapter/v1",
+    "sourceSha256": "sha256:3730a72677172874d13e274c865cc13044cd6fb8db1ccd1976f8e36ff83ccb26",
+    "cargoLockSha256": "sha256:8d39b888a3d3f4ac31952d53d939292469aea80701208d03728592294bf1af98",
+    "formatter": "rustfmt",
+    "formatterVersion": "rustfmt 1.8.0-stable (e408947bfd 2026-03-25)"
+  },
+  "inputs": [
+    {
+      "path": "ApplyPatchApprovalResponse.json",
+      "role": "server-request-response",
+      "byteCount": 3989,
+      "sha256": "sha256:7157060306bb48d56d1544be17c104abf571722123cfe3ad72746f98f84e95dc"
+    },
+    {
+      "path": "AttestationGenerateResponse.json",
+      "role": "server-request-response",
+      "byteCount": 277,
+      "sha256": "sha256:2eb86b2a37bca01a8cb5d0822f28cf13d46dd106c8b1d38e7ba097e436b5ab30"
+    },
+    {
+      "path": "ChatgptAuthTokensRefreshResponse.json",
+      "role": "server-request-response",
+      "byteCount": 406,
+      "sha256": "sha256:06d6b30436fc962d80b5d7920f8f323de12a052214d9148c5f0dfbaedd5eec6c"
+    },
+    {
+      "path": "ClientNotification.json",
+      "role": "client-notification-method-union",
+      "byteCount": 431,
+      "sha256": "sha256:706cf248d75027c84a3c63348d0ed507182e8eba40069dd17541793de029145a"
+    },
+    {
+      "path": "ClientRequest.json",
+      "role": "client-request-method-union",
+      "byteCount": 183754,
+      "sha256": "sha256:6ba8920b1eb51583d43829d73a353bb069a888d08ed763a44272440c14efc88f"
+    },
+    {
+      "path": "CommandExecutionRequestApprovalResponse.json",
+      "role": "server-request-response",
+      "byteCount": 3202,
+      "sha256": "sha256:6d0767113e22f311381809b6b236b0dde2b99b01992879c26bf7b1ea0e003cb7"
+    },
+    {
+      "path": "DynamicToolCallResponse.json",
+      "role": "server-request-response",
+      "byteCount": 2010,
+      "sha256": "sha256:abb082cad67f11fcc98ba75f2eff75d7d1723af0c657655329b83ff160451a02"
+    },
+    {
+      "path": "ExecCommandApprovalResponse.json",
+      "role": "server-request-response",
+      "byteCount": 3990,
+      "sha256": "sha256:ab2d399e9b3ff769fd32e54160a96bd13158247f73e1b08a0c1175f291b2487a"
+    },
+    {
+      "path": "FileChangeRequestApprovalResponse.json",
+      "role": "server-request-response",
+      "byteCount": 1158,
+      "sha256": "sha256:b95b03ee6be674e25cee2e863cc135a28620e1070addd2f34685aadee27cde08"
+    },
+    {
+      "path": "JSONRPCError.json",
+      "role": "error-envelope",
+      "byteCount": 893,
+      "sha256": "sha256:d7ea353d4875ae204625da5a00a1ecb5afc69101d5778b9acc253a49f8932992"
+    },
+    {
+      "path": "JSONRPCResponse.json",
+      "role": "success-envelope-contract",
+      "byteCount": 520,
+      "sha256": "sha256:4796738c04c74288213a08fb8d820c7b4df19e0977cdcd35b65ffcb43cfc93ab"
+    },
+    {
+      "path": "McpServerElicitationRequestResponse.json",
+      "role": "server-request-response",
+      "byteCount": 741,
+      "sha256": "sha256:792a012fdfe53ac211575a6c37ffbd492be848d15cb313d1bb4b534ade1f54ac"
+    },
+    {
+      "path": "PermissionsRequestApprovalResponse.json",
+      "role": "server-request-response",
+      "byteCount": 7068,
+      "sha256": "sha256:23f3f24e9dbf35db3e0b85703f0d934da5a1cff3cbb611fba8bcd41f3b4a04b0"
+    },
+    {
+      "path": "ServerNotification.json",
+      "role": "server-notification-method-union",
+      "byteCount": 175668,
+      "sha256": "sha256:558aab11da20cd0d278ec6f9067a46444f0566be7e3953f443dcc5d7cb23736f"
+    },
+    {
+      "path": "ServerRequest.json",
+      "role": "server-request-method-union",
+      "byteCount": 49248,
+      "sha256": "sha256:e5ae9078cddac333262ae392fe25558d6054b77e4beb00784b77cf606849d063"
+    },
+    {
+      "path": "ToolRequestUserInputResponse.json",
+      "role": "server-request-response",
+      "byteCount": 793,
+      "sha256": "sha256:5073b245f741fa8ce62ec52e4dd1809b7831f9c4284c279a78abc9b171f8e3f2"
+    },
+    {
+      "path": "codex_app_server_protocol.v2.schemas.json",
+      "role": "protocol-major-identity",
+      "byteCount": 513375,
+      "sha256": "sha256:f3dec1e031d99a420b137b903f02196d4325eece57620c925bb7130b25f168d2"
+    },
+    {
+      "path": "v1/InitializeResponse.json",
+      "role": "initialize-response",
+      "byteCount": 1286,
+      "sha256": "sha256:62ad689c2cb6379913c1d72749cfd8de5089d35760214123518eb92eef11acc9"
+    },
+    {
+      "path": "v2/ThreadResumeResponse.json",
+      "role": "thread-resume-response",
+      "byteCount": 66102,
+      "sha256": "sha256:1da0ef836c3b2e57f133b7fc55f40a934b5ad39e82b79af44d95d7c98b500c64"
+    },
+    {
+      "path": "v2/ThreadStartResponse.json",
+      "role": "thread-start-response",
+      "byteCount": 65627,
+      "sha256": "sha256:86d37438580ac2da25fa144ee9b4dda1269953cd92c9f9c94d7a2904a28a9517"
+    },
+    {
+      "path": "v2/TurnInterruptResponse.json",
+      "role": "turn-interrupt-response",
+      "byteCount": 114,
+      "sha256": "sha256:531de6be06fe979b5963f249bab82498a175e614bf65ac12fb2e849dfe60bcf1"
+    },
+    {
+      "path": "v2/TurnStartResponse.json",
+      "role": "turn-start-response",
+      "byteCount": 47394,
+      "sha256": "sha256:888a437b6c818b10fb2ec3c255cb71c82293b378d9ce47e7be9c0028ed9e8a34"
+    },
+    {
+      "path": "v2/TurnSteerResponse.json",
+      "role": "turn-steer-response",
+      "byteCount": 212,
+      "sha256": "sha256:866ba9a77c12b5d570c837d58f73bf40b24e50fa93404bdf792dd984d313b1aa"
+    }
+  ],
+  "methodInventory": {
+    "clientRequests": {
+      "count": 95,
+      "sha256": "sha256:d57b8a1a959c284a5fb813d9389139dfb60eae0ed1e884da52dd190f61fa4319",
+      "methods": [
+        "account/login/cancel",
+        "account/login/start",
+        "account/logout",
+        "account/rateLimitResetCredit/consume",
+        "account/rateLimits/read",
+        "account/read",
+        "account/sendAddCreditsNudgeEmail",
+        "account/usage/read",
+        "account/workspaceMessages/read",
+        "app/installed",
+        "app/list",
+        "app/read",
+        "command/exec",
+        "command/exec/resize",
+        "command/exec/terminate",
+        "command/exec/write",
+        "config/batchWrite",
+        "config/mcpServer/reload",
+        "config/read",
+        "config/value/write",
+        "configRequirements/read",
+        "experimentalFeature/enablement/set",
+        "experimentalFeature/list",
+        "externalAgentConfig/detect",
+        "externalAgentConfig/import",
+        "externalAgentConfig/import/readHistories",
+        "externalAgentConfig/import/recordHistory",
+        "feedback/upload",
+        "fs/copy",
+        "fs/createDirectory",
+        "fs/getMetadata",
+        "fs/readDirectory",
+        "fs/readFile",
+        "fs/remove",
+        "fs/unwatch",
+        "fs/watch",
+        "fs/writeFile",
+        "fuzzyFileSearch",
+        "hooks/list",
+        "initialize",
+        "marketplace/add",
+        "marketplace/remove",
+        "marketplace/upgrade",
+        "mcpServer/oauth/login",
+        "mcpServer/resource/read",
+        "mcpServer/tool/call",
+        "mcpServerStatus/list",
+        "model/list",
+        "modelProvider/capabilities/read",
+        "permissionProfile/list",
+        "plugin/install",
+        "plugin/installed",
+        "plugin/list",
+        "plugin/read",
+        "plugin/share/checkout",
+        "plugin/share/delete",
+        "plugin/share/list",
+        "plugin/share/save",
+        "plugin/share/updateTargets",
+        "plugin/skill/read",
+        "plugin/uninstall",
+        "review/start",
+        "skills/config/write",
+        "skills/extraRoots/set",
+        "skills/list",
+        "thread/approveGuardianDeniedAction",
+        "thread/archive",
+        "thread/compact/start",
+        "thread/delete",
+        "thread/fork",
+        "thread/goal/clear",
+        "thread/goal/get",
+        "thread/goal/set",
+        "thread/inject_items",
+        "thread/list",
+        "thread/loaded/list",
+        "thread/metadata/update",
+        "thread/name/set",
+        "thread/read",
+        "thread/resume",
+        "thread/rollback",
+        "thread/section/move",
+        "thread/shellCommand",
+        "thread/start",
+        "thread/unarchive",
+        "thread/unsubscribe",
+        "threadSection/create",
+        "threadSection/delete",
+        "threadSection/list",
+        "threadSection/update",
+        "turn/interrupt",
+        "turn/start",
+        "turn/steer",
+        "windowsSandbox/readiness",
+        "windowsSandbox/setupStart"
+      ]
+    },
+    "clientNotifications": {
+      "count": 1,
+      "sha256": "sha256:7fe9bbe14bbaf56185d7e95aff26f90a99fb159c7af082087e35fb8e586c12e3",
+      "methods": [
+        "initialized"
+      ]
+    },
+    "serverRequests": {
+      "count": 10,
+      "sha256": "sha256:9d84328061c6af50e83eaf0e816a6710b322c37299428b33c31c1e4eb6d7b1e1",
+      "methods": [
+        "account/chatgptAuthTokens/refresh",
+        "applyPatchApproval",
+        "attestation/generate",
+        "execCommandApproval",
+        "item/commandExecution/requestApproval",
+        "item/fileChange/requestApproval",
+        "item/permissions/requestApproval",
+        "item/tool/call",
+        "item/tool/requestUserInput",
+        "mcpServer/elicitation/request"
+      ]
+    },
+    "serverNotifications": {
+      "count": 70,
+      "sha256": "sha256:5572169cd9afd0ff40c936dbdf492a017098b1e14e6062571f936cb69e53dac2",
+      "methods": [
+        "account/login/completed",
+        "account/rateLimits/updated",
+        "account/updated",
+        "app/list/updated",
+        "command/exec/outputDelta",
+        "configWarning",
+        "deprecationNotice",
+        "error",
+        "externalAgentConfig/import/completed",
+        "externalAgentConfig/import/progress",
+        "fs/changed",
+        "fuzzyFileSearch/sessionCompleted",
+        "fuzzyFileSearch/sessionUpdated",
+        "guardianWarning",
+        "hook/completed",
+        "hook/started",
+        "item/agentMessage/delta",
+        "item/autoApprovalReview/completed",
+        "item/autoApprovalReview/started",
+        "item/commandExecution/outputDelta",
+        "item/commandExecution/terminalInteraction",
+        "item/completed",
+        "item/fileChange/outputDelta",
+        "item/fileChange/patchUpdated",
+        "item/mcpToolCall/progress",
+        "item/plan/delta",
+        "item/reasoning/summaryPartAdded",
+        "item/reasoning/summaryTextDelta",
+        "item/reasoning/textDelta",
+        "item/started",
+        "mcpServer/oauthLogin/completed",
+        "mcpServer/startupStatus/updated",
+        "model/rerouted",
+        "model/safetyBuffering/updated",
+        "model/verification",
+        "process/exited",
+        "process/outputDelta",
+        "remoteControl/status/changed",
+        "serverRequest/resolved",
+        "skills/changed",
+        "thread/archived",
+        "thread/closed",
+        "thread/compacted",
+        "thread/deleted",
+        "thread/environment/connected",
+        "thread/environment/disconnected",
+        "thread/goal/cleared",
+        "thread/goal/updated",
+        "thread/name/updated",
+        "thread/realtime/closed",
+        "thread/realtime/error",
+        "thread/realtime/itemAdded",
+        "thread/realtime/outputAudio/delta",
+        "thread/realtime/sdp",
+        "thread/realtime/started",
+        "thread/realtime/transcript/delta",
+        "thread/realtime/transcript/done",
+        "thread/settings/updated",
+        "thread/started",
+        "thread/status/changed",
+        "thread/tokenUsage/updated",
+        "thread/unarchived",
+        "turn/completed",
+        "turn/diff/updated",
+        "turn/moderationMetadata",
+        "turn/plan/updated",
+        "turn/started",
+        "warning",
+        "windows/worldWritableWarning",
+        "windowsSandbox/setupCompleted"
+      ]
+    }
+  },
+  "requiredMethods": [
+    {
+      "direction": "client-to-server",
+      "kind": "request",
+      "method": "initialize"
+    },
+    {
+      "direction": "client-to-server",
+      "kind": "request",
+      "method": "thread/resume"
+    },
+    {
+      "direction": "client-to-server",
+      "kind": "request",
+      "method": "thread/start"
+    },
+    {
+      "direction": "client-to-server",
+      "kind": "request",
+      "method": "turn/interrupt"
+    },
+    {
+      "direction": "client-to-server",
+      "kind": "request",
+      "method": "turn/start"
+    },
+    {
+      "direction": "client-to-server",
+      "kind": "request",
+      "method": "turn/steer"
+    },
+    {
+      "direction": "client-to-server",
+      "kind": "notification",
+      "method": "initialized"
+    }
+  ],
+  "openJsonFields": [
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/ConfigEdit/properties/value",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/ConfigValueWriteParams/properties/value",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/DynamicToolNamespaceTool/oneOf/0/properties/inputSchema",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/DynamicToolSpec/oneOf/0/properties/inputSchema",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/InitializeCapabilities/properties/extensions/additionalProperties",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/McpServerToolCallParams/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/McpServerToolCallParams/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/ResponseItem/oneOf/5/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/ResponseItem/oneOf/9/properties/tools/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/ThreadForkParams/properties/config/additionalProperties",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/ThreadInjectItemsParams/properties/items/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/ThreadResumeParams/properties/config/additionalProperties",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ClientRequest.json#/definitions/ThreadStartParams/properties/config/additionalProperties",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "JSONRPCError.json#/definitions/JSONRPCErrorError/properties/data",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "JSONRPCResponse.json#/properties/result",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerNotification.json#/definitions/McpToolCallResult/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerNotification.json#/definitions/McpToolCallResult/properties/content/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerNotification.json#/definitions/McpToolCallResult/properties/structuredContent",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerNotification.json#/definitions/ThreadItem/oneOf/11/properties/results/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerNotification.json#/definitions/ThreadItem/oneOf/7/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerNotification.json#/definitions/ThreadItem/oneOf/8/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerNotification.json#/definitions/ThreadRealtimeItemAddedNotification/properties/item",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerNotification.json#/definitions/TurnModerationMetadataNotification/properties/metadata",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerRequest.json#/definitions/DynamicToolCallParams/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerRequest.json#/definitions/McpServerElicitationRequestParams/oneOf/0/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerRequest.json#/definitions/McpServerElicitationRequestParams/oneOf/1/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerRequest.json#/definitions/McpServerElicitationRequestParams/oneOf/1/properties/requestedSchema",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "ServerRequest.json#/definitions/McpServerElicitationRequestParams/oneOf/2/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/AnalyticsConfig/additionalProperties",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/Config/additionalProperties",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/Config/properties/desktop/additionalProperties",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ConfigEdit/properties/value",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ConfigLayer/properties/config",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ConfigValueWriteParams/properties/value",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/DynamicToolNamespaceTool/oneOf/0/properties/inputSchema",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/DynamicToolSpec/oneOf/0/properties/inputSchema",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/InitializeCapabilities/properties/extensions/additionalProperties",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/McpServerInfo/properties/icons/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/McpServerToolCallParams/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/McpServerToolCallParams/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/McpServerToolCallResponse/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/McpServerToolCallResponse/properties/content/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/McpServerToolCallResponse/properties/structuredContent",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/McpToolCallResult/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/McpToolCallResult/properties/content/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/McpToolCallResult/properties/structuredContent",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/OverriddenMetadata/properties/effectiveValue",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/Resource/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/Resource/properties/annotations",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/Resource/properties/icons/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ResourceContent/anyOf/0/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ResourceContent/anyOf/1/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ResourceTemplate/properties/annotations",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ResponseItem/oneOf/5/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ResponseItem/oneOf/9/properties/tools/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ThreadForkParams/properties/config/additionalProperties",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ThreadInjectItemsParams/properties/items/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ThreadItem/oneOf/11/properties/results/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ThreadItem/oneOf/7/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ThreadItem/oneOf/8/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ThreadRealtimeItemAddedNotification/properties/item",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ThreadResumeParams/properties/config/additionalProperties",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/ThreadStartParams/properties/config/additionalProperties",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/Tool/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/Tool/properties/annotations",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/Tool/properties/icons/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/Tool/properties/inputSchema",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/Tool/properties/outputSchema",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "codex_app_server_protocol.v2.schemas.json#/definitions/TurnModerationMetadataNotification/properties/metadata",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadResumeResponse.json#/definitions/McpToolCallResult/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadResumeResponse.json#/definitions/McpToolCallResult/properties/content/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadResumeResponse.json#/definitions/McpToolCallResult/properties/structuredContent",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadResumeResponse.json#/definitions/ThreadItem/oneOf/11/properties/results/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadResumeResponse.json#/definitions/ThreadItem/oneOf/7/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadResumeResponse.json#/definitions/ThreadItem/oneOf/8/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadStartResponse.json#/definitions/McpToolCallResult/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadStartResponse.json#/definitions/McpToolCallResult/properties/content/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadStartResponse.json#/definitions/McpToolCallResult/properties/structuredContent",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadStartResponse.json#/definitions/ThreadItem/oneOf/11/properties/results/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadStartResponse.json#/definitions/ThreadItem/oneOf/7/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/ThreadStartResponse.json#/definitions/ThreadItem/oneOf/8/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/TurnStartResponse.json#/definitions/McpToolCallResult/properties/_meta",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/TurnStartResponse.json#/definitions/McpToolCallResult/properties/content/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/TurnStartResponse.json#/definitions/McpToolCallResult/properties/structuredContent",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/TurnStartResponse.json#/definitions/ThreadItem/oneOf/11/properties/results/items",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/TurnStartResponse.json#/definitions/ThreadItem/oneOf/7/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    },
+    {
+      "schemaPointer": "v2/TurnStartResponse.json#/definitions/ThreadItem/oneOf/8/properties/arguments",
+      "rationale": "the exact upstream Draft-07 schema explicitly uses the boolean true schema at this location"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "spikes/wp-001/src/generated/apply_patch_approval_response.rs",
+      "byteCount": 10671,
+      "sha256": "sha256:8beffdeed451be99f1ed8f6acd745fea1b5c74b616b848cbd82f7e64baa9b89b"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/attestation_generate_response.rs",
+      "byteCount": 2049,
+      "sha256": "sha256:63543cbb1188bb2c5b3896a4bf1550756b91b8a4194dd2e4132781c2b12f9efc"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/chatgpt_auth_tokens_refresh_response.rs",
+      "byteCount": 2602,
+      "sha256": "sha256:3a7d3d035782b3df833384e71be79d007b82a4ff7e3e7ddbdf49b1ac0b153801"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/client_notification.rs",
+      "byteCount": 4465,
+      "sha256": "sha256:b9bcca00e84341a2cd4e3ac03ac5debe2669b18cd4e5ab7977a4318785e7dfb5"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/client_request.rs",
+      "byteCount": 492557,
+      "sha256": "sha256:0fb851aed0bfdc85b27a3c6fc3a3dfa30a7b3f18422db32eb9b50e18cd87c9b1"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/command_execution_request_approval_response.rs",
+      "byteCount": 9361,
+      "sha256": "sha256:047f072db7bf8e73e2059fb4760498f1262ad15d7cca50eeed9179b5e7f3cbf8"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/dynamic_tool_call_response.rs",
+      "byteCount": 5256,
+      "sha256": "sha256:2b205b076268b4c62ba90a6706f89fd8a9c5198908845961713f5a397ad0db9b"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/exec_command_approval_response.rs",
+      "byteCount": 10675,
+      "sha256": "sha256:d8620eb0cbd1c2ac6cdf53edf6c45dc9b73c9e21adc9890557fb2cccbeb0db93"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/file_change_request_approval_response.rs",
+      "byteCount": 5705,
+      "sha256": "sha256:bdf79c9bc9a158808ea730fceeda88b4785361bb2131f553ca288ff0b392b840"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/initialize_response.rs",
+      "byteCount": 5358,
+      "sha256": "sha256:41715db85f48fb3b816fd1fa3f780cc6fa0655b926eab13b5fc422e17ae53612"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/jsonrpc_error.rs",
+      "byteCount": 4022,
+      "sha256": "sha256:b15063a938e2942f3096b9422e5810ce124d75576082ccce5aa8f5d601337f9f"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/mcp_server_elicitation_request_response.rs",
+      "byteCount": 5208,
+      "sha256": "sha256:57e009ecedafb1826ad475820fbfc71325a41801206ff86021fcdec908c5202d"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/mod.rs",
+      "byteCount": 6240,
+      "sha256": "sha256:23158ecee999da4037e59ad3fc54f5ce8cd280de4c05ef8b75a8ac1501ab6c94"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/permissions_request_approval_response.rs",
+      "byteCount": 21751,
+      "sha256": "sha256:9e95fe6fcf367fa9c4107c41d6c4d1efb5c9bc6ffdd73cfc6347189e899a1433"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/server_notification.rs",
+      "byteCount": 538806,
+      "sha256": "sha256:fd31f6a9bbe256e69e9c84b029cfc5b1cdeedb82fc8be7441528fbc6a099f2ce"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/server_request.rs",
+      "byteCount": 139970,
+      "sha256": "sha256:00a5fafc12a2532f88f9d3af0367f5ba98bea07c84e24cb81d51aa52fd09eec9"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/thread_resume_response.rs",
+      "byteCount": 181410,
+      "sha256": "sha256:8d2edc95cab0e5f2954f62f91ff239e8df95d442b93c0a09f2cc82b776230cb9"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/thread_start_response.rs",
+      "byteCount": 180022,
+      "sha256": "sha256:909e836752cfe46e9299b109915ed52781dd3dce2bada528327b60150916c59a"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/tool_request_user_input_response.rs",
+      "byteCount": 3124,
+      "sha256": "sha256:580a8242a93a2e50363063d24f0fd64bd81f9093fa5bde3248aa357f732876bb"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/turn_interrupt_response.rs",
+      "byteCount": 2438,
+      "sha256": "sha256:9b8ceb7a16f141614a557308d1ed57c85b2fbd847d5b9b97d3291a652df0c736"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/turn_start_response.rs",
+      "byteCount": 129455,
+      "sha256": "sha256:7d1354dd5f16ace37c670763f04e1755c7d6e7520c44b9dc570645cde95fe3a1"
+    },
+    {
+      "path": "spikes/wp-001/src/generated/turn_steer_response.rs",
+      "byteCount": 1928,
+      "sha256": "sha256:329dbbdf861f660ce23aded8e7be5794c427b45d6b9233629426257f36671644"
+    }
+  ]
+}

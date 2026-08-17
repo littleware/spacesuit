@@ -1,0 +1,152 @@
+[
+  {
+    "request": {
+      "id": "server-command",
+      "method": "item/commandExecution/requestApproval",
+      "params": {
+        "itemId": "item-command",
+        "startedAtMs": 0,
+        "threadId": "thread-fixture-1",
+        "turnId": "turn-fixture-1"
+      }
+    },
+    "response": {
+      "decision": "decline"
+    }
+  },
+  {
+    "request": {
+      "id": "server-file-change",
+      "method": "item/fileChange/requestApproval",
+      "params": {
+        "itemId": "item-file-change",
+        "startedAtMs": 0,
+        "threadId": "thread-fixture-1",
+        "turnId": "turn-fixture-1"
+      }
+    },
+    "response": {
+      "decision": "decline"
+    }
+  },
+  {
+    "request": {
+      "id": "server-user-input",
+      "method": "item/tool/requestUserInput",
+      "params": {
+        "isBlocking": true,
+        "itemId": "item-user-input",
+        "questions": [],
+        "threadId": "thread-fixture-1",
+        "turnId": "turn-fixture-1"
+      }
+    },
+    "response": {
+      "answers": {}
+    }
+  },
+  {
+    "request": {
+      "id": "server-mcp-elicitation",
+      "method": "mcpServer/elicitation/request",
+      "params": {
+        "message": "Fixture elicitation",
+        "mode": "openai/form",
+        "requestedSchema": {},
+        "serverName": "fixture-server",
+        "threadId": "thread-fixture-1"
+      }
+    },
+    "response": {
+      "action": "decline"
+    }
+  },
+  {
+    "request": {
+      "id": "server-permissions",
+      "method": "item/permissions/requestApproval",
+      "params": {
+        "cwd": "/workspace",
+        "itemId": "item-permissions",
+        "permissions": {},
+        "startedAtMs": 0,
+        "threadId": "thread-fixture-1",
+        "turnId": "turn-fixture-1"
+      }
+    },
+    "response": {
+      "permissions": {},
+      "scope": "turn"
+    }
+  },
+  {
+    "request": {
+      "id": "server-dynamic-tool",
+      "method": "item/tool/call",
+      "params": {
+        "arguments": {},
+        "callId": "call-dynamic-tool",
+        "threadId": "thread-fixture-1",
+        "tool": "fixture_tool",
+        "turnId": "turn-fixture-1"
+      }
+    },
+    "response": {
+      "contentItems": [],
+      "success": true
+    }
+  },
+  {
+    "request": {
+      "id": "server-token-refresh",
+      "method": "account/chatgptAuthTokens/refresh",
+      "params": {
+        "reason": "unauthorized"
+      }
+    },
+    "response": {
+      "accessToken": "opaque-fixture-access-token",
+      "chatgptAccountId": "fixture-account"
+    }
+  },
+  {
+    "request": {
+      "id": "server-attestation",
+      "method": "attestation/generate",
+      "params": {}
+    },
+    "response": {
+      "token": "opaque-fixture-attestation-token"
+    }
+  },
+  {
+    "request": {
+      "id": "server-apply-patch",
+      "method": "applyPatchApproval",
+      "params": {
+        "callId": "call-apply-patch",
+        "conversationId": "thread-fixture-1",
+        "fileChanges": {}
+      }
+    },
+    "response": {
+      "decision": "abort"
+    }
+  },
+  {
+    "request": {
+      "id": "server-exec-command",
+      "method": "execCommandApproval",
+      "params": {
+        "callId": "call-exec-command",
+        "command": [],
+        "conversationId": "thread-fixture-1",
+        "cwd": "/workspace",
+        "parsedCmd": []
+      }
+    },
+    "response": {
+      "decision": "abort"
+    }
+  }
+]

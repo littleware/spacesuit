@@ -1,0 +1,13 @@
+[package]
+name = "spacesuit-wp001-loopback-helper"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Disposable raw loopback connector for Spacesuit WP-001"
+
+[[bin]]
+name = "loopback-helper"
+path = "src/main.rs"
+
+[dependencies]

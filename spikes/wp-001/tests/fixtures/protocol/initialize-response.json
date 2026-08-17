@@ -1,0 +1,9 @@
+{
+  "id": 1,
+  "result": {
+    "codexHome": "/home/codex/.codex",
+    "platformFamily": "unix",
+    "platformOs": "linux",
+    "userAgent": "codex_cli_rs/0.147.0"
+  }
+}

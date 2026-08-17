@@ -1,0 +1,3 @@
+schema/**/*.json -text
+src/generated/**/*.rs text eol=lf
+schema-bindings-manifest.json text eol=lf

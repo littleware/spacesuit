@@ -1,0 +1,5 @@
+{
+  "id": "server-1",
+  "method": "attestation/generate",
+  "params": {}
+}

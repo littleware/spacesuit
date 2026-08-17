@@ -1,0 +1,10 @@
+{
+  "id": 2,
+  "error": {
+    "code": -32602,
+    "message": "fixture initialize failure",
+    "data": {
+      "fixture": true
+    }
+  }
+}

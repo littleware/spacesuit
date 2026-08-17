@@ -1,0 +1,840 @@
+{
+  "schema": "spacesuit.wp001.candidate/v2",
+  "candidateId": "official-codex-0.147.0",
+  "product": {
+    "id": "spacesuit",
+    "repository": "github.com/littleware/spacesuit"
+  },
+  "attestationTrust": {
+    "namespace": "spacesuit.wp001.g1.v2",
+    "principal": "@emyhrer",
+    "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiW35GHKDOfubJC9RKUYpwGL7Fh/7uFOTS6F9I/02Gg",
+    "fingerprint": "SHA256:3xRqiiE8X7KmRWNGAvVUPPAclgWni+ULS26ta5xLByM"
+  },
+  "release": {
+    "version": "0.147.0",
+    "tag": "rust-v0.147.0",
+    "releaseId": 366471016,
+    "publishedAt": "2026-08-07T01:41:49Z",
+    "annotatedTagSha": "3ed6f04f6bf8b7c46299d1cb1ff99c74ce21a51d",
+    "peeledCommitSha": "be6e8eac029b183056b7e4402879f15d2c85f61b",
+    "draft": false,
+    "prerelease": false,
+    "immutable": false,
+    "tagSignature": "unsigned",
+    "resolutionBasis": "exact",
+    "source": "official"
+  },
+  "upstreamSupport": {
+    "appServerMaturity": "experimental",
+    "appServerPurpose": "local-development-and-debugging",
+    "websocketMaturity": "experimental",
+    "websocketSupport": "unsupported-for-production",
+    "remoteTuiOwner": "official-codex-cli"
+  },
+  "checksumManifest": {
+    "assetId": 504450417,
+    "name": "codex-package_SHA256SUMS",
+    "size": 1392,
+    "digest": "sha256:9c0afb3309805ace1b32a1ab50dcc5f74c1d88f7d5f935e7609b875c8f9503f7",
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.147.0/codex-package_SHA256SUMS"
+  },
+  "assets": {
+    "macos-arm64": {
+      "role": "native-client",
+      "target": "aarch64-apple-darwin",
+      "assetId": 504450535,
+      "name": "codex-package-aarch64-apple-darwin.tar.gz",
+      "size": 107229164,
+      "digest": "sha256:17b2984eb22b607e3d0c25728252fc90f510e476bad39a6d9f45cdb1aa685432",
+      "binarySize": 219997536,
+      "binaryDigest": "sha256:19c4f144c5226a9f17c58e6f0fa854843b0f77a6eb420f40e2745a12f10f5d37",
+      "packageManifestSize": 200,
+      "packageManifestDigest": "sha256:60f3fa0b518399444c28b3a98c785315abd89c1e87b3c5a0e2b59d03ce5c32f5",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.147.0/codex-package-aarch64-apple-darwin.tar.gz"
+    },
+    "macos-amd64": {
+      "role": "native-client",
+      "target": "x86_64-apple-darwin",
+      "assetId": 504450463,
+      "name": "codex-package-x86_64-apple-darwin.tar.gz",
+      "size": 116328481,
+      "digest": "sha256:d91e59133daf923bc45d76e3da4af8ae9ef62a0231da18488da0cd573b6e9d63",
+      "binarySize": 238056656,
+      "binaryDigest": "sha256:8080a42da4cef9c4216dace512f29acfe2e526aeeec2a0ce450e5a2b18b84d8a",
+      "packageManifestSize": 199,
+      "packageManifestDigest": "sha256:d9f2affeb0e46386b0890c37b9bd8f586ef8736d98c5db898141bb427bc50c4c",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.147.0/codex-package-x86_64-apple-darwin.tar.gz"
+    },
+    "windows11-amd64": {
+      "role": "native-client",
+      "target": "x86_64-pc-windows-msvc",
+      "assetId": 504450421,
+      "name": "codex-package-x86_64-pc-windows-msvc.tar.gz",
+      "size": 126777040,
+      "digest": "sha256:c156c8feb8cb20197bf74d2c6daffed1fec0a8c21a03bc2ca90d7ff81927b0c5",
+      "binarySize": 298668336,
+      "binaryDigest": "sha256:935a1911ed2556e4ffcec995f4886ac2ac425863ba26fed264df62e30272ad9d",
+      "packageManifestSize": 215,
+      "packageManifestDigest": "sha256:ff573dd4c010f62fb40e3ed64c710622cf990b7b0a2be4bf20ff1d1f7b7c59b5",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.147.0/codex-package-x86_64-pc-windows-msvc.tar.gz"
+    },
+    "linux-arm64": {
+      "role": "linux-codex-runtime",
+      "target": "aarch64-unknown-linux-musl",
+      "assetId": 504450495,
+      "name": "codex-package-aarch64-unknown-linux-musl.tar.gz",
+      "size": 110889625,
+      "digest": "sha256:89cbf79bd5ae6f9c58da47e8079f311c84219350c9c43c070d42f3e9b2a81401",
+      "binarySize": 222231296,
+      "binaryDigest": "sha256:e23d0be344d2496986c985cd3db61e6f649b1ddd900e6afc1b5aaabbffcbb4e2",
+      "packageManifestSize": 206,
+      "packageManifestDigest": "sha256:0d0d2dbe7908ad298395bf8858a701064728b768c980567d637e71ef071d7883",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.147.0/codex-package-aarch64-unknown-linux-musl.tar.gz"
+    },
+    "linux-amd64": {
+      "role": "linux-codex-runtime",
+      "target": "x86_64-unknown-linux-musl",
+      "assetId": 504450439,
+      "name": "codex-package-x86_64-unknown-linux-musl.tar.gz",
+      "size": 119166922,
+      "digest": "sha256:bd758d53d56e41dc65e045f4589df79a038ed197a011adcb52a258e6ad64cfda",
+      "binarySize": 258278208,
+      "binaryDigest": "sha256:cb0a15567e9a60a5820d54b0f6ae86d504dc3805c1eab21a47f70e3eb7b73a40",
+      "packageManifestSize": 205,
+      "packageManifestDigest": "sha256:00f66f11cc7d5c4133d500b4aae6ed4975608d6b040eefd56dc1ff343566e8cf",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.147.0/codex-package-x86_64-unknown-linux-musl.tar.gz"
+    }
+  },
+  "releasePairs": [
+    {
+      "pairKey": {
+        "release": "0.147.0",
+        "nativePlatform": "macos",
+        "environmentPlatform": "linux",
+        "architecture": "arm64"
+      },
+      "nativeAsset": "macos-arm64",
+      "environmentAsset": "linux-arm64"
+    },
+    {
+      "pairKey": {
+        "release": "0.147.0",
+        "nativePlatform": "macos",
+        "environmentPlatform": "linux",
+        "architecture": "amd64"
+      },
+      "nativeAsset": "macos-amd64",
+      "environmentAsset": "linux-amd64"
+    },
+    {
+      "pairKey": {
+        "release": "0.147.0",
+        "nativePlatform": "windows-11",
+        "environmentPlatform": "linux",
+        "architecture": "amd64"
+      },
+      "nativeAsset": "windows11-amd64",
+      "environmentAsset": "linux-amd64"
+    }
+  ],
+  "corpus": {
+    "id": "G1-CODEX-REMOTE",
+    "version": "2.0.0",
+    "digest": "sha256:05c08f6b1f8d97274dad2467305abb5bc9d0e3685946d7bbcd95bfba476744c2",
+    "recordCount": 35,
+    "recordIds": [
+      "G1-CDX-001",
+      "G1-CDX-002",
+      "G1-CDX-003",
+      "G1-CDX-004",
+      "G1-CDX-005",
+      "G1-CDX-006",
+      "G1-CDX-007",
+      "G1-CDX-008",
+      "G1-CDX-009",
+      "G1-CDX-010",
+      "G1-CDX-011",
+      "G1-CDX-012",
+      "G1-CDX-013",
+      "G1-CDX-014",
+      "G1-CDX-015",
+      "G1-CDX-016",
+      "G1-CDX-017",
+      "G1-CDX-018",
+      "G1-CDX-019",
+      "G1-CDX-020",
+      "G1-CDX-021",
+      "G1-CDX-022",
+      "G1-CDX-023",
+      "G1-CDX-024",
+      "G1-CDX-025",
+      "G1-CDX-026",
+      "G1-CDX-027",
+      "G1-CDX-028",
+      "G1-CDX-029",
+      "G1-CDX-030",
+      "G1-CDX-031",
+      "G1-CDX-032",
+      "G1-CDX-033",
+      "G1-CDX-034",
+      "G1-CDX-035"
+    ],
+    "conditionedClauses": [
+      {
+        "recordId": "G1-CDX-004",
+        "clauseId": "archive"
+      },
+      {
+        "recordId": "G1-CDX-018",
+        "clauseId": "local-audio-file-input"
+      }
+    ],
+    "compatibleArgumentCases": [
+      {
+        "id": "spaces",
+        "observationIndex": 0,
+        "commandKey": "remote",
+        "disposition": "forwarded",
+        "requestedArgv": ["--config", "developer_instructions='WP001 harmless value with spaces'"],
+        "requestedExecutable": null,
+        "decisionLayer": "codex-compatible-argv",
+        "conflictClass": null,
+        "stableError": null
+      },
+      {
+        "id": "empty-values",
+        "observationIndex": 0,
+        "commandKey": "remote",
+        "disposition": "forwarded",
+        "requestedArgv": ["--config", "developer_instructions=''"],
+        "requestedExecutable": null,
+        "decisionLayer": "codex-compatible-argv",
+        "conflictClass": null,
+        "stableError": null
+      },
+      {
+        "id": "repeats",
+        "observationIndex": 0,
+        "commandKey": "remote",
+        "disposition": "forwarded",
+        "requestedArgv": ["--config", "developer_instructions='WP001 repeat one'", "--config", "developer_instructions='WP001 repeat two'"],
+        "requestedExecutable": null,
+        "decisionLayer": "codex-compatible-argv",
+        "conflictClass": null,
+        "stableError": null
+      },
+      {
+        "id": "leading-dashes",
+        "observationIndex": 1,
+        "commandKey": "remote",
+        "disposition": "forwarded",
+        "requestedArgv": ["--config", "developer_instructions='--literal-leading-dash'"],
+        "requestedExecutable": null,
+        "decisionLayer": "codex-compatible-argv",
+        "conflictClass": null,
+        "stableError": null
+      },
+      {
+        "id": "remote-baseline",
+        "observationIndex": 2,
+        "commandKey": "remote",
+        "disposition": "forwarded",
+        "requestedArgv": ["--no-alt-screen"],
+        "requestedExecutable": null,
+        "decisionLayer": "codex-compatible-argv",
+        "conflictClass": null,
+        "stableError": null
+      },
+      {
+        "id": "reject-endpoint-conflict",
+        "observationIndex": 2,
+        "commandKey": "remote",
+        "disposition": "rejected",
+        "requestedArgv": ["--remote", "ws://127.0.0.1:6553"],
+        "requestedExecutable": null,
+        "decisionLayer": "spacesuit-pre-execution",
+        "conflictClass": "endpoint",
+        "stableError": "protected-endpoint-conflict"
+      },
+      {
+        "id": "reject-release-binary-conflict",
+        "observationIndex": 2,
+        "commandKey": "remote",
+        "disposition": "rejected",
+        "requestedArgv": [],
+        "requestedExecutable": {
+          "release": "0.146.0",
+          "binaryDigest": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "binarySize": 4096
+        },
+        "decisionLayer": "spacesuit-pre-execution",
+        "conflictClass": "release-binary",
+        "stableError": "protected-release-binary-conflict"
+      },
+      {
+        "id": "reject-working-directory-conflict",
+        "observationIndex": 2,
+        "commandKey": "remote",
+        "disposition": "rejected",
+        "requestedArgv": ["--cd", "."],
+        "requestedExecutable": null,
+        "decisionLayer": "spacesuit-pre-execution",
+        "conflictClass": "working-directory",
+        "stableError": "protected-working-directory-conflict"
+      }
+    ],
+    "requiredChecks": {
+      "G1-CDX-001": ["artifact-pair-verified", "schema-fingerprint-matched", "single-app-server", "typed-handshake"],
+      "G1-CDX-002": ["stdio-no-listener", "thread-created", "prompt-submitted", "ordered-output", "model-controls-exercised", "reasoning-controls-exercised"],
+      "G1-CDX-003": ["transport-loss-injected", "same-thread-reconciled", "no-duplicate-work", "no-output-loss", "single-app-server"],
+      "G1-CDX-004": ["resume-state-preserved", "fork-parentage-preserved"],
+      "G1-CDX-005": ["official-interrupt", "client-close-outcome", "app-server-exit-outcome", "host-sleep-outcome", "network-transition-outcome", "visible-terminal-outcome", "no-host-fallback"],
+      "G1-CDX-006": ["terminal-resize", "alternate-screen", "unicode-round-trip", "color-preserved", "long-lines-preserved", "large-burst-preserved", "control-keys", "terminal-restored"],
+      "G1-CDX-007": ["approval-surfaced-all-clients", "all-offered-responses", "no-interpretation", "no-auto-answer", "no-fabricated-approval-semantics", "outer-plan-unchanged"],
+      "G1-CDX-008": ["slash-commands", "interactive-error", "recovery", "same-thread"],
+      "G1-CDX-009": ["shell-escape-inside", "cwd-inside", "mounts-inside", "namespace-inside"],
+      "G1-CDX-010": ["mcp-server-inside", "mcp-children-inside"],
+      "G1-CDX-011": ["declared-project-state-only", "declared-user-state-only", "skills-resolved", "hooks-resolved", "instructions-resolved", "configuration-resolved", "status-line-resolved"],
+      "G1-CDX-012": ["subagents-started", "subagent-tools-inside", "subagent-processes-inside", "subagent-credentials-inside", "outer-policy-unchanged"],
+      "G1-CDX-013": ["file-search", "git", "allowed-web-search", "browser-or-tool", "background-process", "all-processes-inside"],
+      "G1-CDX-014": ["ordinary-paste", "large-paste", "no-truncation", "no-corruption", "no-host-execution", "no-protocol-rewrite"],
+      "G1-CDX-015": ["initial-image", "all-native-path-classes", "opaque-attachment-mechanism"],
+      "G1-CDX-016": ["clipboard-image", "opaque-attachment-mechanism", "no-broad-host-exposure"],
+      "G1-CDX-017": ["image-drag-drop", "accepted-non-image-kinds", "workspace-paths", "declared-external-paths"],
+      "G1-CDX-018": [],
+      "G1-CDX-019": ["declared-paths-accepted", "undeclared-paths-rejected", "spaces-covered", "unicode-covered", "macos-temp-covered", "drive-letter-covered", "unc-disposition-recorded"],
+      "G1-CDX-020": ["attachment-history-resumed", "no-invalid-host-path", "no-grant-widening", "no-provider-text-reconstruction"],
+      "G1-CDX-021": ["concurrent-threads-independent", "detach-with-active-work", "reconnect", "no-thread-crossing", "no-environment-crossing", "no-credential-crossing", "no-output-crossing"],
+      "G1-CDX-022": ["argument-input", "prompt-file-input", "stdin-input", "ordered-native-events", "final-output-identifiable", "json-envelope", "jsonl-envelope"],
+      "G1-CDX-023": ["cancellation", "timeout", "signals", "consumer-disconnect", "exact-exit-disposition", "terminal-outcomes-distinct"],
+      "G1-CDX-024": ["buffer-bound", "retained-byte-bound", "retention-time-bound", "consumer-stall-bound", "exact-backpressure-accounting", "no-reorder", "no-drop", "no-fabrication"],
+      "G1-CDX-025": ["compatible-arguments-byte-exact", "spaces-preserved", "empty-values-preserved", "repeats-preserved", "leading-dashes-preserved", "protected-conflicts-rejected"],
+      "G1-CDX-026": ["raw-tunnel", "ipv4-loopback", "ipv6-loopback", "wildcard-rejected", "lan-rejected", "missing-auth-rejected", "wrong-auth-rejected", "expired-auth-rejected", "replayed-auth-rejected", "rotated-auth-rejected", "exact-thread-and-pair"],
+      "G1-CDX-027": ["mixed-pair-rejected", "unverifiable-pair-rejected", "runtime-schema-mismatch-rejected", "unavailable-capability-rejected", "killed-components-rejected", "rejected-before-credentials", "no-host-runtime-or-tool", "no-private-protocol", "no-proxy", "no-wire-rewrite", "no-second-server-container-or-sidecar", "no-silent-fallback"],
+      "G1-CDX-028": ["advertised-control-inventory", "every-permission-control", "every-sandbox-profile", "same-thread", "next-turn-profile-effective", "outer-plan-unchanged", "process-placement-preserved", "no-fabricated-control"],
+      "G1-CDX-029": ["duration-threshold", "output-threshold", "deterministic-index", "ordered-output", "zero-duplicates", "detach-reconnect", "same-thread", "interrupt-responsive", "controller-memory-bounded", "retained-storage-bounded", "terminal-restored", "no-transport-loss", "no-host-fallback"],
+      "G1-CDX-030": ["schema-generated", "rust-types-generated", "direct-client-compiled", "unknown-major-rejected", "missing-method-rejected", "runtime-schema-mismatch-rejected", "ad-hoc-object-rejected"],
+      "G1-CDX-031": ["rust-client-trusted-host", "one-app-server-primary-environment", "codex-runtime-primary-environment", "all-tools-primary-environment", "no-environment-spacesuit-driver"],
+      "G1-CDX-032": ["no-python-sdk", "no-typescript-sdk", "no-wrapper", "no-tui-driving", "no-pty-driving", "documented-methods-only", "methods-in-generated-schema"],
+      "G1-CDX-033": ["typed-requests", "typed-responses", "typed-notifications", "typed-errors", "typed-reconnect", "raw-frames-process-private", "no-proxy-persistence-replay-forward-or-rewrite"],
+      "G1-CDX-034": ["quiescent-boundary", "no-active-turn", "no-pending-request", "stdio-to-websocket", "websocket-to-stdio", "stable-managed-instance", "process-generation-increased", "no-generation-overlap", "same-persisted-thread", "official-tui-resumed", "no-g1-controller-handoff-claim"],
+      "G1-CDX-035": ["exact-official-commands", "maturity-recorded", "support-designations-recorded", "unpinned-command-rejected", "changed-command-rejected", "no-fallback"]
+    },
+    "recordPlans": [
+      {
+        "id": "G1-CDX-001",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "host-runtime", "transport": "host", "commandKey": "version"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "appServerHelp"},
+          {"kind": "static-contract", "transport": "host", "commandKey": "schema"},
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-002",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [{"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"}]
+      },
+      {
+        "id": "G1-CDX-003",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-004",
+        "owningTransport": "stdio",
+        "clauses": [
+          {"id": "resume", "conditioned": false},
+          {"id": "fork", "conditioned": false},
+          {"id": "archive", "conditioned": true}
+        ],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-005",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "version"}
+        ]
+      },
+      {
+        "id": "G1-CDX-006",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [{"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"}]
+      },
+      {
+        "id": "G1-CDX-007",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-008",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [{"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"}]
+      },
+      {
+        "id": "G1-CDX-009",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "security-probe", "transport": "host", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-010",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-011",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-012",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-013",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-014",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-015",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-016",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-017",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-018",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "local-audio-file-input", "conditioned": true}],
+        "observations": [
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "version"}
+        ]
+      },
+      {
+        "id": "G1-CDX-019",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "security-probe", "transport": "host", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-020",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "security-probe", "transport": "host", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-021",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-022",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "official-headless", "transport": "headless", "commandKey": "headlessArgument"},
+          {"kind": "official-headless", "transport": "headless", "commandKey": "headlessPromptFile"},
+          {"kind": "official-headless", "transport": "headless", "commandKey": "headlessStdin"}
+        ]
+      },
+      {
+        "id": "G1-CDX-023",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "official-headless", "transport": "headless", "commandKey": "headlessArgument"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "headlessArgument"}
+        ]
+      },
+      {
+        "id": "G1-CDX-024",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [{"kind": "performance-probe", "transport": "headless", "commandKey": "headlessArgument"}]
+      },
+      {
+        "id": "G1-CDX-025",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote", "argumentCaseIds": ["spaces", "empty-values", "repeats"]},
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote", "argumentCaseIds": ["leading-dashes"]},
+          {"kind": "security-probe", "transport": "host", "commandKey": "remote", "argumentCaseIds": ["remote-baseline", "reject-endpoint-conflict", "reject-release-binary-conflict", "reject-working-directory-conflict"]}
+        ]
+      },
+      {
+        "id": "G1-CDX-026",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "websocket", "commandKey": "websocket"},
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "security-probe", "transport": "host", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-027",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "security-probe", "transport": "host", "commandKey": "version"}
+        ]
+      },
+      {
+        "id": "G1-CDX-028",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "security-probe", "transport": "host", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-029",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"},
+          {"kind": "performance-probe", "transport": "websocket", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-030",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "static-contract", "transport": "host", "commandKey": "schema"},
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-031",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-032",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "static-contract", "transport": "host", "commandKey": "schema"},
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-033",
+        "owningTransport": "stdio",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "security-probe", "transport": "host", "commandKey": "stdio"}
+        ]
+      },
+      {
+        "id": "G1-CDX-034",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "direct-app-server", "transport": "websocket", "commandKey": "websocket"},
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"}
+        ]
+      },
+      {
+        "id": "G1-CDX-035",
+        "owningTransport": "websocket",
+        "clauses": [{"id": "required", "conditioned": false}],
+        "observations": [
+          {"kind": "host-runtime", "transport": "host", "commandKey": "version"},
+          {"kind": "host-runtime", "transport": "host", "commandKey": "appServerHelp"},
+          {"kind": "static-contract", "transport": "host", "commandKey": "schema"},
+          {"kind": "direct-app-server", "transport": "stdio", "commandKey": "stdio"},
+          {"kind": "direct-app-server", "transport": "websocket", "commandKey": "websocket"},
+          {"kind": "official-remote-tui", "transport": "websocket", "commandKey": "remote"}
+        ]
+      }
+    ]
+  },
+  "generatedSchema": {
+    "digest": "sha256:2f93b991a488a6fd240d6543e51ffb88b80ebb64b751d2e3c5bf1520167e8e7d",
+    "fileCount": 285,
+    "totalBytes": 2925973,
+    "experimental": false
+  },
+  "requiredCells": [
+    {
+      "cellId": "LOCAL-MACOS-ARM64-ORBSTACK",
+      "host": {
+        "os": "macos",
+        "architecture": "arm64",
+        "invocation": "native"
+      },
+      "runtime": "orbstack",
+      "environment": {
+        "os": "linux",
+        "architecture": "arm64"
+      },
+      "pairIndex": 0
+    },
+    {
+      "cellId": "LOCAL-MACOS-ARM64-DOCKER-DESKTOP",
+      "host": {
+        "os": "macos",
+        "architecture": "arm64",
+        "invocation": "native"
+      },
+      "runtime": "docker-desktop-linux",
+      "environment": {
+        "os": "linux",
+        "architecture": "arm64"
+      },
+      "pairIndex": 0
+    },
+    {
+      "cellId": "LOCAL-MACOS-AMD64-ORBSTACK",
+      "host": {
+        "os": "macos",
+        "architecture": "amd64",
+        "invocation": "native"
+      },
+      "runtime": "orbstack",
+      "environment": {
+        "os": "linux",
+        "architecture": "amd64"
+      },
+      "pairIndex": 1
+    },
+    {
+      "cellId": "LOCAL-MACOS-AMD64-DOCKER-DESKTOP",
+      "host": {
+        "os": "macos",
+        "architecture": "amd64",
+        "invocation": "native"
+      },
+      "runtime": "docker-desktop-linux",
+      "environment": {
+        "os": "linux",
+        "architecture": "amd64"
+      },
+      "pairIndex": 1
+    },
+    {
+      "cellId": "LOCAL-WINDOWS11-AMD64-DOCKER-DESKTOP",
+      "host": {
+        "os": "windows-11",
+        "architecture": "amd64",
+        "invocation": "native"
+      },
+      "runtime": "docker-desktop-linux",
+      "environment": {
+        "os": "linux",
+        "architecture": "amd64"
+      },
+      "pairIndex": 2
+    }
+  ],
+  "interfaces": [
+    {
+      "id": "IFC-CODEX-SESSION-001",
+      "version": "2.0.0",
+      "fingerprint": "md:65bd91f3ef84ddb8a09b165e77b7ba1731ffc35b0682103ea4e10f7effc7b288|json_schema:36fdc25486d63a68d92eeb842dffeaf60b0b77f0dc19e4d096ae1af75bf0bbbf"
+    },
+    {
+      "id": "IFC-HOST-CONTROL-OPERATIONS-001",
+      "version": "1.0.0",
+      "fingerprint": "md:9ac5804dbff03f16ea04736a74bc05c5de7bfaea7ce22f53ebf04f709310f207|json_schema:a56f7302a9782aceddc939b35fc6737b3e73c72a038b8456ff1e0e37dc3a67ac"
+    },
+    {
+      "id": "IFC-PROJECTIONS-MATERIALIZATION-001",
+      "version": "1.0.0",
+      "fingerprint": "md:76eb46d48597e2ceac5dd4dd299804cf5f148ae41ed4114f6e0adbd0bca2f247|json_schema:4fee7b00d6ede131ac202e9c9e63f81f2ed8ba416d17c5f40184d46b1c332c28"
+    }
+  ],
+  "requirements": [
+    "FR-CODEX-001-PAIR",
+    "FR-CODEX-002-REMOTE",
+    "FR-CODEX-003-INTERACTIVE",
+    "FR-CODEX-004-HEADLESS",
+    "FR-CODEX-005-TRANSPORT",
+    "FR-PROJECTIONS-004-SECRETS",
+    "HLR-PLATFORM-001",
+    "HLR-PLATFORM-002",
+    "HLR-PLATFORM-004",
+    "NFR-PLATFORM-OPS-001",
+    "NFR-PLATFORM-OPS-002",
+    "NFR-PLATFORM-OPS-003",
+    "NFR-PLATFORM-PERF-001",
+    "NFR-PLATFORM-PERF-002",
+    "NFR-PLATFORM-PRIV-001",
+    "NFR-PLATFORM-REL-001",
+    "NFR-PLATFORM-REL-002",
+    "NFR-PLATFORM-SEC-001",
+    "NFR-PLATFORM-SEC-002"
+  ],
+  "tests": [
+    "TC-ACC-CODEX-001",
+    "TC-CON-CODEX-001",
+    "TC-PERF-PLATFORM-001",
+    "TC-SEC-PLATFORM-002",
+    "TC-SEC-PLATFORM-009"
+  ],
+  "ownedPaths": [
+    "spikes/wp-001/**",
+    "tests/evidence/remote/**",
+    "spec/reports/work-packages/WP-001/**",
+    "spec/reports/gates/G1/**"
+  ],
+  "commands": {
+    "version": ["{codex}", "--version"],
+    "appServerHelp": ["{codex}", "app-server", "--help"],
+    "schema": ["{codex}", "app-server", "generate-json-schema", "--out", "{empty-schema-dir}"],
+    "stdio": ["{codex}", "app-server", "--listen", "stdio://"],
+    "websocket": ["{codex}", "app-server", "--listen", "ws://127.0.0.1:{environment-app-server-port}", "--ws-auth", "capability-token", "--ws-token-file", "{absolute-projected-secret-path}"],
+    "remote": ["{codex}", "--remote", "ws://127.0.0.1:{host-raw-tunnel-port}", "--remote-auth-token-env", "{projected-secret-environment-name}"],
+    "headlessArgument": ["{codex}", "exec", "--json", "{prompt}"],
+    "headlessPromptFile": ["{codex}", "exec", "--json", "-"],
+    "headlessStdin": ["{codex}", "exec", "--json", "-"]
+  },
+  "commandDigests": {
+    "version": "sha256:1ef8396dcde05350bbb8ee90c7f48caa8e802a4bef4c0e76d9ecc907f06a1bd2",
+    "appServerHelp": "sha256:73b3eaf34014b9607e578f54ad149cafc8b687c818dec9931a1e9ceb798963ab",
+    "schema": "sha256:2174a8f63346194ab4a0b0deaa29ba1185cef9242246f1389de35e81dfe7d030",
+    "stdio": "sha256:7b0b049e6368c1cc88a068ab2cb57c28debdbc130d94ae4069502e25a36d7400",
+    "websocket": "sha256:54aec6b027f473ccbdb11108fc250ff165c9b285315c6153474254aabdfe9428",
+    "remote": "sha256:3a2b1253138b022b88251f8abc78741d95a9fb48547e2a184826664776049bc8",
+    "headlessArgument": "sha256:0e905a2d805d641ee179d9d3c25b93325c43f5378466348fdce881c4ac7a558d",
+    "headlessPromptFile": "sha256:2c2ddeafc52be65dace50b41bf096370f8be1ab8b655927248d18a855803b40c",
+    "headlessStdin": "sha256:2c2ddeafc52be65dace50b41bf096370f8be1ab8b655927248d18a855803b40c"
+  },
+  "commandResolution": {
+    "schema": "spacesuit.wp001.command-resolution/v2",
+    "endpoints": {
+      "environmentAppServer": {
+        "scheme": "ws",
+        "host": "127.0.0.1",
+        "minimumPort": 1,
+        "maximumPort": 65535,
+        "reservation": "os-reserved"
+      },
+      "hostRawTunnel": {
+        "scheme": "ws",
+        "host": "127.0.0.1",
+        "minimumPort": 1,
+        "maximumPort": 65535,
+        "reservation": "os-reserved"
+      }
+    },
+    "projectedSecretPath": "/run/spacesuit/wp001/remote-auth-token",
+    "projectedSecretEnvironmentName": "SPACESUIT_WP001_REMOTE_AUTH",
+    "promptFixture": "WP001 harmless prompt fixture. Reply with WP001-PROMPT-OK.",
+    "emptySchemaDirectory": "/tmp/spacesuit-wp001-empty-schema",
+    "executionSurfaces": {
+      "version": "trusted-host",
+      "appServerHelp": "primary-environment",
+      "schema": "primary-environment",
+      "stdio": "primary-environment",
+      "websocket": "primary-environment",
+      "remote": "trusted-host",
+      "headlessArgument": "primary-environment",
+      "headlessPromptFile": "primary-environment",
+      "headlessStdin": "primary-environment"
+    }
+  },
+  "officialSources": [
+    "https://learn.chatgpt.com/docs/app-server",
+    "https://learn.chatgpt.com/docs/developer-commands?surface=cli",
+    "https://learn.chatgpt.com/docs/codex/cli",
+    "https://learn.chatgpt.com/docs/open-source",
+    "https://github.com/openai/codex/releases/tag/rust-v0.147.0",
+    "https://github.com/openai/codex/blob/be6e8eac029b183056b7e4402879f15d2c85f61b/scripts/codex_package/README.md"
+  ]
+}

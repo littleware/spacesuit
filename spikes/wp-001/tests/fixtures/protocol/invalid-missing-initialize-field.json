@@ -1,0 +1,8 @@
+{
+  "id": 5,
+  "result": {
+    "codexHome": "/home/codex/.codex",
+    "platformFamily": "unix",
+    "platformOs": "linux"
+  }
+}
