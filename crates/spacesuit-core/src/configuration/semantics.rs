@@ -11,6 +11,7 @@ pub(crate) fn validate_configuration(value: &Value) -> Result<(), ConfigurationE
     walk(value, "")?;
     validate_sharing(value)?;
     validate_context_precedence(value)?;
+    validate_git_context_refs(value)?;
     Ok(())
 }
 
@@ -132,9 +133,9 @@ fn strings(value: Option<&Value>) -> BTreeMap<&str, ()> {
 
 fn validate_sharing(value: &Value) -> Result<(), ConfigurationError> {
     let sharing = value.pointer("/capabilities/sharing");
-    let cache_grants = grant_ids(sharing.and_then(|v| v.get("caches")));
-    let build_grants = grant_ids(sharing.and_then(|v| v.get("buildCacheImports")));
-    let network_grants = grant_ids(sharing.and_then(|v| v.get("serviceNetworks")));
+    let cache_grants = active_grant_ids(sharing, "caches");
+    let build_grants = active_grant_ids(sharing, "buildCacheImports");
+    let network_grants = active_grant_ids(sharing, "serviceNetworks");
 
     for (index, cache) in value
         .pointer("/environment/caches")
@@ -233,8 +234,65 @@ fn insert_precedence(
     Ok(())
 }
 
-fn grant_ids(value: Option<&Value>) -> BTreeMap<&str, ()> {
+fn validate_git_context_refs(value: &Value) -> Result<(), ConfigurationError> {
+    for (index, context) in value
+        .pointer("/capabilities/hostInputs/contexts/items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let Some(exact_ref) = context.get("exactRef") else {
+            continue;
+        };
+        let kind = exact_ref
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let reference = exact_ref
+            .get("value")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let valid = if kind == "commit" {
+            matches!(reference.len(), 40 | 64)
+                && reference
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        } else {
+            valid_git_ref_name(reference, kind == "branch")
+        };
+        if !valid {
+            return Err(ConfigurationError::schema(
+                format!("/capabilities/hostInputs/contexts/items/{index}/exactRef/value"),
+                "exact Git reference is not a canonical branch, tag, or commit",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn valid_git_ref_name(value: &str, branch: bool) -> bool {
+    if value.is_empty()
+        || value == "@"
+        || (branch && value.starts_with('-'))
+        || value.starts_with('/')
+        || value.ends_with(['/', '.'])
+        || value.contains("..")
+        || value.contains("//")
+        || value.contains("@{")
+    {
+        return false;
+    }
     value
+        .split('/')
+        .all(|segment| !segment.starts_with('.') && !segment.ends_with(".lock"))
+}
+
+fn active_grant_ids<'a>(sharing: Option<&'a Value>, capability: &str) -> BTreeMap<&'a str, ()> {
+    sharing
+        .filter(|value| value.get("enabled").and_then(Value::as_bool) == Some(true))
+        .and_then(|value| value.get(capability))
+        .filter(|value| value.get("enabled").and_then(Value::as_bool) == Some(true))
         .and_then(|value| value.get("grants"))
         .and_then(Value::as_array)
         .into_iter()
@@ -262,5 +320,83 @@ fn validate_grant_reference(
             format!("{pointer}/capabilityGrant"),
             "shared resource references a missing or wrong-kind capability grant",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{validate_git_context_refs, validate_sharing};
+    use crate::configuration::ErrorCode;
+
+    fn cache_reference(sharing_enabled: bool, caches_enabled: bool) -> serde_json::Value {
+        json!({
+            "capabilities": {
+                "sharing": {
+                    "enabled": sharing_enabled,
+                    "caches": {
+                        "enabled": caches_enabled,
+                        "grants": [{"id": "shared-cache"}]
+                    }
+                }
+            },
+            "environment": {
+                "caches": [{
+                    "scope": "shared-capability",
+                    "capabilityGrant": "shared-cache"
+                }]
+            }
+        })
+    }
+
+    #[test]
+    fn reference_to_active_sharing_grant_is_valid() {
+        validate_sharing(&cache_reference(true, true)).unwrap();
+    }
+
+    #[test]
+    fn reference_to_grant_under_disabled_sharing_parent_is_rejected() {
+        let error = validate_sharing(&cache_reference(false, true))
+            .expect_err("disabled sharing must not provide grants");
+        assert_eq!(error.code, ErrorCode::CapabilityConflict);
+    }
+
+    #[test]
+    fn reference_to_grant_under_disabled_sharing_leaf_is_rejected() {
+        let error = validate_sharing(&cache_reference(true, false))
+            .expect_err("disabled cache sharing must not provide grants");
+        assert_eq!(error.code, ErrorCode::CapabilityConflict);
+    }
+
+    #[test]
+    fn canonical_git_context_refs_are_accepted() {
+        let value = json!({
+            "capabilities": {"hostInputs": {"contexts": {"items": [
+                {"exactRef": {"kind": "branch", "value": "feature/work"}},
+                {"exactRef": {"kind": "tag", "value": "v1.2.3"}},
+                {"exactRef": {"kind": "commit", "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+            ]}}}
+        });
+        validate_git_context_refs(&value).unwrap();
+    }
+
+    #[test]
+    fn ambiguous_or_noncanonical_git_context_refs_are_rejected() {
+        for (kind, reference) in [
+            ("branch", "feature..work"),
+            ("tag", "release@{1}"),
+            ("commit", "main"),
+        ] {
+            let value = json!({
+                "capabilities": {"hostInputs": {"contexts": {"items": [{
+                    "exactRef": {"kind": kind, "value": reference}
+                }]}}}
+            });
+            assert!(
+                validate_git_context_refs(&value).is_err(),
+                "{kind}:{reference}"
+            );
+        }
     }
 }

@@ -17,9 +17,9 @@ pub use document::ConfigurationDocument;
 pub use error::{ConfigurationError, ErrorCode};
 pub use plan::{
     BackendCapabilityInput, CapabilityObservation, CapabilityPath, CapabilityRealization,
-    CompilationInputs, HostEngineMediation, OperationalSelector, PlanDiff, PolicyReport,
-    ProviderKind, RealizedState, ResolvedPlan, VerifiedState, compile_resolved_plan,
-    prepare_plan_acceptance,
+    CompilationInputs, ComponentKind, ComponentPlan, HostEngineMediation, OperationalSelector,
+    PlanDiff, PlanScope, PolicyReport, ProviderKind, RealizedState, ResolvedPlan, VerificationKind,
+    VerificationRequirement, VerifiedState, compile_resolved_plan, prepare_plan_acceptance,
 };
 pub use targets::{
     CaseMode, RedactedTargetClaim, TargetAccess, TargetClaim, TargetCollision,

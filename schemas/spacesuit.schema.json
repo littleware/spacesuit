@@ -2416,7 +2416,7 @@
           "type": "string",
           "enum": [
             "configuration", "workspace", "projections", "codex",
-            "environment", "network", "backend", "radio"
+            "environment", "network", "kubernetes-targets", "backend", "radio"
           ]
         },
         "configured": { "$ref": "#/$defs/AuthorityState" },
@@ -2743,18 +2743,18 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "contractVersion", "providerId", "policyDigest",
+        "contractVersion", "providerIdDigest", "policyDigest",
         "rawTransportsReachable", "dockerCompatibleApi",
-        "childAdmission", "verificationEvidenceId"
+        "childAdmission", "verificationEvidenceDigest"
       ],
       "properties": {
         "contractVersion": { "const": "spacesuit.host-engine-mediation/v1" },
-        "providerId": { "$ref": "#/$defs/NonEmpty" },
+        "providerIdDigest": { "$ref": "#/$defs/Digest" },
         "policyDigest": { "$ref": "#/$defs/Digest" },
         "rawTransportsReachable": { "const": false },
         "dockerCompatibleApi": { "const": false },
         "childAdmission": { "const": "validate-enroll-then-start" },
-        "verificationEvidenceId": { "$ref": "#/$defs/NonEmpty" }
+        "verificationEvidenceDigest": { "$ref": "#/$defs/Digest" }
       }
     },
     "ResolvedHostEngineDecision": {
@@ -3813,6 +3813,7 @@
       "required": [
         "observationId",
         "capability",
+        "parameterDigest",
         "support",
         "consistency",
         "mechanism",
@@ -3823,6 +3824,7 @@
       "properties": {
         "observationId": { "$ref": "#/$defs/NonEmpty" },
         "capability": { "$ref": "#/$defs/CanonicalCapabilityPath" },
+        "parameterDigest": { "$ref": "#/$defs/Digest" },
         "support": {
           "type": "string",
           "enum": ["supported", "unsupported", "unverifiable"]

@@ -375,4 +375,20 @@ mod tests {
             .expect_err("closed object must reject unknown fields");
         assert_eq!(error.code, ErrorCode::SchemaInvalid);
     }
+
+    #[test]
+    fn unsupported_schema_version_is_rejected() {
+        let unsupported = MINIMAL.replacen("schemaVersion: \"1\"", "schemaVersion: \"2\"", 1);
+        let error = ConfigurationDocument::from_yaml_bytes(unsupported.as_bytes())
+            .expect_err("unknown schema versions must not be migrated silently");
+        assert_eq!(error.code, ErrorCode::SchemaInvalid);
+    }
+
+    #[test]
+    fn byte_order_mark_is_rejected() {
+        let with_bom = format!("\u{feff}{MINIMAL}");
+        let error = ConfigurationDocument::from_yaml_bytes(with_bom.as_bytes())
+            .expect_err("a byte-order mark must fail");
+        assert_eq!(error.code, ErrorCode::SchemaInvalid);
+    }
 }

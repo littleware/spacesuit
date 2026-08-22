@@ -39,6 +39,16 @@ impl CapabilityPath {
             ConfigurationError::schema("/capability", "value is not a canonical capability path")
         })
     }
+
+    /// Digest of the exact canonical parameters a provider must evaluate.
+    pub fn parameter_digest(
+        self,
+        configuration: &ConfigurationDocument,
+    ) -> Result<Digest, ConfigurationError> {
+        Ok(draft(&resolve_capabilities(configuration)?, self.as_str())
+            .parameter_digest
+            .clone())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -53,6 +63,7 @@ pub enum ProviderKind {
 pub struct CapabilityObservation {
     pub observation_id: String,
     pub capability: String,
+    pub parameter_digest: Digest,
     pub support: ObservationSupport,
     pub consistency: ObservationConsistency,
     pub mechanism: String,
@@ -206,12 +217,12 @@ impl OperationalSelector {
 #[serde(rename_all = "camelCase")]
 pub struct HostEngineMediation {
     contract_version: &'static str,
-    provider_id: String,
+    provider_id_digest: Digest,
     policy_digest: Digest,
     raw_transports_reachable: bool,
     docker_compatible_api: bool,
     child_admission: &'static str,
-    verification_evidence_id: String,
+    verification_evidence_digest: Digest,
 }
 
 impl HostEngineMediation {
@@ -223,12 +234,12 @@ impl HostEngineMediation {
     ) -> Self {
         Self {
             contract_version: "spacesuit.host-engine-mediation/v1",
-            provider_id: provider_id.into(),
+            provider_id_digest: Digest::of_text(&provider_id.into()),
             policy_digest,
             raw_transports_reachable: false,
             docker_compatible_api: false,
             child_admission: "validate-enroll-then-start",
-            verification_evidence_id: verification_evidence_id.into(),
+            verification_evidence_digest: Digest::of_text(&verification_evidence_id.into()),
         }
     }
 }
@@ -300,6 +311,7 @@ enum RecordComponent {
     Codex,
     Environment,
     Network,
+    KubernetesTargets,
     Backend,
     Radio,
 }
@@ -379,7 +391,7 @@ struct ResolvedEngineAuthority {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum PlanScope {
+pub enum PlanScope {
     Configuration,
     Compute,
     Workspace,
@@ -399,14 +411,14 @@ enum PlanScope {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum VerificationKind {
+pub enum VerificationKind {
     Inspection,
     NegativeProbe,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct VerificationRequirement {
+pub struct VerificationRequirement {
     requirement_id: String,
     kind: VerificationKind,
     scope: PlanScope,
@@ -414,7 +426,7 @@ struct VerificationRequirement {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ComponentPlan {
+pub struct ComponentPlan {
     component: &'static str,
     interface_id: &'static str,
     contract_version: &'static str,
@@ -438,6 +450,78 @@ struct ComponentPlans {
     radio: ComponentPlan,
 }
 
+/// One of the closed component bindings in a resolved plan.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ComponentKind {
+    Workspace,
+    Projections,
+    Codex,
+    Environment,
+    Network,
+    KubernetesTargets,
+    Backend,
+    Radio,
+}
+
+impl VerificationRequirement {
+    #[must_use]
+    pub fn requirement_id(&self) -> &str {
+        &self.requirement_id
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> VerificationKind {
+        self.kind
+    }
+
+    #[must_use]
+    pub const fn scope(&self) -> PlanScope {
+        self.scope
+    }
+}
+
+impl ComponentPlan {
+    #[must_use]
+    pub fn component(&self) -> &str {
+        self.component
+    }
+
+    #[must_use]
+    pub fn interface_id(&self) -> &str {
+        self.interface_id
+    }
+
+    #[must_use]
+    pub fn contract_version(&self) -> &str {
+        self.contract_version
+    }
+
+    #[must_use]
+    pub fn plan_digest(&self) -> &Digest {
+        &self.plan_digest
+    }
+
+    #[must_use]
+    pub fn capability_paths(&self) -> &[CapabilityPath] {
+        &self.capability_paths
+    }
+
+    #[must_use]
+    pub fn target_claim_digests(&self) -> &[Digest] {
+        &self.target_claim_digests
+    }
+
+    #[must_use]
+    pub fn affected_scopes(&self) -> &[PlanScope] {
+        &self.affected_scopes
+    }
+
+    #[must_use]
+    pub fn verification_requirements(&self) -> &[VerificationRequirement] {
+        &self.verification_requirements
+    }
+}
+
 /// The immutable public plan shared by every later Spacesuit component.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -454,6 +538,11 @@ pub struct ResolvedPlan {
 
 impl ResolvedPlan {
     #[must_use]
+    pub fn contract_version(&self) -> &str {
+        self.contract_version
+    }
+
+    #[must_use]
     pub fn plan_id(&self) -> &str {
         &self.plan_id
     }
@@ -461,6 +550,39 @@ impl ResolvedPlan {
     #[must_use]
     pub fn fingerprint(&self) -> &Digest {
         &self.fingerprint
+    }
+
+    #[must_use]
+    pub fn target_claims(&self) -> &[RedactedTargetClaim] {
+        &self.target_claims
+    }
+
+    #[must_use]
+    pub fn component_plan(&self, component: ComponentKind) -> &ComponentPlan {
+        match component {
+            ComponentKind::Workspace => &self.component_plans.workspace,
+            ComponentKind::Projections => &self.component_plans.projections,
+            ComponentKind::Codex => &self.component_plans.codex,
+            ComponentKind::Environment => &self.component_plans.environment,
+            ComponentKind::Network => &self.component_plans.network,
+            ComponentKind::KubernetesTargets => &self.component_plans.kubernetes_targets,
+            ComponentKind::Backend => &self.component_plans.backend,
+            ComponentKind::Radio => &self.component_plans.radio,
+        }
+    }
+
+    #[must_use]
+    pub fn component_plans(&self) -> [&ComponentPlan; 8] {
+        [
+            self.component_plan(ComponentKind::Workspace),
+            self.component_plan(ComponentKind::Projections),
+            self.component_plan(ComponentKind::Codex),
+            self.component_plan(ComponentKind::Environment),
+            self.component_plan(ComponentKind::Network),
+            self.component_plan(ComponentKind::KubernetesTargets),
+            self.component_plan(ComponentKind::Backend),
+            self.component_plan(ComponentKind::Radio),
+        ]
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, ConfigurationError> {
@@ -966,7 +1088,7 @@ const DESCRIPTORS: &[CapabilityDescriptor] = &[
         "capabilities.kubernetesIdentity",
         Some("capabilities"),
         "/capabilities/kubernetesIdentity",
-        RecordComponent::Backend,
+        RecordComponent::KubernetesTargets,
     ),
     descriptor(
         "capabilities.sharing",
@@ -1311,6 +1433,7 @@ fn resolve_capabilities(
             requested
         };
         let value = value.cloned().unwrap_or(Value::Null);
+        let parameter_value = resolved_capability_parameters(configuration, descriptor, &value);
         let source = provenance(
             if authored {
                 SourceKind::Configuration
@@ -1326,7 +1449,7 @@ fn resolve_capabilities(
             configured,
             requested,
             effective,
-            parameter_digest: Digest::of_json(&value)?,
+            parameter_digest: Digest::of_json(&parameter_value)?,
             source,
             suppressing,
         };
@@ -1334,6 +1457,30 @@ fn resolve_capabilities(
         drafts.push(draft);
     }
     Ok(drafts)
+}
+
+fn resolved_capability_parameters(
+    configuration: &ConfigurationDocument,
+    descriptor: &CapabilityDescriptor,
+    authored: &Value,
+) -> Value {
+    let path = descriptor.path.as_str();
+    if path == "capabilities.privilege.runtime" {
+        return resolved_runtime_security(configuration);
+    }
+    if let Some(field) = path.strip_prefix("capabilities.privilege.runtime.") {
+        let runtime = resolved_runtime_security(configuration);
+        let pointer = format!("/{}", field.replace('.', "/"));
+        return runtime.pointer(&pointer).cloned().unwrap_or(Value::Null);
+    }
+    if path == "capabilities.devices.gpus" {
+        return resolved_gpus(configuration);
+    }
+    configuration
+        .resolved_value()
+        .pointer(descriptor.pointer)
+        .cloned()
+        .unwrap_or_else(|| authored.clone())
 }
 
 fn configured_decision(path: CapabilityPath, value: Option<&Value>) -> AuthorityDecision {
@@ -1477,6 +1624,14 @@ fn require_exact_backend_support(
                 true,
             ));
         };
+        if observation.parameter_digest != draft.parameter_digest {
+            return Err(ConfigurationError::new(
+                ErrorCode::ObservationInvalid,
+                draft.descriptor.path.as_str(),
+                "provider observation is bound to different capability parameters",
+                true,
+            ));
+        }
         if observation.support != ObservationSupport::Supported
             || observation.consistency != ObservationConsistency::Consistent
         {
@@ -1498,6 +1653,7 @@ fn requires_backend_observation(descriptor: CapabilityDescriptor) -> bool {
             RecordComponent::Projections
                 | RecordComponent::Environment
                 | RecordComponent::Network
+                | RecordComponent::KubernetesTargets
                 | RecordComponent::Backend
         )
 }
@@ -1603,13 +1759,13 @@ fn build_component_plans(
         kubernetes_targets: component_plan(
             "kubernetes-targets",
             "IFC-KUBERNETES-TARGETS-ACCESS-001",
-            RecordComponent::Backend,
+            RecordComponent::KubernetesTargets,
             &[PlanScope::Backend],
             configuration,
             drafts,
             &[],
             None,
-            backend_bindings.get(&RecordComponent::Backend),
+            backend_bindings.get(&RecordComponent::KubernetesTargets),
         )?,
         backend: component_plan(
             "backend",
@@ -1737,6 +1893,7 @@ fn backend_component_binding_digests(
                 "setObservedAt": backend.observed_at,
                 "setValidUntil": backend.valid_until,
                 "capability": observation.capability,
+                "parameterDigest": observation.parameter_digest,
                 "support": observation.support,
                 "consistency": observation.consistency,
                 "mechanism": observation.mechanism,
@@ -1874,6 +2031,10 @@ fn component_digest_map(
             plans.environment.plan_digest.clone(),
         ),
         (RecordComponent::Network, plans.network.plan_digest.clone()),
+        (
+            RecordComponent::KubernetesTargets,
+            plans.kubernetes_targets.plan_digest.clone(),
+        ),
         (RecordComponent::Backend, plans.backend.plan_digest.clone()),
         (RecordComponent::Radio, plans.radio.plan_digest.clone()),
     ])
@@ -1948,7 +2109,21 @@ fn build_engine_authority(
         requested_endpoint.clone()
     };
     let mediation = match (effective_access, mediation) {
-        ("mediated", Some(value)) => Some(value.clone()),
+        ("mediated", Some(value)) => {
+            let provider_id = host
+                .pointer("/endpoint/provider/id")
+                .and_then(Value::as_str)
+                .expect("mediated endpoint has a validated provider identity");
+            if value.provider_id_digest != Digest::of_text(provider_id) {
+                return Err(ConfigurationError::new(
+                    ErrorCode::ObservationInvalid,
+                    "capabilities.engines.host",
+                    "mediation evidence is bound to a different provider identity",
+                    false,
+                ));
+            }
+            Some(value.clone())
+        }
         ("mediated", None) => {
             return Err(ConfigurationError::new(
                 ErrorCode::BackendUnsupported,
@@ -2078,6 +2253,7 @@ fn build_plan_diff(
                 descriptor.path,
                 before.effective.decision.is_grant(),
                 after.effective.decision.is_grant(),
+                before.parameter_digest != after.parameter_digest,
                 &current.fingerprint,
                 &candidate.fingerprint,
             ),
@@ -2114,6 +2290,7 @@ fn build_plan_diff(
                 capability,
                 false,
                 false,
+                false,
                 &current.fingerprint,
                 &candidate.fingerprint,
             ),
@@ -2145,6 +2322,7 @@ fn build_plan_diff(
             affected_scopes: vec![PlanScope::Configuration],
             stale_grant_removal: stale_grant_removal(
                 path("capabilities"),
+                false,
                 false,
                 false,
                 &current.fingerprint,
@@ -2185,6 +2363,7 @@ fn build_plan_diff(
                 path("capabilities.engines"),
                 false,
                 false,
+                false,
                 &current.fingerprint,
                 &candidate.fingerprint,
             ),
@@ -2194,6 +2373,10 @@ fn build_plan_diff(
 
     if current.target_claims != candidate.target_claims {
         affected_scopes.insert(PlanScope::Backend);
+        let stale_target_exists = current
+            .target_claims
+            .iter()
+            .any(|claim| !candidate.target_claims.contains(claim));
         let before_digest = Digest::of_json(
             &serde_json::to_value(&current.target_claims).expect("target claims serialize"),
         )?;
@@ -2220,6 +2403,7 @@ fn build_plan_diff(
             affected_scopes: vec![PlanScope::Backend],
             stale_grant_removal: stale_grant_removal(
                 path("capabilities"),
+                stale_target_exists,
                 false,
                 false,
                 &current.fingerprint,
@@ -2253,6 +2437,7 @@ fn build_plan_diff(
             affected_scopes: vec![PlanScope::Configuration],
             stale_grant_removal: stale_grant_removal(
                 path("capabilities"),
+                false,
                 false,
                 false,
                 &current.fingerprint,
@@ -2390,6 +2575,7 @@ fn scope_for_component(component: RecordComponent) -> PlanScope {
         RecordComponent::Codex => PlanScope::CodexSession,
         RecordComponent::Environment => PlanScope::Compute,
         RecordComponent::Network => PlanScope::Network,
+        RecordComponent::KubernetesTargets => PlanScope::Backend,
         RecordComponent::Backend => PlanScope::Backend,
         RecordComponent::Radio => PlanScope::Transport,
     }
@@ -2399,10 +2585,11 @@ fn stale_grant_removal(
     capability: CapabilityPath,
     before_granted: bool,
     after_granted: bool,
+    grant_parameters_changed: bool,
     from: &Digest,
     to: &Digest,
 ) -> StaleGrantRemoval {
-    let required = before_granted && !after_granted;
+    let required = before_granted && (!after_granted || grant_parameters_changed);
     let deadline = if !required {
         RemovalDeadline::None
     } else if capability.0.starts_with("capabilities.credentials") {
@@ -2729,7 +2916,8 @@ mod tests {
         ConfigurationDocument::from_path(path).expect("minimal fixture is valid")
     }
 
-    fn observations() -> Vec<CapabilityObservation> {
+    fn observations(configuration: &ConfigurationDocument) -> Vec<CapabilityObservation> {
+        let drafts = resolve_capabilities(configuration).unwrap();
         DESCRIPTORS
             .iter()
             .filter(|descriptor| {
@@ -2744,6 +2932,9 @@ mod tests {
             .map(|descriptor| CapabilityObservation {
                 observation_id: format!("obs-{}", descriptor.path.as_str().replace('.', "-")),
                 capability: descriptor.path.as_str().to_owned(),
+                parameter_digest: draft(&drafts, descriptor.path.as_str())
+                    .parameter_digest
+                    .clone(),
                 support: ObservationSupport::Supported,
                 consistency: ObservationConsistency::Consistent,
                 mechanism: "typed-fixture".to_owned(),
@@ -2762,7 +2953,7 @@ mod tests {
             "1.0.0",
             "2026-08-22T00:00:00Z",
             "2026-08-22T01:00:00Z",
-            observations(),
+            observations(configuration),
         )
         .expect("observations are valid");
         compile_resolved_plan(
@@ -2783,8 +2974,77 @@ mod tests {
         .expect("plan compiles")
     }
 
+    fn compile_with_target(target: &str) -> ResolvedPlan {
+        let configuration = fixture();
+        let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
+        let backend = BackendCapabilityInput::new(
+            ProviderKind::Docker,
+            CONTRACT_VERSION,
+            "2026-08-22T00:00:00Z",
+            "2026-08-22T01:00:00Z",
+            observations(&configuration),
+        )
+        .unwrap();
+        let claims = [TargetClaim {
+            claim_id: "workspace-root".to_owned(),
+            owner_module: "workspace".to_owned(),
+            target_kind: super::super::TargetKind::Path,
+            normalized_target: target.to_owned(),
+            access: super::super::TargetAccess::ReadWrite,
+            case_mode: Some(super::super::CaseMode::Insensitive),
+        }];
+        compile_resolved_plan(
+            &configuration,
+            &CompilationInputs {
+                selector: &selector,
+                backend: &backend,
+                kubernetes_targets_backend: None,
+                target_claims: &claims,
+                reserved_target_claims: &[],
+                observed_now: "2026-08-22T00:30:00Z",
+                host_engine_mediation: None,
+                git_context_resolutions: &[],
+                owner_command_bindings: &[],
+                owner_command_consents: &[],
+            },
+        )
+        .unwrap()
+    }
+
     fn fixture_value() -> Value {
         serde_json::from_slice(&fixture().canonical_bytes().unwrap()).unwrap()
+    }
+
+    fn configuration_with_network_destination(destination: &str) -> ConfigurationDocument {
+        let mut value = fixture_value();
+        value["capabilities"]["network"] = json!({
+            "enabled": true,
+            "dns": {"enabled": false, "servers": []},
+            "egress": {
+                "enabled": true,
+                "default": "deny",
+                "routes": [{
+                    "id": "api",
+                    "destination": {"kind": "dns-name", "value": destination},
+                    "protocols": ["tcp"],
+                    "ports": [443]
+                }]
+            },
+            "ingress": {"enabled": false, "publications": []}
+        });
+        ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap()
+    }
+
+    fn configuration_with_mediated_engine() -> ConfigurationDocument {
+        let mut value = fixture_value();
+        value["capabilities"]["engines"]["host"] = json!({
+            "access": "mediated",
+            "endpoint": {
+                "kind": "managed-proxy",
+                "provider": {"kind": "provider", "id": "spacesuit-engine-mediator"}
+            }
+        });
+        ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap()
     }
 
     fn configuration_with_git_context() -> ConfigurationDocument {
@@ -2853,7 +3113,7 @@ mod tests {
             "1.0.0",
             "2026-08-22T00:00:00Z",
             "2026-08-22T01:00:00Z",
-            observations(),
+            observations(configuration),
         )
         .unwrap();
         (selector, backend)
@@ -3019,7 +3279,7 @@ mod tests {
             "1.0.0",
             "2026-08-22T00:00:00Z",
             "2026-08-22T01:00:00Z",
-            observations(),
+            observations(&configuration),
         )
         .expect("observations are valid");
         let inputs = CompilationInputs {
@@ -3047,6 +3307,33 @@ mod tests {
     }
 
     #[test]
+    fn component_plan_seam_exposes_every_closed_binding() {
+        let plan = compile(&fixture());
+        let components: Vec<_> = plan
+            .component_plans()
+            .into_iter()
+            .map(ComponentPlan::component)
+            .collect();
+        assert_eq!(
+            components,
+            [
+                "workspace",
+                "projections",
+                "codex",
+                "environment",
+                "network",
+                "kubernetes-targets",
+                "backend",
+                "radio",
+            ]
+        );
+        let backend = plan.component_plan(ComponentKind::Backend);
+        assert_eq!(backend.interface_id(), "IFC-BACKEND-DOCKER-PROVIDER-001");
+        assert_eq!(backend.contract_version(), CONTRACT_VERSION);
+        assert_eq!(plan.contract_version(), CONTRACT_VERSION);
+    }
+
+    #[test]
     fn suppressed_capabilities_require_no_backend_observation() {
         let source = include_str!("../../../../tests/fixtures/configuration/valid/minimal.yaml")
             .replace("\r\n", "\n")
@@ -3056,7 +3343,7 @@ mod tests {
             );
         let configuration = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
         let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
-        let facts = observations()
+        let facts = observations(&configuration)
             .into_iter()
             .filter(|fact| !fact.capability.starts_with("capabilities.engines."))
             .collect();
@@ -3079,7 +3366,7 @@ mod tests {
         let configuration =
             ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
         let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
-        let facts = observations()
+        let facts = observations(&configuration)
             .into_iter()
             .filter(|fact| fact.capability != "capabilities.radio")
             .collect();
@@ -3104,10 +3391,10 @@ mod tests {
             CONTRACT_VERSION,
             "2026-08-22T00:00:00Z",
             "2026-08-22T01:00:00Z",
-            observations(),
+            observations(&configuration),
         )
         .unwrap();
-        let mut changed_facts = observations();
+        let mut changed_facts = observations(&configuration);
         let host = changed_facts
             .iter_mut()
             .find(|fact| fact.capability == "capabilities.engines.host")
@@ -3128,6 +3415,29 @@ mod tests {
     }
 
     #[test]
+    fn provider_observation_for_different_parameters_is_rejected() {
+        let configuration = fixture();
+        let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
+        let mut facts = observations(&configuration);
+        let host = facts
+            .iter_mut()
+            .find(|fact| fact.capability == "capabilities.engines.host")
+            .unwrap();
+        host.parameter_digest = Digest::of_text("different-request-parameters");
+        let backend = BackendCapabilityInput::new(
+            ProviderKind::Docker,
+            CONTRACT_VERSION,
+            "2026-08-22T00:00:00Z",
+            "2026-08-22T01:00:00Z",
+            facts,
+        )
+        .unwrap();
+        let error = compile_with_backend(&configuration, &selector, &backend)
+            .expect_err("an observation for another request must not authorize this plan");
+        assert_eq!(error.code, ErrorCode::ObservationInvalid);
+    }
+
+    #[test]
     fn unsupported_provider_contract_is_rejected() {
         let configuration = fixture();
         let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
@@ -3136,7 +3446,7 @@ mod tests {
             "2.0.0",
             "2026-08-22T00:00:00Z",
             "2026-08-22T01:00:00Z",
-            observations(),
+            observations(&configuration),
         )
         .unwrap();
         let error = compile_with_backend(&configuration, &selector, &backend)
@@ -3153,7 +3463,7 @@ mod tests {
             CONTRACT_VERSION,
             "2026-08-22T00:00:00Z",
             "2026-08-22T01:00:00Z",
-            observations(),
+            observations(&configuration),
         )
         .unwrap();
         let error = compile_with_backend(&configuration, &selector, &backend)
@@ -3180,10 +3490,10 @@ mod tests {
             CONTRACT_VERSION,
             "2026-08-22T00:00:00Z",
             "2026-08-22T01:00:00Z",
-            observations(),
+            observations(&configuration),
         )
         .unwrap();
-        compile_resolved_plan(
+        let first = compile_resolved_plan(
             &configuration,
             &CompilationInputs {
                 selector: &selector,
@@ -3199,6 +3509,58 @@ mod tests {
             },
         )
         .expect("the separately typed provider observation satisfies the active capability");
+
+        let record = first
+            .requested
+            .capability_records
+            .iter()
+            .find(|record| record.path.as_str() == "capabilities.kubernetesIdentity")
+            .unwrap();
+        assert_eq!(record.component, RecordComponent::KubernetesTargets);
+        assert_eq!(
+            record.component_plan_digest,
+            first.component_plans.kubernetes_targets.plan_digest
+        );
+
+        let mut changed_facts = observations(&configuration);
+        let identity = changed_facts
+            .iter_mut()
+            .find(|fact| fact.capability == "capabilities.kubernetesIdentity")
+            .unwrap();
+        identity.mechanism = "different-kubernetes-mechanism".to_owned();
+        identity.evidence_digest = Digest::of_text("different-kubernetes-mechanism");
+        let changed_kubernetes = BackendCapabilityInput::new(
+            ProviderKind::KubernetesTargets,
+            CONTRACT_VERSION,
+            "2026-08-22T00:00:00Z",
+            "2026-08-22T01:00:00Z",
+            changed_facts,
+        )
+        .unwrap();
+        let second = compile_resolved_plan(
+            &configuration,
+            &CompilationInputs {
+                selector: &selector,
+                backend: &docker,
+                kubernetes_targets_backend: Some(&changed_kubernetes),
+                target_claims: &[],
+                reserved_target_claims: &[],
+                observed_now: "2026-08-22T00:30:00Z",
+                host_engine_mediation: None,
+                git_context_resolutions: &[],
+                owner_command_bindings: &[],
+                owner_command_consents: &[],
+            },
+        )
+        .unwrap();
+        assert_ne!(
+            first.component_plans.kubernetes_targets.plan_digest,
+            second.component_plans.kubernetes_targets.plan_digest
+        );
+        assert_eq!(
+            first.component_plans.backend.plan_digest,
+            second.component_plans.backend.plan_digest
+        );
     }
 
     #[test]
@@ -3259,7 +3621,7 @@ mod tests {
             "1.0.0",
             "2026-08-22T00:00:00Z",
             "2026-08-22T01:00:00Z",
-            observations(),
+            observations(&configuration),
         )
         .unwrap();
         let error = compile_resolved_plan(
@@ -3290,6 +3652,46 @@ mod tests {
         assert!(serialized.contains("capabilities.engines.host"));
         assert!(serialized.contains("\"required\":true"));
         assert!(!serialized.contains("selected-backend"));
+    }
+
+    #[test]
+    fn plan_diff_marks_changed_grant_parameters_stale() {
+        let before = compile(&configuration_with_network_destination("api.example.test"));
+        let after = compile(&configuration_with_network_destination("new.example.test"));
+        let diff = before.diff(&after).expect("plan diff is valid");
+        let change = diff
+            .changes
+            .iter()
+            .find(|change| {
+                matches!(
+                    &change.path,
+                    RedactedPlanChangePath::Capability { path }
+                        if path.as_str() == "capabilities.network.egress"
+                )
+            })
+            .expect("the changed grant has a capability change");
+        assert!(change.stale_grant_removal.required);
+        assert_eq!(change.stale_grant_removal.state_before, GrantState::Granted);
+    }
+
+    #[test]
+    fn plan_diff_marks_replaced_target_claim_stale() {
+        let before = compile_with_target("C:\\work\\old");
+        let after = compile_with_target("C:\\work\\new");
+        let diff = before.diff(&after).expect("plan diff is valid");
+        let change = diff
+            .changes
+            .iter()
+            .find(|change| {
+                matches!(
+                    &change.path,
+                    RedactedPlanChangePath::Digest { path_digest }
+                        if path_digest == &Digest::of_text("targetClaims")
+                )
+            })
+            .expect("the target-claim set changed");
+        assert!(change.stale_grant_removal.required);
+        assert_eq!(change.stale_grant_removal.state_before, GrantState::Granted);
     }
 
     #[test]
@@ -3361,10 +3763,65 @@ mod tests {
     }
 
     #[test]
+    fn mediated_engine_binds_and_redacts_exact_evidence_identity() {
+        let configuration = configuration_with_mediated_engine();
+        let (selector, backend) = plan_inputs(&configuration);
+        let evidence_sentinel = "C:\\owner-private\\mediation-evidence.json";
+        let mediation = HostEngineMediation::verified(
+            "spacesuit-engine-mediator",
+            Digest::of_text("closed-mediation-policy"),
+            evidence_sentinel,
+        );
+        let plan = compile_resolved_plan(
+            &configuration,
+            &CompilationInputs {
+                selector: &selector,
+                backend: &backend,
+                kubernetes_targets_backend: None,
+                target_claims: &[],
+                reserved_target_claims: &[],
+                observed_now: "2026-08-22T00:30:00Z",
+                host_engine_mediation: Some(&mediation),
+                git_context_resolutions: &[],
+                owner_command_bindings: &[],
+                owner_command_consents: &[],
+            },
+        )
+        .unwrap();
+        let serialized = String::from_utf8(plan.canonical_bytes().unwrap()).unwrap();
+        assert!(!serialized.contains(evidence_sentinel));
+        assert!(!serialized.contains("spacesuit-engine-mediator"));
+        assert!(serialized.contains(Digest::of_text(evidence_sentinel).as_str()));
+
+        let wrong_provider = HostEngineMediation::verified(
+            "another-provider",
+            Digest::of_text("closed-mediation-policy"),
+            "evidence",
+        );
+        let error = compile_resolved_plan(
+            &configuration,
+            &CompilationInputs {
+                selector: &selector,
+                backend: &backend,
+                kubernetes_targets_backend: None,
+                target_claims: &[],
+                reserved_target_claims: &[],
+                observed_now: "2026-08-22T00:30:00Z",
+                host_engine_mediation: Some(&wrong_provider),
+                git_context_resolutions: &[],
+                owner_command_bindings: &[],
+                owner_command_consents: &[],
+            },
+        )
+        .expect_err("mediation evidence from another provider must fail");
+        assert_eq!(error.code, ErrorCode::ObservationInvalid);
+    }
+
+    #[test]
     fn unsupported_provider_decision_fails_closed() {
         let configuration = fixture();
         let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
-        let mut facts = observations();
+        let mut facts = observations(&configuration);
         let host = facts
             .iter_mut()
             .find(|fact| fact.capability == "capabilities.engines.host")
