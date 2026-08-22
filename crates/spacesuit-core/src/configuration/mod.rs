@@ -27,7 +27,7 @@ pub use targets::{
 };
 
 #[cfg(test)]
-pub(crate) use plan::compile_test_plan;
+pub(crate) use plan::{compile_test_plan, compile_test_plan_with_claims};
 
 /// The public configuration schema embedded in every Spacesuit binary.
 pub const PUBLIC_SCHEMA: &str = include_str!("../../../../schemas/spacesuit.schema.json");

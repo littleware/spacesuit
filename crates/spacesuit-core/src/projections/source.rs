@@ -1,0 +1,302 @@
+use std::{
+    fs::{self, File, Metadata, OpenOptions},
+    io::{Read, Seek, SeekFrom},
+    path::{Component, Path, PathBuf},
+};
+
+use zeroize::Zeroizing;
+
+use super::{
+    AuthenticationCapture, AuthenticationIntent, AuthenticationSnapshot, AuthenticationWarning,
+    RefreshDecision, SecretBytes, SourceVersion,
+};
+
+const MAX_AUTHENTICATION_BYTES: usize = 16 * 1024 * 1024;
+
+/// Capture one stable, bounded, opaque official Codex authentication file.
+/// Every source failure is represented by the prior-or-none decision and no
+/// partial or empty value is returned.
+#[must_use]
+pub fn capture_authentication(
+    intent: AuthenticationIntent,
+    prior_source_version: Option<SourceVersion>,
+) -> AuthenticationCapture {
+    let projection_id = intent.projection_id.clone();
+    match read_stable(&intent.source_path) {
+        Ok(secret) => {
+            match AuthenticationSnapshot::new(
+                projection_id.to_string(),
+                intent.plan_fingerprint,
+                intent.target_claim_id_digest,
+                intent.target_path,
+                prior_source_version.clone(),
+                secret,
+            ) {
+                Ok(snapshot) => AuthenticationCapture::Available(snapshot),
+                Err(_) => AuthenticationCapture::Unavailable(RefreshDecision::unavailable(
+                    projection_id,
+                    AuthenticationWarning::Unreadable,
+                    prior_source_version,
+                )),
+            }
+        }
+        Err(warning) => AuthenticationCapture::Unavailable(RefreshDecision::unavailable(
+            projection_id,
+            warning,
+            prior_source_version,
+        )),
+    }
+}
+
+fn read_stable(path: &Path) -> Result<SecretBytes, AuthenticationWarning> {
+    read_stable_with_hook(path, || {})
+}
+
+fn read_stable_with_hook(
+    path: &Path,
+    between_reads: impl FnOnce(),
+) -> Result<SecretBytes, AuthenticationWarning> {
+    let path_metadata = inspect_selected_path(path)?;
+    if !path_metadata.is_file() {
+        return Err(AuthenticationWarning::UnsafeSource);
+    }
+    if path_metadata.len() == 0 {
+        return Err(AuthenticationWarning::Empty);
+    }
+    if path_metadata.len() > MAX_AUTHENTICATION_BYTES as u64 {
+        return Err(AuthenticationWarning::Oversized);
+    }
+
+    let mut file = open_without_reparse(path)?;
+    let opened_before = file
+        .metadata()
+        .map_err(|_| AuthenticationWarning::Unreadable)?;
+    if !opened_before.is_file()
+        || identity(&path_metadata) != identity(&opened_before)
+        || opened_before.len() == 0
+    {
+        return Err(AuthenticationWarning::Unstable);
+    }
+
+    let mut first = Zeroizing::new(Vec::new());
+    read_pass(&mut file, &mut first)?;
+    if first.is_empty() {
+        return Err(AuthenticationWarning::Empty);
+    }
+    between_reads();
+    file.seek(SeekFrom::Start(0))
+        .map_err(|_| AuthenticationWarning::Unreadable)?;
+    let mut second = Zeroizing::new(Vec::new());
+    read_pass(&mut file, &mut second)?;
+
+    let opened_after = file
+        .metadata()
+        .map_err(|_| AuthenticationWarning::Unreadable)?;
+    let final_path_metadata = inspect_selected_path(path)?;
+    if first.as_slice() != second.as_slice()
+        || identity(&opened_before) != identity(&opened_after)
+        || identity(&opened_after) != identity(&final_path_metadata)
+    {
+        return Err(AuthenticationWarning::Unstable);
+    }
+    Ok(SecretBytes::from_zeroizing(first))
+}
+
+fn read_pass(
+    file: &mut File,
+    output: &mut Zeroizing<Vec<u8>>,
+) -> Result<(), AuthenticationWarning> {
+    file.take((MAX_AUTHENTICATION_BYTES + 1) as u64)
+        .read_to_end(output)
+        .map_err(|_| AuthenticationWarning::Unreadable)?;
+    if output.len() > MAX_AUTHENTICATION_BYTES {
+        Err(AuthenticationWarning::Oversized)
+    } else {
+        Ok(())
+    }
+}
+
+fn inspect_selected_path(path: &Path) -> Result<Metadata, AuthenticationWarning> {
+    if !path.is_absolute() {
+        return Err(AuthenticationWarning::UnsafeSource);
+    }
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        current.push(component.as_os_str());
+        if matches!(component, Component::Prefix(_) | Component::RootDir) {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(&current).map_err(map_source_error)?;
+        if is_link_or_reparse(&metadata) {
+            return Err(AuthenticationWarning::UnsafeSource);
+        }
+    }
+    fs::symlink_metadata(path).map_err(map_source_error)
+}
+
+fn map_source_error(error: std::io::Error) -> AuthenticationWarning {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        AuthenticationWarning::Missing
+    } else {
+        AuthenticationWarning::Unreadable
+    }
+}
+
+#[cfg(windows)]
+fn open_without_reparse(path: &Path) -> Result<File, AuthenticationWarning> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(map_source_error)
+}
+
+#[cfg(not(windows))]
+fn open_without_reparse(path: &Path) -> Result<File, AuthenticationWarning> {
+    OpenOptions::new()
+        .read(true)
+        .open(path)
+        .map_err(map_source_error)
+}
+
+#[cfg(windows)]
+fn is_link_or_reparse(metadata: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_link_or_reparse(metadata: &Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
+#[cfg(unix)]
+#[derive(Eq, PartialEq)]
+struct FileIdentity {
+    device: u64,
+    inode: u64,
+    size: u64,
+    mode: u32,
+    modified_seconds: i64,
+    modified_nanoseconds: i64,
+}
+
+#[cfg(unix)]
+fn identity(metadata: &Metadata) -> FileIdentity {
+    use std::os::unix::fs::MetadataExt;
+
+    FileIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        size: metadata.size(),
+        mode: metadata.mode(),
+        modified_seconds: metadata.mtime(),
+        modified_nanoseconds: metadata.mtime_nsec(),
+    }
+}
+
+#[cfg(windows)]
+#[derive(Eq, PartialEq)]
+struct FileIdentity {
+    size: u64,
+    attributes: u32,
+    creation_time: u64,
+    modified_time: u64,
+}
+
+#[cfg(windows)]
+fn identity(metadata: &Metadata) -> FileIdentity {
+    use std::os::windows::fs::MetadataExt;
+
+    FileIdentity {
+        size: metadata.file_size(),
+        attributes: metadata.file_attributes(),
+        creation_time: metadata.creation_time(),
+        modified_time: metadata.last_write_time(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use zeroize::Zeroizing;
+
+    use super::{MAX_AUTHENTICATION_BYTES, read_stable_with_hook};
+    use crate::{
+        host_control::test_support::TestDirectory,
+        projections::{AuthenticationWarning, SecretBytes},
+    };
+
+    #[test]
+    fn stable_nonempty_file_is_captured_without_debug_exposure() {
+        let directory = TestDirectory::new();
+        let source = directory.path().join("auth.json");
+        fs::write(&source, b"opaque-canary").unwrap();
+        let secret = read_stable_with_hook(&source, || {}).unwrap();
+        assert_eq!(secret.len(), 13);
+        assert_eq!(format!("{secret:?}"), "SecretBytes([REDACTED])");
+    }
+
+    #[test]
+    fn empty_missing_and_oversized_sources_publish_nothing() {
+        let directory = TestDirectory::new();
+        let empty = directory.path().join("empty");
+        fs::write(&empty, b"").unwrap();
+        assert_eq!(
+            read_stable_with_hook(&empty, || {}).unwrap_err(),
+            AuthenticationWarning::Empty
+        );
+        assert_eq!(
+            read_stable_with_hook(&directory.path().join("missing"), || {}).unwrap_err(),
+            AuthenticationWarning::Missing
+        );
+
+        let oversized = directory.path().join("oversized");
+        let file = fs::File::create(&oversized).unwrap();
+        file.set_len((MAX_AUTHENTICATION_BYTES + 1) as u64).unwrap();
+        assert_eq!(
+            read_stable_with_hook(&oversized, || {}).unwrap_err(),
+            AuthenticationWarning::Oversized
+        );
+    }
+
+    #[test]
+    fn concurrent_change_is_unstable_and_returns_no_partial_value() {
+        let directory = TestDirectory::new();
+        let source = directory.path().join("auth.json");
+        fs::write(&source, b"first-complete").unwrap();
+        assert_eq!(
+            read_stable_with_hook(&source, || fs::write(&source, b"second-complete").unwrap())
+                .unwrap_err(),
+            AuthenticationWarning::Unstable
+        );
+    }
+
+    #[test]
+    fn secret_constructor_remains_zeroizing_and_redacted() {
+        let secret = SecretBytes::from_zeroizing(Zeroizing::new(b"private".to_vec()));
+        assert!(!format!("{secret:?}").contains("private"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_symlink_is_refused() {
+        use std::os::unix::fs::symlink;
+
+        let directory = TestDirectory::new();
+        let target = directory.path().join("target");
+        let source = directory.path().join("source");
+        fs::write(&target, b"opaque").unwrap();
+        symlink(&target, &source).unwrap();
+        assert_eq!(
+            read_stable_with_hook(&source, || {}).unwrap_err(),
+            AuthenticationWarning::UnsafeSource
+        );
+    }
+}

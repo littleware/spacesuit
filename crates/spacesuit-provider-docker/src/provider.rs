@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
@@ -15,9 +16,17 @@ use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::Digest,
     host_control::{Id, OwnershipProof, require_exact_ownership},
-    process::{NativeCommand, NativeProcessOutcome},
+    process::{
+        CancellationToken, NativeCommand, NativeProcessOutcome, NativeProcessTermination,
+        SupervisedTermination, SupervisionLimits,
+    },
+    projections::{
+        AuthenticationMaterialization, AuthenticationSnapshot, MaterializationReceipt,
+        OpaqueHandle, RefreshDecision, SecretBytes,
+    },
     workspace::{ResolvedWorkspaceCreation, WorkspaceContract},
 };
+use zeroize::Zeroize;
 
 use crate::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
@@ -54,6 +63,14 @@ struct CommandOutput {
 
 trait CommandRunner: Send {
     fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()>;
+
+    fn run_with_secret(
+        &mut self,
+        _arguments: &[String],
+        _input: SecretBytes,
+    ) -> Result<CommandOutput, ()> {
+        Err(())
+    }
 }
 
 struct NativeDockerRunner;
@@ -93,26 +110,55 @@ impl Drop for DockerProxyConnection {
 
 impl CommandRunner for NativeDockerRunner {
     fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
-        let mut command = NativeCommand::new("docker").map_err(|_| ())?;
-        command = command.args(arguments.iter().map(String::as_str));
-        for name in [
-            "PATH",
-            "PATHEXT",
-            "SystemRoot",
-            "USERPROFILE",
-            "HOME",
-            "DOCKER_CONFIG",
-        ] {
-            if let Some(value) = std::env::var_os(name) {
-                command = command.env(name, value);
-            }
-        }
-        let outcome = command.run().map_err(|_| ())?;
+        let outcome = native_docker_command(arguments)?.run().map_err(|_| ())?;
         if outcome.stdout_truncated || outcome.stderr_truncated {
             return Err(());
         }
         Ok(command_output(outcome))
     }
+
+    fn run_with_secret(
+        &mut self,
+        arguments: &[String],
+        input: SecretBytes,
+    ) -> Result<CommandOutput, ()> {
+        let limits = SupervisionLimits::new(64 * 1024, 64 * 1024, Duration::from_secs(30))
+            .map_err(|_| ())?;
+        let outcome = native_docker_command(arguments)?
+            .run_supervised_secret(input.into_zeroizing(), limits, CancellationToken::default())
+            .map_err(|_| ())?;
+        if outcome.termination != SupervisedTermination::Natural {
+            return Err(());
+        }
+        let exit_code = match outcome.process {
+            NativeProcessTermination::Exit { exit_code } => i32::try_from(exit_code).ok(),
+            NativeProcessTermination::Signal { .. } => None,
+        };
+        Ok(CommandOutput {
+            exit_code,
+            stdout: outcome.stdout,
+            stderr: outcome.stderr,
+        })
+    }
+}
+
+fn native_docker_command(arguments: &[String]) -> Result<NativeCommand, ()> {
+    let mut command = NativeCommand::new("docker")
+        .map_err(|_| ())?
+        .args(arguments.iter().map(String::as_str));
+    for name in [
+        "PATH",
+        "PATHEXT",
+        "SystemRoot",
+        "USERPROFILE",
+        "HOME",
+        "DOCKER_CONFIG",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            command = command.env(name, value);
+        }
+    }
+    Ok(command)
 }
 
 fn command_output(outcome: NativeProcessOutcome) -> CommandOutput {
@@ -181,6 +227,169 @@ impl DockerFoundationProvider {
         CapturedExecRequest::new(resources.clone(), argv.clone())
             .map_err(|_| provider_contract())?;
         self.spawn_container_process(&resources, &argv)
+    }
+
+    /// Publish one already captured official Codex authentication snapshot to
+    /// the proven primary container. Secret bytes cross only the Docker exec
+    /// stdin pipe; every command argument is target metadata.
+    pub fn publish_codex_authentication(
+        &mut self,
+        recorded: &DockerResourceSet,
+        snapshot: AuthenticationSnapshot,
+    ) -> Result<AuthenticationMaterialization, ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        let expected_target = format!("/home/{}/.codex/auth.json", resources.runtime_user.as_str());
+        let (
+            projection_id,
+            plan_fingerprint,
+            target_claim_id_digest,
+            target_path,
+            source_version,
+            prior_source_version,
+            integrity_digest,
+            secret,
+        ) = snapshot.into_parts();
+        if target_path != expected_target || secret.is_empty() {
+            return Err(provider_contract());
+        }
+        let Some(parent) = target_path.rsplit_once('/').map(|(parent, _)| parent) else {
+            return Err(provider_contract());
+        };
+        let staging = format!("{target_path}.spacesuit-staging-{}", random_suffix()?);
+
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["mkdir", "--parents", parent],
+            true,
+        )?;
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["test", "!", "-L", parent],
+            false,
+        )?;
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["test", "-d", parent],
+            false,
+        )?;
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["chmod", "0700", parent],
+            true,
+        )?;
+
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "dd",
+        ]);
+        arguments.extend([
+            format!("of={staging}"),
+            "bs=65536".to_owned(),
+            "status=none".to_owned(),
+            "conv=fsync,excl".to_owned(),
+            "oflag=nofollow".to_owned(),
+        ]);
+        if self
+            .successful_docker_with_secret(arguments, secret)
+            .is_err()
+        {
+            return self.auth_publish_failure(&resources, &staging);
+        }
+        for (argv, mutates) in [
+            (vec!["test", "!", "-L", staging.as_str()], false),
+            (vec!["test", "-f", staging.as_str()], false),
+            (vec!["chmod", "0600", staging.as_str()], true),
+        ] {
+            if self
+                .container_exec_slice(&resources, resources.runtime_user.as_str(), &argv, mutates)
+                .is_err()
+            {
+                return self.auth_publish_failure(&resources, &staging);
+            }
+        }
+        let digest = self.container_file_digest_transient(&resources, &staging);
+        let mode = if digest.is_ok() {
+            self.container_file_mode_transient(&resources, &staging)
+        } else {
+            Err(uncertain())
+        };
+        if digest.ok().flatten() != Some(integrity_digest) || mode.ok().flatten() != Some(0o600) {
+            return self.auth_publish_failure(&resources, &staging);
+        }
+        if self
+            .container_exec(
+                &resources,
+                resources.runtime_user.as_str(),
+                [
+                    "mv",
+                    "--force",
+                    "--no-target-directory",
+                    staging.as_str(),
+                    target_path.as_str(),
+                ],
+                true,
+            )
+            .is_err()
+        {
+            let _ = self.container_exec(
+                &resources,
+                resources.runtime_user.as_str(),
+                ["rm", "--force", staging.as_str()],
+                true,
+            );
+            return Err(uncertain());
+        }
+
+        let target_id = derived_id(
+            "auth-target",
+            &json!({
+                "containerId": resources.container_ownership.resource_id,
+                "targetPath": target_path,
+            }),
+        )?;
+        let ownership_id = derived_id("ownership", &resources.container_ownership)?;
+        let opaque_handle = OpaqueHandle::from_binding(&json!({
+            "projectionId": projection_id,
+            "planFingerprint": plan_fingerprint,
+            "containerIdDigest": Digest::of_text(resources.container_ownership.resource_id.as_str()),
+            "targetClaimIdDigest": target_claim_id_digest,
+            "sourceVersion": source_version,
+        }))
+        .map_err(|_| provider_contract())?;
+        let receipt_id = derived_id(
+            "auth-receipt",
+            &json!({
+                "projectionId": projection_id,
+                "targetId": target_id,
+                "resultRef": opaque_handle,
+                "sourceVersion": source_version,
+            }),
+        )?;
+        let receipt = MaterializationReceipt::new(
+            receipt_id,
+            projection_id.clone(),
+            target_id,
+            opaque_handle,
+            Timestamp::now().to_string(),
+            ownership_id,
+        );
+        Ok(AuthenticationMaterialization {
+            decision: RefreshDecision::synchronized(
+                projection_id,
+                source_version,
+                prior_source_version,
+            ),
+            receipt,
+        })
     }
 
     pub fn open_app_server_proxy(
@@ -257,6 +466,24 @@ impl DockerFoundationProvider {
             retryable: true,
             may_have_mutated: false,
         })
+    }
+
+    fn successful_docker_with_secret(
+        &mut self,
+        arguments: Vec<String>,
+        secret: SecretBytes,
+    ) -> Result<CommandOutput, ProviderFailure> {
+        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        exact.extend(arguments);
+        let outcome = self
+            .runner
+            .run_with_secret(&exact, secret)
+            .map_err(|()| uncertain())?;
+        if outcome.exit_code == Some(0) {
+            Ok(outcome)
+        } else {
+            Err(uncertain())
+        }
     }
 
     fn running_owned_resources(
@@ -900,6 +1127,106 @@ impl DockerFoundationProvider {
         ]);
         arguments.extend(argv.into_iter().map(str::to_owned));
         self.successful_docker(arguments, may_have_mutated)
+    }
+
+    fn container_exec_slice(
+        &mut self,
+        resources: &DockerResourceSet,
+        user: &str,
+        argv: &[&str],
+        may_have_mutated: bool,
+    ) -> Result<CommandOutput, ProviderFailure> {
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--user",
+            user,
+            "--workdir",
+            WORKSPACE_PATH,
+            resources.container_name.as_str(),
+        ]);
+        arguments.extend(argv.iter().map(|value| (*value).to_owned()));
+        self.successful_docker(arguments, may_have_mutated)
+    }
+
+    fn auth_publish_failure(
+        &mut self,
+        resources: &DockerResourceSet,
+        staging: &str,
+    ) -> Result<AuthenticationMaterialization, ProviderFailure> {
+        match self.container_exec(
+            resources,
+            resources.runtime_user.as_str(),
+            ["rm", "--force", staging],
+            true,
+        ) {
+            Ok(_) => Err(ProviderFailure {
+                retryable: true,
+                may_have_mutated: false,
+            }),
+            Err(_) => Err(uncertain()),
+        }
+    }
+
+    fn container_file_digest_transient(
+        &mut self,
+        resources: &DockerResourceSet,
+        path: &str,
+    ) -> Result<Option<Digest>, ProviderFailure> {
+        let mut outcome = self.docker(strings([
+            "container",
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "sha256sum",
+            path,
+        ]))?;
+        let result = if outcome.exit_code != Some(0) {
+            Ok(None)
+        } else {
+            std::str::from_utf8(&outcome.stdout)
+                .ok()
+                .and_then(|value| value.split_ascii_whitespace().next())
+                .ok_or_else(provider_contract)
+                .and_then(|value| {
+                    Digest::try_from(format!("sha256:{value}")).map_err(|_| provider_contract())
+                })
+                .map(Some)
+        };
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        result
+    }
+
+    fn container_file_mode_transient(
+        &mut self,
+        resources: &DockerResourceSet,
+        path: &str,
+    ) -> Result<Option<u32>, ProviderFailure> {
+        let mut outcome = self.docker(strings([
+            "container",
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "stat",
+            "--format=%a",
+            path,
+        ]))?;
+        let result = if outcome.exit_code != Some(0) {
+            Ok(None)
+        } else {
+            std::str::from_utf8(&outcome.stdout)
+                .ok()
+                .map(str::trim)
+                .and_then(|value| u32::from_str_radix(value, 8).ok())
+                .map(Some)
+                .ok_or_else(provider_contract)
+        };
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        result
     }
 
     fn container_file_digest(
@@ -1593,6 +1920,23 @@ fn strings<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     values.into_iter().map(str::to_owned).collect()
 }
 
+fn random_suffix() -> Result<String, ProviderFailure> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut bytes = [0_u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|_| provider_contract())?;
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    Ok(encoded)
+}
+
+fn derived_id(prefix: &str, binding: &impl Serialize) -> Result<Id, ProviderFailure> {
+    let digest = Digest::of_json(&json!({"binding": binding})).map_err(|_| provider_contract())?;
+    Id::new(format!("{prefix}-{}", &digest.as_str()[7..39])).map_err(|_| provider_contract())
+}
+
 fn trim_ascii(mut bytes: &[u8]) -> &[u8] {
     while bytes.first().is_some_and(u8::is_ascii_whitespace) {
         bytes = &bytes[1..];
@@ -1789,6 +2133,7 @@ mod tests {
         backend::{Provider, ProviderRequest, ProviderStatus},
         configuration::Digest,
         host_control::Id,
+        projections::{AuthenticationSnapshot, SecretBytes},
         workspace::{PreparedWorkspace, WorkspacePlan},
     };
 
@@ -1798,7 +2143,8 @@ mod tests {
     };
 
     use super::{
-        CommandOutput, CommandRunner, DockerFoundationProvider, ExpectedWorkspace,
+        CommandOutput, CommandRunner, ContainerConfig, ContainerHostConfig, ContainerMount,
+        ContainerObservation, ContainerState, DockerFoundationProvider, ExpectedWorkspace,
         ObservedAppServer, RequestMetadata, VolumeObservation, parse_app_servers,
     };
 
@@ -1808,6 +2154,84 @@ mod tests {
         fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
             self.0.lock().unwrap().push(arguments.to_vec());
             Err(())
+        }
+    }
+
+    struct AuthenticationRunner {
+        calls: Arc<Mutex<Vec<Vec<String>>>>,
+        secret_seen: Arc<Mutex<bool>>,
+        volume_output: Vec<u8>,
+        container_output: Vec<u8>,
+        expected_secret: Vec<u8>,
+        expected_digest: String,
+        fail_command: Option<&'static str>,
+    }
+
+    impl CommandRunner for AuthenticationRunner {
+        fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+            self.calls.lock().unwrap().push(arguments.to_vec());
+            if self
+                .fail_command
+                .is_some_and(|command| arguments.iter().any(|argument| argument == command))
+            {
+                return Ok(CommandOutput {
+                    exit_code: Some(1),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                });
+            }
+            let stdout = if arguments.windows(2).any(|pair| pair == ["volume", "ls"])
+                || arguments.windows(2).any(|pair| pair == ["container", "ls"])
+            {
+                let name = arguments
+                    .iter()
+                    .find_map(|argument| {
+                        argument
+                            .strip_prefix("name=^/")
+                            .or_else(|| argument.strip_prefix("name=^"))
+                            .and_then(|value| value.strip_suffix('$'))
+                    })
+                    .ok_or(())?;
+                format!("{}\n", serde_json::to_string(name).map_err(|_| ())?).into_bytes()
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["volume", "inspect"])
+            {
+                self.volume_output.clone()
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["container", "inspect"])
+            {
+                self.container_output.clone()
+            } else if arguments.iter().any(|argument| argument == "sha256sum") {
+                format!("{}  target\n", self.expected_digest).into_bytes()
+            } else if arguments.iter().any(|argument| argument == "stat") {
+                b"600\n".to_vec()
+            } else {
+                Vec::new()
+            };
+            Ok(CommandOutput {
+                exit_code: Some(0),
+                stdout,
+                stderr: Vec::new(),
+            })
+        }
+
+        fn run_with_secret(
+            &mut self,
+            arguments: &[String],
+            input: SecretBytes,
+        ) -> Result<CommandOutput, ()> {
+            self.calls.lock().unwrap().push(arguments.to_vec());
+            if !input.expose(|bytes| bytes == self.expected_secret) {
+                return Err(());
+            }
+            *self.secret_seen.lock().unwrap() = true;
+            Ok(CommandOutput {
+                exit_code: Some(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
         }
     }
 
@@ -1859,6 +2283,104 @@ mod tests {
             idempotency_key: Id::new("idempotency-1").unwrap(),
             intent_digest: Digest::of_text("intent"),
         }
+    }
+
+    fn recorded_resources() -> (super::DockerResourceSet, Vec<u8>, Vec<u8>) {
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let request = ensure_request(PreparedWorkspace::Local(local_plan.clone()));
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+        let volume = VolumeObservation {
+            name: expected.volume_name.clone(),
+            driver: "local".to_owned(),
+            labels: expected.volume_labels.clone(),
+        };
+        let container = ContainerObservation {
+            name: format!("/{}", expected.container_name),
+            config: ContainerConfig {
+                image: expected.image.as_str().to_owned(),
+                user: expected.runtime_user.to_string(),
+                labels: expected.container_labels.clone(),
+            },
+            host_config: ContainerHostConfig {
+                network_mode: "none".to_owned(),
+            },
+            mounts: vec![ContainerMount {
+                kind: "volume".to_owned(),
+                name: expected.volume_name.clone(),
+                destination: "/workspace".to_owned(),
+                read_write: true,
+            }],
+            state: ContainerState { running: true },
+        };
+        let resources = expected.resource_set(&volume, &container);
+        let volume_output = serde_json::to_vec(&json!({
+            "Name": volume.name,
+            "Driver": volume.driver,
+            "Labels": volume.labels,
+        }))
+        .unwrap();
+        let container_output = serde_json::to_vec(&json!({
+            "Name": container.name,
+            "Config": {
+                "Image": container.config.image,
+                "User": container.config.user,
+                "Labels": container.config.labels,
+            },
+            "HostConfig": {"NetworkMode": container.host_config.network_mode},
+            "Mounts": [{
+                "Type": "volume",
+                "Name": container.mounts[0].name,
+                "Destination": container.mounts[0].destination,
+                "RW": true,
+            }],
+            "State": {"Running": true},
+        }))
+        .unwrap();
+        (resources, volume_output, container_output)
+    }
+
+    fn authentication_runner(
+        canary: &[u8],
+        calls: Arc<Mutex<Vec<Vec<String>>>>,
+        secret_seen: Arc<Mutex<bool>>,
+        volume_output: Vec<u8>,
+        container_output: Vec<u8>,
+    ) -> AuthenticationRunner {
+        AuthenticationRunner {
+            calls,
+            secret_seen,
+            volume_output,
+            container_output,
+            expected_secret: canary.to_vec(),
+            expected_digest: Digest::of_bytes(canary).as_str()[7..].to_owned(),
+            fail_command: None,
+        }
+    }
+
+    fn authentication_snapshot(canary: &[u8]) -> AuthenticationSnapshot {
+        AuthenticationSnapshot::new(
+            "codex-owner",
+            Digest::of_text("accepted-plan"),
+            Digest::of_text("authentication-target-claim"),
+            "/home/developer/.codex/auth.json",
+            None,
+            SecretBytes::new(canary.to_vec()).unwrap(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -1930,6 +2452,144 @@ mod tests {
         );
         assert!(!initialize.iter().any(|value| value.contains("C:\\")));
         assert!(!initialize.iter().any(|value| value.contains("/host/")));
+    }
+
+    #[test]
+    fn authentication_uses_only_stdin_and_atomic_target_metadata() {
+        let canary = b"private-authentication-sentinel";
+        let (resources, volume_output, container_output) = recorded_resources();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let secret_seen = Arc::new(Mutex::new(false));
+        let runner = authentication_runner(
+            canary,
+            Arc::clone(&calls),
+            Arc::clone(&secret_seen),
+            volume_output,
+            container_output,
+        );
+        let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+        let materialization = provider
+            .publish_codex_authentication(&resources, authentication_snapshot(canary))
+            .unwrap_or_else(|failure| {
+                panic!(
+                    "authentication publication failed: {failure:?}; calls: {:?}",
+                    calls.lock().unwrap()
+                )
+            });
+        assert!(*secret_seen.lock().unwrap());
+        let calls = calls.lock().unwrap();
+        assert!(calls.iter().flatten().all(|argument| {
+            !argument
+                .as_bytes()
+                .windows(canary.len())
+                .any(|window| window == canary)
+        }));
+        assert!(calls.iter().any(|call| {
+            call.iter().any(|argument| argument == "--interactive")
+                && call.iter().all(|argument| argument != "--tty")
+                && call.iter().any(|argument| argument == "dd")
+                && call.iter().any(|argument| argument == "conv=fsync,excl")
+                && call.iter().any(|argument| argument == "oflag=nofollow")
+        }));
+        assert!(calls.iter().any(|call| {
+            call.iter().any(|argument| argument == "mv")
+                && call
+                    .iter()
+                    .any(|argument| argument == "/home/developer/.codex/auth.json")
+        }));
+        assert!(calls.iter().any(|call| {
+            call.iter().any(|argument| argument == "chmod")
+                && call.iter().any(|argument| argument == "0600")
+        }));
+        let rendered = serde_json::to_string(&materialization).unwrap();
+        assert!(!rendered.contains("private-authentication-sentinel"));
+        assert!(!rendered.contains(Digest::of_bytes(canary).as_str()));
+        assert!(rendered.contains("\"secretFree\":true"));
+        let value = serde_json::to_value(&materialization).unwrap();
+        assert_eq!(
+            value.pointer("/decision/outcome"),
+            Some(&json!("synchronized"))
+        );
+        assert_eq!(
+            value.pointer("/decision/sourceState"),
+            Some(&json!("available"))
+        );
+        assert_eq!(
+            value.pointer("/decision/action"),
+            Some(&json!("replace-atomically"))
+        );
+        let receipt = value["receipt"].as_object().unwrap();
+        assert_eq!(receipt.len(), 7);
+        for field in [
+            "receiptId",
+            "projectionId",
+            "targetId",
+            "resultRef",
+            "materializedAt",
+            "ownershipId",
+            "secretFree",
+        ] {
+            assert!(receipt.contains_key(field));
+        }
+    }
+
+    #[test]
+    fn ownership_mismatch_fails_before_secret_stdin_is_released() {
+        let canary = b"must-not-cross-stdin";
+        let (mut resources, volume_output, container_output) = recorded_resources();
+        resources.container_ownership.creation_nonce = Id::new("forged-nonce").unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let secret_seen = Arc::new(Mutex::new(false));
+        let runner = authentication_runner(
+            canary,
+            calls,
+            Arc::clone(&secret_seen),
+            volume_output,
+            container_output,
+        );
+        let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+        assert!(
+            provider
+                .publish_codex_authentication(&resources, authentication_snapshot(canary))
+                .is_err()
+        );
+        assert!(!*secret_seen.lock().unwrap());
+    }
+
+    #[test]
+    fn authentication_failure_removes_only_staging_and_never_replaces_target() {
+        let canary = b"failed-authentication-publication";
+        let (resources, volume_output, container_output) = recorded_resources();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let secret_seen = Arc::new(Mutex::new(false));
+        let mut runner = authentication_runner(
+            canary,
+            Arc::clone(&calls),
+            Arc::clone(&secret_seen),
+            volume_output,
+            container_output,
+        );
+        runner.fail_command = Some("sha256sum");
+        let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+        let failure = provider
+            .publish_codex_authentication(&resources, authentication_snapshot(canary))
+            .unwrap_err();
+        assert!(failure.retryable);
+        assert!(!failure.may_have_mutated);
+        assert!(*secret_seen.lock().unwrap());
+        let calls = calls.lock().unwrap();
+        assert!(!calls.iter().any(|call| {
+            call.iter().any(|argument| argument == "mv")
+                && call
+                    .iter()
+                    .any(|argument| argument == "/home/developer/.codex/auth.json")
+        }));
+        assert!(calls.iter().any(|call| {
+            call.iter().any(|argument| argument == "rm")
+                && call
+                    .iter()
+                    .any(|argument| argument.contains("auth.json.spacesuit-staging-"))
+        }));
     }
 
     #[test]

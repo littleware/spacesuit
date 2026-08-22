@@ -16,6 +16,14 @@ Use the official per-user Codex home, or name one explicit host auth file. The
 target shape is fixed so the projection cannot be redirected to another
 consumer.
 
+For the pinned Codex `0.149.0` runtime, the upstream default credential-store
+mode is `file`: `auth.json` under `CODEX_HOME`, or under the native user home's
+`.codex` directory when `CODEX_HOME` is unset. Spacesuit follows that source
+resolution and does not scrape an OS keyring. If the owner explicitly selects
+Codex's `keyring`, `auto`, or `ephemeral` store and no official auth file
+exists, the file projection is unavailable; select Codex's file store or name
+an explicit official Codex auth file when this projection is required.
+
 ```yaml
 # Schema 1 excerpt: $defs/CapabilitiesTree
 capabilities:
@@ -39,11 +47,15 @@ capabilities:
       access: deny
 ```
 
-Spacesuit snapshots a stable, non-empty source into owned restrictive storage
-and publishes it atomically. It does not interpret, merge, refresh, or log the
-upstream credential. It only re-snapshots the configured host source at its
-declared synchronization points. A failed replacement leaves the previous
-complete projection in place; environment changes never flow back to the host.
+Spacesuit snapshots a stable, non-empty source and sends its opaque bytes only
+over the stdin pipe of a non-TTY exec into the proven primary environment. It
+publishes the file atomically as `/home/<runtime-user>/.codex/auth.json` with
+mode `0600`; the auth directory is mode `0700`. The source path and bytes never
+appear in command arguments or receipts. Spacesuit does not interpret, merge,
+refresh, or log the upstream credential. It only re-snapshots the configured
+host source at its declared synchronization points. A missing or failed
+replacement retains the previous complete projection when one exists;
+environment changes never flow back to the host.
 
 ## Git workspace authentication
 

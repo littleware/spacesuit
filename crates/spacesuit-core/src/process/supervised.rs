@@ -11,6 +11,7 @@ use std::{
 };
 
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::host_control::HostControlError;
 
@@ -143,8 +144,17 @@ enum WorkerEvent {
 /// Supervise an already-spawned shell-free child. Both output pipes are
 /// drained concurrently and retained only to the declared aggregate cap.
 pub fn supervise_child(
-    mut child: Child,
+    child: Child,
     stdin: Option<Vec<u8>>,
+    limits: SupervisionLimits,
+    cancellation: CancellationToken,
+) -> Result<SupervisedProcessOutcome, HostControlError> {
+    supervise_child_zeroizing(child, stdin.map(Zeroizing::new), limits, cancellation)
+}
+
+pub(crate) fn supervise_child_zeroizing(
+    mut child: Child,
+    stdin: Option<Zeroizing<Vec<u8>>>,
     limits: SupervisionLimits,
     cancellation: CancellationToken,
 ) -> Result<SupervisedProcessOutcome, HostControlError> {
