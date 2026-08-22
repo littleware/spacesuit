@@ -91,7 +91,9 @@ impl HostControlError {
         }
     }
 
-    pub(crate) fn invalid(message: impl Into<String>) -> Self {
+    /// Construct a stable invalid-request diagnostic for typed provider and
+    /// contract adapters that live in separate runtime crates.
+    pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(
             HostControlErrorCode::InvalidRequest,
             ErrorCategory::Prerequisite,

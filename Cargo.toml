@@ -1,5 +1,9 @@
 [workspace]
-members = ["crates/spacesuit-core", "crates/spacesuit-cli"]
+members = [
+    "crates/spacesuit-core",
+    "crates/spacesuit-cli",
+    "crates/spacesuit-provider-docker",
+]
 resolver = "3"
 
 [workspace.package]
