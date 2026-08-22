@@ -2,5 +2,6 @@
 
 pub mod backend;
 pub mod configuration;
+pub mod environment;
 pub mod host_control;
 pub mod process;

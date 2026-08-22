@@ -1,9 +1,11 @@
 use clap::{Args, ValueEnum};
-use spacesuit_core::host_control::{HostControlError, WorkspaceRefKind};
-
-#[cfg(test)]
-use spacesuit_core::host_control::{
-    InitInput, InitSource, VerifiedImage, apply_initialization, preview_initialization,
+use spacesuit_core::{
+    environment::installed_image,
+    host_control::{
+        GitRemote, HostControlError, InitInput, InitSource, VerifiedImage, WorkspaceRef,
+        WorkspaceRefKind, apply_initialization, preview_initialization,
+    },
+    process::NativeCommand,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
@@ -49,15 +51,42 @@ pub struct InitCommand {
 
 impl InitCommand {
     pub fn run(self) -> Result<(), HostControlError> {
-        let _ = self;
-        // WP-004 supplies the installed build's verified image compatibility
-        // record. There is deliberately no flag or environment-variable
-        // escape hatch that could fabricate it.
-        Err(HostControlError::installed_image_unverified())
+        let project_root = std::env::current_dir()
+            .map_err(|_| HostControlError::initialization_source_invalid())?;
+        let source = self.resolve_source(&project_root)?;
+        let result = apply_resolved(&project_root, source, installed_image()?)?;
+        println!(
+            "{}",
+            serde_json::to_string(&result).expect("initialization result always serializes")
+        );
+        Ok(())
+    }
+
+    fn resolve_source(
+        &self,
+        project_root: &std::path::Path,
+    ) -> Result<InitSource, HostControlError> {
+        if self.local_only {
+            return Ok(InitSource::LocalOnly);
+        }
+        let remote = GitRemote::parse(run_git(project_root, ["remote", "get-url", "origin"])?)?;
+        let reference = match (self.ref_kind, self.reference.as_deref()) {
+            (Some(kind), Some(value)) => WorkspaceRef::new(kind.into(), value),
+            (None, None) => {
+                match run_git(project_root, ["symbolic-ref", "--quiet", "--short", "HEAD"]) {
+                    Ok(branch) => WorkspaceRef::new(WorkspaceRefKind::Branch, branch),
+                    Err(_) => WorkspaceRef::new(
+                        WorkspaceRefKind::Commit,
+                        run_git(project_root, ["rev-parse", "--verify", "HEAD"])?,
+                    ),
+                }
+            }
+            _ => Err(HostControlError::initialization_source_invalid()),
+        }?;
+        Ok(InitSource::Remote { remote, reference })
     }
 }
 
-#[cfg(test)]
 pub(crate) fn apply_resolved(
     project_root: &std::path::Path,
     source: InitSource,
@@ -70,4 +99,34 @@ pub(crate) fn apply_resolved(
     };
     let preview = preview_initialization(&input)?;
     apply_initialization(&input, preview)
+}
+
+fn run_git<const N: usize>(
+    project_root: &std::path::Path,
+    arguments: [&str; N],
+) -> Result<String, HostControlError> {
+    let mut command = NativeCommand::new("git")?
+        .args(arguments)
+        .current_dir(project_root);
+    if let Some(path) = std::env::var_os("PATH") {
+        command = command.env("PATH", path);
+    }
+    #[cfg(windows)]
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        command = command.env("SystemRoot", system_root);
+    }
+    let outcome = command
+        .run()
+        .map_err(|_| HostControlError::initialization_source_invalid())?;
+    if outcome.exit_code != Some(0) || outcome.stdout_truncated || outcome.stderr_truncated {
+        return Err(HostControlError::initialization_source_invalid());
+    }
+    let value = std::str::from_utf8(&outcome.stdout)
+        .map_err(|_| HostControlError::initialization_source_invalid())?
+        .trim();
+    if value.is_empty() {
+        Err(HostControlError::initialization_source_invalid())
+    } else {
+        Ok(value.to_owned())
+    }
 }

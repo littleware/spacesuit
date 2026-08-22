@@ -133,9 +133,9 @@ fn strings(value: Option<&Value>) -> BTreeMap<&str, ()> {
 
 fn validate_sharing(value: &Value) -> Result<(), ConfigurationError> {
     let sharing = value.pointer("/capabilities/sharing");
-    let cache_grants = active_grant_ids(sharing, "caches");
-    let build_grants = active_grant_ids(sharing, "buildCacheImports");
-    let network_grants = active_grant_ids(sharing, "serviceNetworks");
+    let cache_grants = declared_grant_ids(sharing, "caches");
+    let build_grants = declared_grant_ids(sharing, "buildCacheImports");
+    let network_grants = declared_grant_ids(sharing, "serviceNetworks");
 
     for (index, cache) in value
         .pointer("/environment/caches")
@@ -288,11 +288,9 @@ fn valid_git_ref_name(value: &str, branch: bool) -> bool {
         .all(|segment| !segment.starts_with('.') && !segment.ends_with(".lock"))
 }
 
-fn active_grant_ids<'a>(sharing: Option<&'a Value>, capability: &str) -> BTreeMap<&'a str, ()> {
+fn declared_grant_ids<'a>(sharing: Option<&'a Value>, capability: &str) -> BTreeMap<&'a str, ()> {
     sharing
-        .filter(|value| value.get("enabled").and_then(Value::as_bool) == Some(true))
         .and_then(|value| value.get(capability))
-        .filter(|value| value.get("enabled").and_then(Value::as_bool) == Some(true))
         .and_then(|value| value.get("grants"))
         .and_then(Value::as_array)
         .into_iter()
@@ -356,16 +354,20 @@ mod tests {
     }
 
     #[test]
-    fn reference_to_grant_under_disabled_sharing_parent_is_rejected() {
-        let error = validate_sharing(&cache_reference(false, true))
-            .expect_err("disabled sharing must not provide grants");
-        assert_eq!(error.code, ErrorCode::CapabilityConflict);
+    fn reference_to_grant_under_disabled_sharing_parent_remains_valid_intent() {
+        validate_sharing(&cache_reference(false, true)).unwrap();
     }
 
     #[test]
-    fn reference_to_grant_under_disabled_sharing_leaf_is_rejected() {
-        let error = validate_sharing(&cache_reference(true, false))
-            .expect_err("disabled cache sharing must not provide grants");
+    fn reference_to_grant_under_disabled_sharing_leaf_remains_valid_intent() {
+        validate_sharing(&cache_reference(true, false)).unwrap();
+    }
+
+    #[test]
+    fn missing_or_wrong_kind_sharing_grant_is_rejected() {
+        let mut value = cache_reference(true, true);
+        value["environment"]["caches"][0]["capabilityGrant"] = json!("missing");
+        let error = validate_sharing(&value).expect_err("missing grant must fail");
         assert_eq!(error.code, ErrorCode::CapabilityConflict);
     }
 
