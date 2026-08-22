@@ -598,6 +598,10 @@ mod tests {
         },
     };
 
+    fn source_test_directory() -> TestDirectory {
+        TestDirectory::new_in(&std::env::current_dir().unwrap().join("target"))
+    }
+
     const MINIMAL: &str =
         include_str!("../../../../tests/fixtures/configuration/valid/minimal.yaml");
 
@@ -653,7 +657,7 @@ mod tests {
 
     #[test]
     fn accepted_claim_is_required_before_auth_source_capture() {
-        let directory = TestDirectory::new();
+        let directory = source_test_directory();
         let source = directory.path().join("auth.json");
         fs::write(&source, b"opaque-auth-canary").unwrap();
         let configuration = auth_document(
@@ -694,7 +698,7 @@ mod tests {
 
     #[test]
     fn missing_refresh_uses_only_prior_or_none_decisions() {
-        let directory = TestDirectory::new();
+        let directory = source_test_directory();
         let source = directory.path().join("auth.json");
         fs::write(&source, b"opaque-auth-canary").unwrap();
         let configuration = auth_document(

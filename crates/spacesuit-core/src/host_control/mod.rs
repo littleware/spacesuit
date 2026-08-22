@@ -46,8 +46,13 @@ pub(crate) mod test_support {
 
     impl TestDirectory {
         pub fn new() -> Self {
+            Self::new_in(&std::env::temp_dir())
+        }
+
+        pub fn new_in(parent: &Path) -> Self {
             let serial = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
+            fs::create_dir_all(parent).expect("test directory parent is available");
+            let path = parent.join(format!(
                 "spacesuit-wp003-test-{}-{serial}",
                 std::process::id()
             ));
