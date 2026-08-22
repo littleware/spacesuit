@@ -145,6 +145,44 @@ impl DockerFoundationProvider {
         &self.target
     }
 
+    /// Spawn one literal argv in the proven primary container with stdin and
+    /// both output streams piped and no TTY. The caller must supervise and
+    /// reap the returned child.
+    pub fn spawn_tty_free_exec(
+        &mut self,
+        recorded: &DockerResourceSet,
+        argv: &[String],
+    ) -> Result<Child, ProviderFailure> {
+        CapturedExecRequest::new(recorded.clone(), argv.to_vec())
+            .map_err(|_| provider_contract())?;
+        let resources = self.running_owned_resources(recorded)?;
+        self.spawn_container_process(&resources, argv)
+    }
+
+    /// Spawn the verified in-container Codex executable through the same
+    /// TTY-free literal-argv path.
+    pub fn spawn_headless_codex(
+        &mut self,
+        recorded: &DockerResourceSet,
+        installation: &CodexInstallReceipt,
+        arguments: &[String],
+    ) -> Result<Child, ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if installation.primary_container_id != resources.container_ownership.resource_id
+            || installation.installed_path != CODEX_INSTALL_PATH
+            || self.container_file_digest(&resources, CODEX_INSTALL_PATH)?
+                != Some(installation.digest.clone())
+        {
+            return Err(provider_contract());
+        }
+        let mut argv = Vec::with_capacity(arguments.len() + 1);
+        argv.push(CODEX_INSTALL_PATH.to_owned());
+        argv.extend(arguments.iter().cloned());
+        CapturedExecRequest::new(resources.clone(), argv.clone())
+            .map_err(|_| provider_contract())?;
+        self.spawn_container_process(&resources, &argv)
+    }
+
     pub fn open_app_server_proxy(
         &mut self,
         recorded: &DockerResourceSet,
@@ -216,6 +254,54 @@ impl DockerFoundationProvider {
         let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
         exact.extend(arguments);
         self.runner.run(&exact).map_err(|()| ProviderFailure {
+            retryable: true,
+            may_have_mutated: false,
+        })
+    }
+
+    fn running_owned_resources(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
+        match self.observe_recorded(recorded) {
+            Ok(resources) if resources.running => Ok(resources),
+            Ok(_) | Err(ObservationIssue::Mismatch) => Err(provider_contract()),
+            Err(ObservationIssue::Failure(failure)) => Err(failure),
+        }
+    }
+
+    fn spawn_container_process(
+        &self,
+        resources: &DockerResourceSet,
+        argv: &[String],
+    ) -> Result<Child, ProviderFailure> {
+        let mut command = NativeCommand::new("docker").map_err(|_| provider_contract())?;
+        command = command.args([
+            "--context",
+            self.target.context(),
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            resources.runtime_user.as_str(),
+            "--workdir",
+            WORKSPACE_PATH,
+            resources.container_name.as_str(),
+        ]);
+        command = command.args(argv.iter().map(String::as_str));
+        for name in [
+            "PATH",
+            "PATHEXT",
+            "SystemRoot",
+            "USERPROFILE",
+            "HOME",
+            "DOCKER_CONFIG",
+        ] {
+            if let Some(value) = std::env::var_os(name) {
+                command = command.env(name, value);
+            }
+        }
+        command.spawn_piped().map_err(|_| ProviderFailure {
             retryable: true,
             may_have_mutated: false,
         })

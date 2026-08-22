@@ -3,6 +3,7 @@
 mod arguments;
 mod contract;
 mod error;
+mod headless;
 mod release;
 
 pub use arguments::{ArgumentPassthrough, protect_remote_arguments};
@@ -13,6 +14,12 @@ pub use contract::{
     VerifiedArtifact, VersionSelector,
 };
 pub use error::{CodexError, CodexErrorCode};
+pub use headless::{
+    CODEX_EVENT_SCHEMA, CodexEventEnvelope, HeadlessBackpressureReason, HeadlessEventCollector,
+    HeadlessInput, HeadlessInputKind, HeadlessInvocation, HeadlessOutputAccounting,
+    HeadlessOutputLimits, HeadlessOutputMode, HeadlessRun, HeadlessRunState, HeadlessTermination,
+    MAX_HEADLESS_PROMPT_BYTES, ObservedProcessTermination, PreparedHeadlessInvocation,
+};
 pub use release::{
     AcquiredAsset, AssetPackaging, AssetRole, GithubReleaseSource, OfficialAsset, OfficialRelease,
     ReleaseAssetNames, ReleaseMetadataSource, ResolvedArtifacts, resolve_official_pair,

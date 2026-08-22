@@ -1,11 +1,14 @@
 mod config;
 mod foundation;
+mod headless;
 
 use std::fmt;
 
 use clap::{Parser, Subcommand};
 
-use spacesuit_core::{configuration::ConfigurationError, host_control::HostControlError};
+use spacesuit_core::{
+    codex::CodexError, configuration::ConfigurationError, host_control::HostControlError,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -27,6 +30,10 @@ enum Command {
     Open(foundation::OpenCommand),
     /// Inspect the frozen Spacesuit configuration contract.
     Config(config::ConfigCommand),
+    /// Run the official Codex noninteractively in the selected environment.
+    Codex(headless::CodexCommand),
+    /// Run one literal argv in the selected environment.
+    Exec(headless::ExecCommand),
 }
 
 impl Cli {
@@ -35,6 +42,8 @@ impl Cli {
             Command::Init(command) => command.run().map_err(Into::into),
             Command::Open(command) => command.run().map_err(Into::into),
             Command::Config(command) => command.run().map_err(Into::into),
+            Command::Codex(command) => command.run(),
+            Command::Exec(command) => command.run().map_err(Into::into),
         }
     }
 
@@ -42,7 +51,7 @@ impl Cli {
     fn into_open_request(self) -> Option<foundation::OpenRequest> {
         match self.command.unwrap_or(Command::Open(Default::default())) {
             Command::Open(command) => Some(command.normalize()),
-            Command::Init(_) | Command::Config(_) => None,
+            Command::Init(_) | Command::Config(_) | Command::Codex(_) | Command::Exec(_) => None,
         }
     }
 }
@@ -51,6 +60,7 @@ impl Cli {
 pub enum CommandError {
     Configuration(ConfigurationError),
     HostControl(HostControlError),
+    Codex(CodexError),
 }
 
 impl From<ConfigurationError> for CommandError {
@@ -65,11 +75,18 @@ impl From<HostControlError> for CommandError {
     }
 }
 
+impl From<CodexError> for CommandError {
+    fn from(value: CodexError) -> Self {
+        Self::Codex(value)
+    }
+}
+
 impl fmt::Display for CommandError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Configuration(error) => error.fmt(formatter),
             Self::HostControl(error) => error.fmt(formatter),
+            Self::Codex(error) => error.fmt(formatter),
         }
     }
 }
