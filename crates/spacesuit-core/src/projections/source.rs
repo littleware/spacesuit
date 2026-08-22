@@ -233,9 +233,13 @@ mod tests {
         projections::{AuthenticationWarning, SecretBytes},
     };
 
+    fn source_test_directory() -> TestDirectory {
+        TestDirectory::new_in(&std::env::current_dir().unwrap().join("target"))
+    }
+
     #[test]
     fn stable_nonempty_file_is_captured_without_debug_exposure() {
-        let directory = TestDirectory::new();
+        let directory = source_test_directory();
         let source = directory.path().join("auth.json");
         fs::write(&source, b"opaque-canary").unwrap();
         let secret = read_stable_with_hook(&source, || {}).unwrap();
@@ -245,7 +249,7 @@ mod tests {
 
     #[test]
     fn empty_missing_and_oversized_sources_publish_nothing() {
-        let directory = TestDirectory::new();
+        let directory = source_test_directory();
         let empty = directory.path().join("empty");
         fs::write(&empty, b"").unwrap();
         assert_eq!(
@@ -268,7 +272,7 @@ mod tests {
 
     #[test]
     fn concurrent_change_is_unstable_and_returns_no_partial_value() {
-        let directory = TestDirectory::new();
+        let directory = source_test_directory();
         let source = directory.path().join("auth.json");
         fs::write(&source, b"first-complete").unwrap();
         assert_eq!(
@@ -289,7 +293,7 @@ mod tests {
     fn source_symlink_is_refused() {
         use std::os::unix::fs::symlink;
 
-        let directory = TestDirectory::new();
+        let directory = source_test_directory();
         let target = directory.path().join("target");
         let source = directory.path().join("source");
         fs::write(&target, b"opaque").unwrap();
