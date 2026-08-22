@@ -5,6 +5,36 @@ credentials, services, ports, devices, and container engines when the owner
 declares them. Each connection is typed, visible in the authority report, and
 accepted only when the selected runtime can enforce and inspect it.
 
+## Host-control safety
+
+The native controller is daemonless for ordinary operations. It starts trusted
+host tools with an executable and literal argument array, never a shell string,
+and gives each child an explicit environment. Captured output is drained to a
+fixed bound so a noisy child cannot grow controller memory without limit.
+
+Every provider mutation is preceded by a durable, checksum-linked intent
+record. Responses must repeat the exact operation and idempotency identities;
+an uncertain, mismatched, or unjournaled response remains partial and requires
+inspection. Conflicting mutations use an operating-system file lock plus a
+monotonic fencing token.
+
+Resource names, labels, prefixes, and mutable handles never authorize a
+mutation. The recorded and freshly observed owner ID, resource ID, provider
+ID, creation nonce, and receipt digest must all agree.
+
+A restricted environment has one admission gate for project entrypoints,
+hooks, attach or exec, credentials, Codex, and Radio. The gate opens only after
+the current plan, primary container, namespace, one-use nonce, supervisor,
+installer removal, kernel program, gateway, resolver, network receipt, and
+external verification identities agree. Restart, restore, namespace change,
+provider transition, or late attachment closes every gate and requires a new
+admission epoch.
+
+`spacesuit init` publishes exactly one `spacesuit.yaml` without overwriting an
+existing path. Its image reference and digest can come only from the installed
+build's verified compatibility record; there is no command-line or environment
+variable override for that trust decision.
+
 ## Choose the narrowest connection
 
 | Need | Mechanism | Host write-back |

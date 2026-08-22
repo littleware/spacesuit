@@ -1,0 +1,198 @@
+//! Typed, shell-free host subprocess execution.
+
+use std::{
+    ffi::OsString,
+    io::{self, Read},
+    path::PathBuf,
+    process::{Command, Stdio},
+    thread,
+};
+
+use crate::host_control::HostControlError;
+
+const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
+
+/// A subprocess assembled only as an executable plus literal argv entries.
+/// The child environment is empty unless the trusted caller adds an entry.
+pub struct NativeCommand {
+    program: OsString,
+    arguments: Vec<OsString>,
+    environment: Vec<(OsString, OsString)>,
+    current_directory: Option<PathBuf>,
+}
+
+impl NativeCommand {
+    pub fn new(program: impl Into<OsString>) -> Result<Self, HostControlError> {
+        let program = program.into();
+        if program.is_empty() {
+            return Err(HostControlError::invalid(
+                "native subprocess executable is empty",
+            ));
+        }
+        Ok(Self {
+            program,
+            arguments: Vec::new(),
+            environment: Vec::new(),
+            current_directory: None,
+        })
+    }
+
+    #[must_use]
+    pub fn arg(mut self, value: impl Into<OsString>) -> Self {
+        self.arguments.push(value.into());
+        self
+    }
+
+    #[must_use]
+    pub fn args<I, S>(mut self, values: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<OsString>,
+    {
+        self.arguments.extend(values.into_iter().map(Into::into));
+        self
+    }
+
+    #[must_use]
+    pub fn env(mut self, name: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.environment.push((name.into(), value.into()));
+        self
+    }
+
+    #[must_use]
+    pub fn current_dir(mut self, path: impl Into<PathBuf>) -> Self {
+        self.current_directory = Some(path.into());
+        self
+    }
+
+    /// Execute without a shell and capture each output stream to a fixed cap.
+    pub fn run(self) -> Result<NativeProcessOutcome, HostControlError> {
+        let mut command = self.as_std_command();
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command
+            .spawn()
+            .map_err(|error| HostControlError::io("native subprocess spawn", &error))?;
+
+        let stdout = child
+            .stdout
+            .take()
+            .expect("stdout is piped before the child is spawned");
+        let stderr = child
+            .stderr
+            .take()
+            .expect("stderr is piped before the child is spawned");
+        let stdout_reader = thread::spawn(move || read_bounded(stdout));
+        let stderr_reader = thread::spawn(move || read_bounded(stderr));
+
+        let status = child
+            .wait()
+            .map_err(|error| HostControlError::io("native subprocess wait", &error))?;
+        let (stdout, stdout_truncated) = join_reader(stdout_reader)?;
+        let (stderr, stderr_truncated) = join_reader(stderr_reader)?;
+
+        Ok(NativeProcessOutcome {
+            exit_code: status.code(),
+            stdout,
+            stderr,
+            stdout_truncated,
+            stderr_truncated,
+        })
+    }
+
+    fn as_std_command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(&self.arguments).env_clear();
+        for (name, value) in &self.environment {
+            command.env(name, value);
+        }
+        if let Some(path) = &self.current_directory {
+            command.current_dir(path);
+        }
+        command
+    }
+
+    #[cfg(test)]
+    fn program(&self) -> &std::ffi::OsStr {
+        &self.program
+    }
+
+    #[cfg(test)]
+    fn arguments(&self) -> &[OsString] {
+        &self.arguments
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeProcessOutcome {
+    pub exit_code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+}
+
+fn read_bounded(mut reader: impl Read) -> io::Result<(Vec<u8>, bool)> {
+    let mut kept = Vec::new();
+    let mut truncated = false;
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        let remaining = MAX_CAPTURE_BYTES.saturating_sub(kept.len());
+        let retained = remaining.min(count);
+        kept.extend_from_slice(&buffer[..retained]);
+        truncated |= retained != count;
+    }
+    Ok((kept, truncated))
+}
+
+fn join_reader(
+    reader: thread::JoinHandle<io::Result<(Vec<u8>, bool)>>,
+) -> Result<(Vec<u8>, bool), HostControlError> {
+    reader
+        .join()
+        .map_err(|_| HostControlError::invalid("native subprocess reader terminated"))?
+        .map_err(|error| HostControlError::io("native subprocess output read", &error))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::{OsStr, OsString};
+
+    use super::NativeCommand;
+
+    #[test]
+    fn shell_metacharacters_remain_one_literal_argument() {
+        let command = NativeCommand::new("trusted-tool")
+            .unwrap()
+            .arg("value && untrusted-tool")
+            .arg("$(untrusted-tool)");
+        assert_eq!(command.program(), OsStr::new("trusted-tool"));
+        assert_eq!(
+            command.arguments(),
+            &[
+                OsString::from("value && untrusted-tool"),
+                OsString::from("$(untrusted-tool)")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_real_child_runs_with_bounded_capture() {
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"));
+        let mut command = NativeCommand::new(rustc).unwrap().arg("--version");
+        if let Some(path) = std::env::var_os("PATH") {
+            command = command.env("PATH", path);
+        }
+        let outcome = command.run().unwrap();
+        assert_eq!(outcome.exit_code, Some(0));
+        assert!(outcome.stdout.starts_with(b"rustc "));
+        assert!(!outcome.stdout_truncated);
+        assert!(!outcome.stderr_truncated);
+    }
+}

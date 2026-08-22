@@ -1,0 +1,146 @@
+use std::{fmt, io};
+
+use serde::Serialize;
+
+/// Stable host-control error codes from IFC-HOST-CONTROL-OPERATIONS-001.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum HostControlErrorCode {
+    #[serde(rename = "OPS_INVALID_REQUEST")]
+    InvalidRequest,
+    #[serde(rename = "OPS_INIT_SOURCE_INVALID")]
+    InitSourceInvalid,
+    #[serde(rename = "OPS_INIT_IMAGE_UNVERIFIED")]
+    InitImageUnverified,
+    #[serde(rename = "OPS_INIT_TEMPLATE_MISMATCH")]
+    InitTemplateMismatch,
+    #[serde(rename = "OPS_BACKEND_FAILURE")]
+    BackendFailure,
+    #[serde(rename = "OPS_PARTIAL_STATE")]
+    PartialState,
+    #[serde(rename = "OPS_OWNERSHIP_UNPROVEN")]
+    OwnershipUnproven,
+    #[serde(rename = "OPS_CONFLICT")]
+    Conflict,
+    #[serde(rename = "OPS_LOCK_STALE")]
+    LockStale,
+    #[serde(rename = "OPS_PROVIDER_CONTRACT_MISMATCH")]
+    ProviderContractMismatch,
+    #[serde(rename = "OPS_IDEMPOTENCY_MISMATCH")]
+    IdempotencyMismatch,
+    #[serde(rename = "OPS_ENFORCEMENT_UNVERIFIED")]
+    EnforcementUnverified,
+}
+
+impl HostControlErrorCode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidRequest => "OPS_INVALID_REQUEST",
+            Self::InitSourceInvalid => "OPS_INIT_SOURCE_INVALID",
+            Self::InitImageUnverified => "OPS_INIT_IMAGE_UNVERIFIED",
+            Self::InitTemplateMismatch => "OPS_INIT_TEMPLATE_MISMATCH",
+            Self::BackendFailure => "OPS_BACKEND_FAILURE",
+            Self::PartialState => "OPS_PARTIAL_STATE",
+            Self::OwnershipUnproven => "OPS_OWNERSHIP_UNPROVEN",
+            Self::Conflict => "OPS_CONFLICT",
+            Self::LockStale => "OPS_LOCK_STALE",
+            Self::ProviderContractMismatch => "OPS_PROVIDER_CONTRACT_MISMATCH",
+            Self::IdempotencyMismatch => "OPS_IDEMPOTENCY_MISMATCH",
+            Self::EnforcementUnverified => "OPS_ENFORCEMENT_UNVERIFIED",
+        }
+    }
+}
+
+impl fmt::Display for HostControlErrorCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ErrorCategory {
+    Prerequisite,
+    Backend,
+    Policy,
+    Internal,
+}
+
+/// A bounded diagnostic that never includes command arguments, user content,
+/// credentials, or host-private paths.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct HostControlError {
+    pub code: HostControlErrorCode,
+    pub category: ErrorCategory,
+    pub message: String,
+    pub retryable: bool,
+}
+
+impl HostControlError {
+    pub(crate) fn new(
+        code: HostControlErrorCode,
+        category: ErrorCategory,
+        message: impl Into<String>,
+        retryable: bool,
+    ) -> Self {
+        Self {
+            code,
+            category,
+            message: message.into(),
+            retryable,
+        }
+    }
+
+    pub(crate) fn invalid(message: impl Into<String>) -> Self {
+        Self::new(
+            HostControlErrorCode::InvalidRequest,
+            ErrorCategory::Prerequisite,
+            message,
+            false,
+        )
+    }
+
+    pub(crate) fn io(action: &'static str, error: &io::Error) -> Self {
+        Self::new(
+            HostControlErrorCode::BackendFailure,
+            ErrorCategory::Internal,
+            format!("{action} failed ({:?})", error.kind()),
+            matches!(
+                error.kind(),
+                io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+            ),
+        )
+    }
+
+    /// The environment/provider implementation is intentionally unavailable
+    /// until its owning package supplies it.
+    #[must_use]
+    pub fn provider_unavailable() -> Self {
+        Self::new(
+            HostControlErrorCode::BackendFailure,
+            ErrorCategory::Prerequisite,
+            "no verified environment provider is installed",
+            false,
+        )
+    }
+
+    /// Initialization cannot proceed without the installed build's verified
+    /// image compatibility record.
+    #[must_use]
+    pub fn installed_image_unverified() -> Self {
+        Self::new(
+            HostControlErrorCode::InitImageUnverified,
+            ErrorCategory::Prerequisite,
+            "installed environment image identity is absent or unverified",
+            false,
+        )
+    }
+}
+
+impl fmt::Display for HostControlError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for HostControlError {}
