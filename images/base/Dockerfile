@@ -25,8 +25,8 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         sudo \
         tini \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 1000 developer \
-    && useradd --uid 1000 --gid developer --create-home --shell /bin/bash developer \
+    && groupmod --new-name developer ubuntu \
+    && usermod --login developer --home /home/developer --move-home --shell /bin/bash ubuntu \
     && printf '%s\n' 'developer ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/developer \
     && chmod 0440 /etc/sudoers.d/developer \
     && install -d -o developer -g developer /workspace
