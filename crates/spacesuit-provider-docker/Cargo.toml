@@ -7,9 +7,13 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 spacesuit-core = { path = "../spacesuit-core" }
+tungstenite.workspace = true
+zeroize.workspace = true
 
 [lints]
 workspace = true

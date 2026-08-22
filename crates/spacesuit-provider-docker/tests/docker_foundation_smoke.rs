@@ -1,21 +1,28 @@
 use std::{
     fs,
+    net::TcpStream,
     path::PathBuf,
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::json;
 use spacesuit_core::{
     backend::{ProviderRequest, ProviderStatus, invoke},
+    codex::{GithubReleaseSource, VersionSelector, resolve_official_pair},
     configuration::Digest,
     host_control::{Id, Journal},
     workspace::{PreparedWorkspace, WorkspacePlan},
 };
 use spacesuit_provider_docker::{
-    CapturedExecRequest, ContainerImage, DockerFoundationProvider, DockerFoundationRequest,
-    DockerFoundationResponse, DockerProduct, DockerResourceSet, DockerTarget,
-    EnsureWorkspaceRequest,
+    AppServerProcess, AppServerRequest, CapturedExecRequest, ContainerImage,
+    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse, DockerProduct,
+    DockerResourceSet, DockerTarget, EnsureWorkspaceRequest, InstallCodexRequest, RemoteTunnel,
+};
+use tungstenite::{
+    Message,
+    client::{IntoClientRequest, client},
+    http::HeaderValue,
 };
 
 const TIMESTAMP: &str = "2026-08-22T12:00:00Z";
@@ -179,6 +186,153 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     fs::remove_dir_all(journal_directory).unwrap();
 }
 
+#[test]
+#[ignore = "requires SPACESUIT_WP006_DOCKER_IMAGE and an explicitly selected local Docker context"]
+fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
+    let smoke_started = Instant::now();
+    let context = std::env::var("SPACESUIT_WP006_DOCKER_CONTEXT")
+        .expect("SPACESUIT_WP006_DOCKER_CONTEXT is required");
+    let image = ContainerImage::new(
+        std::env::var("SPACESUIT_WP006_DOCKER_IMAGE")
+            .expect("SPACESUIT_WP006_DOCKER_IMAGE is required"),
+    )
+    .unwrap();
+    let version =
+        std::env::var("SPACESUIT_WP006_CODEX_VERSION").unwrap_or_else(|_| "0.149.0".to_owned());
+    let serial = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let owner = Id::new(format!("wp006-smoke-{serial}")).unwrap();
+    let environment = Id::new("environment-1").unwrap();
+    let nonce = Id::new("creation-1").unwrap();
+    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
+    let temporary = std::env::temp_dir().join(format!("spacesuit-wp006-smoke-{serial}"));
+    fs::create_dir(&temporary).unwrap();
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let mut provider = DockerFoundationProvider::new(target.clone());
+
+    let resources = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "ensure-wp006",
+        "ensure-wp006-workspace",
+        DockerFoundationRequest::EnsureWorkspace(
+            EnsureWorkspaceRequest::new(
+                owner,
+                environment,
+                nonce,
+                image,
+                "developer",
+                PreparedWorkspace::Local(local_plan()),
+            )
+            .unwrap(),
+        ),
+    ));
+    cleanup.track(&resources);
+    let resources = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "start-wp006",
+        "start-wp006-workspace",
+        DockerFoundationRequest::Start(resources),
+    ));
+
+    let cache_root = temporary.join("codex-cache");
+    fs::create_dir(&cache_root).unwrap();
+    let selector = VersionSelector::parse(&version).unwrap();
+    let mut release_source = GithubReleaseSource::new(&cache_root).unwrap();
+    let pair_started = Instant::now();
+    let resolved = resolve_official_pair(&mut release_source, &selector, TIMESTAMP).unwrap();
+    let pair_elapsed = pair_started.elapsed();
+    let runtime_digest = resolved.pair.environment_runtime().digest().clone();
+    let installed = invoke_operation(
+        &mut provider,
+        &mut journal,
+        "install-codex",
+        "install-verified-codex",
+        DockerFoundationRequest::InstallCodex(
+            InstallCodexRequest::new(
+                resources.clone(),
+                cache_root,
+                resolved.linux_runtime_path,
+                runtime_digest.clone(),
+            )
+            .unwrap(),
+        ),
+    );
+    assert!(matches!(
+        installed.payload,
+        DockerFoundationResponse::CodexInstall(_)
+    ));
+
+    let app_request = AppServerRequest::new(
+        resources.clone(),
+        Id::new("app-server-1").unwrap(),
+        1,
+        runtime_digest,
+    )
+    .unwrap();
+    let app_server_started = Instant::now();
+    let process = app_server_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "start-app-server",
+        "start-one-app-server",
+        DockerFoundationRequest::StartAppServer(app_request.clone()),
+    ));
+    let app_server_elapsed = app_server_started.elapsed();
+    assert!(process.running);
+    assert!(process.pid.is_some());
+
+    let tunnel = RemoteTunnel::start(
+        DockerFoundationProvider::new(target),
+        resources.clone(),
+        process.clone(),
+    )
+    .unwrap();
+    assert_unauthorized(tunnel.endpoint());
+    let first_connect_started = Instant::now();
+    initialize_probe(tunnel.endpoint(), tunnel.auth_token());
+    let first_connect_elapsed = first_connect_started.elapsed();
+    let reconnect_started = Instant::now();
+    initialize_probe(tunnel.endpoint(), tunnel.auth_token());
+    let reconnect_elapsed = reconnect_started.elapsed();
+    tunnel.check_health().unwrap();
+    drop(tunnel);
+
+    let inspected = app_server_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "inspect-app-server",
+        "inspect-one-app-server",
+        DockerFoundationRequest::InspectAppServer(app_request.clone()),
+    ));
+    assert_eq!(inspected.pid, process.pid);
+    assert!(inspected.running);
+    let stopped = app_server_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "stop-app-server",
+        "stop-one-app-server",
+        DockerFoundationRequest::StopAppServer(app_request),
+    ));
+    assert!(!stopped.running);
+
+    drop(journal);
+    cleanup.finish();
+    fs::remove_dir_all(temporary).unwrap();
+    println!(
+        "wp006 timing_ms pair={} app_server={} first_connect={} reconnect={} total={}",
+        pair_elapsed.as_millis(),
+        app_server_elapsed.as_millis(),
+        first_connect_elapsed.as_millis(),
+        reconnect_elapsed.as_millis(),
+        smoke_started.elapsed().as_millis()
+    );
+}
+
 fn invoke_operation(
     provider: &mut DockerFoundationProvider,
     journal: &mut Journal,
@@ -209,6 +363,92 @@ fn workspace_response(
     match response.payload {
         DockerFoundationResponse::Workspace(resources) => *resources,
         _ => panic!("provider did not return workspace resources"),
+    }
+}
+
+fn app_server_response(
+    response: spacesuit_core::backend::ProviderResponse<DockerFoundationResponse>,
+) -> AppServerProcess {
+    match response.payload {
+        DockerFoundationResponse::AppServer(process) => process,
+        _ => panic!("provider did not return app-server state"),
+    }
+}
+
+fn initialize_probe(endpoint: &str, token: &str) {
+    let address = endpoint.strip_prefix("ws://").unwrap();
+    let stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut request = endpoint.into_client_request().unwrap();
+    request.headers_mut().insert(
+        "authorization",
+        HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+    );
+    let (mut websocket, _) = client(request, stream).unwrap();
+    websocket
+        .send(Message::Text(
+            serde_json::json!({
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "clientInfo": {
+                        "name": "spacesuit-wp006-smoke",
+                        "title": "Spacesuit WP-006 smoke",
+                        "version": "0.1.0"
+                    },
+                    "capabilities": {"experimentalApi": true}
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .unwrap();
+    loop {
+        let message = websocket.read().unwrap();
+        let Message::Text(message) = message else {
+            continue;
+        };
+        let value: serde_json::Value = serde_json::from_str(&message).unwrap();
+        if value.get("id") == Some(&serde_json::json!(1)) {
+            assert_eq!(
+                value.pointer("/result/platformOs"),
+                Some(&serde_json::json!("linux"))
+            );
+            break;
+        }
+    }
+    websocket
+        .send(Message::Text(
+            serde_json::json!({"method": "initialized"})
+                .to_string()
+                .into(),
+        ))
+        .unwrap();
+    websocket.close(None).unwrap();
+}
+
+fn assert_unauthorized(endpoint: &str) {
+    let address = endpoint.strip_prefix("ws://").unwrap();
+    let stream = TcpStream::connect(address).unwrap();
+    let mut request = endpoint.into_client_request().unwrap();
+    request.headers_mut().insert(
+        "authorization",
+        HeaderValue::from_static("Bearer wrong-token"),
+    );
+    let error = client(request, stream).unwrap_err();
+    match error {
+        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)) => {
+            assert_eq!(
+                response.status(),
+                tungstenite::http::StatusCode::UNAUTHORIZED
+            );
+        }
+        other => panic!("unexpected unauthorized handshake result: {other}"),
     }
 }
 

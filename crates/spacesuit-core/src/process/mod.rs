@@ -4,7 +4,7 @@ use std::{
     ffi::OsString,
     io::{self, Read},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     thread,
 };
 
@@ -100,6 +100,28 @@ impl NativeCommand {
             stdout_truncated,
             stderr_truncated,
         })
+    }
+
+    /// Spawn without a shell with all three standard streams piped. The
+    /// trusted caller owns the returned child and must drain both outputs.
+    pub fn spawn_piped(self) -> Result<Child, HostControlError> {
+        self.as_std_command()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| HostControlError::io("native subprocess spawn", &error))
+    }
+
+    /// Run an interactive native process with the owner's terminal inherited.
+    pub fn run_inherited(self) -> Result<Option<i32>, HostControlError> {
+        self.as_std_command()
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+            .map(|status| status.code())
+            .map_err(|error| HostControlError::io("interactive native subprocess", &error))
     }
 
     fn as_std_command(&self) -> Command {
