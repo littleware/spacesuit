@@ -1,0 +1,50 @@
+name: Quick macOS
+
+on:
+  push:
+    branches:
+      - codex/wp-002-configuration-resolved-plan
+    paths:
+      - .github/workflows/quick-macos.yml
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or commit to test
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quick-macos-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo:
+    name: Cargo (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - macos-15
+          - macos-15-intel
+    steps:
+      - name: Check out the requested revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - name: Record the native cell
+        run: |
+          uname -a
+          rustc --version --verbose
+
+      - name: Run the bounded Rust checks
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
+          cargo test --workspace --all-features
