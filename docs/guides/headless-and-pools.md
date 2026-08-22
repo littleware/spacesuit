@@ -7,15 +7,22 @@ not a second or weaker execution path.
 
 ## Run official Codex headlessly
 
-Use `spacesuit codex --` followed by the installed official Codex headless
-arguments. Spacesuit preserves unrelated Codex arguments and rejects only a
-demonstrably unsafe transport conflict or an accepted compatibility violation.
-Headless execution remains an official Codex mode; Spacesuit supplies the
-environment, supervision, and versioned result contract.
+Select exactly one prompt source, then place unrelated official `codex exec`
+options after `--`. Spacesuit preserves those options as literal arguments and
+owns only the noninteractive mode, JSON event stream, working environment, and
+full-control setting inside the outer Spacesuit boundary. Headless execution
+remains an official Codex mode; Spacesuit does not implement an agent runtime.
 
 ```console
-spacesuit codex -- <official Codex headless arguments>
+spacesuit codex --prompt "Summarize the repository" -- --model gpt-5
+spacesuit codex --prompt-file request.txt -- --model gpt-5
+Get-Content request.txt | spacesuit codex --stdin -- --model gpt-5
 ```
+
+The three mutually exclusive sources are `--prompt`, `--prompt-file`, and
+`--stdin`. After recording the selected input kind, Spacesuit sends the prompt
+through the official `codex exec -` stdin sentinel so it is not repeated in
+the downstream Docker/Codex process arguments.
 
 The supervised interface accepts exactly one supported input mode: argument,
 prompt file, or stdin. It provides a stable run ID, positive timeout, explicit

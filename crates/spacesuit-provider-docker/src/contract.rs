@@ -194,9 +194,9 @@ impl CapturedExecRequest {
     pub fn new(resources: DockerResourceSet, argv: Vec<String>) -> Result<Self, HostControlError> {
         let valid = !argv.is_empty()
             && argv.len() <= 256
-            && argv.iter().all(|argument| {
-                argument.len() <= 32 * 1024 && !argument.chars().any(char::is_control)
-            });
+            && argv
+                .iter()
+                .all(|argument| argument.len() <= 32 * 1024 && !argument.contains('\0'));
         if valid {
             Ok(Self { resources, argv })
         } else {

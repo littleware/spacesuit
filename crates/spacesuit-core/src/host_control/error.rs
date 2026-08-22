@@ -60,9 +60,14 @@ impl fmt::Display for HostControlErrorCode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ErrorCategory {
+    Configuration,
     Prerequisite,
-    Backend,
     Policy,
+    Backend,
+    Codex,
+    Timeout,
+    Cancellation,
+    DestructiveRefusal,
     Internal,
 }
 
@@ -122,6 +127,56 @@ impl HostControlError {
             HostControlErrorCode::BackendFailure,
             ErrorCategory::Prerequisite,
             "no verified environment provider is installed",
+            false,
+        )
+    }
+
+    #[must_use]
+    pub fn process_exit() -> Self {
+        Self::new(
+            HostControlErrorCode::BackendFailure,
+            ErrorCategory::Backend,
+            "the environment process exited unsuccessfully",
+            false,
+        )
+    }
+
+    #[must_use]
+    pub fn process_cancelled() -> Self {
+        Self::new(
+            HostControlErrorCode::BackendFailure,
+            ErrorCategory::Cancellation,
+            "the environment process was explicitly cancelled",
+            false,
+        )
+    }
+
+    #[must_use]
+    pub fn process_timed_out() -> Self {
+        Self::new(
+            HostControlErrorCode::BackendFailure,
+            ErrorCategory::Timeout,
+            "the environment process exceeded its timeout",
+            false,
+        )
+    }
+
+    #[must_use]
+    pub fn process_backpressure() -> Self {
+        Self::new(
+            HostControlErrorCode::BackendFailure,
+            ErrorCategory::Backend,
+            "the environment process exceeded its declared output capacity",
+            false,
+        )
+    }
+
+    #[must_use]
+    pub fn process_launch_failed() -> Self {
+        Self::new(
+            HostControlErrorCode::BackendFailure,
+            ErrorCategory::Backend,
+            "the environment process could not be launched",
             false,
         )
     }

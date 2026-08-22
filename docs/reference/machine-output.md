@@ -102,6 +102,12 @@ Caller-selected official headless data uses
 `timestamp`, `kind`, and an opaque JSON `payload`. The closed kinds are
 `status`, `upstream-event`, `final-output`, and `diagnostic`.
 
+For headless output, `--format json` emits one JSON array whose elements are
+versioned event envelopes; `--format jsonl` emits the same envelopes one per
+line. Each mode ends with a `status` envelope, and a successful upstream turn
+identifies the last native agent message with a separate `final-output`
+envelope without removing or changing the original upstream event.
+
 Spacesuit preserves supported upstream event and final-output values without
 interpreting the Codex application protocol. This stdout is the caller's data
 plane. Prompts, model output, tool payloads, and attachment bytes are not

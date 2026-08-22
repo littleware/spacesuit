@@ -1,0 +1,498 @@
+use std::{
+    io::{self, Read, Write},
+    process::{Child, ExitStatus},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde::Serialize;
+
+use crate::host_control::HostControlError;
+
+const READ_CHUNK_BYTES: usize = 8 * 1024;
+const SUPERVISION_POLL_INTERVAL: Duration = Duration::from_millis(2);
+
+/// Limits fixed before a child starts. The smaller output byte limit is the
+/// effective in-memory cap; the matching reason records which contract bound
+/// was exhausted first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SupervisionLimits {
+    maximum_buffered_bytes: usize,
+    maximum_retained_bytes: usize,
+    timeout: Duration,
+}
+
+impl SupervisionLimits {
+    pub fn new(
+        maximum_buffered_bytes: u64,
+        maximum_retained_bytes: u64,
+        timeout: Duration,
+    ) -> Result<Self, HostControlError> {
+        let maximum_buffered_bytes = usize::try_from(maximum_buffered_bytes)
+            .map_err(|_| HostControlError::invalid("process buffer limit is too large"))?;
+        let maximum_retained_bytes = usize::try_from(maximum_retained_bytes)
+            .map_err(|_| HostControlError::invalid("process retention limit is too large"))?;
+        if maximum_buffered_bytes == 0 || maximum_retained_bytes == 0 || timeout.is_zero() {
+            return Err(HostControlError::invalid(
+                "process supervision limits must be positive",
+            ));
+        }
+        Ok(Self {
+            maximum_buffered_bytes,
+            maximum_retained_bytes,
+            timeout,
+        })
+    }
+
+    const fn effective_capacity(self) -> (usize, OutputCapacityReason) {
+        if self.maximum_buffered_bytes <= self.maximum_retained_bytes {
+            (
+                self.maximum_buffered_bytes,
+                OutputCapacityReason::BufferCapacityExhausted,
+            )
+        } else {
+            (
+                self.maximum_retained_bytes,
+                OutputCapacityReason::RetentionCapacityExhausted,
+            )
+        }
+    }
+}
+
+/// An explicit, clonable cancellation signal for one owned child.
+#[derive(Clone, Debug, Default)]
+pub struct CancellationToken(Arc<AtomicBool>);
+
+impl CancellationToken {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutputCapacityReason {
+    BufferCapacityExhausted,
+    RetentionCapacityExhausted,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub enum NativeProcessTermination {
+    Exit {
+        exit_code: u32,
+    },
+    Signal {
+        signal: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        platform_status: Option<u32>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SupervisedTermination {
+    Natural,
+    Cancelled,
+    TimedOut,
+    Backpressure(OutputCapacityReason),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SupervisedProcessOutcome {
+    pub termination: SupervisedTermination,
+    pub process: NativeProcessTermination,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub buffer_high_water_bytes: u64,
+    pub retained_bytes: u64,
+}
+
+#[derive(Clone, Copy)]
+enum StreamKind {
+    Stdout,
+    Stderr,
+}
+
+struct Capture {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    retained_bytes: usize,
+    high_water_bytes: usize,
+    capacity_reported: bool,
+}
+
+enum WorkerEvent {
+    Capacity(OutputCapacityReason),
+    Io(io::ErrorKind),
+}
+
+/// Supervise an already-spawned shell-free child. Both output pipes are
+/// drained concurrently and retained only to the declared aggregate cap.
+pub fn supervise_child(
+    mut child: Child,
+    stdin: Option<Vec<u8>>,
+    limits: SupervisionLimits,
+    cancellation: CancellationToken,
+) -> Result<SupervisedProcessOutcome, HostControlError> {
+    let (capacity, capacity_reason) = limits.effective_capacity();
+    let capture = Arc::new(Mutex::new(Capture {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        retained_bytes: 0,
+        high_water_bytes: 0,
+        capacity_reported: false,
+    }));
+    let (events_tx, events_rx) = mpsc::channel();
+
+    let Some(stdout) = child.stdout.take() else {
+        terminate_and_reap(&mut child);
+        return Err(HostControlError::invalid(
+            "supervised child stdout is not piped",
+        ));
+    };
+    let Some(stderr) = child.stderr.take() else {
+        terminate_and_reap(&mut child);
+        return Err(HostControlError::invalid(
+            "supervised child stderr is not piped",
+        ));
+    };
+    let Some(mut child_stdin) = child.stdin.take() else {
+        terminate_and_reap(&mut child);
+        return Err(HostControlError::invalid(
+            "supervised child stdin is not piped",
+        ));
+    };
+    let stdout_reader = spawn_reader(
+        stdout,
+        StreamKind::Stdout,
+        Arc::clone(&capture),
+        events_tx.clone(),
+        capacity,
+        capacity_reason,
+    );
+    let stderr_reader = spawn_reader(
+        stderr,
+        StreamKind::Stderr,
+        Arc::clone(&capture),
+        events_tx.clone(),
+        capacity,
+        capacity_reason,
+    );
+
+    let stdin_writer = thread::spawn(move || -> io::Result<()> {
+        if let Some(input) = stdin {
+            match child_stdin.write_all(&input) {
+                Ok(()) => child_stdin.flush(),
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                Err(error) => Err(error),
+            }
+        } else {
+            Ok(())
+        }
+    });
+
+    let started = Instant::now();
+    let mut controller_termination = None;
+    let mut worker_error = None;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                terminate_and_reap(&mut child);
+                return Err(HostControlError::io("supervised child inspection", &error));
+            }
+        }
+
+        match events_rx.try_recv() {
+            Ok(WorkerEvent::Capacity(reason)) => {
+                controller_termination = Some(SupervisedTermination::Backpressure(reason));
+            }
+            Ok(WorkerEvent::Io(kind)) => {
+                worker_error = Some(kind);
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {}
+        }
+        if controller_termination.is_none() && cancellation.is_cancelled() {
+            controller_termination = Some(SupervisedTermination::Cancelled);
+        }
+        if controller_termination.is_none() && started.elapsed() >= limits.timeout {
+            controller_termination = Some(SupervisedTermination::TimedOut);
+        }
+        if controller_termination.is_some() || worker_error.is_some() {
+            terminate(&mut child);
+            break child
+                .wait()
+                .map_err(|error| HostControlError::io("supervised child wait", &error))?;
+        }
+        thread::sleep(SUPERVISION_POLL_INTERVAL);
+    };
+
+    join_reader(stdout_reader)?;
+    join_reader(stderr_reader)?;
+    join_stdin(stdin_writer)?;
+    while let Ok(event) = events_rx.try_recv() {
+        match event {
+            WorkerEvent::Capacity(reason) if controller_termination.is_none() => {
+                controller_termination = Some(SupervisedTermination::Backpressure(reason));
+            }
+            WorkerEvent::Capacity(_) => {}
+            WorkerEvent::Io(kind) if worker_error.is_none() => worker_error = Some(kind),
+            WorkerEvent::Io(_) => {}
+        }
+    }
+    if let Some(kind) = worker_error {
+        return Err(HostControlError::io(
+            "supervised child output read",
+            &io::Error::from(kind),
+        ));
+    }
+
+    let capture = Arc::try_unwrap(capture)
+        .map_err(|_| HostControlError::invalid("supervised output capture is still shared"))?
+        .into_inner()
+        .map_err(|_| HostControlError::invalid("supervised output capture was poisoned"))?;
+    Ok(SupervisedProcessOutcome {
+        termination: controller_termination.unwrap_or(SupervisedTermination::Natural),
+        process: process_termination(status),
+        stdout: capture.stdout,
+        stderr: capture.stderr,
+        buffer_high_water_bytes: capture.high_water_bytes as u64,
+        retained_bytes: capture.retained_bytes as u64,
+    })
+}
+
+fn spawn_reader<R: Read + Send + 'static>(
+    mut reader: R,
+    stream: StreamKind,
+    capture: Arc<Mutex<Capture>>,
+    events: mpsc::Sender<WorkerEvent>,
+    capacity: usize,
+    capacity_reason: OutputCapacityReason,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut chunk = [0_u8; READ_CHUNK_BYTES];
+        loop {
+            let count = match reader.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(count) => count,
+                Err(error) => {
+                    let _ = events.send(WorkerEvent::Io(error.kind()));
+                    return;
+                }
+            };
+            let mut captured = match capture.lock() {
+                Ok(captured) => captured,
+                Err(_) => {
+                    let _ = events.send(WorkerEvent::Io(io::ErrorKind::Other));
+                    return;
+                }
+            };
+            let remaining = capacity.saturating_sub(captured.retained_bytes);
+            let retained = remaining.min(count);
+            match stream {
+                StreamKind::Stdout => captured.stdout.extend_from_slice(&chunk[..retained]),
+                StreamKind::Stderr => captured.stderr.extend_from_slice(&chunk[..retained]),
+            }
+            captured.retained_bytes += retained;
+            captured.high_water_bytes = captured.high_water_bytes.max(captured.retained_bytes);
+            if retained != count && !captured.capacity_reported {
+                captured.capacity_reported = true;
+                let _ = events.send(WorkerEvent::Capacity(capacity_reason));
+            }
+        }
+    })
+}
+
+fn terminate(child: &mut Child) {
+    let _ = child.kill();
+}
+
+fn terminate_and_reap(child: &mut Child) {
+    terminate(child);
+    let _ = child.wait();
+}
+
+fn join_reader(reader: thread::JoinHandle<()>) -> Result<(), HostControlError> {
+    reader
+        .join()
+        .map_err(|_| HostControlError::invalid("supervised output reader terminated"))
+}
+
+fn join_stdin(writer: thread::JoinHandle<io::Result<()>>) -> Result<(), HostControlError> {
+    writer
+        .join()
+        .map_err(|_| HostControlError::invalid("supervised stdin writer terminated"))?
+        .map_err(|error| HostControlError::io("supervised child stdin write", &error))
+}
+
+fn process_termination(status: ExitStatus) -> NativeProcessTermination {
+    if let Some(code) = status.code() {
+        return NativeProcessTermination::Exit {
+            exit_code: code as u32,
+        };
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        if let Some(signal) = status.signal() {
+            return NativeProcessTermination::Signal {
+                signal: format!("signal-{signal}"),
+                platform_status: None,
+            };
+        }
+    }
+
+    NativeProcessTermination::Signal {
+        signal: "platform-termination".to_owned(),
+        platform_status: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        ffi::OsString,
+        io::{Read as _, Write as _},
+        thread,
+        time::Duration,
+    };
+
+    use super::{
+        CancellationToken, NativeProcessTermination, OutputCapacityReason, SupervisedTermination,
+        SupervisionLimits,
+    };
+    use crate::process::NativeCommand;
+
+    const FIXTURE_ENV: &str = "SPACESUIT_SUPERVISED_PROCESS_FIXTURE";
+
+    #[test]
+    fn fixture_child() {
+        let Ok(mode) = std::env::var(FIXTURE_ENV) else {
+            return;
+        };
+        match mode.as_str() {
+            "echo" => {
+                let mut input = Vec::new();
+                std::io::stdin().read_to_end(&mut input).unwrap();
+                std::io::stdout().write_all(&input).unwrap();
+                std::io::stderr().write_all(b"fixture-stderr").unwrap();
+            }
+            "sleep" => thread::sleep(Duration::from_secs(10)),
+            "output" => std::io::stdout().write_all(&vec![b'x'; 64 * 1024]).unwrap(),
+            other => panic!("unknown fixture mode {other}"),
+        }
+    }
+
+    fn fixture(mode: &str) -> NativeCommand {
+        NativeCommand::new(std::env::current_exe().unwrap())
+            .unwrap()
+            .args([
+                OsString::from("--exact"),
+                OsString::from("process::supervised::tests::fixture_child"),
+                OsString::from("--nocapture"),
+            ])
+            .env(FIXTURE_ENV, mode)
+    }
+
+    fn limits(bytes: u64, timeout: Duration) -> SupervisionLimits {
+        SupervisionLimits::new(bytes, bytes, timeout).unwrap()
+    }
+
+    #[test]
+    fn limits_are_positive() {
+        assert!(SupervisionLimits::new(0, 1, Duration::from_secs(1)).is_err());
+        assert!(SupervisionLimits::new(1, 0, Duration::from_secs(1)).is_err());
+        assert!(SupervisionLimits::new(1, 1, Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn stdin_and_both_outputs_are_drained_without_a_tty() {
+        let outcome = fixture("echo")
+            .run_supervised(
+                Some(b"literal stdin".to_vec()),
+                limits(64 * 1024, Duration::from_secs(5)),
+                CancellationToken::default(),
+            )
+            .unwrap();
+        assert_eq!(outcome.termination, SupervisedTermination::Natural);
+        assert_eq!(
+            outcome.process,
+            NativeProcessTermination::Exit { exit_code: 0 }
+        );
+        assert!(
+            String::from_utf8_lossy(&outcome.stdout).contains("literal stdin"),
+            "fixture output should contain its stdin"
+        );
+        assert!(
+            String::from_utf8_lossy(&outcome.stderr).contains("fixture-stderr"),
+            "stderr must be drained independently"
+        );
+    }
+
+    #[test]
+    fn timeout_terminates_the_owned_child() {
+        let outcome = fixture("sleep")
+            .run_supervised(
+                None,
+                limits(64 * 1024, Duration::from_millis(30)),
+                CancellationToken::default(),
+            )
+            .unwrap();
+        assert_eq!(outcome.termination, SupervisedTermination::TimedOut);
+    }
+
+    #[test]
+    fn explicit_cancellation_is_not_reported_as_timeout() {
+        let cancellation = CancellationToken::default();
+        let trigger = cancellation.clone();
+        let canceller = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            trigger.cancel();
+        });
+        let outcome = fixture("sleep")
+            .run_supervised(
+                None,
+                limits(64 * 1024, Duration::from_secs(5)),
+                cancellation,
+            )
+            .unwrap();
+        canceller.join().unwrap();
+        assert_eq!(outcome.termination, SupervisedTermination::Cancelled);
+    }
+
+    #[test]
+    fn output_capacity_is_bounded_and_classified() {
+        let outcome = fixture("output")
+            .run_supervised(
+                None,
+                SupervisionLimits::new(1024, 2048, Duration::from_secs(5)).unwrap(),
+                CancellationToken::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            outcome.termination,
+            SupervisedTermination::Backpressure(OutputCapacityReason::BufferCapacityExhausted)
+        );
+        assert_eq!(outcome.retained_bytes, 1024);
+        assert_eq!(outcome.buffer_high_water_bytes, 1024);
+        assert!(outcome.stdout.len() <= 1024);
+        assert!(outcome.stderr.len() <= 1024);
+    }
+}

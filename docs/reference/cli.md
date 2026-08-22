@@ -38,7 +38,7 @@ Codex.
 | --- | --- |
 | `spacesuit start` | Create or reconcile the selected environment without opening the Codex TUI. |
 | `spacesuit open` | Create or reuse the environment and open the official native Codex TUI. |
-| `spacesuit codex -- [Codex arguments]` | Invoke the official Codex path and pass arguments through unchanged unless they conflict with protected transport fields or an accepted compatibility rule. |
+| `spacesuit codex (--prompt TEXT \| --prompt-file FILE \| --stdin) -- [Codex exec options]` | Invoke official headless Codex with exactly one prompt source and preserve unrelated options as literal arguments. |
 | `spacesuit exec -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |
 | `spacesuit stop` | Stop selected compute while retaining state according to its declared disposition. |
 | `spacesuit reconnect` | Reconnect to the same compatible session while enforcement remains verified. |
@@ -52,10 +52,10 @@ created; policy DNS and pass-through routing stay in the native host
 controller. A required provider cell that cannot prove this sequence fails.
 
 The optional project-local `codex` shim is off by default. When explicitly
-activated for one project, it delegates byte-for-byte to
-`spacesuit codex --`; it does not edit a global `PATH` or replace an upstream
-Codex installation. Official interactive and headless behavior is selected by
-the accepted Codex arguments, not by a second Spacesuit agent implementation.
+activated for one project, it delegates to the same official Codex boundary;
+it does not edit a global `PATH` or replace an upstream Codex installation.
+Interactive use remains `spacesuit open`. Headless use selects one Spacesuit
+prompt source and passes unrelated official `codex exec` options after `--`.
 
 `exec` receives only the workspace, tools, services, projections, credentials,
 and capabilities in the accepted plan. Model-generated commands never enter a

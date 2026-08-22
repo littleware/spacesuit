@@ -4,6 +4,7 @@ mod identity;
 mod init;
 mod journal;
 mod lock;
+mod output;
 mod ownership;
 
 pub use admission::{
@@ -23,6 +24,10 @@ pub use init::{
 };
 pub use journal::{Journal, JournalEvent, JournalRecord, ProviderDisposition, TerminalDisposition};
 pub use lock::{LockRecord, LockScope, LockState, ScopeLock};
+pub use output::{
+    MACHINE_SCHEMA, MachineEnvelope, OperationOutcome, OperationStatus, ProcessDisposition,
+    ProcessOperationResult,
+};
 pub use ownership::{OwnershipProof, require_exact_ownership};
 
 pub(crate) use identity::derived_project_id;

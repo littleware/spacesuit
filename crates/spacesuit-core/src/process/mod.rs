@@ -1,5 +1,7 @@
 //! Typed, shell-free host subprocess execution.
 
+mod supervised;
+
 use std::{
     ffi::OsString,
     io::{self, Read},
@@ -9,6 +11,11 @@ use std::{
 };
 
 use crate::host_control::HostControlError;
+
+pub use supervised::{
+    CancellationToken, NativeProcessTermination, OutputCapacityReason, SupervisedProcessOutcome,
+    SupervisedTermination, SupervisionLimits, supervise_child,
+};
 
 const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -111,6 +118,16 @@ impl NativeCommand {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| HostControlError::io("native subprocess spawn", &error))
+    }
+
+    /// Run one shell-free child under bounded synchronous supervision.
+    pub fn run_supervised(
+        self,
+        stdin: Option<Vec<u8>>,
+        limits: SupervisionLimits,
+        cancellation: CancellationToken,
+    ) -> Result<SupervisedProcessOutcome, HostControlError> {
+        supervise_child(self.spawn_piped()?, stdin, limits, cancellation)
     }
 
     /// Run an interactive native process with the owner's terminal inherited.
