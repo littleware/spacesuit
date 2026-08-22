@@ -1,7 +1,16 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::Read,
+    path::Path,
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, ExitStatus},
+    thread,
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest as _, Sha256};
 use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::Digest,
@@ -11,12 +20,17 @@ use spacesuit_core::{
 };
 
 use crate::{
-    CapturedExecRequest, CapturedExecResult, DockerDiscovery, DockerFoundationRequest,
-    DockerFoundationResponse, DockerResourceSet, DockerTarget, EnsureWorkspaceRequest,
-    FoundationRejection, FoundationRejectionCode,
+    AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
+    CodexInstallReceipt, DockerDiscovery, DockerFoundationRequest, DockerFoundationResponse,
+    DockerResourceSet, DockerTarget, EnsureWorkspaceRequest, FoundationRejection,
+    FoundationRejectionCode, InstallCodexRequest,
 };
 
 const WORKSPACE_PATH: &str = "/workspace";
+const CODEX_INSTALL_DIRECTORY: &str = "/opt/spacesuit";
+const CODEX_INSTALL_PATH: &str = "/opt/spacesuit/codex";
+const APP_SERVER_ROOT: &str = "/tmp/spacesuit-app-server";
+const APP_SERVER_READY_TIMEOUT: Duration = Duration::from_secs(8);
 const LABEL_PREFIX: &str = "dev.spacesuit.";
 const LABEL_OWNER: &str = "dev.spacesuit.owner";
 const LABEL_ENVIRONMENT: &str = "dev.spacesuit.environment";
@@ -43,6 +57,39 @@ trait CommandRunner: Send {
 }
 
 struct NativeDockerRunner;
+
+pub struct DockerProxyConnection {
+    child: Child,
+}
+
+impl DockerProxyConnection {
+    pub fn take_stdin(&mut self) -> Option<ChildStdin> {
+        self.child.stdin.take()
+    }
+
+    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
+        self.child.stdout.take()
+    }
+
+    pub fn take_stderr(&mut self) -> Option<ChildStderr> {
+        self.child.stderr.take()
+    }
+
+    pub fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        self.child.try_wait()
+    }
+
+    pub fn terminate(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for DockerProxyConnection {
+    fn drop(&mut self) {
+        self.terminate();
+    }
+}
 
 impl CommandRunner for NativeDockerRunner {
     fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
@@ -96,6 +143,68 @@ impl DockerFoundationProvider {
     #[must_use]
     pub fn target(&self) -> &DockerTarget {
         &self.target
+    }
+
+    pub fn open_app_server_proxy(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+    ) -> Result<DockerProxyConnection, ProviderFailure> {
+        let resources = match self.observe_recorded(recorded) {
+            Ok(resources) if resources.running => resources,
+            Ok(_) | Err(ObservationIssue::Mismatch) => return Err(provider_contract()),
+            Err(ObservationIssue::Failure(failure)) => return Err(failure),
+        };
+        if !process.running
+            || process.process_generation == 0
+            || process.primary_container_id != resources.container_ownership.resource_id
+            || !process.socket_path.starts_with(APP_SERVER_ROOT)
+            || !self.container_socket_exists(&resources, &process.socket_path)?
+        {
+            return Err(provider_contract());
+        }
+        let observed = self.observe_codex_processes(&resources)?;
+        if observed.len() != 1
+            || observed[0].pid != process.pid.unwrap_or_default()
+            || observed[0].socket_path != process.socket_path
+        {
+            return Err(provider_contract());
+        }
+        let mut command = NativeCommand::new("docker").map_err(|_| provider_contract())?;
+        command = command.args([
+            "--context",
+            self.target.context(),
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            resources.runtime_user.as_str(),
+            "--workdir",
+            WORKSPACE_PATH,
+            resources.container_name.as_str(),
+            CODEX_INSTALL_PATH,
+            "app-server",
+            "proxy",
+            "--sock",
+            process.socket_path.as_str(),
+        ]);
+        for name in [
+            "PATH",
+            "PATHEXT",
+            "SystemRoot",
+            "USERPROFILE",
+            "HOME",
+            "DOCKER_CONFIG",
+        ] {
+            if let Some(value) = std::env::var_os(name) {
+                command = command.env(name, value);
+            }
+        }
+        let child = command.spawn_piped().map_err(|_| ProviderFailure {
+            retryable: true,
+            may_have_mutated: false,
+        })?;
+        Ok(DockerProxyConnection { child })
     }
 
     #[cfg(test)]
@@ -363,6 +472,427 @@ impl DockerFoundationProvider {
         }))
     }
 
+    fn install_codex(&mut self, request: InstallCodexRequest) -> Result<Handled, ProviderFailure> {
+        let resources =
+            match self.owned_running_resources(&request.resources, "Codex installation")? {
+                Ok(resources) => resources,
+                Err(rejected) => return Ok(rejected),
+            };
+        let cache_root = match request.cache_root.canonicalize() {
+            Ok(path) => path,
+            Err(_) => {
+                return Ok(Handled::rejected(
+                    FoundationRejectionCode::DkrArtifactIntegrity,
+                    "the verified Codex cache root is unavailable",
+                ));
+            }
+        };
+        let artifact = match request.artifact_path.canonicalize() {
+            Ok(path) if path.starts_with(&cache_root) && path.is_file() => path,
+            _ => {
+                return Ok(Handled::rejected(
+                    FoundationRejectionCode::DkrArtifactIntegrity,
+                    "the Codex artifact is not a regular file inside the verified cache",
+                ));
+            }
+        };
+        let Some(artifact_argument) = artifact.to_str() else {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrArtifactIntegrity,
+                "the Codex artifact path cannot be represented exactly for Docker",
+            ));
+        };
+        if digest_file(&artifact).as_ref() != Ok(&request.digest) {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrArtifactIntegrity,
+                "the cached Codex artifact digest does not match its verified identity",
+            ));
+        }
+        if self.container_file_digest(&resources, CODEX_INSTALL_PATH)?
+            == Some(request.digest.clone())
+        {
+            return Handled::success(DockerFoundationResponse::CodexInstall(
+                CodexInstallReceipt {
+                    primary_container_id: resources.container_ownership.resource_id.clone(),
+                    installed_path: CODEX_INSTALL_PATH.to_owned(),
+                    digest: request.digest,
+                },
+            ));
+        }
+        if !self.observe_codex_processes(&resources)?.is_empty() {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrProcessConflict,
+                "the Codex runtime cannot change while an app-server is running",
+            ));
+        }
+
+        self.container_exec(
+            &resources,
+            "root",
+            [
+                "install",
+                "--directory",
+                "--owner",
+                resources.runtime_user.as_str(),
+                "--group",
+                resources.runtime_user.as_str(),
+                "--mode",
+                "0755",
+                CODEX_INSTALL_DIRECTORY,
+            ],
+            true,
+        )?;
+        let staging = format!(
+            "{CODEX_INSTALL_DIRECTORY}/.codex-{}.partial",
+            &request.digest.as_str()[7..23]
+        );
+        self.container_exec(
+            &resources,
+            "root",
+            ["rm", "--force", staging.as_str()],
+            true,
+        )?;
+        let destination = format!("{}:{staging}", resources.container_name);
+        self.successful_docker(
+            vec![
+                "container".to_owned(),
+                "cp".to_owned(),
+                artifact_argument.to_owned(),
+                destination,
+            ],
+            true,
+        )?;
+        self.container_exec(
+            &resources,
+            "root",
+            [
+                "chown",
+                &format!(
+                    "{}:{}",
+                    resources.runtime_user.as_str(),
+                    resources.runtime_user.as_str()
+                ),
+                staging.as_str(),
+            ],
+            true,
+        )?;
+        self.container_exec(
+            &resources,
+            "root",
+            ["chmod", "0755", staging.as_str()],
+            true,
+        )?;
+        self.container_exec(
+            &resources,
+            "root",
+            ["mv", "--force", staging.as_str(), CODEX_INSTALL_PATH],
+            true,
+        )?;
+        if self.container_file_digest(&resources, CODEX_INSTALL_PATH)?
+            != Some(request.digest.clone())
+        {
+            return Err(uncertain());
+        }
+        Handled::success(DockerFoundationResponse::CodexInstall(
+            CodexInstallReceipt {
+                primary_container_id: resources.container_ownership.resource_id.clone(),
+                installed_path: CODEX_INSTALL_PATH.to_owned(),
+                digest: request.digest,
+            },
+        ))
+    }
+
+    fn start_app_server(&mut self, request: AppServerRequest) -> Result<Handled, ProviderFailure> {
+        let resources =
+            match self.owned_running_resources(&request.resources, "app-server start")? {
+                Ok(resources) => resources,
+                Err(rejected) => return Ok(rejected),
+            };
+        if self.container_file_digest(&resources, CODEX_INSTALL_PATH)?
+            != Some(request.runtime_digest.clone())
+        {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrArtifactIntegrity,
+                "the installed Codex runtime is missing or no longer matches its verified digest",
+            ));
+        }
+        let socket_path = app_server_socket(&request);
+        match self.observe_codex_processes(&resources)? {
+            processes if processes.is_empty() => {}
+            processes if processes.len() == 1 && processes[0].socket_path == socket_path => {
+                return self.app_server_result(&resources, &request, &processes[0], true);
+            }
+            _ => {
+                return Ok(Handled::rejected(
+                    FoundationRejectionCode::DkrProcessConflict,
+                    "a different or additional Codex app-server process is already present",
+                ));
+            }
+        }
+
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["mkdir", "--parents", "--mode", "0700", APP_SERVER_ROOT],
+            true,
+        )?;
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["rm", "--force", socket_path.as_str()],
+            true,
+        )?;
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--detach",
+            "--user",
+            resources.runtime_user.as_str(),
+            "--workdir",
+            WORKSPACE_PATH,
+            resources.container_name.as_str(),
+            CODEX_INSTALL_PATH,
+            "app-server",
+            "--listen",
+        ]);
+        arguments.push(format!("unix://{socket_path}"));
+        self.successful_docker(arguments, true)?;
+
+        let deadline = Instant::now() + APP_SERVER_READY_TIMEOUT;
+        loop {
+            let processes = self.observe_codex_processes(&resources)?;
+            if processes.len() > 1
+                || processes
+                    .first()
+                    .is_some_and(|process| process.socket_path != socket_path)
+            {
+                return Err(uncertain());
+            }
+            if let Some(process) = processes.first()
+                && self.container_socket_exists(&resources, &socket_path)?
+            {
+                return self.app_server_result(&resources, &request, process, true);
+            }
+            if Instant::now() >= deadline {
+                return Err(uncertain());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn inspect_app_server(
+        &mut self,
+        request: AppServerRequest,
+    ) -> Result<Handled, ProviderFailure> {
+        let resources =
+            match self.owned_running_resources(&request.resources, "app-server inspection")? {
+                Ok(resources) => resources,
+                Err(rejected) => return Ok(rejected),
+            };
+        let socket_path = app_server_socket(&request);
+        let processes = self.observe_codex_processes(&resources)?;
+        match processes.as_slice() {
+            [] => Handled::success(DockerFoundationResponse::AppServer(AppServerProcess {
+                app_server_instance_id: request.instance_id,
+                process_generation: request.process_generation,
+                primary_container_id: resources.container_ownership.resource_id.clone(),
+                socket_path,
+                pid: None,
+                running: false,
+                runtime_digest: request.runtime_digest,
+            })),
+            [process] if process.socket_path == socket_path => {
+                let ready = self.container_socket_exists(&resources, &socket_path)?;
+                self.app_server_result(&resources, &request, process, ready)
+            }
+            _ => Ok(Handled::rejected(
+                FoundationRejectionCode::DkrProcessConflict,
+                "app-server inspection found a different or additional process",
+            )),
+        }
+    }
+
+    fn stop_app_server(&mut self, request: AppServerRequest) -> Result<Handled, ProviderFailure> {
+        let resources = match self.owned_running_resources(&request.resources, "app-server stop")? {
+            Ok(resources) => resources,
+            Err(rejected) => return Ok(rejected),
+        };
+        let socket_path = app_server_socket(&request);
+        let processes = self.observe_codex_processes(&resources)?;
+        match processes.as_slice() {
+            [] => {}
+            [process] if process.socket_path == socket_path => {
+                self.container_exec(
+                    &resources,
+                    "root",
+                    ["kill", "-TERM", process.pid.to_string().as_str()],
+                    true,
+                )?;
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while Instant::now() < deadline {
+                    if self.observe_codex_processes(&resources)?.is_empty() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                let remaining = self.observe_codex_processes(&resources)?;
+                if !remaining.is_empty() {
+                    self.container_exec(
+                        &resources,
+                        "root",
+                        ["kill", "-KILL", process.pid.to_string().as_str()],
+                        true,
+                    )?;
+                }
+                if !self.observe_codex_processes(&resources)?.is_empty() {
+                    return Err(uncertain());
+                }
+            }
+            _ => {
+                return Ok(Handled::rejected(
+                    FoundationRejectionCode::DkrProcessConflict,
+                    "app-server stop refused a different or additional process",
+                ));
+            }
+        }
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["rm", "--force", socket_path.as_str()],
+            true,
+        )?;
+        Handled::success(DockerFoundationResponse::AppServer(AppServerProcess {
+            app_server_instance_id: request.instance_id,
+            process_generation: request.process_generation,
+            primary_container_id: resources.container_ownership.resource_id.clone(),
+            socket_path,
+            pid: None,
+            running: false,
+            runtime_digest: request.runtime_digest,
+        }))
+    }
+
+    fn owned_running_resources(
+        &mut self,
+        recorded: &DockerResourceSet,
+        operation: &str,
+    ) -> Result<Result<DockerResourceSet, Handled>, ProviderFailure> {
+        let resources = match self.observe_recorded(recorded) {
+            Ok(resources) => resources,
+            Err(ObservationIssue::Mismatch) => {
+                return Ok(Err(Handled::rejected(
+                    FoundationRejectionCode::DkrOwnershipMismatch,
+                    format!("{operation} refused because Docker ownership is unproven"),
+                )));
+            }
+            Err(ObservationIssue::Failure(failure)) => return Err(failure),
+        };
+        if !resources.running {
+            return Ok(Err(Handled::rejected(
+                FoundationRejectionCode::DkrContractMismatch,
+                format!("{operation} requires the proven primary container to be running"),
+            )));
+        }
+        Ok(Ok(resources))
+    }
+
+    fn container_exec<const N: usize>(
+        &mut self,
+        resources: &DockerResourceSet,
+        user: &str,
+        argv: [&str; N],
+        may_have_mutated: bool,
+    ) -> Result<CommandOutput, ProviderFailure> {
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--user",
+            user,
+            "--workdir",
+            WORKSPACE_PATH,
+            resources.container_name.as_str(),
+        ]);
+        arguments.extend(argv.into_iter().map(str::to_owned));
+        self.successful_docker(arguments, may_have_mutated)
+    }
+
+    fn container_file_digest(
+        &mut self,
+        resources: &DockerResourceSet,
+        path: &str,
+    ) -> Result<Option<Digest>, ProviderFailure> {
+        let outcome = self.docker(strings([
+            "container",
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "sha256sum",
+            path,
+        ]))?;
+        if outcome.exit_code != Some(0) {
+            return Ok(None);
+        }
+        let Some(value) = std::str::from_utf8(&outcome.stdout)
+            .ok()
+            .and_then(|value| value.split_ascii_whitespace().next())
+        else {
+            return Err(provider_contract());
+        };
+        Digest::try_from(format!("sha256:{value}"))
+            .map(Some)
+            .map_err(|_| provider_contract())
+    }
+
+    fn observe_codex_processes(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<Vec<ObservedAppServer>, ProviderFailure> {
+        let outcome = self.container_exec(
+            resources,
+            resources.runtime_user.as_str(),
+            ["ps", "--no-headers", "-eo", "pid,args"],
+            false,
+        )?;
+        parse_app_servers(&outcome.stdout).map_err(|()| provider_contract())
+    }
+
+    fn container_socket_exists(
+        &mut self,
+        resources: &DockerResourceSet,
+        socket_path: &str,
+    ) -> Result<bool, ProviderFailure> {
+        let outcome = self.docker(strings([
+            "container",
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "test",
+            "-S",
+            socket_path,
+        ]))?;
+        Ok(outcome.exit_code == Some(0))
+    }
+
+    fn app_server_result(
+        &self,
+        resources: &DockerResourceSet,
+        request: &AppServerRequest,
+        process: &ObservedAppServer,
+        running: bool,
+    ) -> Result<Handled, ProviderFailure> {
+        Handled::success(DockerFoundationResponse::AppServer(AppServerProcess {
+            app_server_instance_id: request.instance_id.clone(),
+            process_generation: request.process_generation,
+            primary_container_id: resources.container_ownership.resource_id.clone(),
+            socket_path: process.socket_path.clone(),
+            pid: Some(process.pid),
+            running,
+            runtime_digest: request.runtime_digest.clone(),
+        }))
+    }
+
     fn volume_exists(&mut self, name: &str) -> Result<bool, ProviderFailure> {
         self.named_resource_exists(
             strings([
@@ -591,6 +1121,10 @@ impl Provider for DockerFoundationProvider {
             DockerFoundationRequest::Start(resources) => self.set_running(resources, true),
             DockerFoundationRequest::Stop(resources) => self.set_running(resources, false),
             DockerFoundationRequest::Exec(payload) => self.captured_exec(payload),
+            DockerFoundationRequest::InstallCodex(payload) => self.install_codex(payload),
+            DockerFoundationRequest::StartAppServer(payload) => self.start_app_server(payload),
+            DockerFoundationRequest::InspectAppServer(payload) => self.inspect_app_server(payload),
+            DockerFoundationRequest::StopAppServer(payload) => self.stop_app_server(payload),
         }?;
         Ok(ProviderResponse {
             operation_id: metadata.operation_id,
@@ -620,6 +1154,8 @@ impl Handled {
             DockerFoundationResponse::Discovery(value) => serde_json::to_value(value),
             DockerFoundationResponse::Workspace(value) => serde_json::to_value(value),
             DockerFoundationResponse::Exec(value) => serde_json::to_value(value),
+            DockerFoundationResponse::CodexInstall(value) => serde_json::to_value(value),
+            DockerFoundationResponse::AppServer(value) => serde_json::to_value(value),
             DockerFoundationResponse::Rejected(_) => unreachable!("rejections are not receipts"),
         }
         .map_err(|_| provider_contract())?;
@@ -981,6 +1517,75 @@ fn trim_ascii(mut bytes: &[u8]) -> &[u8] {
     bytes
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ObservedAppServer {
+    pid: u32,
+    socket_path: String,
+}
+
+fn app_server_socket(request: &AppServerRequest) -> String {
+    let identity = Digest::of_text(request.instance_id.as_str());
+    format!(
+        "{APP_SERVER_ROOT}/{}-{}.sock",
+        &identity.as_str()[7..23],
+        request.process_generation
+    )
+}
+
+fn parse_app_servers(output: &[u8]) -> Result<Vec<ObservedAppServer>, ()> {
+    let output = std::str::from_utf8(output).map_err(|_| ())?;
+    let mut observed = Vec::new();
+    for line in output.lines() {
+        let mut fields = line.trim().splitn(2, char::is_whitespace);
+        let Some(pid) = fields.next().and_then(|value| value.parse::<u32>().ok()) else {
+            continue;
+        };
+        let arguments = fields.next().unwrap_or_default();
+        let tokens = arguments.split_ascii_whitespace().collect::<Vec<_>>();
+        let Some(codex_index) = tokens.windows(2).position(|pair| {
+            (pair[0] == "codex" || pair[0].ends_with("/codex")) && pair[1] == "app-server"
+        }) else {
+            continue;
+        };
+        let app_server = &tokens[codex_index..];
+        let listen_index = app_server
+            .iter()
+            .position(|token| *token == "--listen")
+            .ok_or(())?;
+        let socket_path = app_server
+            .get(listen_index + 1)
+            .and_then(|value| value.strip_prefix("unix://"))
+            .filter(|value| value.starts_with(APP_SERVER_ROOT))
+            .ok_or(())?;
+        observed.push(ObservedAppServer {
+            pid,
+            socket_path: socket_path.to_owned(),
+        });
+    }
+    Ok(observed)
+}
+
+pub(super) fn digest_file(path: &Path) -> Result<Digest, ()> {
+    let mut file = File::open(path).map_err(|_| ())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|_| ())?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    let bytes = hasher.finalize();
+    let mut value = String::with_capacity(71);
+    value.push_str("sha256:");
+    for byte in bytes {
+        use std::fmt::Write as _;
+        write!(&mut value, "{byte:02x}").map_err(|_| ())?;
+    }
+    Digest::try_from(value).map_err(|_| ())
+}
+
 fn ordinary_fact(value: &str) -> bool {
     !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
 }
@@ -1107,8 +1712,8 @@ mod tests {
     };
 
     use super::{
-        CommandOutput, CommandRunner, DockerFoundationProvider, ExpectedWorkspace, RequestMetadata,
-        VolumeObservation,
+        CommandOutput, CommandRunner, DockerFoundationProvider, ExpectedWorkspace,
+        ObservedAppServer, RequestMetadata, VolumeObservation, parse_app_servers,
     };
 
     struct RecordingRunner(Arc<Mutex<Vec<Vec<String>>>>);
@@ -1278,5 +1883,22 @@ mod tests {
         .unwrap();
         assert!(unlabeled.labels.is_empty());
         assert!(!expected.volume_matches(&unlabeled, false));
+    }
+
+    #[test]
+    fn app_server_inspection_accepts_only_exact_owned_socket_processes() {
+        let observed = parse_app_servers(
+            b"  41 /opt/spacesuit/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n  52 sleep infinity\n",
+        )
+        .unwrap();
+        assert_eq!(
+            observed,
+            vec![ObservedAppServer {
+                pid: 41,
+                socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
+            }]
+        );
+        assert!(parse_app_servers(b"41 codex app-server --listen ws://0.0.0.0:4500\n").is_err());
+        assert!(parse_app_servers(b"41 codex app-server\n").is_err());
     }
 }

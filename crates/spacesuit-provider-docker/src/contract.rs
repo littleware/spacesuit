@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use spacesuit_core::{
@@ -130,6 +132,64 @@ pub struct CapturedExecRequest {
     pub argv: Vec<String>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InstallCodexRequest {
+    pub resources: DockerResourceSet,
+    pub cache_root: PathBuf,
+    pub artifact_path: PathBuf,
+    pub digest: Digest,
+}
+
+impl InstallCodexRequest {
+    pub fn new(
+        resources: DockerResourceSet,
+        cache_root: PathBuf,
+        artifact_path: PathBuf,
+        digest: Digest,
+    ) -> Result<Self, HostControlError> {
+        if !cache_root.is_absolute() || !artifact_path.is_absolute() {
+            return Err(HostControlError::invalid(
+                "Codex cache and artifact paths must be absolute",
+            ));
+        }
+        Ok(Self {
+            resources,
+            cache_root,
+            artifact_path,
+            digest,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AppServerRequest {
+    pub resources: DockerResourceSet,
+    pub instance_id: Id,
+    pub process_generation: u64,
+    pub runtime_digest: Digest,
+}
+
+impl AppServerRequest {
+    pub fn new(
+        resources: DockerResourceSet,
+        instance_id: Id,
+        process_generation: u64,
+        runtime_digest: Digest,
+    ) -> Result<Self, HostControlError> {
+        if process_generation == 0 {
+            return Err(HostControlError::invalid(
+                "app-server process generation must be positive",
+            ));
+        }
+        Ok(Self {
+            resources,
+            instance_id,
+            process_generation,
+            runtime_digest,
+        })
+    }
+}
+
 impl CapturedExecRequest {
     pub fn new(resources: DockerResourceSet, argv: Vec<String>) -> Result<Self, HostControlError> {
         let valid = !argv.is_empty()
@@ -155,6 +215,10 @@ pub enum DockerFoundationRequest {
     Start(DockerResourceSet),
     Stop(DockerResourceSet),
     Exec(CapturedExecRequest),
+    InstallCodex(InstallCodexRequest),
+    StartAppServer(AppServerRequest),
+    InspectAppServer(AppServerRequest),
+    StopAppServer(AppServerRequest),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -193,12 +257,34 @@ pub struct CapturedExecResult {
     pub stderr_digest: Digest,
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CodexInstallReceipt {
+    pub primary_container_id: Id,
+    pub installed_path: String,
+    pub digest: Digest,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppServerProcess {
+    pub app_server_instance_id: Id,
+    pub process_generation: u64,
+    pub primary_container_id: Id,
+    pub socket_path: String,
+    pub pid: Option<u32>,
+    pub running: bool,
+    pub runtime_digest: Digest,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum FoundationRejectionCode {
     DkrCapabilityUnsupported,
     DkrOwnershipMismatch,
     DkrContractMismatch,
+    DkrArtifactIntegrity,
+    DkrProcessConflict,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -213,6 +299,8 @@ pub enum DockerFoundationResponse {
     Discovery(DockerDiscovery),
     Workspace(Box<DockerResourceSet>),
     Exec(CapturedExecResult),
+    CodexInstall(CodexInstallReceipt),
+    AppServer(AppServerProcess),
     Rejected(FoundationRejection),
 }
 
