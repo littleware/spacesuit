@@ -161,10 +161,16 @@ pub fn compile_target_claims(
                     &right.second_claim_id_digest,
                 ))
         });
+        let report = serde_json::to_string(&collisions).map_err(|_| {
+            ConfigurationError::schema(
+                "/targetClaims",
+                "target collision report could not be serialized",
+            )
+        })?;
         return Err(ConfigurationError::new(
             ErrorCode::TargetCollision,
             "/targetClaims",
-            format!("{} global target collision(s) detected", collisions.len()),
+            format!("global target collisions: {report}"),
             false,
         ));
     }
@@ -330,11 +336,17 @@ mod tests {
 
     #[test]
     fn ancestor_and_case_collisions_fail() {
-        let ancestor = path("a", "C:\\Work", CaseMode::Insensitive);
-        let descendant = path("b", "c:/work/project", CaseMode::Insensitive);
+        let mut ancestor = path("a", "C:\\Work", CaseMode::Insensitive);
+        ancestor.owner_module = "workspace".to_owned();
+        let mut descendant = path("b", "c:/work/project", CaseMode::Insensitive);
+        descendant.owner_module = "projections".to_owned();
         let error = compile_target_claims(&[ancestor, descendant], &[])
             .expect_err("ancestor target must collide");
         assert_eq!(error.code.as_str(), "CFG_TARGET_COLLISION");
+        assert!(error.message.contains("workspace"));
+        assert!(error.message.contains("projections"));
+        assert!(error.message.contains("ancestor"));
+        assert!(!error.message.contains("C:\\Work"));
     }
 
     #[test]
