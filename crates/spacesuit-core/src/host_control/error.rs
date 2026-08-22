@@ -135,6 +135,18 @@ impl HostControlError {
             false,
         )
     }
+
+    /// Initialization could not derive the explicitly selected local-only or
+    /// exact Git source facts.
+    #[must_use]
+    pub fn initialization_source_invalid() -> Self {
+        Self::new(
+            HostControlErrorCode::InitSourceInvalid,
+            ErrorCategory::Prerequisite,
+            "initialization source is missing, ambiguous, or invalid",
+            false,
+        )
+    }
 }
 
 impl fmt::Display for HostControlError {

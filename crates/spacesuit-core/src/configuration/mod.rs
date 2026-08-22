@@ -26,5 +26,8 @@ pub use targets::{
     TargetCollisionClass, TargetKind, compile_target_claims,
 };
 
+#[cfg(test)]
+pub(crate) use plan::compile_test_plan;
+
 /// The public configuration schema embedded in every Spacesuit binary.
 pub const PUBLIC_SCHEMA: &str = include_str!("../../../../schemas/spacesuit.schema.json");
