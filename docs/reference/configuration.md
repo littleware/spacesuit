@@ -319,6 +319,24 @@ that engine authority is not wanted.
 
 ## Validation and policy output
 
+Validate a complete file without contacting a provider, reading a configured
+host input, resolving a credential, or mutating a resource:
+
+```text
+spacesuit config validate [PATH] [--format human|json]
+```
+
+`PATH` defaults to `spacesuit.yaml`. Success reports the canonical
+configuration digest. Invalid UTF-8, duplicate YAML mappings, unknown fields,
+schema violations, and semantic conflicts fail with a stable `CFG_*` code.
+The command emits no partial configuration or plan.
+
+Print the exact Draft 2020-12 schema embedded in the binary with:
+
+```text
+spacesuit config schema
+```
+
 Compilation validates schema, hierarchy, normalized target collisions, paths,
 backend feasibility, exact Codex pairing, and provider observations before
 credential delivery or mutation. Unsupported or unverifiable intent fails

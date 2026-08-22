@@ -1,0 +1,402 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::IpAddr,
+};
+
+use serde_json::{Map, Value};
+
+use super::ConfigurationError;
+
+pub(crate) fn validate_configuration(value: &Value) -> Result<(), ConfigurationError> {
+    walk(value, "")?;
+    validate_sharing(value)?;
+    validate_context_precedence(value)?;
+    validate_git_context_refs(value)?;
+    Ok(())
+}
+
+fn walk(value: &Value, pointer: &str) -> Result<(), ConfigurationError> {
+    match value {
+        Value::Array(values) => {
+            let mut ids = BTreeSet::new();
+            for (index, value) in values.iter().enumerate() {
+                if let Some(id) = value.get("id").and_then(Value::as_str)
+                    && !ids.insert(id)
+                {
+                    return Err(ConfigurationError::schema(
+                        format!("{pointer}/{index}/id"),
+                        "identifiers in one declaration list must be unique",
+                    ));
+                }
+                walk(value, &format!("{pointer}/{index}"))?;
+            }
+        }
+        Value::Object(values) => {
+            validate_ip_or_network(values, pointer)?;
+            validate_linux_capabilities(values, pointer)?;
+            for (name, value) in values {
+                let name = name.replace('~', "~0").replace('/', "~1");
+                walk(value, &format!("{pointer}/{name}"))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn validate_ip_or_network(
+    object: &Map<String, Value>,
+    pointer: &str,
+) -> Result<(), ConfigurationError> {
+    let (Some(family), Some(address)) = (
+        object.get("family").and_then(Value::as_str),
+        object.get("address").and_then(Value::as_str),
+    ) else {
+        return Ok(());
+    };
+
+    let parsed: IpAddr = address.parse().map_err(|_| {
+        ConfigurationError::schema(
+            format!("{pointer}/address"),
+            "address is not a semantically valid IP address",
+        )
+    })?;
+    if !matches!(
+        (family, parsed),
+        ("ipv4", IpAddr::V4(_)) | ("ipv6", IpAddr::V6(_))
+    ) {
+        return Err(ConfigurationError::schema(
+            format!("{pointer}/family"),
+            "address family does not match the address",
+        ));
+    }
+
+    let Some(prefix) = object.get("prefixLength").and_then(Value::as_u64) else {
+        return Ok(());
+    };
+    let host_bits_clear = match parsed {
+        IpAddr::V4(address) => {
+            let prefix = u32::try_from(prefix).unwrap_or(u32::MAX);
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u32::MAX << (32 - prefix)
+            };
+            u32::from(address) & !mask == 0
+        }
+        IpAddr::V6(address) => {
+            let prefix = u32::try_from(prefix).unwrap_or(u32::MAX);
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u128::MAX << (128 - prefix)
+            };
+            u128::from(address) & !mask == 0
+        }
+    };
+    if !host_bits_clear {
+        return Err(ConfigurationError::schema(
+            pointer,
+            "CIDR address contains host bits",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_linux_capabilities(
+    object: &Map<String, Value>,
+    pointer: &str,
+) -> Result<(), ConfigurationError> {
+    let Some(configuration) = object.get("linuxCapabilities").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    let add = strings(configuration.get("add"));
+    let drop = strings(configuration.get("drop"));
+    if let Some(overlap) = add.keys().find(|name| drop.contains_key(*name)) {
+        return Err(ConfigurationError::capability(
+            format!("{pointer}/linuxCapabilities"),
+            format!("Linux capability {overlap} appears in both add and drop"),
+        ));
+    }
+    Ok(())
+}
+
+fn strings(value: Option<&Value>) -> BTreeMap<&str, ()> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|value| (value, ()))
+        .collect()
+}
+
+fn validate_sharing(value: &Value) -> Result<(), ConfigurationError> {
+    let sharing = value.pointer("/capabilities/sharing");
+    let cache_grants = active_grant_ids(sharing, "caches");
+    let build_grants = active_grant_ids(sharing, "buildCacheImports");
+    let network_grants = active_grant_ids(sharing, "serviceNetworks");
+
+    for (index, cache) in value
+        .pointer("/environment/caches")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        validate_grant_reference(
+            cache,
+            &cache_grants,
+            &format!("/environment/caches/{index}"),
+        )?;
+    }
+
+    for (index, service) in value
+        .pointer("/environment/services")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        validate_grant_reference(
+            service,
+            &network_grants,
+            &format!("/environment/services/{index}"),
+        )?;
+    }
+
+    for (index, endpoint) in value
+        .pointer("/environment/image/cache/imports")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        validate_grant_reference(
+            endpoint,
+            &build_grants,
+            &format!("/environment/image/cache/imports/{index}"),
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_context_precedence(value: &Value) -> Result<(), ConfigurationError> {
+    let Some(contexts) = value
+        .pointer("/capabilities/hostInputs/contexts/items")
+        .and_then(Value::as_array)
+    else {
+        return Ok(());
+    };
+    let mut owners = BTreeMap::new();
+    for (index, context) in contexts.iter().enumerate() {
+        let Some(precedence) = context.get("precedence").and_then(Value::as_i64) else {
+            continue;
+        };
+        insert_precedence(
+            &mut owners,
+            precedence,
+            format!("/capabilities/hostInputs/contexts/items/{index}/precedence"),
+        )?;
+        for (overlay_index, overlay) in context
+            .get("localOverlays")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let Some(precedence) = overlay.get("precedence").and_then(Value::as_i64) else {
+                continue;
+            };
+            insert_precedence(
+                &mut owners,
+                precedence,
+                format!(
+                    "/capabilities/hostInputs/contexts/items/{index}/localOverlays/{overlay_index}/precedence"
+                ),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn insert_precedence(
+    owners: &mut BTreeMap<i64, String>,
+    precedence: i64,
+    pointer: String,
+) -> Result<(), ConfigurationError> {
+    if owners.insert(precedence, pointer.clone()).is_some() {
+        return Err(ConfigurationError::capability(
+            pointer,
+            "context and overlay precedence values must be globally unique",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_git_context_refs(value: &Value) -> Result<(), ConfigurationError> {
+    for (index, context) in value
+        .pointer("/capabilities/hostInputs/contexts/items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let Some(exact_ref) = context.get("exactRef") else {
+            continue;
+        };
+        let kind = exact_ref
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let reference = exact_ref
+            .get("value")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let valid = if kind == "commit" {
+            matches!(reference.len(), 40 | 64)
+                && reference
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        } else {
+            valid_git_ref_name(reference, kind == "branch")
+        };
+        if !valid {
+            return Err(ConfigurationError::schema(
+                format!("/capabilities/hostInputs/contexts/items/{index}/exactRef/value"),
+                "exact Git reference is not a canonical branch, tag, or commit",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn valid_git_ref_name(value: &str, branch: bool) -> bool {
+    if value.is_empty()
+        || value == "@"
+        || (branch && value.starts_with('-'))
+        || value.starts_with('/')
+        || value.ends_with(['/', '.'])
+        || value.contains("..")
+        || value.contains("//")
+        || value.contains("@{")
+    {
+        return false;
+    }
+    value
+        .split('/')
+        .all(|segment| !segment.starts_with('.') && !segment.ends_with(".lock"))
+}
+
+fn active_grant_ids<'a>(sharing: Option<&'a Value>, capability: &str) -> BTreeMap<&'a str, ()> {
+    sharing
+        .filter(|value| value.get("enabled").and_then(Value::as_bool) == Some(true))
+        .and_then(|value| value.get(capability))
+        .filter(|value| value.get("enabled").and_then(Value::as_bool) == Some(true))
+        .and_then(|value| value.get("grants"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|grant| grant.get("id").and_then(Value::as_str))
+        .map(|id| (id, ()))
+        .collect()
+}
+
+fn validate_grant_reference(
+    value: &Value,
+    available: &BTreeMap<&str, ()>,
+    pointer: &str,
+) -> Result<(), ConfigurationError> {
+    if value.get("scope").and_then(Value::as_str) != Some("shared-capability") {
+        return Ok(());
+    }
+    let Some(reference) = value.get("capabilityGrant").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if available.contains_key(reference) {
+        Ok(())
+    } else {
+        Err(ConfigurationError::capability(
+            format!("{pointer}/capabilityGrant"),
+            "shared resource references a missing or wrong-kind capability grant",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{validate_git_context_refs, validate_sharing};
+    use crate::configuration::ErrorCode;
+
+    fn cache_reference(sharing_enabled: bool, caches_enabled: bool) -> serde_json::Value {
+        json!({
+            "capabilities": {
+                "sharing": {
+                    "enabled": sharing_enabled,
+                    "caches": {
+                        "enabled": caches_enabled,
+                        "grants": [{"id": "shared-cache"}]
+                    }
+                }
+            },
+            "environment": {
+                "caches": [{
+                    "scope": "shared-capability",
+                    "capabilityGrant": "shared-cache"
+                }]
+            }
+        })
+    }
+
+    #[test]
+    fn reference_to_active_sharing_grant_is_valid() {
+        validate_sharing(&cache_reference(true, true)).unwrap();
+    }
+
+    #[test]
+    fn reference_to_grant_under_disabled_sharing_parent_is_rejected() {
+        let error = validate_sharing(&cache_reference(false, true))
+            .expect_err("disabled sharing must not provide grants");
+        assert_eq!(error.code, ErrorCode::CapabilityConflict);
+    }
+
+    #[test]
+    fn reference_to_grant_under_disabled_sharing_leaf_is_rejected() {
+        let error = validate_sharing(&cache_reference(true, false))
+            .expect_err("disabled cache sharing must not provide grants");
+        assert_eq!(error.code, ErrorCode::CapabilityConflict);
+    }
+
+    #[test]
+    fn canonical_git_context_refs_are_accepted() {
+        let value = json!({
+            "capabilities": {"hostInputs": {"contexts": {"items": [
+                {"exactRef": {"kind": "branch", "value": "feature/work"}},
+                {"exactRef": {"kind": "tag", "value": "v1.2.3"}},
+                {"exactRef": {"kind": "commit", "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+            ]}}}
+        });
+        validate_git_context_refs(&value).unwrap();
+    }
+
+    #[test]
+    fn ambiguous_or_noncanonical_git_context_refs_are_rejected() {
+        for (kind, reference) in [
+            ("branch", "feature..work"),
+            ("tag", "release@{1}"),
+            ("commit", "main"),
+        ] {
+            let value = json!({
+                "capabilities": {"hostInputs": {"contexts": {"items": [{
+                    "exactRef": {"kind": kind, "value": reference}
+                }]}}}
+            });
+            assert!(
+                validate_git_context_refs(&value).is_err(),
+                "{kind}:{reference}"
+            );
+        }
+    }
+}

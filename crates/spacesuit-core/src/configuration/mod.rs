@@ -1,0 +1,30 @@
+mod bindings;
+mod canonical;
+mod document;
+mod error;
+mod plan;
+mod schema;
+mod semantics;
+mod strict_yaml;
+mod targets;
+
+pub use bindings::{
+    CommandConsentPreview, GitContextResolution, OwnerCommandBinding, OwnerCommandConsent,
+    PlanAcceptancePreview,
+};
+pub use canonical::{Digest, canonical_json_bytes};
+pub use document::ConfigurationDocument;
+pub use error::{ConfigurationError, ErrorCode};
+pub use plan::{
+    BackendCapabilityInput, CapabilityObservation, CapabilityPath, CapabilityRealization,
+    CompilationInputs, ComponentKind, ComponentPlan, HostEngineMediation, OperationalSelector,
+    PlanDiff, PlanScope, PolicyReport, ProviderKind, RealizedState, ResolvedPlan, VerificationKind,
+    VerificationRequirement, VerifiedState, compile_resolved_plan, prepare_plan_acceptance,
+};
+pub use targets::{
+    CaseMode, RedactedTargetClaim, TargetAccess, TargetClaim, TargetCollision,
+    TargetCollisionClass, TargetKind, compile_target_claims,
+};
+
+/// The public configuration schema embedded in every Spacesuit binary.
+pub const PUBLIC_SCHEMA: &str = include_str!("../../../../schemas/spacesuit.schema.json");
