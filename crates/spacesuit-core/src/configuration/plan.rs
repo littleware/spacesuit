@@ -1204,6 +1204,14 @@ pub fn compile_resolved_plan(
 
 #[cfg(test)]
 pub(crate) fn compile_test_plan(configuration: &ConfigurationDocument) -> ResolvedPlan {
+    compile_test_plan_with_claims(configuration, &[])
+}
+
+#[cfg(test)]
+pub(crate) fn compile_test_plan_with_claims(
+    configuration: &ConfigurationDocument,
+    target_claims: &[TargetClaim],
+) -> ResolvedPlan {
     let drafts = resolve_capabilities(configuration).expect("test configuration resolves");
     let observations = DESCRIPTORS
         .iter()
@@ -1246,7 +1254,7 @@ pub(crate) fn compile_test_plan(configuration: &ConfigurationDocument) -> Resolv
             selector: &selector,
             backend: &backend,
             kubernetes_targets_backend: None,
-            target_claims: &[],
+            target_claims,
             reserved_target_claims: &[],
             observed_now: "2026-08-22T00:30:00Z",
             host_engine_mediation: None,

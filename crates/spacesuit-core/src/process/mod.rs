@@ -11,6 +11,7 @@ use std::{
 };
 
 use crate::host_control::HostControlError;
+use zeroize::Zeroizing;
 
 pub use supervised::{
     CancellationToken, NativeProcessTermination, OutputCapacityReason, SupervisedProcessOutcome,
@@ -128,6 +129,22 @@ impl NativeCommand {
         cancellation: CancellationToken,
     ) -> Result<SupervisedProcessOutcome, HostControlError> {
         supervise_child(self.spawn_piped()?, stdin, limits, cancellation)
+    }
+
+    /// Run with a secret stdin value whose only controller-owned buffer is
+    /// zeroed after the pipe writer exits, including on unwind.
+    pub fn run_supervised_secret(
+        self,
+        stdin: Zeroizing<Vec<u8>>,
+        limits: SupervisionLimits,
+        cancellation: CancellationToken,
+    ) -> Result<SupervisedProcessOutcome, HostControlError> {
+        supervised::supervise_child_zeroizing(
+            self.spawn_piped()?,
+            Some(stdin),
+            limits,
+            cancellation,
+        )
     }
 
     /// Run an interactive native process with the owner's terminal inherited.
