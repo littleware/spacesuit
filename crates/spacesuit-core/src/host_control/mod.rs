@@ -1,0 +1,63 @@
+mod admission;
+mod error;
+mod identity;
+mod init;
+mod journal;
+mod lock;
+mod ownership;
+
+pub use admission::{
+    AdmissionDisposition, AdmissionEvidence, AdmissionGateState, AdmissionSupervisor,
+    CurrentAdmissionContext, InstallerDisposition, NamespaceChangeDisposition,
+    NetworkAdmissionDecision, NetworkNamespaceAdmissionBinding, WorkloadGate,
+    WorkloadNetworkAuthority,
+};
+pub use error::{ErrorCategory, HostControlError, HostControlErrorCode};
+pub use identity::Id;
+pub use init::{
+    GitRemote, GitRemoteKind, INIT_TEMPLATE_ID, INIT_TEMPLATE_OPERATION_VALUE,
+    INIT_TEMPLATE_VERSION, InitInput, InitSource, InitializationFileManifest,
+    InitializationManifest, InitializationOperationResult, InitializationPreview,
+    InitializationResultKind, VerifiedImage, WorkspaceRef, WorkspaceRefKind,
+    apply as apply_initialization, preview as preview_initialization,
+};
+pub use journal::{Journal, JournalEvent, JournalRecord, ProviderDisposition, TerminalDisposition};
+pub use lock::{LockRecord, LockScope, LockState, ScopeLock};
+pub use ownership::{OwnershipProof, require_exact_ownership};
+
+pub(crate) use identity::derived_project_id;
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(1);
+
+    pub struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        pub fn new() -> Self {
+            let serial = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "spacesuit-wp003-test-{}-{serial}",
+                std::process::id()
+            ));
+            fs::create_dir(&path).expect("test directory is unique");
+            Self(path)
+        }
+
+        pub fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+}
