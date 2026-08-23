@@ -46,7 +46,11 @@ pub(crate) mod test_support {
 
     impl TestDirectory {
         pub fn new() -> Self {
-            Self::new_in(&std::env::temp_dir())
+            Self::new_in(
+                &std::env::temp_dir()
+                    .canonicalize()
+                    .expect("temporary directory is available"),
+            )
         }
 
         pub fn new_in(parent: &Path) -> Self {
