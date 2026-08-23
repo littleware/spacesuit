@@ -29,6 +29,8 @@ pub enum HostControlErrorCode {
     IdempotencyMismatch,
     #[serde(rename = "OPS_ENFORCEMENT_UNVERIFIED")]
     EnforcementUnverified,
+    #[serde(rename = "OPS_DESTRUCTIVE_REFUSED")]
+    DestructiveRefused,
 }
 
 impl HostControlErrorCode {
@@ -47,6 +49,7 @@ impl HostControlErrorCode {
             Self::ProviderContractMismatch => "OPS_PROVIDER_CONTRACT_MISMATCH",
             Self::IdempotencyMismatch => "OPS_IDEMPOTENCY_MISMATCH",
             Self::EnforcementUnverified => "OPS_ENFORCEMENT_UNVERIFIED",
+            Self::DestructiveRefused => "OPS_DESTRUCTIVE_REFUSED",
         }
     }
 }
@@ -201,6 +204,51 @@ impl HostControlError {
             HostControlErrorCode::InitSourceInvalid,
             ErrorCategory::Prerequisite,
             "initialization source is missing, ambiguous, or invalid",
+            false,
+        )
+    }
+
+    /// No signed release compatibility record has been selected yet.
+    #[must_use]
+    pub fn verified_update_unavailable() -> Self {
+        Self::new(
+            HostControlErrorCode::BackendFailure,
+            ErrorCategory::Prerequisite,
+            "no verified compatible Spacesuit release metadata is available",
+            false,
+        )
+    }
+
+    /// A mutating operation was not bound to the exact current preview.
+    #[must_use]
+    pub fn destructive_refused() -> Self {
+        Self::new(
+            HostControlErrorCode::DestructiveRefused,
+            ErrorCategory::DestructiveRefusal,
+            "destructive authorization is absent, stale, or bound to different resources",
+            false,
+        )
+    }
+
+    /// A provider call may have changed external state and therefore requires
+    /// inspection instead of an automatic retry.
+    #[must_use]
+    pub fn partial_state() -> Self {
+        Self::new(
+            HostControlErrorCode::PartialState,
+            ErrorCategory::Backend,
+            "a mutation may be partial and requires ownership-bound inspection",
+            false,
+        )
+    }
+
+    /// A typed provider response did not match the request contract.
+    #[must_use]
+    pub fn provider_contract_mismatch() -> Self {
+        Self::new(
+            HostControlErrorCode::ProviderContractMismatch,
+            ErrorCategory::Backend,
+            "the provider response does not match the requested operation",
             false,
         )
     }
