@@ -146,6 +146,12 @@ impl BackendCapabilityInput {
         })?;
         schema::validate_backend_input(&value)
     }
+
+    /// Revalidate the immutable snapshot and its validity interval at the
+    /// instant it will authorize policy evaluation or mutation.
+    pub fn validate_at(&self, observed_now: &str) -> Result<(), ConfigurationError> {
+        validate_observations(self, observed_now)
+    }
 }
 
 /// A validated operational selector. It can select intent but contains no grant surface.
@@ -592,6 +598,31 @@ impl ResolvedPlan {
         ]
     }
 
+    /// Return the exact parameter digest bound to one canonical capability.
+    #[must_use]
+    pub fn capability_parameter_digest(&self, capability: CapabilityPath) -> &Digest {
+        &self
+            .requested
+            .capability_records
+            .iter()
+            .find(|record| record.path == capability)
+            .expect("every canonical capability is present in a resolved plan")
+            .parameter_digest
+    }
+
+    /// Whether the immutable effective plan grants this canonical capability.
+    #[must_use]
+    pub fn effectively_grants(&self, capability: CapabilityPath) -> bool {
+        self.requested
+            .capability_records
+            .iter()
+            .find(|record| record.path == capability)
+            .expect("every canonical capability is present in a resolved plan")
+            .effective
+            .decision
+            .is_grant()
+    }
+
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, ConfigurationError> {
         let value = serde_json::to_value(self).map_err(|_| {
             ConfigurationError::schema("/resolvedPlan", "resolved plan could not be serialized")
@@ -681,7 +712,7 @@ enum RemovalDeadline {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum RequiredEvidence {
+pub enum RequiredEvidence {
     NotApplicable,
     Inspection,
     NegativeProbe,
@@ -690,7 +721,7 @@ enum RequiredEvidence {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct StaleGrantRemoval {
+pub struct StaleGrantRemoval {
     removal_id_digest: Digest,
     capability: CapabilityPath,
     required: bool,
@@ -729,6 +760,38 @@ impl PlanDiff {
             ConfigurationError::schema("/planDiff", "plan diff could not be serialized")
         })?;
         canonical_json_bytes(&value)
+    }
+
+    #[must_use]
+    pub fn from_fingerprint(&self) -> &Digest {
+        &self.from_fingerprint
+    }
+
+    #[must_use]
+    pub fn to_fingerprint(&self) -> &Digest {
+        &self.to_fingerprint
+    }
+
+    #[must_use]
+    pub fn stale_grant_removals(&self) -> &[StaleGrantRemoval] {
+        &self.stale_grant_removals
+    }
+}
+
+impl StaleGrantRemoval {
+    #[must_use]
+    pub fn removal_id_digest(&self) -> &Digest {
+        &self.removal_id_digest
+    }
+
+    #[must_use]
+    pub const fn capability(&self) -> CapabilityPath {
+        self.capability
+    }
+
+    #[must_use]
+    pub const fn required_evidence(&self) -> RequiredEvidence {
+        self.required_evidence
     }
 }
 
@@ -787,6 +850,31 @@ impl CapabilityRealization {
             valid_until: valid_until.into(),
             observation_ids,
         })
+    }
+
+    #[must_use]
+    pub fn plan_fingerprint(&self) -> &Digest {
+        &self.plan_fingerprint
+    }
+
+    #[must_use]
+    pub const fn capability(&self) -> CapabilityPath {
+        self.capability
+    }
+
+    #[must_use]
+    pub const fn realized(&self) -> RealizedState {
+        self.realized
+    }
+
+    #[must_use]
+    pub const fn verified(&self) -> VerifiedState {
+        self.verified
+    }
+
+    #[must_use]
+    pub fn observation_ids(&self) -> &[String] {
+        &self.observation_ids
     }
 }
 

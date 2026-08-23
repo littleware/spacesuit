@@ -44,6 +44,8 @@ enum Command {
     Codex(headless::CodexCommand),
     /// Run one literal argv in the selected environment.
     Exec(headless::ExecCommand),
+    /// Render requested, effective, realized, verified, and residual authority.
+    Policy(extensions::policy::PolicyCommand),
     /// Report the selected environment's observed compatibility.
     Status(extensions::operations::StatusCommand),
     /// Inspect prerequisites or create an explicitly consented local diagnostic bundle.
@@ -78,6 +80,7 @@ impl Cli {
             Command::Config(command) => command.run().map_err(Into::into),
             Command::Codex(command) => command.run(),
             Command::Exec(command) => command.run().map_err(Into::into),
+            Command::Policy(command) => command.run(),
             Command::Status(command) => command.run().map_err(Into::into),
             Command::Doctor(command) => command.run().map_err(Into::into),
             Command::Logs(command) => command.run().map_err(Into::into),
@@ -102,6 +105,7 @@ impl Cli {
             | Command::Config(_)
             | Command::Codex(_)
             | Command::Exec(_)
+            | Command::Policy(_)
             | Command::Status(_)
             | Command::Doctor(_)
             | Command::Logs(_)
