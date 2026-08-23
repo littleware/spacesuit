@@ -682,6 +682,314 @@ fn native_docker_runs_one_exact_environment_private_engine() {
 }
 
 #[test]
+#[ignore = "requires the WP-005, WP-010, and WP-011 image digests and an explicitly selected Docker Desktop context"]
+fn native_docker_keeps_two_owned_environments_independent() {
+    let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT")
+        .expect("SPACESUIT_WP005_DOCKER_CONTEXT is required");
+    let image = ContainerImage::new(
+        std::env::var("SPACESUIT_WP005_DOCKER_IMAGE")
+            .expect("SPACESUIT_WP005_DOCKER_IMAGE is required"),
+    )
+    .unwrap();
+    let helper_image = ContainerImage::new(
+        std::env::var("SPACESUIT_WP010_NETWORK_HELPER_IMAGE")
+            .expect("SPACESUIT_WP010_NETWORK_HELPER_IMAGE is required"),
+    )
+    .unwrap();
+    let private_engine = DockerPrivateEnginePlan::docker_desktop_rootless_dind(
+        ContainerImage::new(
+            std::env::var("SPACESUIT_WP011_PRIVATE_ENGINE_IMAGE")
+                .expect("SPACESUIT_WP011_PRIVATE_ENGINE_IMAGE is required"),
+        )
+        .unwrap(),
+        std::env::var("SPACESUIT_WP011_PRIVATE_ENGINE_STORAGE_DRIVER")
+            .expect("SPACESUIT_WP011_PRIVATE_ENGINE_STORAGE_DRIVER is required"),
+        std::env::var("SPACESUIT_WP011_PRIVATE_ENGINE_SNAPSHOTTER")
+            .ok()
+            .filter(|value| !value.is_empty()),
+    )
+    .unwrap();
+    let serial = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let owner_a = Id::new(format!("wp013-a-{serial}")).unwrap();
+    let owner_b = Id::new(format!("wp013-b-{serial}")).unwrap();
+    let nonce_a = Id::new("creation-a").unwrap();
+    let nonce_b = Id::new("creation-b").unwrap();
+    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let plans_a = wp013_network_plans(helper_image.digest(), "a");
+    let plans_b = wp013_network_plans(helper_image.digest(), "b");
+    let services_a = HostPolicyServices::start(&plans_a.policy).unwrap();
+    let services_b = HostPolicyServices::start(&plans_b.policy).unwrap();
+    let request_a = wp013_environment_request(
+        &target,
+        owner_a.clone(),
+        Id::new("environment-a").unwrap(),
+        nonce_a.clone(),
+        "workspace-a",
+        image.clone(),
+        private_engine.clone(),
+        helper_image.clone(),
+        plans_a.clone(),
+        &services_a,
+        "a",
+    );
+    let request_b = wp013_environment_request(
+        &target,
+        owner_b.clone(),
+        Id::new("environment-b").unwrap(),
+        nonce_b.clone(),
+        "workspace-b",
+        image,
+        private_engine,
+        helper_image,
+        plans_b.clone(),
+        &services_b,
+        "b",
+    );
+
+    let temporary = std::env::temp_dir().join(format!("spacesuit-wp013-smoke-{serial}"));
+    fs::create_dir(&temporary).unwrap();
+    let mut journal_a = Journal::open(temporary.join("environment-a.jsonl")).unwrap();
+    let mut journal_b = Journal::open(temporary.join("environment-b.jsonl")).unwrap();
+    let mut provider_a = DockerFoundationProvider::new(target.clone());
+    let mut provider_b = DockerFoundationProvider::new(target);
+    let mut cleanup_a = OwnedCleanup::new(context.clone(), owner_a.clone(), nonce_a.clone());
+    let mut cleanup_b = OwnedCleanup::new(context.clone(), owner_b.clone(), nonce_b.clone());
+
+    let environment_a = networked_workspace_response(invoke_operation(
+        &mut provider_a,
+        &mut journal_a,
+        "ensure-wp013-a",
+        "ensure-wp013-environment-a",
+        DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(request_a)),
+    ));
+    let environment_b = networked_workspace_response(invoke_operation(
+        &mut provider_b,
+        &mut journal_b,
+        "ensure-wp013-b",
+        "ensure-wp013-environment-b",
+        DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(request_b)),
+    ));
+    cleanup_a.track(&environment_a.resources);
+    cleanup_b.track(&environment_b.resources);
+    let mut admission_a = AdmissionSupervisor::from_journal(journal_a.records());
+    let mut admission_b = AdmissionSupervisor::from_journal(journal_b.records());
+    open_wp013_network_admission(
+        &mut provider_a,
+        &mut journal_a,
+        &environment_a,
+        &plans_a.policy,
+        &services_a,
+        &mut admission_a,
+        "a",
+    );
+    open_wp013_network_admission(
+        &mut provider_b,
+        &mut journal_b,
+        &environment_b,
+        &plans_b.policy,
+        &services_b,
+        &mut admission_b,
+        "b",
+    );
+
+    let a = &environment_a.resources;
+    let b = &environment_b.resources;
+    assert!(a.running && b.running);
+    assert_ne!(a.owner_id, b.owner_id);
+    assert_ne!(a.environment_id, b.environment_id);
+    assert_ne!(a.workspace_id, b.workspace_id);
+    assert_ne!(a.creation_nonce, b.creation_nonce);
+    assert_ne!(a.container_name, b.container_name);
+    assert_ne!(a.volume_name, b.volume_name);
+    assert_ne!(a.network_name, b.network_name);
+    let subnet_a = docker_network_subnet(&context, a.network_name.as_deref().unwrap());
+    let subnet_b = docker_network_subnet(&context, b.network_name.as_deref().unwrap());
+    assert_ne!(subnet_a, subnet_b);
+    assert!(subnet_a.starts_with("198.18.") && subnet_a.ends_with("/28"));
+    assert!(subnet_b.starts_with("198.18.") && subnet_b.ends_with("/28"));
+    assert_ne!(a.container_ownership, b.container_ownership);
+    assert_ne!(a.volume_ownership, b.volume_ownership);
+    assert_ne!(a.network_ownership, b.network_ownership);
+    assert_ne!(
+        environment_a.receipt.receipt_id,
+        environment_b.receipt.receipt_id
+    );
+    let engine_a = a.private_engine.as_ref().unwrap();
+    let engine_b = b.private_engine.as_ref().unwrap();
+    assert!(engine_a.running && engine_b.running);
+    assert_ne!(engine_a.container_name, engine_b.container_name);
+    assert_ne!(engine_a.state_volume_name, engine_b.state_volume_name);
+    assert_ne!(engine_a.socket_volume_name, engine_b.socket_volume_name);
+    assert_ne!(engine_a.container_ownership, engine_b.container_ownership);
+    assert_ne!(
+        engine_a.state_volume_ownership,
+        engine_b.state_volume_ownership
+    );
+    assert_ne!(
+        engine_a.socket_volume_ownership,
+        engine_b.socket_volume_ownership
+    );
+
+    for (provider, journal, operation, resources, value) in [
+        (
+            &mut provider_a,
+            &mut journal_a,
+            "write-wp013-a",
+            a.clone(),
+            "environment-a",
+        ),
+        (
+            &mut provider_b,
+            &mut journal_b,
+            "write-wp013-b",
+            b.clone(),
+            "environment-b",
+        ),
+    ] {
+        let written = exec(
+            provider,
+            journal,
+            operation,
+            resources,
+            [
+                "sh",
+                "-c",
+                &format!("printf %s {value} > /workspace/isolation-sentinel"),
+            ],
+        );
+        assert_eq!(written.exit_code, Some(0));
+    }
+    for (provider, journal, operation, resources, expected) in [
+        (
+            &mut provider_a,
+            &mut journal_a,
+            "read-wp013-a",
+            a.clone(),
+            b"environment-a".as_slice(),
+        ),
+        (
+            &mut provider_b,
+            &mut journal_b,
+            "read-wp013-b",
+            b.clone(),
+            b"environment-b".as_slice(),
+        ),
+    ] {
+        let read = exec(
+            provider,
+            journal,
+            operation,
+            resources,
+            ["cat", "/workspace/isolation-sentinel"],
+        );
+        assert_eq!(read.exit_code, Some(0));
+        assert_eq!(read.stdout, expected);
+    }
+
+    let stopped_a = workspace_response(invoke_operation(
+        &mut provider_a,
+        &mut journal_a,
+        "stop-wp013-a",
+        "stop-wp013-environment-a",
+        DockerFoundationRequest::Stop(a.clone()),
+    ));
+    let removed_a = cleanup_response(invoke_operation(
+        &mut provider_a,
+        &mut journal_a,
+        "remove-wp013-a",
+        "remove-wp013-environment-a",
+        DockerFoundationRequest::Remove(
+            RemoveWorkspaceRequest::new(
+                stopped_a,
+                Id::new("remove-wp013-a").unwrap(),
+                [
+                    DockerCleanupScope::Compute,
+                    DockerCleanupScope::Workspace,
+                    DockerCleanupScope::Engine,
+                ],
+            )
+            .unwrap(),
+        ),
+    ));
+    assert_eq!(removed_a.owner_id, owner_a);
+    drop(services_a);
+    for kind in [
+        ResourceKind::Container,
+        ResourceKind::Volume,
+        ResourceKind::Network,
+    ] {
+        assert!(list_owned(&context, kind, &owner_a, &nonce_a).is_empty());
+    }
+
+    let unchanged_b = workspace_response(invoke_operation(
+        &mut provider_b,
+        &mut journal_b,
+        "inspect-wp013-b",
+        "inspect-wp013-environment-b",
+        DockerFoundationRequest::Inspect(b.clone()),
+    ));
+    assert_eq!(unchanged_b, *b);
+    assert!(services_b.is_healthy());
+    assert!(admission_b.allows(WorkloadGate::AttachOrExec));
+    let read_b = exec(
+        &mut provider_b,
+        &mut journal_b,
+        "read-wp013-b-after-a-cleanup",
+        unchanged_b.clone(),
+        ["cat", "/workspace/isolation-sentinel"],
+    );
+    assert_eq!(read_b.stdout, b"environment-b");
+
+    let stopped_b = workspace_response(invoke_operation(
+        &mut provider_b,
+        &mut journal_b,
+        "stop-wp013-b",
+        "stop-wp013-environment-b",
+        DockerFoundationRequest::Stop(unchanged_b),
+    ));
+    let removed_b = cleanup_response(invoke_operation(
+        &mut provider_b,
+        &mut journal_b,
+        "remove-wp013-b",
+        "remove-wp013-environment-b",
+        DockerFoundationRequest::Remove(
+            RemoveWorkspaceRequest::new(
+                stopped_b,
+                Id::new("remove-wp013-b").unwrap(),
+                [
+                    DockerCleanupScope::Compute,
+                    DockerCleanupScope::Workspace,
+                    DockerCleanupScope::Engine,
+                ],
+            )
+            .unwrap(),
+        ),
+    ));
+    assert_eq!(removed_b.owner_id, owner_b);
+    drop(services_b);
+    for (owner, nonce) in [(&owner_a, &nonce_a), (&owner_b, &nonce_b)] {
+        for kind in [
+            ResourceKind::Container,
+            ResourceKind::Volume,
+            ResourceKind::Network,
+        ] {
+            assert!(list_owned(&context, kind, owner, nonce).is_empty());
+        }
+    }
+
+    drop(provider_a);
+    drop(provider_b);
+    drop(journal_a);
+    drop(journal_b);
+    cleanup_a.finish();
+    cleanup_b.finish();
+    fs::remove_dir_all(temporary).unwrap();
+}
+
+#[test]
 #[ignore = "requires SPACESUIT_WP008_DOCKER_IMAGE and an explicitly selected local Docker context"]
 fn native_docker_publishes_codex_authentication_one_way_and_atomically() {
     let context = std::env::var("SPACESUIT_WP008_DOCKER_CONTEXT")
@@ -1612,14 +1920,144 @@ fn exec<const N: usize>(
 }
 
 fn local_plan() -> WorkspacePlan {
+    local_plan_with_id("workspace-1")
+}
+
+fn local_plan_with_id(workspace_id: &str) -> WorkspacePlan {
     serde_json::from_value(json!({
-        "workspaceId": "workspace-1",
+        "workspaceId": workspace_id,
         "runtimePath": "/workspace",
         "creation": {"mode": "local-only", "initialBranch": "main"},
         "durability": "durable",
         "pushPolicy": "disabled-until-user-configures"
     }))
     .unwrap()
+}
+
+fn wp013_network_plans(helper_image_digest: Digest, label: &str) -> CompiledNetworkControlPlans {
+    let mut plans = wp010_network_plans(helper_image_digest);
+    let policy_id = NetworkId::new(format!("wp013-{label}-network-policy")).unwrap();
+    let origin_id = NetworkId::new(format!("wp013-{label}-primary-runtime")).unwrap();
+    plans.policy.policy_id = policy_id.clone();
+    plans.policy.input.plan_fingerprint = Digest::of_text(&format!("wp013-{label}-network-plan"));
+    plans.policy.input.governed_origins[0].origin_id = origin_id.clone();
+    plans.policy.input.governed_origins[0].ownership_id =
+        NetworkId::new(format!("wp013-{label}-owner")).unwrap();
+    plans.policy.input.governed_origins[0].control_handle =
+        NetworkId::new(format!("wp013-{label}-primary-container")).unwrap();
+    plans.policy.rules[0].origin_ids = vec![origin_id];
+    plans.gateway.policy_id = policy_id.clone();
+    plans.gateway.gateway_id = NetworkId::new(format!("wp013-{label}-gateway")).unwrap();
+    plans.gateway.resolver_id = NetworkId::new(format!("wp013-{label}-resolver")).unwrap();
+    plans.publications.policy_id = policy_id;
+    plans.policy.validate().unwrap();
+    plans.gateway.validate().unwrap();
+    plans
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wp013_environment_request(
+    target: &DockerTarget,
+    owner: Id,
+    environment: Id,
+    nonce: Id,
+    workspace_id: &str,
+    image: ContainerImage,
+    private_engine: DockerPrivateEnginePlan,
+    helper_image: ContainerImage,
+    plans: CompiledNetworkControlPlans,
+    services: &HostPolicyServices,
+    label: &str,
+) -> EnsureNetworkedWorkspaceRequest {
+    let supervisor_identity = image.admission_supervisor_identity();
+    let workspace = EnsureWorkspaceRequest::new(
+        owner,
+        environment,
+        nonce,
+        image,
+        "developer",
+        PreparedWorkspace::Local(local_plan_with_id(workspace_id)),
+    )
+    .unwrap()
+    .with_private_engine(
+        target,
+        DockerHostEngineRequest::deny(),
+        DockerEngineDurability::Ephemeral,
+        private_engine,
+    )
+    .unwrap();
+    EnsureNetworkedWorkspaceRequest::new(
+        workspace,
+        plans,
+        services.binding().clone(),
+        helper_image,
+        NetworkAdmissionEvidence {
+            admission_nonce_digest: Digest::of_text(&format!("wp013-{label}-admission-nonce")),
+            supervisor_identity_digest: supervisor_identity,
+            tls_evidence_id: Id::new(format!("wp013-{label}-tls-evidence")).unwrap(),
+            observed_at: Timestamp::new(jiff::Timestamp::now().to_string()).unwrap(),
+        },
+    )
+    .unwrap()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_wp013_network_admission(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut Journal,
+    networked: &spacesuit_provider_docker::DockerNetworkedWorkspace,
+    policy: &NetworkPolicyPlan,
+    services: &HostPolicyServices,
+    admission: &mut AdmissionSupervisor,
+    label: &str,
+) {
+    let model = provider
+        .run_uncredentialed_network_probe(
+            networked,
+            UncredentialedNetworkProbe::ManagedTls(
+                spacesuit_core::network_control::DnsName::new("api.openai.com").unwrap(),
+            ),
+        )
+        .unwrap();
+    let authentication = provider
+        .run_uncredentialed_network_probe(
+            networked,
+            UncredentialedNetworkProbe::ManagedTls(
+                spacesuit_core::network_control::DnsName::new("auth.openai.com").unwrap(),
+            ),
+        )
+        .unwrap();
+    let unknown_name = provider
+        .run_uncredentialed_network_probe(
+            networked,
+            UncredentialedNetworkProbe::DeniedDns(
+                spacesuit_core::network_control::DnsName::new("example.com").unwrap(),
+            ),
+        )
+        .unwrap();
+    let direct_ip = provider
+        .run_uncredentialed_network_probe(
+            networked,
+            UncredentialedNetworkProbe::DeniedTlsAddress(
+                spacesuit_core::network_control::IpAddress::parse("ipv4", "1.1.1.1").unwrap(),
+            ),
+        )
+        .unwrap();
+    assert_eq!(model.exit_code, Some(0));
+    assert_eq!(authentication.exit_code, Some(0));
+    assert_ne!(unknown_name.exit_code, Some(0));
+    assert_ne!(direct_ip.exit_code, Some(0));
+    let verification = wp010_reference_fixture_verification(policy, &networked.receipt, true, true);
+    provider
+        .open_network_admission(
+            Id::new(format!("open-wp013-{label}-admission")).unwrap(),
+            networked,
+            &verification,
+            services.health_handle(),
+            admission,
+            journal,
+        )
+        .unwrap();
 }
 
 fn wp010_network_plans(helper_image_digest: Digest) -> CompiledNetworkControlPlans {
@@ -1939,6 +2377,29 @@ fn docker_container_running(context: &str, name: &str) -> bool {
         .ok()
         .filter(|output| output.status.success())
         .is_some_and(|output| output.stdout == b"true\n" || output.stdout == b"true\r\n")
+}
+
+fn docker_network_subnet(context: &str, name: &str) -> String {
+    let output = Command::new("docker")
+        .args([
+            "--context",
+            context,
+            "network",
+            "inspect",
+            "--format",
+            "{{json .IPAM.Config}}",
+            name,
+        ])
+        .output()
+        .expect("Docker network inspection starts");
+    assert!(output.status.success());
+    let config: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+    config
+        .first()
+        .and_then(|value| value.get("Subnet"))
+        .and_then(serde_json::Value::as_str)
+        .expect("owned Docker network has one subnet")
+        .to_owned()
 }
 
 fn replay_network_denials_from_private_engine_workload(
