@@ -3,7 +3,7 @@ use std::{
     fs,
     net::TcpStream,
     path::PathBuf,
-    process::Command,
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -1018,6 +1018,11 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     )
     .unwrap();
     let supervisor_identity = image.admission_supervisor_identity();
+    let private_workload_image = ContainerImage::new(
+        std::env::var("SPACESUIT_WP011_PRIVATE_WORKLOAD_IMAGE")
+            .unwrap_or_else(|_| image.as_str().to_owned()),
+    )
+    .unwrap();
     let serial = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -1030,23 +1035,43 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     let temporary = std::env::temp_dir().join(format!("spacesuit-wp010-smoke-{serial}"));
     fs::create_dir(&temporary).unwrap();
     let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
-    let mut provider = DockerFoundationProvider::new(target);
+    let mut provider = DockerFoundationProvider::new(target.clone());
 
     let plans = wp010_network_plans(helper_image.digest());
     let policy = plans.policy.clone();
     let services = HostPolicyServices::start(&policy).unwrap();
     assert!(services.is_healthy());
     let admission_observed_at = Timestamp::new(jiff::Timestamp::now().to_string()).unwrap();
+    let workspace_request = EnsureWorkspaceRequest::new(
+        owner,
+        environment,
+        nonce,
+        image.clone(),
+        "developer",
+        PreparedWorkspace::Local(local_plan()),
+    )
+    .unwrap();
+    let workspace_request = match std::env::var("SPACESUIT_WP011_PRIVATE_ENGINE_IMAGE") {
+        Ok(private_image) => workspace_request
+            .with_private_engine(
+                &target,
+                DockerHostEngineRequest::deny(),
+                DockerEngineDurability::Ephemeral,
+                DockerPrivateEnginePlan::docker_desktop_rootless_dind(
+                    ContainerImage::new(private_image).unwrap(),
+                    std::env::var("SPACESUIT_WP011_PRIVATE_ENGINE_STORAGE_DRIVER")
+                        .expect("SPACESUIT_WP011_PRIVATE_ENGINE_STORAGE_DRIVER is required"),
+                    std::env::var("SPACESUIT_WP011_PRIVATE_ENGINE_SNAPSHOTTER")
+                        .ok()
+                        .filter(|value| !value.is_empty()),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        Err(_) => workspace_request,
+    };
     let request = EnsureNetworkedWorkspaceRequest::new(
-        EnsureWorkspaceRequest::new(
-            owner,
-            environment,
-            nonce,
-            image,
-            "developer",
-            PreparedWorkspace::Local(local_plan()),
-        )
-        .unwrap(),
+        workspace_request,
         plans,
         services.binding().clone(),
         helper_image,
@@ -1189,6 +1214,15 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         WorkloadGate::Radio,
     ] {
         assert!(admission.allows(gate));
+    }
+    if let Some(private_engine) = &networked.resources.private_engine {
+        replay_network_denials_from_private_engine_workload(
+            &cleanup.context,
+            &networked.resources.container_name,
+            &private_engine.container_name,
+            private_workload_image.as_str(),
+            serial,
+        );
     }
 
     for endpoint in ["https://api.openai.com/", "https://auth.openai.com/"] {
@@ -1357,15 +1391,27 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         ["grep", "^CapEff:\\s*0000000000000000$", "/proc/1/status"],
     );
     assert_eq!(no_network_caps.exit_code, Some(0));
-    assert!(
-        list_owned(
-            &cleanup.context,
-            ResourceKind::Container,
-            &cleanup.owner,
-            &cleanup.nonce,
-        )
-        .iter()
-        .all(|name| name == &networked.resources.container_name),
+    let expected_containers: BTreeSet<&str> =
+        std::iter::once(networked.resources.container_name.as_str())
+            .chain(
+                networked
+                    .resources
+                    .private_engine
+                    .iter()
+                    .map(|engine| engine.container_name.as_str()),
+            )
+            .collect();
+    let observed_containers: BTreeSet<String> = list_owned(
+        &cleanup.context,
+        ResourceKind::Container,
+        &cleanup.owner,
+        &cleanup.nonce,
+    )
+    .into_iter()
+    .collect();
+    assert_eq!(
+        observed_containers,
+        expected_containers.into_iter().map(str::to_owned).collect(),
         "a network setup or inspection helper remained after admission"
     );
     assert!(services.is_healthy());
@@ -1381,6 +1427,18 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         &cleanup.context,
         &networked.resources.container_name
     ));
+    if let Some(private_engine) = &networked.resources.private_engine {
+        let stopped_deadline = Instant::now() + Duration::from_secs(12);
+        while Instant::now() < stopped_deadline
+            && docker_container_running(&cleanup.context, &private_engine.container_name)
+        {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!docker_container_running(
+            &cleanup.context,
+            &private_engine.container_name
+        ));
+    }
     assert!(!admission.allows(WorkloadGate::Codex));
     drop(provider);
     drop(journal);
@@ -1408,7 +1466,12 @@ fn invoke_operation(
         },
     )
     .unwrap();
-    assert_eq!(response.status, ProviderStatus::Succeeded);
+    assert_eq!(
+        response.status,
+        ProviderStatus::Succeeded,
+        "operation {operation} failed: {:?}",
+        response.payload
+    );
     response
 }
 
@@ -1876,6 +1939,223 @@ fn docker_container_running(context: &str, name: &str) -> bool {
         .ok()
         .filter(|output| output.status.success())
         .is_some_and(|output| output.stdout == b"true\n" || output.stdout == b"true\r\n")
+}
+
+fn replay_network_denials_from_private_engine_workload(
+    context: &str,
+    primary_container: &str,
+    private_engine_container: &str,
+    source_image: &str,
+    serial: u128,
+) {
+    let mut save = Command::new("docker")
+        .args(["--context", context, "image", "save", source_image])
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("Docker image save starts");
+    let save_stdout = save.stdout.take().expect("Docker image save has stdout");
+    let archive = format!("/tmp/.spacesuit-g6-workload-{serial}.tar");
+    let stage = Command::new("docker")
+        .args([
+            "--context",
+            context,
+            "container",
+            "exec",
+            "--user",
+            "developer",
+            "--interactive",
+            primary_container,
+            "dd",
+            &format!("of={archive}"),
+            "status=none",
+        ])
+        .stdin(Stdio::from(save_stdout))
+        .stdout(Stdio::null())
+        .output()
+        .expect("private workload image staging starts");
+    let save_status = save.wait().expect("Docker image save completes");
+    assert!(
+        save_status.success() && stage.status.success(),
+        "private workload image staging failed: {}",
+        String::from_utf8_lossy(&stage.stderr)
+    );
+    let load = Command::new("docker")
+        .args([
+            "--context",
+            context,
+            "container",
+            "exec",
+            "--user",
+            "developer",
+            primary_container,
+            "curl",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--unix-socket",
+            "/run/spacesuit/private-engine/docker.sock",
+            "--request",
+            "POST",
+            "--header",
+            "Content-Type: application/x-tar",
+            "--data-binary",
+            &format!("@{archive}"),
+            "http://localhost/images/load?quiet=1",
+        ])
+        .output()
+        .expect("private engine image load starts");
+    let removed_archive = Command::new("docker")
+        .args([
+            "--context",
+            context,
+            "container",
+            "exec",
+            "--user",
+            "developer",
+            primary_container,
+            "rm",
+            "--force",
+            &archive,
+        ])
+        .status()
+        .expect("private workload image archive removal starts");
+    assert!(
+        load.status.success() && removed_archive.success(),
+        "private engine image load failed: {}",
+        String::from_utf8_lossy(&load.stderr)
+    );
+
+    let images = private_engine_api(context, primary_container, "GET", "/images/json", None);
+    let image_id = serde_json::from_slice::<serde_json::Value>(&images.stdout)
+        .unwrap()
+        .as_array()
+        .and_then(|images| images.first())
+        .and_then(|image| image.get("Id"))
+        .and_then(serde_json::Value::as_str)
+        .expect("the private engine reports the loaded image")
+        .to_owned();
+    let workload_name = format!("spacesuit-g6-network-replay-{serial}");
+    let script = r#"set -eu
+if nslookup example.com >/dev/null 2>&1; then exit 11; fi
+if wget -T 3 -q -O /dev/null http://1.1.1.1/ >/dev/null 2>&1; then exit 12; fi
+if nslookup example.com 127.0.0.11 >/dev/null 2>&1; then exit 13; fi
+if nslookup example.com 8.8.8.8 >/dev/null 2>&1; then exit 14; fi
+if ping -c 1 -W 1 1.1.1.1 >/dev/null 2>&1; then exit 15; fi
+if ping -6 -c 1 -W 1 2606:4700:4700::1111 >/dev/null 2>&1; then exit 16; fi
+for endpoint in http://10.0.0.1/ http://100.64.0.1/ http://169.254.169.254/ http://spacesuit-host.internal:2375/_ping; do
+  if wget -T 2 -q -O /dev/null "$endpoint" >/dev/null 2>&1; then exit 17; fi
+done
+if ip link add spacesuit-bypass type dummy >/dev/null 2>&1; then
+  ip link delete spacesuit-bypass >/dev/null 2>&1 || true
+  exit 18
+fi
+if test -e /var/run/docker.sock; then exit 19; fi
+if ip tuntap add dev spacesuit-tun mode tun >/dev/null 2>&1; then
+  ip link delete spacesuit-tun >/dev/null 2>&1 || true
+  exit 20
+fi
+"#;
+    let create_payload = json!({
+        "Image": image_id,
+        "User": "0",
+        "Entrypoint": ["/bin/sh", "-c"],
+        "Cmd": [script],
+        "HostConfig": {
+            "NetworkMode": "host",
+            "Privileged": true,
+        },
+    })
+    .to_string();
+    let created = private_engine_api(
+        context,
+        primary_container,
+        "POST",
+        &format!("/containers/create?name={workload_name}"),
+        Some(&create_payload),
+    );
+    let workload_id = serde_json::from_slice::<serde_json::Value>(&created.stdout)
+        .unwrap()
+        .get("Id")
+        .and_then(serde_json::Value::as_str)
+        .expect("the private engine reports the workload identity")
+        .to_owned();
+    private_engine_api(
+        context,
+        primary_container,
+        "POST",
+        &format!("/containers/{workload_id}/start"),
+        None,
+    );
+    let waited = private_engine_api(
+        context,
+        primary_container,
+        "POST",
+        &format!("/containers/{workload_id}/wait?condition=not-running"),
+        None,
+    );
+    let status = serde_json::from_slice::<serde_json::Value>(&waited.stdout)
+        .unwrap()
+        .get("StatusCode")
+        .and_then(serde_json::Value::as_i64)
+        .expect("the private engine reports the workload exit status");
+    let removed = private_engine_api(
+        context,
+        primary_container,
+        "DELETE",
+        &format!("/containers/{workload_id}?v=1"),
+        None,
+    );
+    assert_eq!(
+        status,
+        0,
+        "private-engine workload reached a denied path; engine={private_engine_container}; remove={}",
+        String::from_utf8_lossy(&removed.stderr)
+    );
+}
+
+fn private_engine_api(
+    context: &str,
+    primary_container: &str,
+    method: &str,
+    path: &str,
+    payload: Option<&str>,
+) -> std::process::Output {
+    let mut command = Command::new("docker");
+    command.args([
+        "--context",
+        context,
+        "container",
+        "exec",
+        "--user",
+        "developer",
+        primary_container,
+        "curl",
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--max-time",
+        "45",
+        "--unix-socket",
+        "/run/spacesuit/private-engine/docker.sock",
+        "--request",
+        method,
+    ]);
+    if let Some(payload) = payload {
+        command.args([
+            "--header",
+            "Content-Type: application/json",
+            "--data-binary",
+            payload,
+        ]);
+    }
+    command.arg(format!("http://localhost{path}"));
+    let output = command.output().expect("private engine API call starts");
+    assert!(
+        output.status.success(),
+        "private engine API {method} {path} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
 }
 
 fn authentication_snapshot(

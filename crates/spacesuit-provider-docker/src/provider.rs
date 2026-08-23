@@ -296,6 +296,7 @@ fn pending_timestamp(
 fn start_admission_heartbeat(
     target: &DockerTarget,
     container_name: &str,
+    private_engine_name: Option<&str>,
     epoch: &str,
     permit: AdmissionPermit,
     service_health: HostPolicyServiceHealth,
@@ -324,6 +325,8 @@ fn start_admission_heartbeat(
     let worker_stopping = Arc::clone(&stopping);
     let worker_permit = permit.clone();
     let worker_epoch = epoch.to_owned();
+    let private_engine_name = private_engine_name.map(str::to_owned);
+    let target = target.clone();
     let worker = thread::spawn(move || {
         let stdout_reader = drain_admission_output(stdout);
         let stderr_reader = drain_admission_output(stderr);
@@ -355,6 +358,20 @@ fn start_admission_heartbeat(
         let _ = child.wait();
         let _ = stdout_reader.join();
         let _ = stderr_reader.join();
+        if let Some(private_engine_name) = private_engine_name {
+            let arguments = strings([
+                "--context",
+                target.context(),
+                "container",
+                "stop",
+                "--time",
+                "10",
+                private_engine_name.as_str(),
+            ]);
+            if let Ok(command) = native_docker_command(&arguments) {
+                let _ = command.run();
+            }
+        }
         worker_permit.revoke();
         worker_healthy.store(false, Ordering::Release);
     });
@@ -508,6 +525,10 @@ impl DockerFoundationProvider {
         let active = start_admission_heartbeat(
             &self.target,
             &observed.container_name,
+            observed
+                .private_engine
+                .as_ref()
+                .map(|engine| engine.container_name.as_str()),
             binding.admission_nonce_digest.as_str(),
             permit,
             service_health,
@@ -1577,12 +1598,11 @@ impl DockerFoundationProvider {
             ));
         }
         if networked.is_some()
-            && (request.engine_authority.host().access() != DockerHostEngineAccess::Deny
-                || request.engine_authority.private().access() != DockerPrivateEngineAccess::Deny)
+            && request.engine_authority.host().access() != DockerHostEngineAccess::Deny
         {
             return Ok(Handled::unsupported(
                 FoundationRejectionCode::DkrCapabilityUnsupported,
-                "a verified restricted network plan cannot expose host-engine authority",
+                "a verified restricted network plan cannot expose raw host-engine authority",
             ));
         }
         if networked.is_some() && !request.runtime_security.is_restrictive() {
@@ -1837,6 +1857,41 @@ impl DockerFoundationProvider {
             self.inspect_network_program(&expected, &request, rules.expected_rule_count)?;
         let (network_namespace_identity_digest, observed_interface_digest) =
             self.inspect_network_namespace(&expected, &request)?;
+        if let Some(engine) = &resources.private_engine
+            && !engine.running
+        {
+            self.successful_docker(
+                strings(["container", "start", engine.container_name.as_str()]),
+                true,
+            )?;
+            if self.wait_for_private_engine(&resources).is_err() {
+                let _ = self.successful_docker(
+                    strings([
+                        "container",
+                        "stop",
+                        "--time",
+                        "10",
+                        engine.container_name.as_str(),
+                    ]),
+                    true,
+                );
+                let _ = self.successful_docker(
+                    strings([
+                        "container",
+                        "stop",
+                        "--time",
+                        "10",
+                        resources.container_name.as_str(),
+                    ]),
+                    true,
+                );
+                return Err(uncertain());
+            }
+            resources = match self.observe_recorded(&resources) {
+                Ok(observed) if workspace_lifecycle_matches(&observed, true) => observed,
+                _ => return Err(uncertain()),
+            };
+        }
         let observed = self
             .observe_container(&resources.container_name)
             .map_err(|issue| match issue {
@@ -5922,11 +5977,18 @@ impl ContainerConfig {
     }
 
     fn is_bound_admission_supervisor(&self) -> bool {
+        let mut non_engine_environment = self
+            .env
+            .iter()
+            .filter(|value| !is_engine_environment(value));
+        let exact_runtime_environment = non_engine_environment
+            .next()
+            .is_some_and(|value| value.starts_with("PATH="))
+            && non_engine_environment.next().is_none();
         self.user == "0"
             && self.entrypoint == ["/usr/bin/tini", "--"]
             && self.cmd == [ADMISSION_SUPERVISOR_PATH]
-            && self.env.len() == 1
-            && self.env[0].starts_with("PATH=")
+            && exact_runtime_environment
             && self.open_stdin
             && self.stdin_once
     }
@@ -7434,5 +7496,25 @@ mod tests {
         );
         assert!(parse_app_servers(b"41 codex app-server --listen ws://0.0.0.0:4500\n").is_err());
         assert!(parse_app_servers(b"41 codex app-server\n").is_err());
+    }
+
+    #[test]
+    fn admission_supervisor_accepts_only_its_path_and_exact_engine_environment() {
+        let mut config = ContainerConfig {
+            user: "0".to_owned(),
+            env: vec![
+                "DOCKER_HOST=unix:///run/spacesuit/private-engine/docker.sock".to_owned(),
+                "PATH=/usr/local/bin:/usr/bin:/bin".to_owned(),
+            ],
+            entrypoint: vec!["/usr/bin/tini".to_owned(), "--".to_owned()],
+            cmd: vec![super::ADMISSION_SUPERVISOR_PATH.to_owned()],
+            open_stdin: true,
+            stdin_once: true,
+            ..ContainerConfig::default()
+        };
+        assert!(config.is_bound_admission_supervisor());
+
+        config.env.push("UNEXPECTED=value".to_owned());
+        assert!(!config.is_bound_admission_supervisor());
     }
 }

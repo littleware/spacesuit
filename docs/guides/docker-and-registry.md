@@ -46,6 +46,13 @@ environment's network namespace. Spacesuit inspects the realized daemon,
 storage driver, snapshotter, privilege requirements, ownership, and lifecycle;
 it never silently switches to a broader engine mode.
 
+With restricted networking and host-engine denial, Spacesuit installs and
+verifies the outer namespace firewall before it starts the private engine. A
+private-engine workload—including a privileged workload using the engine's
+host-network mode—cannot change that outer namespace or use undeclared DNS,
+IPv4/IPv6, metadata, private-range, engine-control, or TUN paths. Loss of the
+host policy-service lease stops both the primary and private-engine containers.
+
 ## Raw and denied host access
 
 Raw access names the exact selected backend endpoint:
