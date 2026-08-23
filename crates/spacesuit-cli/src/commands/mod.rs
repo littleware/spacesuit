@@ -1,3 +1,4 @@
+mod completion;
 mod config;
 mod extensions;
 mod foundation;
@@ -40,6 +41,8 @@ enum Command {
     Open(foundation::OpenCommand),
     /// Inspect the frozen Spacesuit configuration contract.
     Config(config::ConfigCommand),
+    /// Generate native command completion from this exact command registry.
+    Completion(completion::CompletionCommand),
     /// Run the official Codex noninteractively in the selected environment.
     Codex(headless::CodexCommand),
     /// Run one literal argv in the selected environment.
@@ -78,6 +81,7 @@ impl Cli {
             Command::Init(command) => command.run().map_err(Into::into),
             Command::Open(command) => command.run().map_err(Into::into),
             Command::Config(command) => command.run().map_err(Into::into),
+            Command::Completion(command) => command.run().map_err(Into::into),
             Command::Codex(command) => command.run(),
             Command::Exec(command) => command.run().map_err(Into::into),
             Command::Policy(command) => command.run(),
@@ -103,6 +107,7 @@ impl Cli {
             Command::Open(command) => Some(command.normalize()),
             Command::Init(_)
             | Command::Config(_)
+            | Command::Completion(_)
             | Command::Codex(_)
             | Command::Exec(_)
             | Command::Policy(_)
