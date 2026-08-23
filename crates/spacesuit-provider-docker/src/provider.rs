@@ -50,9 +50,9 @@ use crate::{
     CodexInstallReceipt, DockerDaemonMode, DockerDiscovery, DockerFoundationRequest,
     DockerFoundationResponse, DockerHostArchitecture, DockerHostEngineAccess,
     DockerHostOperatingSystem, DockerNetworkedWorkspace, DockerPrivateEngineAccess,
-    DockerResourceSet, DockerRuntimeIdentity, DockerTarget, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, InstallCodexRequest,
-    UncredentialedNetworkProbe,
+    DockerPrivateEnginePlan, DockerPrivateEngineResources, DockerResourceSet,
+    DockerRuntimeIdentity, DockerTarget, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
+    FoundationRejection, FoundationRejectionCode, InstallCodexRequest, UncredentialedNetworkProbe,
 };
 
 const WORKSPACE_PATH: &str = "/workspace";
@@ -75,10 +75,19 @@ const LABEL_IDEMPOTENCY: &str = "dev.spacesuit.creation-idempotency";
 const LABEL_RESOURCE_KIND: &str = "dev.spacesuit.resource-kind";
 const LABEL_NETWORK_POLICY: &str = "dev.spacesuit.network-policy";
 const LABEL_ENGINE_AUTHORITY: &str = "dev.spacesuit.engine-authority";
+const LABEL_PRIVATE_ENGINE_PLAN: &str = "dev.spacesuit.private-engine-plan";
 const HOST_GATEWAY_NAME: &str = "host.docker.internal";
 const HOST_ENGINE_SOURCE: &str = "/var/run/docker.sock";
 const HOST_ENGINE_DESTINATION: &str = "/run/spacesuit/host-engine/docker.sock";
 const HOST_ENGINE_ENVIRONMENT: &str = "DOCKER_HOST=unix:///run/spacesuit/host-engine/docker.sock";
+const PRIVATE_ENGINE_STATE_DIRECTORY: &str = "/home/rootless/.local/share/docker";
+const PRIVATE_ENGINE_UNUSED_ROOTFUL_DIRECTORY: &str = "/var/lib/docker";
+const PRIVATE_ENGINE_RUNTIME_DIRECTORY: &str = "/run/user/1000";
+const PRIVATE_ENGINE_PRIMARY_DIRECTORY: &str = "/run/spacesuit/private-engine";
+const PRIVATE_ENGINE_SOCKET: &str = "/run/spacesuit/private-engine/docker.sock";
+const PRIVATE_ENGINE_DAEMON_SOCKET: &str = "unix:///run/user/1000/docker.sock";
+const PRIVATE_ENGINE_ENVIRONMENT: &str =
+    "DOCKER_HOST=unix:///run/spacesuit/private-engine/docker.sock";
 const POLICY_RESOLVER_ADDRESS: &str = "198.19.0.53";
 const ADMISSION_SUPERVISOR_PATH: &str = "/usr/local/bin/spacesuit-admission-supervisor";
 const ADMISSION_SUPERVISOR_STATUS: &str = "/run/spacesuit/admission-supervisor";
@@ -902,10 +911,15 @@ impl DockerFoundationProvider {
         process: &AppServerProcess,
     ) -> Result<DockerProxyConnection, ProviderFailure> {
         let resources = match self.observe_recorded(recorded) {
-            Ok(resources) if resources.running => resources,
-            Ok(_) | Err(ObservationIssue::Mismatch) => return Err(provider_contract()),
+            Ok(resources) => resources,
+            Err(ObservationIssue::Mismatch) => return Err(provider_contract()),
             Err(ObservationIssue::Failure(failure)) => return Err(failure),
         };
+        if !workspace_lifecycle_matches(&resources, true)
+            || !self.private_engine_ready(&resources)?
+        {
+            return Err(provider_contract());
+        }
         if !self.require_network_admission(&resources)? {
             return Err(provider_contract());
         }
@@ -1027,10 +1041,15 @@ impl DockerFoundationProvider {
         &mut self,
         recorded: &DockerResourceSet,
     ) -> Result<DockerResourceSet, ProviderFailure> {
-        match self.observe_recorded(recorded) {
-            Ok(resources) if resources.running => Ok(resources),
-            Ok(_) | Err(ObservationIssue::Mismatch) => Err(provider_contract()),
-            Err(ObservationIssue::Failure(failure)) => Err(failure),
+        let resources = match self.observe_recorded(recorded) {
+            Ok(resources) => resources,
+            Err(ObservationIssue::Mismatch) => return Err(provider_contract()),
+            Err(ObservationIssue::Failure(failure)) => return Err(failure),
+        };
+        if workspace_lifecycle_matches(&resources, true) && self.private_engine_ready(&resources)? {
+            Ok(resources)
+        } else {
+            Err(provider_contract())
         }
     }
 
@@ -1201,14 +1220,23 @@ impl DockerFoundationProvider {
                 "closed host-engine mediation is not available in this provider build",
             ));
         }
-        if request.engine_authority.private().access() == DockerPrivateEngineAccess::Allow {
-            return Ok(Handled::unsupported(
-                FoundationRejectionCode::DkrCapabilityUnsupported,
-                "an exact environment-private engine mechanism is not available in this provider build",
+        let private_engine_valid = match (
+            request.engine_authority.private().access(),
+            request.private_engine.as_ref(),
+        ) {
+            (DockerPrivateEngineAccess::Deny, None) => true,
+            (DockerPrivateEngineAccess::Allow, Some(plan)) => plan.validate().is_ok(),
+            _ => false,
+        };
+        if !private_engine_valid {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrContractMismatch,
+                "private-engine authority and exact mechanism plan do not agree",
             ));
         }
         if networked.is_some()
-            && request.engine_authority.host().access() != DockerHostEngineAccess::Deny
+            && (request.engine_authority.host().access() != DockerHostEngineAccess::Deny
+                || request.engine_authority.private().access() != DockerPrivateEngineAccess::Deny)
         {
             return Ok(Handled::unsupported(
                 FoundationRejectionCode::DkrCapabilityUnsupported,
@@ -1266,12 +1294,37 @@ impl DockerFoundationProvider {
             ExpectedWorkspace::new(&self.target, metadata, &request, workspace_id, plan_digest)?
         };
 
+        if let Some(private_engine) = &expected.private_engine
+            && !self.image_exists(private_engine.plan.image.as_str())?
+        {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "the exact private-engine image is not present; Spacesuit never pulls it implicitly",
+            ));
+        }
+
         let volume_exists = self.volume_exists(&expected.volume_name)?;
         let container_exists = self.container_exists(&expected.container_name)?;
         let network_exists = match &expected.network {
             Some(network) => self.network_exists(&network.name)?,
             None => false,
         };
+        let private_presence = match &expected.private_engine {
+            Some(engine) => Some((
+                self.volume_exists(&engine.state_volume_name)?,
+                self.volume_exists(&engine.socket_volume_name)?,
+                self.container_exists(&engine.container_name)?,
+            )),
+            None => None,
+        };
+        if private_presence.is_some_and(|(state, socket, engine)| {
+            state != socket || socket != engine || engine != container_exists
+        }) {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrOwnershipMismatch,
+                "the private-engine resource set is partial and requires owned recovery",
+            ));
+        }
         if container_exists && !volume_exists {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrOwnershipMismatch,
@@ -1341,6 +1394,15 @@ impl DockerFoundationProvider {
             }
         }
 
+        if let Some(private_engine) = &expected.private_engine {
+            self.create_private_engine_volumes(private_engine)?;
+            self.initialize_private_engine_volumes(private_engine)?;
+            match self.observe_private_engine_volumes(private_engine, true) {
+                Ok(_) => {}
+                Err(_) => return Err(uncertain()),
+            }
+        }
+
         if self.container_exists(&expected.helper_name)? {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrOwnershipMismatch,
@@ -1349,6 +1411,9 @@ impl DockerFoundationProvider {
         }
         self.initialize_local_git(&expected)?;
         self.create_primary_container(&expected)?;
+        if let Some(private_engine) = &expected.private_engine {
+            self.create_private_engine_container(&expected, private_engine)?;
+        }
         let resources = match self.observe_expected(&expected, true) {
             Ok(resources) => resources,
             Err(_) => return Err(uncertain()),
@@ -1503,27 +1568,136 @@ impl DockerFoundationProvider {
         if observed.network_name.is_some() {
             self.close_network_admission(&observed.container_name);
         }
-        if observed.running == running {
+        if workspace_lifecycle_matches(&observed, running) {
             return Handled::success(DockerFoundationResponse::Workspace(Box::new(observed)));
         }
-        let arguments = if running {
-            vec!["container", "start", observed.container_name.as_str()]
+        if running {
+            if !observed.running {
+                self.successful_docker(
+                    strings(["container", "start", observed.container_name.as_str()]),
+                    true,
+                )?;
+            }
+            if let Some(engine) = &observed.private_engine {
+                if !engine.running {
+                    self.successful_docker(
+                        strings(["container", "start", engine.container_name.as_str()]),
+                        true,
+                    )?;
+                }
+                if self.wait_for_private_engine(&observed).is_err() {
+                    let _ = self.successful_docker(
+                        strings([
+                            "container",
+                            "stop",
+                            "--time",
+                            "10",
+                            engine.container_name.as_str(),
+                        ]),
+                        true,
+                    );
+                    let _ = self.successful_docker(
+                        strings([
+                            "container",
+                            "stop",
+                            "--time",
+                            "10",
+                            observed.container_name.as_str(),
+                        ]),
+                        true,
+                    );
+                    return Err(uncertain());
+                }
+            }
         } else {
-            vec![
-                "container",
-                "stop",
-                "--time",
-                "10",
-                observed.container_name.as_str(),
-            ]
-        };
-        self.successful_docker(strings(arguments), true)?;
+            if let Some(engine) = &observed.private_engine
+                && engine.running
+            {
+                self.successful_docker(
+                    strings([
+                        "container",
+                        "stop",
+                        "--time",
+                        "10",
+                        engine.container_name.as_str(),
+                    ]),
+                    true,
+                )?;
+            }
+            if observed.running {
+                self.successful_docker(
+                    strings([
+                        "container",
+                        "stop",
+                        "--time",
+                        "10",
+                        observed.container_name.as_str(),
+                    ]),
+                    true,
+                )?;
+            }
+        }
         match self.observe_recorded(&observed) {
-            Ok(resources) if resources.running == running => {
+            Ok(resources) if workspace_lifecycle_matches(&resources, running) => {
                 Handled::success(DockerFoundationResponse::Workspace(Box::new(resources)))
             }
             _ => Err(uncertain()),
         }
+    }
+
+    fn wait_for_private_engine(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<(), ProviderFailure> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if self.private_engine_ready(resources)? {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(uncertain());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn private_engine_ready(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<bool, ProviderFailure> {
+        let Some(engine) = &resources.private_engine else {
+            return Ok(true);
+        };
+        let info = self.docker(strings([
+            "container",
+            "exec",
+            engine.container_name.as_str(),
+            "docker",
+            "--host",
+            PRIVATE_ENGINE_DAEMON_SOCKET,
+            "info",
+            "--format",
+            "{{json .}}",
+        ]))?;
+        if info.exit_code != Some(0) {
+            return Ok(false);
+        }
+        let info: EngineInfo =
+            serde_json::from_slice(&info.stdout).map_err(|_| provider_contract())?;
+        if !engine_info_matches_private_plan(&info, &engine.plan)? {
+            return Err(provider_contract());
+        }
+        let socket = self.docker(strings([
+            "container",
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "test",
+            "-S",
+            PRIVATE_ENGINE_SOCKET,
+        ]))?;
+        Ok(socket.exit_code == Some(0))
     }
 
     fn captured_exec(&mut self, request: CapturedExecRequest) -> Result<Handled, ProviderFailure> {
@@ -1537,10 +1711,16 @@ impl DockerFoundationProvider {
             }
             Err(ObservationIssue::Failure(failure)) => return Err(failure),
         };
-        if !resources.running {
+        if !workspace_lifecycle_matches(&resources, true) {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrContractMismatch,
-                "container exec requires the proven primary container to be running",
+                "container exec requires the proven environment lifecycle to be running",
+            ));
+        }
+        if resources.private_engine.is_some() && !self.private_engine_ready(&resources)? {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrContractMismatch,
+                "container exec requires the exact private engine to be ready",
             ));
         }
         if !self.require_network_admission(&resources)? {
@@ -1893,10 +2073,16 @@ impl DockerFoundationProvider {
             }
             Err(ObservationIssue::Failure(failure)) => return Err(failure),
         };
-        if !resources.running {
+        if !workspace_lifecycle_matches(&resources, true) {
             return Ok(Err(Handled::rejected(
                 FoundationRejectionCode::DkrContractMismatch,
-                format!("{operation} requires the proven primary container to be running"),
+                format!("{operation} requires the proven environment lifecycle to be running"),
+            )));
+        }
+        if !self.private_engine_ready(&resources)? {
+            return Ok(Err(Handled::rejected(
+                FoundationRejectionCode::DkrContractMismatch,
+                format!("{operation} requires the exact private engine to be ready"),
             )));
         }
         Ok(Ok(resources))
@@ -2142,6 +2328,25 @@ impl DockerFoundationProvider {
         )
     }
 
+    fn image_exists(&mut self, image: &str) -> Result<bool, ProviderFailure> {
+        let outcome = self.docker(strings([
+            "image",
+            "inspect",
+            "--format",
+            "{{json .Id}}",
+            image,
+        ]))?;
+        match outcome.exit_code {
+            Some(0) => {
+                let observed: String = serde_json::from_slice(trim_ascii(&outcome.stdout))
+                    .map_err(|_| provider_contract())?;
+                Ok(!observed.is_empty())
+            }
+            Some(_) => Ok(false),
+            None => Err(provider_contract()),
+        }
+    }
+
     fn named_resource_exists(
         &mut self,
         arguments: Vec<String>,
@@ -2172,6 +2377,115 @@ impl DockerFoundationProvider {
         append_labels(&mut arguments, &expected.labels);
         arguments.push(expected.name.clone());
         self.successful_docker(arguments, true).map(|_| ())
+    }
+
+    fn create_private_engine_volumes(
+        &mut self,
+        expected: &ExpectedPrivateEngine,
+    ) -> Result<(), ProviderFailure> {
+        for (name, labels) in [
+            (&expected.state_volume_name, &expected.state_volume_labels),
+            (&expected.socket_volume_name, &expected.socket_volume_labels),
+        ] {
+            let mut arguments = strings(["volume", "create", "--driver", "local"]);
+            append_labels(&mut arguments, labels);
+            arguments.push(name.clone());
+            self.successful_docker(arguments, true)?;
+        }
+        Ok(())
+    }
+
+    fn initialize_private_engine_volumes(
+        &mut self,
+        expected: &ExpectedPrivateEngine,
+    ) -> Result<(), ProviderFailure> {
+        for (kind, volume, destination) in [
+            (
+                "private-engine-state-owner",
+                expected.state_volume_name.as_str(),
+                PRIVATE_ENGINE_STATE_DIRECTORY,
+            ),
+            (
+                "private-engine-socket-owner",
+                expected.socket_volume_name.as_str(),
+                PRIVATE_ENGINE_RUNTIME_DIRECTORY,
+            ),
+        ] {
+            self.run_private_engine_volume_helper(
+                expected,
+                &format!("{kind}-mode"),
+                volume,
+                destination,
+                Some("FOWNER"),
+                "chmod",
+                &["0700", destination],
+            )?;
+            self.run_private_engine_volume_helper(
+                expected,
+                kind,
+                volume,
+                destination,
+                Some("CHOWN"),
+                "chown",
+                &["1000:1000", destination],
+            )?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_private_engine_volume_helper(
+        &mut self,
+        expected: &ExpectedPrivateEngine,
+        kind: &str,
+        volume: &str,
+        destination: &str,
+        capability: Option<&str>,
+        entrypoint: &str,
+        argv: &[&str],
+    ) -> Result<(), ProviderFailure> {
+        let helper_name = format!("{}-{kind}", expected.container_name);
+        if self.container_exists(&helper_name)? {
+            return Err(provider_contract());
+        }
+        let mut arguments = strings([
+            "container",
+            "run",
+            "--rm",
+            "--name",
+            helper_name.as_str(),
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--user",
+            "0",
+        ]);
+        if let Some(capability) = capability {
+            arguments.extend(strings(["--cap-add", capability]));
+        }
+        arguments.extend(strings([
+            "--mount",
+            &private_engine_volume_mount(volume, destination),
+        ]));
+        let mut labels = expected.container_labels.clone();
+        labels.insert(LABEL_RESOURCE_KIND.to_owned(), kind.to_owned());
+        append_labels(&mut arguments, &labels);
+        arguments.extend(strings([
+            "--entrypoint",
+            entrypoint,
+            expected.plan.image.as_str(),
+        ]));
+        arguments.extend(argv.iter().map(|value| (*value).to_owned()));
+        self.successful_docker(arguments, true)?;
+        if self.container_exists(&helper_name)? {
+            Err(uncertain())
+        } else {
+            Ok(())
+        }
     }
 
     fn observe_host_gateway(
@@ -2819,13 +3133,25 @@ impl DockerFoundationProvider {
             ]));
         }
         if expected.engine_authority.host().access() == DockerHostEngineAccess::Raw {
+            if expected.private_engine.is_none() {
+                arguments.extend(strings(["--env", HOST_ENGINE_ENVIRONMENT]));
+            }
             arguments.extend(strings([
-                "--env",
-                HOST_ENGINE_ENVIRONMENT,
                 "--group-add",
                 "0",
                 "--mount",
                 &host_engine_mount(),
+            ]));
+        }
+        if let Some(private_engine) = &expected.private_engine {
+            arguments.extend(strings([
+                "--env",
+                PRIVATE_ENGINE_ENVIRONMENT,
+                "--mount",
+                &private_engine_volume_mount(
+                    &private_engine.socket_volume_name,
+                    PRIVATE_ENGINE_PRIMARY_DIRECTORY,
+                ),
             ]));
         }
         arguments.extend(strings([
@@ -2842,6 +3168,50 @@ impl DockerFoundationProvider {
         self.successful_docker(arguments, true).map(|_| ())
     }
 
+    fn create_private_engine_container(
+        &mut self,
+        workspace: &ExpectedWorkspace,
+        engine: &ExpectedPrivateEngine,
+    ) -> Result<(), ProviderFailure> {
+        let mut arguments = strings([
+            "container",
+            "create",
+            "--pull",
+            "never",
+            "--name",
+            engine.container_name.as_str(),
+            "--network",
+            &format!("container:{}", workspace.container_name),
+            "--privileged",
+            "--security-opt",
+            "seccomp=unconfined",
+            "--restart",
+            "no",
+            "--user",
+            "1000:1000",
+            "--env",
+            "DOCKER_TLS_CERTDIR=",
+            "--mount",
+            &private_engine_volume_mount(&engine.state_volume_name, PRIVATE_ENGINE_STATE_DIRECTORY),
+            "--mount",
+            &private_engine_volume_mount(
+                &engine.socket_volume_name,
+                PRIVATE_ENGINE_RUNTIME_DIRECTORY,
+            ),
+            "--mount",
+            &format!(
+                "type=tmpfs,dst={PRIVATE_ENGINE_UNUSED_ROOTFUL_DIRECTORY},tmpfs-mode=0700,tmpfs-size=1048576"
+            ),
+        ]);
+        append_labels(&mut arguments, &engine.container_labels);
+        arguments.extend(strings([
+            engine.plan.image.as_str(),
+            "dockerd",
+            &format!("--host={PRIVATE_ENGINE_DAEMON_SOCKET}"),
+        ]));
+        self.successful_docker(arguments, true).map(|_| ())
+    }
+
     fn observe_expected(
         &mut self,
         expected: &ExpectedWorkspace,
@@ -2850,7 +3220,7 @@ impl DockerFoundationProvider {
         let volume = self
             .observe_volume(&expected.volume_name)?
             .ok_or(ObservationIssue::Mismatch)?;
-        let container = self
+        let primary_container = self
             .observe_container(&expected.container_name)?
             .ok_or(ObservationIssue::Mismatch)?;
         let network = match &expected.network {
@@ -2865,12 +3235,51 @@ impl DockerFoundationProvider {
             }
             None => None,
         };
+        let private_engine = match &expected.private_engine {
+            Some(engine) => {
+                let (state_volume, socket_volume) =
+                    self.observe_private_engine_volumes(engine, exact_creation)?;
+                let container = self
+                    .observe_container(&engine.container_name)?
+                    .ok_or(ObservationIssue::Mismatch)?;
+                if !engine.container_matches(&container, &primary_container.id, exact_creation) {
+                    return Err(ObservationIssue::Mismatch);
+                }
+                Some((state_volume, socket_volume, container))
+            }
+            None => None,
+        };
         if !expected.volume_matches(&volume, exact_creation)
-            || !expected.container_matches(&container, exact_creation)
+            || !expected.container_matches(&primary_container, exact_creation)
         {
             return Err(ObservationIssue::Mismatch);
         }
-        Ok(expected.resource_set(&volume, &container, network.as_ref()))
+        Ok(expected.resource_set(
+            &volume,
+            &primary_container,
+            network.as_ref(),
+            private_engine.as_ref(),
+        ))
+    }
+
+    fn observe_private_engine_volumes(
+        &mut self,
+        expected: &ExpectedPrivateEngine,
+        exact_creation: bool,
+    ) -> Result<(VolumeObservation, VolumeObservation), ObservationIssue> {
+        let state = self
+            .observe_volume(&expected.state_volume_name)?
+            .ok_or(ObservationIssue::Mismatch)?;
+        let socket = self
+            .observe_volume(&expected.socket_volume_name)?
+            .ok_or(ObservationIssue::Mismatch)?;
+        if expected.state_volume_matches(&state, exact_creation)
+            && expected.socket_volume_matches(&socket, exact_creation)
+        {
+            Ok((state, socket))
+        } else {
+            Err(ObservationIssue::Mismatch)
+        }
     }
 
     fn observe_recorded(
@@ -2878,6 +3287,18 @@ impl DockerFoundationProvider {
         recorded: &DockerResourceSet,
     ) -> Result<DockerResourceSet, ObservationIssue> {
         if recorded.target_fingerprint != *self.target.fingerprint()
+            || recorded
+                .engine_authority
+                .validate_for(&self.target)
+                .is_err()
+            || !matches!(
+                (
+                    recorded.engine_authority.private().access(),
+                    recorded.private_engine.as_ref(),
+                ),
+                (DockerPrivateEngineAccess::Deny, None)
+                    | (DockerPrivateEngineAccess::Allow, Some(_))
+            )
             || recorded.volume_name
                 != resource_name(
                     "workspace",
@@ -2898,7 +3319,7 @@ impl DockerFoundationProvider {
         let volume = self
             .observe_volume(&recorded.volume_name)?
             .ok_or(ObservationIssue::Mismatch)?;
-        let container = self
+        let primary_container = self
             .observe_container(&recorded.container_name)?
             .ok_or(ObservationIssue::Mismatch)?;
         let network = match (&recorded.network_name, &recorded.network_ownership) {
@@ -2909,16 +3330,72 @@ impl DockerFoundationProvider {
             (None, None) => None,
             _ => return Err(ObservationIssue::Mismatch),
         };
+        let private_engine = match &recorded.private_engine {
+            Some(engine) => {
+                if engine.container_name
+                    != resource_name(
+                        "private-engine",
+                        &recorded.owner_id,
+                        &recorded.environment_id,
+                        &recorded.workspace_id,
+                    )
+                    || engine.state_volume_name
+                        != resource_name(
+                            "private-engine-state",
+                            &recorded.owner_id,
+                            &recorded.environment_id,
+                            &recorded.workspace_id,
+                        )
+                    || engine.socket_volume_name
+                        != resource_name(
+                            "private-engine-socket",
+                            &recorded.owner_id,
+                            &recorded.environment_id,
+                            &recorded.workspace_id,
+                        )
+                {
+                    return Err(ObservationIssue::Mismatch);
+                }
+                let state_volume = self
+                    .observe_volume(&engine.state_volume_name)?
+                    .ok_or(ObservationIssue::Mismatch)?;
+                let socket_volume = self
+                    .observe_volume(&engine.socket_volume_name)?
+                    .ok_or(ObservationIssue::Mismatch)?;
+                let container = self
+                    .observe_container(&engine.container_name)?
+                    .ok_or(ObservationIssue::Mismatch)?;
+                Some((state_volume, socket_volume, container))
+            }
+            None => None,
+        };
         if !recorded_matches_volume(recorded, &volume, &self.target)
-            || !recorded_matches_container(recorded, &container, &self.target)
+            || !recorded_matches_container(recorded, &primary_container, &self.target)
             || network
                 .as_ref()
                 .is_some_and(|network| !recorded_matches_network(recorded, network, &self.target))
+            || private_engine
+                .as_ref()
+                .is_some_and(|(state_volume, socket_volume, container)| {
+                    !recorded_matches_private_engine(
+                        recorded,
+                        state_volume,
+                        socket_volume,
+                        container,
+                        &primary_container.id,
+                        &self.target,
+                    )
+                })
         {
             return Err(ObservationIssue::Mismatch);
         }
         let mut refreshed = recorded.clone();
-        refreshed.running = container.state.running;
+        refreshed.running = primary_container.state.running;
+        if let (Some(resources), Some((_, _, container))) =
+            (&mut refreshed.private_engine, &private_engine)
+        {
+            resources.running = container.state.running;
+        }
         Ok(refreshed)
     }
 
@@ -3521,6 +3998,7 @@ struct ExpectedWorkspace {
     container_name: String,
     helper_name: String,
     network: Option<ExpectedNetwork>,
+    private_engine: Option<ExpectedPrivateEngine>,
     volume_labels: BTreeMap<String, String>,
     container_labels: BTreeMap<String, String>,
     helper_labels: BTreeMap<String, String>,
@@ -3533,6 +4011,18 @@ struct ExpectedNetwork {
     supervisor_identity_digest: Digest,
     labels: BTreeMap<String, String>,
     publications: Vec<spacesuit_core::network_control::RequestedPublication>,
+}
+
+#[derive(Clone)]
+struct ExpectedPrivateEngine {
+    plan: DockerPrivateEnginePlan,
+    durability: crate::DockerEngineDurability,
+    container_name: String,
+    state_volume_name: String,
+    socket_volume_name: String,
+    container_labels: BTreeMap<String, String>,
+    state_volume_labels: BTreeMap<String, String>,
+    socket_volume_labels: BTreeMap<String, String>,
 }
 
 impl ExpectedWorkspace {
@@ -3623,6 +4113,34 @@ impl ExpectedWorkspace {
                 }
             },
         );
+        let private_engine = request
+            .private_engine
+            .as_ref()
+            .map(|plan| ExpectedPrivateEngine {
+                plan: plan.clone(),
+                durability: request.engine_authority.private().durability(),
+                container_name: resource_name(
+                    "private-engine",
+                    &request.owner_id,
+                    &request.environment_id,
+                    &workspace_id,
+                ),
+                state_volume_name: resource_name(
+                    "private-engine-state",
+                    &request.owner_id,
+                    &request.environment_id,
+                    &workspace_id,
+                ),
+                socket_volume_name: resource_name(
+                    "private-engine-socket",
+                    &request.owner_id,
+                    &request.environment_id,
+                    &workspace_id,
+                ),
+                container_labels: labels_for(&common, "private-engine-container"),
+                state_volume_labels: labels_for(&common, "private-engine-state-volume"),
+                socket_volume_labels: labels_for(&common, "private-engine-socket-volume"),
+            });
         Ok(Self {
             owner_id: request.owner_id.clone(),
             environment_id: request.environment_id.clone(),
@@ -3637,6 +4155,7 @@ impl ExpectedWorkspace {
             container_name,
             helper_name,
             network,
+            private_engine,
             volume_labels: labels_for(&common, "workspace-volume"),
             container_labels: labels_for(&common, "primary-container"),
             helper_labels: labels_for(&common, "workspace-initializer"),
@@ -3693,7 +4212,14 @@ impl ExpectedWorkspace {
         observed.name.trim_start_matches('/') == self.container_name
             && observed.config.image == self.image.as_str()
             && network_matches
-            && container_mounts_match(&observed.mounts, &self.volume_name, &self.engine_authority)
+            && container_mounts_match(
+                &observed.mounts,
+                &self.volume_name,
+                &self.engine_authority,
+                self.private_engine
+                    .as_ref()
+                    .map(|engine| engine.socket_volume_name.as_str()),
+            )
             && container_engine_authority_matches(observed, &self.engine_authority)
             && labels_match(
                 &observed.config.labels,
@@ -3707,7 +4233,35 @@ impl ExpectedWorkspace {
         volume: &VolumeObservation,
         container: &ContainerObservation,
         network: Option<&NetworkObservation>,
+        private_engine: Option<&(VolumeObservation, VolumeObservation, ContainerObservation)>,
     ) -> DockerResourceSet {
+        let private_engine = self.private_engine.as_ref().and_then(|expected| {
+            private_engine.map(|(state_volume, socket_volume, container)| {
+                DockerPrivateEngineResources {
+                    plan: expected.plan.clone(),
+                    durability: expected.durability,
+                    container_name: expected.container_name.clone(),
+                    state_volume_name: expected.state_volume_name.clone(),
+                    socket_volume_name: expected.socket_volume_name.clone(),
+                    container_ownership: ownership_proof(
+                        &self.provider_id,
+                        &expected.container_name,
+                        &container.config.labels,
+                    ),
+                    state_volume_ownership: ownership_proof(
+                        &self.provider_id,
+                        &expected.state_volume_name,
+                        &state_volume.labels,
+                    ),
+                    socket_volume_ownership: ownership_proof(
+                        &self.provider_id,
+                        &expected.socket_volume_name,
+                        &socket_volume.labels,
+                    ),
+                    running: container.state.running,
+                }
+            })
+        });
         DockerResourceSet {
             target_fingerprint: self.target_fingerprint.clone(),
             owner_id: self.owner_id.clone(),
@@ -3728,6 +4282,7 @@ impl ExpectedWorkspace {
             network_name: self.network.as_ref().map(|network| network.name.clone()),
             network_ownership: network
                 .map(|network| ownership_proof(&self.provider_id, &network.name, &network.labels)),
+            private_engine,
             running: container.state.running,
         }
     }
@@ -3744,6 +4299,40 @@ impl ExpectedNetwork {
                 .labels
                 .get(LABEL_NETWORK_POLICY)
                 .is_some_and(|digest| digest == self.policy_digest.as_str())
+    }
+}
+
+impl ExpectedPrivateEngine {
+    fn state_volume_matches(&self, observed: &VolumeObservation, exact_creation: bool) -> bool {
+        observed.name == self.state_volume_name
+            && observed.driver == "local"
+            && labels_match(&observed.labels, &self.state_volume_labels, exact_creation)
+    }
+
+    fn socket_volume_matches(&self, observed: &VolumeObservation, exact_creation: bool) -> bool {
+        observed.name == self.socket_volume_name
+            && observed.driver == "local"
+            && labels_match(&observed.labels, &self.socket_volume_labels, exact_creation)
+    }
+
+    fn container_matches(
+        &self,
+        observed: &ContainerObservation,
+        primary_container_name: &str,
+        exact_creation: bool,
+    ) -> bool {
+        private_engine_container_contract_matches(
+            observed,
+            &self.container_name,
+            primary_container_name,
+            &self.plan,
+            &self.state_volume_name,
+            &self.socket_volume_name,
+        ) && labels_match(
+            &observed.config.labels,
+            &self.container_labels,
+            exact_creation,
+        )
     }
 }
 
@@ -3772,6 +4361,12 @@ fn common_labels(
             LABEL_ENGINE_AUTHORITY.to_owned(),
             digest_json(&request.engine_authority)
                 .expect("validated engine authority is canonical JSON")
+                .to_string(),
+        ),
+        (
+            LABEL_PRIVATE_ENGINE_PLAN.to_owned(),
+            digest_json(&request.private_engine)
+                .expect("validated private-engine intent is canonical JSON")
                 .to_string(),
         ),
         (LABEL_PLAN.to_owned(), plan_digest.to_string()),
@@ -3822,9 +4417,9 @@ fn recorded_labels_match(
 ) -> bool {
     let labels = spacesuit_labels(labels);
     let expected_len = if resource_kind == "environment-network" {
-        14
+        15
     } else {
-        13
+        14
     };
     let fixed = [
         (LABEL_OWNER, recorded.owner_id.as_str()),
@@ -3848,6 +4443,13 @@ fn recorded_labels_match(
             .is_some_and(|value| Digest::try_from(value.clone()).is_ok())
         && labels.get(LABEL_ENGINE_AUTHORITY).is_some_and(|value| {
             digest_json(&recorded.engine_authority).is_ok_and(|expected| value == expected.as_str())
+        })
+        && labels.get(LABEL_PRIVATE_ENGINE_PLAN).is_some_and(|value| {
+            let plan = recorded
+                .private_engine
+                .as_ref()
+                .map(|resources| &resources.plan);
+            digest_json(&plan).is_ok_and(|expected| value == expected.as_str())
         })
         && [LABEL_OPERATION, LABEL_IDEMPOTENCY]
             .iter()
@@ -3904,6 +4506,10 @@ fn recorded_matches_container(
             &observed.mounts,
             &recorded.volume_name,
             &recorded.engine_authority,
+            recorded
+                .private_engine
+                .as_ref()
+                .map(|engine| engine.socket_volume_name.as_str()),
         )
         || !container_engine_authority_matches(observed, &recorded.engine_authority)
         || !recorded_labels_match(
@@ -3921,6 +4527,92 @@ fn recorded_matches_container(
         &observed.config.labels,
     );
     require_exact_ownership(&recorded.container_ownership, &proof).is_ok()
+}
+
+fn recorded_matches_private_engine(
+    recorded: &DockerResourceSet,
+    state_volume: &VolumeObservation,
+    socket_volume: &VolumeObservation,
+    container: &ContainerObservation,
+    primary_container_id: &str,
+    target: &DockerTarget,
+) -> bool {
+    let Some(engine) = &recorded.private_engine else {
+        return false;
+    };
+    if recorded.engine_authority.private().access() != DockerPrivateEngineAccess::Allow
+        || recorded.engine_authority.private().durability() != engine.durability
+        || engine.plan.validate().is_err()
+        || state_volume.name != engine.state_volume_name
+        || state_volume.driver != "local"
+        || socket_volume.name != engine.socket_volume_name
+        || socket_volume.driver != "local"
+        || !recorded_labels_match(
+            recorded,
+            &state_volume.labels,
+            target,
+            "private-engine-state-volume",
+        )
+        || !recorded_labels_match(
+            recorded,
+            &socket_volume.labels,
+            target,
+            "private-engine-socket-volume",
+        )
+        || !private_engine_container_contract_matches(
+            container,
+            &engine.container_name,
+            primary_container_id,
+            &engine.plan,
+            &engine.state_volume_name,
+            &engine.socket_volume_name,
+        )
+        || !recorded_labels_match(
+            recorded,
+            &container.config.labels,
+            target,
+            "private-engine-container",
+        )
+    {
+        return false;
+    }
+    let provider = provider_id(target).expect("validated target");
+    let observed_container =
+        ownership_proof(&provider, &engine.container_name, &container.config.labels);
+    let observed_state =
+        ownership_proof(&provider, &engine.state_volume_name, &state_volume.labels);
+    let observed_socket =
+        ownership_proof(&provider, &engine.socket_volume_name, &socket_volume.labels);
+    require_exact_ownership(&engine.container_ownership, &observed_container).is_ok()
+        && require_exact_ownership(&engine.state_volume_ownership, &observed_state).is_ok()
+        && require_exact_ownership(&engine.socket_volume_ownership, &observed_socket).is_ok()
+}
+
+fn private_engine_container_contract_matches(
+    observed: &ContainerObservation,
+    container_name: &str,
+    primary_container_name: &str,
+    plan: &DockerPrivateEnginePlan,
+    state_volume_name: &str,
+    socket_volume_name: &str,
+) -> bool {
+    let expected_host = format!("--host={PRIVATE_ENGINE_DAEMON_SOCKET}");
+    observed.name.trim_start_matches('/') == container_name
+        && observed.config.image == plan.image.as_str()
+        && observed.config.user == "1000:1000"
+        && observed.config.entrypoint == ["dockerd-entrypoint.sh"]
+        && observed.config.cmd == ["dockerd", expected_host.as_str()]
+        && observed
+            .config
+            .env
+            .iter()
+            .filter(|value| value.starts_with("DOCKER_TLS_CERTDIR="))
+            .map(String::as_str)
+            .eq(["DOCKER_TLS_CERTDIR="])
+        && observed
+            .host_config
+            .is_exact_private_engine(primary_container_name)
+        && private_engine_mounts_match(&observed.mounts, state_volume_name, socket_volume_name)
 }
 
 fn ownership_proof(
@@ -3981,6 +4673,10 @@ fn volume_mount(volume_name: &str) -> String {
     format!("type=volume,src={volume_name},dst={WORKSPACE_PATH}")
 }
 
+fn private_engine_volume_mount(volume_name: &str, destination: &str) -> String {
+    format!("type=volume,src={volume_name},dst={destination}")
+}
+
 fn host_engine_mount() -> String {
     format!("type=bind,src={HOST_ENGINE_SOURCE},dst={HOST_ENGINE_DESTINATION}")
 }
@@ -4003,6 +4699,7 @@ fn container_mounts_match(
     mounts: &[ContainerMount],
     volume_name: &str,
     authority: &crate::DockerEngineAuthorityRequest,
+    private_socket_volume: Option<&str>,
 ) -> bool {
     let workspace = mounts.iter().filter(|mount| {
         mount.kind == "volume"
@@ -4013,22 +4710,87 @@ fn container_mounts_match(
     if workspace.count() != 1 {
         return false;
     }
-    match authority.host().access() {
-        DockerHostEngineAccess::Deny => mounts.len() == 1,
-        DockerHostEngineAccess::Raw => {
-            mounts.len() == 2
-                && mounts
-                    .iter()
-                    .filter(|mount| {
-                        mount.kind == "bind"
-                            && mount.source == HOST_ENGINE_SOURCE
-                            && mount.destination == HOST_ENGINE_DESTINATION
-                            && mount.read_write
-                    })
-                    .count()
-                    == 1
+    let host_mounts = mounts
+        .iter()
+        .filter(|mount| {
+            mount.kind == "bind"
+                && mount.source == HOST_ENGINE_SOURCE
+                && mount.destination == HOST_ENGINE_DESTINATION
+                && mount.read_write
+        })
+        .count();
+    let host_count = match authority.host().access() {
+        DockerHostEngineAccess::Deny => 0,
+        DockerHostEngineAccess::Raw if host_mounts == 1 => 1,
+        DockerHostEngineAccess::Raw | DockerHostEngineAccess::Mediated => return false,
+    };
+    let private_count = match (authority.private().access(), private_socket_volume) {
+        (DockerPrivateEngineAccess::Deny, None) => 0,
+        (DockerPrivateEngineAccess::Allow, Some(volume))
+            if mounts
+                .iter()
+                .filter(|mount| {
+                    mount.kind == "volume"
+                        && mount.name == volume
+                        && mount.destination == PRIVATE_ENGINE_PRIMARY_DIRECTORY
+                        && mount.read_write
+                })
+                .count()
+                == 1 =>
+        {
+            1
         }
-        DockerHostEngineAccess::Mediated => false,
+        _ => return false,
+    };
+    mounts.len() == 1 + host_count + private_count
+}
+
+fn private_engine_mounts_match(
+    mounts: &[ContainerMount],
+    state_volume: &str,
+    socket_volume: &str,
+) -> bool {
+    mounts.len() == 3
+        && mounts
+            .iter()
+            .filter(|mount| {
+                mount.kind == "volume"
+                    && mount.name == state_volume
+                    && mount.destination == PRIVATE_ENGINE_STATE_DIRECTORY
+                    && mount.read_write
+            })
+            .count()
+            == 1
+        && mounts
+            .iter()
+            .filter(|mount| {
+                mount.kind == "tmpfs"
+                    && mount.destination == PRIVATE_ENGINE_UNUSED_ROOTFUL_DIRECTORY
+                    && mount.read_write
+            })
+            .count()
+            == 1
+        && mounts
+            .iter()
+            .filter(|mount| {
+                mount.kind == "volume"
+                    && mount.name == socket_volume
+                    && mount.destination == PRIVATE_ENGINE_RUNTIME_DIRECTORY
+                    && mount.read_write
+            })
+            .count()
+            == 1
+}
+
+fn expected_engine_environment(
+    authority: &crate::DockerEngineAuthorityRequest,
+) -> &'static [&'static str] {
+    if authority.private().access() == DockerPrivateEngineAccess::Allow {
+        &[PRIVATE_ENGINE_ENVIRONMENT]
+    } else if authority.host().access() == DockerHostEngineAccess::Raw {
+        &[HOST_ENGINE_ENVIRONMENT]
+    } else {
+        &[]
     }
 }
 
@@ -4036,9 +4798,6 @@ fn container_engine_authority_matches(
     observed: &ContainerObservation,
     authority: &crate::DockerEngineAuthorityRequest,
 ) -> bool {
-    if authority.private().access() != DockerPrivateEngineAccess::Deny {
-        return false;
-    }
     let engine_environment = observed
         .config
         .env
@@ -4046,16 +4805,14 @@ fn container_engine_authority_matches(
         .filter(|value| is_engine_environment(value))
         .map(String::as_str)
         .collect::<Vec<_>>();
-    match authority.host().access() {
-        DockerHostEngineAccess::Deny => {
-            engine_environment.is_empty() && observed.host_config.group_add.is_empty()
-        }
-        DockerHostEngineAccess::Raw => {
-            engine_environment == [HOST_ENGINE_ENVIRONMENT]
-                && observed.host_config.group_add == ["0"]
-        }
-        DockerHostEngineAccess::Mediated => false,
-    }
+    let group_matches = if authority.host().access() == DockerHostEngineAccess::Raw {
+        observed.host_config.group_add == ["0"]
+    } else {
+        observed.host_config.group_add.is_empty()
+    };
+    authority.host().access() != DockerHostEngineAccess::Mediated
+        && engine_environment == expected_engine_environment(authority)
+        && group_matches
 }
 
 fn recorded_matches_network(
@@ -4257,6 +5014,37 @@ fn parse_snapshotter(driver_status: &[Vec<String>]) -> Result<Option<String>, Pr
         }
     }
     Ok(snapshotter)
+}
+
+fn engine_info_matches_private_plan(
+    info: &EngineInfo,
+    plan: &DockerPrivateEnginePlan,
+) -> Result<bool, ProviderFailure> {
+    let rootless = info.security_options.as_deref().is_some_and(|options| {
+        options.iter().any(|option| {
+            option
+                .split(',')
+                .any(|field| field.eq_ignore_ascii_case("name=rootless"))
+        })
+    });
+    let snapshotter = parse_snapshotter(info.driver_status.as_deref().unwrap_or_default())?;
+    Ok(plan.validate().is_ok()
+        && plan.daemon_mode == DockerDaemonMode::Rootless
+        && rootless
+        && ordinary_fact(&info.server_version)
+        && info.os_type.eq_ignore_ascii_case("linux")
+        && ordinary_fact(&info.operating_system)
+        && normalize_engine_architecture(&info.architecture).is_some()
+        && info.driver == plan.storage_driver
+        && snapshotter == plan.snapshotter)
+}
+
+fn workspace_lifecycle_matches(resources: &DockerResourceSet, running: bool) -> bool {
+    resources.running == running
+        && resources
+            .private_engine
+            .as_ref()
+            .is_none_or(|engine| engine.running == running)
 }
 
 fn normalize_engine_architecture(value: &str) -> Option<&'static str> {
@@ -4560,6 +5348,36 @@ impl ContainerHostConfig {
             && !self.auto_remove
             && self.restart_policy.is_disabled()
     }
+
+    fn is_exact_private_engine(&self, primary_container_id: &str) -> bool {
+        self.network_mode == format!("container:{primary_container_id}")
+            && self.privileged
+            && !self.readonly_rootfs
+            && self.group_add.is_empty()
+            && !is_host_namespace(&self.pid_mode)
+            && !is_host_namespace(&self.ipc_mode)
+            && !is_host_namespace(&self.uts_mode)
+            && !is_host_namespace(&self.userns_mode)
+            && !is_host_namespace(&self.cgroupns_mode)
+            && self.binds.is_empty()
+            && self.links.is_empty()
+            && self.dns.is_empty()
+            && self.dns_options.is_empty()
+            && self.dns_search.is_empty()
+            && self.extra_hosts.is_empty()
+            && self.port_bindings.is_empty()
+            && self.security_opt.len() == 2
+            && self
+                .security_opt
+                .iter()
+                .any(|option| option == "seccomp=unconfined")
+            && self
+                .security_opt
+                .iter()
+                .any(|option| option == "label=disable")
+            && !self.auto_remove
+            && self.restart_policy.is_disabled()
+    }
 }
 
 fn matches_capability(observed: &str, expected: &str) -> bool {
@@ -4676,8 +5494,8 @@ mod tests {
     use crate::{
         ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability,
         DockerFoundationRequest, DockerFoundationResponse, DockerHostEngineEndpointIdentity,
-        DockerHostEngineRequest, DockerPrivateEngineRequest, DockerProduct, DockerTarget,
-        EnsureWorkspaceRequest, FoundationRejectionCode,
+        DockerHostEngineRequest, DockerPrivateEnginePlan, DockerPrivateEngineRequest,
+        DockerProduct, DockerTarget, EnsureWorkspaceRequest, FoundationRejectionCode,
     };
 
     use super::{
@@ -4877,7 +5695,7 @@ mod tests {
                 ports: BTreeMap::new(),
             },
         };
-        let resources = expected.resource_set(&volume, &container, None);
+        let resources = expected.resource_set(&volume, &container, None, None);
         let volume_output = serde_json::to_vec(&json!({
             "Name": volume.name,
             "Driver": volume.driver,
@@ -5083,7 +5901,115 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_private_engine_fails_before_any_docker_call() {
+    fn private_engine_commands_are_exact_and_keep_raw_host_authority_separate() {
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let target = target();
+        let engine_image = ContainerImage::new(format!(
+            "docker.io/library/docker@sha256:{}",
+            "b".repeat(64)
+        ))
+        .unwrap();
+        let engine_plan =
+            DockerPrivateEnginePlan::docker_desktop_rootless_dind(engine_image, "overlayfs", None)
+                .unwrap();
+        let request = ensure_request(PreparedWorkspace::Local(local_plan.clone()))
+            .with_private_engine(
+                &target,
+                DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(
+                    &target,
+                )),
+                DockerEngineDurability::Ephemeral,
+                engine_plan,
+            )
+            .unwrap();
+        let expected = ExpectedWorkspace::new(
+            &target,
+            &metadata(),
+            &request,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+        let engine = expected.private_engine.as_ref().unwrap();
+
+        let primary_calls = Arc::new(Mutex::new(Vec::new()));
+        let mut primary_provider = DockerFoundationProvider::with_runner(
+            target.clone(),
+            Box::new(RecordingRunner(Arc::clone(&primary_calls))),
+        );
+        assert!(
+            primary_provider
+                .create_primary_container(&expected)
+                .is_err()
+        );
+        let primary_calls = primary_calls.lock().unwrap();
+        let primary = &primary_calls[0];
+        assert!(
+            primary
+                .windows(2)
+                .any(|pair| pair == ["--env", super::PRIVATE_ENGINE_ENVIRONMENT])
+        );
+        assert!(primary.iter().any(|argument| {
+            argument
+                == &super::private_engine_volume_mount(
+                    &engine.socket_volume_name,
+                    super::PRIVATE_ENGINE_PRIMARY_DIRECTORY,
+                )
+        }));
+        assert!(primary.windows(2).any(|pair| pair == ["--group-add", "0"]));
+        assert!(
+            primary
+                .iter()
+                .any(|argument| argument == &super::host_engine_mount())
+        );
+        assert!(
+            !primary
+                .iter()
+                .any(|argument| argument == super::HOST_ENGINE_ENVIRONMENT)
+        );
+
+        let engine_calls = Arc::new(Mutex::new(Vec::new()));
+        let mut engine_provider = DockerFoundationProvider::with_runner(
+            target,
+            Box::new(RecordingRunner(Arc::clone(&engine_calls))),
+        );
+        assert!(
+            engine_provider
+                .create_private_engine_container(&expected, engine)
+                .is_err()
+        );
+        let engine_calls = engine_calls.lock().unwrap();
+        let create = &engine_calls[0];
+        assert!(create.iter().any(|argument| argument == "--privileged"));
+        assert!(
+            create
+                .windows(2)
+                .any(|pair| pair == ["--security-opt", "seccomp=unconfined"])
+        );
+        assert!(create.windows(2).any(|pair| {
+            pair == [
+                "--network",
+                format!("container:{}", expected.container_name).as_str(),
+            ]
+        }));
+        assert!(create.windows(2).any(|pair| pair == ["--pull", "never"]));
+        assert!(!create.iter().any(|argument| argument == "--publish"));
+        assert!(
+            create
+                .iter()
+                .any(|argument| argument == engine.plan.image.as_str())
+        );
+    }
+
+    #[test]
+    fn private_engine_allow_without_plan_fails_before_any_docker_call() {
         let local_plan: WorkspacePlan = serde_json::from_value(json!({
             "workspaceId": "workspace-1",
             "runtimePath": "/workspace",
@@ -5099,9 +6025,8 @@ mod tests {
             &target,
         )
         .unwrap();
-        let request = ensure_request(PreparedWorkspace::Local(local_plan))
-            .with_engine_authority(&target, authority)
-            .unwrap();
+        let mut request = ensure_request(PreparedWorkspace::Local(local_plan));
+        request.engine_authority = authority;
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mut provider = DockerFoundationProvider::with_runner(
             target,
@@ -5115,7 +6040,12 @@ mod tests {
                 payload: DockerFoundationRequest::EnsureWorkspace(request),
             })
             .unwrap();
-        assert_eq!(response.status, ProviderStatus::Unsupported);
+        assert_eq!(response.status, ProviderStatus::Failed);
+        assert!(matches!(
+            response.payload,
+            DockerFoundationResponse::Rejected(value)
+                if value.code == FoundationRejectionCode::DkrContractMismatch
+        ));
         assert!(calls.lock().unwrap().is_empty());
     }
 

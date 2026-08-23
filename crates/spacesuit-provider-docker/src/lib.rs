@@ -9,10 +9,12 @@ pub use contract::{
     DockerFoundationResponse, DockerHostArchitecture, DockerHostEngineAccess,
     DockerHostEngineEndpointIdentity, DockerHostEngineEndpointKind,
     DockerHostEngineMediationBinding, DockerHostEngineRequest, DockerHostOperatingSystem,
-    DockerNetworkedWorkspace, DockerPrivateEngineAccess, DockerPrivateEngineRequest, DockerProduct,
-    DockerResourceSet, DockerRuntimeIdentity, DockerTarget, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, InstallCodexRequest,
-    NetworkAdmissionEvidence, UncredentialedNetworkProbe,
+    DockerNetworkedWorkspace, DockerPrivateEngineAccess, DockerPrivateEnginePlan,
+    DockerPrivateEngineRequest, DockerPrivateEngineResources,
+    DockerPrivateEngineRuntimeRequirements, DockerProduct, DockerResourceSet,
+    DockerRuntimeIdentity, DockerTarget, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
+    FoundationRejection, FoundationRejectionCode, InstallCodexRequest, NetworkAdmissionEvidence,
+    UncredentialedNetworkProbe,
 };
 pub use provider::{
     DockerFoundationProvider, DockerProxyConnection, local_interface_inventory_digest,

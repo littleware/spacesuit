@@ -364,6 +364,96 @@ pub struct DockerPrivateEngineRequest {
     durability: DockerEngineDurability,
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerPrivateEngineRuntimeRequirements {
+    pub privileged: bool,
+    pub no_new_privileges: bool,
+    pub seccomp_unconfined: bool,
+    pub shares_primary_network_namespace: bool,
+}
+
+impl DockerPrivateEngineRuntimeRequirements {
+    #[must_use]
+    pub const fn docker_desktop_rootless_dind() -> Self {
+        Self {
+            privileged: true,
+            no_new_privileges: false,
+            seccomp_unconfined: true,
+            shares_primary_network_namespace: true,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_supported_rootless_dind(&self) -> bool {
+        self.privileged
+            && !self.no_new_privileges
+            && self.seccomp_unconfined
+            && self.shares_primary_network_namespace
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerPrivateEnginePlan {
+    pub image: ContainerImage,
+    pub daemon_mode: DockerDaemonMode,
+    pub storage_driver: String,
+    pub snapshotter: Option<String>,
+    pub requirements: DockerPrivateEngineRuntimeRequirements,
+    pub mechanism: Id,
+}
+
+impl DockerPrivateEnginePlan {
+    pub fn docker_desktop_rootless_dind(
+        image: ContainerImage,
+        storage_driver: impl Into<String>,
+        snapshotter: Option<String>,
+    ) -> Result<Self, HostControlError> {
+        let storage_driver = storage_driver.into();
+        if !provider_token(&storage_driver)
+            || snapshotter
+                .as_deref()
+                .is_some_and(|value| !provider_token(value))
+        {
+            return Err(HostControlError::invalid(
+                "private-engine storage facts must be nonempty provider tokens",
+            ));
+        }
+        Ok(Self {
+            image,
+            daemon_mode: DockerDaemonMode::Rootless,
+            storage_driver,
+            snapshotter,
+            requirements: DockerPrivateEngineRuntimeRequirements::docker_desktop_rootless_dind(),
+            mechanism: Id::new("rootless-dind-shared-primary-network-v1")?,
+        })
+    }
+
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        if self.daemon_mode == DockerDaemonMode::Rootless
+            && provider_token(&self.storage_driver)
+            && self.snapshotter.as_deref().is_none_or(provider_token)
+            && self.requirements.is_supported_rootless_dind()
+            && self.mechanism.as_str() == "rootless-dind-shared-primary-network-v1"
+        {
+            Ok(())
+        } else {
+            Err(HostControlError::invalid(
+                "private-engine plan is not the supported exact rootless mechanism",
+            ))
+        }
+    }
+}
+
+fn provider_token(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || ".:_+-/".contains(character))
+}
+
 impl DockerPrivateEngineRequest {
     #[must_use]
     pub const fn deny() -> Self {
@@ -472,6 +562,7 @@ pub struct EnsureWorkspaceRequest {
     pub runtime_user: Id,
     pub workspace: PreparedWorkspace,
     pub engine_authority: DockerEngineAuthorityRequest,
+    pub private_engine: Option<DockerPrivateEnginePlan>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -543,6 +634,7 @@ impl EnsureWorkspaceRequest {
             runtime_user,
             workspace,
             engine_authority: DockerEngineAuthorityRequest::strict(),
+            private_engine: None,
         })
     }
 
@@ -552,7 +644,29 @@ impl EnsureWorkspaceRequest {
         engine_authority: DockerEngineAuthorityRequest,
     ) -> Result<Self, HostControlError> {
         engine_authority.validate_for(target)?;
+        if engine_authority.private().access() == DockerPrivateEngineAccess::Allow {
+            return Err(HostControlError::invalid(
+                "private-engine allow requires an exact private-engine plan",
+            ));
+        }
         self.engine_authority = engine_authority;
+        Ok(self)
+    }
+
+    pub fn with_private_engine(
+        mut self,
+        target: &DockerTarget,
+        host: DockerHostEngineRequest,
+        durability: DockerEngineDurability,
+        private_engine: DockerPrivateEnginePlan,
+    ) -> Result<Self, HostControlError> {
+        private_engine.validate()?;
+        self.engine_authority = DockerEngineAuthorityRequest::new(
+            host,
+            DockerPrivateEngineRequest::allow(durability)?,
+            target,
+        )?;
+        self.private_engine = Some(private_engine);
         Ok(self)
     }
 }
@@ -702,6 +816,22 @@ pub struct DockerResourceSet {
     pub network_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_ownership: Option<OwnershipProof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_engine: Option<DockerPrivateEngineResources>,
+    pub running: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerPrivateEngineResources {
+    pub plan: DockerPrivateEnginePlan,
+    pub durability: DockerEngineDurability,
+    pub container_name: String,
+    pub state_volume_name: String,
+    pub socket_volume_name: String,
+    pub container_ownership: OwnershipProof,
+    pub state_volume_ownership: OwnershipProof,
+    pub socket_volume_ownership: OwnershipProof,
     pub running: bool,
 }
 
@@ -774,8 +904,8 @@ pub enum DockerFoundationResponse {
 mod tests {
     use super::{
         ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability,
-        DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerPrivateEngineRequest,
-        DockerProduct, DockerTarget,
+        DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerPrivateEnginePlan,
+        DockerPrivateEngineRequest, DockerProduct, DockerTarget,
     };
 
     #[test]
@@ -815,5 +945,32 @@ mod tests {
         assert!(authority.validate_for(&selected).is_ok());
         assert!(authority.validate_for(&other).is_err());
         assert!(DockerPrivateEngineRequest::allow(DockerEngineDurability::NotApplicable).is_err());
+    }
+
+    #[test]
+    fn private_engine_plan_is_immutable_and_exact() {
+        let image = ContainerImage::new(format!(
+            "docker.io/library/docker@sha256:{}",
+            "b".repeat(64)
+        ))
+        .unwrap();
+        let plan = DockerPrivateEnginePlan::docker_desktop_rootless_dind(
+            image,
+            "overlayfs",
+            Some("io.containerd.snapshotter.v1".to_owned()),
+        )
+        .unwrap();
+        assert!(plan.validate().is_ok());
+        let mut widened = plan.clone();
+        widened.requirements.privileged = false;
+        assert!(widened.validate().is_err());
+        assert!(
+            DockerPrivateEnginePlan::docker_desktop_rootless_dind(
+                ContainerImage::new(format!("sha256:{}", "c".repeat(64))).unwrap(),
+                "contains spaces",
+                None,
+            )
+            .is_err()
+        );
     }
 }
