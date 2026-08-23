@@ -1,4 +1,5 @@
 mod config;
+mod extensions;
 mod foundation;
 mod headless;
 
@@ -13,11 +14,20 @@ use spacesuit_core::{
 #[derive(Debug, Parser)]
 #[command(
     name = "spacesuit",
-    version,
+    disable_version_flag = true,
     about = "Owner-controlled development environments for Codex",
-    arg_required_else_help = false
+    arg_required_else_help = false,
+    args_conflicts_with_subcommands = true
 )]
 pub struct Cli {
+    /// Report the exact product build and supported public schema versions.
+    #[arg(long)]
+    version: bool,
+
+    /// Select human or versioned JSON output for --version.
+    #[arg(long = "format", value_enum, requires = "version")]
+    version_format: Option<extensions::operations::VersionFormat>,
+
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -34,24 +44,74 @@ enum Command {
     Codex(headless::CodexCommand),
     /// Run one literal argv in the selected environment.
     Exec(headless::ExecCommand),
+    /// Report the selected environment's observed compatibility.
+    Status(extensions::operations::StatusCommand),
+    /// Inspect prerequisites or create an explicitly consented local diagnostic bundle.
+    Doctor(extensions::operations::DoctorCommand),
+    /// Read bounded metadata-only controller records.
+    Logs(extensions::operations::LogsCommand),
+    /// Inspect or finalize an interrupted journaled operation.
+    Recover(extensions::operations::RecoverCommand),
+    /// Export the selected owned workspace to an opaque configured destination.
+    Export(extensions::operations::ExportCommand),
+    /// Remove only explicitly selected, authorized, proven-owned scopes.
+    Remove(extensions::operations::RemoveCommand),
+    /// Reset only explicitly selected, authorized, proven-owned scopes.
+    Reset(extensions::operations::ResetCommand),
+    /// Recreate only explicitly selected, authorized, proven-owned scopes.
+    Recreate(extensions::operations::RecreateCommand),
+    /// Preview or apply ownership-proven garbage collection.
+    Gc(extensions::operations::GarbageCollectionCommand),
+    /// Preview, apply, or roll back a verified compatible release.
+    Update(extensions::operations::UpdateCommand),
 }
 
 impl Cli {
     pub fn run(self) -> Result<(), CommandError> {
+        if self.version {
+            return extensions::operations::render_version(self.version_format.unwrap_or_default())
+                .map_err(Into::into);
+        }
         match self.command.unwrap_or(Command::Open(Default::default())) {
             Command::Init(command) => command.run().map_err(Into::into),
             Command::Open(command) => command.run().map_err(Into::into),
             Command::Config(command) => command.run().map_err(Into::into),
             Command::Codex(command) => command.run(),
             Command::Exec(command) => command.run().map_err(Into::into),
+            Command::Status(command) => command.run().map_err(Into::into),
+            Command::Doctor(command) => command.run().map_err(Into::into),
+            Command::Logs(command) => command.run().map_err(Into::into),
+            Command::Recover(command) => command.run().map_err(Into::into),
+            Command::Export(command) => command.run().map_err(Into::into),
+            Command::Remove(command) => command.run().map_err(Into::into),
+            Command::Reset(command) => command.run().map_err(Into::into),
+            Command::Recreate(command) => command.run().map_err(Into::into),
+            Command::Gc(command) => command.run().map_err(Into::into),
+            Command::Update(command) => command.run().map_err(Into::into),
         }
     }
 
     #[cfg(test)]
     fn into_open_request(self) -> Option<foundation::OpenRequest> {
+        if self.version {
+            return None;
+        }
         match self.command.unwrap_or(Command::Open(Default::default())) {
             Command::Open(command) => Some(command.normalize()),
-            Command::Init(_) | Command::Config(_) | Command::Codex(_) | Command::Exec(_) => None,
+            Command::Init(_)
+            | Command::Config(_)
+            | Command::Codex(_)
+            | Command::Exec(_)
+            | Command::Status(_)
+            | Command::Doctor(_)
+            | Command::Logs(_)
+            | Command::Recover(_)
+            | Command::Export(_)
+            | Command::Remove(_)
+            | Command::Reset(_)
+            | Command::Recreate(_)
+            | Command::Gc(_)
+            | Command::Update(_) => None,
         }
     }
 }
