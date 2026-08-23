@@ -5,8 +5,14 @@ use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     configuration::Digest,
     host_control::{HostControlError, Id, OwnershipProof},
+    network_control::{
+        CompiledNetworkControlPlans, DnsName, HostPolicyServiceBinding, IpAddress, NetworkReceipt,
+        Timestamp,
+    },
     workspace::PreparedWorkspace,
 };
+
+const ADMISSION_SUPERVISOR_PATH: &str = "/usr/local/bin/spacesuit-admission-supervisor";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum DockerProduct {
@@ -88,6 +94,25 @@ impl ContainerImage {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub fn digest(&self) -> Digest {
+        let value = self
+            .0
+            .rsplit_once('@')
+            .map_or(self.0.as_str(), |(_, digest)| digest);
+        Digest::try_from(value.to_owned()).expect("container image was validated at construction")
+    }
+
+    /// Identity of the immutable supervisor command bound by this image.
+    pub fn admission_supervisor_identity(&self) -> Digest {
+        Digest::of_json(&serde_json::json!({
+            "imageDigest": self.digest(),
+            "entrypoint": ["/usr/bin/tini", "--"],
+            "command": [ADMISSION_SUPERVISOR_PATH],
+            "contractVersion": 1,
+        }))
+        .expect("a validated image and fixed supervisor command are canonical JSON")
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -98,6 +123,52 @@ pub struct EnsureWorkspaceRequest {
     pub image: ContainerImage,
     pub runtime_user: Id,
     pub workspace: PreparedWorkspace,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NetworkAdmissionEvidence {
+    pub admission_nonce_digest: Digest,
+    pub supervisor_identity_digest: Digest,
+    pub tls_evidence_id: Id,
+    pub observed_at: Timestamp,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EnsureNetworkedWorkspaceRequest {
+    pub workspace: EnsureWorkspaceRequest,
+    pub plans: CompiledNetworkControlPlans,
+    pub services: HostPolicyServiceBinding,
+    pub helper_image: ContainerImage,
+    pub admission: NetworkAdmissionEvidence,
+}
+
+impl EnsureNetworkedWorkspaceRequest {
+    pub fn new(
+        workspace: EnsureWorkspaceRequest,
+        plans: CompiledNetworkControlPlans,
+        services: HostPolicyServiceBinding,
+        helper_image: ContainerImage,
+        admission: NetworkAdmissionEvidence,
+    ) -> Result<Self, HostControlError> {
+        if plans.policy.policy_id != services.policy_id
+            || plans.policy.policy_id != plans.gateway.policy_id
+            || plans.policy.policy_id != plans.publications.policy_id
+            || plans.policy.topology.installer.image_digest != helper_image.digest()
+            || admission.supervisor_identity_digest
+                != workspace.image.admission_supervisor_identity()
+        {
+            return Err(HostControlError::invalid(
+                "network plans, host services, and helper image are not exactly bound",
+            ));
+        }
+        Ok(Self {
+            workspace,
+            plans,
+            services,
+            helper_image,
+            admission,
+        })
+    }
 }
 
 impl EnsureWorkspaceRequest {
@@ -130,6 +201,13 @@ impl EnsureWorkspaceRequest {
 pub struct CapturedExecRequest {
     pub resources: DockerResourceSet,
     pub argv: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum UncredentialedNetworkProbe {
+    ManagedTls(DnsName),
+    DeniedDns(DnsName),
+    DeniedTlsAddress(IpAddress),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -211,6 +289,7 @@ impl CapturedExecRequest {
 pub enum DockerFoundationRequest {
     Discover,
     EnsureWorkspace(EnsureWorkspaceRequest),
+    EnsureNetworkedWorkspace(Box<EnsureNetworkedWorkspaceRequest>),
     Inspect(DockerResourceSet),
     Start(DockerResourceSet),
     Stop(DockerResourceSet),
@@ -244,7 +323,18 @@ pub struct DockerResourceSet {
     pub container_name: String,
     pub volume_ownership: OwnershipProof,
     pub container_ownership: OwnershipProof,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_ownership: Option<OwnershipProof>,
     pub running: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerNetworkedWorkspace {
+    pub resources: DockerResourceSet,
+    pub receipt: NetworkReceipt,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -298,6 +388,7 @@ pub struct FoundationRejection {
 pub enum DockerFoundationResponse {
     Discovery(DockerDiscovery),
     Workspace(Box<DockerResourceSet>),
+    NetworkedWorkspace(Box<DockerNetworkedWorkspace>),
     Exec(CapturedExecResult),
     CodexInstall(CodexInstallReceipt),
     AppServer(AppServerProcess),

@@ -1,0 +1,631 @@
+use std::collections::BTreeSet;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::configuration::{
+    ComponentKind, ConfigurationDocument, Digest, PolicyReport, ResolvedPlan,
+};
+
+use super::{
+    AdmissionGatePlan, BindScope, CodexEgressRequirement, ContainmentDisqualifyingGrant,
+    ContainmentEligibility, DataPlaneFailureMode, DefaultEgress, Destination, DirectRoutingMode,
+    DnsMode, EffectiveNetworkInput, EnforcementAction, EnforcementPlacement, EnforcementRule,
+    GatewayPlan, GovernedOrigin, IcmpProtocol, IcmpRoute, IpAddress, LocalSingleContainerTopology,
+    NetworkError, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkRoute,
+    OriginIdentityBinding, PublicationClass, PublicationPlan, PublicationProtocol,
+    RemoteAppServerTransport, RequestedPublication, RoutingMode, TlsHandling, TransportProtocol,
+    TransportRoute, UnmatchedTrafficDisposition,
+};
+
+pub struct NetworkCompilationInputs<'a> {
+    pub policy_report: &'a PolicyReport,
+    pub governed_origins: Vec<GovernedOrigin>,
+    pub interface_inventory_digest: Digest,
+    pub installer_image_digest: Digest,
+    pub codex_egress: CodexEgressRequirement,
+    pub remote_transport: RemoteAppServerTransport,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CompiledNetworkControlPlans {
+    pub policy: NetworkPolicyPlan,
+    pub gateway: GatewayPlan,
+    pub publications: PublicationPlan,
+}
+
+/// Compile the one effective network program without performing provider I/O.
+pub fn compile_network_control(
+    configuration: &ConfigurationDocument,
+    resolved_plan: &ResolvedPlan,
+    inputs: NetworkCompilationInputs<'_>,
+) -> Result<CompiledNetworkControlPlans, NetworkError> {
+    if !resolved_plan.binds_configuration(configuration)
+        || inputs.policy_report.plan_fingerprint() != resolved_plan.fingerprint()
+    {
+        return Err(NetworkError::invalid(
+            "/resolvedPlan",
+            "configuration, policy report, and resolved plan are not exactly bound",
+        ));
+    }
+    if inputs
+        .governed_origins
+        .iter()
+        .any(|origin| origin.provider != NetworkProvider::Docker)
+    {
+        return Err(NetworkError::invalid(
+            "/governedOrigins/provider",
+            "WP-010 local compilation accepts only Docker origins",
+        ));
+    }
+    if inputs.codex_egress.managed_value().is_none() {
+        return Err(NetworkError::route_set(
+            "/codexEgress",
+            "Codex model and authentication traffic requires an exact managed route-set",
+        ));
+    }
+
+    let raw = decode_network(configuration.resolved_value())?;
+    let enabled = configuration
+        .resolved_value()
+        .pointer("/capabilities/enabled")
+        .and_then(Value::as_bool)
+        == Some(true)
+        && raw.as_ref().is_some_and(|network| network.enabled);
+    let routes = if enabled {
+        compile_routes(raw.as_ref().and_then(|network| network.egress.as_ref()))?
+    } else {
+        Vec::new()
+    };
+    let dns_servers = if enabled
+        && raw
+            .as_ref()
+            .and_then(|network| network.dns.as_ref())
+            .is_some_and(|dns| dns.enabled)
+    {
+        raw.as_ref()
+            .and_then(|network| network.dns.as_ref())
+            .map_or_else(Vec::new, |dns| dns.servers.clone())
+    } else {
+        Vec::new()
+    };
+    let requested_publications = if enabled {
+        compile_publications(raw.as_ref().and_then(|network| network.ingress.as_ref()))?
+    } else {
+        Vec::new()
+    };
+
+    let authority_report_digest = inputs.policy_report.canonical_digest().map_err(|_| {
+        NetworkError::unverifiable(
+            "/containmentEligibility/authorityReportDigest",
+            "authority report could not be canonicalized",
+        )
+    })?;
+    let containment_eligibility =
+        derive_containment_eligibility(configuration.resolved_value(), authority_report_digest);
+    let input = EffectiveNetworkInput {
+        plan_fingerprint: resolved_plan.fingerprint().clone(),
+        default_egress: DefaultEgress::Deny,
+        routes,
+        dns_mode: DnsMode::HostPolicyResolverOnly,
+        dns_servers,
+        requested_publications,
+        governed_origins: inputs.governed_origins,
+        codex_egress: inputs.codex_egress,
+        containment_eligibility,
+    };
+    input.validate()?;
+
+    let policy_digest = Digest::of_json(&json!({
+        "networkComponentPlan": resolved_plan
+            .component_plan(ComponentKind::Network)
+            .plan_digest(),
+        "input": &input,
+        "interfaceInventoryDigest": &inputs.interface_inventory_digest,
+    }))
+    .map_err(|_| {
+        NetworkError::invalid(
+            "/networkPolicyPlan",
+            "network policy could not be canonicalized",
+        )
+    })?;
+    let policy_id = derived_id("network-policy", &policy_digest)?;
+    let origin_ids: Vec<_> = input
+        .governed_origins
+        .iter()
+        .map(|origin| origin.origin_id.clone())
+        .collect();
+    let mut rules = Vec::with_capacity(input.routes.len() + 1);
+    for route in &input.routes {
+        rules.push(EnforcementRule {
+            rule_id: derived_id("allow", &Digest::of_text(route.route_id().as_str()))?,
+            origin_ids: origin_ids.clone(),
+            action: EnforcementAction::AllowRoute,
+            route_id: Some(route.route_id().clone()),
+        });
+    }
+    rules.push(EnforcementRule {
+        rule_id: derived_id("default-deny", &policy_digest)?,
+        origin_ids: origin_ids.clone(),
+        action: EnforcementAction::DenyDefault,
+        route_id: None,
+    });
+
+    let mut probe_plan = Vec::new();
+    for origin in &origin_ids {
+        probe_plan.push(derived_id(
+            "deny-matrix",
+            &Digest::of_json(&json!({"policy": &policy_digest, "origin": origin})).map_err(
+                |_| NetworkError::invalid("/probePlan", "probe identity is not canonical"),
+            )?,
+        )?);
+    }
+    for route in &input.routes {
+        probe_plan.push(derived_id(
+            "allow-route",
+            &Digest::of_json(&json!({
+                "policy": &policy_digest,
+                "route": route.route_id(),
+            }))
+            .map_err(|_| NetworkError::invalid("/probePlan", "probe identity is not canonical"))?,
+        )?);
+    }
+
+    let plan = NetworkPolicyPlan {
+        policy_id,
+        input,
+        provider: NetworkProvider::Docker,
+        tls_handling: TlsHandling::EndToEndPassThrough,
+        rules,
+        probe_plan,
+        interface_inventory_digest: inputs.interface_inventory_digest,
+        topology: LocalSingleContainerTopology::new(
+            inputs.installer_image_digest,
+            inputs.remote_transport,
+        ),
+        admission_gate: AdmissionGatePlan::default(),
+        enforcement_placement:
+            EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,
+        unmatched_traffic_disposition:
+            UnmatchedTrafficDisposition::DenyBothDirectionsAllIpProtocols,
+        origin_identity_binding: OriginIdentityBinding::ProviderObservedAntiSpoof,
+        data_plane_failure_mode: DataPlaneFailureMode::DenyOrNoConnectivity,
+    };
+    plan.validate()?;
+    let gateway = GatewayPlan::local(
+        plan.policy_id.clone(),
+        derived_id("gateway", &policy_digest)?,
+        derived_id("resolver", &policy_digest)?,
+        derived_id("gateway-health", &policy_digest)?,
+        derived_id("resolver-health", &policy_digest)?,
+    );
+    gateway.validate()?;
+    let publications = PublicationPlan::new(
+        plan.policy_id.clone(),
+        plan.input.requested_publications.clone(),
+    )?;
+    Ok(CompiledNetworkControlPlans {
+        policy: plan,
+        gateway,
+        publications,
+    })
+}
+
+pub fn compile_network_policy(
+    configuration: &ConfigurationDocument,
+    resolved_plan: &ResolvedPlan,
+    inputs: NetworkCompilationInputs<'_>,
+) -> Result<NetworkPolicyPlan, NetworkError> {
+    Ok(compile_network_control(configuration, resolved_plan, inputs)?.policy)
+}
+
+fn derived_id(prefix: &str, digest: &Digest) -> Result<NetworkId, NetworkError> {
+    NetworkId::new(format!("{prefix}-{}", &digest.as_str()[7..31]))
+}
+
+fn decode_network(value: &Value) -> Result<Option<RawNetworkCapability>, NetworkError> {
+    let Some(network) = value.pointer("/capabilities/network") else {
+        return Ok(None);
+    };
+    serde_json::from_value(network.clone())
+        .map(Some)
+        .map_err(|_| {
+            NetworkError::invalid(
+                "/capabilities/network",
+                "network configuration contains an unsupported route or publication",
+            )
+        })
+}
+
+fn compile_routes(egress: Option<&RawEgressCapability>) -> Result<Vec<NetworkRoute>, NetworkError> {
+    let Some(egress) = egress.filter(|value| value.enabled) else {
+        return Ok(Vec::new());
+    };
+    let mut routes = Vec::with_capacity(egress.routes.len());
+    for route in &egress.routes {
+        let compiled = match route {
+            RawNetworkRoute::Transport(route) => NetworkRoute::Transport(TransportRoute {
+                route_id: route.id.clone(),
+                routing_mode: if route.destination.requires_gateway() {
+                    RoutingMode::HostPolicyGateway
+                } else {
+                    RoutingMode::DirectExplicitAddress
+                },
+                destination: route.destination.clone(),
+                protocols: route.protocols.clone(),
+                ports: route.ports.clone(),
+            }),
+            RawNetworkRoute::Icmp(route) => NetworkRoute::Icmp(IcmpRoute {
+                route_id: route.id.clone(),
+                destination: route.destination.clone(),
+                protocols: route.protocols,
+                ports: route.ports,
+                routing_mode: DirectRoutingMode::DirectExplicitAddress,
+            }),
+        };
+        compiled.validate()?;
+        routes.push(compiled);
+    }
+    routes.sort();
+    Ok(routes)
+}
+
+fn compile_publications(
+    ingress: Option<&RawIngressCapability>,
+) -> Result<Vec<RequestedPublication>, NetworkError> {
+    let Some(ingress) = ingress.filter(|value| value.enabled) else {
+        return Ok(Vec::new());
+    };
+    let mut publications = Vec::with_capacity(ingress.publications.len());
+    for raw in &ingress.publications {
+        let publication = RequestedPublication {
+            publication_id: raw.id.clone(),
+            publication_class: PublicationClass::UserDeclaredService,
+            service_id: raw.service.clone(),
+            protocol: raw.protocol,
+            environment_port: raw.environment_port,
+            requested_host_address: raw.host_address.clone(),
+            requested_host_port: raw.host_port,
+            bind_scope: raw.bind_scope,
+            public_acknowledged: raw.public_acknowledged,
+        };
+        publication.validate()?;
+        publications.push(publication);
+    }
+    publications.sort();
+    Ok(publications)
+}
+
+fn derive_containment_eligibility(
+    value: &Value,
+    authority_report_digest: Digest,
+) -> ContainmentEligibility {
+    let mut grants = BTreeSet::new();
+    if value
+        .pointer("/capabilities/enabled")
+        .and_then(Value::as_bool)
+        != Some(true)
+    {
+        return ContainmentEligibility::new(authority_report_digest, grants);
+    }
+    if value
+        .pointer("/capabilities/engines/enabled")
+        .and_then(Value::as_bool)
+        == Some(true)
+        && value
+            .pointer("/capabilities/engines/host/access")
+            .and_then(Value::as_str)
+            == Some("raw")
+    {
+        grants.insert(ContainmentDisqualifyingGrant::RawHostEngineEndpoint);
+    }
+    let privilege_enabled = value
+        .pointer("/capabilities/privilege/enabled")
+        .and_then(Value::as_bool)
+        == Some(true);
+    if privilege_enabled {
+        let runtime = value.pointer("/capabilities/privilege/runtime");
+        if runtime
+            .and_then(|value| value.get("privileged"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            grants.insert(ContainmentDisqualifyingGrant::PrivilegedRuntime);
+        }
+        if runtime
+            .and_then(|value| value.pointer("/seccomp/mode"))
+            .and_then(Value::as_str)
+            == Some("unconfined")
+            || runtime
+                .and_then(|value| value.get("noNewPrivileges"))
+                .and_then(Value::as_bool)
+                == Some(false)
+        {
+            grants.insert(ContainmentDisqualifyingGrant::UnconfinedOrUnverifiableRuntimeControl);
+        }
+        if runtime
+            .and_then(|value| value.get("userNamespace"))
+            .and_then(Value::as_str)
+            == Some("host")
+        {
+            grants.insert(ContainmentDisqualifyingGrant::HostUserNamespace);
+        }
+        for namespace in runtime
+            .and_then(|value| value.get("hostNamespaces"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            grants.insert(match namespace {
+                "network" => ContainmentDisqualifyingGrant::HostNetworkNamespace,
+                "pid" => ContainmentDisqualifyingGrant::HostPidNamespace,
+                "ipc" => ContainmentDisqualifyingGrant::HostIpcNamespace,
+                "uts" => ContainmentDisqualifyingGrant::HostUtsNamespace,
+                "cgroup" => ContainmentDisqualifyingGrant::HostCgroupNamespace,
+                _ => continue,
+            });
+        }
+        if runtime
+            .and_then(|value| value.pointer("/linuxCapabilities/add"))
+            .and_then(Value::as_array)
+            .is_some_and(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|name| matches!(name, "NET_ADMIN" | "BPF" | "SYS_ADMIN"))
+            })
+        {
+            grants.insert(ContainmentDisqualifyingGrant::EnforcementAdminCapability);
+        }
+    }
+    if value
+        .pointer("/capabilities/devices/enabled")
+        .and_then(Value::as_bool)
+        == Some(true)
+        && (value
+            .pointer("/capabilities/devices/items")
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty())
+            || value
+                .pointer("/capabilities/devices/gpus/enabled")
+                .and_then(Value::as_bool)
+                == Some(true))
+    {
+        grants.insert(ContainmentDisqualifyingGrant::UnmediatedHostDevice);
+    }
+    if value
+        .pointer("/capabilities/kubernetesIdentity/enabled")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        grants.insert(ContainmentDisqualifyingGrant::BroadExternalTargetAuthority);
+    }
+    ContainmentEligibility::new(authority_report_digest, grants)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawNetworkCapability {
+    enabled: bool,
+    dns: Option<RawDnsCapability>,
+    egress: Option<RawEgressCapability>,
+    ingress: Option<RawIngressCapability>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDnsCapability {
+    enabled: bool,
+    servers: Vec<IpAddress>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEgressCapability {
+    enabled: bool,
+    #[serde(rename = "default")]
+    _default: DefaultEgress,
+    routes: Vec<RawNetworkRoute>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawNetworkRoute {
+    Transport(RawTransportRoute),
+    Icmp(RawIcmpRoute),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTransportRoute {
+    id: NetworkId,
+    destination: Destination,
+    protocols: Vec<TransportProtocol>,
+    ports: Vec<u16>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawIcmpRoute {
+    id: NetworkId,
+    destination: Destination,
+    protocols: [IcmpProtocol; 1],
+    ports: [u16; 0],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawIngressCapability {
+    enabled: bool,
+    publications: Vec<RawPublication>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawPublication {
+    id: NetworkId,
+    service: NetworkId,
+    protocol: PublicationProtocol,
+    environment_port: u16,
+    host_address: IpAddress,
+    host_port: Option<u16>,
+    bind_scope: BindScope,
+    #[serde(default)]
+    public_acknowledged: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use crate::configuration::{ConfigurationDocument, compile_test_plan};
+
+    use super::{NetworkCompilationInputs, compile_network_control, compile_network_policy};
+    use crate::configuration::Digest;
+    use crate::network_control::{
+        CodexEgressRequirement, CodexPairKey, DnsName, ExactCodexPairBinding, ExactRelease,
+        GovernedOrigin, ManagedCodexRoute, ManagedRoutePurpose, ManagedRouteSetManifest, NetworkId,
+        NetworkProvider, OriginClass, RemoteAppServerTransport, Timestamp,
+    };
+
+    fn configuration() -> ConfigurationDocument {
+        let source = include_str!("../../../../tests/fixtures/configuration/valid/minimal.yaml")
+            .replace("\r\n", "\n")
+            .replace(
+                "lifecycle:\n",
+                "  network:\n    enabled: true\n    dns:\n      enabled: true\n      servers:\n        - {family: ipv4, address: 1.1.1.1}\n    egress:\n      enabled: true\n      default: deny\n      routes:\n        - id: docs\n          destination: {kind: dns-name, value: docs.example.test}\n          protocols: [tcp]\n          ports: [443]\n    ingress:\n      enabled: false\n      publications: []\nlifecycle:\n",
+            );
+        ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap()
+    }
+
+    fn managed_egress() -> CodexEgressRequirement {
+        let pair = ExactCodexPairBinding::bind(
+            CodexPairKey::windows(ExactRelease::new("1.2.3").unwrap()),
+            &Digest::of_text("native"),
+            &Digest::of_text("linux"),
+        )
+        .unwrap();
+        let manifest = ManagedRouteSetManifest::new(
+            NetworkId::new("manifest-1").unwrap(),
+            ExactRelease::new("1.0.0").unwrap(),
+            NetworkId::new("release-1").unwrap(),
+            vec![pair.clone()],
+            vec![
+                ManagedCodexRoute::new(
+                    NetworkId::new("model").unwrap(),
+                    ManagedRoutePurpose::CodexModel,
+                    DnsName::new("api.openai.com").unwrap(),
+                ),
+                ManagedCodexRoute::new(
+                    NetworkId::new("auth").unwrap(),
+                    ManagedRoutePurpose::CodexAuthentication,
+                    DnsName::new("auth.openai.com").unwrap(),
+                ),
+            ],
+            Timestamp::new("2026-08-22T10:00:00Z").unwrap(),
+        )
+        .unwrap();
+        CodexEgressRequirement::managed(pair, manifest).unwrap()
+    }
+
+    #[test]
+    fn compilation_is_deterministic_gateway_only_and_truthful_about_raw_engine() {
+        let configuration = configuration();
+        let plan = compile_test_plan(&configuration);
+        let report = plan.policy_report("2026-08-22T10:00:00Z", &[]).unwrap();
+        let compile = || {
+            compile_network_control(
+                &configuration,
+                &plan,
+                NetworkCompilationInputs {
+                    policy_report: &report,
+                    governed_origins: vec![GovernedOrigin {
+                        origin_id: NetworkId::new("primary").unwrap(),
+                        class: OriginClass::PrimaryRuntime,
+                        provider: NetworkProvider::Docker,
+                        ownership_id: NetworkId::new("owner").unwrap(),
+                        control_handle: NetworkId::new("container").unwrap(),
+                    }],
+                    interface_inventory_digest: Digest::of_text("interfaces"),
+                    installer_image_digest: Digest::of_text("helper-image"),
+                    codex_egress: managed_egress(),
+                    remote_transport: RemoteAppServerTransport::Disabled,
+                },
+            )
+            .unwrap()
+        };
+        let left = compile();
+        let right = compile();
+        assert_eq!(left, right);
+        let value: Value = serde_json::to_value(&left.policy).unwrap();
+        assert_eq!(
+            value
+                .pointer("/input/routes/0/routingMode")
+                .and_then(Value::as_str),
+            Some("host-policy-gateway")
+        );
+        assert_eq!(
+            value
+                .pointer("/input/containmentEligibility/disposition")
+                .and_then(Value::as_str),
+            Some("expanded-authority")
+        );
+        assert_eq!(left.policy.rules.len(), 2);
+        assert_eq!(left.gateway.policy_id, left.policy.policy_id);
+        assert_eq!(left.publications.policy_id, left.policy.policy_id);
+        validate_against_canonical_schema(&left.policy);
+        validate_against_canonical_schema(&left.gateway);
+        validate_against_canonical_schema(&left.publications);
+    }
+
+    #[test]
+    fn legacy_provider_endpoint_is_rejected_before_compilation() {
+        let source = include_str!("../../../../tests/fixtures/configuration/valid/minimal.yaml")
+            .replace("\r\n", "\n")
+            .replace(
+                "lifecycle:\n",
+                "  network:\n    enabled: true\n    egress:\n      enabled: true\n      default: deny\n      routes:\n        - id: legacy\n          destination: {kind: provider-endpoint, value: model}\n          protocols: [tcp]\n          ports: [443]\nlifecycle:\n",
+            );
+        let configuration = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+        let plan = compile_test_plan(&configuration);
+        let report = plan.policy_report("2026-08-22T10:00:00Z", &[]).unwrap();
+        let error = compile_network_policy(
+            &configuration,
+            &plan,
+            NetworkCompilationInputs {
+                policy_report: &report,
+                governed_origins: vec![GovernedOrigin {
+                    origin_id: NetworkId::new("primary").unwrap(),
+                    class: OriginClass::PrimaryRuntime,
+                    provider: NetworkProvider::Docker,
+                    ownership_id: NetworkId::new("owner").unwrap(),
+                    control_handle: NetworkId::new("container").unwrap(),
+                }],
+                interface_inventory_digest: Digest::of_text("interfaces"),
+                installer_image_digest: Digest::of_text("helper-image"),
+                codex_egress: managed_egress(),
+                remote_transport: RemoteAppServerTransport::Disabled,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code.as_str(), "NET_RULE_UNSUPPORTED");
+    }
+
+    fn validate_against_canonical_schema(value: &impl serde::Serialize) {
+        let canonical = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../spec/system/interfaces/network-control/schema.json");
+        if !canonical.is_file() {
+            return;
+        }
+        let schema: Value =
+            serde_json::from_str(&std::fs::read_to_string(canonical).unwrap()).unwrap();
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        let value = serde_json::to_value(value).unwrap();
+        let errors: Vec<_> = validator
+            .iter_errors(&value)
+            .map(|error| error.to_string())
+            .collect();
+        assert!(errors.is_empty(), "schema errors: {errors:#?}");
+    }
+}

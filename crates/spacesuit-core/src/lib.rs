@@ -6,6 +6,7 @@ pub mod codex;
 pub mod configuration;
 pub mod environment;
 pub mod host_control;
+pub mod network_control;
 pub mod operations;
 pub mod policy;
 pub mod process;
