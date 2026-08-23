@@ -22,11 +22,46 @@ pub enum DockerProduct {
     OrbStack,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerEndpointKind {
+    UnixSocket,
+    WindowsNamedPipe,
+    ManagedProxy,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerHostOperatingSystem {
+    Macos,
+    Windows11,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerHostArchitecture {
+    Arm64,
+    Amd64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerDaemonMode {
+    Rootless,
+    Rootful,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DockerTarget {
+    #[serde(rename = "targetId")]
+    target_id: Id,
     product: DockerProduct,
+    #[serde(rename = "contextId")]
     context: Id,
+    endpoint_kind: DockerEndpointKind,
+    endpoint_handle: Id,
+    #[serde(rename = "targetFingerprint")]
     fingerprint: Digest,
 }
 
@@ -36,16 +71,33 @@ impl DockerTarget {
         context: impl Into<String>,
     ) -> Result<Self, HostControlError> {
         let context = Id::new(context)?;
+        let endpoint_kind = if cfg!(target_os = "windows") {
+            DockerEndpointKind::WindowsNamedPipe
+        } else {
+            DockerEndpointKind::UnixSocket
+        };
+        let endpoint_handle = Id::new("selected-backend")?;
         let fingerprint = Digest::of_json(&serde_json::json!({
             "product": product,
             "context": context,
+            "endpointKind": endpoint_kind,
+            "endpointHandle": endpoint_handle,
         }))
         .map_err(|_| HostControlError::invalid("Docker target could not be canonicalized"))?;
+        let target_id = Id::new(format!("docker-target-{}", &fingerprint.as_str()[7..31]))?;
         Ok(Self {
+            target_id,
             product,
             context,
+            endpoint_kind,
+            endpoint_handle,
             fingerprint,
         })
+    }
+
+    #[must_use]
+    pub fn target_id(&self) -> &Id {
+        &self.target_id
     }
 
     #[must_use]
@@ -56,6 +108,16 @@ impl DockerTarget {
     #[must_use]
     pub fn context(&self) -> &str {
         self.context.as_str()
+    }
+
+    #[must_use]
+    pub const fn endpoint_kind(&self) -> DockerEndpointKind {
+        self.endpoint_kind
+    }
+
+    #[must_use]
+    pub fn endpoint_handle(&self) -> &Id {
+        &self.endpoint_handle
     }
 
     #[must_use]
@@ -115,6 +177,292 @@ impl ContainerImage {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerHostEngineAccess {
+    Deny,
+    Mediated,
+    Raw,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerHostEngineEndpointKind {
+    SelectedBackend,
+    UnixSocket,
+    WindowsNamedPipe,
+    ManagedProxy,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerHostEngineEndpointIdentity {
+    kind: DockerHostEngineEndpointKind,
+    target_digest: Digest,
+}
+
+impl DockerHostEngineEndpointIdentity {
+    #[must_use]
+    pub const fn new(kind: DockerHostEngineEndpointKind, target_digest: Digest) -> Self {
+        Self {
+            kind,
+            target_digest,
+        }
+    }
+
+    #[must_use]
+    pub fn selected_backend(target: &DockerTarget) -> Self {
+        Self::new(
+            DockerHostEngineEndpointKind::SelectedBackend,
+            target.fingerprint().clone(),
+        )
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> DockerHostEngineEndpointKind {
+        self.kind
+    }
+
+    #[must_use]
+    pub fn target_digest(&self) -> &Digest {
+        &self.target_digest
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerHostEngineMediationBinding {
+    contract_version: String,
+    provider_id: Id,
+    policy_digest: Digest,
+    raw_transports_reachable: bool,
+    docker_compatible_api: bool,
+    child_admission: String,
+    verification_evidence_id: Id,
+}
+
+impl DockerHostEngineMediationBinding {
+    pub fn new(provider_id: Id, policy_digest: Digest, verification_evidence_id: Id) -> Self {
+        Self {
+            contract_version: "spacesuit.host-engine-mediation/v1".to_owned(),
+            provider_id,
+            policy_digest,
+            raw_transports_reachable: false,
+            docker_compatible_api: false,
+            child_admission: "validate-enroll-then-start".to_owned(),
+            verification_evidence_id,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerHostEngineRequest {
+    access: DockerHostEngineAccess,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    endpoint_identity: Option<DockerHostEngineEndpointIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mediation: Option<DockerHostEngineMediationBinding>,
+}
+
+impl DockerHostEngineRequest {
+    #[must_use]
+    pub const fn deny() -> Self {
+        Self {
+            access: DockerHostEngineAccess::Deny,
+            endpoint_identity: None,
+            mediation: None,
+        }
+    }
+
+    #[must_use]
+    pub fn raw(endpoint_identity: DockerHostEngineEndpointIdentity) -> Self {
+        Self {
+            access: DockerHostEngineAccess::Raw,
+            endpoint_identity: Some(endpoint_identity),
+            mediation: None,
+        }
+    }
+
+    #[must_use]
+    pub fn mediated(
+        endpoint_identity: DockerHostEngineEndpointIdentity,
+        mediation: DockerHostEngineMediationBinding,
+    ) -> Self {
+        Self {
+            access: DockerHostEngineAccess::Mediated,
+            endpoint_identity: Some(endpoint_identity),
+            mediation: Some(mediation),
+        }
+    }
+
+    #[must_use]
+    pub const fn access(&self) -> DockerHostEngineAccess {
+        self.access
+    }
+
+    #[must_use]
+    pub fn endpoint_identity(&self) -> Option<&DockerHostEngineEndpointIdentity> {
+        self.endpoint_identity.as_ref()
+    }
+
+    #[must_use]
+    pub fn mediation(&self) -> Option<&DockerHostEngineMediationBinding> {
+        self.mediation.as_ref()
+    }
+
+    pub fn validate_for(&self, target: &DockerTarget) -> Result<(), HostControlError> {
+        let valid = match self.access {
+            DockerHostEngineAccess::Deny => {
+                self.endpoint_identity.is_none() && self.mediation.is_none()
+            }
+            DockerHostEngineAccess::Raw => {
+                self.mediation.is_none()
+                    && self.endpoint_identity.as_ref().is_some_and(|endpoint| {
+                        endpoint.kind == DockerHostEngineEndpointKind::SelectedBackend
+                            && endpoint.target_digest == *target.fingerprint()
+                    })
+            }
+            DockerHostEngineAccess::Mediated => {
+                self.mediation.is_some()
+                    && self.endpoint_identity.as_ref().is_some_and(|endpoint| {
+                        endpoint.kind == DockerHostEngineEndpointKind::ManagedProxy
+                            && endpoint.target_digest == *target.fingerprint()
+                    })
+            }
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(HostControlError::invalid(
+                "host-engine access, endpoint identity, and mediation binding do not agree",
+            ))
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerPrivateEngineAccess {
+    Allow,
+    Deny,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerEngineDurability {
+    Durable,
+    Replaceable,
+    Ephemeral,
+    NotApplicable,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerPrivateEngineRequest {
+    access: DockerPrivateEngineAccess,
+    durability: DockerEngineDurability,
+}
+
+impl DockerPrivateEngineRequest {
+    #[must_use]
+    pub const fn deny() -> Self {
+        Self {
+            access: DockerPrivateEngineAccess::Deny,
+            durability: DockerEngineDurability::NotApplicable,
+        }
+    }
+
+    pub fn allow(durability: DockerEngineDurability) -> Result<Self, HostControlError> {
+        if durability == DockerEngineDurability::NotApplicable {
+            return Err(HostControlError::invalid(
+                "an allowed private engine requires a persistence disposition",
+            ));
+        }
+        Ok(Self {
+            access: DockerPrivateEngineAccess::Allow,
+            durability,
+        })
+    }
+
+    #[must_use]
+    pub const fn access(&self) -> DockerPrivateEngineAccess {
+        self.access
+    }
+
+    #[must_use]
+    pub const fn durability(&self) -> DockerEngineDurability {
+        self.durability
+    }
+
+    fn is_valid(&self) -> bool {
+        matches!(
+            (self.access, self.durability),
+            (
+                DockerPrivateEngineAccess::Deny,
+                DockerEngineDurability::NotApplicable
+            ) | (
+                DockerPrivateEngineAccess::Allow,
+                DockerEngineDurability::Durable
+                    | DockerEngineDurability::Replaceable
+                    | DockerEngineDurability::Ephemeral
+            )
+        )
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerEngineAuthorityRequest {
+    host: DockerHostEngineRequest,
+    private: DockerPrivateEngineRequest,
+}
+
+impl DockerEngineAuthorityRequest {
+    #[must_use]
+    pub const fn strict() -> Self {
+        Self {
+            host: DockerHostEngineRequest::deny(),
+            private: DockerPrivateEngineRequest::deny(),
+        }
+    }
+
+    pub fn new(
+        host: DockerHostEngineRequest,
+        private: DockerPrivateEngineRequest,
+        target: &DockerTarget,
+    ) -> Result<Self, HostControlError> {
+        host.validate_for(target)?;
+        if !private.is_valid() {
+            return Err(HostControlError::invalid(
+                "private-engine access and durability do not agree",
+            ));
+        }
+        Ok(Self { host, private })
+    }
+
+    #[must_use]
+    pub fn host(&self) -> &DockerHostEngineRequest {
+        &self.host
+    }
+
+    #[must_use]
+    pub fn private(&self) -> &DockerPrivateEngineRequest {
+        &self.private
+    }
+
+    pub fn validate_for(&self, target: &DockerTarget) -> Result<(), HostControlError> {
+        self.host.validate_for(target)?;
+        if self.private.is_valid() {
+            Ok(())
+        } else {
+            Err(HostControlError::invalid(
+                "private-engine access and durability do not agree",
+            ))
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EnsureWorkspaceRequest {
     pub owner_id: Id,
@@ -123,6 +471,7 @@ pub struct EnsureWorkspaceRequest {
     pub image: ContainerImage,
     pub runtime_user: Id,
     pub workspace: PreparedWorkspace,
+    pub engine_authority: DockerEngineAuthorityRequest,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -193,7 +542,18 @@ impl EnsureWorkspaceRequest {
             image,
             runtime_user,
             workspace,
+            engine_authority: DockerEngineAuthorityRequest::strict(),
         })
+    }
+
+    pub fn with_engine_authority(
+        mut self,
+        target: &DockerTarget,
+        engine_authority: DockerEngineAuthorityRequest,
+    ) -> Result<Self, HostControlError> {
+        engine_authority.validate_for(target)?;
+        self.engine_authority = engine_authority;
+        Ok(self)
     }
 }
 
@@ -302,11 +662,25 @@ pub enum DockerFoundationRequest {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerRuntimeIdentity {
+    pub target_fingerprint: Digest,
+    pub product: DockerProduct,
+    pub version: String,
+    pub host_os: DockerHostOperatingSystem,
+    pub host_architecture: DockerHostArchitecture,
+    pub context_id: Id,
+    pub engine_api: String,
+    pub endpoint_kind: DockerEndpointKind,
+    pub daemon_mode: DockerDaemonMode,
+    pub storage_driver: String,
+    pub snapshotter: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DockerDiscovery {
     pub target: DockerTarget,
-    pub server_version: String,
-    pub operating_system: String,
-    pub architecture: String,
+    pub runtime: DockerRuntimeIdentity,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -319,6 +693,7 @@ pub struct DockerResourceSet {
     pub creation_nonce: Id,
     pub image: ContainerImage,
     pub runtime_user: Id,
+    pub engine_authority: DockerEngineAuthorityRequest,
     pub volume_name: String,
     pub container_name: String,
     pub volume_ownership: OwnershipProof,
@@ -397,7 +772,11 @@ pub enum DockerFoundationResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::{ContainerImage, DockerProduct, DockerTarget};
+    use super::{
+        ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability,
+        DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerPrivateEngineRequest,
+        DockerProduct, DockerTarget,
+    };
 
     #[test]
     fn target_identity_is_explicit_stable_and_product_separated() {
@@ -419,5 +798,22 @@ mod tests {
         assert!(ContainerImage::new(format!("example.test/image@{digest}")).is_ok());
         assert!(ContainerImage::new("example.test/image:latest").is_err());
         assert!(ContainerImage::new(format!("first@second@{digest}")).is_err());
+    }
+
+    #[test]
+    fn engine_authority_is_explicit_and_bound_to_one_target() {
+        let selected = DockerTarget::new(DockerProduct::DockerDesktop, "desktop-linux").unwrap();
+        let other = DockerTarget::new(DockerProduct::DockerDesktop, "another-context").unwrap();
+        let authority = DockerEngineAuthorityRequest::new(
+            DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(
+                &selected,
+            )),
+            DockerPrivateEngineRequest::deny(),
+            &selected,
+        )
+        .unwrap();
+        assert!(authority.validate_for(&selected).is_ok());
+        assert!(authority.validate_for(&other).is_err());
+        assert!(DockerPrivateEngineRequest::allow(DockerEngineDurability::NotApplicable).is_err());
     }
 }

@@ -37,9 +37,11 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, ContainerImage,
-    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse, DockerProduct,
-    DockerResourceSet, DockerTarget, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
-    InstallCodexRequest, NetworkAdmissionEvidence, RemoteTunnel, UncredentialedNetworkProbe,
+    DockerEngineAuthorityRequest, DockerFoundationProvider, DockerFoundationRequest,
+    DockerFoundationResponse, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
+    DockerPrivateEngineRequest, DockerProduct, DockerResourceSet, DockerTarget,
+    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, InstallCodexRequest,
+    NetworkAdmissionEvidence, RemoteTunnel, UncredentialedNetworkProbe,
     local_interface_inventory_digest,
 };
 use tungstenite::{
@@ -85,8 +87,10 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     match discovery.payload {
         DockerFoundationResponse::Discovery(value) => {
             assert_eq!(value.target.fingerprint(), target.fingerprint());
-            assert_eq!(value.operating_system, "linux");
-            assert_eq!(value.architecture, "amd64");
+            assert_eq!(value.runtime.target_fingerprint, *target.fingerprint());
+            assert!(!value.runtime.version.is_empty());
+            assert!(!value.runtime.engine_api.is_empty());
+            assert!(!value.runtime.storage_driver.is_empty());
         }
         _ => panic!("provider did not return Docker discovery"),
     }
@@ -313,6 +317,84 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     drop(journal);
     cleanup.finish();
     fs::remove_dir_all(journal_directory).unwrap();
+}
+
+#[test]
+#[ignore = "requires SPACESUIT_WP005_DOCKER_IMAGE and an explicitly selected local Docker context"]
+fn native_docker_exposes_only_explicit_selected_backend_raw_engine() {
+    let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT")
+        .expect("SPACESUIT_WP005_DOCKER_CONTEXT is required");
+    let image = ContainerImage::new(
+        std::env::var("SPACESUIT_WP005_DOCKER_IMAGE")
+            .expect("SPACESUIT_WP005_DOCKER_IMAGE is required"),
+    )
+    .unwrap();
+    let serial = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let owner = Id::new(format!("wp011-raw-smoke-{serial}")).unwrap();
+    let environment = Id::new("environment-1").unwrap();
+    let nonce = Id::new("creation-1").unwrap();
+    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let authority = DockerEngineAuthorityRequest::new(
+        DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(&target)),
+        DockerPrivateEngineRequest::deny(),
+        &target,
+    )
+    .unwrap();
+    let request = EnsureWorkspaceRequest::new(
+        owner.clone(),
+        environment,
+        nonce.clone(),
+        image,
+        "developer",
+        PreparedWorkspace::Local(local_plan()),
+    )
+    .unwrap()
+    .with_engine_authority(&target, authority)
+    .unwrap();
+    let mut cleanup = OwnedCleanup::new(context, owner, nonce);
+    let temporary = temporary_directory(serial);
+    fs::create_dir(&temporary).unwrap();
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let mut provider = DockerFoundationProvider::new(target);
+    let resources = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "ensure-raw-1",
+        "ensure-raw-workspace",
+        DockerFoundationRequest::EnsureWorkspace(request),
+    ));
+    cleanup.track(&resources);
+    let resources = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "start-raw-1",
+        "start-raw-workspace",
+        DockerFoundationRequest::Start(resources),
+    ));
+    let ping = exec(
+        &mut provider,
+        &mut journal,
+        "exec-raw-ping",
+        resources,
+        [
+            "curl",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--unix-socket",
+            "/run/spacesuit/host-engine/docker.sock",
+            "http://localhost/_ping",
+        ],
+    );
+    assert_eq!(ping.exit_code, Some(0));
+    assert_eq!(ping.stdout, b"OK");
+    drop(provider);
+    drop(journal);
+    cleanup.finish();
+    fs::remove_dir_all(temporary).unwrap();
 }
 
 #[test]

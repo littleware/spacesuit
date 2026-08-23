@@ -47,8 +47,10 @@ use zeroize::Zeroize;
 
 use crate::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
-    CodexInstallReceipt, DockerDiscovery, DockerFoundationRequest, DockerFoundationResponse,
-    DockerNetworkedWorkspace, DockerResourceSet, DockerTarget, EnsureNetworkedWorkspaceRequest,
+    CodexInstallReceipt, DockerDaemonMode, DockerDiscovery, DockerFoundationRequest,
+    DockerFoundationResponse, DockerHostArchitecture, DockerHostEngineAccess,
+    DockerHostOperatingSystem, DockerNetworkedWorkspace, DockerPrivateEngineAccess,
+    DockerResourceSet, DockerRuntimeIdentity, DockerTarget, EnsureNetworkedWorkspaceRequest,
     EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, InstallCodexRequest,
     UncredentialedNetworkProbe,
 };
@@ -72,7 +74,11 @@ const LABEL_OPERATION: &str = "dev.spacesuit.creation-operation";
 const LABEL_IDEMPOTENCY: &str = "dev.spacesuit.creation-idempotency";
 const LABEL_RESOURCE_KIND: &str = "dev.spacesuit.resource-kind";
 const LABEL_NETWORK_POLICY: &str = "dev.spacesuit.network-policy";
+const LABEL_ENGINE_AUTHORITY: &str = "dev.spacesuit.engine-authority";
 const HOST_GATEWAY_NAME: &str = "host.docker.internal";
+const HOST_ENGINE_SOURCE: &str = "/var/run/docker.sock";
+const HOST_ENGINE_DESTINATION: &str = "/run/spacesuit/host-engine/docker.sock";
+const HOST_ENGINE_ENVIRONMENT: &str = "DOCKER_HOST=unix:///run/spacesuit/host-engine/docker.sock";
 const POLICY_RESOLVER_ADDRESS: &str = "198.19.0.53";
 const ADMISSION_SUPERVISOR_PATH: &str = "/usr/local/bin/spacesuit-admission-supervisor";
 const ADMISSION_SUPERVISOR_STATUS: &str = "/run/spacesuit/admission-supervisor";
@@ -1085,7 +1091,7 @@ impl DockerFoundationProvider {
     }
 
     fn discover(&mut self) -> Result<Handled, ProviderFailure> {
-        let outcome = self.successful_docker(
+        let version_output = self.successful_docker(
             vec![
                 "version".to_owned(),
                 "--format".to_owned(),
@@ -1093,27 +1099,79 @@ impl DockerFoundationProvider {
             ],
             false,
         )?;
-        let observed: ServerVersion =
-            serde_json::from_slice(&outcome.stdout).map_err(|_| ProviderFailure {
+        let version: ServerVersion =
+            serde_json::from_slice(&version_output.stdout).map_err(|_| ProviderFailure {
                 retryable: false,
                 may_have_mutated: false,
             })?;
-        if !ordinary_fact(&observed.version)
-            || !ordinary_fact(&observed.operating_system)
-            || !ordinary_fact(&observed.architecture)
-            || !ordinary_fact(&observed.platform.name)
-            || !target_product_matches(self.target.product(), &observed.platform.name)
+        let info_output = self.successful_docker(
+            vec![
+                "info".to_owned(),
+                "--format".to_owned(),
+                "{{json .}}".to_owned(),
+            ],
+            false,
+        )?;
+        let info: EngineInfo =
+            serde_json::from_slice(&info_output.stdout).map_err(|_| ProviderFailure {
+                retryable: false,
+                may_have_mutated: false,
+            })?;
+        if !ordinary_fact(&version.version)
+            || !ordinary_fact(&version.api_version)
+            || !ordinary_fact(&version.operating_system)
+            || !ordinary_fact(&version.architecture)
+            || !ordinary_fact(&version.platform.name)
+            || !ordinary_fact(&info.server_version)
+            || !ordinary_fact(&info.operating_system)
+            || !ordinary_fact(&info.os_type)
+            || !ordinary_fact(&info.architecture)
+            || !ordinary_fact(&info.driver)
+            || !target_product_matches(self.target.product(), &version.platform.name)
+            || version.version != info.server_version
+            || !same_engine_platform(
+                &version.operating_system,
+                &version.architecture,
+                &info.os_type,
+                &info.architecture,
+            )
         {
             return Err(ProviderFailure {
                 retryable: false,
                 may_have_mutated: false,
             });
         }
+        let security_options = info.security_options.ok_or_else(provider_contract)?;
+        if security_options.iter().any(|value| !ordinary_fact(value)) {
+            return Err(provider_contract());
+        }
+        let driver_status = info.driver_status.ok_or_else(provider_contract)?;
+        let snapshotter = parse_snapshotter(&driver_status)?;
+        let daemon_mode = if security_options.iter().any(|option| {
+            option
+                .split(',')
+                .any(|field| field.eq_ignore_ascii_case("name=rootless"))
+        }) {
+            DockerDaemonMode::Rootless
+        } else {
+            DockerDaemonMode::Rootful
+        };
+        let (host_os, host_architecture) = native_host_cell()?;
         Handled::success(DockerFoundationResponse::Discovery(DockerDiscovery {
             target: self.target.clone(),
-            server_version: observed.version,
-            operating_system: observed.operating_system,
-            architecture: observed.architecture,
+            runtime: DockerRuntimeIdentity {
+                target_fingerprint: self.target.fingerprint().clone(),
+                product: self.target.product(),
+                version: version.version,
+                host_os,
+                host_architecture,
+                context_id: Id::new(self.target.context()).map_err(|_| provider_contract())?,
+                engine_api: version.api_version,
+                endpoint_kind: self.target.endpoint_kind(),
+                daemon_mode,
+                storage_driver: info.driver,
+                snapshotter,
+            },
         }))
     }
 
@@ -1131,6 +1189,32 @@ impl DockerFoundationProvider {
         request: EnsureWorkspaceRequest,
         networked: Option<&EnsureNetworkedWorkspaceRequest>,
     ) -> Result<Handled, ProviderFailure> {
+        if request.engine_authority.validate_for(&self.target).is_err() {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrContractMismatch,
+                "engine authority is not exactly bound to the selected Docker target",
+            ));
+        }
+        if request.engine_authority.host().access() == DockerHostEngineAccess::Mediated {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "closed host-engine mediation is not available in this provider build",
+            ));
+        }
+        if request.engine_authority.private().access() == DockerPrivateEngineAccess::Allow {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "an exact environment-private engine mechanism is not available in this provider build",
+            ));
+        }
+        if networked.is_some()
+            && request.engine_authority.host().access() != DockerHostEngineAccess::Deny
+        {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "a verified restricted network plan cannot expose host-engine authority",
+            ));
+        }
         let Some(plan) = request.workspace.local_plan() else {
             return Ok(Handled::unsupported(
                 FoundationRejectionCode::DkrCapabilityUnsupported,
@@ -2662,6 +2746,11 @@ impl DockerFoundationProvider {
             expected.helper_name.as_str(),
             "--network",
             "none",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
             "--user",
             expected.runtime_user.as_str(),
             "--mount",
@@ -2698,6 +2787,8 @@ impl DockerFoundationProvider {
                 "no",
                 "--cap-drop",
                 "ALL",
+                "--security-opt",
+                "no-new-privileges",
                 "--dns",
                 POLICY_RESOLVER_ADDRESS,
                 "--dns-option",
@@ -2717,8 +2808,24 @@ impl DockerFoundationProvider {
             arguments.extend(strings([
                 "--network",
                 "none",
+                "--restart",
+                "no",
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges",
                 "--user",
                 expected.runtime_user.as_str(),
+            ]));
+        }
+        if expected.engine_authority.host().access() == DockerHostEngineAccess::Raw {
+            arguments.extend(strings([
+                "--env",
+                HOST_ENGINE_ENVIRONMENT,
+                "--group-add",
+                "0",
+                "--mount",
+                &host_engine_mount(),
             ]));
         }
         arguments.extend(strings([
@@ -3407,6 +3514,7 @@ struct ExpectedWorkspace {
     creation_nonce: Id,
     image: crate::ContainerImage,
     runtime_user: Id,
+    engine_authority: crate::DockerEngineAuthorityRequest,
     target_fingerprint: Digest,
     provider_id: Id,
     volume_name: String,
@@ -3522,6 +3630,7 @@ impl ExpectedWorkspace {
             creation_nonce: request.creation_nonce.clone(),
             image: request.image.clone(),
             runtime_user: request.runtime_user.clone(),
+            engine_authority: request.engine_authority.clone(),
             target_fingerprint: target.fingerprint().clone(),
             provider_id,
             volume_name,
@@ -3573,17 +3682,19 @@ impl ExpectedWorkspace {
             None => {
                 observed.host_config.network_mode == "none"
                     && observed.config.user == self.runtime_user.as_str()
+                    && observed.host_config.is_restrictive_baseline()
+                    && observed.host_config.dns.is_empty()
+                    && observed.host_config.dns_options.is_empty()
+                    && observed.host_config.dns_search.is_empty()
+                    && observed.host_config.extra_hosts.is_empty()
                     && observed.host_config.port_bindings.is_empty()
             }
         };
         observed.name.trim_start_matches('/') == self.container_name
             && observed.config.image == self.image.as_str()
             && network_matches
-            && observed.mounts.len() == 1
-            && observed.mounts[0].kind == "volume"
-            && observed.mounts[0].name == self.volume_name
-            && observed.mounts[0].destination == WORKSPACE_PATH
-            && observed.mounts[0].read_write
+            && container_mounts_match(&observed.mounts, &self.volume_name, &self.engine_authority)
+            && container_engine_authority_matches(observed, &self.engine_authority)
             && labels_match(
                 &observed.config.labels,
                 &self.container_labels,
@@ -3605,6 +3716,7 @@ impl ExpectedWorkspace {
             creation_nonce: self.creation_nonce.clone(),
             image: self.image.clone(),
             runtime_user: self.runtime_user.clone(),
+            engine_authority: self.engine_authority.clone(),
             volume_name: self.volume_name.clone(),
             container_name: self.container_name.clone(),
             volume_ownership: ownership_proof(&self.provider_id, &self.volume_name, &volume.labels),
@@ -3656,6 +3768,12 @@ fn common_labels(
             LABEL_RUNTIME_USER.to_owned(),
             request.runtime_user.to_string(),
         ),
+        (
+            LABEL_ENGINE_AUTHORITY.to_owned(),
+            digest_json(&request.engine_authority)
+                .expect("validated engine authority is canonical JSON")
+                .to_string(),
+        ),
         (LABEL_PLAN.to_owned(), plan_digest.to_string()),
         (LABEL_INTENT.to_owned(), metadata.intent_digest.to_string()),
         (
@@ -3704,9 +3822,9 @@ fn recorded_labels_match(
 ) -> bool {
     let labels = spacesuit_labels(labels);
     let expected_len = if resource_kind == "environment-network" {
-        13
+        14
     } else {
-        12
+        13
     };
     let fixed = [
         (LABEL_OWNER, recorded.owner_id.as_str()),
@@ -3728,6 +3846,9 @@ fn recorded_labels_match(
         && labels
             .get(LABEL_INTENT)
             .is_some_and(|value| Digest::try_from(value.clone()).is_ok())
+        && labels.get(LABEL_ENGINE_AUTHORITY).is_some_and(|value| {
+            digest_json(&recorded.engine_authority).is_ok_and(|expected| value == expected.as_str())
+        })
         && [LABEL_OPERATION, LABEL_IDEMPOTENCY]
             .iter()
             .all(|key| labels.get(*key).is_some_and(|value| Id::new(value).is_ok()))
@@ -3768,16 +3889,23 @@ fn recorded_matches_container(
         None => {
             observed.host_config.network_mode == "none"
                 && observed.config.user == recorded.runtime_user.as_str()
+                && observed.host_config.is_restrictive_baseline()
+                && observed.host_config.dns.is_empty()
+                && observed.host_config.dns_options.is_empty()
+                && observed.host_config.dns_search.is_empty()
+                && observed.host_config.extra_hosts.is_empty()
+                && observed.host_config.port_bindings.is_empty()
         }
     };
     if observed.name.trim_start_matches('/') != recorded.container_name
         || observed.config.image != recorded.image.as_str()
         || !network_matches
-        || observed.mounts.len() != 1
-        || observed.mounts[0].kind != "volume"
-        || observed.mounts[0].name != recorded.volume_name
-        || observed.mounts[0].destination != WORKSPACE_PATH
-        || !observed.mounts[0].read_write
+        || !container_mounts_match(
+            &observed.mounts,
+            &recorded.volume_name,
+            &recorded.engine_authority,
+        )
+        || !container_engine_authority_matches(observed, &recorded.engine_authority)
         || !recorded_labels_match(
             recorded,
             &observed.config.labels,
@@ -3851,6 +3979,83 @@ fn append_labels(arguments: &mut Vec<String>, labels: &BTreeMap<String, String>)
 
 fn volume_mount(volume_name: &str) -> String {
     format!("type=volume,src={volume_name},dst={WORKSPACE_PATH}")
+}
+
+fn host_engine_mount() -> String {
+    format!("type=bind,src={HOST_ENGINE_SOURCE},dst={HOST_ENGINE_DESTINATION}")
+}
+
+fn is_engine_environment(value: &str) -> bool {
+    value.split_once('=').is_some_and(|(name, _)| {
+        matches!(
+            name.to_ascii_uppercase().as_str(),
+            "DOCKER_HOST"
+                | "DOCKER_CONTEXT"
+                | "DOCKER_TLS"
+                | "DOCKER_TLS_VERIFY"
+                | "DOCKER_CERT_PATH"
+                | "CONTAINER_HOST"
+        )
+    })
+}
+
+fn container_mounts_match(
+    mounts: &[ContainerMount],
+    volume_name: &str,
+    authority: &crate::DockerEngineAuthorityRequest,
+) -> bool {
+    let workspace = mounts.iter().filter(|mount| {
+        mount.kind == "volume"
+            && mount.name == volume_name
+            && mount.destination == WORKSPACE_PATH
+            && mount.read_write
+    });
+    if workspace.count() != 1 {
+        return false;
+    }
+    match authority.host().access() {
+        DockerHostEngineAccess::Deny => mounts.len() == 1,
+        DockerHostEngineAccess::Raw => {
+            mounts.len() == 2
+                && mounts
+                    .iter()
+                    .filter(|mount| {
+                        mount.kind == "bind"
+                            && mount.source == HOST_ENGINE_SOURCE
+                            && mount.destination == HOST_ENGINE_DESTINATION
+                            && mount.read_write
+                    })
+                    .count()
+                    == 1
+        }
+        DockerHostEngineAccess::Mediated => false,
+    }
+}
+
+fn container_engine_authority_matches(
+    observed: &ContainerObservation,
+    authority: &crate::DockerEngineAuthorityRequest,
+) -> bool {
+    if authority.private().access() != DockerPrivateEngineAccess::Deny {
+        return false;
+    }
+    let engine_environment = observed
+        .config
+        .env
+        .iter()
+        .filter(|value| is_engine_environment(value))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    match authority.host().access() {
+        DockerHostEngineAccess::Deny => {
+            engine_environment.is_empty() && observed.host_config.group_add.is_empty()
+        }
+        DockerHostEngineAccess::Raw => {
+            engine_environment == [HOST_ENGINE_ENVIRONMENT]
+                && observed.host_config.group_add == ["0"]
+        }
+        DockerHostEngineAccess::Mediated => false,
+    }
 }
 
 fn recorded_matches_network(
@@ -4039,6 +4244,60 @@ fn ordinary_fact(value: &str) -> bool {
     !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
 }
 
+fn parse_snapshotter(driver_status: &[Vec<String>]) -> Result<Option<String>, ProviderFailure> {
+    let mut snapshotter = None;
+    for row in driver_status {
+        if row.len() != 2 || row.iter().any(|value| !ordinary_fact(value)) {
+            return Err(provider_contract());
+        }
+        if row[0].eq_ignore_ascii_case("driver-type")
+            && snapshotter.replace(row[1].clone()).is_some()
+        {
+            return Err(provider_contract());
+        }
+    }
+    Ok(snapshotter)
+}
+
+fn normalize_engine_architecture(value: &str) -> Option<&'static str> {
+    match value.to_ascii_lowercase().as_str() {
+        "amd64" | "x86_64" => Some("amd64"),
+        "arm64" | "aarch64" => Some("arm64"),
+        _ => None,
+    }
+}
+
+fn same_engine_platform(
+    version_os: &str,
+    version_architecture: &str,
+    info_os: &str,
+    info_architecture: &str,
+) -> bool {
+    version_os.eq_ignore_ascii_case(info_os)
+        && normalize_engine_architecture(version_architecture).is_some_and(|version| {
+            normalize_engine_architecture(info_architecture).is_some_and(|info| version == info)
+        })
+}
+
+fn native_host_cell() -> Result<(DockerHostOperatingSystem, DockerHostArchitecture), ProviderFailure>
+{
+    let operating_system = if cfg!(target_os = "windows") {
+        DockerHostOperatingSystem::Windows11
+    } else if cfg!(target_os = "macos") {
+        DockerHostOperatingSystem::Macos
+    } else {
+        return Err(provider_contract());
+    };
+    let architecture = if cfg!(target_arch = "x86_64") {
+        DockerHostArchitecture::Amd64
+    } else if cfg!(target_arch = "aarch64") {
+        DockerHostArchitecture::Arm64
+    } else {
+        return Err(provider_contract());
+    };
+    Ok((operating_system, architecture))
+}
+
 fn target_product_matches(product: crate::DockerProduct, platform_name: &str) -> bool {
     let platform_name = platform_name.to_ascii_lowercase();
     match product {
@@ -4071,6 +4330,7 @@ enum ObservationIssue {
 struct ServerVersion {
     platform: ServerPlatform,
     version: String,
+    api_version: String,
     #[serde(rename = "Os")]
     operating_system: String,
     #[serde(rename = "Arch")]
@@ -4081,6 +4341,19 @@ struct ServerVersion {
 #[serde(rename_all = "PascalCase")]
 struct ServerPlatform {
     name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct EngineInfo {
+    server_version: String,
+    operating_system: String,
+    #[serde(rename = "OSType")]
+    os_type: String,
+    architecture: String,
+    driver: String,
+    driver_status: Option<Vec<Vec<String>>>,
+    security_options: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -4157,6 +4430,8 @@ struct ContainerHostConfig {
     cap_add: Vec<String>,
     #[serde(default, deserialize_with = "null_default")]
     cap_drop: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    group_add: Vec<String>,
     #[serde(default)]
     pid_mode: String,
     #[serde(default)]
@@ -4196,13 +4471,7 @@ struct ContainerHostConfig {
 }
 
 impl ContainerHostConfig {
-    fn is_restricted_networked_primary(&self) -> bool {
-        let host_gateway_is_exact = self.extra_hosts.len() == 1
-            && self.extra_hosts[0]
-                .strip_prefix(&format!("{HOST_GATEWAY_NAME}:"))
-                .is_some_and(|address| {
-                    address == "host-gateway" || address.parse::<std::net::IpAddr>().is_ok()
-                });
+    fn is_restrictive_baseline(&self) -> bool {
         !self.privileged
             && self.cap_add.is_empty()
             && self.cap_drop.len() == 1
@@ -4217,15 +4486,23 @@ impl ContainerHostConfig {
             && self.device_cgroup_rules.is_empty()
             && self.binds.is_empty()
             && self.links.is_empty()
+            && self.security_opt.len() == 1
+            && self.security_opt[0].eq_ignore_ascii_case("no-new-privileges")
+            && !self.auto_remove
+            && self.restart_policy.is_disabled()
+    }
+
+    fn is_restricted_networked_primary(&self) -> bool {
+        let host_gateway_is_exact = self.extra_hosts.len() == 1
+            && self.extra_hosts[0]
+                .strip_prefix(&format!("{HOST_GATEWAY_NAME}:"))
+                .is_some_and(|address| {
+                    address == "host-gateway" || address.parse::<std::net::IpAddr>().is_ok()
+                });
+        self.is_restrictive_baseline()
             && self.dns == [POLICY_RESOLVER_ADDRESS]
             && self.dns_options == ["attempts:1", "timeout:1"]
             && self.dns_search.is_empty()
-            && self
-                .security_opt
-                .iter()
-                .all(|option| !option.to_ascii_lowercase().contains("unconfined"))
-            && !self.auto_remove
-            && self.restart_policy.is_disabled()
             && host_gateway_is_exact
     }
 
@@ -4359,6 +4636,8 @@ struct ContainerMount {
     kind: String,
     #[serde(default)]
     name: String,
+    #[serde(default)]
+    source: String,
     destination: String,
     #[serde(rename = "RW")]
     read_write: bool,
@@ -4395,15 +4674,17 @@ mod tests {
     };
 
     use crate::{
-        ContainerImage, DockerFoundationRequest, DockerFoundationResponse, DockerProduct,
-        DockerTarget, EnsureWorkspaceRequest, FoundationRejectionCode,
+        ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability,
+        DockerFoundationRequest, DockerFoundationResponse, DockerHostEngineEndpointIdentity,
+        DockerHostEngineRequest, DockerPrivateEngineRequest, DockerProduct, DockerTarget,
+        EnsureWorkspaceRequest, FoundationRejectionCode,
     };
 
     use super::{
         CommandOutput, CommandRunner, ContainerConfig, ContainerHostConfig, ContainerMount,
         ContainerNetworkSettings, ContainerObservation, ContainerState, DockerFoundationProvider,
         ExpectedWorkspace, ObservedAppServer, RequestMetadata, VolumeObservation,
-        parse_app_servers,
+        parse_app_servers, parse_snapshotter, same_engine_platform,
     };
 
     struct RecordingRunner(Arc<Mutex<Vec<Vec<String>>>>);
@@ -4577,7 +4858,8 @@ mod tests {
             },
             host_config: ContainerHostConfig {
                 network_mode: "none".to_owned(),
-                cap_drop: Vec::new(),
+                cap_drop: vec!["ALL".to_owned()],
+                security_opt: vec!["no-new-privileges".to_owned()],
                 extra_hosts: Vec::new(),
                 port_bindings: BTreeMap::new(),
                 ..ContainerHostConfig::default()
@@ -4585,6 +4867,7 @@ mod tests {
             mounts: vec![ContainerMount {
                 kind: "volume".to_owned(),
                 name: expected.volume_name.clone(),
+                source: expected.volume_name.clone(),
                 destination: "/workspace".to_owned(),
                 read_write: true,
             }],
@@ -4611,12 +4894,15 @@ mod tests {
             "HostConfig": {
                 "NetworkMode": container.host_config.network_mode,
                 "CapDrop": container.host_config.cap_drop,
+                "SecurityOpt": container.host_config.security_opt,
+                "RestartPolicy": {"Name": "no", "MaximumRetryCount": 0},
                 "ExtraHosts": container.host_config.extra_hosts,
                 "PortBindings": {},
             },
             "Mounts": [{
                 "Type": "volume",
                 "Name": container.mounts[0].name,
+                "Source": container.mounts[0].source,
                 "Destination": container.mounts[0].destination,
                 "RW": true,
             }],
@@ -4684,7 +4970,7 @@ mod tests {
     }
 
     #[test]
-    fn generated_commands_are_context_explicit_network_none_and_volume_only() {
+    fn generated_commands_are_context_explicit_and_restrictive_by_default() {
         let local_plan: WorkspacePlan = serde_json::from_value(json!({
             "workspaceId": "workspace-1",
             "runtimePath": "/workspace",
@@ -4702,17 +4988,14 @@ mod tests {
             super::digest_json(&local_plan).unwrap(),
         )
         .unwrap();
-        let mut initialize = super::strings([
-            "container",
-            "run",
-            "--rm",
-            "--network",
-            "none",
-            "--mount",
-            &super::volume_mount(&expected.volume_name),
-        ]);
-        initialize.insert(0, target().context().to_owned());
-        initialize.insert(0, "--context".to_owned());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(RecordingRunner(Arc::clone(&calls))),
+        );
+        assert!(provider.create_primary_container(&expected).is_err());
+        let calls = calls.lock().unwrap();
+        let initialize = &calls[0];
         assert_eq!(&initialize[..2], ["--context", "desktop-linux"]);
         assert!(
             initialize
@@ -4724,8 +5007,142 @@ mod tests {
                 .iter()
                 .any(|value| value.starts_with("type=volume,"))
         );
+        assert!(
+            initialize
+                .windows(2)
+                .any(|pair| pair == ["--cap-drop", "ALL"])
+        );
+        assert!(
+            initialize
+                .windows(2)
+                .any(|pair| { pair == ["--security-opt", "no-new-privileges"] })
+        );
+        assert!(
+            initialize
+                .windows(2)
+                .any(|pair| pair == ["--restart", "no"])
+        );
+        assert!(
+            !initialize
+                .iter()
+                .any(|value| super::is_engine_environment(value))
+        );
         assert!(!initialize.iter().any(|value| value.contains("C:\\")));
         assert!(!initialize.iter().any(|value| value.contains("/host/")));
+    }
+
+    #[test]
+    fn selected_backend_raw_engine_is_explicit_in_the_container_contract() {
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let target = target();
+        let authority = DockerEngineAuthorityRequest::new(
+            DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(
+                &target,
+            )),
+            DockerPrivateEngineRequest::deny(),
+            &target,
+        )
+        .unwrap();
+        let request = ensure_request(PreparedWorkspace::Local(local_plan.clone()))
+            .with_engine_authority(&target, authority)
+            .unwrap();
+        let expected = ExpectedWorkspace::new(
+            &target,
+            &metadata(),
+            &request,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target,
+            Box::new(RecordingRunner(Arc::clone(&calls))),
+        );
+        assert!(provider.create_primary_container(&expected).is_err());
+        let calls = calls.lock().unwrap();
+        let create = &calls[0];
+        assert!(
+            create
+                .windows(2)
+                .any(|pair| { pair == ["--env", super::HOST_ENGINE_ENVIRONMENT] })
+        );
+        assert!(create.windows(2).any(|pair| pair == ["--group-add", "0"]));
+        assert!(
+            create
+                .iter()
+                .any(|argument| { argument == &super::host_engine_mount() })
+        );
+    }
+
+    #[test]
+    fn unavailable_private_engine_fails_before_any_docker_call() {
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let target = target();
+        let authority = DockerEngineAuthorityRequest::new(
+            DockerHostEngineRequest::deny(),
+            DockerPrivateEngineRequest::allow(DockerEngineDurability::Ephemeral).unwrap(),
+            &target,
+        )
+        .unwrap();
+        let request = ensure_request(PreparedWorkspace::Local(local_plan))
+            .with_engine_authority(&target, authority)
+            .unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target,
+            Box::new(RecordingRunner(Arc::clone(&calls))),
+        );
+        let response = provider
+            .invoke(ProviderRequest {
+                operation_id: Id::new("operation-1").unwrap(),
+                idempotency_key: Id::new("idempotency-1").unwrap(),
+                intent_digest: Digest::of_text("intent"),
+                payload: DockerFoundationRequest::EnsureWorkspace(request),
+            })
+            .unwrap();
+        assert_eq!(response.status, ProviderStatus::Unsupported);
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn runtime_storage_discovery_preserves_active_or_explicit_null_snapshotter() {
+        let active = vec![vec![
+            "driver-type".to_owned(),
+            "io.containerd.snapshotter.v1".to_owned(),
+        ]];
+        assert_eq!(
+            parse_snapshotter(&active).unwrap().as_deref(),
+            Some("io.containerd.snapshotter.v1")
+        );
+        assert_eq!(parse_snapshotter(&[]).unwrap(), None);
+        let duplicate = vec![
+            vec!["driver-type".to_owned(), "first".to_owned()],
+            vec!["driver-type".to_owned(), "second".to_owned()],
+        ];
+        assert!(parse_snapshotter(&duplicate).is_err());
+    }
+
+    #[test]
+    fn runtime_discovery_accepts_only_equivalent_engine_platform_facts() {
+        assert!(same_engine_platform("linux", "amd64", "linux", "x86_64"));
+        assert!(same_engine_platform("linux", "arm64", "linux", "aarch64"));
+        assert!(!same_engine_platform("linux", "amd64", "windows", "x86_64"));
+        assert!(!same_engine_platform("linux", "amd64", "linux", "mips64"));
     }
 
     #[test]
