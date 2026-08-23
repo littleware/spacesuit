@@ -47,13 +47,14 @@ use zeroize::Zeroize;
 
 use crate::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
-    CodexInstallReceipt, DockerDaemonMode, DockerDiscovery, DockerFoundationRequest,
-    DockerFoundationResponse, DockerGpuIntent, DockerHostArchitecture, DockerHostEngineAccess,
-    DockerHostNamespace, DockerHostOperatingSystem, DockerNetworkedWorkspace,
-    DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineResources,
-    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
-    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, InstallCodexRequest,
+    CodexInstallReceipt, DockerCleanupReceipt, DockerCleanupScope, DockerDaemonMode,
+    DockerDiscovery, DockerFoundationRequest, DockerFoundationResponse, DockerGpuIntent,
+    DockerHostArchitecture, DockerHostEngineAccess, DockerHostNamespace, DockerHostOperatingSystem,
+    DockerNetworkedWorkspace, DockerPrivateEngineAccess, DockerPrivateEnginePlan,
+    DockerPrivateEngineResources, DockerResourceSet, DockerRuntimeIdentity,
+    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
+    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejection,
+    FoundationRejectionCode, InstallCodexRequest, RemoveWorkspaceRequest,
     UncredentialedNetworkProbe,
 };
 
@@ -1688,6 +1689,83 @@ impl DockerFoundationProvider {
         }
     }
 
+    fn remove_workspace(
+        &mut self,
+        request: RemoveWorkspaceRequest,
+    ) -> Result<Handled, ProviderFailure> {
+        if request.validate().is_err() {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrContractMismatch,
+                "cleanup scopes do not match the recorded Docker resource dependencies",
+            ));
+        }
+        let resources = match self.observe_recorded(&request.resources) {
+            Ok(resources) => resources,
+            Err(ObservationIssue::Mismatch) => {
+                return Ok(Handled::rejected(
+                    FoundationRejectionCode::DkrOwnershipMismatch,
+                    "cleanup refused because recorded and observed Docker ownership differ",
+                ));
+            }
+            Err(ObservationIssue::Failure(failure)) => return Err(failure),
+        };
+        if !workspace_lifecycle_matches(&resources, false) {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrProcessConflict,
+                "cleanup requires the primary and private-engine containers to be stopped",
+            ));
+        }
+
+        self.close_network_admission(&resources.container_name);
+        let mut removed = Vec::with_capacity(6);
+        if let Some(engine) = &resources.private_engine {
+            self.remove_owned_container(&engine.container_name, &engine.container_ownership)
+                .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
+            removed.push(engine.container_ownership.clone());
+        }
+
+        self.remove_owned_container(&resources.container_name, &resources.container_ownership)
+            .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
+        removed.push(resources.container_ownership.clone());
+
+        if let (Some(name), Some(ownership)) =
+            (&resources.network_name, &resources.network_ownership)
+        {
+            self.remove_owned_network(name, ownership)
+                .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
+            removed.push(ownership.clone());
+        }
+
+        if let Some(engine) = &resources.private_engine {
+            self.remove_owned_volume(&engine.socket_volume_name, &engine.socket_volume_ownership)
+                .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
+            removed.push(engine.socket_volume_ownership.clone());
+            self.remove_owned_volume(&engine.state_volume_name, &engine.state_volume_ownership)
+                .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
+            removed.push(engine.state_volume_ownership.clone());
+        }
+
+        if request
+            .authorized_scopes
+            .contains(&DockerCleanupScope::Workspace)
+        {
+            self.remove_owned_volume(&resources.volume_name, &resources.volume_ownership)
+                .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
+            removed.push(resources.volume_ownership.clone());
+        }
+
+        Handled::success(DockerFoundationResponse::Cleanup(DockerCleanupReceipt {
+            destructive_authorization_id: request.destructive_authorization_id,
+            authorized_scopes: request.authorized_scopes,
+            target_fingerprint: resources.target_fingerprint,
+            owner_id: resources.owner_id,
+            environment_id: resources.environment_id,
+            workspace_id: resources.workspace_id,
+            creation_nonce: resources.creation_nonce,
+            removed_resources: removed,
+        }))
+    }
+
     fn wait_for_private_engine(
         &mut self,
         resources: &DockerResourceSet,
@@ -2406,6 +2484,60 @@ impl DockerFoundationProvider {
             found |= observed == name;
         }
         Ok(found)
+    }
+
+    fn remove_owned_container(
+        &mut self,
+        name: &str,
+        recorded: &OwnershipProof,
+    ) -> Result<(), ProviderFailure> {
+        let observed = self
+            .observe_container(name)
+            .map_err(observation_failure)?
+            .ok_or_else(provider_contract)?;
+        require_fresh_ownership(&self.target, name, &observed.config.labels, recorded)?;
+        if observed.state.running {
+            return Err(provider_contract());
+        }
+        self.successful_docker(strings(["container", "rm", name]), true)?;
+        if self.container_exists(name).map_err(cleanup_uncertain)? {
+            return Err(uncertain());
+        }
+        Ok(())
+    }
+
+    fn remove_owned_network(
+        &mut self,
+        name: &str,
+        recorded: &OwnershipProof,
+    ) -> Result<(), ProviderFailure> {
+        let observed = self
+            .observe_network(name)
+            .map_err(observation_failure)?
+            .ok_or_else(provider_contract)?;
+        require_fresh_ownership(&self.target, name, &observed.labels, recorded)?;
+        self.successful_docker(strings(["network", "rm", name]), true)?;
+        if self.network_exists(name).map_err(cleanup_uncertain)? {
+            return Err(uncertain());
+        }
+        Ok(())
+    }
+
+    fn remove_owned_volume(
+        &mut self,
+        name: &str,
+        recorded: &OwnershipProof,
+    ) -> Result<(), ProviderFailure> {
+        let observed = self
+            .observe_volume(name)
+            .map_err(observation_failure)?
+            .ok_or_else(provider_contract)?;
+        require_fresh_ownership(&self.target, name, &observed.labels, recorded)?;
+        self.successful_docker(strings(["volume", "rm", name]), true)?;
+        if self.volume_exists(name).map_err(cleanup_uncertain)? {
+            return Err(uncertain());
+        }
+        Ok(())
     }
 
     fn create_volume(&mut self, expected: &ExpectedWorkspace) -> Result<(), ProviderFailure> {
@@ -3952,6 +4084,7 @@ impl Provider for DockerFoundationProvider {
             DockerFoundationRequest::Inspect(resources) => self.inspect_resources(resources),
             DockerFoundationRequest::Start(resources) => self.set_running(resources, true),
             DockerFoundationRequest::Stop(resources) => self.set_running(resources, false),
+            DockerFoundationRequest::Remove(payload) => self.remove_workspace(payload),
             DockerFoundationRequest::Exec(payload) => self.captured_exec(payload),
             DockerFoundationRequest::InstallCodex(payload) => self.install_codex(payload),
             DockerFoundationRequest::StartAppServer(payload) => self.start_app_server(payload),
@@ -3989,6 +4122,7 @@ impl Handled {
             DockerFoundationResponse::Exec(value) => serde_json::to_value(value),
             DockerFoundationResponse::CodexInstall(value) => serde_json::to_value(value),
             DockerFoundationResponse::AppServer(value) => serde_json::to_value(value),
+            DockerFoundationResponse::Cleanup(value) => serde_json::to_value(value),
             DockerFoundationResponse::Rejected(_) => unreachable!("rejections are not receipts"),
         }
         .map_err(|_| provider_contract())?;
@@ -5309,6 +5443,57 @@ fn uncertain() -> ProviderFailure {
     }
 }
 
+fn observation_failure(issue: ObservationIssue) -> ProviderFailure {
+    match issue {
+        ObservationIssue::Mismatch => provider_contract(),
+        ObservationIssue::Failure(failure) => failure,
+    }
+}
+
+fn cleanup_uncertain(mut failure: ProviderFailure) -> ProviderFailure {
+    failure.retryable = false;
+    failure.may_have_mutated = true;
+    failure
+}
+
+fn cleanup_failure(mut failure: ProviderFailure, already_mutated: bool) -> ProviderFailure {
+    if already_mutated {
+        failure = cleanup_uncertain(failure);
+    }
+    failure
+}
+
+fn require_fresh_ownership(
+    target: &DockerTarget,
+    resource_name: &str,
+    labels: &BTreeMap<String, String>,
+    recorded: &OwnershipProof,
+) -> Result<(), ProviderFailure> {
+    let exact = spacesuit_labels(labels);
+    let owner_id = exact
+        .get(LABEL_OWNER)
+        .cloned()
+        .ok_or_else(provider_contract)
+        .and_then(|value| Id::new(value).map_err(|_| provider_contract()))?;
+    let creation_nonce = exact
+        .get(LABEL_NONCE)
+        .cloned()
+        .ok_or_else(provider_contract)
+        .and_then(|value| Id::new(value).map_err(|_| provider_contract()))?;
+    let observed = OwnershipProof {
+        owner_id,
+        resource_id: Id::new(resource_name).map_err(|_| provider_contract())?,
+        provider_id: provider_id(target)?,
+        creation_nonce,
+        receipt_digest: Digest::of_json(&json!({
+            "resourceName": resource_name,
+            "labels": exact,
+        }))
+        .map_err(|_| provider_contract())?,
+    };
+    require_exact_ownership(recorded, &observed).map_err(|_| provider_contract())
+}
+
 enum ObservationIssue {
     Failure(ProviderFailure),
     Mismatch,
@@ -5779,13 +5964,13 @@ mod tests {
     };
 
     use crate::{
-        ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability,
+        ContainerImage, DockerCleanupScope, DockerEngineAuthorityRequest, DockerEngineDurability,
         DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent,
         DockerGpuSelection, DockerGpuVendor, DockerHostEngineEndpointIdentity,
         DockerHostEngineRequest, DockerHostNamespace, DockerPrivateEnginePlan,
         DockerPrivateEngineRequest, DockerProduct, DockerRuntimeSecurityIntent,
         DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureWorkspaceRequest,
-        FoundationRejectionCode,
+        FoundationRejectionCode, RemoveWorkspaceRequest,
     };
 
     use super::{
@@ -5812,6 +5997,72 @@ mod tests {
         expected_secret: Vec<u8>,
         expected_digest: String,
         fail_command: Option<&'static str>,
+    }
+
+    struct CleanupRunner {
+        calls: Arc<Mutex<Vec<Vec<String>>>>,
+        volume_output: Vec<u8>,
+        container_output: Vec<u8>,
+        volume_present: bool,
+        container_present: bool,
+    }
+
+    impl CommandRunner for CleanupRunner {
+        fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+            self.calls.lock().unwrap().push(arguments.to_vec());
+            let name = || {
+                arguments.iter().find_map(|argument| {
+                    argument
+                        .strip_prefix("name=^/")
+                        .or_else(|| argument.strip_prefix("name=^"))
+                        .and_then(|value| value.strip_suffix('$'))
+                })
+            };
+            let stdout = if arguments.windows(2).any(|pair| pair == ["volume", "ls"]) {
+                if self.volume_present {
+                    format!(
+                        "{}\n",
+                        serde_json::to_string(name().ok_or(())?).map_err(|_| ())?
+                    )
+                    .into_bytes()
+                } else {
+                    Vec::new()
+                }
+            } else if arguments.windows(2).any(|pair| pair == ["container", "ls"]) {
+                if self.container_present {
+                    format!(
+                        "{}\n",
+                        serde_json::to_string(name().ok_or(())?).map_err(|_| ())?
+                    )
+                    .into_bytes()
+                } else {
+                    Vec::new()
+                }
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["volume", "inspect"])
+            {
+                self.volume_output.clone()
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["container", "inspect"])
+            {
+                self.container_output.clone()
+            } else if arguments.windows(2).any(|pair| pair == ["container", "rm"]) {
+                self.container_present = false;
+                Vec::new()
+            } else if arguments.windows(2).any(|pair| pair == ["volume", "rm"]) {
+                self.volume_present = false;
+                Vec::new()
+            } else {
+                return Err(());
+            };
+            Ok(CommandOutput {
+                exit_code: Some(0),
+                stdout,
+                stderr: Vec::new(),
+            })
+        }
     }
 
     impl CommandRunner for AuthenticationRunner {
@@ -6021,6 +6272,18 @@ mod tests {
         (resources, volume_output, container_output)
     }
 
+    fn stopped_recorded_resources() -> (super::DockerResourceSet, Vec<u8>, Vec<u8>) {
+        let (mut resources, volume_output, container_output) = recorded_resources();
+        resources.running = false;
+        let mut container: serde_json::Value = serde_json::from_slice(&container_output).unwrap();
+        container["State"]["Running"] = json!(false);
+        (
+            resources,
+            volume_output,
+            serde_json::to_vec(&container).unwrap(),
+        )
+    }
+
     fn authentication_runner(
         canary: &[u8],
         calls: Arc<Mutex<Vec<Vec<String>>>>,
@@ -6075,6 +6338,128 @@ mod tests {
                 if value.code == FoundationRejectionCode::DkrContractMismatch
         ));
         assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn cleanup_is_scope_bounded_ownership_verified_and_dependency_ordered() {
+        let (resources, volume_output, container_output) = stopped_recorded_resources();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(CleanupRunner {
+                calls: Arc::clone(&calls),
+                volume_output,
+                container_output,
+                volume_present: true,
+                container_present: true,
+            }),
+        );
+        let authorization = Id::new("cleanup-authorization-1").unwrap();
+        let response = provider
+            .invoke(ProviderRequest {
+                operation_id: Id::new("cleanup-operation-1").unwrap(),
+                idempotency_key: Id::new("cleanup-idempotency-1").unwrap(),
+                intent_digest: Digest::of_text("cleanup-intent-1"),
+                payload: DockerFoundationRequest::Remove(
+                    RemoveWorkspaceRequest::new(
+                        resources.clone(),
+                        authorization.clone(),
+                        [DockerCleanupScope::Compute, DockerCleanupScope::Workspace],
+                    )
+                    .unwrap(),
+                ),
+            })
+            .unwrap();
+        assert_eq!(response.status, ProviderStatus::Succeeded);
+        let DockerFoundationResponse::Cleanup(receipt) = response.payload else {
+            panic!("provider did not return a cleanup receipt");
+        };
+        assert_eq!(receipt.destructive_authorization_id, authorization);
+        assert_eq!(
+            receipt.removed_resources,
+            vec![
+                resources.container_ownership.clone(),
+                resources.volume_ownership.clone(),
+            ]
+        );
+
+        let calls = calls.lock().unwrap();
+        let container_remove = calls
+            .iter()
+            .position(|call| call.windows(2).any(|pair| pair == ["container", "rm"]))
+            .unwrap();
+        let volume_remove = calls
+            .iter()
+            .position(|call| call.windows(2).any(|pair| pair == ["volume", "rm"]))
+            .unwrap();
+        assert!(container_remove < volume_remove);
+        assert!(
+            calls
+                .iter()
+                .all(|call| !call.iter().any(|value| value == "--force"))
+        );
+    }
+
+    #[test]
+    fn cleanup_rejects_scope_or_ownership_widening_before_mutation() {
+        let (resources, volume_output, container_output) = stopped_recorded_resources();
+        let authorization = Id::new("cleanup-authorization-2").unwrap();
+        assert!(
+            RemoveWorkspaceRequest::new(
+                resources.clone(),
+                authorization.clone(),
+                [DockerCleanupScope::Workspace],
+            )
+            .is_err()
+        );
+        assert!(
+            RemoveWorkspaceRequest::new(
+                resources.clone(),
+                authorization.clone(),
+                [DockerCleanupScope::Compute, DockerCleanupScope::Engine],
+            )
+            .is_err()
+        );
+
+        let mut forged = resources;
+        forged.volume_ownership.creation_nonce = Id::new("forged-cleanup-nonce").unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(CleanupRunner {
+                calls: Arc::clone(&calls),
+                volume_output,
+                container_output,
+                volume_present: true,
+                container_present: true,
+            }),
+        );
+        let response = provider
+            .invoke(ProviderRequest {
+                operation_id: Id::new("cleanup-operation-2").unwrap(),
+                idempotency_key: Id::new("cleanup-idempotency-2").unwrap(),
+                intent_digest: Digest::of_text("cleanup-intent-2"),
+                payload: DockerFoundationRequest::Remove(
+                    RemoveWorkspaceRequest::new(
+                        forged,
+                        authorization,
+                        [DockerCleanupScope::Compute, DockerCleanupScope::Workspace],
+                    )
+                    .unwrap(),
+                ),
+            })
+            .unwrap();
+        assert_eq!(response.status, ProviderStatus::Failed);
+        assert!(matches!(
+            response.payload,
+            DockerFoundationResponse::Rejected(value)
+                if value.code == FoundationRejectionCode::DkrOwnershipMismatch
+        ));
+        assert!(calls.lock().unwrap().iter().all(|call| {
+            !call.windows(2).any(|pair| {
+                pair == ["container", "rm"] || pair == ["volume", "rm"] || pair == ["network", "rm"]
+            })
+        }));
     }
 
     #[test]

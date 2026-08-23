@@ -37,14 +37,15 @@ use spacesuit_core::{
     workspace::{PreparedWorkspace, WorkspacePlan},
 };
 use spacesuit_provider_docker::{
-    AppServerProcess, AppServerRequest, CapturedExecRequest, ContainerImage,
-    DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationProvider,
-    DockerFoundationRequest, DockerFoundationResponse, DockerHostEngineEndpointIdentity,
-    DockerHostEngineRequest, DockerHostNamespace, DockerPrivateEnginePlan,
-    DockerPrivateEngineRequest, DockerProduct, DockerResourceSet, DockerRuntimeSecurityIntent,
-    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, InstallCodexRequest, NetworkAdmissionEvidence, RemoteTunnel,
-    UncredentialedNetworkProbe, local_interface_inventory_digest,
+    AppServerProcess, AppServerRequest, CapturedExecRequest, ContainerImage, DockerCleanupReceipt,
+    DockerCleanupScope, DockerEngineAuthorityRequest, DockerEngineDurability,
+    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse,
+    DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerHostNamespace,
+    DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct, DockerResourceSet,
+    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
+    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, InstallCodexRequest,
+    NetworkAdmissionEvidence, RemoteTunnel, RemoveWorkspaceRequest, UncredentialedNetworkProbe,
+    local_interface_inventory_digest,
 };
 use tungstenite::{
     Message,
@@ -316,6 +317,32 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     assert_eq!(reused.volume_ownership, restarted.volume_ownership);
     assert_eq!(reused.container_ownership, restarted.container_ownership);
 
+    let stopped = workspace_response(invoke_operation(
+        &mut restarted_provider,
+        &mut journal,
+        "stop-2",
+        "stop-workspace",
+        DockerFoundationRequest::Stop(reused),
+    ));
+    let receipt = cleanup_response(invoke_operation(
+        &mut restarted_provider,
+        &mut journal,
+        "remove-1",
+        "remove-workspace",
+        DockerFoundationRequest::Remove(
+            RemoveWorkspaceRequest::new(
+                stopped.clone(),
+                Id::new("remove-authorization-1").unwrap(),
+                [DockerCleanupScope::Compute, DockerCleanupScope::Workspace],
+            )
+            .unwrap(),
+        ),
+    ));
+    assert_eq!(
+        receipt.removed_resources,
+        vec![stopped.container_ownership, stopped.volume_ownership]
+    );
+
     drop(journal);
     cleanup.finish();
     fs::remove_dir_all(journal_directory).unwrap();
@@ -489,7 +516,13 @@ fn native_docker_runs_one_exact_environment_private_engine() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis();
-    let owner = Id::new(format!("wp011-private-smoke-{serial}")).unwrap();
+    let raw_host = match std::env::var("SPACESUIT_WP011_PRIVATE_ENGINE_HOST_ACCESS").as_deref() {
+        Err(_) | Ok("deny") => false,
+        Ok("raw") => true,
+        Ok(value) => panic!("unsupported private-engine host-access test value: {value}"),
+    };
+    let host_mode = if raw_host { "raw" } else { "deny" };
+    let owner = Id::new(format!("wp011-private-{host_mode}-smoke-{serial}")).unwrap();
     let environment = Id::new("environment-1").unwrap();
     let nonce = Id::new("creation-1").unwrap();
     let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
@@ -499,6 +532,11 @@ fn native_docker_runs_one_exact_environment_private_engine() {
         snapshotter,
     )
     .unwrap();
+    let host_engine = if raw_host {
+        DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(&target))
+    } else {
+        DockerHostEngineRequest::deny()
+    };
     let request = EnsureWorkspaceRequest::new(
         owner.clone(),
         environment,
@@ -510,7 +548,7 @@ fn native_docker_runs_one_exact_environment_private_engine() {
     .unwrap()
     .with_private_engine(
         &target,
-        DockerHostEngineRequest::deny(),
+        host_engine,
         DockerEngineDurability::Ephemeral,
         plan,
     )
@@ -567,14 +605,34 @@ fn native_docker_runs_one_exact_environment_private_engine() {
     );
     assert_eq!(ping.exit_code, Some(0));
     assert_eq!(ping.stdout, b"OK");
-    let host_denied = exec(
-        &mut provider,
-        &mut journal,
-        "exec-host-socket-denied",
-        resources.clone(),
-        ["test", "!", "-S", "/var/run/docker.sock"],
-    );
-    assert_eq!(host_denied.exit_code, Some(0));
+    if raw_host {
+        let host_ping = exec(
+            &mut provider,
+            &mut journal,
+            "exec-host-socket-raw",
+            resources.clone(),
+            [
+                "curl",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--unix-socket",
+                "/run/spacesuit/host-engine/docker.sock",
+                "http://localhost/_ping",
+            ],
+        );
+        assert_eq!(host_ping.exit_code, Some(0));
+        assert_eq!(host_ping.stdout, b"OK");
+    } else {
+        let host_denied = exec(
+            &mut provider,
+            &mut journal,
+            "exec-host-socket-denied",
+            resources.clone(),
+            ["test", "!", "-S", "/var/run/docker.sock"],
+        );
+        assert_eq!(host_denied.exit_code, Some(0));
+    }
 
     let stopped = workspace_response(invoke_operation(
         &mut provider,
@@ -590,6 +648,33 @@ fn native_docker_runs_one_exact_environment_private_engine() {
             .as_ref()
             .is_some_and(|engine| !engine.running)
     );
+    let engine = stopped.private_engine.as_ref().unwrap();
+    let expected_removal_order = vec![
+        engine.container_ownership.clone(),
+        stopped.container_ownership.clone(),
+        engine.socket_volume_ownership.clone(),
+        engine.state_volume_ownership.clone(),
+        stopped.volume_ownership.clone(),
+    ];
+    let receipt = cleanup_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "remove-private-1",
+        "remove-private-workspace",
+        DockerFoundationRequest::Remove(
+            RemoveWorkspaceRequest::new(
+                stopped,
+                Id::new("remove-private-authorization-1").unwrap(),
+                [
+                    DockerCleanupScope::Compute,
+                    DockerCleanupScope::Workspace,
+                    DockerCleanupScope::Engine,
+                ],
+            )
+            .unwrap(),
+        ),
+    ));
+    assert_eq!(receipt.removed_resources, expected_removal_order);
     drop(provider);
     drop(journal);
     cleanup.finish();
@@ -1333,6 +1418,15 @@ fn workspace_response(
     match response.payload {
         DockerFoundationResponse::Workspace(resources) => *resources,
         _ => panic!("provider did not return workspace resources"),
+    }
+}
+
+fn cleanup_response(
+    response: spacesuit_core::backend::ProviderResponse<DockerFoundationResponse>,
+) -> DockerCleanupReceipt {
+    match response.payload {
+        DockerFoundationResponse::Cleanup(receipt) => receipt,
+        _ => panic!("provider did not return a cleanup receipt"),
     }
 }
 

@@ -4,11 +4,11 @@ mod tunnel;
 
 pub use contract::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
-    CodexInstallReceipt, ContainerImage, DockerDaemonMode, DockerDiscovery, DockerEndpointKind,
-    DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationRequest,
-    DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
-    DockerGpuVendor, DockerHostArchitecture, DockerHostEngineAccess,
-    DockerHostEngineEndpointIdentity, DockerHostEngineEndpointKind,
+    CodexInstallReceipt, ContainerImage, DockerCleanupReceipt, DockerCleanupScope,
+    DockerDaemonMode, DockerDiscovery, DockerEndpointKind, DockerEngineAuthorityRequest,
+    DockerEngineDurability, DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction,
+    DockerGpuIntent, DockerGpuSelection, DockerGpuVendor, DockerHostArchitecture,
+    DockerHostEngineAccess, DockerHostEngineEndpointIdentity, DockerHostEngineEndpointKind,
     DockerHostEngineMediationBinding, DockerHostEngineRequest, DockerHostNamespace,
     DockerHostOperatingSystem, DockerNetworkedWorkspace, DockerPrivateEngineAccess,
     DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerPrivateEngineResources,
@@ -16,7 +16,7 @@ pub use contract::{
     DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
     DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
     FoundationRejection, FoundationRejectionCode, InstallCodexRequest, NetworkAdmissionEvidence,
-    UncredentialedNetworkProbe,
+    RemoveWorkspaceRequest, UncredentialedNetworkProbe,
 };
 pub use provider::{
     DockerFoundationProvider, DockerProxyConnection, local_interface_inventory_digest,

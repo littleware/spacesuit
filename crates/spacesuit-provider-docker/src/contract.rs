@@ -947,6 +947,51 @@ impl CapturedExecRequest {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerCleanupScope {
+    Compute,
+    Workspace,
+    Engine,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RemoveWorkspaceRequest {
+    pub resources: DockerResourceSet,
+    pub destructive_authorization_id: Id,
+    pub authorized_scopes: BTreeSet<DockerCleanupScope>,
+}
+
+impl RemoveWorkspaceRequest {
+    pub fn new(
+        resources: DockerResourceSet,
+        destructive_authorization_id: Id,
+        authorized_scopes: impl IntoIterator<Item = DockerCleanupScope>,
+    ) -> Result<Self, HostControlError> {
+        let request = Self {
+            resources,
+            destructive_authorization_id,
+            authorized_scopes: authorized_scopes.into_iter().collect(),
+        };
+        request.validate()?;
+        Ok(request)
+    }
+
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        let compute = self
+            .authorized_scopes
+            .contains(&DockerCleanupScope::Compute);
+        let engine = self.authorized_scopes.contains(&DockerCleanupScope::Engine);
+        let private_engine = self.resources.private_engine.is_some();
+        if !compute || engine != private_engine {
+            return Err(HostControlError::invalid(
+                "Docker cleanup must authorize compute, optional workspace deletion, and engine exactly when private-engine resources exist",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DockerFoundationRequest {
     Discover,
@@ -955,6 +1000,7 @@ pub enum DockerFoundationRequest {
     Inspect(DockerResourceSet),
     Start(DockerResourceSet),
     Stop(DockerResourceSet),
+    Remove(RemoveWorkspaceRequest),
     Exec(CapturedExecRequest),
     InstallCodex(InstallCodexRequest),
     StartAppServer(AppServerRequest),
@@ -1029,6 +1075,19 @@ pub struct DockerPrivateEngineResources {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerCleanupReceipt {
+    pub destructive_authorization_id: Id,
+    pub authorized_scopes: BTreeSet<DockerCleanupScope>,
+    pub target_fingerprint: Digest,
+    pub owner_id: Id,
+    pub environment_id: Id,
+    pub workspace_id: Id,
+    pub creation_nonce: Id,
+    pub removed_resources: Vec<OwnershipProof>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DockerNetworkedWorkspace {
     pub resources: DockerResourceSet,
     pub receipt: NetworkReceipt,
@@ -1089,6 +1148,7 @@ pub enum DockerFoundationResponse {
     Exec(CapturedExecResult),
     CodexInstall(CodexInstallReceipt),
     AppServer(AppServerProcess),
+    Cleanup(DockerCleanupReceipt),
     Rejected(FoundationRejection),
 }
 
