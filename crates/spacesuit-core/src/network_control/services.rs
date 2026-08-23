@@ -1,0 +1,846 @@
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::configuration::Digest;
+
+use super::{
+    Destination, DnsName, ManagedRouteProtocol, NetworkError, NetworkErrorCode, NetworkId,
+    NetworkPolicyPlan, NetworkRoute, TransportProtocol,
+};
+
+const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
+const SERVICE_POLL: Duration = Duration::from_millis(20);
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_DNS_MESSAGE: usize = 4096;
+const MAX_TLS_CLIENT_HELLO: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GatewayTransport {
+    Tcp,
+    Udp,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostnameRouteBinding {
+    pub route_ids: Vec<NetworkId>,
+    pub destination_dns_name: DnsName,
+    pub protocol: GatewayTransport,
+    pub destination_port: u16,
+    pub synthetic_ipv4: Ipv4Addr,
+    pub host_loopback_port: u16,
+    pub exact_sni_required: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostPolicyServiceBinding {
+    pub policy_id: NetworkId,
+    pub resolver_host_loopback_port: u16,
+    pub routes: Vec<HostnameRouteBinding>,
+    pub gateway_identity_digest: Digest,
+    pub resolver_identity_digest: Digest,
+}
+
+impl HostPolicyServiceBinding {
+    pub fn validate_for(&self, policy: &NetworkPolicyPlan) -> Result<(), NetworkError> {
+        let expected = collect_hostname_routes(policy)?;
+        if self.policy_id != policy.policy_id
+            || self.resolver_host_loopback_port == 0
+            || self.routes.len() != expected.len()
+        {
+            return Err(service_error(
+                "host policy service binding does not match the compiled policy",
+            ));
+        }
+        let mut endpoint_ids = std::collections::BTreeSet::new();
+        let mut synthetic_by_name = BTreeMap::new();
+        for (binding, expected) in self.routes.iter().zip(expected.iter()) {
+            if binding.route_ids != expected.route_ids
+                || binding.destination_dns_name != expected.destination
+                || binding.protocol != expected.protocol
+                || binding.destination_port != expected.port
+                || binding.host_loopback_port == 0
+                || binding.exact_sni_required != expected.exact_sni_required
+                || !endpoint_ids.insert((binding.protocol, binding.host_loopback_port))
+            {
+                return Err(service_error(
+                    "host policy route binding does not match the compiled policy",
+                ));
+            }
+            match synthetic_by_name
+                .insert(binding.destination_dns_name.clone(), binding.synthetic_ipv4)
+            {
+                Some(previous) if previous != binding.synthetic_ipv4 => {
+                    return Err(service_error(
+                        "one hostname is bound to conflicting synthetic addresses",
+                    ));
+                }
+                _ => {}
+            }
+        }
+        let gateway = Digest::of_json(&json!({
+            "policyId": &policy.policy_id,
+            "routes": &self.routes,
+        }))
+        .map_err(|_| service_error("gateway identity could not be canonicalized"))?;
+        let resolver = Digest::of_json(&json!({
+            "policyId": &policy.policy_id,
+            "hostLoopbackPort": self.resolver_host_loopback_port,
+            "answers": self.routes.iter().map(|binding| (
+                &binding.destination_dns_name,
+                binding.synthetic_ipv4,
+            )).collect::<Vec<_>>(),
+        }))
+        .map_err(|_| service_error("resolver identity could not be canonicalized"))?;
+        if gateway == self.gateway_identity_digest && resolver == self.resolver_identity_digest {
+            Ok(())
+        } else {
+            Err(service_error(
+                "host policy service identity digest is stale",
+            ))
+        }
+    }
+}
+
+pub struct HostPolicyServices {
+    binding: HostPolicyServiceBinding,
+    stopping: Arc<AtomicBool>,
+    healthy: Arc<AtomicBool>,
+    listener_threads: Vec<JoinHandle<()>>,
+    connection_threads: Arc<Mutex<Vec<JoinHandle<()>>>>,
+}
+
+/// Cloneable liveness signal for the exact native-host policy services.
+#[derive(Clone)]
+pub struct HostPolicyServiceHealth {
+    stopping: Arc<AtomicBool>,
+    healthy: Arc<AtomicBool>,
+}
+
+impl HostPolicyServiceHealth {
+    #[must_use]
+    pub fn is_healthy(&self) -> bool {
+        !self.stopping.load(Ordering::Acquire) && self.healthy.load(Ordering::Acquire)
+    }
+}
+
+impl HostPolicyServices {
+    pub fn start(policy: &NetworkPolicyPlan) -> Result<Self, NetworkError> {
+        policy.validate()?;
+        let routes = collect_hostname_routes(policy)?;
+        if routes.is_empty() {
+            return Err(service_error(
+                "host policy services require at least one compiled hostname route",
+            ));
+        }
+
+        let stopping = Arc::new(AtomicBool::new(false));
+        let healthy = Arc::new(AtomicBool::new(true));
+        let connection_threads = Arc::new(Mutex::new(Vec::new()));
+        let mut bindings = Vec::with_capacity(routes.len());
+        let mut synthetic_by_name = BTreeMap::new();
+        let mut threads = Vec::with_capacity(routes.len() + 2);
+        for route in routes {
+            let next_address = synthetic_address(synthetic_by_name.len())?;
+            let synthetic_ipv4 = *synthetic_by_name
+                .entry(route.destination.clone())
+                .or_insert(next_address);
+            match route.protocol {
+                GatewayTransport::Tcp => {
+                    let listener = TcpListener::bind((LOOPBACK, 0)).map_err(|_| {
+                        service_error("host policy gateway could not bind loopback")
+                    })?;
+                    listener.set_nonblocking(true).map_err(|_| {
+                        service_error("host policy gateway could not become nonblocking")
+                    })?;
+                    let port = listener
+                        .local_addr()
+                        .map_err(|_| service_error("host policy gateway identity is unavailable"))?
+                        .port();
+                    let route_for_thread = route.clone();
+                    let stop = Arc::clone(&stopping);
+                    let connections = Arc::clone(&connection_threads);
+                    let health = Arc::clone(&healthy);
+                    threads.push(thread::spawn(move || {
+                        serve_tcp_route(listener, route_for_thread, stop, connections);
+                        health.store(false, Ordering::Release);
+                    }));
+                    bindings.push(route.binding(synthetic_ipv4, port));
+                }
+                GatewayTransport::Udp => {
+                    let socket = UdpSocket::bind((LOOPBACK, 0)).map_err(|_| {
+                        service_error("host policy gateway could not bind loopback")
+                    })?;
+                    socket
+                        .set_read_timeout(Some(SERVICE_POLL))
+                        .map_err(|_| service_error("host UDP policy gateway is unavailable"))?;
+                    let port = socket
+                        .local_addr()
+                        .map_err(|_| service_error("host policy gateway identity is unavailable"))?
+                        .port();
+                    let route_for_thread = route.clone();
+                    let stop = Arc::clone(&stopping);
+                    let health = Arc::clone(&healthy);
+                    threads.push(thread::spawn(move || {
+                        serve_udp_route(socket, route_for_thread, stop);
+                        health.store(false, Ordering::Release);
+                    }));
+                    bindings.push(route.binding(synthetic_ipv4, port));
+                }
+            }
+        }
+
+        let (resolver_port, resolver_threads) =
+            start_resolver(&bindings, Arc::clone(&stopping), Arc::clone(&healthy))?;
+        threads.extend(resolver_threads);
+        let gateway_identity_digest = Digest::of_json(&json!({
+            "policyId": &policy.policy_id,
+            "routes": &bindings,
+        }))
+        .map_err(|_| service_error("gateway identity could not be canonicalized"))?;
+        let resolver_identity_digest = Digest::of_json(&json!({
+            "policyId": &policy.policy_id,
+            "hostLoopbackPort": resolver_port,
+            "answers": bindings.iter().map(|binding| (
+                &binding.destination_dns_name,
+                binding.synthetic_ipv4,
+            )).collect::<Vec<_>>(),
+        }))
+        .map_err(|_| service_error("resolver identity could not be canonicalized"))?;
+        Ok(Self {
+            binding: HostPolicyServiceBinding {
+                policy_id: policy.policy_id.clone(),
+                resolver_host_loopback_port: resolver_port,
+                routes: bindings,
+                gateway_identity_digest,
+                resolver_identity_digest,
+            },
+            stopping,
+            healthy,
+            listener_threads: threads,
+            connection_threads,
+        })
+    }
+
+    #[must_use]
+    pub fn binding(&self) -> &HostPolicyServiceBinding {
+        &self.binding
+    }
+
+    #[must_use]
+    pub fn is_healthy(&self) -> bool {
+        self.health_handle().is_healthy()
+            && self
+                .listener_threads
+                .iter()
+                .all(|thread| !thread.is_finished())
+    }
+
+    #[must_use]
+    pub fn health_handle(&self) -> HostPolicyServiceHealth {
+        HostPolicyServiceHealth {
+            stopping: Arc::clone(&self.stopping),
+            healthy: Arc::clone(&self.healthy),
+        }
+    }
+}
+
+impl Drop for HostPolicyServices {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+        self.healthy.store(false, Ordering::Release);
+        for thread in self.listener_threads.drain(..) {
+            let _ = thread.join();
+        }
+        let mut connections = self
+            .connection_threads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for thread in connections.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[derive(Clone)]
+struct RouteTarget {
+    route_ids: Vec<NetworkId>,
+    destination: DnsName,
+    protocol: GatewayTransport,
+    port: u16,
+    exact_sni_required: bool,
+}
+
+impl RouteTarget {
+    fn binding(&self, synthetic_ipv4: Ipv4Addr, host_port: u16) -> HostnameRouteBinding {
+        HostnameRouteBinding {
+            route_ids: self.route_ids.clone(),
+            destination_dns_name: self.destination.clone(),
+            protocol: self.protocol,
+            destination_port: self.port,
+            synthetic_ipv4,
+            host_loopback_port: host_port,
+            exact_sni_required: self.exact_sni_required,
+        }
+    }
+}
+
+fn collect_hostname_routes(policy: &NetworkPolicyPlan) -> Result<Vec<RouteTarget>, NetworkError> {
+    let mut routes: BTreeMap<(DnsName, GatewayTransport, u16), RouteTarget> = BTreeMap::new();
+    for route in &policy.input.routes {
+        let NetworkRoute::Transport(route) = route else {
+            continue;
+        };
+        let destination = match &route.destination {
+            Destination::DnsName { value } => value.clone(),
+            Destination::HostService { .. } => {
+                return Err(NetworkError::new(
+                    NetworkErrorCode::RuleUnsupported,
+                    "/routes/destination",
+                    "host-service routes require a separately bound host service endpoint",
+                    false,
+                ));
+            }
+            Destination::Ip { .. } | Destination::Cidr { .. } => continue,
+        };
+        for protocol in &route.protocols {
+            let protocol = match protocol {
+                TransportProtocol::Tcp => GatewayTransport::Tcp,
+                TransportProtocol::Udp => GatewayTransport::Udp,
+            };
+            for port in &route.ports {
+                merge_route(
+                    &mut routes,
+                    route.route_id.clone(),
+                    destination.clone(),
+                    protocol,
+                    *port,
+                    false,
+                );
+            }
+        }
+    }
+    let managed = policy.input.codex_egress.managed_value().ok_or_else(|| {
+        NetworkError::new(
+            NetworkErrorCode::ManagedRouteSetInvalid,
+            "/codexEgress",
+            "host policy services require the exact managed Codex route-set",
+            false,
+        )
+    })?;
+    for route in &managed.manifest.routes {
+        if route.protocol != ManagedRouteProtocol::TlsOverTcp {
+            return Err(NetworkError::new(
+                NetworkErrorCode::TlsInterceptionUnsupported,
+                "/codexEgress/manifest/routes",
+                "managed Codex routes must use pass-through TLS over TCP",
+                false,
+            ));
+        }
+        merge_route(
+            &mut routes,
+            route.route_id.clone(),
+            route.destination_dns_name.clone(),
+            GatewayTransport::Tcp,
+            route.port,
+            true,
+        );
+    }
+    Ok(routes.into_values().collect())
+}
+
+fn merge_route(
+    routes: &mut BTreeMap<(DnsName, GatewayTransport, u16), RouteTarget>,
+    route_id: NetworkId,
+    destination: DnsName,
+    protocol: GatewayTransport,
+    port: u16,
+    exact_sni_required: bool,
+) {
+    let key = (destination.clone(), protocol, port);
+    let route = routes.entry(key).or_insert_with(|| RouteTarget {
+        route_ids: Vec::new(),
+        destination,
+        protocol,
+        port,
+        exact_sni_required: false,
+    });
+    route.route_ids.push(route_id);
+    route.route_ids.sort();
+    route.route_ids.dedup();
+    route.exact_sni_required |= exact_sni_required;
+}
+
+fn synthetic_address(index: usize) -> Result<Ipv4Addr, NetworkError> {
+    let ordinal = u16::try_from(index + 1)
+        .ok()
+        .filter(|value| *value < u16::MAX)
+        .ok_or_else(|| service_error("too many hostname routes for the bounded gateway"))?;
+    Ok(Ipv4Addr::new(
+        198,
+        18,
+        u8::try_from(ordinal >> 8).expect("shifted u16 fits u8"),
+        u8::try_from(ordinal & 0xff).expect("masked u16 fits u8"),
+    ))
+}
+
+fn serve_tcp_route(
+    listener: TcpListener,
+    route: RouteTarget,
+    stopping: Arc<AtomicBool>,
+    connection_threads: Arc<Mutex<Vec<JoinHandle<()>>>>,
+) {
+    while !stopping.load(Ordering::Acquire) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let route = route.clone();
+                let stop = Arc::clone(&stopping);
+                let thread = thread::spawn(move || relay_tcp(stream, &route, stop));
+                track_connection(&connection_threads, thread);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(SERVICE_POLL);
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+fn track_connection(threads: &Mutex<Vec<JoinHandle<()>>>, thread: JoinHandle<()>) {
+    let mut threads = threads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut index = 0;
+    while index < threads.len() {
+        if threads[index].is_finished() {
+            let finished = threads.swap_remove(index);
+            let _ = finished.join();
+        } else {
+            index += 1;
+        }
+    }
+    threads.push(thread);
+}
+
+fn relay_tcp(inbound: TcpStream, route: &RouteTarget, stopping: Arc<AtomicBool>) {
+    if inbound.set_nonblocking(false).is_err() {
+        return;
+    }
+    let _ = inbound.set_read_timeout(Some(SERVICE_POLL));
+    let _ = inbound.set_write_timeout(Some(IO_TIMEOUT));
+    if route.exact_sni_required && !sni_matches(&inbound, route.destination.as_str()) {
+        let _ = inbound.shutdown(Shutdown::Both);
+        return;
+    }
+    let Some(upstream) = connect_upstream(route.destination.as_str(), route.port) else {
+        let _ = inbound.shutdown(Shutdown::Both);
+        return;
+    };
+    let _ = upstream.set_read_timeout(Some(SERVICE_POLL));
+    let _ = upstream.set_write_timeout(Some(IO_TIMEOUT));
+    let Ok(mut inbound_reader) = inbound.try_clone() else {
+        return;
+    };
+    let Ok(mut upstream_writer) = upstream.try_clone() else {
+        return;
+    };
+    if stopping.load(Ordering::Acquire) {
+        return;
+    }
+    let outbound_stop = Arc::clone(&stopping);
+    let outbound = thread::spawn(move || {
+        copy_until_stopped(&mut inbound_reader, &mut upstream_writer, &outbound_stop);
+        let _ = upstream_writer.shutdown(Shutdown::Write);
+    });
+    let mut upstream_reader = upstream;
+    let mut inbound_writer = inbound;
+    copy_until_stopped(&mut upstream_reader, &mut inbound_writer, &stopping);
+    let _ = inbound_writer.shutdown(Shutdown::Write);
+    let _ = outbound.join();
+}
+
+fn copy_until_stopped(reader: &mut TcpStream, writer: &mut TcpStream, stopping: &AtomicBool) {
+    let mut buffer = [0_u8; 16 * 1024];
+    while !stopping.load(Ordering::Acquire) {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(length) if writer.write_all(&buffer[..length]).is_err() => break,
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => break,
+        }
+    }
+}
+
+fn connect_upstream(host: &str, port: u16) -> Option<TcpStream> {
+    (host, port)
+        .to_socket_addrs()
+        .ok()?
+        .find_map(|address| TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).ok())
+}
+
+fn serve_udp_route(socket: UdpSocket, route: RouteTarget, stopping: Arc<AtomicBool>) {
+    let mut buffer = [0_u8; 65_507];
+    while !stopping.load(Ordering::Acquire) {
+        let Ok((length, client)) = socket.recv_from(&mut buffer) else {
+            continue;
+        };
+        let Some(upstream_address) = (route.destination.as_str(), route.port)
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut addresses| addresses.next())
+        else {
+            continue;
+        };
+        let bind_address = if upstream_address.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        };
+        let Ok(upstream) = UdpSocket::bind(bind_address) else {
+            continue;
+        };
+        let _ = upstream.set_read_timeout(Some(IO_TIMEOUT));
+        if upstream
+            .send_to(&buffer[..length], upstream_address)
+            .is_err()
+        {
+            continue;
+        }
+        let Ok((response_length, _)) = upstream.recv_from(&mut buffer) else {
+            continue;
+        };
+        let _ = socket.send_to(&buffer[..response_length], client);
+    }
+}
+
+fn start_resolver(
+    bindings: &[HostnameRouteBinding],
+    stopping: Arc<AtomicBool>,
+    healthy: Arc<AtomicBool>,
+) -> Result<(u16, Vec<JoinHandle<()>>), NetworkError> {
+    let mut answers = BTreeMap::new();
+    for binding in bindings {
+        match answers.insert(
+            binding.destination_dns_name.as_str().to_owned(),
+            binding.synthetic_ipv4,
+        ) {
+            Some(previous) if previous != binding.synthetic_ipv4 => {
+                return Err(service_error("resolver route identity is ambiguous"));
+            }
+            _ => {}
+        }
+    }
+    let tcp = TcpListener::bind((LOOPBACK, 0))
+        .map_err(|_| service_error("policy resolver could not bind loopback"))?;
+    tcp.set_nonblocking(true)
+        .map_err(|_| service_error("policy resolver could not become nonblocking"))?;
+    let port = tcp
+        .local_addr()
+        .map_err(|_| service_error("policy resolver identity is unavailable"))?
+        .port();
+    let udp = UdpSocket::bind((LOOPBACK, port))
+        .map_err(|_| service_error("policy resolver UDP endpoint could not bind loopback"))?;
+    udp.set_read_timeout(Some(SERVICE_POLL))
+        .map_err(|_| service_error("policy resolver UDP endpoint is unavailable"))?;
+
+    let udp_answers = answers.clone();
+    let udp_stop = Arc::clone(&stopping);
+    let udp_health = Arc::clone(&healthy);
+    let udp_thread = thread::spawn(move || {
+        serve_dns_udp(udp, udp_answers, udp_stop);
+        udp_health.store(false, Ordering::Release);
+    });
+    let tcp_thread = thread::spawn(move || {
+        serve_dns_tcp(tcp, answers, stopping);
+        healthy.store(false, Ordering::Release);
+    });
+    Ok((port, vec![udp_thread, tcp_thread]))
+}
+
+fn serve_dns_udp(
+    socket: UdpSocket,
+    answers: BTreeMap<String, Ipv4Addr>,
+    stopping: Arc<AtomicBool>,
+) {
+    let mut request = [0_u8; MAX_DNS_MESSAGE];
+    while !stopping.load(Ordering::Acquire) {
+        let Ok((length, client)) = socket.recv_from(&mut request) else {
+            continue;
+        };
+        if let Some(response) = dns_response(&request[..length], &answers) {
+            let _ = socket.send_to(&response, client);
+        }
+    }
+}
+
+fn serve_dns_tcp(
+    listener: TcpListener,
+    answers: BTreeMap<String, Ipv4Addr>,
+    stopping: Arc<AtomicBool>,
+) {
+    while !stopping.load(Ordering::Acquire) {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                if stream.set_nonblocking(false).is_err() {
+                    continue;
+                }
+                let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+                let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+                let mut length = [0_u8; 2];
+                if stream.read_exact(&mut length).is_err() {
+                    continue;
+                }
+                let length = usize::from(u16::from_be_bytes(length));
+                if length == 0 || length > MAX_DNS_MESSAGE {
+                    continue;
+                }
+                let mut request = vec![0_u8; length];
+                if stream.read_exact(&mut request).is_err() {
+                    continue;
+                }
+                if let Some(response) = dns_response(&request, &answers) {
+                    let Ok(response_length) = u16::try_from(response.len()) else {
+                        continue;
+                    };
+                    let _ = stream.write_all(&response_length.to_be_bytes());
+                    let _ = stream.write_all(&response);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(SERVICE_POLL);
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+fn dns_response(request: &[u8], answers: &BTreeMap<String, Ipv4Addr>) -> Option<Vec<u8>> {
+    if request.len() < 12 || u16::from_be_bytes([request[4], request[5]]) != 1 {
+        return None;
+    }
+    let (name, question_end) = decode_dns_name(request, 12)?;
+    if question_end.checked_add(4)? > request.len() {
+        return None;
+    }
+    let query_type = u16::from_be_bytes([request[question_end], request[question_end + 1]]);
+    let query_class = u16::from_be_bytes([request[question_end + 2], request[question_end + 3]]);
+    let question_end = question_end + 4;
+    let answer = answers.get(&name.to_ascii_lowercase());
+    let has_answer = query_type == 1 && query_class == 1 && answer.is_some();
+    let known = answer.is_some();
+    let mut response = Vec::with_capacity(question_end + usize::from(has_answer) * 16);
+    response.extend_from_slice(&request[..2]);
+    let flags = if known { 0x8180_u16 } else { 0x8183_u16 };
+    response.extend_from_slice(&flags.to_be_bytes());
+    response.extend_from_slice(&1_u16.to_be_bytes());
+    response.extend_from_slice(&u16::from(has_answer).to_be_bytes());
+    response.extend_from_slice(&0_u16.to_be_bytes());
+    response.extend_from_slice(&0_u16.to_be_bytes());
+    response.extend_from_slice(&request[12..question_end]);
+    if let (true, Some(address)) = (has_answer, answer) {
+        response.extend_from_slice(&[0xc0, 0x0c]);
+        response.extend_from_slice(&1_u16.to_be_bytes());
+        response.extend_from_slice(&1_u16.to_be_bytes());
+        response.extend_from_slice(&1_u32.to_be_bytes());
+        response.extend_from_slice(&4_u16.to_be_bytes());
+        response.extend_from_slice(&address.octets());
+    }
+    Some(response)
+}
+
+fn decode_dns_name(message: &[u8], offset: usize) -> Option<(String, usize)> {
+    let mut labels = Vec::new();
+    let mut cursor = offset;
+    while cursor < message.len() {
+        let length = usize::from(message[cursor]);
+        cursor += 1;
+        if length == 0 {
+            let name = labels.join(".");
+            return (!name.is_empty()).then_some((name, cursor));
+        }
+        if length > 63 || cursor.checked_add(length)? > message.len() {
+            return None;
+        }
+        let label = std::str::from_utf8(&message[cursor..cursor + length]).ok()?;
+        if !label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return None;
+        }
+        labels.push(label);
+        cursor += length;
+    }
+    None
+}
+
+fn sni_matches(stream: &TcpStream, expected: &str) -> bool {
+    let started = Instant::now();
+    let mut buffer = vec![0_u8; MAX_TLS_CLIENT_HELLO];
+    while started.elapsed() < CONNECT_TIMEOUT {
+        match stream.peek(&mut buffer) {
+            Ok(0) => return false,
+            Ok(length) => match parse_client_hello_sni(&buffer[..length]) {
+                TlsSni::NeedMore => thread::sleep(SERVICE_POLL),
+                TlsSni::Name(name) => return name == expected,
+                TlsSni::Invalid => return false,
+            },
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                thread::sleep(SERVICE_POLL);
+            }
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+enum TlsSni<'a> {
+    NeedMore,
+    Name(&'a str),
+    Invalid,
+}
+
+fn parse_client_hello_sni(bytes: &[u8]) -> TlsSni<'_> {
+    if bytes.len() < 5 {
+        return TlsSni::NeedMore;
+    }
+    if bytes[0] != 22 {
+        return TlsSni::Invalid;
+    }
+    let record_length = usize::from(u16::from_be_bytes([bytes[3], bytes[4]]));
+    if bytes.len() < 5 + record_length {
+        return TlsSni::NeedMore;
+    }
+    let hello = &bytes[5..5 + record_length];
+    if hello.len() < 4 || hello[0] != 1 {
+        return TlsSni::Invalid;
+    }
+    let hello_length =
+        (usize::from(hello[1]) << 16) | (usize::from(hello[2]) << 8) | usize::from(hello[3]);
+    if hello.len() < 4 + hello_length {
+        return TlsSni::NeedMore;
+    }
+    let hello = &hello[4..4 + hello_length];
+    let mut cursor = 34;
+    let Some(session_length) = hello.get(cursor).copied().map(usize::from) else {
+        return TlsSni::Invalid;
+    };
+    cursor += 1 + session_length;
+    let Some(cipher_length) = read_u16(hello, cursor).map(usize::from) else {
+        return TlsSni::Invalid;
+    };
+    cursor += 2 + cipher_length;
+    let Some(compression_length) = hello.get(cursor).copied().map(usize::from) else {
+        return TlsSni::Invalid;
+    };
+    cursor += 1 + compression_length;
+    let Some(extensions_length) = read_u16(hello, cursor).map(usize::from) else {
+        return TlsSni::Invalid;
+    };
+    cursor += 2;
+    let Some(end) = cursor.checked_add(extensions_length) else {
+        return TlsSni::Invalid;
+    };
+    if end > hello.len() {
+        return TlsSni::Invalid;
+    }
+    while cursor + 4 <= end {
+        let extension_type = read_u16(hello, cursor).expect("bounded extension header");
+        let extension_length =
+            usize::from(read_u16(hello, cursor + 2).expect("bounded extension header"));
+        cursor += 4;
+        if cursor + extension_length > end {
+            return TlsSni::Invalid;
+        }
+        if extension_type == 0 {
+            let extension = &hello[cursor..cursor + extension_length];
+            if extension.len() < 5
+                || usize::from(read_u16(extension, 0).unwrap_or(0)) + 2 != extension.len()
+                || extension[2] != 0
+            {
+                return TlsSni::Invalid;
+            }
+            let name_length = usize::from(read_u16(extension, 3).unwrap_or(0));
+            if 5 + name_length != extension.len() {
+                return TlsSni::Invalid;
+            }
+            return std::str::from_utf8(&extension[5..])
+                .map(TlsSni::Name)
+                .unwrap_or(TlsSni::Invalid);
+        }
+        cursor += extension_length;
+    }
+    TlsSni::Invalid
+}
+
+fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    Some(u16::from_be_bytes([
+        *bytes.get(offset)?,
+        *bytes.get(offset + 1)?,
+    ]))
+}
+
+fn service_error(message: &'static str) -> NetworkError {
+    NetworkError::new(
+        NetworkErrorCode::HostPolicyServiceUnhealthy,
+        "/hostPolicyServices",
+        message,
+        true,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TlsSni, dns_response, parse_client_hello_sni};
+    use std::{collections::BTreeMap, net::Ipv4Addr};
+
+    #[test]
+    fn resolver_returns_only_exact_compiled_names() {
+        let query = [
+            0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, b'a',
+            b'p', b'i', 0x07, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 0x04, b't', b'e', b's',
+            b't', 0x00, 0x00, 0x01, 0x00, 0x01,
+        ];
+        let answers =
+            BTreeMap::from([("api.example.test".to_owned(), Ipv4Addr::new(198, 18, 0, 1))]);
+        let response = dns_response(&query, &answers).unwrap();
+        assert_eq!(&response[6..8], &[0, 1]);
+        assert_eq!(&response[response.len() - 4..], &[198, 18, 0, 1]);
+
+        let mut unknown = query;
+        unknown[13] = b'x';
+        let response = dns_response(&unknown, &answers).unwrap();
+        assert_eq!(response[3] & 0x0f, 3);
+        assert_eq!(&response[6..8], &[0, 0]);
+    }
+
+    #[test]
+    fn non_tls_input_cannot_enter_an_exact_sni_route() {
+        assert!(matches!(parse_client_hello_sni(b"GET /"), TlsSni::Invalid));
+    }
+}

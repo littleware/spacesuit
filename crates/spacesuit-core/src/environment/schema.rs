@@ -76,13 +76,21 @@ mod tests {
     }
 
     #[test]
-    fn maintained_base_source_is_pinned_multi_architecture_and_fail_closed() {
+    fn maintained_base_source_is_pinned_multi_architecture_and_admission_closed() {
         let source = include_str!("../../../../images/base/Dockerfile");
-        assert!(source.starts_with("FROM ubuntu:24.04@sha256:"));
+        let final_stage = source
+            .lines()
+            .rfind(|line| line.starts_with("FROM "))
+            .unwrap();
+        assert!(final_stage.starts_with("FROM ubuntu:24.04@sha256:"));
+        assert!(source.lines().any(|line| {
+            line.starts_with("FROM rust:1.94.0-slim-bookworm@sha256:")
+                && line.ends_with(" AS supervisor-builder")
+        }));
         assert!(source.contains("TARGETARCH"));
         assert!(source.contains("amd64"));
         assert!(source.contains("arm64"));
-        assert!(source.contains("CMD [\"/bin/false\"]"));
+        assert!(source.contains("CMD [\"/usr/local/bin/spacesuit-admission-supervisor\"]"));
         assert!(!source.contains("FROM --platform="));
     }
 }

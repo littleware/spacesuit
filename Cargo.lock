@@ -1391,6 +1391,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "spacesuit-core",
+ "tar",
  "tungstenite",
  "zeroize",
 ]

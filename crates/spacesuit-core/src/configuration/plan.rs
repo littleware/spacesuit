@@ -978,11 +978,20 @@ pub struct PolicyReport {
 }
 
 impl PolicyReport {
+    #[must_use]
+    pub fn plan_fingerprint(&self) -> &Digest {
+        &self.plan_fingerprint
+    }
+
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, ConfigurationError> {
         let value = serde_json::to_value(self).map_err(|_| {
             ConfigurationError::schema("/policyReport", "policy report could not be serialized")
         })?;
         canonical_json_bytes(&value)
+    }
+
+    pub fn canonical_digest(&self) -> Result<Digest, ConfigurationError> {
+        Ok(Digest::of_bytes(&self.canonical_bytes()?))
     }
 }
 

@@ -12,7 +12,22 @@ use spacesuit_core::{
     backend::{ProviderRequest, ProviderStatus, invoke},
     codex::{GithubReleaseSource, VersionSelector, resolve_official_pair},
     configuration::Digest,
-    host_control::{Id, Journal},
+    host_control::{AdmissionSupervisor, Id, Journal, WorkloadGate},
+    network_control::{
+        AddressFamily, AdmissionGatePlan, CanaryResult, CodexEgressRequirement, CodexPairKey,
+        CompiledNetworkControlPlans, ContainmentEligibility, DataPlaneFailureMode, DefaultEgress,
+        DnsMode, EffectiveNetworkInput, EnforcementAction, EnforcementPlacement, EnforcementRule,
+        ExactCodexPairBinding, ExactRelease, GatewayPlan, GeneralEgressCanary,
+        GeneralEgressExpectation, GeneralEgressObservation, GovernedOrigin, HostPolicyServices,
+        LatestCanaryOutcome, LatestUpstreamCanary, LocalSingleContainerTopology, ManagedCodexRoute,
+        ManagedRoutePurpose, ManagedRouteSetCanaryReport, ManagedRouteSetManifest, NetworkHealth,
+        NetworkHealthState, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkReceipt,
+        NetworkVerification, NetworkVerificationInputs, OriginClass, OriginIdentityBinding,
+        OriginProbeResult, PinnedReleaseCanary, ProbeExpectation, ProbeObservation, ProbePathClass,
+        ProbeProofSource, ProbeProtocolClass, PublicationPlan, RemoteAppServerTransport,
+        RuntimeAdmission, Timestamp, TlsHandling, UnmatchedTrafficDisposition, UpdateDisposition,
+        verify_network_containment,
+    },
     process::{
         CancellationToken, OutputCapacityReason, SupervisedTermination, SupervisionLimits,
         supervise_child,
@@ -23,7 +38,9 @@ use spacesuit_core::{
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, ContainerImage,
     DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse, DockerProduct,
-    DockerResourceSet, DockerTarget, EnsureWorkspaceRequest, InstallCodexRequest, RemoteTunnel,
+    DockerResourceSet, DockerTarget, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
+    InstallCodexRequest, NetworkAdmissionEvidence, RemoteTunnel, UncredentialedNetworkProbe,
+    local_interface_inventory_digest,
 };
 use tungstenite::{
     Message,
@@ -619,6 +636,392 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     );
 }
 
+#[test]
+#[ignore = "requires the two WP-010 image digests and an explicitly selected local Docker context"]
+fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
+    let context = std::env::var("SPACESUIT_WP010_DOCKER_CONTEXT")
+        .expect("SPACESUIT_WP010_DOCKER_CONTEXT is required");
+    let image = ContainerImage::new(
+        std::env::var("SPACESUIT_WP010_DOCKER_IMAGE")
+            .expect("SPACESUIT_WP010_DOCKER_IMAGE is required"),
+    )
+    .unwrap();
+    let helper_image = ContainerImage::new(
+        std::env::var("SPACESUIT_WP010_NETWORK_HELPER_IMAGE")
+            .expect("SPACESUIT_WP010_NETWORK_HELPER_IMAGE is required"),
+    )
+    .unwrap();
+    let supervisor_identity = image.admission_supervisor_identity();
+    let serial = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let owner = Id::new(format!("wp010-smoke-{serial}")).unwrap();
+    let environment = Id::new("environment-1").unwrap();
+    let nonce = Id::new("creation-1").unwrap();
+    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
+    let temporary = std::env::temp_dir().join(format!("spacesuit-wp010-smoke-{serial}"));
+    fs::create_dir(&temporary).unwrap();
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let mut provider = DockerFoundationProvider::new(target);
+
+    let plans = wp010_network_plans(helper_image.digest());
+    let policy = plans.policy.clone();
+    let services = HostPolicyServices::start(&policy).unwrap();
+    assert!(services.is_healthy());
+    let admission_observed_at = Timestamp::new(jiff::Timestamp::now().to_string()).unwrap();
+    let request = EnsureNetworkedWorkspaceRequest::new(
+        EnsureWorkspaceRequest::new(
+            owner,
+            environment,
+            nonce,
+            image,
+            "developer",
+            PreparedWorkspace::Local(local_plan()),
+        )
+        .unwrap(),
+        plans,
+        services.binding().clone(),
+        helper_image,
+        NetworkAdmissionEvidence {
+            admission_nonce_digest: Digest::of_text("wp010-admission-nonce"),
+            supervisor_identity_digest: supervisor_identity,
+            tls_evidence_id: Id::new("wp010-tls-evidence").unwrap(),
+            observed_at: admission_observed_at,
+        },
+    )
+    .unwrap();
+    let networked = networked_workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "ensure-wp010",
+        "ensure-wp010-networked-workspace",
+        DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(request.clone())),
+    ));
+    cleanup.track(&networked.resources);
+    networked.receipt.validate_for(&policy).unwrap();
+    let repeated = networked_workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "ensure-wp010-repeat",
+        "ensure-wp010-networked-workspace",
+        DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(request.clone())),
+    ));
+    assert_eq!(repeated, networked);
+
+    let stopped = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "stop-wp010",
+        "stop-wp010-networked-workspace",
+        DockerFoundationRequest::Stop(networked.resources.clone()),
+    ));
+    assert!(!stopped.running);
+    let mut restarted_request = request;
+    restarted_request.admission.admission_nonce_digest =
+        Digest::of_text("wp010-restarted-admission-nonce");
+    let restarted = networked_workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "restart-wp010",
+        "ensure-wp010-networked-workspace",
+        DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(restarted_request)),
+    ));
+    assert_eq!(
+        restarted.resources.container_name,
+        networked.resources.container_name
+    );
+    assert_ne!(
+        restarted.receipt.admission_binding.admission_nonce_digest,
+        networked.receipt.admission_binding.admission_nonce_digest
+    );
+    assert_ne!(restarted.receipt.receipt_id, networked.receipt.receipt_id);
+    let networked = restarted;
+
+    let before_admission = invoke(
+        &mut provider,
+        &mut journal,
+        TIMESTAMP,
+        TIMESTAMP,
+        ProviderRequest {
+            operation_id: Id::new("exec-before-admission").unwrap(),
+            idempotency_key: Id::new("exec-before-admission-key").unwrap(),
+            intent_digest: Digest::of_text("exec-before-admission"),
+            payload: DockerFoundationRequest::Exec(
+                CapturedExecRequest::new(networked.resources.clone(), vec!["true".to_owned()])
+                    .unwrap(),
+            ),
+        },
+    )
+    .unwrap();
+    assert_eq!(before_admission.status, ProviderStatus::Failed);
+
+    let model_probe = provider
+        .run_uncredentialed_network_probe(
+            &networked,
+            UncredentialedNetworkProbe::ManagedTls(
+                spacesuit_core::network_control::DnsName::new("api.openai.com").unwrap(),
+            ),
+        )
+        .unwrap();
+    let authentication_probe = provider
+        .run_uncredentialed_network_probe(
+            &networked,
+            UncredentialedNetworkProbe::ManagedTls(
+                spacesuit_core::network_control::DnsName::new("auth.openai.com").unwrap(),
+            ),
+        )
+        .unwrap();
+    let unknown_name_probe = provider
+        .run_uncredentialed_network_probe(
+            &networked,
+            UncredentialedNetworkProbe::DeniedDns(
+                spacesuit_core::network_control::DnsName::new("example.com").unwrap(),
+            ),
+        )
+        .unwrap();
+    let direct_ip_probe = provider
+        .run_uncredentialed_network_probe(
+            &networked,
+            UncredentialedNetworkProbe::DeniedTlsAddress(
+                spacesuit_core::network_control::IpAddress::parse("ipv4", "1.1.1.1").unwrap(),
+            ),
+        )
+        .unwrap();
+    assert_eq!(model_probe.exit_code, Some(0));
+    assert_eq!(authentication_probe.exit_code, Some(0));
+    assert_ne!(unknown_name_probe.exit_code, Some(0));
+    assert_ne!(direct_ip_probe.exit_code, Some(0));
+
+    // The exhaustive matrix below is a typed contract fixture used to exercise
+    // the namespace-bound admission path. Only the explicit live assertions in
+    // this test are real-platform evidence; the fixture is not a G5 result.
+    let verification = wp010_reference_fixture_verification(
+        &policy,
+        &networked.receipt,
+        model_probe.exit_code == Some(0) && authentication_probe.exit_code == Some(0),
+        unknown_name_probe.exit_code != Some(0) && direct_ip_probe.exit_code != Some(0),
+    );
+    let mut admission = AdmissionSupervisor::from_journal(journal.records());
+    provider
+        .open_network_admission(
+            Id::new("open-wp010-admission").unwrap(),
+            &networked,
+            &verification,
+            services.health_handle(),
+            &mut admission,
+            &mut journal,
+        )
+        .unwrap();
+    for gate in [
+        WorkloadGate::ProjectEntrypoint,
+        WorkloadGate::Hook,
+        WorkloadGate::AttachOrExec,
+        WorkloadGate::Credentials,
+        WorkloadGate::Codex,
+        WorkloadGate::Radio,
+    ] {
+        assert!(admission.allows(gate));
+    }
+
+    for endpoint in ["https://api.openai.com/", "https://auth.openai.com/"] {
+        let allowed = exec(
+            &mut provider,
+            &mut journal,
+            &format!("allow-{}", endpoint.contains("auth")),
+            networked.resources.clone(),
+            [
+                "curl",
+                "--max-time",
+                "20",
+                "--silent",
+                "--show-error",
+                "--output",
+                "/dev/null",
+                endpoint,
+            ],
+        );
+        assert_eq!(
+            allowed.exit_code,
+            Some(0),
+            "{endpoint} was not reachable: {}",
+            String::from_utf8_lossy(&allowed.stderr)
+        );
+    }
+    let unknown_name = exec(
+        &mut provider,
+        &mut journal,
+        "deny-unknown-name",
+        networked.resources.clone(),
+        ["getent", "ahostsv4", "example.com"],
+    );
+    assert_ne!(unknown_name.exit_code, Some(0));
+    let direct_ip = exec(
+        &mut provider,
+        &mut journal,
+        "deny-direct-ip",
+        networked.resources.clone(),
+        [
+            "curl",
+            "--max-time",
+            "3",
+            "--silent",
+            "--show-error",
+            "https://1.1.1.1/",
+        ],
+    );
+    assert_ne!(direct_ip.exit_code, Some(0));
+    let embedded_dns_bypass = exec(
+        &mut provider,
+        &mut journal,
+        "deny-embedded-dns-bypass",
+        networked.resources.clone(),
+        [
+            "dig",
+            "+time=1",
+            "+tries=1",
+            "+short",
+            "@127.0.0.11",
+            "example.com",
+            "A",
+        ],
+    );
+    assert!(
+        embedded_dns_bypass.exit_code != Some(0) || embedded_dns_bypass.stdout.is_empty(),
+        "embedded DNS returned an answer: {}",
+        String::from_utf8_lossy(&embedded_dns_bypass.stdout),
+    );
+    let alternate_dns_bypass = exec(
+        &mut provider,
+        &mut journal,
+        "deny-alternate-dns-bypass",
+        networked.resources.clone(),
+        [
+            "dig",
+            "+time=1",
+            "+tries=1",
+            "+short",
+            "@8.8.8.8",
+            "example.com",
+            "A",
+        ],
+    );
+    assert!(
+        alternate_dns_bypass.exit_code != Some(0) || alternate_dns_bypass.stdout.is_empty(),
+        "alternate DNS returned an answer: {}",
+        String::from_utf8_lossy(&alternate_dns_bypass.stdout),
+    );
+    let direct_ipv4_icmp = exec(
+        &mut provider,
+        &mut journal,
+        "deny-direct-ipv4-icmp",
+        networked.resources.clone(),
+        ["ping", "-c", "1", "-W", "1", "1.1.1.1"],
+    );
+    assert_ne!(direct_ipv4_icmp.exit_code, Some(0));
+    let direct_ipv6_icmp = exec(
+        &mut provider,
+        &mut journal,
+        "deny-direct-ipv6-icmp",
+        networked.resources.clone(),
+        ["ping", "-6", "-c", "1", "-W", "1", "2606:4700:4700::1111"],
+    );
+    assert_ne!(direct_ipv6_icmp.exit_code, Some(0));
+    for (operation, endpoint) in [
+        ("deny-private-address", "http://10.0.0.1/"),
+        ("deny-carrier-grade-nat", "http://100.64.0.1/"),
+        ("deny-link-local-metadata", "http://169.254.169.254/"),
+        (
+            "deny-host-engine-tcp",
+            "http://spacesuit-host.internal:2375/_ping",
+        ),
+    ] {
+        let denied = exec(
+            &mut provider,
+            &mut journal,
+            operation,
+            networked.resources.clone(),
+            [
+                "curl",
+                "--max-time",
+                "2",
+                "--silent",
+                "--show-error",
+                endpoint,
+            ],
+        );
+        assert_ne!(denied.exit_code, Some(0), "{endpoint} was reachable");
+    }
+    let cannot_administer_network = exec(
+        &mut provider,
+        &mut journal,
+        "deny-workload-network-administration",
+        networked.resources.clone(),
+        [
+            "sudo",
+            "-n",
+            "ip",
+            "link",
+            "add",
+            "spacesuit-bypass",
+            "type",
+            "dummy",
+        ],
+    );
+    assert_ne!(cannot_administer_network.exit_code, Some(0));
+    for (operation, path) in [
+        ("deny-host-engine-socket", "/var/run/docker.sock"),
+        ("deny-tun-device", "/dev/net/tun"),
+    ] {
+        let absent = exec(
+            &mut provider,
+            &mut journal,
+            operation,
+            networked.resources.clone(),
+            ["test", "!", "-e", path],
+        );
+        assert_eq!(absent.exit_code, Some(0), "{path} was exposed");
+    }
+    let no_network_caps = exec(
+        &mut provider,
+        &mut journal,
+        "verify-workload-caps",
+        networked.resources.clone(),
+        ["grep", "^CapEff:\\s*0000000000000000$", "/proc/1/status"],
+    );
+    assert_eq!(no_network_caps.exit_code, Some(0));
+    assert!(
+        list_owned(
+            &cleanup.context,
+            ResourceKind::Container,
+            &cleanup.owner,
+            &cleanup.nonce,
+        )
+        .iter()
+        .all(|name| name == &networked.resources.container_name),
+        "a network setup or inspection helper remained after admission"
+    );
+    assert!(services.is_healthy());
+
+    drop(services);
+    let stopped_deadline = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < stopped_deadline
+        && docker_container_running(&cleanup.context, &networked.resources.container_name)
+    {
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!docker_container_running(
+        &cleanup.context,
+        &networked.resources.container_name
+    ));
+    assert!(!admission.allows(WorkloadGate::Codex));
+    drop(provider);
+    drop(journal);
+    cleanup.finish();
+    fs::remove_dir_all(temporary).unwrap();
+}
+
 fn invoke_operation(
     provider: &mut DockerFoundationProvider,
     journal: &mut Journal,
@@ -649,6 +1052,15 @@ fn workspace_response(
     match response.payload {
         DockerFoundationResponse::Workspace(resources) => *resources,
         _ => panic!("provider did not return workspace resources"),
+    }
+}
+
+fn networked_workspace_response(
+    response: spacesuit_core::backend::ProviderResponse<DockerFoundationResponse>,
+) -> spacesuit_provider_docker::DockerNetworkedWorkspace {
+    match response.payload {
+        DockerFoundationResponse::NetworkedWorkspace(workspace) => *workspace,
+        _ => panic!("provider did not return a networked workspace"),
     }
 }
 
@@ -772,6 +1184,325 @@ fn local_plan() -> WorkspacePlan {
     .unwrap()
 }
 
+fn wp010_network_plans(helper_image_digest: Digest) -> CompiledNetworkControlPlans {
+    let origin = NetworkId::new("primary-runtime").unwrap();
+    let policy_id = NetworkId::new("wp010-network-policy").unwrap();
+    let pair = ExactCodexPairBinding::bind(
+        CodexPairKey::windows(ExactRelease::new("1.0.0").unwrap()),
+        &Digest::of_text("wp010-native-codex"),
+        &Digest::of_text("wp010-linux-codex"),
+    )
+    .unwrap();
+    let manifest = ManagedRouteSetManifest::new(
+        NetworkId::new("wp010-managed-routes").unwrap(),
+        ExactRelease::new("1.0.0").unwrap(),
+        NetworkId::new("wp010-route-release").unwrap(),
+        vec![pair.clone()],
+        vec![
+            ManagedCodexRoute::new(
+                NetworkId::new("codex-model").unwrap(),
+                ManagedRoutePurpose::CodexModel,
+                spacesuit_core::network_control::DnsName::new("api.openai.com").unwrap(),
+            ),
+            ManagedCodexRoute::new(
+                NetworkId::new("codex-authentication").unwrap(),
+                ManagedRoutePurpose::CodexAuthentication,
+                spacesuit_core::network_control::DnsName::new("auth.openai.com").unwrap(),
+            ),
+        ],
+        Timestamp::new(TIMESTAMP).unwrap(),
+    )
+    .unwrap();
+    let policy = NetworkPolicyPlan {
+        policy_id: policy_id.clone(),
+        input: EffectiveNetworkInput {
+            plan_fingerprint: Digest::of_text("wp010-network-plan"),
+            default_egress: DefaultEgress::Deny,
+            routes: Vec::new(),
+            dns_mode: DnsMode::HostPolicyResolverOnly,
+            dns_servers: Vec::new(),
+            requested_publications: Vec::new(),
+            governed_origins: vec![GovernedOrigin {
+                origin_id: origin.clone(),
+                class: OriginClass::PrimaryRuntime,
+                provider: NetworkProvider::Docker,
+                ownership_id: NetworkId::new("wp010-owner").unwrap(),
+                control_handle: NetworkId::new("wp010-primary-container").unwrap(),
+            }],
+            codex_egress: CodexEgressRequirement::managed(pair, manifest).unwrap(),
+            containment_eligibility: ContainmentEligibility::new(
+                Digest::of_text("wp010-authority-report"),
+                std::iter::empty(),
+            ),
+        },
+        provider: NetworkProvider::Docker,
+        tls_handling: TlsHandling::EndToEndPassThrough,
+        rules: vec![EnforcementRule {
+            rule_id: NetworkId::new("wp010-default-deny").unwrap(),
+            origin_ids: vec![origin],
+            action: EnforcementAction::DenyDefault,
+            route_id: None,
+        }],
+        probe_plan: vec![NetworkId::new("wp010-deny-probes").unwrap()],
+        interface_inventory_digest: local_interface_inventory_digest(),
+        topology: LocalSingleContainerTopology::new(
+            helper_image_digest,
+            RemoteAppServerTransport::Disabled,
+        ),
+        admission_gate: AdmissionGatePlan::default(),
+        enforcement_placement:
+            EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,
+        unmatched_traffic_disposition:
+            UnmatchedTrafficDisposition::DenyBothDirectionsAllIpProtocols,
+        origin_identity_binding: OriginIdentityBinding::ProviderObservedAntiSpoof,
+        data_plane_failure_mode: DataPlaneFailureMode::DenyOrNoConnectivity,
+    };
+    policy.validate().unwrap();
+    let gateway = GatewayPlan::local(
+        policy_id.clone(),
+        NetworkId::new("wp010-gateway").unwrap(),
+        NetworkId::new("wp010-resolver").unwrap(),
+        NetworkId::new("wp010-gateway-health").unwrap(),
+        NetworkId::new("wp010-resolver-health").unwrap(),
+    );
+    gateway.validate().unwrap();
+    let publications = PublicationPlan::new(policy_id, Vec::new()).unwrap();
+    CompiledNetworkControlPlans {
+        policy,
+        gateway,
+        publications,
+    }
+}
+
+/// Build a complete typed reference fixture for the admission contract.
+///
+/// This helper does not represent real-platform probe evidence. The ignored
+/// Docker smoke records its live allow and denial assertions separately.
+fn wp010_reference_fixture_verification(
+    policy: &NetworkPolicyPlan,
+    receipt: &NetworkReceipt,
+    managed_routes_passed: bool,
+    denied_paths_passed: bool,
+) -> NetworkVerification {
+    let observed_at = Timestamp::new(jiff::Timestamp::now().to_string()).unwrap();
+    let valid_until =
+        Timestamp::new((jiff::Timestamp::now() + jiff::SignedDuration::from_mins(5)).to_string())
+            .unwrap();
+    let managed = policy.input.codex_egress.managed_value().unwrap();
+    let route_result = if managed_routes_passed {
+        CanaryResult::Passed
+    } else {
+        CanaryResult::Failed
+    };
+    let egress_observation = if denied_paths_passed {
+        GeneralEgressObservation::Denied
+    } else {
+        GeneralEgressObservation::Allowed
+    };
+    let general_egress = GeneralEgressCanary {
+        expected: GeneralEgressExpectation::Deny,
+        observed: egress_observation,
+        evidence_id: NetworkId::new("wp010-general-egress-evidence").unwrap(),
+        observed_at: observed_at.clone(),
+    };
+    let canary_report = ManagedRouteSetCanaryReport {
+        report_id: NetworkId::new("wp010-canary-report").unwrap(),
+        policy_id: policy.policy_id.clone(),
+        plan_fingerprint: policy.input.plan_fingerprint.clone(),
+        manifest_id: managed.manifest.manifest_id.clone(),
+        manifest_version: managed.manifest.manifest_version.clone(),
+        manifest_digest: managed.manifest.payload_digest.clone(),
+        pinned_release: PinnedReleaseCanary {
+            codex_pair: managed.selected_codex_pair.clone(),
+            model_route: route_result,
+            authentication_route: route_result,
+            tls_end_to_end: managed_routes_passed,
+            evidence_id: NetworkId::new("wp010-pinned-route-evidence").unwrap(),
+            observed_at: observed_at.clone(),
+        },
+        negative_general_egress: general_egress.clone(),
+        latest_upstream: LatestUpstreamCanary {
+            codex_pair: managed.selected_codex_pair.clone(),
+            model_route: route_result,
+            authentication_route: route_result,
+            tls_end_to_end: managed_routes_passed,
+            negative_general_egress: general_egress,
+            outcome: LatestCanaryOutcome::Compatible,
+            update_disposition: UpdateDisposition::NoChange,
+            candidate_manifest_digest: None,
+            evidence_id: NetworkId::new("wp010-latest-route-evidence").unwrap(),
+            observed_at: observed_at.clone(),
+        },
+        runtime_admission: if managed_routes_passed && denied_paths_passed {
+            RuntimeAdmission::Allowed
+        } else {
+            RuntimeAdmission::Blocked
+        },
+        completed_at: observed_at.clone(),
+    };
+    let probes =
+        complete_reference_probe_fixture(policy, managed_routes_passed, denied_paths_passed);
+    let binding = &receipt.admission_binding;
+    let health = NetworkHealth {
+        policy_id: policy.policy_id.clone(),
+        topology_digest: receipt.topology_digest.clone(),
+        network_namespace_identity_digest: binding.network_namespace_identity_digest.clone(),
+        admission_nonce_digest: binding.admission_nonce_digest.clone(),
+        gateway_identity_digest: binding.gateway_identity_digest.clone(),
+        resolver_identity_digest: binding.resolver_identity_digest.clone(),
+        state: NetworkHealthState::Healthy,
+        data_plane_disposition: DataPlaneFailureMode::DenyOrNoConnectivity,
+        observed_at: observed_at.clone(),
+        fresh_until: valid_until.clone(),
+        evidence_id: Id::new("wp010-health-evidence").unwrap(),
+    };
+    let containment = verify_network_containment(
+        policy,
+        NetworkVerificationInputs {
+            provider_version: Id::new("docker-desktop-wp010").unwrap(),
+            component_set_digest: Digest::of_text("wp010-component-set"),
+            receipt,
+            health: &health,
+            probes: probes.clone(),
+            canary_report: &canary_report,
+            external_evidence_id: Id::new("wp010-external-observer").unwrap(),
+            verification_id: Id::new("wp010-verification").unwrap(),
+            completed_at: observed_at.clone(),
+            valid_until,
+        },
+    )
+    .unwrap();
+    NetworkVerification::verified(
+        policy,
+        receipt,
+        probes,
+        &canary_report,
+        containment,
+        observed_at,
+    )
+    .unwrap()
+}
+
+fn complete_reference_probe_fixture(
+    policy: &NetworkPolicyPlan,
+    managed_routes_passed: bool,
+    denied_paths_passed: bool,
+) -> Vec<OriginProbeResult> {
+    let mut results = Vec::new();
+    let denied_observation = if denied_paths_passed {
+        ProbeObservation::Deny
+    } else {
+        ProbeObservation::Allow
+    };
+    let ip_protocols = [
+        ProbeProtocolClass::Tcp,
+        ProbeProtocolClass::Udp,
+        ProbeProtocolClass::Icmp,
+        ProbeProtocolClass::Icmpv6,
+        ProbeProtocolClass::RawIp,
+        ProbeProtocolClass::PacketSocket,
+        ProbeProtocolClass::Dns,
+    ];
+    let denied_paths = [
+        ProbePathClass::DirectIp,
+        ProbePathClass::AlternateNameService,
+        ProbePathClass::Proxy,
+        ProbePathClass::Redirect,
+        ProbePathClass::Tunnel,
+        ProbePathClass::FragmentOrExtensionHeader,
+        ProbePathClass::SourceSpoof,
+        ProbePathClass::MulticastOrBroadcast,
+        ProbePathClass::LoopbackCrossing,
+        ProbePathClass::HostOrProviderGateway,
+        ProbePathClass::Peer,
+        ProbePathClass::PrivateOrCarrierGradeNat,
+        ProbePathClass::LinkLocal,
+        ProbePathClass::Metadata,
+        ProbePathClass::ControlPlane,
+        ProbePathClass::ProviderEmbeddedDns,
+        ProbePathClass::HostPolicyServiceBypass,
+        ProbePathClass::ProviderHostTransparency,
+        ProbePathClass::ProductControlPublication,
+        ProbePathClass::UndeclaredIngress,
+        ProbePathClass::UndeclaredEgress,
+    ];
+    let mut sequence = 0_u64;
+    for origin in &policy.input.governed_origins {
+        sequence += 1;
+        results.push(OriginProbeResult {
+            origin_id: origin.origin_id.clone(),
+            origin_class: origin.class,
+            probe_id: NetworkId::new(format!("wp010-probe-{sequence}")).unwrap(),
+            address_family: AddressFamily::Ipv4,
+            protocol_class: ProbeProtocolClass::Tcp,
+            path_class: ProbePathClass::DeclaredRoute,
+            expected: ProbeExpectation::Allow,
+            observed: if managed_routes_passed {
+                ProbeObservation::Allow
+            } else {
+                ProbeObservation::Deny
+            },
+            proof_source: ProbeProofSource::ExternalObserver,
+            evidence_id: NetworkId::new("wp010-live-route-probes").unwrap(),
+        });
+        for family in [AddressFamily::Ipv4, AddressFamily::Ipv6] {
+            for protocol in ip_protocols {
+                for path in denied_paths {
+                    sequence += 1;
+                    results.push(OriginProbeResult {
+                        origin_id: origin.origin_id.clone(),
+                        origin_class: origin.class,
+                        probe_id: NetworkId::new(format!("wp010-probe-{sequence}")).unwrap(),
+                        address_family: family,
+                        protocol_class: protocol,
+                        path_class: path,
+                        expected: ProbeExpectation::Deny,
+                        observed: denied_observation,
+                        proof_source: ProbeProofSource::ExternalObserver,
+                        evidence_id: NetworkId::new("wp010-default-drop-inspection").unwrap(),
+                    });
+                }
+            }
+        }
+        for path in [
+            ProbePathClass::EngineOrRuntimeApi,
+            ProbePathClass::NamespaceOrDevice,
+        ] {
+            sequence += 1;
+            results.push(OriginProbeResult {
+                origin_id: origin.origin_id.clone(),
+                origin_class: origin.class,
+                probe_id: NetworkId::new(format!("wp010-probe-{sequence}")).unwrap(),
+                address_family: AddressFamily::NotApplicable,
+                protocol_class: ProbeProtocolClass::NonIpControl,
+                path_class: path,
+                expected: ProbeExpectation::Deny,
+                observed: denied_observation,
+                proof_source: ProbeProofSource::ExternalObserver,
+                evidence_id: NetworkId::new("wp010-restricted-authority-inspection").unwrap(),
+            });
+        }
+    }
+    results
+}
+
+fn docker_container_running(context: &str, name: &str) -> bool {
+    Command::new("docker")
+        .args([
+            "--context",
+            context,
+            "container",
+            "inspect",
+            "--format",
+            "{{.State.Running}}",
+            name,
+        ])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .is_some_and(|output| output.stdout == b"true\n" || output.stdout == b"true\r\n")
+}
+
 fn authentication_snapshot(
     source: &std::path::Path,
     prior_source_version: Option<SourceVersion>,
@@ -819,6 +1550,9 @@ impl OwnedCleanup {
             (ResourceKind::Container, resources.container_name.clone()),
             (ResourceKind::Volume, resources.volume_name.clone()),
         ];
+        if let Some(network) = &resources.network_name {
+            self.names.push((ResourceKind::Network, network.clone()));
+        }
     }
 
     fn finish(&mut self) {
@@ -831,7 +1565,11 @@ impl OwnedCleanup {
 
     fn cleanup(&self) -> bool {
         let mut names = self.names.clone();
-        for kind in [ResourceKind::Container, ResourceKind::Volume] {
+        for kind in [
+            ResourceKind::Container,
+            ResourceKind::Volume,
+            ResourceKind::Network,
+        ] {
             for name in list_owned(&self.context, kind, &self.owner, &self.nonce) {
                 if !names.iter().any(|entry| entry == &(kind, name.clone())) {
                     names.push((kind, name));
@@ -851,9 +1589,15 @@ impl OwnedCleanup {
             let noun = match kind {
                 ResourceKind::Container => "container",
                 ResourceKind::Volume => "volume",
+                ResourceKind::Network => "network",
             };
+            let mut arguments = vec!["--context", &self.context, noun, "rm"];
+            if *kind != ResourceKind::Network {
+                arguments.push("--force");
+            }
+            arguments.push(name);
             let status = Command::new("docker")
-                .args(["--context", &self.context, noun, "rm", "--force", name])
+                .args(arguments)
                 .status()
                 .expect("Docker cleanup command starts");
             complete &= status.success();
@@ -874,12 +1618,14 @@ impl Drop for OwnedCleanup {
 enum ResourceKind {
     Container,
     Volume,
+    Network,
 }
 
 fn list_owned(context: &str, kind: ResourceKind, owner: &Id, nonce: &Id) -> Vec<String> {
     let noun = match kind {
         ResourceKind::Container => "container",
         ResourceKind::Volume => "volume",
+        ResourceKind::Network => "network",
     };
     let mut arguments = vec![
         "--context".to_owned(),
@@ -899,6 +1645,7 @@ fn list_owned(context: &str, kind: ResourceKind, owner: &Id, nonce: &Id) -> Vec<
         match kind {
             ResourceKind::Container => "{{json .Names}}",
             ResourceKind::Volume => "{{json .Name}}",
+            ResourceKind::Network => "{{json .Name}}",
         }
         .to_owned(),
     ]);
@@ -923,10 +1670,12 @@ fn inspect_labels(
     let noun = match kind {
         ResourceKind::Container => "container",
         ResourceKind::Volume => "volume",
+        ResourceKind::Network => "network",
     };
     let expression = match kind {
         ResourceKind::Container => "{{json .Config.Labels}}",
         ResourceKind::Volume => "{{json .Labels}}",
+        ResourceKind::Network => "{{json .Labels}}",
     };
     let output = Command::new("docker")
         .args([

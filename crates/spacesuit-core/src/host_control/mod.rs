@@ -8,8 +8,8 @@ mod output;
 mod ownership;
 
 pub use admission::{
-    AdmissionDisposition, AdmissionEvidence, AdmissionGateState, AdmissionSupervisor,
-    CurrentAdmissionContext, InstallerDisposition, NamespaceChangeDisposition,
+    AdmissionDisposition, AdmissionEvidence, AdmissionGateState, AdmissionPermit,
+    AdmissionSupervisor, CurrentAdmissionContext, InstallerDisposition, NamespaceChangeDisposition,
     NetworkAdmissionDecision, NetworkNamespaceAdmissionBinding, WorkloadGate,
     WorkloadNetworkAuthority,
 };

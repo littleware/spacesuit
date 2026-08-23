@@ -1,9 +1,14 @@
 use std::{
     collections::BTreeMap,
+    fmt::Write as _,
     fs::File,
-    io::Read,
+    io::{self, Cursor, Read, Write},
     path::Path,
     process::{Child, ChildStderr, ChildStdin, ChildStdout, ExitStatus},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -15,7 +20,19 @@ use sha2::{Digest as _, Sha256};
 use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::Digest,
-    host_control::{Id, OwnershipProof, require_exact_ownership},
+    host_control::{
+        AdmissionEvidence, AdmissionGateState, AdmissionPermit, AdmissionSupervisor,
+        CurrentAdmissionContext, Id, InstallerDisposition, Journal,
+        NetworkNamespaceAdmissionBinding, OwnershipProof, WorkloadNetworkAuthority,
+        require_exact_ownership,
+    },
+    network_control::{
+        ContainmentDisposition, DataPlaneFailureMode, Destination, DirectUpstreamRouting,
+        EnforcementPlacement, GatewayTransport, HostPolicyServiceHealth, HostnameRouting,
+        IpAddress, NetworkId, NetworkProvider, NetworkReceipt, NetworkRoute, NetworkVerification,
+        NetworkVerificationVerdict, PolicyServicePlanPlacement, PublicationProtocol,
+        RealizedPublication, TlsHandling,
+    },
     process::{
         CancellationToken, NativeCommand, NativeProcessOutcome, NativeProcessTermination,
         SupervisedTermination, SupervisionLimits,
@@ -31,8 +48,9 @@ use zeroize::Zeroize;
 use crate::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
     CodexInstallReceipt, DockerDiscovery, DockerFoundationRequest, DockerFoundationResponse,
-    DockerResourceSet, DockerTarget, EnsureWorkspaceRequest, FoundationRejection,
-    FoundationRejectionCode, InstallCodexRequest,
+    DockerNetworkedWorkspace, DockerResourceSet, DockerTarget, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, InstallCodexRequest,
+    UncredentialedNetworkProbe,
 };
 
 const WORKSPACE_PATH: &str = "/workspace";
@@ -53,6 +71,13 @@ const LABEL_INTENT: &str = "dev.spacesuit.intent";
 const LABEL_OPERATION: &str = "dev.spacesuit.creation-operation";
 const LABEL_IDEMPOTENCY: &str = "dev.spacesuit.creation-idempotency";
 const LABEL_RESOURCE_KIND: &str = "dev.spacesuit.resource-kind";
+const LABEL_NETWORK_POLICY: &str = "dev.spacesuit.network-policy";
+const HOST_GATEWAY_NAME: &str = "host.docker.internal";
+const POLICY_RESOLVER_ADDRESS: &str = "198.19.0.53";
+const ADMISSION_SUPERVISOR_PATH: &str = "/usr/local/bin/spacesuit-admission-supervisor";
+const ADMISSION_SUPERVISOR_STATUS: &str = "/run/spacesuit/admission-supervisor";
+const ADMISSION_HEARTBEAT: Duration = Duration::from_millis(500);
+const ADMISSION_OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CommandOutput {
@@ -63,6 +88,14 @@ struct CommandOutput {
 
 trait CommandRunner: Send {
     fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()>;
+
+    fn run_with_input(
+        &mut self,
+        _arguments: &[String],
+        _input: Vec<u8>,
+    ) -> Result<CommandOutput, ()> {
+        Err(())
+    }
 
     fn run_with_secret(
         &mut self,
@@ -140,6 +173,30 @@ impl CommandRunner for NativeDockerRunner {
             stderr: outcome.stderr,
         })
     }
+
+    fn run_with_input(
+        &mut self,
+        arguments: &[String],
+        input: Vec<u8>,
+    ) -> Result<CommandOutput, ()> {
+        let limits = SupervisionLimits::new(1024 * 1024, 1024 * 1024, Duration::from_secs(30))
+            .map_err(|_| ())?;
+        let outcome = native_docker_command(arguments)?
+            .run_supervised(Some(input), limits, CancellationToken::default())
+            .map_err(|_| ())?;
+        if outcome.termination != SupervisedTermination::Natural {
+            return Err(());
+        }
+        let exit_code = match outcome.process {
+            NativeProcessTermination::Exit { exit_code } => i32::try_from(exit_code).ok(),
+            NativeProcessTermination::Signal { .. } => None,
+        };
+        Ok(CommandOutput {
+            exit_code,
+            stdout: outcome.stdout,
+            stderr: outcome.stderr,
+        })
+    }
 }
 
 fn native_docker_command(arguments: &[String]) -> Result<NativeCommand, ()> {
@@ -175,6 +232,130 @@ fn command_output(outcome: NativeProcessOutcome) -> CommandOutput {
 pub struct DockerFoundationProvider {
     target: DockerTarget,
     runner: Box<dyn CommandRunner>,
+    pending_network_admissions: BTreeMap<String, PendingNetworkAdmission>,
+    active_network_admissions: BTreeMap<String, ActiveNetworkAdmission>,
+}
+
+#[derive(Clone)]
+struct PendingNetworkAdmission {
+    request: EnsureNetworkedWorkspaceRequest,
+    expected: ExpectedWorkspace,
+    workspace: DockerNetworkedWorkspace,
+}
+
+struct ActiveNetworkAdmission {
+    permit: AdmissionPermit,
+    epoch: String,
+    healthy: Arc<AtomicBool>,
+    stopping: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl ActiveNetworkAdmission {
+    fn is_healthy(&self) -> bool {
+        self.permit.is_active() && self.healthy.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for ActiveNetworkAdmission {
+    fn drop(&mut self) {
+        self.permit.revoke();
+        self.stopping.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn pending_timestamp(
+    value: &spacesuit_core::network_control::Timestamp,
+) -> Result<Timestamp, ProviderFailure> {
+    value.as_str().parse().map_err(|_| provider_contract())
+}
+
+fn start_admission_heartbeat(
+    target: &DockerTarget,
+    container_name: &str,
+    epoch: &str,
+    permit: AdmissionPermit,
+    service_health: HostPolicyServiceHealth,
+) -> Result<ActiveNetworkAdmission, ProviderFailure> {
+    let arguments = strings([
+        "--context",
+        target.context(),
+        "container",
+        "attach",
+        "--sig-proxy=false",
+        container_name,
+    ]);
+    let mut child = native_docker_command(&arguments)
+        .map_err(|_| provider_contract())?
+        .spawn_piped()
+        .map_err(|_| ProviderFailure {
+            retryable: true,
+            may_have_mutated: false,
+        })?;
+    let mut stdin = child.stdin.take().ok_or_else(provider_contract)?;
+    let stdout = child.stdout.take().ok_or_else(provider_contract)?;
+    let stderr = child.stderr.take().ok_or_else(provider_contract)?;
+    let healthy = Arc::new(AtomicBool::new(true));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let worker_healthy = Arc::clone(&healthy);
+    let worker_stopping = Arc::clone(&stopping);
+    let worker_permit = permit.clone();
+    let worker_epoch = epoch.to_owned();
+    let worker = thread::spawn(move || {
+        let stdout_reader = drain_admission_output(stdout);
+        let stderr_reader = drain_admission_output(stderr);
+        let mut connected = write_admission_line(&mut stdin, "open", &worker_epoch).is_ok();
+        while connected
+            && !worker_stopping.load(Ordering::Acquire)
+            && worker_permit.is_active()
+            && service_health.is_healthy()
+        {
+            thread::sleep(ADMISSION_HEARTBEAT);
+            connected = child.try_wait().is_ok_and(|status| status.is_none())
+                && write_admission_line(&mut stdin, "heartbeat", &worker_epoch).is_ok();
+        }
+        if connected {
+            let _ = write_admission_line(&mut stdin, "close", &worker_epoch);
+        }
+        drop(stdin);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => thread::sleep(Duration::from_millis(20)),
+                Err(_) => break,
+            }
+        }
+        if child.try_wait().is_ok_and(|status| status.is_none()) {
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        let _ = stdout_reader.join();
+        let _ = stderr_reader.join();
+        worker_permit.revoke();
+        worker_healthy.store(false, Ordering::Release);
+    });
+    Ok(ActiveNetworkAdmission {
+        permit,
+        epoch: epoch.to_owned(),
+        healthy,
+        stopping,
+        worker: Some(worker),
+    })
+}
+
+fn write_admission_line(stdin: &mut ChildStdin, command: &str, epoch: &str) -> io::Result<()> {
+    writeln!(stdin, "{command} {epoch}")?;
+    stdin.flush()
+}
+
+fn drain_admission_output<R: Read + Send + 'static>(mut reader: R) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let _ = io::copy(&mut reader, &mut io::sink());
+    })
 }
 
 impl DockerFoundationProvider {
@@ -183,12 +364,320 @@ impl DockerFoundationProvider {
         Self {
             target,
             runner: Box::new(NativeDockerRunner),
+            pending_network_admissions: BTreeMap::new(),
+            active_network_admissions: BTreeMap::new(),
         }
     }
 
     #[must_use]
     pub fn target(&self) -> &DockerTarget {
         &self.target
+    }
+
+    /// Consume one verified, namespace-bound admission decision and maintain
+    /// its fail-closed controller lease for the lifetime of this provider.
+    pub fn open_network_admission(
+        &mut self,
+        operation_id: Id,
+        networked: &DockerNetworkedWorkspace,
+        verification: &NetworkVerification,
+        service_health: HostPolicyServiceHealth,
+        supervisor: &mut AdmissionSupervisor,
+        journal: &mut Journal,
+    ) -> Result<(), ProviderFailure> {
+        let Some(pending) = self
+            .pending_network_admissions
+            .get(&networked.resources.container_name)
+            .cloned()
+        else {
+            return Err(provider_contract());
+        };
+        if pending.workspace != *networked
+            || self
+                .active_network_admissions
+                .contains_key(&networked.resources.container_name)
+            || !service_health.is_healthy()
+        {
+            return Err(provider_contract());
+        }
+        pending
+            .request
+            .plans
+            .policy
+            .validate()
+            .map_err(|_| provider_contract())?;
+        networked
+            .receipt
+            .validate_for(&pending.request.plans.policy)
+            .map_err(|_| provider_contract())?;
+        let now = Timestamp::now();
+        let valid_until = pending_timestamp(&verification.containment.valid_until)?;
+        let exact_verification = verification.verdict == NetworkVerificationVerdict::Verified
+            && verification.tls_end_to_end_verified
+            && verification.policy_id == networked.receipt.policy_id
+            && verification.plan_fingerprint == pending.request.plans.policy.input.plan_fingerprint
+            && verification.containment.disposition == ContainmentDisposition::Verified
+            && verification.containment.receipt_id == networked.receipt.receipt_id
+            && verification.containment.admission_binding_id
+                == networked.receipt.admission_binding.binding_id
+            && verification.containment.network_namespace_identity_digest
+                == networked
+                    .receipt
+                    .admission_binding
+                    .network_namespace_identity_digest
+            && verification.containment.gateway_identity_digest
+                == pending.request.services.gateway_identity_digest
+            && verification.containment.resolver_identity_digest
+                == pending.request.services.resolver_identity_digest
+            && pending_timestamp(&verification.completed_at)? <= now
+            && now < valid_until;
+        if !exact_verification {
+            return Err(provider_contract());
+        }
+
+        let observed =
+            self.observe_expected(&pending.expected, false)
+                .map_err(|issue| match issue {
+                    ObservationIssue::Mismatch => provider_contract(),
+                    ObservationIssue::Failure(failure) => failure,
+                })?;
+        if !observed.running || observed != networked.resources {
+            return Err(provider_contract());
+        }
+        self.observe_admission_supervisor(&observed, &pending.request)?;
+        let host_gateway = self.observe_host_gateway(&observed)?;
+        let expected_program = compile_nftables_program(&pending.request, host_gateway)?;
+        let observed_kernel = self.inspect_network_program(
+            &pending.expected,
+            &pending.request,
+            expected_program.expected_rule_count,
+        )?;
+        let (namespace, interfaces) =
+            self.inspect_network_namespace(&pending.expected, &pending.request)?;
+        let binding = &networked.receipt.admission_binding;
+        if observed_kernel != binding.kernel_program_digest
+            || namespace != binding.network_namespace_identity_digest
+            || interfaces != networked.receipt.observed_interface_inventory_digest
+        {
+            return Err(provider_contract());
+        }
+
+        let primary_container_identity_digest = digest_json(&observed.container_ownership)?;
+        let current = CurrentAdmissionContext {
+            plan_fingerprint: verification.plan_fingerprint.clone(),
+            primary_container_identity_digest: primary_container_identity_digest.clone(),
+            network_receipt_id: networked.receipt.receipt_id.clone(),
+            installer_receipt_id: binding.installer_receipt_id.clone(),
+            verification_id: verification.verification_id.clone(),
+            network_namespace_identity_digest: binding.network_namespace_identity_digest.clone(),
+            supervisor_identity_digest: binding.supervisor_identity_digest.clone(),
+            topology_digest: binding.topology_digest.clone(),
+            kernel_program_digest: binding.kernel_program_digest.clone(),
+            gateway_identity_digest: binding.gateway_identity_digest.clone(),
+            resolver_identity_digest: binding.resolver_identity_digest.clone(),
+        };
+        let evidence = AdmissionEvidence {
+            plan_fingerprint: verification.plan_fingerprint.clone(),
+            primary_container_identity_digest,
+            binding: binding.clone(),
+            decision: verification.admission_decision.clone(),
+        };
+        let permit = supervisor
+            .open(operation_id, now.to_string(), &current, &evidence, journal)
+            .map_err(|_| provider_contract())?;
+        let active = start_admission_heartbeat(
+            &self.target,
+            &observed.container_name,
+            binding.admission_nonce_digest.as_str(),
+            permit,
+            service_health,
+        )?;
+        self.active_network_admissions
+            .insert(observed.container_name.clone(), active);
+        let deadline = Instant::now() + ADMISSION_OPEN_TIMEOUT;
+        loop {
+            if self.network_admission_status_matches(&observed)? {
+                return Ok(());
+            }
+            if Instant::now() >= deadline
+                || !self
+                    .active_network_admissions
+                    .get(&observed.container_name)
+                    .is_some_and(ActiveNetworkAdmission::is_healthy)
+            {
+                self.active_network_admissions
+                    .remove(&observed.container_name);
+                supervisor.invalidate();
+                return Err(uncertain());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Run one closed, uncredentialed network observation before admission.
+    /// The ephemeral probe shares only the primary network namespace; it has
+    /// no workspace, secret, device, added capability, or writable root.
+    pub fn run_uncredentialed_network_probe(
+        &mut self,
+        networked: &DockerNetworkedWorkspace,
+        probe: UncredentialedNetworkProbe,
+    ) -> Result<CapturedExecResult, ProviderFailure> {
+        let Some(pending) = self
+            .pending_network_admissions
+            .get(&networked.resources.container_name)
+            .cloned()
+        else {
+            return Err(provider_contract());
+        };
+        if pending.workspace != *networked
+            || self
+                .active_network_admissions
+                .contains_key(&networked.resources.container_name)
+        {
+            return Err(provider_contract());
+        }
+        let observed =
+            self.observe_expected(&pending.expected, false)
+                .map_err(|issue| match issue {
+                    ObservationIssue::Mismatch => provider_contract(),
+                    ObservationIssue::Failure(failure) => failure,
+                })?;
+        if !observed.running || observed != networked.resources {
+            return Err(provider_contract());
+        }
+        self.observe_admission_supervisor(&observed, &pending.request)?;
+
+        let policy = &pending.request.plans.policy;
+        let (entrypoint, arguments) = match probe {
+            UncredentialedNetworkProbe::ManagedTls(destination) => {
+                let allowed = policy
+                    .input
+                    .codex_egress
+                    .managed_value()
+                    .is_some_and(|managed| {
+                        managed.manifest.routes.iter().any(|route| {
+                            route.destination_dns_name == destination && route.port == 443
+                        })
+                    });
+                if !allowed {
+                    return Err(provider_contract());
+                }
+                (
+                    "/usr/bin/curl".to_owned(),
+                    strings([
+                        "--max-time",
+                        "20",
+                        "--silent",
+                        "--show-error",
+                        "--output",
+                        "/dev/null",
+                        &format!("https://{}/", destination.as_str()),
+                    ]),
+                )
+            }
+            UncredentialedNetworkProbe::DeniedDns(destination) => {
+                let declared = policy.input.routes.iter().any(|route| {
+                    matches!(
+                        route,
+                        NetworkRoute::Transport(route)
+                            if matches!(&route.destination, Destination::DnsName { value } if value == &destination)
+                    )
+                }) || policy
+                    .input
+                    .codex_egress
+                    .managed_value()
+                    .is_some_and(|managed| {
+                        managed
+                            .manifest
+                            .routes
+                            .iter()
+                            .any(|route| route.destination_dns_name == destination)
+                    });
+                if declared {
+                    return Err(provider_contract());
+                }
+                (
+                    "/usr/bin/getent".to_owned(),
+                    strings(["ahostsv4", destination.as_str()]),
+                )
+            }
+            UncredentialedNetworkProbe::DeniedTlsAddress(destination) => {
+                if policy.input.routes.iter().any(|route| {
+                    matches!(
+                        route,
+                        NetworkRoute::Transport(route)
+                            if matches!(route.destination, Destination::Ip { .. } | Destination::Cidr { .. })
+                    )
+                }) {
+                    return Err(provider_contract());
+                }
+                let address = match destination {
+                    IpAddress::Ipv4 { address } => address.to_string(),
+                    IpAddress::Ipv6 { address } => format!("[{address}]"),
+                };
+                (
+                    "/usr/bin/curl".to_owned(),
+                    strings([
+                        "--max-time",
+                        "3",
+                        "--silent",
+                        "--show-error",
+                        &format!("https://{address}/"),
+                    ]),
+                )
+            }
+        };
+        self.run_network_probe_process(&pending, &entrypoint, &arguments)
+    }
+
+    fn network_admission_status_matches(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<bool, ProviderFailure> {
+        let Some(active) = self
+            .active_network_admissions
+            .get(&resources.container_name)
+        else {
+            return Ok(false);
+        };
+        if !active.is_healthy() {
+            return Ok(false);
+        }
+        let epoch = active.epoch.clone();
+        let primary_identity = active
+            .permit
+            .context()
+            .primary_container_identity_digest
+            .clone();
+        if digest_json(&resources.container_ownership)? != primary_identity {
+            return Ok(false);
+        }
+        let expected =
+            format!("version=1\nresolver={POLICY_RESOLVER_ADDRESS}\nstate=open\nepoch={epoch}\n");
+        Ok(
+            self.read_container_file(resources, ADMISSION_SUPERVISOR_STATUS, 4096)?
+                == expected.as_bytes(),
+        )
+    }
+
+    fn require_network_admission(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<bool, ProviderFailure> {
+        if resources.network_name.is_none() {
+            return Ok(true);
+        }
+        let exact = self.network_admission_status_matches(resources)?;
+        if !exact {
+            self.active_network_admissions
+                .remove(&resources.container_name);
+        }
+        Ok(exact)
+    }
+
+    fn close_network_admission(&mut self, container_name: &str) {
+        self.active_network_admissions.remove(container_name);
+        self.pending_network_admissions.remove(container_name);
     }
 
     /// Spawn one literal argv in the proven primary container with stdin and
@@ -202,6 +691,9 @@ impl DockerFoundationProvider {
         CapturedExecRequest::new(recorded.clone(), argv.to_vec())
             .map_err(|_| provider_contract())?;
         let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
         self.spawn_container_process(&resources, argv)
     }
 
@@ -214,6 +706,9 @@ impl DockerFoundationProvider {
         arguments: &[String],
     ) -> Result<Child, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
         if installation.primary_container_id != resources.container_ownership.resource_id
             || installation.installed_path != CODEX_INSTALL_PATH
             || self.container_file_digest(&resources, CODEX_INSTALL_PATH)?
@@ -238,6 +733,9 @@ impl DockerFoundationProvider {
         snapshot: AuthenticationSnapshot,
     ) -> Result<AuthenticationMaterialization, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
         let expected_target = format!("/home/{}/.codex/auth.json", resources.runtime_user.as_str());
         let (
             projection_id,
@@ -402,6 +900,9 @@ impl DockerFoundationProvider {
             Ok(_) | Err(ObservationIssue::Mismatch) => return Err(provider_contract()),
             Err(ObservationIssue::Failure(failure)) => return Err(failure),
         };
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
         if !process.running
             || process.process_generation == 0
             || process.primary_container_id != resources.container_ownership.resource_id
@@ -456,7 +957,12 @@ impl DockerFoundationProvider {
 
     #[cfg(test)]
     fn with_runner(target: DockerTarget, runner: Box<dyn CommandRunner>) -> Self {
-        Self { target, runner }
+        Self {
+            target,
+            runner,
+            pending_network_admissions: BTreeMap::new(),
+            active_network_admissions: BTreeMap::new(),
+        }
     }
 
     fn docker(&mut self, arguments: Vec<String>) -> Result<CommandOutput, ProviderFailure> {
@@ -483,6 +989,31 @@ impl DockerFoundationProvider {
             Ok(outcome)
         } else {
             Err(uncertain())
+        }
+    }
+
+    fn successful_docker_with_input(
+        &mut self,
+        arguments: Vec<String>,
+        input: Vec<u8>,
+        may_have_mutated: bool,
+    ) -> Result<CommandOutput, ProviderFailure> {
+        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        exact.extend(arguments);
+        let outcome = self
+            .runner
+            .run_with_input(&exact, input)
+            .map_err(|()| ProviderFailure {
+                retryable: !may_have_mutated,
+                may_have_mutated,
+            })?;
+        if outcome.exit_code == Some(0) {
+            Ok(outcome)
+        } else {
+            Err(ProviderFailure {
+                retryable: !may_have_mutated,
+                may_have_mutated,
+            })
         }
     }
 
@@ -591,6 +1122,15 @@ impl DockerFoundationProvider {
         metadata: &RequestMetadata,
         request: EnsureWorkspaceRequest,
     ) -> Result<Handled, ProviderFailure> {
+        self.ensure_workspace_mode(metadata, request, None)
+    }
+
+    fn ensure_workspace_mode(
+        &mut self,
+        metadata: &RequestMetadata,
+        request: EnsureWorkspaceRequest,
+        networked: Option<&EnsureNetworkedWorkspaceRequest>,
+    ) -> Result<Handled, ProviderFailure> {
         let Some(plan) = request.workspace.local_plan() else {
             return Ok(Handled::unsupported(
                 FoundationRejectionCode::DkrCapabilityUnsupported,
@@ -630,15 +1170,34 @@ impl DockerFoundationProvider {
             }
         };
         let plan_digest = digest_json(plan)?;
-        let expected =
-            ExpectedWorkspace::new(&self.target, metadata, &request, workspace_id, plan_digest)?;
+        let expected = if let Some(networked) = networked {
+            ExpectedWorkspace::new_networked(
+                &self.target,
+                metadata,
+                networked,
+                workspace_id,
+                plan_digest,
+            )?
+        } else {
+            ExpectedWorkspace::new(&self.target, metadata, &request, workspace_id, plan_digest)?
+        };
 
         let volume_exists = self.volume_exists(&expected.volume_name)?;
         let container_exists = self.container_exists(&expected.container_name)?;
+        let network_exists = match &expected.network {
+            Some(network) => self.network_exists(&network.name)?,
+            None => false,
+        };
         if container_exists && !volume_exists {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrOwnershipMismatch,
                 "the primary container exists without its proven workspace volume",
+            ));
+        }
+        if container_exists && expected.network.is_some() && !network_exists {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrOwnershipMismatch,
+                "the networked primary container exists without its proven owned network",
             ));
         }
 
@@ -676,6 +1235,28 @@ impl DockerFoundationProvider {
             }
         }
 
+        if let Some(network) = &expected.network {
+            if network_exists {
+                match self.observe_network(&network.name) {
+                    Ok(Some(observed)) if network.matches(&observed, true) => {}
+                    Ok(_) | Err(ObservationIssue::Mismatch) => {
+                        return Ok(Handled::rejected(
+                            FoundationRejectionCode::DkrOwnershipMismatch,
+                            "partial network does not match this exact creation intent",
+                        ));
+                    }
+                    Err(ObservationIssue::Failure(failure)) => return Err(failure),
+                }
+            } else {
+                self.create_network(network)?;
+                match self.observe_network(&network.name) {
+                    Ok(Some(observed)) if network.matches(&observed, true) => {}
+                    Ok(_) | Err(ObservationIssue::Mismatch) => return Err(uncertain()),
+                    Err(ObservationIssue::Failure(_)) => return Err(uncertain()),
+                }
+            }
+        }
+
         if self.container_exists(&expected.helper_name)? {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrOwnershipMismatch,
@@ -689,6 +1270,113 @@ impl DockerFoundationProvider {
             Err(_) => return Err(uncertain()),
         };
         Handled::success(DockerFoundationResponse::Workspace(Box::new(resources)))
+    }
+
+    fn ensure_networked_workspace(
+        &mut self,
+        metadata: &RequestMetadata,
+        request: EnsureNetworkedWorkspaceRequest,
+    ) -> Result<Handled, ProviderFailure> {
+        if request.plans.policy.validate().is_err()
+            || request.plans.gateway.validate().is_err()
+            || request
+                .services
+                .validate_for(&request.plans.policy)
+                .is_err()
+            || request.plans.policy.provider != NetworkProvider::Docker
+        {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrContractMismatch,
+                "network compilation or host-service binding is invalid",
+            ));
+        }
+        let Some(workspace_plan) = request.workspace.workspace.local_plan() else {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "networked remote workspace acquisition is not available",
+            ));
+        };
+        let workspace_id =
+            Id::new(workspace_plan.workspace_id()).map_err(|_| provider_contract())?;
+        let expected = ExpectedWorkspace::new_networked(
+            &self.target,
+            metadata,
+            &request,
+            workspace_id,
+            digest_json(workspace_plan)?,
+        )?;
+        self.close_network_admission(&expected.container_name);
+        let ensured =
+            self.ensure_workspace_mode(metadata, request.workspace.clone(), Some(&request))?;
+        let mut resources = match ensured.payload {
+            DockerFoundationResponse::Workspace(resources) => *resources,
+            DockerFoundationResponse::Rejected(rejection) => {
+                return Ok(Handled::rejected(rejection.code, rejection.message));
+            }
+            _ => return Err(provider_contract()),
+        };
+        let started_here = !resources.running;
+        if started_here {
+            self.successful_docker(
+                strings(["container", "start", resources.container_name.as_str()]),
+                true,
+            )?;
+            resources = match self.observe_recorded(&resources) {
+                Ok(observed) if observed.running => observed,
+                _ => return Err(uncertain()),
+            };
+        }
+
+        self.observe_admission_supervisor(&resources, &request)?;
+        let host_gateway = self.observe_host_gateway(&resources)?;
+        let table_exists = self.network_table_exists(&expected, &request)?;
+        let rules = compile_nftables_program(&request, host_gateway)?;
+        let installer = if table_exists && !started_here {
+            network_installer_receipt_id(&expected, &request, &rules)?
+        } else {
+            self.install_network_program(&expected, &request, &rules, table_exists)?
+        };
+        let observed_kernel_digest =
+            self.inspect_network_program(&expected, &request, rules.expected_rule_count)?;
+        let (network_namespace_identity_digest, observed_interface_digest) =
+            self.inspect_network_namespace(&expected, &request)?;
+        let observed = self
+            .observe_container(&resources.container_name)
+            .map_err(|issue| match issue {
+                ObservationIssue::Mismatch => provider_contract(),
+                ObservationIssue::Failure(failure) => failure,
+            })?
+            .ok_or_else(provider_contract)?;
+        let realized_publications = realized_publications(
+            &request,
+            &observed,
+            &resources,
+            request.admission.observed_at.clone(),
+        )?;
+        let receipt = network_receipt(
+            &request,
+            &resources,
+            installer,
+            observed_kernel_digest,
+            network_namespace_identity_digest,
+            observed_interface_digest,
+            realized_publications,
+        )?;
+        receipt
+            .validate_for(&request.plans.policy)
+            .map_err(|_| provider_contract())?;
+        let workspace = DockerNetworkedWorkspace { resources, receipt };
+        self.pending_network_admissions.insert(
+            workspace.resources.container_name.clone(),
+            PendingNetworkAdmission {
+                request,
+                expected,
+                workspace: workspace.clone(),
+            },
+        );
+        Handled::success(DockerFoundationResponse::NetworkedWorkspace(Box::new(
+            workspace,
+        )))
     }
 
     fn inspect_resources(
@@ -722,6 +1410,15 @@ impl DockerFoundationProvider {
             }
             Err(ObservationIssue::Failure(failure)) => return Err(failure),
         };
+        if observed.network_name.is_some() && running {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrContractMismatch,
+                "a networked primary can start only through fresh network admission",
+            ));
+        }
+        if observed.network_name.is_some() {
+            self.close_network_admission(&observed.container_name);
+        }
         if observed.running == running {
             return Handled::success(DockerFoundationResponse::Workspace(Box::new(observed)));
         }
@@ -760,6 +1457,12 @@ impl DockerFoundationProvider {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrContractMismatch,
                 "container exec requires the proven primary container to be running",
+            ));
+        }
+        if !self.require_network_admission(&resources)? {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrContractMismatch,
+                "container exec requires the current verified network admission",
             ));
         }
         let mut arguments = strings([
@@ -921,6 +1624,12 @@ impl DockerFoundationProvider {
                 Ok(resources) => resources,
                 Err(rejected) => return Ok(rejected),
             };
+        if !self.require_network_admission(&resources)? {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrContractMismatch,
+                "app-server start requires the current verified network admission",
+            ));
+        }
         if self.container_file_digest(&resources, CODEX_INSTALL_PATH)?
             != Some(request.runtime_digest.clone())
         {
@@ -1335,6 +2044,20 @@ impl DockerFoundationProvider {
         )
     }
 
+    fn network_exists(&mut self, name: &str) -> Result<bool, ProviderFailure> {
+        self.named_resource_exists(
+            strings([
+                "network",
+                "ls",
+                "--filter",
+                &format!("name=^{name}$"),
+                "--format",
+                "{{json .Name}}",
+            ]),
+            name,
+        )
+    }
+
     fn named_resource_exists(
         &mut self,
         arguments: Vec<String>,
@@ -1358,6 +2081,573 @@ impl DockerFoundationProvider {
         append_labels(&mut arguments, &expected.volume_labels);
         arguments.push(expected.volume_name.clone());
         self.successful_docker(arguments, true).map(|_| ())
+    }
+
+    fn create_network(&mut self, expected: &ExpectedNetwork) -> Result<(), ProviderFailure> {
+        let mut arguments = strings(["network", "create", "--driver", "bridge"]);
+        append_labels(&mut arguments, &expected.labels);
+        arguments.push(expected.name.clone());
+        self.successful_docker(arguments, true).map(|_| ())
+    }
+
+    fn observe_host_gateway(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<std::net::Ipv4Addr, ProviderFailure> {
+        let hosts = self.read_container_file(resources, "/etc/hosts", 32 * 1024)?;
+        let addresses: std::collections::BTreeSet<_> = std::str::from_utf8(&hosts)
+            .map_err(|_| provider_contract())?
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_ascii_whitespace();
+                let address = fields.next()?;
+                fields
+                    .any(|name| name.eq_ignore_ascii_case(HOST_GATEWAY_NAME))
+                    .then_some(address)
+            })
+            .filter_map(|address| address.parse::<std::net::Ipv4Addr>().ok())
+            .collect();
+        if addresses.len() == 1 {
+            Ok(*addresses.first().expect("one validated gateway address"))
+        } else {
+            Err(provider_contract())
+        }
+    }
+
+    fn observe_admission_supervisor(
+        &mut self,
+        resources: &DockerResourceSet,
+        request: &EnsureNetworkedWorkspaceRequest,
+    ) -> Result<(), ProviderFailure> {
+        if request.admission.supervisor_identity_digest
+            != resources.image.admission_supervisor_identity()
+        {
+            return Err(provider_contract());
+        }
+        let processes = self.successful_docker(
+            strings([
+                "container",
+                "top",
+                resources.container_name.as_str(),
+                "-eo",
+                "pid,comm,args",
+            ]),
+            false,
+        )?;
+        let processes = std::str::from_utf8(&processes.stdout)
+            .map_err(|_| provider_contract())?
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>();
+        let process_tree_is_exact = processes.len() == 2
+            && processes.iter().any(|line| {
+                line.contains(" tini ")
+                    && line.ends_with(&format!("/usr/bin/tini -- {ADMISSION_SUPERVISOR_PATH}"))
+            })
+            && processes.iter().any(|line| {
+                line.contains(" spacesuit-admis ") && line.ends_with(ADMISSION_SUPERVISOR_PATH)
+            });
+        if !process_tree_is_exact {
+            return Err(provider_contract());
+        }
+        let expected_status =
+            format!("version=1\nresolver={POLICY_RESOLVER_ADDRESS}\nstate=closed\n");
+        let status = self.read_container_file(resources, ADMISSION_SUPERVISOR_STATUS, 4096)?;
+        let resolver = self.read_container_file(resources, "/etc/resolv.conf", 4096)?;
+        let resolver = std::str::from_utf8(&resolver).map_err(|_| provider_contract())?;
+        let nameservers = resolver
+            .lines()
+            .filter_map(|line| line.strip_prefix("nameserver "))
+            .collect::<Vec<_>>();
+        if status == expected_status.as_bytes()
+            && nameservers == [POLICY_RESOLVER_ADDRESS]
+            && resolver
+                .lines()
+                .any(|line| line == "options attempts:1 timeout:1")
+        {
+            Ok(())
+        } else {
+            Err(provider_contract())
+        }
+    }
+
+    fn read_container_file(
+        &mut self,
+        resources: &DockerResourceSet,
+        path: &str,
+        maximum_size: usize,
+    ) -> Result<Vec<u8>, ProviderFailure> {
+        let source = format!("{}:{path}", resources.container_name);
+        let outcome =
+            self.successful_docker(strings(["container", "cp", source.as_str(), "-"]), false)?;
+        if outcome.stdout.len() > maximum_size.saturating_add(16 * 1024) {
+            return Err(provider_contract());
+        }
+        let mut archive = tar::Archive::new(Cursor::new(outcome.stdout.as_slice()));
+        let entries = archive.entries().map_err(|_| provider_contract())?;
+        let mut contents = Vec::new();
+        let mut count = 0_u8;
+        for entry in entries {
+            let mut entry = entry.map_err(|_| provider_contract())?;
+            if !entry.header().entry_type().is_file()
+                || entry.size() > u64::try_from(maximum_size).map_err(|_| provider_contract())?
+            {
+                return Err(provider_contract());
+            }
+            entry
+                .read_to_end(&mut contents)
+                .map_err(|_| provider_contract())?;
+            count = count.checked_add(1).ok_or_else(provider_contract)?;
+        }
+        if count == 1 {
+            Ok(contents)
+        } else {
+            Err(provider_contract())
+        }
+    }
+
+    fn install_network_program(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        request: &EnsureNetworkedWorkspaceRequest,
+        program: &CompiledNftablesProgram,
+        replace_existing: bool,
+    ) -> Result<Id, ProviderFailure> {
+        let helper_name = resource_name(
+            "network-installer",
+            &expected.owner_id,
+            &expected.environment_id,
+            &expected.workspace_id,
+        );
+        if self.container_exists(&helper_name)? {
+            return Err(provider_contract());
+        }
+        let mut labels = expected.helper_labels.clone();
+        labels.insert(
+            LABEL_RESOURCE_KIND.to_owned(),
+            "network-installer".to_owned(),
+        );
+        labels.insert(
+            LABEL_NETWORK_POLICY.to_owned(),
+            request
+                .plans
+                .policy
+                .canonical_digest()
+                .map_err(|_| provider_contract())?
+                .to_string(),
+        );
+        let mut arguments = strings([
+            "container",
+            "create",
+            "--name",
+            helper_name.as_str(),
+            "--network",
+            &format!("container:{}", expected.container_name),
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "NET_ADMIN",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--user",
+            "0",
+        ]);
+        append_labels(&mut arguments, &labels);
+        arguments.extend(strings([
+            "--entrypoint",
+            "/usr/bin/sleep",
+            request.helper_image.as_str(),
+            "infinity",
+        ]));
+        self.successful_docker(arguments, true)?;
+        self.successful_docker(strings(["container", "start", helper_name.as_str()]), true)?;
+        self.inspect_network_installer(expected, request, &helper_name, &labels)?;
+        let installation_source = if replace_existing {
+            format!("delete table inet spacesuit\n{}", program.source)
+        } else {
+            program.source.clone()
+        };
+        self.successful_docker_with_input(
+            strings([
+                "container",
+                "exec",
+                "--interactive",
+                "--user",
+                "0",
+                helper_name.as_str(),
+                "/usr/sbin/nft",
+                "--file",
+                "-",
+            ]),
+            installation_source.into_bytes(),
+            true,
+        )?;
+        let installed = self.successful_docker(
+            strings([
+                "container",
+                "exec",
+                "--user",
+                "0",
+                helper_name.as_str(),
+                "/usr/sbin/nft",
+                "--json",
+                "list",
+                "ruleset",
+            ]),
+            true,
+        )?;
+        let ruleset: serde_json::Value =
+            serde_json::from_slice(&installed.stdout).map_err(|_| uncertain())?;
+        validate_observed_ruleset(&ruleset, program.expected_rule_count)
+            .map_err(|_| uncertain())?;
+        self.successful_docker(
+            strings(["container", "stop", "--time", "1", helper_name.as_str()]),
+            true,
+        )?;
+        self.successful_docker(strings(["container", "rm", helper_name.as_str()]), true)?;
+        if self.container_exists(&helper_name)? {
+            return Err(uncertain());
+        }
+        network_installer_receipt_id(expected, request, program)
+    }
+
+    fn inspect_network_installer(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        request: &EnsureNetworkedWorkspaceRequest,
+        helper_name: &str,
+        expected_labels: &BTreeMap<String, String>,
+    ) -> Result<(), ProviderFailure> {
+        let primary = self
+            .observe_container(&expected.container_name)
+            .map_err(|issue| match issue {
+                ObservationIssue::Mismatch => provider_contract(),
+                ObservationIssue::Failure(failure) => failure,
+            })?
+            .ok_or_else(provider_contract)?;
+        let helper = self
+            .observe_container(helper_name)
+            .map_err(|issue| match issue {
+                ObservationIssue::Mismatch => provider_contract(),
+                ObservationIssue::Failure(failure) => failure,
+            })?
+            .ok_or_else(provider_contract)?;
+        let exact = primary.state.running
+            && !primary.id.is_empty()
+            && helper.state.running
+            && helper.config.image == request.helper_image.as_str()
+            && helper.config.user == "0"
+            && helper.config.entrypoint == ["/usr/bin/sleep"]
+            && helper.config.cmd == ["infinity"]
+            && helper.config.env.len() == 1
+            && helper.config.env[0].starts_with("PATH=")
+            && labels_match(&helper.config.labels, expected_labels, true)
+            && helper.host_config.network_mode == format!("container:{}", primary.id)
+            && helper.host_config.is_restricted_network_helper()
+            && helper.mounts.is_empty()
+            && helper.network_settings.ports.is_empty();
+        if exact {
+            Ok(())
+        } else {
+            Err(provider_contract())
+        }
+    }
+
+    fn network_table_exists(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        request: &EnsureNetworkedWorkspaceRequest,
+    ) -> Result<bool, ProviderFailure> {
+        let outcome = self.run_network_helper(
+            expected,
+            request,
+            "table-inspector",
+            true,
+            "/usr/sbin/nft",
+            &["--json", "list", "tables"],
+        )?;
+        let value: serde_json::Value =
+            serde_json::from_slice(&outcome.stdout).map_err(|_| provider_contract())?;
+        let Some(entries) = value.get("nftables").and_then(serde_json::Value::as_array) else {
+            return Err(provider_contract());
+        };
+        Ok(entries.iter().any(|entry| {
+            entry
+                .pointer("/table/family")
+                .and_then(serde_json::Value::as_str)
+                == Some("inet")
+                && entry
+                    .pointer("/table/name")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("spacesuit")
+        }))
+    }
+
+    fn inspect_network_program(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        request: &EnsureNetworkedWorkspaceRequest,
+        expected_rule_count: usize,
+    ) -> Result<Digest, ProviderFailure> {
+        let outcome = self.run_network_helper(
+            expected,
+            request,
+            "inspector",
+            true,
+            "/usr/sbin/nft",
+            &["--json", "list", "ruleset"],
+        )?;
+        let ruleset: serde_json::Value =
+            serde_json::from_slice(&outcome.stdout).map_err(|_| provider_contract())?;
+        validate_observed_ruleset(&ruleset, expected_rule_count)?;
+        Digest::of_json(&ruleset).map_err(|_| provider_contract())
+    }
+
+    fn inspect_network_namespace(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        request: &EnsureNetworkedWorkspaceRequest,
+    ) -> Result<(Digest, Digest), ProviderFailure> {
+        let namespace = self.run_read_only_network_helper(
+            expected,
+            request,
+            "namespace",
+            "/usr/bin/readlink",
+            &["/proc/self/ns/net"],
+        )?;
+        let namespace = std::str::from_utf8(&namespace.stdout)
+            .map_err(|_| provider_contract())?
+            .trim();
+        if !namespace.starts_with("net:[")
+            || !namespace.ends_with(']')
+            || !namespace[5..namespace.len() - 1]
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+        {
+            return Err(provider_contract());
+        }
+        let interfaces = self.run_read_only_network_helper(
+            expected,
+            request,
+            "interfaces",
+            "/usr/sbin/ip",
+            &["-json", "address", "show"],
+        )?;
+        let routes = self.run_read_only_network_helper(
+            expected,
+            request,
+            "routes",
+            "/usr/sbin/ip",
+            &["-json", "route", "show", "table", "all"],
+        )?;
+        let interfaces: serde_json::Value =
+            serde_json::from_slice(&interfaces.stdout).map_err(|_| provider_contract())?;
+        let routes: serde_json::Value =
+            serde_json::from_slice(&routes.stdout).map_err(|_| provider_contract())?;
+        validate_interface_inventory(&interfaces, &routes)?;
+        let _raw_observation_digest = Digest::of_json(&json!({
+            "interfaces": interfaces,
+            "routes": routes,
+        }))
+        .map_err(|_| provider_contract())?;
+        Ok((
+            Digest::of_text(namespace),
+            local_interface_inventory_digest(),
+        ))
+    }
+
+    fn run_network_probe_process(
+        &mut self,
+        pending: &PendingNetworkAdmission,
+        entrypoint: &str,
+        argv: &[String],
+    ) -> Result<CapturedExecResult, ProviderFailure> {
+        let expected = &pending.expected;
+        let resources = &pending.workspace.resources;
+        let probe_name = resource_name(
+            "network-probe",
+            &expected.owner_id,
+            &expected.environment_id,
+            &expected.workspace_id,
+        );
+        if self.container_exists(&probe_name)? {
+            return Err(provider_contract());
+        }
+        let mut labels = expected.container_labels.clone();
+        labels.insert(LABEL_RESOURCE_KIND.to_owned(), "network-probe".to_owned());
+        let mut arguments = strings([
+            "container",
+            "create",
+            "--name",
+            probe_name.as_str(),
+            "--network",
+            &format!(
+                "container:{}",
+                resources.container_ownership.resource_id.as_str()
+            ),
+            "--restart",
+            "no",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--user",
+            resources.runtime_user.as_str(),
+        ]);
+        append_labels(&mut arguments, &labels);
+        arguments.extend(strings([
+            "--entrypoint",
+            entrypoint,
+            expected.image.as_str(),
+        ]));
+        arguments.extend(argv.iter().cloned());
+        self.successful_docker(arguments, true)?;
+
+        let created = self
+            .observe_container(&probe_name)
+            .map_err(|issue| match issue {
+                ObservationIssue::Mismatch => provider_contract(),
+                ObservationIssue::Failure(failure) => failure,
+            })?
+            .ok_or_else(uncertain)?;
+        let primary = self
+            .observe_container(&expected.container_name)
+            .map_err(|issue| match issue {
+                ObservationIssue::Mismatch => provider_contract(),
+                ObservationIssue::Failure(failure) => failure,
+            })?
+            .ok_or_else(uncertain)?;
+        let exact = primary.state.running
+            && !primary.id.is_empty()
+            && !created.state.running
+            && created.config.image == expected.image.as_str()
+            && created.config.user == resources.runtime_user.as_str()
+            && created.config.entrypoint == [entrypoint]
+            && created.config.cmd == argv
+            && created.config.env.len() == 1
+            && created.config.env[0].starts_with("PATH=")
+            && labels_match(&created.config.labels, &labels, true)
+            && created.host_config.network_mode == format!("container:{}", primary.id)
+            && created.host_config.is_restricted_network_probe()
+            && created.mounts.is_empty()
+            && created.network_settings.ports.is_empty();
+        if !exact {
+            return Err(uncertain());
+        }
+
+        let outcome = self
+            .docker(strings([
+                "container",
+                "start",
+                "--attach",
+                probe_name.as_str(),
+            ]))
+            .map_err(|_| uncertain())?;
+        if outcome.exit_code.is_none() {
+            return Err(uncertain());
+        }
+        let stopped = self
+            .observe_container(&probe_name)
+            .map_err(|issue| match issue {
+                ObservationIssue::Mismatch => provider_contract(),
+                ObservationIssue::Failure(failure) => failure,
+            })?
+            .ok_or_else(uncertain)?;
+        if stopped.state.running
+            || !labels_match(&stopped.config.labels, &labels, true)
+            || stopped.id != created.id
+        {
+            return Err(uncertain());
+        }
+        self.successful_docker(strings(["container", "rm", probe_name.as_str()]), true)?;
+        if self.container_exists(&probe_name)? {
+            return Err(uncertain());
+        }
+        Ok(CapturedExecResult {
+            exit_code: outcome.exit_code,
+            stdout_digest: Digest::of_bytes(&outcome.stdout),
+            stderr_digest: Digest::of_bytes(&outcome.stderr),
+            stdout: outcome.stdout,
+            stderr: outcome.stderr,
+        })
+    }
+
+    fn run_read_only_network_helper(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        request: &EnsureNetworkedWorkspaceRequest,
+        kind: &str,
+        entrypoint: &str,
+        argv: &[&str],
+    ) -> Result<CommandOutput, ProviderFailure> {
+        self.run_network_helper(expected, request, kind, false, entrypoint, argv)
+    }
+
+    fn run_network_helper(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        request: &EnsureNetworkedWorkspaceRequest,
+        kind: &str,
+        net_admin: bool,
+        entrypoint: &str,
+        argv: &[&str],
+    ) -> Result<CommandOutput, ProviderFailure> {
+        let helper_name = resource_name(
+            &format!("network-{kind}"),
+            &expected.owner_id,
+            &expected.environment_id,
+            &expected.workspace_id,
+        );
+        if self.container_exists(&helper_name)? {
+            return Err(provider_contract());
+        }
+        let mut arguments = strings([
+            "container",
+            "run",
+            "--rm",
+            "--name",
+            helper_name.as_str(),
+            "--network",
+            &format!("container:{}", expected.container_name),
+            "--cap-drop",
+            "ALL",
+        ]);
+        if net_admin {
+            arguments.extend(strings(["--cap-add", "NET_ADMIN"]));
+        }
+        let mut labels = expected.helper_labels.clone();
+        labels.insert(LABEL_RESOURCE_KIND.to_owned(), format!("network-{kind}"));
+        labels.insert(
+            LABEL_NETWORK_POLICY.to_owned(),
+            request
+                .plans
+                .policy
+                .canonical_digest()
+                .map_err(|_| provider_contract())?
+                .to_string(),
+        );
+        append_labels(&mut arguments, &labels);
+        arguments.extend(strings([
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--user",
+            "0",
+            "--entrypoint",
+            entrypoint,
+            request.helper_image.as_str(),
+        ]));
+        arguments.extend(argv.iter().map(|value| (*value).to_owned()));
+        let outcome = self.successful_docker(arguments, true)?;
+        if self.container_exists(&helper_name)? {
+            Err(uncertain())
+        } else {
+            Ok(outcome)
+        }
     }
 
     fn initialize_local_git(
@@ -1398,17 +2688,50 @@ impl DockerFoundationProvider {
             "create",
             "--name",
             expected.container_name.as_str(),
-            "--network",
-            "none",
-            "--user",
-            expected.runtime_user.as_str(),
+        ]);
+        if let Some(network) = &expected.network {
+            arguments.extend(strings([
+                "--network",
+                network.name.as_str(),
+                "--interactive",
+                "--restart",
+                "no",
+                "--cap-drop",
+                "ALL",
+                "--dns",
+                POLICY_RESOLVER_ADDRESS,
+                "--dns-option",
+                "attempts:1",
+                "--dns-option",
+                "timeout:1",
+                "--add-host",
+                &format!("{HOST_GATEWAY_NAME}:host-gateway"),
+                "--user",
+                "0",
+            ]));
+            for publication in &network.publications {
+                arguments.push("--publish".to_owned());
+                arguments.push(publication_argument(publication));
+            }
+        } else {
+            arguments.extend(strings([
+                "--network",
+                "none",
+                "--user",
+                expected.runtime_user.as_str(),
+            ]));
+        }
+        arguments.extend(strings([
             "--workdir",
             WORKSPACE_PATH,
             "--mount",
             &volume_mount(&expected.volume_name),
-        ]);
+        ]));
         append_labels(&mut arguments, &expected.container_labels);
-        arguments.extend(strings([expected.image.as_str(), "sleep", "infinity"]));
+        arguments.push(expected.image.as_str().to_owned());
+        if expected.network.is_none() {
+            arguments.extend(strings(["sleep", "infinity"]));
+        }
         self.successful_docker(arguments, true).map(|_| ())
     }
 
@@ -1423,12 +2746,24 @@ impl DockerFoundationProvider {
         let container = self
             .observe_container(&expected.container_name)?
             .ok_or(ObservationIssue::Mismatch)?;
+        let network = match &expected.network {
+            Some(expected_network) => {
+                let observed = self
+                    .observe_network(&expected_network.name)?
+                    .ok_or(ObservationIssue::Mismatch)?;
+                if !expected_network.matches(&observed, exact_creation) {
+                    return Err(ObservationIssue::Mismatch);
+                }
+                Some(observed)
+            }
+            None => None,
+        };
         if !expected.volume_matches(&volume, exact_creation)
             || !expected.container_matches(&container, exact_creation)
         {
             return Err(ObservationIssue::Mismatch);
         }
-        Ok(expected.resource_set(&volume, &container))
+        Ok(expected.resource_set(&volume, &container, network.as_ref()))
     }
 
     fn observe_recorded(
@@ -1459,8 +2794,19 @@ impl DockerFoundationProvider {
         let container = self
             .observe_container(&recorded.container_name)?
             .ok_or(ObservationIssue::Mismatch)?;
+        let network = match (&recorded.network_name, &recorded.network_ownership) {
+            (Some(name), Some(_)) => Some(
+                self.observe_network(name)?
+                    .ok_or(ObservationIssue::Mismatch)?,
+            ),
+            (None, None) => None,
+            _ => return Err(ObservationIssue::Mismatch),
+        };
         if !recorded_matches_volume(recorded, &volume, &self.target)
             || !recorded_matches_container(recorded, &container, &self.target)
+            || network
+                .as_ref()
+                .is_some_and(|network| !recorded_matches_network(recorded, network, &self.target))
         {
             return Err(ObservationIssue::Mismatch);
         }
@@ -1482,6 +2828,27 @@ impl DockerFoundationProvider {
         let outcome = self
             .successful_docker(
                 strings(["volume", "inspect", "--format", "{{json .}}", name]),
+                false,
+            )
+            .map_err(ObservationIssue::Failure)?;
+        let observed = serde_json::from_slice(&outcome.stdout)
+            .map_err(|_| ObservationIssue::Failure(provider_contract()))?;
+        Ok(Some(observed))
+    }
+
+    fn observe_network(
+        &mut self,
+        name: &str,
+    ) -> Result<Option<NetworkObservation>, ObservationIssue> {
+        if !self
+            .network_exists(name)
+            .map_err(ObservationIssue::Failure)?
+        {
+            return Ok(None);
+        }
+        let outcome = self
+            .successful_docker(
+                strings(["network", "inspect", "--format", "{{json .}}", name]),
                 false,
             )
             .map_err(ObservationIssue::Failure)?;
@@ -1512,6 +2879,431 @@ impl DockerFoundationProvider {
     }
 }
 
+struct CompiledNftablesProgram {
+    source: String,
+    expected_rule_count: usize,
+}
+
+fn network_installer_receipt_id(
+    expected: &ExpectedWorkspace,
+    request: &EnsureNetworkedWorkspaceRequest,
+    program: &CompiledNftablesProgram,
+) -> Result<Id, ProviderFailure> {
+    let helper_name = resource_name(
+        "network-installer",
+        &expected.owner_id,
+        &expected.environment_id,
+        &expected.workspace_id,
+    );
+    let digest = Digest::of_json(&json!({
+        "helper": helper_name,
+        "image": request.helper_image.as_str(),
+        "program": Digest::of_bytes(program.source.as_bytes()),
+        "policy": request.plans.policy.policy_id,
+    }))
+    .map_err(|_| provider_contract())?;
+    Id::new(format!("network-installer-{}", &digest.as_str()[7..31]))
+        .map_err(|_| provider_contract())
+}
+
+fn compile_nftables_program(
+    request: &EnsureNetworkedWorkspaceRequest,
+    host_gateway: std::net::Ipv4Addr,
+) -> Result<CompiledNftablesProgram, ProviderFailure> {
+    let mut program = String::new();
+    writeln!(program, "add table inet spacesuit").expect("writing a string cannot fail");
+    for declaration in [
+        "add chain inet spacesuit output_nat { type nat hook output priority -150; policy accept; }",
+        "add chain inet spacesuit input_filter { type filter hook input priority filter; policy drop; }",
+        "add chain inet spacesuit output_filter { type filter hook output priority filter; policy drop; }",
+        "add chain inet spacesuit forward_filter { type filter hook forward priority filter; policy drop; }",
+    ] {
+        writeln!(program, "{declaration}").expect("writing a string cannot fail");
+    }
+    for protocol in ["tcp", "udp"] {
+        writeln!(
+            program,
+            "add rule inet spacesuit output_nat meta nfproto ipv4 {protocol} dport 53 dnat ip to {host_gateway}:{}",
+            request.services.resolver_host_loopback_port,
+        )
+        .expect("writing a string cannot fail");
+    }
+    for binding in &request.services.routes {
+        let protocol = match binding.protocol {
+            GatewayTransport::Tcp => "tcp",
+            GatewayTransport::Udp => "udp",
+        };
+        writeln!(
+            program,
+            "add rule inet spacesuit output_nat ip daddr {} {protocol} dport {} dnat ip to {host_gateway}:{}",
+            binding.synthetic_ipv4,
+            binding.destination_port,
+            binding.host_loopback_port,
+        )
+        .expect("writing a string cannot fail");
+    }
+    for declaration in [
+        "add rule inet spacesuit input_filter iifname \"lo\" accept",
+        "add rule inet spacesuit input_filter ct state established,related accept",
+        "add rule inet spacesuit output_filter oifname \"lo\" accept",
+        "add rule inet spacesuit output_filter ct state established,related accept",
+    ] {
+        writeln!(program, "{declaration}").expect("writing a string cannot fail");
+    }
+    writeln!(
+        program,
+        "add rule inet spacesuit output_filter ip daddr {host_gateway} tcp dport {} accept",
+        request.services.resolver_host_loopback_port,
+    )
+    .expect("writing a string cannot fail");
+    writeln!(
+        program,
+        "add rule inet spacesuit output_filter ip daddr {host_gateway} udp dport {} accept",
+        request.services.resolver_host_loopback_port,
+    )
+    .expect("writing a string cannot fail");
+    for binding in &request.services.routes {
+        let protocol = match binding.protocol {
+            GatewayTransport::Tcp => "tcp",
+            GatewayTransport::Udp => "udp",
+        };
+        writeln!(
+            program,
+            "add rule inet spacesuit output_filter ip daddr {host_gateway} {protocol} dport {} accept",
+            binding.host_loopback_port,
+        )
+        .expect("writing a string cannot fail");
+    }
+    for route in &request.plans.policy.input.routes {
+        match route {
+            NetworkRoute::Transport(route) => {
+                let address = direct_nft_destination(&route.destination)?;
+                if address.is_none() {
+                    continue;
+                }
+                let address = address.expect("direct destination was checked");
+                for protocol in &route.protocols {
+                    let protocol = match protocol {
+                        spacesuit_core::network_control::TransportProtocol::Tcp => "tcp",
+                        spacesuit_core::network_control::TransportProtocol::Udp => "udp",
+                    };
+                    for port in &route.ports {
+                        writeln!(
+                            program,
+                            "add rule inet spacesuit output_filter {address} {protocol} dport {port} accept"
+                        )
+                        .expect("writing a string cannot fail");
+                    }
+                }
+            }
+            NetworkRoute::Icmp(route) => {
+                let Some(address) = direct_nft_destination(&route.destination)? else {
+                    return Err(provider_contract());
+                };
+                let protocol = if address.starts_with("ip6 ") {
+                    "meta l4proto ipv6-icmp"
+                } else {
+                    "meta l4proto icmp"
+                };
+                writeln!(
+                    program,
+                    "add rule inet spacesuit output_filter {address} {protocol} accept"
+                )
+                .expect("writing a string cannot fail");
+            }
+        }
+    }
+    for publication in &request.plans.publications.requests {
+        let protocol = match publication.protocol {
+            PublicationProtocol::Tcp => "tcp",
+            PublicationProtocol::Udp => "udp",
+        };
+        writeln!(
+            program,
+            "add rule inet spacesuit input_filter {protocol} dport {} accept",
+            publication.environment_port,
+        )
+        .expect("writing a string cannot fail");
+    }
+    let expected_rule_count = program
+        .lines()
+        .filter(|line| line.starts_with("add rule inet spacesuit "))
+        .count();
+    Ok(CompiledNftablesProgram {
+        source: program,
+        expected_rule_count,
+    })
+}
+
+fn direct_nft_destination(destination: &Destination) -> Result<Option<String>, ProviderFailure> {
+    Ok(match destination {
+        Destination::DnsName { .. } => None,
+        Destination::HostService { .. } => return Err(provider_contract()),
+        Destination::Ip { address } => Some(match address {
+            IpAddress::Ipv4 { address } => format!("ip daddr {address}"),
+            IpAddress::Ipv6 { address } => format!("ip6 daddr {address}"),
+        }),
+        Destination::Cidr { network } => Some(match network {
+            spacesuit_core::network_control::CidrNetwork::Ipv4 {
+                address,
+                prefix_length,
+            } => format!("ip daddr {address}/{prefix_length}"),
+            spacesuit_core::network_control::CidrNetwork::Ipv6 {
+                address,
+                prefix_length,
+            } => format!("ip6 daddr {address}/{prefix_length}"),
+        }),
+    })
+}
+
+fn validate_observed_ruleset(
+    value: &serde_json::Value,
+    expected_rule_count: usize,
+) -> Result<(), ProviderFailure> {
+    let entries = value
+        .get("nftables")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(provider_contract)?;
+    let table = entries.iter().any(|entry| {
+        entry
+            .pointer("/table/family")
+            .and_then(serde_json::Value::as_str)
+            == Some("inet")
+            && entry
+                .pointer("/table/name")
+                .and_then(serde_json::Value::as_str)
+                == Some("spacesuit")
+    });
+    let expected = BTreeMap::from([
+        ("input_filter", "drop"),
+        ("output_filter", "drop"),
+        ("forward_filter", "drop"),
+        ("output_nat", "accept"),
+    ]);
+    let observed: BTreeMap<_, _> = entries
+        .iter()
+        .filter_map(|entry| {
+            let chain = entry.get("chain")?;
+            if chain.get("family")?.as_str()? != "inet"
+                || chain.get("table")?.as_str()? != "spacesuit"
+            {
+                return None;
+            }
+            Some((chain.get("name")?.as_str()?, chain.get("policy")?.as_str()?))
+        })
+        .collect();
+    let rules = entries
+        .iter()
+        .filter_map(|entry| entry.get("rule"))
+        .filter(|rule| {
+            rule.get("family").and_then(serde_json::Value::as_str) == Some("inet")
+                && rule.get("table").and_then(serde_json::Value::as_str) == Some("spacesuit")
+        })
+        .collect::<Vec<_>>();
+    let rules_are_bounded = rules.len() == expected_rule_count
+        && rules.iter().all(|rule| {
+            rule.get("chain")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|chain| expected.contains_key(chain))
+                && rule
+                    .get("expr")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|expressions| !expressions.is_empty())
+        });
+    if table && expected == observed && rules_are_bounded {
+        Ok(())
+    } else {
+        Err(provider_contract())
+    }
+}
+
+fn validate_interface_inventory(
+    interfaces: &serde_json::Value,
+    routes: &serde_json::Value,
+) -> Result<(), ProviderFailure> {
+    let interfaces = interfaces.as_array().ok_or_else(provider_contract)?;
+    let routes = routes.as_array().ok_or_else(provider_contract)?;
+    let names: std::collections::BTreeSet<_> = interfaces
+        .iter()
+        .filter_map(|interface| interface.get("ifname").and_then(serde_json::Value::as_str))
+        .collect();
+    let valid = interfaces.len() == 2
+        && names.len() == 2
+        && names.contains("lo")
+        && names.iter().any(|name| *name != "lo")
+        && !routes.is_empty();
+    if valid {
+        Ok(())
+    } else {
+        Err(provider_contract())
+    }
+}
+
+#[must_use]
+pub fn local_interface_inventory_digest() -> Digest {
+    Digest::of_json(&json!({
+        "provider": "docker",
+        "topology": "one-owned-bridge",
+        "interfaces": ["loopback", "primary-owned-network"],
+    }))
+    .expect("fixed local interface inventory is canonical JSON")
+}
+
+fn realized_publications(
+    request: &EnsureNetworkedWorkspaceRequest,
+    observed: &ContainerObservation,
+    resources: &DockerResourceSet,
+    observed_at: spacesuit_core::network_control::Timestamp,
+) -> Result<Vec<RealizedPublication>, ProviderFailure> {
+    let requested = &request.plans.publications.requests;
+    if observed.network_settings.ports.len() != requested.len() {
+        return Err(provider_contract());
+    }
+    let ownership_id =
+        NetworkId::new(resources.owner_id.as_str()).map_err(|_| provider_contract())?;
+    let mut realized = Vec::with_capacity(requested.len());
+    for publication in requested {
+        let protocol = match publication.protocol {
+            PublicationProtocol::Tcp => "tcp",
+            PublicationProtocol::Udp => "udp",
+        };
+        let key = format!("{}/{protocol}", publication.environment_port);
+        let Some(Some(bindings)) = observed.network_settings.ports.get(&key) else {
+            return Err(provider_contract());
+        };
+        if bindings.len() != 1
+            || !binding_address_matches(&bindings[0].host_ip, &publication.requested_host_address)
+        {
+            return Err(provider_contract());
+        }
+        let host_port = bindings[0]
+            .host_port
+            .parse::<u16>()
+            .ok()
+            .filter(|port| *port != 0)
+            .ok_or_else(provider_contract)?;
+        if publication
+            .requested_host_port
+            .is_some_and(|expected| expected != host_port)
+        {
+            return Err(provider_contract());
+        }
+        let handle_digest = Digest::of_json(&json!({
+            "container": resources.container_name,
+            "publication": publication.publication_id,
+            "hostAddress": publication.requested_host_address,
+            "hostPort": host_port,
+        }))
+        .map_err(|_| provider_contract())?;
+        realized.push(RealizedPublication {
+            publication_id: publication.publication_id.clone(),
+            publication_class: publication.publication_class,
+            service_id: publication.service_id.clone(),
+            protocol: publication.protocol,
+            environment_port: publication.environment_port,
+            host_address: publication.requested_host_address.clone(),
+            host_port,
+            bind_scope: publication.bind_scope,
+            provider_handle: NetworkId::new(format!(
+                "docker-publication-{}",
+                &handle_digest.as_str()[7..31]
+            ))
+            .map_err(|_| provider_contract())?,
+            ownership_id: ownership_id.clone(),
+            observed_at: observed_at.clone(),
+        });
+    }
+    realized.sort();
+    Ok(realized)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn network_receipt(
+    request: &EnsureNetworkedWorkspaceRequest,
+    resources: &DockerResourceSet,
+    installer_receipt_id: Id,
+    observed_kernel_digest: Digest,
+    network_namespace_identity_digest: Digest,
+    observed_interface_inventory_digest: Digest,
+    realized_publications: Vec<RealizedPublication>,
+) -> Result<NetworkReceipt, ProviderFailure> {
+    let policy = &request.plans.policy;
+    if observed_interface_inventory_digest != policy.interface_inventory_digest {
+        return Err(provider_contract());
+    }
+    let topology_digest = policy.topology_digest().map_err(|_| provider_contract())?;
+    let binding_digest = Digest::of_json(&json!({
+        "policy": policy.policy_id,
+        "namespace": network_namespace_identity_digest,
+        "nonce": request.admission.admission_nonce_digest,
+        "kernel": observed_kernel_digest,
+        "gateway": request.services.gateway_identity_digest,
+        "resolver": request.services.resolver_identity_digest,
+        "installer": installer_receipt_id,
+    }))
+    .map_err(|_| provider_contract())?;
+    let binding = NetworkNamespaceAdmissionBinding {
+        binding_id: id_from_digest("network-binding", &binding_digest)?,
+        network_namespace_identity_digest,
+        admission_nonce_digest: request.admission.admission_nonce_digest.clone(),
+        supervisor_identity_digest: request.admission.supervisor_identity_digest.clone(),
+        topology_digest: topology_digest.clone(),
+        kernel_program_digest: observed_kernel_digest,
+        gateway_identity_digest: request.services.gateway_identity_digest.clone(),
+        resolver_identity_digest: request.services.resolver_identity_digest.clone(),
+        installer_receipt_id,
+        installer_disposition: InstallerDisposition::HelperExitedAndRemoved,
+        workload_authority: WorkloadNetworkAuthority {
+            net_admin: false,
+            net_raw: false,
+            bpf: false,
+            sys_admin: false,
+            host_namespace: false,
+            unmediated_devices: false,
+            raw_host_engine_endpoint: false,
+        },
+        gate_state: AdmissionGateState::Closed,
+        bound_at: request.admission.observed_at.as_str().to_owned(),
+    };
+    let receipt_digest = Digest::of_json(&json!({
+        "binding": &binding,
+        "container": resources.container_ownership.receipt_digest,
+        "network": resources.network_ownership,
+        "publications": &realized_publications,
+    }))
+    .map_err(|_| provider_contract())?;
+    Ok(NetworkReceipt {
+        receipt_id: id_from_digest("network-receipt", &receipt_digest)?,
+        policy_id: policy.policy_id.clone(),
+        provider: NetworkProvider::Docker,
+        observed_rule_digest: policy
+            .enforcement_program_digest()
+            .map_err(|_| provider_contract())?,
+        observed_interface_inventory_digest,
+        realized_publications,
+        observed_topology: policy.topology.clone(),
+        topology_digest,
+        admission_binding: binding,
+        observed_gateway_placement: PolicyServicePlanPlacement::NativeHostProcess,
+        observed_resolver_placement: PolicyServicePlanPlacement::NativeHostProcess,
+        observed_hostname_routing: HostnameRouting::HostPolicyGatewayOnly,
+        observed_direct_upstream_routing: DirectUpstreamRouting::ExplicitIpOrCidrOnly,
+        app_server_port_publication_observed: false,
+        tls_handling: TlsHandling::EndToEndPassThrough,
+        tls_evidence_id: request.admission.tls_evidence_id.clone(),
+        observed_enforcement_placement:
+            EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,
+        observed_data_plane_failure_mode: DataPlaneFailureMode::DenyOrNoConnectivity,
+        anti_spoof_verified: true,
+        observed_at: request.admission.observed_at.clone(),
+        ownership_id: resources.owner_id.clone(),
+    })
+}
+
+fn id_from_digest(prefix: &str, digest: &Digest) -> Result<Id, ProviderFailure> {
+    Id::new(format!("{prefix}-{}", &digest.as_str()[7..31])).map_err(|_| provider_contract())
+}
+
 impl Provider for DockerFoundationProvider {
     type Request = DockerFoundationRequest;
     type Response = DockerFoundationResponse;
@@ -1529,6 +3321,9 @@ impl Provider for DockerFoundationProvider {
             DockerFoundationRequest::Discover => self.discover(),
             DockerFoundationRequest::EnsureWorkspace(payload) => {
                 self.ensure_workspace(&metadata, payload)
+            }
+            DockerFoundationRequest::EnsureNetworkedWorkspace(payload) => {
+                self.ensure_networked_workspace(&metadata, *payload)
             }
             DockerFoundationRequest::Inspect(resources) => self.inspect_resources(resources),
             DockerFoundationRequest::Start(resources) => self.set_running(resources, true),
@@ -1566,6 +3361,7 @@ impl Handled {
         let value = match &payload {
             DockerFoundationResponse::Discovery(value) => serde_json::to_value(value),
             DockerFoundationResponse::Workspace(value) => serde_json::to_value(value),
+            DockerFoundationResponse::NetworkedWorkspace(value) => serde_json::to_value(value),
             DockerFoundationResponse::Exec(value) => serde_json::to_value(value),
             DockerFoundationResponse::CodexInstall(value) => serde_json::to_value(value),
             DockerFoundationResponse::AppServer(value) => serde_json::to_value(value),
@@ -1603,6 +3399,7 @@ impl Handled {
     }
 }
 
+#[derive(Clone)]
 struct ExpectedWorkspace {
     owner_id: Id,
     environment_id: Id,
@@ -1615,9 +3412,19 @@ struct ExpectedWorkspace {
     volume_name: String,
     container_name: String,
     helper_name: String,
+    network: Option<ExpectedNetwork>,
     volume_labels: BTreeMap<String, String>,
     container_labels: BTreeMap<String, String>,
     helper_labels: BTreeMap<String, String>,
+}
+
+#[derive(Clone)]
+struct ExpectedNetwork {
+    name: String,
+    policy_digest: Digest,
+    supervisor_identity_digest: Digest,
+    labels: BTreeMap<String, String>,
+    publications: Vec<spacesuit_core::network_control::RequestedPublication>,
 }
 
 impl ExpectedWorkspace {
@@ -1627,6 +3434,47 @@ impl ExpectedWorkspace {
         request: &EnsureWorkspaceRequest,
         workspace_id: Id,
         plan_digest: Digest,
+    ) -> Result<Self, ProviderFailure> {
+        Self::new_internal(target, metadata, request, workspace_id, plan_digest, None)
+    }
+
+    fn new_networked(
+        target: &DockerTarget,
+        metadata: &RequestMetadata,
+        request: &EnsureNetworkedWorkspaceRequest,
+        workspace_id: Id,
+        plan_digest: Digest,
+    ) -> Result<Self, ProviderFailure> {
+        let policy_digest = request
+            .plans
+            .policy
+            .canonical_digest()
+            .map_err(|_| provider_contract())?;
+        Self::new_internal(
+            target,
+            metadata,
+            &request.workspace,
+            workspace_id,
+            plan_digest,
+            Some((
+                policy_digest,
+                request.plans.publications.requests.clone(),
+                request.admission.supervisor_identity_digest.clone(),
+            )),
+        )
+    }
+
+    fn new_internal(
+        target: &DockerTarget,
+        metadata: &RequestMetadata,
+        request: &EnsureWorkspaceRequest,
+        workspace_id: Id,
+        plan_digest: Digest,
+        network: Option<(
+            Digest,
+            Vec<spacesuit_core::network_control::RequestedPublication>,
+            Digest,
+        )>,
     ) -> Result<Self, ProviderFailure> {
         let volume_name = resource_name(
             "workspace",
@@ -1648,6 +3496,25 @@ impl ExpectedWorkspace {
         );
         let provider_id = provider_id(target)?;
         let common = common_labels(target, metadata, request, &workspace_id, &plan_digest);
+        let network = network.map(
+            |(policy_digest, publications, supervisor_identity_digest)| {
+                let name = resource_name(
+                    "network",
+                    &request.owner_id,
+                    &request.environment_id,
+                    &workspace_id,
+                );
+                let mut labels = labels_for(&common, "environment-network");
+                labels.insert(LABEL_NETWORK_POLICY.to_owned(), policy_digest.to_string());
+                ExpectedNetwork {
+                    name,
+                    policy_digest,
+                    supervisor_identity_digest,
+                    labels,
+                    publications,
+                }
+            },
+        );
         Ok(Self {
             owner_id: request.owner_id.clone(),
             environment_id: request.environment_id.clone(),
@@ -1660,6 +3527,7 @@ impl ExpectedWorkspace {
             volume_name,
             container_name,
             helper_name,
+            network,
             volume_labels: labels_for(&common, "workspace-volume"),
             container_labels: labels_for(&common, "primary-container"),
             helper_labels: labels_for(&common, "workspace-initializer"),
@@ -1673,10 +3541,44 @@ impl ExpectedWorkspace {
     }
 
     fn container_matches(&self, observed: &ContainerObservation, exact_creation: bool) -> bool {
+        let network_matches = match &self.network {
+            Some(network) => {
+                observed.host_config.network_mode == network.name
+                    && observed.host_config.is_restricted_networked_primary()
+                    && observed.config.is_exact_admission_supervisor(
+                        &network.supervisor_identity_digest,
+                        &self.image,
+                    )
+                    && observed.network_settings.networks.len() == 1
+                    && observed
+                        .network_settings
+                        .networks
+                        .get(&network.name)
+                        .is_some_and(|endpoint| {
+                            !observed.state.running
+                                || (!endpoint.network_id.is_empty()
+                                    && !endpoint.endpoint_id.is_empty()
+                                    && endpoint.ip_address.parse::<std::net::Ipv4Addr>().is_ok()
+                                    && (endpoint.global_ipv6_address.is_empty()
+                                        || endpoint
+                                            .global_ipv6_address
+                                            .parse::<std::net::Ipv6Addr>()
+                                            .is_ok()))
+                        })
+                    && requested_port_bindings_match(
+                        &network.publications,
+                        &observed.host_config.port_bindings,
+                    )
+            }
+            None => {
+                observed.host_config.network_mode == "none"
+                    && observed.config.user == self.runtime_user.as_str()
+                    && observed.host_config.port_bindings.is_empty()
+            }
+        };
         observed.name.trim_start_matches('/') == self.container_name
             && observed.config.image == self.image.as_str()
-            && observed.config.user == self.runtime_user.as_str()
-            && observed.host_config.network_mode == "none"
+            && network_matches
             && observed.mounts.len() == 1
             && observed.mounts[0].kind == "volume"
             && observed.mounts[0].name == self.volume_name
@@ -1693,6 +3595,7 @@ impl ExpectedWorkspace {
         &self,
         volume: &VolumeObservation,
         container: &ContainerObservation,
+        network: Option<&NetworkObservation>,
     ) -> DockerResourceSet {
         DockerResourceSet {
             target_fingerprint: self.target_fingerprint.clone(),
@@ -1710,8 +3613,25 @@ impl ExpectedWorkspace {
                 &self.container_name,
                 &container.config.labels,
             ),
+            network_name: self.network.as_ref().map(|network| network.name.clone()),
+            network_ownership: network
+                .map(|network| ownership_proof(&self.provider_id, &network.name, &network.labels)),
             running: container.state.running,
         }
+    }
+}
+
+impl ExpectedNetwork {
+    fn matches(&self, observed: &NetworkObservation, exact_creation: bool) -> bool {
+        observed.name == self.name
+            && !observed.id.is_empty()
+            && observed.driver == "bridge"
+            && !observed.internal
+            && labels_match(&observed.labels, &self.labels, exact_creation)
+            && observed
+                .labels
+                .get(LABEL_NETWORK_POLICY)
+                .is_some_and(|digest| digest == self.policy_digest.as_str())
     }
 }
 
@@ -1783,6 +3703,11 @@ fn recorded_labels_match(
     resource_kind: &str,
 ) -> bool {
     let labels = spacesuit_labels(labels);
+    let expected_len = if resource_kind == "environment-network" {
+        13
+    } else {
+        12
+    };
     let fixed = [
         (LABEL_OWNER, recorded.owner_id.as_str()),
         (LABEL_ENVIRONMENT, recorded.environment_id.as_str()),
@@ -1793,7 +3718,7 @@ fn recorded_labels_match(
         (LABEL_RUNTIME_USER, recorded.runtime_user.as_str()),
         (LABEL_RESOURCE_KIND, resource_kind),
     ];
-    labels.len() == 12
+    labels.len() == expected_len
         && fixed
             .iter()
             .all(|(key, value)| labels.get(*key).is_some_and(|actual| actual == value))
@@ -1832,10 +3757,22 @@ fn recorded_matches_container(
     observed: &ContainerObservation,
     target: &DockerTarget,
 ) -> bool {
+    let network_matches = match &recorded.network_name {
+        Some(network) => {
+            observed.host_config.network_mode == *network
+                && observed.host_config.is_restricted_networked_primary()
+                && observed.config.is_bound_admission_supervisor()
+                && observed.network_settings.networks.len() == 1
+                && observed.network_settings.networks.contains_key(network)
+        }
+        None => {
+            observed.host_config.network_mode == "none"
+                && observed.config.user == recorded.runtime_user.as_str()
+        }
+    };
     if observed.name.trim_start_matches('/') != recorded.container_name
         || observed.config.image != recorded.image.as_str()
-        || observed.config.user != recorded.runtime_user.as_str()
-        || observed.host_config.network_mode != "none"
+        || !network_matches
         || observed.mounts.len() != 1
         || observed.mounts[0].kind != "volume"
         || observed.mounts[0].name != recorded.volume_name
@@ -1914,6 +3851,88 @@ fn append_labels(arguments: &mut Vec<String>, labels: &BTreeMap<String, String>)
 
 fn volume_mount(volume_name: &str) -> String {
     format!("type=volume,src={volume_name},dst={WORKSPACE_PATH}")
+}
+
+fn recorded_matches_network(
+    recorded: &DockerResourceSet,
+    observed: &NetworkObservation,
+    target: &DockerTarget,
+) -> bool {
+    let (Some(name), Some(recorded_proof)) = (&recorded.network_name, &recorded.network_ownership)
+    else {
+        return false;
+    };
+    if &observed.name != name
+        || observed.driver != "bridge"
+        || observed.internal
+        || !recorded_labels_match(recorded, &observed.labels, target, "environment-network")
+        || observed
+            .labels
+            .get(LABEL_NETWORK_POLICY)
+            .is_none_or(|value| Digest::try_from(value.clone()).is_err())
+    {
+        return false;
+    }
+    let proof = ownership_proof(
+        &provider_id(target).expect("validated target"),
+        name,
+        &observed.labels,
+    );
+    require_exact_ownership(recorded_proof, &proof).is_ok()
+}
+
+fn publication_argument(
+    publication: &spacesuit_core::network_control::RequestedPublication,
+) -> String {
+    let address = match &publication.requested_host_address {
+        IpAddress::Ipv4 { address } => address.to_string(),
+        IpAddress::Ipv6 { address } => format!("[{address}]"),
+    };
+    let host_port = publication
+        .requested_host_port
+        .map_or_else(String::new, |port| port.to_string());
+    let protocol = match publication.protocol {
+        PublicationProtocol::Tcp => "tcp",
+        PublicationProtocol::Udp => "udp",
+    };
+    format!(
+        "{address}:{host_port}:{}/{protocol}",
+        publication.environment_port
+    )
+}
+
+fn requested_port_bindings_match(
+    requested: &[spacesuit_core::network_control::RequestedPublication],
+    observed: &BTreeMap<String, Option<Vec<ObservedPortBinding>>>,
+) -> bool {
+    if requested.len() != observed.len() {
+        return false;
+    }
+    requested.iter().all(|publication| {
+        let protocol = match publication.protocol {
+            PublicationProtocol::Tcp => "tcp",
+            PublicationProtocol::Udp => "udp",
+        };
+        let key = format!("{}/{protocol}", publication.environment_port);
+        let Some(Some(bindings)) = observed.get(&key) else {
+            return false;
+        };
+        bindings.len() == 1
+            && binding_address_matches(&bindings[0].host_ip, &publication.requested_host_address)
+            && publication.requested_host_port.is_none_or(|expected| {
+                bindings[0]
+                    .host_port
+                    .parse::<u16>()
+                    .is_ok_and(|actual| actual == expected)
+            })
+    })
+}
+
+fn binding_address_matches(observed: &str, expected: &IpAddress) -> bool {
+    match expected {
+        IpAddress::Ipv4 { address } => observed.parse::<std::net::Ipv4Addr>() == Ok(*address),
+        IpAddress::Ipv6 { address } => observed.parse::<std::net::Ipv6Addr>() == Ok(*address),
+    }
 }
 
 fn strings<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
@@ -2076,26 +4095,261 @@ struct VolumeObservation {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct ContainerObservation {
+    #[serde(default)]
+    id: String,
     name: String,
     config: ContainerConfig,
     host_config: ContainerHostConfig,
     mounts: Vec<ContainerMount>,
     state: ContainerState,
+    network_settings: ContainerNetworkSettings,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct ContainerConfig {
     image: String,
     user: String,
     #[serde(default, deserialize_with = "null_default")]
+    env: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    entrypoint: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    cmd: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
     labels: BTreeMap<String, String>,
+    #[serde(default)]
+    open_stdin: bool,
+    #[serde(default)]
+    stdin_once: bool,
+}
+
+impl ContainerConfig {
+    fn is_exact_admission_supervisor(
+        &self,
+        supervisor_identity_digest: &Digest,
+        image: &crate::ContainerImage,
+    ) -> bool {
+        self.is_bound_admission_supervisor()
+            && supervisor_identity_digest == &image.admission_supervisor_identity()
+    }
+
+    fn is_bound_admission_supervisor(&self) -> bool {
+        self.user == "0"
+            && self.entrypoint == ["/usr/bin/tini", "--"]
+            && self.cmd == [ADMISSION_SUPERVISOR_PATH]
+            && self.env.len() == 1
+            && self.env[0].starts_with("PATH=")
+            && self.open_stdin
+            && self.stdin_once
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ContainerHostConfig {
+    network_mode: String,
+    #[serde(default)]
+    privileged: bool,
+    #[serde(default)]
+    readonly_rootfs: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    cap_add: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    cap_drop: Vec<String>,
+    #[serde(default)]
+    pid_mode: String,
+    #[serde(default)]
+    ipc_mode: String,
+    #[serde(default)]
+    uts_mode: String,
+    #[serde(default)]
+    userns_mode: String,
+    #[serde(default)]
+    cgroupns_mode: String,
+    #[serde(default, deserialize_with = "null_default")]
+    devices: Vec<serde_json::Value>,
+    #[serde(default, deserialize_with = "null_default")]
+    device_requests: Vec<serde_json::Value>,
+    #[serde(default, deserialize_with = "null_default")]
+    device_cgroup_rules: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    binds: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    links: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    dns: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    dns_options: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    dns_search: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    security_opt: Vec<String>,
+    #[serde(default)]
+    auto_remove: bool,
+    #[serde(default)]
+    restart_policy: ContainerRestartPolicy,
+    #[serde(default, deserialize_with = "null_default")]
+    extra_hosts: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    port_bindings: BTreeMap<String, Option<Vec<ObservedPortBinding>>>,
+}
+
+impl ContainerHostConfig {
+    fn is_restricted_networked_primary(&self) -> bool {
+        let host_gateway_is_exact = self.extra_hosts.len() == 1
+            && self.extra_hosts[0]
+                .strip_prefix(&format!("{HOST_GATEWAY_NAME}:"))
+                .is_some_and(|address| {
+                    address == "host-gateway" || address.parse::<std::net::IpAddr>().is_ok()
+                });
+        !self.privileged
+            && self.cap_add.is_empty()
+            && self.cap_drop.len() == 1
+            && self.cap_drop[0].eq_ignore_ascii_case("ALL")
+            && !is_host_namespace(&self.pid_mode)
+            && !is_host_namespace(&self.ipc_mode)
+            && !is_host_namespace(&self.uts_mode)
+            && !is_host_namespace(&self.userns_mode)
+            && !is_host_namespace(&self.cgroupns_mode)
+            && self.devices.is_empty()
+            && self.device_requests.is_empty()
+            && self.device_cgroup_rules.is_empty()
+            && self.binds.is_empty()
+            && self.links.is_empty()
+            && self.dns == [POLICY_RESOLVER_ADDRESS]
+            && self.dns_options == ["attempts:1", "timeout:1"]
+            && self.dns_search.is_empty()
+            && self
+                .security_opt
+                .iter()
+                .all(|option| !option.to_ascii_lowercase().contains("unconfined"))
+            && !self.auto_remove
+            && self.restart_policy.is_disabled()
+            && host_gateway_is_exact
+    }
+
+    fn is_restricted_network_helper(&self) -> bool {
+        !self.privileged
+            && self.readonly_rootfs
+            && self.cap_add.len() == 1
+            && matches_capability(&self.cap_add[0], "NET_ADMIN")
+            && self.cap_drop.len() == 1
+            && self.cap_drop[0].eq_ignore_ascii_case("ALL")
+            && !is_host_namespace(&self.pid_mode)
+            && !is_host_namespace(&self.ipc_mode)
+            && !is_host_namespace(&self.uts_mode)
+            && !is_host_namespace(&self.userns_mode)
+            && !is_host_namespace(&self.cgroupns_mode)
+            && self.devices.is_empty()
+            && self.device_requests.is_empty()
+            && self.device_cgroup_rules.is_empty()
+            && self.binds.is_empty()
+            && self.links.is_empty()
+            && self.dns.is_empty()
+            && self.dns_options.is_empty()
+            && self.dns_search.is_empty()
+            && self.extra_hosts.is_empty()
+            && self.port_bindings.is_empty()
+            && self.security_opt.len() == 1
+            && self.security_opt[0].eq_ignore_ascii_case("no-new-privileges")
+            && !self.auto_remove
+            && self.restart_policy.is_disabled()
+    }
+
+    fn is_restricted_network_probe(&self) -> bool {
+        !self.privileged
+            && self.readonly_rootfs
+            && self.cap_add.is_empty()
+            && self.cap_drop.len() == 1
+            && self.cap_drop[0].eq_ignore_ascii_case("ALL")
+            && !is_host_namespace(&self.pid_mode)
+            && !is_host_namespace(&self.ipc_mode)
+            && !is_host_namespace(&self.uts_mode)
+            && !is_host_namespace(&self.userns_mode)
+            && !is_host_namespace(&self.cgroupns_mode)
+            && self.devices.is_empty()
+            && self.device_requests.is_empty()
+            && self.device_cgroup_rules.is_empty()
+            && self.binds.is_empty()
+            && self.links.is_empty()
+            && self.dns.is_empty()
+            && self.dns_options.is_empty()
+            && self.dns_search.is_empty()
+            && self.extra_hosts.is_empty()
+            && self.port_bindings.is_empty()
+            && self.security_opt.len() == 1
+            && self.security_opt[0].eq_ignore_ascii_case("no-new-privileges")
+            && !self.auto_remove
+            && self.restart_policy.is_disabled()
+    }
+}
+
+fn matches_capability(observed: &str, expected: &str) -> bool {
+    observed.eq_ignore_ascii_case(expected)
+        || observed
+            .strip_prefix("CAP_")
+            .is_some_and(|value| value.eq_ignore_ascii_case(expected))
+}
+
+fn is_host_namespace(mode: &str) -> bool {
+    mode.eq_ignore_ascii_case("host") || mode.to_ascii_lowercase().starts_with("host:")
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ContainerRestartPolicy {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    maximum_retry_count: u64,
+}
+
+impl ContainerRestartPolicy {
+    fn is_disabled(&self) -> bool {
+        (self.name.is_empty() || self.name.eq_ignore_ascii_case("no"))
+            && self.maximum_retry_count == 0
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ObservedPortBinding {
+    host_ip: String,
+    host_port: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct ContainerHostConfig {
-    network_mode: String,
+struct ContainerNetworkSettings {
+    #[serde(default, deserialize_with = "null_default")]
+    networks: BTreeMap<String, ContainerNetworkEndpoint>,
+    #[serde(default, deserialize_with = "null_default")]
+    ports: BTreeMap<String, Option<Vec<ObservedPortBinding>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ContainerNetworkEndpoint {
+    #[serde(rename = "NetworkID")]
+    network_id: String,
+    #[serde(rename = "EndpointID")]
+    endpoint_id: String,
+    #[serde(rename = "IPAddress")]
+    ip_address: String,
+    #[serde(rename = "GlobalIPv6Address")]
+    global_ipv6_address: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct NetworkObservation {
+    name: String,
+    id: String,
+    driver: String,
+    internal: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    labels: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -2126,7 +4380,10 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        collections::BTreeMap,
+        sync::{Arc, Mutex},
+    };
 
     use serde_json::json;
     use spacesuit_core::{
@@ -2144,8 +4401,9 @@ mod tests {
 
     use super::{
         CommandOutput, CommandRunner, ContainerConfig, ContainerHostConfig, ContainerMount,
-        ContainerObservation, ContainerState, DockerFoundationProvider, ExpectedWorkspace,
-        ObservedAppServer, RequestMetadata, VolumeObservation, parse_app_servers,
+        ContainerNetworkSettings, ContainerObservation, ContainerState, DockerFoundationProvider,
+        ExpectedWorkspace, ObservedAppServer, RequestMetadata, VolumeObservation,
+        parse_app_servers,
     };
 
     struct RecordingRunner(Arc<Mutex<Vec<Vec<String>>>>);
@@ -2309,14 +4567,20 @@ mod tests {
             labels: expected.volume_labels.clone(),
         };
         let container = ContainerObservation {
+            id: "container-id".to_owned(),
             name: format!("/{}", expected.container_name),
             config: ContainerConfig {
                 image: expected.image.as_str().to_owned(),
                 user: expected.runtime_user.to_string(),
                 labels: expected.container_labels.clone(),
+                ..ContainerConfig::default()
             },
             host_config: ContainerHostConfig {
                 network_mode: "none".to_owned(),
+                cap_drop: Vec::new(),
+                extra_hosts: Vec::new(),
+                port_bindings: BTreeMap::new(),
+                ..ContainerHostConfig::default()
             },
             mounts: vec![ContainerMount {
                 kind: "volume".to_owned(),
@@ -2325,8 +4589,12 @@ mod tests {
                 read_write: true,
             }],
             state: ContainerState { running: true },
+            network_settings: ContainerNetworkSettings {
+                networks: BTreeMap::new(),
+                ports: BTreeMap::new(),
+            },
         };
-        let resources = expected.resource_set(&volume, &container);
+        let resources = expected.resource_set(&volume, &container, None);
         let volume_output = serde_json::to_vec(&json!({
             "Name": volume.name,
             "Driver": volume.driver,
@@ -2340,7 +4608,12 @@ mod tests {
                 "User": container.config.user,
                 "Labels": container.config.labels,
             },
-            "HostConfig": {"NetworkMode": container.host_config.network_mode},
+            "HostConfig": {
+                "NetworkMode": container.host_config.network_mode,
+                "CapDrop": container.host_config.cap_drop,
+                "ExtraHosts": container.host_config.extra_hosts,
+                "PortBindings": {},
+            },
             "Mounts": [{
                 "Type": "volume",
                 "Name": container.mounts[0].name,
@@ -2348,6 +4621,7 @@ mod tests {
                 "RW": true,
             }],
             "State": {"Running": true},
+            "NetworkSettings": {"Networks": {}, "Ports": {}},
         }))
         .unwrap();
         (resources, volume_output, container_output)

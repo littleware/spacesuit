@@ -1,4 +1,11 @@
-use std::{collections::BTreeSet, str::FromStr};
+use std::{
+    collections::BTreeSet,
+    str::FromStr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -45,7 +52,8 @@ pub struct WorkloadNetworkAuthority {
 }
 
 impl WorkloadNetworkAuthority {
-    fn is_restricted(&self) -> bool {
+    #[must_use]
+    pub fn is_restricted(&self) -> bool {
         !self.net_admin
             && !self.net_raw
             && !self.bpf
@@ -129,6 +137,31 @@ pub enum WorkloadGate {
     Radio,
 }
 
+/// Opaque, revocable proof that the current admission epoch was opened by the
+/// host controller. Callers can inspect and revoke a permit, but cannot create
+/// or reactivate one without passing [`AdmissionSupervisor::open`].
+#[derive(Clone)]
+pub struct AdmissionPermit {
+    active: Arc<AtomicBool>,
+    context: CurrentAdmissionContext,
+}
+
+impl AdmissionPermit {
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    #[must_use]
+    pub fn context(&self) -> &CurrentAdmissionContext {
+        &self.context
+    }
+
+    pub fn revoke(&self) {
+        self.active.store(false, Ordering::Release);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SupervisorState {
     Closed,
@@ -139,6 +172,7 @@ enum SupervisorState {
 pub struct AdmissionSupervisor {
     state: SupervisorState,
     consumed_nonces: BTreeSet<Digest>,
+    active: Option<Arc<AtomicBool>>,
 }
 
 impl AdmissionSupervisor {
@@ -156,12 +190,17 @@ impl AdmissionSupervisor {
         Self {
             state: SupervisorState::Closed,
             consumed_nonces,
+            active: None,
         }
     }
 
     #[must_use]
     pub fn allows(&self, _gate: WorkloadGate) -> bool {
         self.state == SupervisorState::Open
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.load(Ordering::Acquire))
     }
 
     pub fn open(
@@ -171,7 +210,7 @@ impl AdmissionSupervisor {
         current: &CurrentAdmissionContext,
         evidence: &AdmissionEvidence,
         journal: &mut Journal,
-    ) -> Result<(), HostControlError> {
+    ) -> Result<AdmissionPermit, HostControlError> {
         if self.state != SupervisorState::Closed {
             return Err(unverified("admission is already open"));
         }
@@ -185,13 +224,21 @@ impl AdmissionSupervisor {
             },
         )?;
         self.consumed_nonces.insert(nonce);
+        let active = Arc::new(AtomicBool::new(true));
+        self.active = Some(Arc::clone(&active));
         self.state = SupervisorState::Open;
-        Ok(())
+        Ok(AdmissionPermit {
+            active,
+            context: current.clone(),
+        })
     }
 
     /// Close every gate before any provider, namespace, attachment, restore,
     /// restart, or topology transition begins.
     pub fn invalidate(&mut self) {
+        if let Some(active) = self.active.take() {
+            active.store(false, Ordering::Release);
+        }
         self.state = SupervisorState::Closed;
     }
 }
