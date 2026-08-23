@@ -1550,17 +1550,194 @@
         }
       ]
     },
+    "KubernetesNamespace": {
+      "type": "string",
+      "maxLength": 63,
+      "pattern": "^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "KubernetesTargetVersionRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minimum", "maximum"],
+      "properties": {
+        "minimum": { "$ref": "#/$defs/Semver" },
+        "maximum": { "$ref": "#/$defs/Semver" }
+      }
+    },
+    "KubernetesToolSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["toolId", "kind", "operations"],
+      "properties": {
+        "toolId": { "$ref": "#/$defs/OpaqueIdentifier" },
+        "kind": {
+          "type": "string",
+          "enum": ["kubectl", "helm", "kustomize", "exec-auth-helper", "project-selected"]
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["api", "apply", "template", "exec-auth", "exec", "port-forward", "logs", "project-operation"]
+          }
+        }
+      }
+    },
+    "KubernetesAksAccessConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["authenticationPath", "registryPath", "endpointMode", "tokenRefresh"],
+      "properties": {
+        "authenticationPath": {
+          "type": "string",
+          "enum": ["azure-cli", "kubelogin", "workload-identity"]
+        },
+        "registryPath": {
+          "type": "string",
+          "enum": ["azure-cli", "workload-identity", "opaque-registry-credential", "not-requested"]
+        },
+        "registryCredential": { "$ref": "#/$defs/CredentialRef" },
+        "endpointMode": { "type": "string", "enum": ["public", "private"] },
+        "privateEndpointRouteId": { "$ref": "#/$defs/OpaqueIdentifier" },
+        "tokenRefresh": {
+          "type": "string",
+          "enum": ["azure-cli", "kubelogin", "workload-identity"]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "authenticationPath": { "const": "azure-cli" } }, "required": ["authenticationPath"] },
+          "then": { "properties": { "tokenRefresh": { "const": "azure-cli" } } }
+        },
+        {
+          "if": { "properties": { "authenticationPath": { "const": "kubelogin" } }, "required": ["authenticationPath"] },
+          "then": { "properties": { "tokenRefresh": { "const": "kubelogin" } } }
+        },
+        {
+          "if": { "properties": { "authenticationPath": { "const": "workload-identity" } }, "required": ["authenticationPath"] },
+          "then": { "properties": { "tokenRefresh": { "const": "workload-identity" } } }
+        },
+        {
+          "if": { "properties": { "registryPath": { "const": "opaque-registry-credential" } }, "required": ["registryPath"] },
+          "then": { "required": ["registryCredential"] },
+          "else": { "not": { "required": ["registryCredential"] } }
+        },
+        {
+          "if": { "properties": { "endpointMode": { "const": "private" } }, "required": ["endpointMode"] },
+          "then": { "required": ["privateEndpointRouteId"] },
+          "else": { "not": { "required": ["privateEndpointRouteId"] } }
+        }
+      ]
+    },
+    "KubernetesBoundaryVerb": {
+      "type": "string",
+      "enum": ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+    },
+    "KubernetesBoundaryRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["apiGroup", "resources", "verbs"],
+      "properties": {
+        "apiGroup": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^(?:core|[a-z0-9](?:[-a-z0-9.]{0,251}[a-z0-9])?)$"
+        },
+        "resources": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 253,
+            "pattern": "^[a-z0-9](?:[-a-z0-9.]{0,125}[a-z0-9])?(?:/[a-z0-9](?:[-a-z0-9.]{0,125}[a-z0-9])?)?$"
+          }
+        },
+        "verbs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/KubernetesBoundaryVerb" }
+        }
+      }
+    },
+    "KubernetesBoundaryQuota": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pods", "requestsCpuMilli", "limitsCpuMilli", "requestsMemoryBytes", "limitsMemoryBytes", "persistentVolumeClaims", "requestsStorageBytes"],
+      "properties": {
+        "pods": { "type": "integer", "minimum": 2 },
+        "requestsCpuMilli": { "type": "integer", "minimum": 1 },
+        "limitsCpuMilli": { "type": "integer", "minimum": 1 },
+        "requestsMemoryBytes": { "type": "integer", "minimum": 1 },
+        "limitsMemoryBytes": { "type": "integer", "minimum": 1 },
+        "persistentVolumeClaims": { "type": "integer", "minimum": 0 },
+        "requestsStorageBytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "KubernetesBoundaryLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["defaultRequestCpuMilli", "defaultLimitCpuMilli", "maximumCpuMilli", "defaultRequestMemoryBytes", "defaultLimitMemoryBytes", "maximumMemoryBytes", "defaultEphemeralStorageBytes", "maximumEphemeralStorageBytes"],
+      "properties": {
+        "defaultRequestCpuMilli": { "type": "integer", "minimum": 1 },
+        "defaultLimitCpuMilli": { "type": "integer", "minimum": 1 },
+        "maximumCpuMilli": { "type": "integer", "minimum": 1 },
+        "defaultRequestMemoryBytes": { "type": "integer", "minimum": 1 },
+        "defaultLimitMemoryBytes": { "type": "integer", "minimum": 1 },
+        "maximumMemoryBytes": { "type": "integer", "minimum": 1 },
+        "defaultEphemeralStorageBytes": { "type": "integer", "minimum": 1 },
+        "maximumEphemeralStorageBytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "KubernetesBoundaryNetwork": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default", "allowSameNamespaceIngress", "allowSameNamespaceEgress", "allowClusterDns", "egressCidrs"],
+      "properties": {
+        "default": { "const": "deny" },
+        "allowSameNamespaceIngress": { "type": "boolean" },
+        "allowSameNamespaceEgress": { "type": "boolean" },
+        "allowClusterDns": { "type": "boolean" },
+        "egressCidrs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/CIDRNetwork" }
+        }
+      }
+    },
+    "KubernetesBoundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serviceAccountTokenTtlSeconds", "rules", "quota", "limits", "network"],
+      "properties": {
+        "serviceAccountTokenTtlSeconds": { "type": "integer", "minimum": 300, "maximum": 3600 },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/KubernetesBoundaryRule" }
+        },
+        "quota": { "$ref": "#/$defs/KubernetesBoundaryQuota" },
+        "limits": { "$ref": "#/$defs/KubernetesBoundaryLimits" },
+        "network": { "$ref": "#/$defs/KubernetesBoundaryNetwork" }
+      }
+    },
     "KubernetesContextProjection": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "id", "source", "context", "allowedReferencedRoots", "credential",
-        "target", "refresh"
+        "id", "kind", "source", "context", "namespace", "allowedReferencedRoots",
+        "credential", "target", "version", "tools", "boundary", "refresh"
       ],
       "properties": {
         "id": { "$ref": "#/$defs/NonEmpty" },
+        "kind": { "type": "string", "enum": ["external-k3d", "aks"] },
         "source": { "$ref": "#/$defs/HostSourcePath" },
         "context": { "$ref": "#/$defs/NonEmpty" },
+        "namespace": { "$ref": "#/$defs/KubernetesNamespace" },
         "allowedReferencedRoots": {
           "type": "array",
           "items": { "$ref": "#/$defs/HostSourcePath" },
@@ -1570,18 +1747,36 @@
         "target": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["path", "server", "tlsServerName"],
+          "required": ["path", "server", "tlsServerName", "caDigest", "clusterIdentityDigest"],
           "properties": {
             "path": { "$ref": "#/$defs/EnvironmentTargetPath" },
             "server": { "type": "string", "format": "uri" },
-            "tlsServerName": { "$ref": "#/$defs/NonEmpty" }
+            "tlsServerName": { "$ref": "#/$defs/NonEmpty" },
+            "caDigest": { "$ref": "#/$defs/Digest" },
+            "clusterIdentityDigest": { "$ref": "#/$defs/Digest" }
           }
         },
+        "version": { "$ref": "#/$defs/KubernetesTargetVersionRange" },
+        "tools": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/KubernetesToolSelection" }
+        },
+        "boundary": { "$ref": "#/$defs/KubernetesBoundary" },
+        "aksAccess": { "$ref": "#/$defs/KubernetesAksAccessConfiguration" },
         "refresh": {
           "type": "string",
           "enum": ["create", "recreate", "explicit", "session-start", "never"]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "aks" } }, "required": ["kind"] },
+          "then": { "required": ["aksAccess"] },
+          "else": { "not": { "required": ["aksAccess"] } }
+        }
+      ]
     },
     "CopiedInputsCapability": {
       "type": "object",

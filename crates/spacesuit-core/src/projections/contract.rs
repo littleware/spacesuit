@@ -580,6 +580,14 @@ impl ProjectionError {
             retryable: true,
         }
     }
+
+    pub(crate) const fn context(message: &'static str) -> Self {
+        Self {
+            code: ProjectionErrorCode::ContextUnsafe,
+            message,
+            retryable: false,
+        }
+    }
 }
 
 impl fmt::Display for ProjectionError {

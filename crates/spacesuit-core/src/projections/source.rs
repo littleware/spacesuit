@@ -48,7 +48,7 @@ pub fn capture_authentication(
     }
 }
 
-fn read_stable(path: &Path) -> Result<SecretBytes, AuthenticationWarning> {
+pub(crate) fn read_stable(path: &Path) -> Result<SecretBytes, AuthenticationWarning> {
     read_stable_with_hook(path, || {})
 }
 
