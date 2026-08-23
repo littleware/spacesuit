@@ -94,6 +94,7 @@ const PRIVATE_ENGINE_DAEMON_SOCKET: &str = "unix:///run/user/1000/docker.sock";
 const PRIVATE_ENGINE_ENVIRONMENT: &str =
     "DOCKER_HOST=unix:///run/spacesuit/private-engine/docker.sock";
 const POLICY_RESOLVER_ADDRESS: &str = "198.19.0.53";
+const OWNED_NETWORK_SUBNET_ATTEMPTS: u16 = 64;
 const ADMISSION_SUPERVISOR_PATH: &str = "/usr/local/bin/spacesuit-admission-supervisor";
 const ADMISSION_SUPERVISOR_STATUS: &str = "/run/spacesuit/admission-supervisor";
 const ADMISSION_HEARTBEAT: Duration = Duration::from_millis(500);
@@ -2925,10 +2926,37 @@ impl DockerFoundationProvider {
     }
 
     fn create_network(&mut self, expected: &ExpectedNetwork) -> Result<(), ProviderFailure> {
-        let mut arguments = strings(["network", "create", "--driver", "bridge"]);
-        append_labels(&mut arguments, &expected.labels);
-        arguments.push(expected.name.clone());
-        self.successful_docker(arguments, true).map(|_| ())
+        for attempt in 0..OWNED_NETWORK_SUBNET_ATTEMPTS {
+            let subnet = owned_network_subnet(&expected.name, attempt);
+            let mut arguments = strings([
+                "network",
+                "create",
+                "--driver",
+                "bridge",
+                "--subnet",
+                subnet.as_str(),
+            ]);
+            append_labels(&mut arguments, &expected.labels);
+            arguments.push(expected.name.clone());
+            let outcome = self.docker(arguments).map_err(|mut failure| {
+                failure.may_have_mutated = true;
+                failure
+            })?;
+            if outcome.exit_code == Some(0) {
+                return Ok(());
+            }
+            if outcome.exit_code.is_none()
+                || self
+                    .network_exists(&expected.name)
+                    .map_err(cleanup_uncertain)?
+            {
+                return Err(uncertain());
+            }
+        }
+        Err(ProviderFailure {
+            retryable: true,
+            may_have_mutated: false,
+        })
     }
 
     fn create_private_engine_volumes(
@@ -4852,6 +4880,7 @@ impl ExpectedNetwork {
             && !observed.id.is_empty()
             && observed.driver == "bridge"
             && !observed.internal
+            && observed.has_owned_subnet_for(&self.name)
             && labels_match(&observed.labels, &self.labels, exact_creation)
             && observed
                 .labels
@@ -5364,6 +5393,13 @@ fn resource_name(kind: &str, owner: &Id, environment: &Id, workspace: &Id) -> St
     format!("spacesuit-{kind}-{}", &digest.as_str()[7..31])
 }
 
+fn owned_network_subnet(name: &str, attempt: u16) -> String {
+    let digest = Sha256::digest(name.as_bytes());
+    let seed = u16::from_be_bytes([digest[0], digest[1]]) & 0x0fff;
+    let index = (seed + attempt) & 0x0fff;
+    format!("198.18.{}.{}/28", index / 16, (index % 16) * 16)
+}
+
 fn provider_id(target: &DockerTarget) -> Result<Id, ProviderFailure> {
     Id::new(format!("docker-{}", &target.fingerprint().as_str()[7..31]))
         .map_err(|_| provider_contract())
@@ -5539,6 +5575,7 @@ fn recorded_matches_network(
     if &observed.name != name
         || observed.driver != "bridge"
         || observed.internal
+        || !observed.has_owned_subnet_for(name)
         || !recorded_labels_match(recorded, &observed.labels, target, "environment-network")
         || observed
             .labels
@@ -6317,8 +6354,31 @@ struct NetworkObservation {
     id: String,
     driver: String,
     internal: bool,
+    #[serde(rename = "IPAM")]
+    ipam: NetworkIpamObservation,
     #[serde(default, deserialize_with = "null_default")]
     labels: BTreeMap<String, String>,
+}
+
+impl NetworkObservation {
+    fn has_owned_subnet_for(&self, name: &str) -> bool {
+        self.ipam.config.len() == 1
+            && (0..OWNED_NETWORK_SUBNET_ATTEMPTS)
+                .any(|attempt| self.ipam.config[0].subnet == owned_network_subnet(name, attempt))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct NetworkIpamObservation {
+    #[serde(default, deserialize_with = "null_default")]
+    config: Vec<NetworkIpamConfigObservation>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct NetworkIpamConfigObservation {
+    subnet: String,
 }
 
 #[derive(Deserialize)]
