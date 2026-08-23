@@ -39,7 +39,7 @@ losing work or widening access silently.
 - [Files, environment, instructions, skills, and MCP](guides/files-environment-and-skills.md)
 - [Host integration](guides/host-integration.md)
 - [Network control](guides/network-control.md)
-- [Docker and registries](guides/docker-and-registry.md)
+- [Docker authority and private engines](guides/docker-and-registry.md)
 - [External Kubernetes targets](guides/kubernetes-targets.md)
 - [Headless work and pools](guides/headless-and-pools.md)
 - [Radio and Slack](guides/radio-and-slack.md)

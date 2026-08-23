@@ -76,8 +76,8 @@ helper. Codex cannot change that guard from inside the environment. The normal
 setup keeps one persistent project container and needs no firewall sidecar.
 The starter configuration favors convenience by allowing the project to use
 your container engine, so Spacesuit reports broader authority and makes no
-containment claim. Turn that access off, or use the narrower mediated access,
-when you want Spacesuit to verify the restricted boundary.
+containment claim. Turn that access off when you want Spacesuit to verify the
+restricted boundary.
 
 Read [how Spacesuit works](docs/concepts/how-it-works.md) for the full
 architecture, lifecycle, and trust-boundary diagrams.
