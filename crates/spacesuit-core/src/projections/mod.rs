@@ -2,6 +2,7 @@
 
 mod compile;
 mod contract;
+mod kubeconfig;
 mod source;
 
 pub use compile::{compile_projection_manifest, projection_target_claims};
@@ -12,4 +13,5 @@ pub use contract::{
     ProjectionSourceKind, ProjectionTargetMechanism, RefreshAction, RefreshDecision,
     RefreshWarning, SecretBytes, SourceState, SourceVersion,
 };
+pub use kubeconfig::{KubeconfigSnapshot, ProjectKubeconfigTemplate, capture_kubeconfig};
 pub use source::capture_authentication;

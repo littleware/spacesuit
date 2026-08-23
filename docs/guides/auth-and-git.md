@@ -175,10 +175,13 @@ consent. A `one-time` command source is instead restricted to
 
 Kubernetes context projection belongs to
 `capabilities.kubernetesIdentity`, not the general credentials subtree. It
-selects one context, constrained referenced roots, credential mechanism, exact
-environment target, API server, TLS name, and refresh behavior. The external
-target adapter separately binds cluster identity, namespace, RBAC, tools, and
-network enforcement. See [external Kubernetes targets](kubernetes-targets.md).
+declares the complete external target: one controller context, constrained
+referenced roots, credential mechanism, exact environment target, server and
+cluster identity, namespace, version range, selected environment tools,
+refresh behavior, a closed namespace Role/quota/limit/network boundary, and
+any AKS-specific access path. The source identity is never the project
+identity: after verification the project receives only a short-lived token for
+the controller-created service account. See [external Kubernetes targets](kubernetes-targets.md).
 
 ## Refresh and revocation
 

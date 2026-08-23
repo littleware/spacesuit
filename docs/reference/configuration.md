@@ -45,8 +45,9 @@ backend:
 
 `product` is `docker-desktop` or `orbstack`. An ambient current context is not
 a substitute for the configured context. External Kubernetes systems are
-development targets, not environment backends; target identity and
-`kubernetesIdentity` remain typed, separate contracts.
+development targets, not environment backends. Each
+`capabilities.kubernetesIdentity.contexts[]` item is one complete typed target
+declaration; there is no ambient or second target registry.
 
 ## Workspace
 

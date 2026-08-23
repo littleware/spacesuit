@@ -1366,6 +1366,7 @@ dependencies = [
 name = "spacesuit-core"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "dirs",
  "flate2",
  "getrandom 0.2.17",
@@ -1378,6 +1379,21 @@ dependencies = [
  "tar",
  "unicode-normalization",
  "ureq",
+ "zeroize",
+]
+
+[[package]]
+name = "spacesuit-kubernetes-targets"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "getrandom 0.2.17",
+ "jiff",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "spacesuit-core",
+ "spacesuit-provider-docker",
  "zeroize",
 ]
 

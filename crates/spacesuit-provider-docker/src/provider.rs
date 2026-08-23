@@ -35,7 +35,7 @@ use spacesuit_core::{
     },
     process::{
         CancellationToken, NativeCommand, NativeProcessOutcome, NativeProcessTermination,
-        SupervisedTermination, SupervisionLimits,
+        SupervisedTermination, SupervisionLimits, supervise_child,
     },
     projections::{
         AuthenticationMaterialization, AuthenticationSnapshot, MaterializationReceipt,
@@ -717,6 +717,295 @@ impl DockerFoundationProvider {
         self.spawn_container_process(&resources, argv)
     }
 
+    /// Run one literal environment argv with bounded output and optional
+    /// non-secret stdin after proving exact container ownership and admission.
+    pub fn run_tty_free_exec(
+        &mut self,
+        recorded: &DockerResourceSet,
+        argv: &[String],
+        stdin: Option<Vec<u8>>,
+        maximum_output_bytes: usize,
+    ) -> Result<CapturedExecResult, ProviderFailure> {
+        let limits = SupervisionLimits::new(
+            u64::try_from(maximum_output_bytes).map_err(|_| provider_contract())?,
+            u64::try_from(maximum_output_bytes).map_err(|_| provider_contract())?,
+            Duration::from_secs(120),
+        )
+        .map_err(|_| provider_contract())?;
+        let outcome = supervise_child(
+            self.spawn_tty_free_exec(recorded, argv)?,
+            stdin,
+            limits,
+            CancellationToken::default(),
+        )
+        .map_err(|_| uncertain())?;
+        if outcome.termination != SupervisedTermination::Natural {
+            return Err(uncertain());
+        }
+        let exit_code = match outcome.process {
+            NativeProcessTermination::Exit { exit_code } => {
+                Some(i32::try_from(exit_code).map_err(|_| provider_contract())?)
+            }
+            NativeProcessTermination::Signal { .. } => None,
+        };
+        let stdout_digest = Digest::of_bytes(&outcome.stdout);
+        let stderr_digest = Digest::of_bytes(&outcome.stderr);
+        Ok(CapturedExecResult {
+            exit_code,
+            stdout: outcome.stdout,
+            stderr: outcome.stderr,
+            stdout_digest,
+            stderr_digest,
+        })
+    }
+
+    /// Spawn one host-controller command as root in the exact owned
+    /// container. It is separate from the project exec path so controller
+    /// credentials can remain below a root-only runtime directory.
+    pub fn spawn_controller_exec(
+        &mut self,
+        recorded: &DockerResourceSet,
+        argv: &[String],
+    ) -> Result<Child, ProviderFailure> {
+        CapturedExecRequest::new(recorded.clone(), argv.to_vec())
+            .map_err(|_| provider_contract())?;
+        let resources = self.running_owned_resources(recorded)?;
+        if matches!(resources.runtime_user.as_str(), "root" | "0") {
+            return Err(provider_contract());
+        }
+        self.spawn_container_process_as(&resources, "0:0", "/", argv)
+    }
+
+    pub fn run_controller_exec(
+        &mut self,
+        recorded: &DockerResourceSet,
+        argv: &[String],
+        stdin: Option<Vec<u8>>,
+        maximum_output_bytes: usize,
+    ) -> Result<CapturedExecResult, ProviderFailure> {
+        let limits = SupervisionLimits::new(
+            u64::try_from(maximum_output_bytes).map_err(|_| provider_contract())?,
+            u64::try_from(maximum_output_bytes).map_err(|_| provider_contract())?,
+            Duration::from_secs(120),
+        )
+        .map_err(|_| provider_contract())?;
+        let outcome = supervise_child(
+            self.spawn_controller_exec(recorded, argv)?,
+            stdin,
+            limits,
+            CancellationToken::default(),
+        )
+        .map_err(|_| uncertain())?;
+        if outcome.termination != SupervisedTermination::Natural {
+            return Err(uncertain());
+        }
+        let exit_code = match outcome.process {
+            NativeProcessTermination::Exit { exit_code } => {
+                Some(i32::try_from(exit_code).map_err(|_| provider_contract())?)
+            }
+            NativeProcessTermination::Signal { .. } => None,
+        };
+        let stdout_digest = Digest::of_bytes(&outcome.stdout);
+        let stderr_digest = Digest::of_bytes(&outcome.stderr);
+        Ok(CapturedExecResult {
+            exit_code,
+            stdout: outcome.stdout,
+            stderr: outcome.stderr,
+            stdout_digest,
+            stderr_digest,
+        })
+    }
+
+    /// Publish one secret file below the proven runtime user's home. Bytes
+    /// cross only Docker exec stdin and the target is replaced from a verified
+    /// private staging file.
+    pub fn publish_owned_secret_file(
+        &mut self,
+        recorded: &DockerResourceSet,
+        target_path: &str,
+        secret: SecretBytes,
+    ) -> Result<(), ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)?
+            || !runtime_home_path(&resources, target_path)
+            || secret.is_empty()
+        {
+            return Err(provider_contract());
+        }
+        let user = resources.runtime_user.as_str().to_owned();
+        self.publish_secret_file_as(&resources, target_path, secret, &user)
+    }
+
+    /// Publish a controller credential in a root-only runtime directory that
+    /// the project user cannot read. This is the only credential path used by
+    /// host-authorized environment-local target preparation.
+    pub fn publish_controller_secret_file(
+        &mut self,
+        recorded: &DockerResourceSet,
+        target_path: &str,
+        secret: SecretBytes,
+    ) -> Result<(), ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !controller_private_path(target_path)
+            || matches!(resources.runtime_user.as_str(), "root" | "0")
+            || secret.is_empty()
+        {
+            return Err(provider_contract());
+        }
+        self.publish_secret_file_as(&resources, target_path, secret, "0:0")
+    }
+
+    fn publish_secret_file_as(
+        &mut self,
+        resources: &DockerResourceSet,
+        target_path: &str,
+        secret: SecretBytes,
+        user: &str,
+    ) -> Result<(), ProviderFailure> {
+        let expected_digest = secret.expose(Digest::of_bytes);
+        let (parent, _) = target_path.rsplit_once('/').ok_or_else(provider_contract)?;
+        let staging = format!("{target_path}.spacesuit-staging-{}", random_suffix()?);
+        self.container_exec(resources, user, ["mkdir", "--parents", parent], true)?;
+        for argv in [
+            vec!["test", "!", "-L", parent],
+            vec!["test", "-d", parent],
+            vec!["test", "!", "-e", target_path],
+            vec!["test", "!", "-L", target_path],
+        ] {
+            self.container_exec_slice(resources, user, &argv, false)?;
+        }
+        self.container_exec(resources, user, ["chmod", "0700", parent], true)?;
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            user,
+            resources.container_name.as_str(),
+            "dd",
+        ]);
+        arguments.extend([
+            format!("of={staging}"),
+            "bs=65536".to_owned(),
+            "status=none".to_owned(),
+            "conv=fsync,excl".to_owned(),
+            "oflag=nofollow".to_owned(),
+        ]);
+        if self
+            .successful_docker_with_secret(arguments, secret)
+            .is_err()
+        {
+            let _ = self.container_exec(resources, user, ["rm", "--force", staging.as_str()], true);
+            return Err(uncertain());
+        }
+        for (argv, mutates) in [
+            (vec!["test", "!", "-L", staging.as_str()], false),
+            (vec!["test", "-f", staging.as_str()], false),
+            (vec!["chmod", "0600", staging.as_str()], true),
+        ] {
+            self.container_exec_slice(resources, user, &argv, mutates)?;
+        }
+        if self.container_file_digest_transient_as(resources, &staging, user)?
+            != Some(expected_digest)
+            || self.container_file_mode_transient_as(resources, &staging, user)? != Some(0o600)
+        {
+            return Err(uncertain());
+        }
+        self.container_exec(
+            resources,
+            user,
+            ["mv", "--no-target-directory", staging.as_str(), target_path],
+            true,
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_owned_file(
+        &mut self,
+        recorded: &DockerResourceSet,
+        target_path: &str,
+    ) -> Result<(), ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !runtime_home_path(&resources, target_path) {
+            return Err(provider_contract());
+        }
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["test", "!", "-L", target_path],
+            false,
+        )?;
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["rm", "--force", target_path],
+            true,
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_controller_file(
+        &mut self,
+        recorded: &DockerResourceSet,
+        target_path: &str,
+    ) -> Result<(), ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !controller_private_path(target_path) {
+            return Err(provider_contract());
+        }
+        self.container_exec(&resources, "0:0", ["test", "!", "-L", target_path], false)?;
+        self.container_exec(&resources, "0:0", ["rm", "--force", target_path], true)?;
+        Ok(())
+    }
+
+    pub fn replace_owned_file(
+        &mut self,
+        recorded: &DockerResourceSet,
+        staging_path: &str,
+        target_path: &str,
+    ) -> Result<(), ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !runtime_home_path(&resources, staging_path)
+            || !runtime_home_path(&resources, target_path)
+            || staging_path.rsplit_once('/').map(|value| value.0)
+                != target_path.rsplit_once('/').map(|value| value.0)
+        {
+            return Err(provider_contract());
+        }
+        for argv in [
+            vec!["test", "!", "-L", staging_path],
+            vec!["test", "-f", staging_path],
+            vec!["test", "!", "-L", target_path],
+        ] {
+            self.container_exec_slice(&resources, resources.runtime_user.as_str(), &argv, false)?;
+        }
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            [
+                "mv",
+                "--force",
+                "--no-target-directory",
+                staging_path,
+                target_path,
+            ],
+            true,
+        )?;
+        Ok(())
+    }
+
+    pub fn owned_container_file_digest(
+        &mut self,
+        recorded: &DockerResourceSet,
+        absolute_path: &str,
+    ) -> Result<Option<Digest>, ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !safe_absolute_container_path(absolute_path) {
+            return Err(provider_contract());
+        }
+        self.container_file_digest(&resources, absolute_path)
+    }
+
     /// Spawn the verified in-container Codex executable through the same
     /// TTY-free literal-argv path.
     pub fn spawn_headless_codex(
@@ -1063,6 +1352,21 @@ impl DockerFoundationProvider {
         resources: &DockerResourceSet,
         argv: &[String],
     ) -> Result<Child, ProviderFailure> {
+        self.spawn_container_process_as(
+            resources,
+            resources.runtime_user.as_str(),
+            WORKSPACE_PATH,
+            argv,
+        )
+    }
+
+    fn spawn_container_process_as(
+        &self,
+        resources: &DockerResourceSet,
+        user: &str,
+        workdir: &str,
+        argv: &[String],
+    ) -> Result<Child, ProviderFailure> {
         let mut command = NativeCommand::new("docker").map_err(|_| provider_contract())?;
         command = command.args([
             "--context",
@@ -1071,9 +1375,9 @@ impl DockerFoundationProvider {
             "exec",
             "--interactive",
             "--user",
-            resources.runtime_user.as_str(),
+            user,
             "--workdir",
-            WORKSPACE_PATH,
+            workdir,
             resources.container_name.as_str(),
         ]);
         command = command.args(argv.iter().map(String::as_str));
@@ -2273,11 +2577,20 @@ impl DockerFoundationProvider {
         resources: &DockerResourceSet,
         path: &str,
     ) -> Result<Option<Digest>, ProviderFailure> {
+        self.container_file_digest_transient_as(resources, path, resources.runtime_user.as_str())
+    }
+
+    fn container_file_digest_transient_as(
+        &mut self,
+        resources: &DockerResourceSet,
+        path: &str,
+        user: &str,
+    ) -> Result<Option<Digest>, ProviderFailure> {
         let mut outcome = self.docker(strings([
             "container",
             "exec",
             "--user",
-            resources.runtime_user.as_str(),
+            user,
             resources.container_name.as_str(),
             "sha256sum",
             path,
@@ -2304,11 +2617,20 @@ impl DockerFoundationProvider {
         resources: &DockerResourceSet,
         path: &str,
     ) -> Result<Option<u32>, ProviderFailure> {
+        self.container_file_mode_transient_as(resources, path, resources.runtime_user.as_str())
+    }
+
+    fn container_file_mode_transient_as(
+        &mut self,
+        resources: &DockerResourceSet,
+        path: &str,
+        user: &str,
+    ) -> Result<Option<u32>, ProviderFailure> {
         let mut outcome = self.docker(strings([
             "container",
             "exec",
             "--user",
-            resources.runtime_user.as_str(),
+            user,
             resources.container_name.as_str(),
             "stat",
             "--format=%a",
@@ -5230,6 +5552,24 @@ fn binding_address_matches(observed: &str, expected: &IpAddress) -> bool {
         IpAddress::Ipv4 { address } => observed.parse::<std::net::Ipv4Addr>() == Ok(*address),
         IpAddress::Ipv6 { address } => observed.parse::<std::net::Ipv6Addr>() == Ok(*address),
     }
+}
+
+fn safe_absolute_container_path(path: &str) -> bool {
+    path.starts_with('/')
+        && path.len() <= 4096
+        && !path.contains('\0')
+        && !path.split('/').any(|component| component == "..")
+}
+
+fn runtime_home_path(resources: &DockerResourceSet, path: &str) -> bool {
+    safe_absolute_container_path(path)
+        && path.starts_with(&format!("/home/{}/", resources.runtime_user.as_str()))
+}
+
+fn controller_private_path(path: &str) -> bool {
+    safe_absolute_container_path(path)
+        && path.starts_with("/run/spacesuit/controller/kubernetes/")
+        && !path.ends_with('/')
 }
 
 fn strings<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {

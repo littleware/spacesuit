@@ -1310,7 +1310,7 @@ pub(crate) fn compile_test_plan_with_claims(
     target_claims: &[TargetClaim],
 ) -> ResolvedPlan {
     let drafts = resolve_capabilities(configuration).expect("test configuration resolves");
-    let observations = DESCRIPTORS
+    let observations: Vec<_> = DESCRIPTORS
         .iter()
         .filter(|descriptor| {
             (is_leaf(descriptor.path) || descriptor.path.0 == "capabilities.engines.private")
@@ -1319,7 +1319,28 @@ pub(crate) fn compile_test_plan_with_claims(
                     RecordComponent::Configuration
                         | RecordComponent::Workspace
                         | RecordComponent::Codex
+                        | RecordComponent::KubernetesTargets
                 )
+        })
+        .map(|descriptor| CapabilityObservation {
+            observation_id: format!("obs-{}", descriptor.path.as_str().replace('.', "-")),
+            capability: descriptor.path.as_str().to_owned(),
+            parameter_digest: draft(&drafts, descriptor.path.as_str())
+                .parameter_digest
+                .clone(),
+            support: ObservationSupport::Supported,
+            consistency: ObservationConsistency::Consistent,
+            mechanism: "typed-test-fixture".to_owned(),
+            observed_at: "2026-08-22T00:00:00Z".to_owned(),
+            valid_until: "2026-08-22T01:00:00Z".to_owned(),
+            evidence_digest: Digest::of_text(descriptor.path.as_str()),
+        })
+        .collect();
+    let kubernetes_observations: Vec<_> = DESCRIPTORS
+        .iter()
+        .filter(|descriptor| {
+            descriptor.component == RecordComponent::KubernetesTargets
+                && draft(&drafts, descriptor.path.as_str()).configured != AuthorityDecision::Absent
         })
         .map(|descriptor| CapabilityObservation {
             observation_id: format!("obs-{}", descriptor.path.as_str().replace('.', "-")),
@@ -1345,12 +1366,24 @@ pub(crate) fn compile_test_plan_with_claims(
         observations,
     )
     .expect("test observations are valid");
+    let kubernetes_backend = (!kubernetes_observations.is_empty())
+        .then(|| {
+            BackendCapabilityInput::new(
+                ProviderKind::KubernetesTargets,
+                CONTRACT_VERSION,
+                "2026-08-22T00:00:00Z",
+                "2026-08-22T01:00:00Z",
+                kubernetes_observations,
+            )
+        })
+        .transpose()
+        .expect("test Kubernetes observations are valid");
     compile_resolved_plan(
         configuration,
         &CompilationInputs {
             selector: &selector,
             backend: &backend,
-            kubernetes_targets_backend: None,
+            kubernetes_targets_backend: kubernetes_backend.as_ref(),
             target_claims,
             reserved_target_claims: &[],
             observed_now: "2026-08-22T00:30:00Z",

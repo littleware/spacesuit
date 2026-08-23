@@ -24,22 +24,36 @@ Spacesuit compares the complete target identity before every mutation.
 
 ## Project the narrow context
 
-The authored capability selects the kubeconfig source, one named context,
-allowed roots for referenced files, one credential mechanism, the exact
-environment destination, expected server and TLS name, and refresh trigger:
+Each authored context entry is the complete external-target declaration. Tool
+IDs refer to requirements declared once under `environment.tools`; preflight
+resolves and verifies their exact in-environment path, version, and executable
+digest.
 
 ```yaml
-# Schema 1 excerpt: $defs/CapabilitiesTree
+# Schema 1 excerpt; environment and capability fields from one file
+environment:
+  runtime:
+    user: developer
+  tools:
+    - id: kubectl
+      kind: infrastructure
+      version: 1.32.2
+      check: [/usr/local/bin/kubectl, version, --client, --output=json]
 capabilities:
   enabled: true
+  privilege:
+    enabled: false
+    mode: none
   kubernetesIdentity:
     enabled: true
     contexts:
       - id: development
+        kind: external-k3d
         source:
           base: host-home
           path: .kube/config
         context: acme-development
+        namespace: spacesuit-development
         allowedReferencedRoots:
           - base: host-home
             path: .kube
@@ -54,6 +68,47 @@ capabilities:
             path: .kube/config
           server: https://k8s.dev.example.test
           tlsServerName: k8s.dev.example.test
+          caDigest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          clusterIdentityDigest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        version:
+          minimum: 1.30.0
+          maximum: 1.32.0
+        tools:
+          - toolId: kubectl
+            kind: kubectl
+            operations: [api, apply, exec, logs, port-forward]
+        boundary:
+          serviceAccountTokenTtlSeconds: 900
+          rules:
+            - apiGroup: core
+              resources: [pods, pods/exec, pods/log, pods/portforward, services, configmaps]
+              verbs: [get, list, watch, create, update, patch, delete]
+            - apiGroup: apps
+              resources: [deployments, replicasets, statefulsets]
+              verbs: [get, list, watch, create, update, patch, delete]
+          quota:
+            pods: 8
+            requestsCpuMilli: 2000
+            limitsCpuMilli: 4000
+            requestsMemoryBytes: 4294967296
+            limitsMemoryBytes: 8589934592
+            persistentVolumeClaims: 0
+            requestsStorageBytes: 0
+          limits:
+            defaultRequestCpuMilli: 100
+            defaultLimitCpuMilli: 500
+            maximumCpuMilli: 2000
+            defaultRequestMemoryBytes: 134217728
+            defaultLimitMemoryBytes: 536870912
+            maximumMemoryBytes: 4294967296
+            defaultEphemeralStorageBytes: 268435456
+            maximumEphemeralStorageBytes: 2147483648
+          network:
+            default: deny
+            allowSameNamespaceIngress: true
+            allowSameNamespaceEgress: true
+            allowClusterDns: true
+            egressCidrs: []
         refresh: explicit
   engines:
     enabled: false
@@ -61,12 +116,36 @@ capabilities:
       access: deny
 ```
 
+An AKS entry additionally declares `aksAccess`: exactly one authentication
+path, registry path, endpoint mode, and matching token-refresh path. A private
+endpoint names an existing network-egress route; an opaque registry credential
+names a credential reference. These conditional fields are invalid on an
+external-k3d entry.
+
 The projected kubeconfig contains only the selected cluster, user, context,
 namespace, and permitted referenced material. Paths are relocated into owned
 credential storage. Unrelated contexts, users, extensions, and ambient plugin
 configuration are excluded. Exec authentication is supported only as a typed
 argv plus opaque credential reference; host-resolved or undeclared helpers are
 rejected.
+
+The configured kubeconfig or AKS identity is placed only in a root-owned
+controller directory inside the selected environment and every controller
+command runs as that separate user. Kubernetes target access therefore
+requires a non-root project runtime with elevation disabled; configurations
+that would let Codex read controller state are rejected. After the boundary,
+impersonated RBAC checks, and negative probes pass, Spacesuit requests the
+configured short-lived token for its controller-created service account and
+publishes a second minimal kubeconfig containing only that namespace-bound
+identity. The controller credential is removed rather than exposed to Codex.
+Rules contain exact namespaced API groups, resources, and safe verbs; wildcard,
+cluster-scoped, boundary-management, bind, escalate, and impersonate authority
+are not representable or are rejected during discovery.
+
+`clusterIdentityDigest` is the canonical SHA-256 digest of the configured
+`tlsServerName` and `caDigest`; the environment-reachable endpoint remains a
+separate exact field so an explicit loopback-to-container endpoint rewrite
+does not change cluster identity.
 
 A loopback API endpoint still needs an explicit reachable mechanism from the
 environment. Spacesuit never rewrites `127.0.0.1` to a guessed host gateway.
