@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs,
     net::TcpStream,
     path::PathBuf,
@@ -39,10 +40,11 @@ use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, ContainerImage,
     DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationProvider,
     DockerFoundationRequest, DockerFoundationResponse, DockerHostEngineEndpointIdentity,
-    DockerHostEngineRequest, DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
-    DockerResourceSet, DockerTarget, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
-    InstallCodexRequest, NetworkAdmissionEvidence, RemoteTunnel, UncredentialedNetworkProbe,
-    local_interface_inventory_digest,
+    DockerHostEngineRequest, DockerHostNamespace, DockerPrivateEnginePlan,
+    DockerPrivateEngineRequest, DockerProduct, DockerResourceSet, DockerRuntimeSecurityIntent,
+    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, InstallCodexRequest, NetworkAdmissionEvidence, RemoteTunnel,
+    UncredentialedNetworkProbe, local_interface_inventory_digest,
 };
 use tungstenite::{
     Message,
@@ -317,6 +319,72 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     drop(journal);
     cleanup.finish();
     fs::remove_dir_all(journal_directory).unwrap();
+}
+
+#[test]
+#[ignore = "requires SPACESUIT_WP005_DOCKER_IMAGE and an explicitly selected local Docker context"]
+fn native_docker_realizes_and_inspects_exact_runtime_security() {
+    let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT")
+        .expect("SPACESUIT_WP005_DOCKER_CONTEXT is required");
+    let image = ContainerImage::new(
+        std::env::var("SPACESUIT_WP005_DOCKER_IMAGE")
+            .expect("SPACESUIT_WP005_DOCKER_IMAGE is required"),
+    )
+    .unwrap();
+    let serial = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let owner = Id::new(format!("wp011-runtime-security-{serial}")).unwrap();
+    let nonce = Id::new("creation-1").unwrap();
+    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let runtime_security = DockerRuntimeSecurityIntent {
+        privileged: true,
+        no_new_privileges: false,
+        capability_add: BTreeSet::from(["NET_BIND_SERVICE".to_owned()]),
+        capability_drop: BTreeSet::from(["ALL".to_owned()]),
+        seccomp: DockerSeccompIntent::Unconfined { acknowledged: true },
+        user_namespace: DockerUserNamespaceIntent::Host,
+        host_namespaces: BTreeSet::from([
+            DockerHostNamespace::Network,
+            DockerHostNamespace::Pid,
+            DockerHostNamespace::Ipc,
+            DockerHostNamespace::Uts,
+            DockerHostNamespace::Cgroup,
+        ]),
+        sys_ptrace: true,
+    };
+    let request = EnsureWorkspaceRequest::new(
+        owner.clone(),
+        Id::new("environment-1").unwrap(),
+        nonce.clone(),
+        image,
+        "developer",
+        PreparedWorkspace::Local(local_plan()),
+    )
+    .unwrap()
+    .with_runtime_security(runtime_security.clone())
+    .unwrap();
+    let mut cleanup = OwnedCleanup::new(context, owner, nonce);
+    let temporary = temporary_directory(serial);
+    fs::create_dir(&temporary).unwrap();
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let mut provider = DockerFoundationProvider::new(target);
+    let resources = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "ensure-runtime-security-1",
+        "ensure-runtime-security",
+        DockerFoundationRequest::EnsureWorkspace(request),
+    ));
+    cleanup.track(&resources);
+    assert_eq!(resources.runtime_security, runtime_security);
+    assert!(resources.gpus.is_empty());
+
+    drop(provider);
+    drop(journal);
+    cleanup.finish();
+    fs::remove_dir_all(temporary).unwrap();
 }
 
 #[test]

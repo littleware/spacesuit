@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs::File,
     io::{self, Cursor, Read, Write},
@@ -48,11 +48,13 @@ use zeroize::Zeroize;
 use crate::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
     CodexInstallReceipt, DockerDaemonMode, DockerDiscovery, DockerFoundationRequest,
-    DockerFoundationResponse, DockerHostArchitecture, DockerHostEngineAccess,
-    DockerHostOperatingSystem, DockerNetworkedWorkspace, DockerPrivateEngineAccess,
-    DockerPrivateEnginePlan, DockerPrivateEngineResources, DockerResourceSet,
-    DockerRuntimeIdentity, DockerTarget, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
-    FoundationRejection, FoundationRejectionCode, InstallCodexRequest, UncredentialedNetworkProbe,
+    DockerFoundationResponse, DockerGpuIntent, DockerHostArchitecture, DockerHostEngineAccess,
+    DockerHostNamespace, DockerHostOperatingSystem, DockerNetworkedWorkspace,
+    DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineResources,
+    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
+    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, InstallCodexRequest,
+    UncredentialedNetworkProbe,
 };
 
 const WORKSPACE_PATH: &str = "/workspace";
@@ -76,6 +78,8 @@ const LABEL_RESOURCE_KIND: &str = "dev.spacesuit.resource-kind";
 const LABEL_NETWORK_POLICY: &str = "dev.spacesuit.network-policy";
 const LABEL_ENGINE_AUTHORITY: &str = "dev.spacesuit.engine-authority";
 const LABEL_PRIVATE_ENGINE_PLAN: &str = "dev.spacesuit.private-engine-plan";
+const LABEL_RUNTIME_SECURITY: &str = "dev.spacesuit.runtime-security";
+const LABEL_GPUS: &str = "dev.spacesuit.gpus";
 const HOST_GATEWAY_NAME: &str = "host.docker.internal";
 const HOST_ENGINE_SOURCE: &str = "/var/run/docker.sock";
 const HOST_ENGINE_DESTINATION: &str = "/run/spacesuit/host-engine/docker.sock";
@@ -1214,6 +1218,33 @@ impl DockerFoundationProvider {
                 "engine authority is not exactly bound to the selected Docker target",
             ));
         }
+        if request.runtime_security.validate().is_err() || !gpu_intents_are_valid(&request.gpus) {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrContractMismatch,
+                "runtime-security or GPU intent does not match the closed Docker contract",
+            ));
+        }
+        if matches!(
+            request.runtime_security.seccomp,
+            DockerSeccompIntent::Custom { .. }
+        ) {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "custom seccomp requires an exact profile projection that is not available in this provider build",
+            ));
+        }
+        if request.runtime_security.user_namespace == DockerUserNamespaceIntent::Private {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "a private user namespace cannot be discovered and inspected exactly in this provider build",
+            ));
+        }
+        if !request.gpus.is_empty() {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "GPU discovery and opaque device binding are not available in this provider build",
+            ));
+        }
         if request.engine_authority.host().access() == DockerHostEngineAccess::Mediated {
             return Ok(Handled::unsupported(
                 FoundationRejectionCode::DkrCapabilityUnsupported,
@@ -1241,6 +1272,12 @@ impl DockerFoundationProvider {
             return Ok(Handled::unsupported(
                 FoundationRejectionCode::DkrCapabilityUnsupported,
                 "a verified restricted network plan cannot expose host-engine authority",
+            ));
+        }
+        if networked.is_some() && !request.runtime_security.is_restrictive() {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "a verified restricted network plan requires the exact restrictive runtime-security baseline",
             ));
         }
         let Some(plan) = request.workspace.local_plan() else {
@@ -3121,16 +3158,13 @@ impl DockerFoundationProvider {
         } else {
             arguments.extend(strings([
                 "--network",
-                "none",
+                runtime_network_mode(&expected.runtime_security),
                 "--restart",
                 "no",
-                "--cap-drop",
-                "ALL",
-                "--security-opt",
-                "no-new-privileges",
                 "--user",
                 expected.runtime_user.as_str(),
             ]));
+            append_runtime_security_arguments(&mut arguments, &expected.runtime_security);
         }
         if expected.engine_authority.host().access() == DockerHostEngineAccess::Raw {
             if expected.private_engine.is_none() {
@@ -3992,6 +4026,8 @@ struct ExpectedWorkspace {
     image: crate::ContainerImage,
     runtime_user: Id,
     engine_authority: crate::DockerEngineAuthorityRequest,
+    runtime_security: DockerRuntimeSecurityIntent,
+    gpus: Vec<DockerGpuIntent>,
     target_fingerprint: Digest,
     provider_id: Id,
     volume_name: String,
@@ -4149,6 +4185,8 @@ impl ExpectedWorkspace {
             image: request.image.clone(),
             runtime_user: request.runtime_user.clone(),
             engine_authority: request.engine_authority.clone(),
+            runtime_security: request.runtime_security.clone(),
+            gpus: request.gpus.clone(),
             target_fingerprint: target.fingerprint().clone(),
             provider_id,
             volume_name,
@@ -4199,9 +4237,10 @@ impl ExpectedWorkspace {
                     )
             }
             None => {
-                observed.host_config.network_mode == "none"
-                    && observed.config.user == self.runtime_user.as_str()
-                    && observed.host_config.is_restrictive_baseline()
+                observed.config.user == self.runtime_user.as_str()
+                    && observed
+                        .host_config
+                        .runtime_security_matches(&self.runtime_security)
                     && observed.host_config.dns.is_empty()
                     && observed.host_config.dns_options.is_empty()
                     && observed.host_config.dns_search.is_empty()
@@ -4271,6 +4310,8 @@ impl ExpectedWorkspace {
             image: self.image.clone(),
             runtime_user: self.runtime_user.clone(),
             engine_authority: self.engine_authority.clone(),
+            runtime_security: self.runtime_security.clone(),
+            gpus: self.gpus.clone(),
             volume_name: self.volume_name.clone(),
             container_name: self.container_name.clone(),
             volume_ownership: ownership_proof(&self.provider_id, &self.volume_name, &volume.labels),
@@ -4369,6 +4410,18 @@ fn common_labels(
                 .expect("validated private-engine intent is canonical JSON")
                 .to_string(),
         ),
+        (
+            LABEL_RUNTIME_SECURITY.to_owned(),
+            digest_json(&request.runtime_security)
+                .expect("validated runtime-security intent is canonical JSON")
+                .to_string(),
+        ),
+        (
+            LABEL_GPUS.to_owned(),
+            digest_json(&request.gpus)
+                .expect("validated GPU intent is canonical JSON")
+                .to_string(),
+        ),
         (LABEL_PLAN.to_owned(), plan_digest.to_string()),
         (LABEL_INTENT.to_owned(), metadata.intent_digest.to_string()),
         (
@@ -4380,6 +4433,78 @@ fn common_labels(
             metadata.idempotency_key.to_string(),
         ),
     ])
+}
+
+fn gpu_intents_are_valid(gpus: &[DockerGpuIntent]) -> bool {
+    let mut grant_ids = BTreeSet::new();
+    gpus.iter()
+        .all(|gpu| gpu.validate().is_ok() && grant_ids.insert(gpu.grant_id.clone()))
+}
+
+fn runtime_network_mode(intent: &DockerRuntimeSecurityIntent) -> &'static str {
+    if intent
+        .host_namespaces
+        .contains(&DockerHostNamespace::Network)
+    {
+        "host"
+    } else {
+        "none"
+    }
+}
+
+fn append_runtime_security_arguments(
+    arguments: &mut Vec<String>,
+    intent: &DockerRuntimeSecurityIntent,
+) {
+    if intent.privileged {
+        arguments.push("--privileged".to_owned());
+    }
+    if intent.no_new_privileges {
+        arguments.extend(strings(["--security-opt", "no-new-privileges"]));
+    }
+    for capability in &intent.capability_drop {
+        arguments.extend(strings(["--cap-drop", capability]));
+    }
+    for capability in &intent.capability_add {
+        arguments.extend(strings(["--cap-add", capability]));
+    }
+    if intent.sys_ptrace {
+        arguments.extend(strings(["--cap-add", "SYS_PTRACE"]));
+    }
+    match intent.seccomp {
+        DockerSeccompIntent::RuntimeDefault => {}
+        DockerSeccompIntent::Unconfined { acknowledged: true } => {
+            arguments.extend(strings(["--security-opt", "seccomp=unconfined"]));
+        }
+        DockerSeccompIntent::Unconfined {
+            acknowledged: false,
+        }
+        | DockerSeccompIntent::Custom { .. } => {
+            debug_assert!(
+                false,
+                "unsupported seccomp intent passed provider preflight"
+            );
+        }
+    }
+    match intent.user_namespace {
+        DockerUserNamespaceIntent::RuntimeDefault => {}
+        DockerUserNamespaceIntent::Host => arguments.extend(strings(["--userns", "host"])),
+        DockerUserNamespaceIntent::Private => {
+            debug_assert!(
+                false,
+                "unsupported private user namespace passed provider preflight"
+            );
+        }
+    }
+    for namespace in &intent.host_namespaces {
+        match namespace {
+            DockerHostNamespace::Network => {}
+            DockerHostNamespace::Pid => arguments.extend(strings(["--pid", "host"])),
+            DockerHostNamespace::Ipc => arguments.extend(strings(["--ipc", "host"])),
+            DockerHostNamespace::Uts => arguments.extend(strings(["--uts", "host"])),
+            DockerHostNamespace::Cgroup => arguments.extend(strings(["--cgroupns", "host"])),
+        }
+    }
 }
 
 fn labels_for(common: &BTreeMap<String, String>, resource_kind: &str) -> BTreeMap<String, String> {
@@ -4417,9 +4542,9 @@ fn recorded_labels_match(
 ) -> bool {
     let labels = spacesuit_labels(labels);
     let expected_len = if resource_kind == "environment-network" {
-        15
+        17
     } else {
-        14
+        16
     };
     let fixed = [
         (LABEL_OWNER, recorded.owner_id.as_str()),
@@ -4450,6 +4575,12 @@ fn recorded_labels_match(
                 .as_ref()
                 .map(|resources| &resources.plan);
             digest_json(&plan).is_ok_and(|expected| value == expected.as_str())
+        })
+        && labels.get(LABEL_RUNTIME_SECURITY).is_some_and(|value| {
+            digest_json(&recorded.runtime_security).is_ok_and(|expected| value == expected.as_str())
+        })
+        && labels.get(LABEL_GPUS).is_some_and(|value| {
+            digest_json(&recorded.gpus).is_ok_and(|expected| value == expected.as_str())
         })
         && [LABEL_OPERATION, LABEL_IDEMPOTENCY]
             .iter()
@@ -4489,9 +4620,10 @@ fn recorded_matches_container(
                 && observed.network_settings.networks.contains_key(network)
         }
         None => {
-            observed.host_config.network_mode == "none"
-                && observed.config.user == recorded.runtime_user.as_str()
-                && observed.host_config.is_restrictive_baseline()
+            observed.config.user == recorded.runtime_user.as_str()
+                && observed
+                    .host_config
+                    .runtime_security_matches(&recorded.runtime_security)
                 && observed.host_config.dns.is_empty()
                 && observed.host_config.dns_options.is_empty()
                 && observed.host_config.dns_search.is_empty()
@@ -5224,7 +5356,7 @@ struct ContainerHostConfig {
     pid_mode: String,
     #[serde(default)]
     ipc_mode: String,
-    #[serde(default)]
+    #[serde(rename = "UTSMode", default)]
     uts_mode: String,
     #[serde(default)]
     userns_mode: String,
@@ -5276,6 +5408,62 @@ impl ContainerHostConfig {
             && self.links.is_empty()
             && self.security_opt.len() == 1
             && self.security_opt[0].eq_ignore_ascii_case("no-new-privileges")
+            && !self.auto_remove
+            && self.restart_policy.is_disabled()
+    }
+
+    fn runtime_security_matches(&self, intent: &DockerRuntimeSecurityIntent) -> bool {
+        let mut expected_capability_add = intent.capability_add.clone();
+        if intent.sys_ptrace {
+            expected_capability_add.insert("SYS_PTRACE".to_owned());
+        }
+        let Some(observed_capability_add) = normalized_capabilities(&self.cap_add) else {
+            return false;
+        };
+        let Some(observed_capability_drop) = normalized_capabilities(&self.cap_drop) else {
+            return false;
+        };
+        let mut expected_security_options = BTreeSet::new();
+        if intent.no_new_privileges {
+            expected_security_options.insert("no-new-privileges".to_owned());
+        }
+        if matches!(
+            intent.seccomp,
+            DockerSeccompIntent::Unconfined { acknowledged: true }
+        ) {
+            expected_security_options.insert("seccomp=unconfined".to_owned());
+        }
+        let Some(observed_security_options) =
+            normalized_security_options(&self.security_opt, intent.privileged)
+        else {
+            return false;
+        };
+        self.network_mode == runtime_network_mode(intent)
+            && self.privileged == intent.privileged
+            && !self.readonly_rootfs
+            && observed_capability_add == expected_capability_add
+            && observed_capability_drop == intent.capability_drop
+            && is_host_namespace(&self.pid_mode)
+                == intent.host_namespaces.contains(&DockerHostNamespace::Pid)
+            && is_host_namespace(&self.ipc_mode)
+                == intent.host_namespaces.contains(&DockerHostNamespace::Ipc)
+            && is_host_namespace(&self.uts_mode)
+                == intent.host_namespaces.contains(&DockerHostNamespace::Uts)
+            && match intent.user_namespace {
+                DockerUserNamespaceIntent::RuntimeDefault => !is_host_namespace(&self.userns_mode),
+                DockerUserNamespaceIntent::Host => is_host_namespace(&self.userns_mode),
+                DockerUserNamespaceIntent::Private => false,
+            }
+            && is_host_namespace(&self.cgroupns_mode)
+                == intent
+                    .host_namespaces
+                    .contains(&DockerHostNamespace::Cgroup)
+            && self.devices.is_empty()
+            && self.device_requests.is_empty()
+            && self.device_cgroup_rules.is_empty()
+            && self.binds.is_empty()
+            && self.links.is_empty()
+            && observed_security_options == expected_security_options
             && !self.auto_remove
             && self.restart_policy.is_disabled()
     }
@@ -5380,6 +5568,36 @@ impl ContainerHostConfig {
     }
 }
 
+fn normalized_capabilities(values: &[String]) -> Option<BTreeSet<String>> {
+    let normalized = values
+        .iter()
+        .map(|value| {
+            value
+                .strip_prefix("CAP_")
+                .unwrap_or(value)
+                .to_ascii_uppercase()
+        })
+        .collect::<BTreeSet<_>>();
+    (normalized.len() == values.len()).then_some(normalized)
+}
+
+fn normalized_security_options(values: &[String], privileged: bool) -> Option<BTreeSet<String>> {
+    let mut normalized = BTreeSet::new();
+    for value in values {
+        let value = value.to_ascii_lowercase();
+        let canonical = match value.as_str() {
+            "no-new-privileges" | "no-new-privileges:true" => "no-new-privileges",
+            "seccomp=unconfined" => "seccomp=unconfined",
+            "label=disable" | "apparmor=unconfined" if privileged => continue,
+            _ => return None,
+        };
+        if !normalized.insert(canonical.to_owned()) {
+            return None;
+        }
+    }
+    Some(normalized)
+}
+
 fn matches_capability(observed: &str, expected: &str) -> bool {
     observed.eq_ignore_ascii_case(expected)
         || observed
@@ -5478,7 +5696,7 @@ where
 #[cfg(test)]
 mod tests {
     use std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         sync::{Arc, Mutex},
     };
 
@@ -5493,9 +5711,12 @@ mod tests {
 
     use crate::{
         ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability,
-        DockerFoundationRequest, DockerFoundationResponse, DockerHostEngineEndpointIdentity,
-        DockerHostEngineRequest, DockerPrivateEnginePlan, DockerPrivateEngineRequest,
-        DockerProduct, DockerTarget, EnsureWorkspaceRequest, FoundationRejectionCode,
+        DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent,
+        DockerGpuSelection, DockerGpuVendor, DockerHostEngineEndpointIdentity,
+        DockerHostEngineRequest, DockerHostNamespace, DockerPrivateEnginePlan,
+        DockerPrivateEngineRequest, DockerProduct, DockerRuntimeSecurityIntent,
+        DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureWorkspaceRequest,
+        FoundationRejectionCode,
     };
 
     use super::{
@@ -5847,6 +6068,145 @@ mod tests {
         );
         assert!(!initialize.iter().any(|value| value.contains("C:\\")));
         assert!(!initialize.iter().any(|value| value.contains("/host/")));
+    }
+
+    #[test]
+    fn expanded_runtime_security_is_rendered_and_inspected_exactly() {
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let runtime_security = DockerRuntimeSecurityIntent {
+            privileged: true,
+            no_new_privileges: false,
+            capability_add: BTreeSet::from(["NET_ADMIN".to_owned()]),
+            capability_drop: BTreeSet::from(["ALL".to_owned()]),
+            seccomp: DockerSeccompIntent::Unconfined { acknowledged: true },
+            user_namespace: DockerUserNamespaceIntent::Host,
+            host_namespaces: BTreeSet::from([
+                DockerHostNamespace::Network,
+                DockerHostNamespace::Pid,
+                DockerHostNamespace::Ipc,
+                DockerHostNamespace::Uts,
+                DockerHostNamespace::Cgroup,
+            ]),
+            sys_ptrace: true,
+        };
+        let request = ensure_request(PreparedWorkspace::Local(local_plan.clone()))
+            .with_runtime_security(runtime_security.clone())
+            .unwrap();
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(RecordingRunner(Arc::clone(&calls))),
+        );
+        assert!(provider.create_primary_container(&expected).is_err());
+        let calls = calls.lock().unwrap();
+        let create = &calls[0];
+        for pair in [
+            ["--network", "host"],
+            ["--cap-drop", "ALL"],
+            ["--cap-add", "NET_ADMIN"],
+            ["--cap-add", "SYS_PTRACE"],
+            ["--security-opt", "seccomp=unconfined"],
+            ["--userns", "host"],
+            ["--pid", "host"],
+            ["--ipc", "host"],
+            ["--uts", "host"],
+            ["--cgroupns", "host"],
+        ] {
+            assert!(create.windows(2).any(|actual| actual == pair));
+        }
+        assert!(create.iter().any(|value| value == "--privileged"));
+        assert!(!create.iter().any(|value| value == "no-new-privileges"));
+
+        let mut observed = ContainerHostConfig {
+            network_mode: "host".to_owned(),
+            privileged: true,
+            cap_add: vec!["CAP_NET_ADMIN".to_owned(), "SYS_PTRACE".to_owned()],
+            cap_drop: vec!["ALL".to_owned()],
+            pid_mode: "host".to_owned(),
+            ipc_mode: "host".to_owned(),
+            uts_mode: "host".to_owned(),
+            userns_mode: "host".to_owned(),
+            cgroupns_mode: "host".to_owned(),
+            security_opt: vec!["seccomp=unconfined".to_owned(), "label=disable".to_owned()],
+            ..ContainerHostConfig::default()
+        };
+        assert!(observed.runtime_security_matches(&runtime_security));
+        observed.cap_add.push("SYS_ADMIN".to_owned());
+        assert!(!observed.runtime_security_matches(&runtime_security));
+    }
+
+    #[test]
+    fn unsupported_custom_seccomp_and_gpu_fail_before_docker_mutation() {
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+
+        let mut custom_seccomp = DockerRuntimeSecurityIntent::restrictive();
+        custom_seccomp.seccomp = DockerSeccompIntent::Custom {
+            profile_digest: Digest::of_text("custom-seccomp"),
+        };
+        let custom_request = ensure_request(PreparedWorkspace::Local(local_plan.clone()))
+            .with_runtime_security(custom_seccomp)
+            .unwrap();
+        let custom_calls = Arc::new(Mutex::new(Vec::new()));
+        let mut custom_provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(RecordingRunner(Arc::clone(&custom_calls))),
+        );
+        let custom_response = custom_provider
+            .invoke(ProviderRequest {
+                operation_id: Id::new("operation-custom-seccomp").unwrap(),
+                idempotency_key: Id::new("idempotency-custom-seccomp").unwrap(),
+                intent_digest: Digest::of_text("custom-seccomp"),
+                payload: DockerFoundationRequest::EnsureWorkspace(custom_request),
+            })
+            .unwrap();
+        assert_eq!(custom_response.status, ProviderStatus::Unsupported);
+        assert!(custom_calls.lock().unwrap().is_empty());
+
+        let gpu_request = ensure_request(PreparedWorkspace::Local(local_plan))
+            .with_gpus(vec![DockerGpuIntent {
+                grant_id: Id::new("gpu-grant-1").unwrap(),
+                vendor: DockerGpuVendor::Nvidia,
+                selection: DockerGpuSelection::All,
+                functions: BTreeSet::from([DockerGpuFunction::Compute]),
+            }])
+            .unwrap();
+        let gpu_calls = Arc::new(Mutex::new(Vec::new()));
+        let mut gpu_provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(RecordingRunner(Arc::clone(&gpu_calls))),
+        );
+        let gpu_response = gpu_provider
+            .invoke(ProviderRequest {
+                operation_id: Id::new("operation-gpu").unwrap(),
+                idempotency_key: Id::new("idempotency-gpu").unwrap(),
+                intent_digest: Digest::of_text("gpu"),
+                payload: DockerFoundationRequest::EnsureWorkspace(gpu_request),
+            })
+            .unwrap();
+        assert_eq!(gpu_response.status, ProviderStatus::Unsupported);
+        assert!(gpu_calls.lock().unwrap().is_empty());
     }
 
     #[test]

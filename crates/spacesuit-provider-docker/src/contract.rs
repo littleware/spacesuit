@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{collections::BTreeSet, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +49,167 @@ pub enum DockerHostArchitecture {
 pub enum DockerDaemonMode {
     Rootless,
     Rootful,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(
+    tag = "mode",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum DockerSeccompIntent {
+    RuntimeDefault,
+    Unconfined { acknowledged: bool },
+    Custom { profile_digest: Digest },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerUserNamespaceIntent {
+    RuntimeDefault,
+    Private,
+    Host,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerHostNamespace {
+    Network,
+    Pid,
+    Ipc,
+    Uts,
+    Cgroup,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerRuntimeSecurityIntent {
+    pub privileged: bool,
+    pub no_new_privileges: bool,
+    pub capability_add: BTreeSet<String>,
+    pub capability_drop: BTreeSet<String>,
+    pub seccomp: DockerSeccompIntent,
+    pub user_namespace: DockerUserNamespaceIntent,
+    pub host_namespaces: BTreeSet<DockerHostNamespace>,
+    pub sys_ptrace: bool,
+}
+
+impl DockerRuntimeSecurityIntent {
+    #[must_use]
+    pub fn restrictive() -> Self {
+        Self {
+            privileged: false,
+            no_new_privileges: true,
+            capability_add: BTreeSet::new(),
+            capability_drop: BTreeSet::from(["ALL".to_owned()]),
+            seccomp: DockerSeccompIntent::RuntimeDefault,
+            user_namespace: DockerUserNamespaceIntent::RuntimeDefault,
+            host_namespaces: BTreeSet::new(),
+            sys_ptrace: false,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        let capabilities_are_valid =
+            self.capability_add.iter().all(|name| {
+                linux_capability(name) && !matches!(name.as_str(), "ALL" | "SYS_PTRACE")
+            }) && self
+                .capability_drop
+                .iter()
+                .all(|name| linux_capability(name))
+                && self.capability_add.is_disjoint(&self.capability_drop);
+        let seccomp_is_valid = !matches!(
+            self.seccomp,
+            DockerSeccompIntent::Unconfined {
+                acknowledged: false
+            }
+        );
+        if capabilities_are_valid && seccomp_is_valid {
+            Ok(())
+        } else {
+            Err(HostControlError::invalid(
+                "runtime-security intent contains an invalid, conflicting, or unacknowledged value",
+            ))
+        }
+    }
+
+    #[must_use]
+    pub fn is_restrictive(&self) -> bool {
+        self == &Self::restrictive()
+    }
+}
+
+impl Default for DockerRuntimeSecurityIntent {
+    fn default() -> Self {
+        Self::restrictive()
+    }
+}
+
+fn linux_capability(value: &str) -> bool {
+    let mut characters = value.chars();
+    characters
+        .next()
+        .is_some_and(|first| first.is_ascii_uppercase())
+        && characters.all(|character| {
+            character.is_ascii_uppercase() || character.is_ascii_digit() || character == '_'
+        })
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerGpuVendor {
+    Nvidia,
+    Amd,
+    Intel,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(
+    tag = "mode",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum DockerGpuSelection {
+    All,
+    Specific { device_handles: BTreeSet<Id> },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerGpuFunction {
+    Compute,
+    Utility,
+    Graphics,
+    Video,
+    Display,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerGpuIntent {
+    pub grant_id: Id,
+    pub vendor: DockerGpuVendor,
+    pub selection: DockerGpuSelection,
+    pub functions: BTreeSet<DockerGpuFunction>,
+}
+
+impl DockerGpuIntent {
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        if self.functions.is_empty()
+            || matches!(
+                &self.selection,
+                DockerGpuSelection::Specific { device_handles } if device_handles.is_empty()
+            )
+        {
+            Err(HostControlError::invalid(
+                "GPU intent requires functions and a nonempty specific selection",
+            ))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -563,6 +724,8 @@ pub struct EnsureWorkspaceRequest {
     pub workspace: PreparedWorkspace,
     pub engine_authority: DockerEngineAuthorityRequest,
     pub private_engine: Option<DockerPrivateEnginePlan>,
+    pub runtime_security: DockerRuntimeSecurityIntent,
+    pub gpus: Vec<DockerGpuIntent>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -635,6 +798,8 @@ impl EnsureWorkspaceRequest {
             workspace,
             engine_authority: DockerEngineAuthorityRequest::strict(),
             private_engine: None,
+            runtime_security: DockerRuntimeSecurityIntent::restrictive(),
+            gpus: Vec::new(),
         })
     }
 
@@ -667,6 +832,29 @@ impl EnsureWorkspaceRequest {
             target,
         )?;
         self.private_engine = Some(private_engine);
+        Ok(self)
+    }
+
+    pub fn with_runtime_security(
+        mut self,
+        runtime_security: DockerRuntimeSecurityIntent,
+    ) -> Result<Self, HostControlError> {
+        runtime_security.validate()?;
+        self.runtime_security = runtime_security;
+        Ok(self)
+    }
+
+    pub fn with_gpus(mut self, gpus: Vec<DockerGpuIntent>) -> Result<Self, HostControlError> {
+        let mut grant_ids = BTreeSet::new();
+        for gpu in &gpus {
+            gpu.validate()?;
+            if !grant_ids.insert(gpu.grant_id.clone()) {
+                return Err(HostControlError::invalid(
+                    "GPU grant identities must be unique",
+                ));
+            }
+        }
+        self.gpus = gpus;
         Ok(self)
     }
 }
@@ -808,6 +996,10 @@ pub struct DockerResourceSet {
     pub image: ContainerImage,
     pub runtime_user: Id,
     pub engine_authority: DockerEngineAuthorityRequest,
+    #[serde(default)]
+    pub runtime_security: DockerRuntimeSecurityIntent,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpus: Vec<DockerGpuIntent>,
     pub volume_name: String,
     pub container_name: String,
     pub volume_ownership: OwnershipProof,
@@ -902,10 +1094,15 @@ pub enum DockerFoundationResponse {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use spacesuit_core::{configuration::Digest, host_control::Id};
+
     use super::{
-        ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability,
-        DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerPrivateEnginePlan,
-        DockerPrivateEngineRequest, DockerProduct, DockerTarget,
+        ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability, DockerGpuFunction,
+        DockerGpuIntent, DockerGpuSelection, DockerGpuVendor, DockerHostEngineEndpointIdentity,
+        DockerHostEngineRequest, DockerPrivateEnginePlan, DockerPrivateEngineRequest,
+        DockerProduct, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
     };
 
     #[test]
@@ -972,5 +1169,76 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn runtime_security_contract_defaults_restrictively_and_rejects_smuggled_authority() {
+        let restrictive = DockerRuntimeSecurityIntent::default();
+        assert!(restrictive.is_restrictive());
+        assert!(restrictive.validate().is_ok());
+        assert_eq!(
+            serde_json::to_value(&restrictive).unwrap(),
+            serde_json::json!({
+                "privileged": false,
+                "noNewPrivileges": true,
+                "capabilityAdd": [],
+                "capabilityDrop": ["ALL"],
+                "seccomp": {"mode": "runtime-default"},
+                "userNamespace": "runtime-default",
+                "hostNamespaces": [],
+                "sysPtrace": false
+            })
+        );
+
+        for capability in ["ALL", "SYS_PTRACE", "net_admin", "1CAP", "_CAP", ""] {
+            let mut invalid = restrictive.clone();
+            invalid.capability_add.insert(capability.to_owned());
+            assert!(invalid.validate().is_err(), "accepted {capability:?}");
+        }
+        let mut conflicting = restrictive.clone();
+        conflicting.capability_add.insert("NET_ADMIN".to_owned());
+        conflicting.capability_drop.insert("NET_ADMIN".to_owned());
+        assert!(conflicting.validate().is_err());
+
+        let mut unacknowledged = restrictive;
+        unacknowledged.seccomp = DockerSeccompIntent::Unconfined {
+            acknowledged: false,
+        };
+        assert!(unacknowledged.validate().is_err());
+
+        let custom = DockerSeccompIntent::Custom {
+            profile_digest: Digest::of_text("profile"),
+        };
+        let custom = serde_json::to_value(custom).unwrap();
+        assert!(custom.get("profileDigest").is_some());
+        assert!(custom.get("profile_digest").is_none());
+    }
+
+    #[test]
+    fn gpu_contract_requires_unique_nonempty_grants_without_raw_device_ids() {
+        let grant = DockerGpuIntent {
+            grant_id: Id::new("gpu-grant-1").unwrap(),
+            vendor: DockerGpuVendor::Nvidia,
+            selection: DockerGpuSelection::Specific {
+                device_handles: BTreeSet::from([Id::new("opaque-device-1").unwrap()]),
+            },
+            functions: BTreeSet::from([DockerGpuFunction::Compute, DockerGpuFunction::Utility]),
+        };
+        assert!(grant.validate().is_ok());
+        let serialized = serde_json::to_value(&grant).unwrap();
+        assert_eq!(
+            serialized["selection"]["deviceHandles"][0],
+            "opaque-device-1"
+        );
+        assert!(serialized.get("deviceIds").is_none());
+
+        let mut empty_selection = grant.clone();
+        empty_selection.selection = DockerGpuSelection::Specific {
+            device_handles: BTreeSet::new(),
+        };
+        assert!(empty_selection.validate().is_err());
+        let mut empty_functions = grant;
+        empty_functions.functions.clear();
+        assert!(empty_functions.validate().is_err());
     }
 }
