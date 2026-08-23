@@ -1224,6 +1224,12 @@ impl DockerFoundationProvider {
                 "runtime-security or GPU intent does not match the closed Docker contract",
             ));
         }
+        if !runtime_security_is_supported(&request.runtime_security) {
+            return Ok(Handled::unsupported(
+                FoundationRejectionCode::DkrCapabilityUnsupported,
+                "the selected Docker provider cannot realize and inspect the requested runtime-security combination exactly",
+            ));
+        }
         if matches!(
             request.runtime_security.seccomp,
             DockerSeccompIntent::Custom { .. }
@@ -4452,6 +4458,69 @@ fn runtime_network_mode(intent: &DockerRuntimeSecurityIntent) -> &'static str {
     }
 }
 
+fn runtime_security_is_supported(intent: &DockerRuntimeSecurityIntent) -> bool {
+    let capabilities_are_supported = intent
+        .capability_add
+        .iter()
+        .chain(intent.capability_drop.iter())
+        .all(|capability| known_linux_capability(capability));
+    let privileged_is_explicit = !intent.privileged
+        || (!intent.no_new_privileges
+            && matches!(
+                intent.seccomp,
+                DockerSeccompIntent::Unconfined { acknowledged: true }
+            ));
+    capabilities_are_supported && privileged_is_explicit
+}
+
+fn known_linux_capability(value: &str) -> bool {
+    matches!(
+        value,
+        "ALL"
+            | "AUDIT_CONTROL"
+            | "AUDIT_READ"
+            | "AUDIT_WRITE"
+            | "BLOCK_SUSPEND"
+            | "BPF"
+            | "CHECKPOINT_RESTORE"
+            | "CHOWN"
+            | "DAC_OVERRIDE"
+            | "DAC_READ_SEARCH"
+            | "FOWNER"
+            | "FSETID"
+            | "IPC_LOCK"
+            | "IPC_OWNER"
+            | "KILL"
+            | "LEASE"
+            | "LINUX_IMMUTABLE"
+            | "MAC_ADMIN"
+            | "MAC_OVERRIDE"
+            | "MKNOD"
+            | "NET_ADMIN"
+            | "NET_BIND_SERVICE"
+            | "NET_BROADCAST"
+            | "NET_RAW"
+            | "PERFMON"
+            | "SETFCAP"
+            | "SETGID"
+            | "SETPCAP"
+            | "SETUID"
+            | "SYS_ADMIN"
+            | "SYS_BOOT"
+            | "SYS_CHROOT"
+            | "SYS_MODULE"
+            | "SYS_NICE"
+            | "SYS_PACCT"
+            | "SYS_PTRACE"
+            | "SYS_RAWIO"
+            | "SYS_RESOURCE"
+            | "SYS_TIME"
+            | "SYS_TTY_CONFIG"
+            | "SYSLOG"
+            | "WAKE_ALARM"
+    )
+}
+
 fn append_runtime_security_arguments(
     arguments: &mut Vec<String>,
     intent: &DockerRuntimeSecurityIntent,
@@ -6096,6 +6165,7 @@ mod tests {
             ]),
             sys_ptrace: true,
         };
+        assert!(super::runtime_security_is_supported(&runtime_security));
         let request = ensure_request(PreparedWorkspace::Local(local_plan.clone()))
             .with_runtime_security(runtime_security.clone())
             .unwrap();
@@ -6148,6 +6218,18 @@ mod tests {
         assert!(observed.runtime_security_matches(&runtime_security));
         observed.cap_add.push("SYS_ADMIN".to_owned());
         assert!(!observed.runtime_security_matches(&runtime_security));
+
+        let mut unknown_capability = DockerRuntimeSecurityIntent::restrictive();
+        unknown_capability
+            .capability_add
+            .insert("FUTURE_CAP".to_owned());
+        assert!(unknown_capability.validate().is_ok());
+        assert!(!super::runtime_security_is_supported(&unknown_capability));
+        let mut implicit_privileged_widening = DockerRuntimeSecurityIntent::restrictive();
+        implicit_privileged_widening.privileged = true;
+        assert!(!super::runtime_security_is_supported(
+            &implicit_privileged_widening
+        ));
     }
 
     #[test]
