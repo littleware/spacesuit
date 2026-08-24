@@ -122,6 +122,13 @@ Most secret sources use a declared file, environment name, stdin binding,
 manager entry, or typed generator, not embedded in YAML. They are delivered
 through restrictive opaque channels only after environment and network checks.
 
+Radio's two host-controller Slack tokens are an explicit exception. Their
+closed YAML settings accept a literal or recommended `env://`/`op://`
+reference. Spacesuit redacts them before configuration identity and plan
+construction, resolves them only during local Radio enablement, and stores the
+result in the native OS credential store. Literal values remain plaintext in
+the owner file and therefore should not be committed.
+
 A registered owner-local command is also an explicit secret source. It runs
 only in the trusted host controller as typed argv without a shell, after local
 preview and one-use owner consent. It requires zero exit, enforces positive
@@ -130,9 +137,11 @@ discards stderr.
 
 Secret values and low-entropy secret hashes are excluded from plans, command
 arguments, logs, metrics, traces, images, build caches, provenance, generated
-project files, diagnostic bundles, and default exports. Refresh is one-way and
-atomic. The workload may use a granted secret, so destination and identity
-scope still matter.
+project files, diagnostic bundles, and default exports. The only authored-file
+exception is an owner-selected literal Radio token in `spacesuit.yaml`; it is
+never emitted into generated content. Refresh is one-way and atomic. The
+workload may use a granted secret, so destination and identity scope still
+matter.
 
 ## State and destructive safety
 

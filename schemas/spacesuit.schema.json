@@ -2557,8 +2557,23 @@
       "additionalProperties": false,
       "required": ["enabled"],
       "properties": {
-        "enabled": { "type": "boolean" }
-      }
+        "enabled": { "type": "boolean" },
+        "slack": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["appToken", "botToken"],
+          "properties": {
+            "appToken": { "type": "string", "minLength": 7, "maxLength": 4096 },
+            "botToken": { "type": "string", "minLength": 7, "maxLength": 4096 }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "enabled": { "const": false } }, "required": ["enabled"] },
+          "then": { "not": { "required": ["slack"] } }
+        }
+      ]
     },
     "CapabilitiesTree": {
       "type": "object",

@@ -155,7 +155,7 @@ with no container port publication or general forwarding path.
 
 | Command | Scope | Effect |
 | --- | --- | --- |
-| `spacesuit radio enable [--start-at-login]` | Global | Record the fixed Slack plaintext disclosure and host OS-credential-store handles; optionally install a no-elevation current-user login entry. |
+| `spacesuit radio enable [--start-at-login]` | Global (reads current configuration) | Resolve its literal, `env://`, or `op://` Slack token settings without prompting, store them under the declared host OS-credential handles, record the fixed plaintext disclosure, and optionally install a no-elevation current-user login entry. |
 | `spacesuit radio start` | Global | Start the user-scoped connector and establish a healthy outbound provider connection. |
 | `spacesuit radio pair-begin` | Global | Create a cryptographically random, one-use 12-character challenge that expires after five minutes. |
 | `spacesuit radio pair-confirm` | Global | Locally review and atomically confirm the one immutable Slack installation, owner, and private non-Connect channel candidate. |
