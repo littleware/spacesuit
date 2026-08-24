@@ -156,7 +156,7 @@ with no container port publication or general forwarding path.
 
 | Command | Scope | Effect |
 | --- | --- | --- |
-| `spacesuit radio enable` | Global | Record the fixed Slack plaintext disclosure and host OS-credential-store handles. |
+| `spacesuit radio enable [--start-at-login]` | Global | Record the fixed Slack plaintext disclosure and host OS-credential-store handles; optionally install a no-elevation current-user login entry. |
 | `spacesuit radio start` | Global | Start the user-scoped connector and establish a healthy outbound provider connection. |
 | `spacesuit radio pair-begin` | Global | Create a cryptographically random, one-use 12-character challenge that expires after five minutes. |
 | `spacesuit radio pair-confirm` | Global | Locally review and atomically confirm the one immutable Slack installation, owner, and private non-Connect channel candidate. |
@@ -166,7 +166,8 @@ with no container port publication or general forwarding path.
 | `spacesuit radio stop` | Global | Stop the connector without deleting retained Radio state. |
 | `spacesuit radio disable` | Global | Disable dispatch while retaining owned state and its OS-stored content key. |
 | `spacesuit radio panic` | Global | Close provider routes, reject queued dispatch, cancel Radio-owned work where safe, and require local re-enable. |
-| `spacesuit radio uninstall` | Global | Revoke provider credentials, delete the content key, and remove only authorized owned Radio state. |
+| `spacesuit radio uninstall preview` | Global | Without mutation, inventory the exact credentials, login entry, and proven-owned Radio files and issue an authorization bound to that inventory. |
+| `spacesuit radio uninstall apply --authorization <id>` | Global | If the service is stopped and the preview is unchanged, remove login autostart, revoke credentials, destroy the content key, and remove only the revalidated files. |
 
 Only `bind` consumes an accepted environment-plan fingerprint; `bind` and
 `unbind` are the only environment-scoped Radio actions. Only `uninstall`
@@ -182,7 +183,7 @@ Handoff requires no active turn or pending app-server request.
 ## Destructive authorization
 
 `remove`, `reset`, `recreate`, `recover apply`, `gc apply`, `update apply`,
-`update rollback`, and `radio uninstall` require authorization bound to the
+`update rollback`, and `radio uninstall apply` require authorization bound to the
 exact operation, scope, accepted plan where applicable, and current candidate
 set. A noninteractive request without that authorization returns a refusal and
 performs zero mutation. Authorization for another operation or a changed

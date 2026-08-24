@@ -15,11 +15,16 @@ clap.workspace = true
 clap_complete.workspace = true
 dirs.workspace = true
 jiff.workspace = true
+rpassword.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 spacesuit-core = { path = "../spacesuit-core" }
 spacesuit-provider-docker = { path = "../spacesuit-provider-docker" }
+spacesuit-radio = { path = "../spacesuit-radio" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+winreg = "0.55.0"
 
 [[bin]]
 name = "spacesuit-setup"

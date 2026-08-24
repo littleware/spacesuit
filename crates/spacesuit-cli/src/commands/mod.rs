@@ -3,6 +3,8 @@ mod config;
 mod extensions;
 mod foundation;
 mod headless;
+mod radio;
+mod radio_autostart;
 mod runtime;
 
 use std::fmt;
@@ -71,6 +73,8 @@ enum Command {
     Gc(extensions::operations::GarbageCollectionCommand),
     /// Preview, apply, or roll back a verified compatible release.
     Update(extensions::operations::UpdateCommand),
+    /// Configure and operate the optional outbound-only Slack Radio controller.
+    Radio(radio::RadioCommand),
 }
 
 impl Cli {
@@ -97,6 +101,7 @@ impl Cli {
             Command::Recreate(command) => command.run().map_err(Into::into),
             Command::Gc(command) => command.run().map_err(Into::into),
             Command::Update(command) => command.run().map_err(Into::into),
+            Command::Radio(command) => command.run(),
         }
     }
 
@@ -123,6 +128,7 @@ impl Cli {
             | Command::Recreate(_)
             | Command::Gc(_)
             | Command::Update(_) => None,
+            Command::Radio(_) => None,
         }
     }
 }
@@ -135,6 +141,7 @@ pub enum CommandError {
     Environment(EnvironmentError),
     Projection(ProjectionError),
     Workspace(WorkspaceError),
+    Radio(spacesuit_radio::RadioError),
 }
 
 impl From<ConfigurationError> for CommandError {
@@ -173,6 +180,12 @@ impl From<WorkspaceError> for CommandError {
     }
 }
 
+impl From<spacesuit_radio::RadioError> for CommandError {
+    fn from(value: spacesuit_radio::RadioError) -> Self {
+        Self::Radio(value)
+    }
+}
+
 impl fmt::Display for CommandError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -182,6 +195,7 @@ impl fmt::Display for CommandError {
             Self::Environment(error) => error.fmt(formatter),
             Self::Projection(error) => error.fmt(formatter),
             Self::Workspace(error) => error.fmt(formatter),
+            Self::Radio(error) => error.fmt(formatter),
         }
     }
 }

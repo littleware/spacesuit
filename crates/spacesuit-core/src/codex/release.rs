@@ -149,6 +149,21 @@ impl GithubReleaseSource {
         }
     }
 
+    fn fetch_release(&self, url: &str) -> Result<GithubRelease, ureq::Error> {
+        let mut response = self
+            .agent
+            .get(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "spacesuit")
+            .call()?;
+        response
+            .body_mut()
+            .with_config()
+            .limit(MAX_METADATA_BYTES)
+            .read_json()
+    }
+
     fn cached_path(&self, expected: &Digest, asset_name: &str) -> PathBuf {
         self.cache_root
             .join(&expected.as_str()[7..])
@@ -659,20 +674,21 @@ fn portable_relative_path(path: &Path) -> Option<String> {
 
 impl ReleaseMetadataSource for GithubReleaseSource {
     fn resolve(&mut self, selector: &VersionSelector) -> Result<OfficialRelease, CodexError> {
-        let mut response = self
-            .agent
-            .get(&Self::release_url(selector))
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "spacesuit")
-            .call()
-            .map_err(|_| metadata_error())?;
-        let value: GithubRelease = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_METADATA_BYTES)
-            .read_json()
-            .map_err(|_| metadata_error())?;
+        let value = match self.fetch_release(&Self::release_url(selector)) {
+            Ok(value) => value,
+            Err(error)
+                if matches!(selector, VersionSelector::Exact { .. })
+                    && retryable_release_metadata_error(&error) =>
+            {
+                // GitHub's tag endpoint can transiently time out for a large
+                // release. The latest endpoint is an equivalent source only
+                // when its canonical tag is later verified against the exact
+                // selector by `resolve_official_pair`.
+                self.fetch_release(&Self::release_url(&VersionSelector::Latest))
+                    .map_err(|_| metadata_error())?
+            }
+            Err(_) => return Err(metadata_error()),
+        };
         value.try_into()
     }
 
@@ -1014,6 +1030,13 @@ fn integrity_error() -> CodexError {
 
 fn pair_error(message: &'static str) -> CodexError {
     CodexError::new(CodexErrorCode::PairMismatch, false, message)
+}
+
+fn retryable_release_metadata_error(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::StatusCode(code) => *code == 429 || (500..=599).contains(code),
+        _ => true,
+    }
 }
 
 fn metadata_error() -> CodexError {

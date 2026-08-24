@@ -121,6 +121,20 @@ impl ConfigurationDocument {
             .expect("validated configuration has resolved codex.version")
     }
 
+    /// Whether the sole authored Radio capability is explicitly enabled.
+    #[must_use]
+    pub fn radio_enabled(&self) -> bool {
+        self.resolved_value["capabilities"]["enabled"].as_bool() == Some(true)
+            && self.resolved_value["capabilities"]["radio"]["enabled"].as_bool() == Some(true)
+    }
+
+    /// Whether the owner explicitly enabled verified network control.
+    #[must_use]
+    pub fn network_control_enabled(&self) -> bool {
+        self.resolved_value["capabilities"]["enabled"].as_bool() == Some(true)
+            && self.resolved_value["capabilities"]["network"]["enabled"].as_bool() == Some(true)
+    }
+
     /// Immutable prebuilt environment image selected by this configuration.
     #[must_use]
     pub fn prebuilt_image(&self) -> Option<(&str, &str)> {
@@ -287,6 +301,7 @@ mod tests {
         let document = ConfigurationDocument::from_yaml_bytes(MINIMAL.as_bytes()).unwrap();
         assert_eq!(document.schema_version(), "1");
         assert_eq!(document.project_id(), "example-local");
+        assert!(!document.network_control_enabled());
     }
 
     #[test]
