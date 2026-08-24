@@ -87,7 +87,7 @@ architecture, lifecycle, and trust-boundary diagrams.
 Install a signed Spacesuit artifact from a configured, verified release
 channel and one supported local runtime. Follow the setup guide for
 [macOS](docs/getting-started/macos.md) or
-[Windows 11](docs/getting-started/windows.md).
+[Windows 10](docs/getting-started/windows.md).
 
 Then initialize a project, review what its environment can access, and open
 the official Codex experience:

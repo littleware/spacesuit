@@ -37,7 +37,8 @@ pub enum DockerEndpointKind {
 #[serde(rename_all = "kebab-case")]
 pub enum DockerHostOperatingSystem {
     Macos,
-    Windows11,
+    #[serde(alias = "windows-11")]
+    Windows,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

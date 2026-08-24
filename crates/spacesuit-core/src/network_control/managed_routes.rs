@@ -19,7 +19,8 @@ pub enum CodexArchitecture {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WindowsNativePlatform {
-    Windows11,
+    #[serde(alias = "windows-11")]
+    Windows,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -70,7 +71,7 @@ impl CodexPairKey {
     pub fn windows(release: ExactRelease) -> Self {
         Self::Windows(WindowsCodexPairKey {
             release,
-            native_platform: WindowsNativePlatform::Windows11,
+            native_platform: WindowsNativePlatform::Windows,
             environment_platform: EnvironmentPlatform::Linux,
             architecture: WindowsArchitecture::Amd64,
         })

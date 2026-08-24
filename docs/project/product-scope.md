@@ -35,7 +35,7 @@ turning Spacesuit into a replacement agent UI or hosted service.
 ### Hosts and runtimes
 
 - Native macOS on Apple Silicon and Intel with OrbStack and Docker Desktop.
-- Native Windows 11 x64 with Docker Desktop Linux containers. WSL-only user
+- Native Windows 10 x64 with Docker Desktop Linux containers. WSL-only user
   invocation is not equivalent evidence.
 - Linux environments matching the selected image platforms.
 

@@ -66,8 +66,8 @@ impl VersionSelector {
 pub enum NativePlatform {
     #[serde(rename = "macos")]
     Macos,
-    #[serde(rename = "windows-11")]
-    Windows11,
+    #[serde(rename = "windows", alias = "windows-11")]
+    Windows,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -98,7 +98,7 @@ impl ReleasePairKey {
         native_platform: NativePlatform,
         architecture: Architecture,
     ) -> Result<Self, CodexError> {
-        if native_platform == NativePlatform::Windows11 && architecture != Architecture::Amd64 {
+        if native_platform == NativePlatform::Windows && architecture != Architecture::Amd64 {
             return Err(CodexError::new(
                 CodexErrorCode::PairMismatch,
                 false,
@@ -115,7 +115,7 @@ impl ReleasePairKey {
 
     pub fn for_current_host(release: ExactRelease) -> Result<Self, CodexError> {
         let platform = if cfg!(target_os = "windows") {
-            NativePlatform::Windows11
+            NativePlatform::Windows
         } else if cfg!(target_os = "macos") {
             NativePlatform::Macos
         } else {
@@ -669,16 +669,26 @@ mod tests {
     #[test]
     fn release_pair_is_one_closed_cross_platform_key() {
         let release = ExactRelease::new("0.149.0").unwrap();
-        assert!(
-            ReleasePairKey::new(
-                release.clone(),
-                NativePlatform::Windows11,
-                Architecture::Amd64
-            )
-            .is_ok()
+        let pair = ReleasePairKey::new(
+            release.clone(),
+            NativePlatform::Windows,
+            Architecture::Amd64,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&pair).unwrap()["nativePlatform"],
+            "windows"
         );
+        let legacy: ReleasePairKey = serde_json::from_value(json!({
+            "release": "0.149.0",
+            "nativePlatform": "windows-11",
+            "environmentPlatform": "linux",
+            "architecture": "amd64"
+        }))
+        .unwrap();
+        assert_eq!(legacy.native_platform(), NativePlatform::Windows);
         assert!(
-            ReleasePairKey::new(release, NativePlatform::Windows11, Architecture::Arm64).is_err()
+            ReleasePairKey::new(release, NativePlatform::Windows, Architecture::Arm64).is_err()
         );
     }
 
