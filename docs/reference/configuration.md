@@ -90,6 +90,14 @@ Each new session resolves the selector once to an exact verified official
 in-environment official app-server/runtime and generated public protocol
 schema.
 
+`codex.configuration` uses the upstream `config.toml` key shape without a
+Spacesuit-maintained key allowlist. Before plan acceptance, Spacesuit validates
+it against `config.schema.json` from the exact selected official Codex release;
+model and reasoning values must also be present in that app-server's live
+supported data. The starter project selects `approval_policy: never` and
+`sandbox_mode: danger-full-access`, so Codex has full control inside the outer
+Spacesuit boundary without per-command approval prompts.
+
 ## Environment
 
 An environment selects either a verified prebuilt image or a typed build. Both
@@ -147,8 +155,8 @@ alternate control path probes.
 
 The closed v1 families are:
 
-- `hostInputs`: copied files, generated files, live read-only views,
-  environment values, and typed context projections;
+- `hostInputs`: copied files, generated files, explicit live read-only and
+  live read/write mounts, environment values, and typed context projections;
 - `credentials`: opaque `secrets` and the one-way official Codex
   `authentication` projection;
 - `network`: DNS, default-deny egress routes, and ingress publications;
@@ -162,10 +170,11 @@ The closed v1 families are:
   grants; and
 - `radio`: the sole authored Radio enablement.
 
-There are no named capability or security profiles. Schema 1 has no live
-writable host-input grant. A host engine, privileged runtime, host namespace,
-unconfined seccomp, or device remains a visible authority expansion. Nonempty
-GPU intent is rejected as deferred rather than silently widened.
+There are no named capability or security profiles. A live read/write mount is
+an explicit path-scoped authority grant and is never inferred from a read-only
+declaration. A host engine, privileged runtime, host namespace, unconfined
+seccomp, or device remains a visible authority expansion. Nonempty GPU intent
+is rejected as deferred rather than silently widened.
 
 ### Radio
 
@@ -196,10 +205,11 @@ that Radio does not depend on host engine access.
 ## Inputs, context, and secrets
 
 Host inputs use one explicit mechanism. Copied input is an owned snapshot;
-live input is read-only; generated input is owned content; environment input
-maps named values; context input uses a typed file, environment, or Git-backed
-projection. Mechanisms are not interchangeable, and unavailable enforcement
-fails before source reads or publication.
+live input declares either `read-only` or `read-write` in its matching closed
+subtree; generated input is owned content; environment input maps named values;
+context input uses a typed file, environment, or Git-backed projection.
+Mechanisms are not interchangeable, and unavailable enforcement fails before
+source reads or publication.
 
 Git-backed instruction, skill, MCP, Codex-configuration, and file contexts name
 a credential-free HTTPS/SSH URL, exact branch/tag/commit ref, selected paths,

@@ -161,6 +161,14 @@ impl ConfigurationDocument {
             .expect("validated configuration has resolved codex.version")
     }
 
+    /// Exact upstream `config.toml`-shaped settings selected for Codex.
+    #[must_use]
+    pub fn codex_configuration(&self) -> Option<&serde_json::Map<String, Value>> {
+        self.resolved_value
+            .pointer("/codex/configuration")
+            .and_then(Value::as_object)
+    }
+
     /// Whether the sole authored Radio capability is explicitly enabled.
     #[must_use]
     pub fn radio_enabled(&self) -> bool {
@@ -379,6 +387,7 @@ fn apply_safe_defaults(value: &mut Value) {
     for pointer in [
         "/capabilities/hostInputs/copied/items",
         "/capabilities/hostInputs/liveReadOnly/items",
+        "/capabilities/hostInputs/liveReadWrite/items",
         "/capabilities/hostInputs/environment/items",
     ] {
         for item in value
@@ -575,6 +584,65 @@ mod tests {
                 .and_then(serde_json::Value::as_str),
             Some("deny")
         );
+    }
+
+    #[test]
+    fn codex_configuration_and_live_read_write_inputs_survive_validation() {
+        let mut value = minimal_json();
+        value["codex"]["configuration"] = json!({
+            "approval_policy": "never",
+            "sandbox_mode": "danger-full-access",
+            "model_reasoning_effort": "high"
+        });
+        value["capabilities"]["hostInputs"] = json!({
+            "enabled": true,
+            "liveReadWrite": {
+                "enabled": true,
+                "items": [{
+                    "id": "project-source",
+                    "source": {"base": "project", "path": "src"},
+                    "target": {"base": "workspace", "path": "src"},
+                    "access": "read-write"
+                }]
+            }
+        });
+
+        let document =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(
+            document
+                .codex_configuration()
+                .and_then(|configuration| configuration["approval_policy"].as_str()),
+            Some("never")
+        );
+        assert_eq!(
+            document
+                .resolved_value()
+                .pointer("/capabilities/hostInputs/liveReadWrite/items/0/required")
+                .and_then(serde_json::Value::as_bool),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn live_read_write_inputs_reject_weaker_access_labels() {
+        let mut value = minimal_json();
+        value["capabilities"]["hostInputs"] = json!({
+            "enabled": true,
+            "liveReadWrite": {
+                "enabled": true,
+                "items": [{
+                    "id": "project-source",
+                    "source": {"base": "project", "path": "src"},
+                    "target": {"base": "workspace", "path": "src"},
+                    "access": "read-only"
+                }]
+            }
+        });
+
+        let error = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap())
+            .expect_err("a read-write declaration must not silently become read-only");
+        assert_eq!(error.code, ErrorCode::SchemaInvalid);
     }
 
     #[test]
