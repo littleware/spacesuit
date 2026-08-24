@@ -51,7 +51,9 @@ work; reactions and messages from other users or bots never become commands.
 
 An ordinary owner message in the bound thread starts or resumes a Codex turn.
 If a turn is already running, the message queues as the next turn unless the
-owner explicitly selects the steer action. The host controller renders native
+owner explicitly selects the steer action. Fixed controller-authored Steer and
+Interrupt controls target the exact active turn; Steer opens a bounded text
+modal and Interrupt accepts no caller text. The host controller renders native
 inner approvals as signed Block Kit actions and G1R-accepted experimental
 `requestUserInput` questions as signed modals. Each single-use correlation is
 bound to the owner, thread, turn, request, controller generation, expiry, and

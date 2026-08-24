@@ -34,6 +34,12 @@ const MAX_SLACK_HISTORY_PAGES: usize = 5;
 const APPROVE_ACTION_ID: &str = "spacesuit_radio_approve";
 const DENY_ACTION_ID: &str = "spacesuit_radio_deny";
 const QUESTION_ACTION_ID: &str = "spacesuit_radio_questions";
+const STEER_ACTION_ID: &str = "spacesuit_radio_steer";
+const INTERRUPT_ACTION_ID: &str = "spacesuit_radio_interrupt";
+const STEER_MODAL_CALLBACK_ID: &str = "spacesuit_radio_steer_modal";
+const STEER_INPUT_BLOCK_ID: &str = "spacesuit_radio_steer_input";
+const STEER_INPUT_ACTION_ID: &str = "spacesuit_radio_steer_text";
+const MAX_STEER_MODAL_CHARACTERS: usize = 3_000;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 const APP_TOKEN_SERVICE: &str = "dev.spacesuit.radio-slack-app-token";
 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -380,6 +386,18 @@ impl SlackTransport {
             provider_message_id.get_or_insert(message_id);
         }
         provider_message_id.ok_or_else(|| malformed_provider("Slack posted no presentation"))
+    }
+
+    fn open_steer_modal(
+        &self,
+        trigger_id: &str,
+        correlation: &OpaqueRef,
+    ) -> Result<(), RadioError> {
+        self.call_bot(
+            "views.open",
+            &render_steer_modal_request(trigger_id, correlation),
+        )?;
+        Ok(())
     }
 
     fn upload_result_artifact(
@@ -1582,9 +1600,26 @@ impl SlackConnection {
                             &self.identity.bot_user_id,
                             received_at,
                         ),
-                        SlackSocketPayloadKind::Interactive => {
-                            delivery.normalize_approval(binding, received_at)
-                        }
+                        SlackSocketPayloadKind::Interactive => match delivery.interactive_kind() {
+                            Ok(SlackInteractiveKind::SteerLauncher) => {
+                                let (trigger_id, correlation) =
+                                    match delivery.steer_modal_request(binding) {
+                                        Ok(request) => request,
+                                        Err(error) if !error.retryable => {
+                                            return Ok(SlackReceive::PermanentlyRejected(
+                                                delivery.delivery_id.clone(),
+                                            ));
+                                        }
+                                        Err(error) => return Err(error),
+                                    };
+                                self.socket.acknowledge(&delivery.delivery_id)?;
+                                self.transport
+                                    .open_steer_modal(trigger_id.as_str(), &correlation)?;
+                                continue;
+                            }
+                            Ok(_) => delivery.normalize_interaction(binding, received_at.clone()),
+                            Err(error) => Err(error),
+                        },
                     };
                     let envelope = match normalized {
                         Ok(envelope) => envelope,
@@ -1714,6 +1749,14 @@ pub enum SlackSocketPayloadKind {
     Interactive,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SlackInteractiveKind {
+    Approval,
+    SteerLauncher,
+    SteerSubmission,
+    Interrupt,
+}
+
 pub enum SlackSocketFrame {
     Idle,
     Hello { application_id: RadioId },
@@ -1827,6 +1870,23 @@ impl SlackSocketDelivery {
                     event.get("thread_ts").and_then(Value::as_str),
                     event.contains_key("bot_id"),
                 )
+            }
+            SlackSocketPayloadKind::Interactive
+                if self.payload.get("type").and_then(Value::as_str) == Some("view_submission") =>
+            {
+                let api_app_id = json_id(&self.payload, "/api_app_id")?;
+                let team_id = json_id(&self.payload, "/team/id")?;
+                if api_app_id != binding.provider.application_id
+                    || team_id != binding.provider.tenant_id
+                {
+                    return Err(provider_error(
+                        RadioErrorCode::Identity,
+                        false,
+                        "Slack delivery does not match the authenticated installation",
+                    ));
+                }
+                return Ok(self.payload.pointer("/user/id").and_then(Value::as_str)
+                    != Some(binding.owner_user_id.as_str()));
             }
             SlackSocketPayloadKind::Interactive => (
                 json_id(&self.payload, "/api_app_id")?,
@@ -2197,20 +2257,65 @@ impl SlackSocketDelivery {
         )
     }
 
-    /// Normalize one response to a fixed controller-authored approval block.
-    /// Raw Slack Block Kit objects remain private to this adapter.
-    pub fn normalize_approval(
+    fn interactive_kind(&self) -> Result<SlackInteractiveKind, RadioError> {
+        if self.kind != SlackSocketPayloadKind::Interactive {
+            return Err(interaction_error("Slack payload is not interactive"));
+        }
+        match self.payload.get("type").and_then(Value::as_str) {
+            Some("view_submission")
+                if self
+                    .payload
+                    .pointer("/view/callback_id")
+                    .and_then(Value::as_str)
+                    == Some(STEER_MODAL_CALLBACK_ID) =>
+            {
+                Ok(SlackInteractiveKind::SteerSubmission)
+            }
+            Some("block_actions") => {
+                let action_id = self
+                    .payload
+                    .get("actions")
+                    .and_then(Value::as_array)
+                    .filter(|actions| actions.len() == 1)
+                    .and_then(|actions| actions[0].get("action_id"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| interaction_error("Slack interaction has no action identity"))?;
+                match action_id {
+                    APPROVE_ACTION_ID | DENY_ACTION_ID => Ok(SlackInteractiveKind::Approval),
+                    STEER_ACTION_ID => Ok(SlackInteractiveKind::SteerLauncher),
+                    INTERRUPT_ACTION_ID => Ok(SlackInteractiveKind::Interrupt),
+                    _ => Err(interaction_error(
+                        "Slack interaction is not a controller-authored action",
+                    )),
+                }
+            }
+            _ => Err(interaction_error(
+                "Slack interactive payload shape is unsupported",
+            )),
+        }
+    }
+
+    fn steer_modal_request(
         &self,
         binding: &RadioBinding,
-        received_at: RadioTimestamp,
-    ) -> Result<ProviderInboundEnvelope, RadioError> {
-        if self.kind != SlackSocketPayloadKind::Interactive
-            || self.payload.get("type").and_then(Value::as_str) != Some("block_actions")
-        {
-            return Err(interaction_error(
-                "Slack payload is not an approval interaction",
-            ));
+    ) -> Result<(Zeroizing<String>, OpaqueRef), RadioError> {
+        if self.interactive_kind()? != SlackInteractiveKind::SteerLauncher {
+            return Err(interaction_error("Slack action is not the steer launcher"));
         }
+        self.validate_block_action_binding(binding)?;
+        let trigger_id = self
+            .payload
+            .get("trigger_id")
+            .and_then(Value::as_str)
+            .filter(|value| {
+                (1..=512).contains(&value.len()) && !value.chars().any(char::is_control)
+            })
+            .ok_or_else(|| interaction_error("Slack steer action has no valid trigger"))?;
+        let correlation = self.block_action_correlation()?;
+        Ok((Zeroizing::new(trigger_id.to_owned()), correlation))
+    }
+
+    fn validate_block_action_binding(&self, binding: &RadioBinding) -> Result<RadioId, RadioError> {
         let api_app_id = json_id(&self.payload, "/api_app_id")?;
         let team_id = json_id(&self.payload, "/team/id")?;
         let user_id = json_id(&self.payload, "/user/id")?;
@@ -2226,6 +2331,40 @@ impl SlackSocketDelivery {
                 "Slack interaction does not match the local Radio binding",
             ));
         }
+        Ok(user_id)
+    }
+
+    fn block_action_correlation(&self) -> Result<OpaqueRef, RadioError> {
+        OpaqueRef::new(
+            self.payload
+                .get("actions")
+                .and_then(Value::as_array)
+                .filter(|actions| actions.len() == 1)
+                .and_then(|actions| actions[0].get("value"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| interaction_error("Slack action has no correlation"))?
+                .to_owned(),
+        )
+    }
+
+    /// Normalize one fixed controller-authored action. Raw Slack Block Kit
+    /// objects remain private to this adapter.
+    pub fn normalize_interaction(
+        &self,
+        binding: &RadioBinding,
+        received_at: RadioTimestamp,
+    ) -> Result<ProviderInboundEnvelope, RadioError> {
+        if self.interactive_kind()? == SlackInteractiveKind::SteerSubmission {
+            return self.normalize_steer_submission(binding, received_at);
+        }
+        if self.kind != SlackSocketPayloadKind::Interactive
+            || self.payload.get("type").and_then(Value::as_str) != Some("block_actions")
+        {
+            return Err(interaction_error(
+                "Slack payload is not an approval interaction",
+            ));
+        }
+        let user_id = self.validate_block_action_binding(binding)?;
         let actions = self
             .payload
             .get("actions")
@@ -2237,23 +2376,26 @@ impl SlackSocketDelivery {
             .get("action_id")
             .and_then(Value::as_str)
             .ok_or_else(|| interaction_error("Slack approval action has no identity"))?;
-        let decision = match action_id {
-            APPROVE_ACTION_ID => ApprovalDecision::ApproveWithinFrozenPlan,
-            DENY_ACTION_ID => ApprovalDecision::Deny,
+        let interaction_correlation_ref = self.block_action_correlation()?;
+        let normalized_action = match action_id {
+            APPROVE_ACTION_ID => InboundAction::InnerApprovalResponse {
+                interaction_correlation_ref: interaction_correlation_ref.clone(),
+                decision: ApprovalDecision::ApproveWithinFrozenPlan,
+            },
+            DENY_ACTION_ID => InboundAction::InnerApprovalResponse {
+                interaction_correlation_ref: interaction_correlation_ref.clone(),
+                decision: ApprovalDecision::Deny,
+            },
+            INTERRUPT_ACTION_ID => {
+                InboundAction::interactive_interrupt(interaction_correlation_ref.clone())
+            }
             _ => {
                 return Err(interaction_error(
-                    "Slack interaction is not a controller approval action",
+                    "Slack interaction is not a direct controller action",
                 ));
             }
         };
-        let interaction_correlation_ref = OpaqueRef::new(
-            action
-                .get("value")
-                .and_then(Value::as_str)
-                .ok_or_else(|| interaction_error("Slack approval has no correlation"))?
-                .to_owned(),
-        )?;
-        let message_id = json_id(&self.payload, "/container/message_ts")?;
+        let controller_message_id = json_id(&self.payload, "/container/message_ts")?;
         let action_timestamp = RadioId::new(
             action
                 .get("action_ts")
@@ -2263,7 +2405,7 @@ impl SlackSocketDelivery {
         )?;
         let provider_timestamp = slack_timestamp(&action_timestamp)?;
         let content_digest = Digest::of_json(&json!({
-            "messageId": &message_id,
+            "controllerMessageId": &controller_message_id,
             "actionTimestamp": &action_timestamp,
             "actionId": action_id,
             "correlation": interaction_correlation_ref.as_str(),
@@ -2281,7 +2423,7 @@ impl SlackSocketDelivery {
         ProviderInboundEnvelope::new(
             job_id,
             self.delivery_id.clone(),
-            message_id,
+            action_timestamp,
             correlation_id,
             received_at,
             provider_timestamp,
@@ -2292,10 +2434,76 @@ impl SlackSocketDelivery {
                 binding.provider_thread_id.clone(),
             ),
             ActionSource::ControllerAuthoredInteraction,
-            InboundAction::InnerApprovalResponse {
-                interaction_correlation_ref,
-                decision,
-            },
+            normalized_action,
+            content_digest,
+        )
+    }
+
+    fn normalize_steer_submission(
+        &self,
+        binding: &RadioBinding,
+        received_at: RadioTimestamp,
+    ) -> Result<ProviderInboundEnvelope, RadioError> {
+        if self.interactive_kind()? != SlackInteractiveKind::SteerSubmission {
+            return Err(interaction_error("Slack payload is not a steer submission"));
+        }
+        let api_app_id = json_id(&self.payload, "/api_app_id")?;
+        let team_id = json_id(&self.payload, "/team/id")?;
+        let user_id = json_id(&self.payload, "/user/id")?;
+        if api_app_id != binding.provider.application_id
+            || team_id != binding.provider.tenant_id
+            || user_id != binding.owner_user_id
+        {
+            return Err(interaction_error(
+                "Slack steer submission does not match the local Radio binding",
+            ));
+        }
+        let interaction_correlation_ref = OpaqueRef::new(
+            self.payload
+                .pointer("/view/private_metadata")
+                .and_then(Value::as_str)
+                .ok_or_else(|| interaction_error("Slack steer submission has no correlation"))?
+                .to_owned(),
+        )?;
+        let text = BoundedText::new(
+            self.payload
+                .pointer("/view/state/values/spacesuit_radio_steer_input/spacesuit_radio_steer_text/value")
+                .and_then(Value::as_str)
+                .filter(|value| value.chars().count() <= MAX_STEER_MODAL_CHARACTERS)
+                .ok_or_else(|| interaction_error("Slack steer text is outside its bound"))?
+                .to_owned(),
+        )?;
+        let message_id = json_id(&self.payload, "/view/id")?;
+        let content_digest = Digest::of_json(&json!({
+            "messageId": &message_id,
+            "correlation": interaction_correlation_ref.as_str(),
+            "text": text.as_str(),
+        }))
+        .map_err(|_| interaction_error("Slack steer submission cannot be canonicalized"))?;
+        let job_id = stable_slack_id(
+            "interaction",
+            &[
+                binding.provider.installation_id.as_str(),
+                binding.conversation_id.as_str(),
+                message_id.as_str(),
+            ],
+        )?;
+        let correlation_id = stable_slack_id("correlation", &[job_id.as_str()])?;
+        ProviderInboundEnvelope::new(
+            job_id,
+            self.delivery_id.clone(),
+            message_id,
+            correlation_id,
+            received_at.clone(),
+            received_at,
+            RemotePrincipal::owner(binding.provider.clone(), user_id),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            ActionSource::ControllerAuthoredInteraction,
+            InboundAction::interactive_steer(text, interaction_correlation_ref),
             content_digest,
         )
     }
@@ -2336,6 +2544,15 @@ fn parse_socket_frame(text: &str) -> Result<SlackSocketFrame, RadioError> {
     }
 }
 
+enum ControllerBlocks<'a> {
+    Approval(&'a OpaqueRef),
+    Questions(&'a OpaqueRef),
+    ActiveTurn {
+        steer: &'a OpaqueRef,
+        interrupt: &'a OpaqueRef,
+    },
+}
+
 fn render_message_requests(envelope: &ProviderOutboundEnvelope) -> Result<Vec<Value>, RadioError> {
     let (text, notification_hint, interaction) = match &envelope.presentation {
         OutboundPresentation::Receipt { text }
@@ -2352,7 +2569,7 @@ fn render_message_requests(envelope: &ProviderOutboundEnvelope) -> Result<Vec<Va
         } => (
             text.as_str(),
             NotificationHint::Attention,
-            Some((APPROVE_ACTION_ID, interaction_correlation_ref)),
+            Some(ControllerBlocks::Approval(interaction_correlation_ref)),
         ),
         OutboundPresentation::RequestUserInput {
             interaction_correlation_ref,
@@ -2360,7 +2577,19 @@ fn render_message_requests(envelope: &ProviderOutboundEnvelope) -> Result<Vec<Va
         } => (
             "Codex needs your input. Use the controller-authored interaction below.",
             NotificationHint::Attention,
-            Some((QUESTION_ACTION_ID, interaction_correlation_ref)),
+            Some(ControllerBlocks::Questions(interaction_correlation_ref)),
+        ),
+        OutboundPresentation::ActiveTurn {
+            text,
+            steer_interaction_correlation_ref,
+            interrupt_interaction_correlation_ref,
+        } => (
+            text.as_str(),
+            NotificationHint::None,
+            Some(ControllerBlocks::ActiveTurn {
+                steer: steer_interaction_correlation_ref,
+                interrupt: interrupt_interaction_correlation_ref,
+            }),
         ),
     };
     let chunks = split_chars(text, MAX_SLACK_MESSAGE_CHARACTERS);
@@ -2379,18 +2608,19 @@ fn render_message_requests(envelope: &ProviderOutboundEnvelope) -> Result<Vec<Va
                 "event_type": "spacesuit_radio_v1",
                 "event_payload": {
                     "presentation_id": envelope.presentation_id.as_str(),
-                    "job_id": envelope.job_id.as_str(),
                     "attention": notification_hint == NotificationHint::Attention,
                 }
             }
         });
         if index == last_index
-            && let Some((action_id, correlation)) = interaction
+            && let Some(interaction) = &interaction
         {
-            request["blocks"] = if action_id == QUESTION_ACTION_ID {
-                question_launcher_blocks(correlation)
-            } else {
-                approval_blocks(text, correlation)
+            request["blocks"] = match interaction {
+                ControllerBlocks::Approval(correlation) => approval_blocks(text, correlation),
+                ControllerBlocks::Questions(correlation) => question_launcher_blocks(correlation),
+                ControllerBlocks::ActiveTurn { steer, interrupt } => {
+                    active_turn_blocks(text, steer, interrupt)
+                }
             };
         }
         requests.push(request);
@@ -2474,6 +2704,68 @@ fn question_launcher_blocks(correlation: &OpaqueRef) -> Value {
             }]
         }
     ])
+}
+
+fn active_turn_blocks(
+    text: &str,
+    steer_correlation: &OpaqueRef,
+    interrupt_correlation: &OpaqueRef,
+) -> Value {
+    json!([
+        {
+            "type": "section",
+            "block_id": "spacesuit_radio_active_turn_text",
+            "text": {
+                "type": "plain_text",
+                "text": prefix_chars(text, MAX_SLACK_BLOCK_TEXT_CHARACTERS),
+                "emoji": false
+            }
+        },
+        {
+            "type": "actions",
+            "block_id": "spacesuit_radio_active_turn_actions",
+            "elements": [
+                {
+                    "type": "button",
+                    "action_id": STEER_ACTION_ID,
+                    "text": {"type": "plain_text", "text": "Steer", "emoji": false},
+                    "value": steer_correlation.as_str()
+                },
+                {
+                    "type": "button",
+                    "action_id": INTERRUPT_ACTION_ID,
+                    "text": {"type": "plain_text", "text": "Interrupt", "emoji": false},
+                    "style": "danger",
+                    "value": interrupt_correlation.as_str()
+                }
+            ]
+        }
+    ])
+}
+
+fn render_steer_modal_request(trigger_id: &str, correlation: &OpaqueRef) -> Value {
+    json!({
+        "trigger_id": trigger_id,
+        "view": {
+            "type": "modal",
+            "callback_id": STEER_MODAL_CALLBACK_ID,
+            "private_metadata": correlation.as_str(),
+            "title": {"type": "plain_text", "text": "Steer Codex", "emoji": false},
+            "submit": {"type": "plain_text", "text": "Steer", "emoji": false},
+            "close": {"type": "plain_text", "text": "Cancel", "emoji": false},
+            "blocks": [{
+                "type": "input",
+                "block_id": STEER_INPUT_BLOCK_ID,
+                "label": {"type": "plain_text", "text": "Additional guidance", "emoji": false},
+                "element": {
+                    "type": "plain_text_input",
+                    "action_id": STEER_INPUT_ACTION_ID,
+                    "multiline": true,
+                    "max_length": MAX_STEER_MODAL_CHARACTERS
+                }
+            }]
+        }
+    })
 }
 
 fn prefix_chars(value: &str, limit: usize) -> &str {
@@ -2765,7 +3057,7 @@ mod tests {
     use super::{
         SlackCredentials, SlackSocketFrame, ensure_scope_equality, normalize_history_messages,
         parse_scope_header, parse_socket_frame, render_binding_root_request,
-        render_message_requests, validate_history_api_response,
+        render_message_requests, render_steer_modal_request, validate_history_api_response,
     };
     use crate::{
         ApprovalDecision, BoundedText, ControllerLease, ControllerRole, InboundAction,
@@ -3026,6 +3318,11 @@ mod tests {
         .unwrap();
         let requests = render_message_requests(&envelope).unwrap();
         assert_eq!(requests.len(), 1);
+        assert!(
+            requests[0]["metadata"]["event_payload"]
+                .get("job_id")
+                .is_none()
+        );
         assert_eq!(
             requests[0]["blocks"][1]["elements"][0]["action_id"],
             "spacesuit_radio_approve"
@@ -3060,11 +3357,12 @@ mod tests {
             panic!("expected a delivery");
         };
         let normalized = delivery
-            .normalize_approval(
+            .normalize_interaction(
                 &binding,
                 RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
             )
             .unwrap();
+        assert_eq!(normalized.message_id.as_str(), "1700000003.000004");
         assert!(matches!(
             normalized.action,
             InboundAction::InnerApprovalResponse {
@@ -3079,7 +3377,7 @@ mod tests {
         };
         assert_eq!(
             delivery
-                .normalize_approval(
+                .normalize_interaction(
                     &binding,
                     RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
                 )
@@ -3087,6 +3385,180 @@ mod tests {
                 .code,
             RadioErrorCode::ProviderInteraction
         );
+    }
+
+    #[test]
+    fn active_turn_controls_are_fixed_and_normalize_only_their_signed_correlations() {
+        let binding = binding();
+        let steer_correlation = OpaqueRef::new("signed-steer-correlation-1234567890").unwrap();
+        let interrupt_correlation =
+            OpaqueRef::new("signed-interrupt-correlation-1234567890").unwrap();
+        let envelope = ProviderOutboundEnvelope::new(
+            id("presentation-active"),
+            id("job-active"),
+            Some(id("command-active")),
+            id("correlation-active"),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            OutboundPresentation::ActiveTurn {
+                text: BoundedText::new("Working...").unwrap(),
+                steer_interaction_correlation_ref: steer_correlation.clone(),
+                interrupt_interaction_correlation_ref: interrupt_correlation.clone(),
+            },
+            NotificationHint::None,
+        )
+        .unwrap();
+        let requests = render_message_requests(&envelope).unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0]["blocks"][1]["elements"][0]["action_id"],
+            "spacesuit_radio_steer"
+        );
+        assert_eq!(
+            requests[0]["blocks"][1]["elements"][0]["value"],
+            steer_correlation.as_str()
+        );
+        assert_eq!(
+            requests[0]["blocks"][1]["elements"][1]["action_id"],
+            "spacesuit_radio_interrupt"
+        );
+        assert_eq!(
+            requests[0]["blocks"][1]["elements"][1]["value"],
+            interrupt_correlation.as_str()
+        );
+
+        let interrupt = json!({
+            "type": "interactive",
+            "envelope_id": "delivery-interrupt",
+            "payload": {
+                "type": "block_actions",
+                "api_app_id": "A123",
+                "team": {"id": "T123"},
+                "user": {"id": "U123"},
+                "container": {
+                    "channel_id": "C123",
+                    "message_ts": "1700000002.000003"
+                },
+                "message": {"thread_ts": "1700000000.000001"},
+                "actions": [{
+                    "action_id": "spacesuit_radio_interrupt",
+                    "action_ts": "1700000003.000004",
+                    "value": interrupt_correlation.as_str()
+                }]
+            }
+        })
+        .to_string();
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&interrupt).unwrap() else {
+            panic!("expected an interrupt delivery");
+        };
+        let normalized = delivery
+            .normalize_interaction(
+                &binding,
+                RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+            )
+            .unwrap();
+        assert_eq!(normalized.message_id.as_str(), "1700000003.000004");
+        let replay = interrupt
+            .replace("delivery-interrupt", "delivery-interrupt-replay")
+            .replace("1700000003.000004", "1700000004.000005");
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&replay).unwrap() else {
+            panic!("expected an interrupt replay delivery");
+        };
+        let replay_normalized = delivery
+            .normalize_interaction(
+                &binding,
+                RadioTimestamp::new("2026-08-23T18:00:01Z").unwrap(),
+            )
+            .unwrap();
+        assert_eq!(replay_normalized.message_id.as_str(), "1700000004.000005");
+        assert_ne!(replay_normalized.message_id, normalized.message_id);
+        assert_ne!(replay_normalized.job_id, normalized.job_id);
+        assert!(matches!(
+            normalized.action,
+            InboundAction::Interrupt {
+                interaction_correlation_ref: Some(correlation)
+            } if correlation == interrupt_correlation
+        ));
+
+        let launcher = json!({
+            "type": "interactive",
+            "envelope_id": "delivery-steer-launcher",
+            "payload": {
+                "type": "block_actions",
+                "api_app_id": "A123",
+                "team": {"id": "T123"},
+                "user": {"id": "U123"},
+                "trigger_id": "12345.67890.steer",
+                "container": {
+                    "channel_id": "C123",
+                    "message_ts": "1700000002.000003"
+                },
+                "message": {"thread_ts": "1700000000.000001"},
+                "actions": [{
+                    "action_id": "spacesuit_radio_steer",
+                    "action_ts": "1700000003.000005",
+                    "value": steer_correlation.as_str()
+                }]
+            }
+        })
+        .to_string();
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&launcher).unwrap() else {
+            panic!("expected a steer launcher delivery");
+        };
+        let (trigger, correlation) = delivery.steer_modal_request(&binding).unwrap();
+        assert_eq!(trigger.as_str(), "12345.67890.steer");
+        assert_eq!(correlation, steer_correlation);
+        let modal = render_steer_modal_request(trigger.as_str(), &correlation);
+        assert_eq!(modal["view"]["callback_id"], "spacesuit_radio_steer_modal");
+        assert_eq!(modal["view"]["private_metadata"], correlation.as_str());
+        assert_eq!(
+            modal["view"]["blocks"][0]["element"]["action_id"],
+            "spacesuit_radio_steer_text"
+        );
+
+        let submission = json!({
+            "type": "interactive",
+            "envelope_id": "delivery-steer-submission",
+            "payload": {
+                "type": "view_submission",
+                "api_app_id": "A123",
+                "team": {"id": "T123"},
+                "user": {"id": "U123"},
+                "view": {
+                    "id": "V123",
+                    "callback_id": "spacesuit_radio_steer_modal",
+                    "private_metadata": steer_correlation.as_str(),
+                    "state": {"values": {
+                        "spacesuit_radio_steer_input": {
+                            "spacesuit_radio_steer_text": {
+                                "type": "plain_text_input",
+                                "value": "Focus on the failing test."
+                            }
+                        }
+                    }}
+                }
+            }
+        })
+        .to_string();
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&submission).unwrap() else {
+            panic!("expected a steer submission delivery");
+        };
+        let normalized = delivery
+            .normalize_interaction(
+                &binding,
+                RadioTimestamp::new("2026-08-23T18:00:01Z").unwrap(),
+            )
+            .unwrap();
+        assert!(matches!(
+            normalized.action,
+            InboundAction::Steer {
+                text,
+                interaction_correlation_ref: Some(correlation)
+            } if text.as_str() == "Focus on the failing test." && correlation == steer_correlation
+        ));
     }
 
     #[test]

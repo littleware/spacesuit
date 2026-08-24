@@ -118,7 +118,7 @@ fn parse_control(command: &str) -> Result<InboundAction, RadioError> {
         return Ok(InboundAction::Status);
     }
     if command == "interrupt" {
-        return Ok(InboundAction::Interrupt);
+        return Ok(InboundAction::interrupt());
     }
     if let Some(text) = command.strip_prefix("steer") {
         if !text
