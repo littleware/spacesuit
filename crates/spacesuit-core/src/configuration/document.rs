@@ -15,8 +15,44 @@ const MAX_CONFIGURATION_BYTES: usize = 4 * 1024 * 1024;
 pub struct ConfigurationDocument {
     value: Value,
     resolved_value: Value,
+    radio_slack_credentials: Option<RadioSlackCredentialConfiguration>,
     source_bytes_digest: Digest,
     configuration_digest: Digest,
+}
+
+/// One owner-authored secret value used only by the trusted host controller.
+#[derive(Clone, Eq, PartialEq)]
+pub enum ConfiguredSecretValue {
+    Literal(String),
+    Environment(String),
+    OnePassword(String),
+}
+
+impl ConfiguredSecretValue {
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Literal(_) => "literal",
+            Self::Environment(_) => "environment",
+            Self::OnePassword(_) => "one-password",
+        }
+    }
+}
+
+impl fmt::Debug for ConfiguredSecretValue {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_tuple("ConfiguredSecretValue")
+            .field(&self.kind())
+            .finish()
+    }
+}
+
+/// The two Slack credentials configured for the optional host-only Radio service.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RadioSlackCredentialConfiguration {
+    pub app_token: ConfiguredSecretValue,
+    pub bot_token: ConfiguredSecretValue,
 }
 
 impl ConfigurationDocument {
@@ -61,6 +97,9 @@ impl ConfigurationDocument {
         semantics::validate_configuration(&value)?;
         normalize_declaration_order(&mut value);
 
+        let radio_slack_credentials = parse_radio_slack_credentials(&value)?;
+        redact_radio_slack_credentials(&mut value);
+
         let configuration_digest = Digest::of_bytes(&canonical_json_bytes(&value)?);
         let mut resolved_value = value.clone();
         apply_safe_defaults(&mut resolved_value);
@@ -68,6 +107,7 @@ impl ConfigurationDocument {
         Ok(Self {
             value,
             resolved_value,
+            radio_slack_credentials,
             source_bytes_digest: Digest::of_bytes(bytes),
             configuration_digest,
         })
@@ -126,6 +166,12 @@ impl ConfigurationDocument {
     pub fn radio_enabled(&self) -> bool {
         self.resolved_value["capabilities"]["enabled"].as_bool() == Some(true)
             && self.resolved_value["capabilities"]["radio"]["enabled"].as_bool() == Some(true)
+    }
+
+    /// Configured Slack token sources, retained only in the private parsed document.
+    #[must_use]
+    pub fn radio_slack_credentials(&self) -> Option<&RadioSlackCredentialConfiguration> {
+        self.radio_slack_credentials.as_ref()
     }
 
     /// Whether the owner explicitly enabled verified network control.
@@ -187,6 +233,78 @@ impl ConfigurationDocument {
 
     pub(crate) fn resolved_value(&self) -> &Value {
         &self.resolved_value
+    }
+}
+
+fn parse_radio_slack_credentials(
+    value: &Value,
+) -> Result<Option<RadioSlackCredentialConfiguration>, ConfigurationError> {
+    let Some(slack) = value.pointer("/capabilities/radio/slack") else {
+        return Ok(None);
+    };
+    let app_token = slack
+        .get("appToken")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ConfigurationError::schema(
+                "/capabilities/radio/slack/appToken",
+                "Slack app token configuration is invalid",
+            )
+        })?;
+    let bot_token = slack
+        .get("botToken")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ConfigurationError::schema(
+                "/capabilities/radio/slack/botToken",
+                "Slack bot token configuration is invalid",
+            )
+        })?;
+    Ok(Some(RadioSlackCredentialConfiguration {
+        app_token: parse_secret_value(app_token, "xapp-", "/capabilities/radio/slack/appToken")?,
+        bot_token: parse_secret_value(bot_token, "xoxb-", "/capabilities/radio/slack/botToken")?,
+    }))
+}
+
+fn parse_secret_value(
+    value: &str,
+    literal_prefix: &str,
+    path: &str,
+) -> Result<ConfiguredSecretValue, ConfigurationError> {
+    if let Some(name) = value.strip_prefix("env://") {
+        if valid_environment_name(name) {
+            return Ok(ConfiguredSecretValue::Environment(name.to_owned()));
+        }
+    } else if value.starts_with("op://") {
+        if value.len() <= 4096 && !value.chars().any(char::is_whitespace) {
+            return Ok(ConfiguredSecretValue::OnePassword(value.to_owned()));
+        }
+    } else if value.starts_with(literal_prefix)
+        && (16..=4096).contains(&value.len())
+        && !value.chars().any(char::is_whitespace)
+    {
+        return Ok(ConfiguredSecretValue::Literal(value.to_owned()));
+    }
+    Err(ConfigurationError::schema(
+        path,
+        "token must be a correctly typed literal, env://NAME, or op:// secret reference",
+    ))
+}
+
+fn valid_environment_name(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
+        && bytes.all(|byte| matches!(byte, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_'))
+}
+
+fn redact_radio_slack_credentials(value: &mut Value) {
+    for path in [
+        "/capabilities/radio/slack/appToken",
+        "/capabilities/radio/slack/botToken",
+    ] {
+        if let Some(token) = value.pointer_mut(path) {
+            *token = Value::String("[redacted]".to_owned());
+        }
     }
 }
 
@@ -290,7 +408,7 @@ impl fmt::Debug for ConfigurationDocument {
 mod tests {
     use serde_json::json;
 
-    use super::ConfigurationDocument;
+    use super::{ConfigurationDocument, ConfiguredSecretValue};
     use crate::configuration::ErrorCode;
 
     const MINIMAL: &str =
@@ -302,6 +420,77 @@ mod tests {
         assert_eq!(document.schema_version(), "1");
         assert_eq!(document.project_id(), "example-local");
         assert!(!document.network_control_enabled());
+    }
+
+    #[test]
+    fn radio_tokens_accept_literal_environment_and_one_password_sources_without_leaking() {
+        let mut value = minimal_json();
+        value["capabilities"]["radio"] = json!({
+            "enabled": true,
+            "slack": {
+                "appToken": "env://SPACESUIT_SLACK_APP_TOKEN",
+                "botToken": "op://Private/Spacesuit%20Slack/bot-token"
+            }
+        });
+        let document =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let credentials = document.radio_slack_credentials().unwrap();
+        assert_eq!(
+            credentials.app_token,
+            ConfiguredSecretValue::Environment("SPACESUIT_SLACK_APP_TOKEN".to_owned())
+        );
+        assert_eq!(
+            credentials.bot_token,
+            ConfiguredSecretValue::OnePassword(
+                "op://Private/Spacesuit%20Slack/bot-token".to_owned()
+            )
+        );
+        let canonical = String::from_utf8(document.canonical_bytes().unwrap()).unwrap();
+        assert!(!canonical.contains("SPACESUIT_SLACK_APP_TOKEN"));
+        assert!(!canonical.contains("op://"));
+        assert_eq!(canonical.matches("[redacted]").count(), 2);
+    }
+
+    #[test]
+    fn radio_literal_rotation_does_not_put_secret_material_in_plan_identity() {
+        let mut first = minimal_json();
+        first["capabilities"]["radio"] = json!({
+            "enabled": true,
+            "slack": {
+                "appToken": "xapp-first-credential-value",
+                "botToken": "xoxb-first-credential-value"
+            }
+        });
+        let mut second = first.clone();
+        second["capabilities"]["radio"]["slack"]["appToken"] =
+            json!("xapp-second-credential-value");
+        second["capabilities"]["radio"]["slack"]["botToken"] =
+            json!("xoxb-second-credential-value");
+        let first =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&first).unwrap()).unwrap();
+        let second =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&second).unwrap()).unwrap();
+        assert_eq!(first.configuration_digest(), second.configuration_digest());
+        assert_ne!(first.source_bytes_digest(), second.source_bytes_digest());
+    }
+
+    #[test]
+    fn malformed_or_disabled_radio_token_configuration_fails_closed() {
+        let mut malformed = minimal_json();
+        malformed["capabilities"]["radio"] = json!({
+            "enabled": true,
+            "slack": {"appToken": "env://9BAD", "botToken": "xoxb-valid-credential-value"}
+        });
+        assert!(
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&malformed).unwrap())
+                .is_err()
+        );
+
+        malformed["capabilities"]["radio"]["enabled"] = json!(false);
+        let error =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&malformed).unwrap())
+                .unwrap_err();
+        assert_eq!(error.code, ErrorCode::SchemaInvalid);
     }
 
     #[test]

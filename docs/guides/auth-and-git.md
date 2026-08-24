@@ -202,9 +202,11 @@ withdrawn and the realized environment is inspected. Revoking the host source
 does not necessarily revoke tokens already issued by an external service, so
 use that service's revocation controls as well.
 
-Radio's Slack app credentials are different: `spacesuit radio enable` stores
-their handles in the host OS credential store, and neither the credentials nor
-Slack pairing data appear in `spacesuit.yaml`. See
+Radio's Slack app credentials are different: `spacesuit.yaml` contains the two
+token settings as literals or recommended `env://`/`op://` references;
+`spacesuit radio enable` resolves them without prompting and stores the values
+under native OS credential handles. They are redacted before plan compilation,
+and Slack pairing data remains host-local. See
 [Radio and Slack](radio-and-slack.md).
 
 See [network control](network-control.md),

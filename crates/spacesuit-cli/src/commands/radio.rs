@@ -1,11 +1,13 @@
 use std::{
     fs,
     io::Write as _,
+    path::Path,
     process::{Command as ProcessCommand, Stdio},
     time::{Duration, Instant},
 };
 
 use clap::{Args, Subcommand};
+use spacesuit_core::configuration::{ConfigurationDocument, ConfiguredSecretValue};
 use spacesuit_provider_docker::{
     AppServerProcess, DockerFoundationProvider, DockerHostArchitecture,
 };
@@ -121,7 +123,7 @@ enum UninstallAction {
 impl RadioCommand {
     pub fn run(self) -> Result<(), CommandError> {
         match self.action {
-            RadioAction::Enable(command) => command.run().map_err(Into::into),
+            RadioAction::Enable(command) => command.run(),
             RadioAction::PairBegin => pair_begin().map_err(Into::into),
             RadioAction::PairConfirm(command) => command.run().map_err(Into::into),
             RadioAction::Bind(command) => command.run(),
@@ -439,7 +441,27 @@ fn pair_begin() -> Result<(), RadioError> {
 }
 
 impl EnableCommand {
-    fn run(self) -> Result<(), RadioError> {
+    fn run(self) -> Result<(), CommandError> {
+        let configuration = ConfigurationDocument::from_path(Path::new("spacesuit.yaml"))?;
+        if !configuration.radio_enabled() {
+            return Err(RadioError::new(
+                RadioErrorCode::Disabled,
+                false,
+                "capabilities.radio.enabled is not true in spacesuit.yaml",
+            )
+            .into());
+        }
+        let configured_credentials = configuration.radio_slack_credentials().ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "capabilities.radio.slack credentials are absent from spacesuit.yaml",
+            )
+        })?;
+        let credentials = SlackCredentials::new(
+            resolve_configured_secret(&configured_credentials.app_token)?,
+            resolve_configured_secret(&configured_credentials.bot_token)?,
+        )?;
         let app_handle = RadioId::new(self.app_credential_handle_id)?;
         let bot_handle = RadioId::new(self.bot_credential_handle_id)?;
         let setup_store = RadioSetupStore::open(radio_root()?)?;
@@ -452,19 +474,27 @@ impl EnableCommand {
                     RadioErrorCode::InvalidState,
                     false,
                     "Radio is already configured with a different local credential boundary",
-                ));
+                )
+                .into());
             }
+            let credentials_store = OsSlackCredentialStore::new(&app_handle, &bot_handle)?;
+            let previous_credentials = credentials_store.load()?;
             apply_login_autostart_change(current.start_at_login, self.start_at_login)?;
+            if let Err(error) = credentials_store.store(&credentials) {
+                let _ = apply_login_autostart_change(self.start_at_login, current.start_at_login);
+                return Err(error.into());
+            }
             if let Err(error) = setup_store.update(|existing| {
                 existing.reenable(self.start_at_login);
                 Ok(())
             }) {
+                restore_credentials(&credentials_store, previous_credentials.as_ref());
                 let _ = apply_login_autostart_change(self.start_at_login, current.start_at_login);
-                return Err(error);
+                return Err(error.into());
             }
             set_persisted_core_enabled(true)?;
             println!(
-                "Radio re-enabled; stored Slack credentials were not read or replaced; login autostart {}.",
+                "Radio re-enabled; configured Slack credentials were synchronized to the native OS credential store; login autostart {}.",
                 if self.start_at_login {
                     "enabled"
                 } else {
@@ -484,28 +514,15 @@ impl EnableCommand {
             radio_autostart::install(&current_executable()?)?;
         }
 
-        let app_token =
-            rpassword::prompt_password("Slack app token (xapp-, hidden): ").map_err(|_| {
-                rollback_initial_autostart(self.start_at_login);
-                credential_input_error()
-            })?;
-        let bot_token =
-            rpassword::prompt_password("Slack bot token (xoxb-, hidden): ").map_err(|_| {
-                rollback_initial_autostart(self.start_at_login);
-                credential_input_error()
-            })?;
-        let credentials = SlackCredentials::new(app_token, bot_token).inspect_err(|_| {
-            rollback_initial_autostart(self.start_at_login);
-        })?;
         let credentials_store = OsSlackCredentialStore::new(&app_handle, &bot_handle)?;
         if let Err(error) = credentials_store.store(&credentials) {
             rollback_initial_autostart(self.start_at_login);
-            return Err(error);
+            return Err(error.into());
         }
         if let Err(error) = setup_store.write(&setup) {
             let _ = credentials_store.delete();
             rollback_initial_autostart(self.start_at_login);
-            return Err(error);
+            return Err(error.into());
         }
         println!(
             "Radio enabled; Slack credentials are stored in the native OS credential store; login autostart {}.",
@@ -516,6 +533,58 @@ impl EnableCommand {
             }
         );
         Ok(())
+    }
+}
+
+fn resolve_configured_secret(source: &ConfiguredSecretValue) -> Result<String, RadioError> {
+    match source {
+        ConfiguredSecretValue::Literal(value) => Ok(value.clone()),
+        ConfiguredSecretValue::Environment(name) => std::env::var(name).map_err(|_| {
+            RadioError::new(
+                RadioErrorCode::ProviderUnavailable,
+                false,
+                "configured Radio environment secret is unavailable",
+            )
+        }),
+        ConfiguredSecretValue::OnePassword(reference) => {
+            let output = ProcessCommand::new("op")
+                .arg("read")
+                .arg(reference)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .map_err(|_| {
+                    RadioError::new(
+                        RadioErrorCode::ProviderUnavailable,
+                        false,
+                        "configured 1Password Radio secret could not be resolved",
+                    )
+                })?;
+            if !output.status.success() || output.stdout.len() > 4098 {
+                return Err(RadioError::new(
+                    RadioErrorCode::ProviderUnavailable,
+                    false,
+                    "configured 1Password Radio secret could not be resolved",
+                ));
+            }
+            String::from_utf8(output.stdout)
+                .map(|value| value.trim_end_matches(['\r', '\n']).to_owned())
+                .map_err(|_| {
+                    RadioError::new(
+                        RadioErrorCode::ProviderUnavailable,
+                        false,
+                        "configured 1Password Radio secret could not be resolved",
+                    )
+                })
+        }
+    }
+}
+
+fn restore_credentials(store: &OsSlackCredentialStore, previous: Option<&SlackCredentials>) {
+    if let Some(previous) = previous {
+        let _ = store.store(previous);
+    } else {
+        let _ = store.delete();
     }
 }
 
@@ -1522,19 +1591,12 @@ fn remove_controller_root(
     })
 }
 
-fn credential_input_error() -> RadioError {
-    RadioError::new(
-        RadioErrorCode::ProviderUnauthorized,
-        false,
-        "Slack credential input was cancelled or unavailable",
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use std::{collections::VecDeque, time::Duration};
 
     use clap::Parser as _;
+    use spacesuit_core::configuration::ConfiguredSecretValue;
     use spacesuit_radio::{
         ProviderHealthState, RadioError, RadioErrorCode, RadioHostConfiguration, RadioId,
         RadioTimestamp,
@@ -1542,7 +1604,7 @@ mod tests {
 
     use super::{
         ProviderRetryBackoff, provider_health_state, radio_service_lifecycle,
-        retry_provider_connect,
+        resolve_configured_secret, retry_provider_connect,
     };
     use crate::commands::{Cli, Command};
 
@@ -1607,6 +1669,15 @@ mod tests {
             .is_ok()
         );
         assert!(Cli::try_parse_from(["spacesuit", "radio", "uninstall", "apply"]).is_err());
+    }
+
+    #[test]
+    fn literal_radio_secret_resolution_is_noninteractive() {
+        let value = "xapp-test-credential-value".to_owned();
+        assert_eq!(
+            resolve_configured_secret(&ConfiguredSecretValue::Literal(value.clone())).unwrap(),
+            value
+        );
     }
 
     #[test]

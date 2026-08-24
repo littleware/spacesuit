@@ -184,11 +184,14 @@ capabilities:
     enabled: true
 ```
 
-This grant only permits the plan-bound Radio component. Slack credentials,
-pairing, binding, provider IDs, and service lifecycle remain host-local state
-and never appear in `spacesuit.yaml`. Slack content cannot enable Radio or
-change any other capability. The explicit host-engine denial in this excerpt
-also demonstrates that Radio does not depend on host engine access.
+This grant only permits the plan-bound Radio component. The optional
+`radio.slack.appToken` and `botToken` settings accept correctly typed literals,
+`env://NAME`, or `op://vault/item/field`; Spacesuit removes them before
+canonical output and plan construction, then resolves them only during local
+Radio enablement. Pairing, binding, provider IDs, and service lifecycle remain
+host-local state. Slack content cannot enable Radio or change any other
+capability. The explicit host-engine denial in this excerpt also demonstrates
+that Radio does not depend on host engine access.
 
 ## Inputs, context, and secrets
 
@@ -206,13 +209,18 @@ only from owner configuration and name explicit override paths. Imported
 content cannot select host paths, commands, credentials, overlays, precedence,
 refresh, or environment network authority.
 
-Secret values never appear inline. A source is a host file, named host
+General projection secret values never appear inline. A source is a host file, named host
 environment variable, stdin binding, OS credential-store entry, configured
 manager entry, owner-local command registration, or typed generator. A command
 source runs only in the host controller with typed argv and no shell, positive
 timeout/output bounds, discarded stderr, zero-only exit, and one-use owner
 consent bound to the exact accepted plan. Project content cannot supply argv or
 consent. Configured managers remain distinct provider adapters.
+
+Radio's two Slack token settings are the deliberate host-controller exception:
+literal values are accepted for simple local setup, while `env://` and `op://`
+references are recommended. They are never projection targets and are
+redacted before plan construction.
 
 Secret targets are closed runtime secret-file, runtime secret-environment,
 runtime-forward, or provider-secret-store channels. Secret files use `0400` or

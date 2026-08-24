@@ -14,9 +14,12 @@ Spacesuit-hosted cloud service.
   </picture>
 </div>
 
-The owner creates a workspace-local Slack app from the supplied manifest. The
-host controller stores its tokens in the operating-system credential store,
-maintains the outbound Socket Mode and Web API connections, authenticates the
+The owner creates a workspace-local Slack app from the supplied manifest and
+configures its two tokens in `spacesuit.yaml` as literals or recommended
+`env://`/`op://` references. Local `radio enable` resolves them without a token
+prompt, redacts them before plan construction, and stores them in the
+operating-system credential store. The host controller maintains the outbound
+Socket Mode and Web API connections, authenticates the
 exact Slack identity and bound thread, orders work, and persists bounded
 delivery state.
 

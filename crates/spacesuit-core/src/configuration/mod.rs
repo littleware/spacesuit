@@ -13,7 +13,9 @@ pub use bindings::{
     PlanAcceptancePreview,
 };
 pub use canonical::{Digest, canonical_json_bytes};
-pub use document::ConfigurationDocument;
+pub use document::{
+    ConfigurationDocument, ConfiguredSecretValue, RadioSlackCredentialConfiguration,
+};
 pub use error::{ConfigurationError, ErrorCode};
 pub use plan::{
     BackendCapabilityInput, CapabilityObservation, CapabilityPath, CapabilityRealization,

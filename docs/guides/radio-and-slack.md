@@ -47,7 +47,8 @@ You need:
 - a supported Spacesuit host that can remain awake and reach Slack;
 - a selected Spacesuit project and environment with `capabilities.radio.enabled`
   set to `true`; and
-- host-local credential handles for the Slack app-level and bot tokens.
+- Slack app-level and bot token settings in `spacesuit.yaml`, preferably as
+  environment or 1Password references, plus host-local OS credential handles.
 
 Official Codex Remote is not a prerequisite.
 
@@ -74,10 +75,28 @@ explains reusable manifests in its [app manifest documentation](https://docs.sla
 
 ## Store credentials and enable Radio
 
-Register both tokens through the host-local credential workflow. Keep only
-their opaque handles in commands and configuration; never paste token values
-into `spacesuit.yaml`, the environment, a shell history, a Git repository, or
-a Slack message.
+Configure both tokens under the enabled Radio capability. Literal tokens are
+supported, but remain plaintext in `spacesuit.yaml`; do not commit that form.
+Prefer an `env://NAME` reference or a 1Password `op://vault/item/field` secret
+reference. References must occupy the complete value—Spacesuit does not run a
+general string-template language.
+
+```yaml
+capabilities:
+  enabled: true
+  radio:
+    enabled: true
+    slack:
+      appToken: env://SPACESUIT_SLACK_APP_TOKEN
+      botToken: op://Private/Spacesuit%20Slack/bot-token
+```
+
+`env://` reads exactly the named host environment variable. `op://` invokes
+`op read` directly as an argument array, without a shell; the 1Password CLI
+must already be installed and authenticated. A correctly typed `xapp-` or
+`xoxb-` literal is also accepted. Token values and references are removed
+before canonical configuration output, configuration identity, or resolved
+plan construction.
 
 Enable the disclosed provider boundary and start the opt-in Radio service.
 These are global host operations; they do not require a selected project or
@@ -92,8 +111,10 @@ spacesuit radio enable \
 spacesuit radio start
 ```
 
-`enable` stores host-only credential references and records acceptance of the
-Slack plaintext boundary. `start` launches the user service; `radio status`
+`enable` reads and resolves the two configured values without prompting,
+stores the resolved tokens under the two declared native credential handles,
+and records acceptance of the Slack plaintext boundary. Running `enable`
+again synchronizes rotated configured values. `start` launches the user service; `radio status`
 reports `connecting`, `online`, `rate-limited`, `reconciling`, `degraded-gap`,
 `unauthorized`, or `offline` as the service proves and maintains the exact
 connection and token contract. The optional `--start-at-login` flag installs only a
