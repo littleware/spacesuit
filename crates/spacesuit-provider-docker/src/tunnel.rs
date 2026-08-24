@@ -1,7 +1,7 @@
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     process::ChildStdin,
     sync::{
         Arc, Mutex,
@@ -13,6 +13,7 @@ use std::{
 };
 
 use getrandom::getrandom;
+use serde_json::Value;
 use spacesuit_core::codex::{CodexError, CodexErrorCode};
 use spacesuit_core::{codex::ArgumentPassthrough, configuration::Digest, process::NativeCommand};
 use tungstenite::{
@@ -55,10 +56,16 @@ impl RemoteTunnel {
         provider: DockerFoundationProvider,
         resources: DockerResourceSet,
         process: AppServerProcess,
+        host_workspace: PathBuf,
     ) -> Result<Self, CodexError> {
         if !process.running {
             return Err(transport_error(
                 "the app-server is not ready for a Remote tunnel",
+            ));
+        }
+        if !host_workspace.is_absolute() || !host_workspace.is_dir() {
+            return Err(transport_error(
+                "the native host workspace is unavailable for Remote path metadata",
             ));
         }
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
@@ -88,6 +95,7 @@ impl RemoteTunnel {
                     provider,
                     resources,
                     process,
+                    &host_workspace,
                     worker_token,
                     &worker_shutdown,
                 ) && let Ok(mut slot) = worker_failure.lock()
@@ -199,6 +207,7 @@ fn accept_loop(
     mut provider: DockerFoundationProvider,
     resources: DockerResourceSet,
     process: AppServerProcess,
+    host_workspace: &Path,
     token: Arc<SecretToken>,
     shutdown: &AtomicBool,
 ) -> Result<(), CodexError> {
@@ -244,7 +253,7 @@ fn accept_loop(
         let connection = provider
             .open_app_server_proxy(&resources, &process)
             .map_err(|_| transport_error("in-container app-server proxy could not attach"))?;
-        bridge(websocket, connection, shutdown)?;
+        bridge(websocket, connection, host_workspace, shutdown)?;
     }
     Ok(())
 }
@@ -252,6 +261,7 @@ fn accept_loop(
 fn bridge(
     mut websocket: tungstenite::WebSocket<TcpStream>,
     mut connection: DockerProxyConnection,
+    host_workspace: &Path,
     shutdown: &AtomicBool,
 ) -> Result<(), CodexError> {
     let stdin = connection
@@ -282,15 +292,17 @@ fn bridge(
             if shutdown.load(Ordering::Acquire) {
                 break;
             }
-            match forward_server_frames(&mut websocket, &mut inner)? {
+            match forward_server_frames(&mut websocket, &mut inner, host_workspace)? {
                 ForwardState::Open => {}
                 ForwardState::Closed => break,
             }
             match websocket.read() {
                 Ok(Message::Text(value)) => {
                     require_bounded_frame(value.len())?;
+                    let message = normalize_client_metadata(value.as_str())?
+                        .map_or(Message::Text(value), |value| Message::Text(value.into()));
                     inner
-                        .send(Message::Text(value))
+                        .send(message)
                         .map_err(|_| transport_error("app-server proxy send failed"))?;
                 }
                 Ok(Message::Binary(value)) => {
@@ -341,13 +353,16 @@ enum ForwardState {
 fn forward_server_frames(
     websocket: &mut tungstenite::WebSocket<TcpStream>,
     inner: &mut tungstenite::WebSocket<ProxyStream>,
+    host_workspace: &Path,
 ) -> Result<ForwardState, CodexError> {
     loop {
         match inner.read() {
             Ok(Message::Text(text)) => {
                 require_bounded_frame(text.len())?;
+                let message = normalize_server_metadata(text.as_str(), host_workspace)?
+                    .map_or(Message::Text(text), |text| Message::Text(text.into()));
                 websocket
-                    .send(Message::Text(text))
+                    .send(message)
                     .map_err(|_| transport_error("Remote WebSocket send failed"))?;
             }
             Ok(Message::Binary(value)) => {
@@ -386,6 +401,192 @@ fn require_bounded_frame(length: usize) -> Result<(), CodexError> {
         return Err(transport_error("Remote client frame exceeded its bound"));
     }
     Ok(())
+}
+
+const PATH_METADATA_METHODS: &[&str] =
+    &["thread/start", "thread/resume", "thread/fork", "turn/start"];
+
+fn normalize_client_metadata(input: &str) -> Result<Option<String>, CodexError> {
+    let Ok(mut message) = serde_json::from_str::<Value>(input) else {
+        return Ok(None);
+    };
+    let Some(method) = message
+        .get("method")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return Ok(None);
+    };
+    let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) else {
+        return Ok(None);
+    };
+
+    let cwd_needs_translation = params
+        .get("cwd")
+        .and_then(Value::as_str)
+        .is_some_and(is_windows_absolute_path);
+    let roots_need_translation = match params.get("runtimeWorkspaceRoots") {
+        None | Some(Value::Null) => false,
+        Some(Value::Array(roots)) => roots
+            .iter()
+            .any(|root| root.as_str().is_some_and(is_windows_absolute_path)),
+        Some(_) => {
+            return Err(incompatible_path_metadata());
+        }
+    };
+    if !cwd_needs_translation && !roots_need_translation {
+        return Ok(None);
+    }
+    if !PATH_METADATA_METHODS.contains(&method.as_str()) {
+        return Err(incompatible_path_metadata());
+    }
+
+    if cwd_needs_translation {
+        params.insert("cwd".to_owned(), Value::String("/workspace".to_owned()));
+    }
+    if roots_need_translation {
+        let roots = params
+            .get("runtimeWorkspaceRoots")
+            .and_then(Value::as_array)
+            .ok_or_else(incompatible_path_metadata)?;
+        if roots.iter().any(|root| {
+            root.as_str()
+                .is_none_or(|root| !is_windows_absolute_path(root) && !is_workspace_path(root))
+        }) {
+            return Err(incompatible_path_metadata());
+        }
+        params.insert(
+            "runtimeWorkspaceRoots".to_owned(),
+            Value::Array(vec![Value::String("/workspace".to_owned())]),
+        );
+    }
+
+    serde_json::to_string(&message)
+        .map(Some)
+        .map_err(|_| incompatible_path_metadata())
+}
+
+fn normalize_server_metadata(
+    input: &str,
+    host_workspace: &Path,
+) -> Result<Option<String>, CodexError> {
+    let host_workspace = host_workspace.to_string_lossy();
+    if !is_windows_absolute_path(&host_workspace) {
+        return Ok(None);
+    }
+    let Ok(mut message) = serde_json::from_str::<Value>(input) else {
+        return Ok(None);
+    };
+    let mut changed = false;
+    for envelope in ["result", "params"] {
+        let Some(value) = message.get_mut(envelope).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        changed |= normalize_thread_response(value, &host_workspace)?;
+    }
+    if !changed {
+        return Ok(None);
+    }
+    serde_json::to_string(&message)
+        .map(Some)
+        .map_err(|_| incompatible_path_metadata())
+}
+
+fn normalize_thread_response(
+    value: &mut serde_json::Map<String, Value>,
+    host_workspace: &str,
+) -> Result<bool, CodexError> {
+    let mut changed = normalize_workspace_path_field(value, "cwd", host_workspace)?;
+    changed |= normalize_workspace_roots(value, host_workspace)?;
+    if let Some(thread) = value.get_mut("thread").and_then(Value::as_object_mut) {
+        changed |= normalize_workspace_path_field(thread, "cwd", host_workspace)?;
+    }
+    if let Some(threads) = value.get_mut("threads").and_then(Value::as_array_mut) {
+        for thread in threads {
+            if let Some(thread) = thread.as_object_mut() {
+                changed |= normalize_workspace_path_field(thread, "cwd", host_workspace)?;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+fn normalize_workspace_path_field(
+    value: &mut serde_json::Map<String, Value>,
+    field: &str,
+    host_workspace: &str,
+) -> Result<bool, CodexError> {
+    let Some(path) = value.get_mut(field) else {
+        return Ok(false);
+    };
+    let Some(path_value) = path.as_str() else {
+        return Err(incompatible_path_metadata());
+    };
+    let Some(mapped) = map_workspace_path(path_value, host_workspace) else {
+        return Ok(false);
+    };
+    *path = Value::String(mapped);
+    Ok(true)
+}
+
+fn normalize_workspace_roots(
+    value: &mut serde_json::Map<String, Value>,
+    host_workspace: &str,
+) -> Result<bool, CodexError> {
+    let Some(roots) = value.get_mut("runtimeWorkspaceRoots") else {
+        return Ok(false);
+    };
+    let Some(roots) = roots.as_array_mut() else {
+        return Err(incompatible_path_metadata());
+    };
+    let mut changed = false;
+    for root in roots {
+        let Some(root_value) = root.as_str() else {
+            return Err(incompatible_path_metadata());
+        };
+        if let Some(mapped) = map_workspace_path(root_value, host_workspace) {
+            *root = Value::String(mapped);
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
+fn map_workspace_path(value: &str, host_workspace: &str) -> Option<String> {
+    let suffix = value.strip_prefix("/workspace")?;
+    if !suffix.is_empty() && !suffix.starts_with('/') {
+        return None;
+    }
+    let suffix = suffix.trim_start_matches('/');
+    if suffix.is_empty() {
+        return Some(host_workspace.to_owned());
+    }
+    Some(format!(
+        "{}\\{}",
+        host_workspace.trim_end_matches(['\\', '/']),
+        suffix.replace('/', "\\")
+    ))
+}
+
+fn is_windows_absolute_path(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    (bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/'))
+        || value.starts_with(r"\\")
+}
+
+fn is_workspace_path(value: &str) -> bool {
+    value == "/workspace" || value.starts_with("/workspace/")
+}
+
+fn incompatible_path_metadata() -> CodexError {
+    CodexError::new(
+        CodexErrorCode::Incompatible,
+        false,
+        "Remote client path metadata cannot be mapped to the selected environment workspace",
+    )
 }
 
 fn read_chunks(mut input: impl Read, sender: SyncSender<Result<Vec<u8>, ()>>) {
@@ -532,7 +733,11 @@ fn integrity_error(message: &'static str) -> CodexError {
 
 #[cfg(test)]
 mod tests {
-    use super::{constant_time_equal, generate_token};
+    use super::{
+        constant_time_equal, generate_token, normalize_client_metadata, normalize_server_metadata,
+    };
+    use spacesuit_core::codex::CodexErrorCode;
+    use std::path::Path;
 
     #[test]
     fn authentication_tokens_are_high_entropy_and_not_reused() {
@@ -543,5 +748,68 @@ mod tests {
         assert_ne!(first, second);
         assert!(constant_time_equal(first.as_bytes(), first.as_bytes()));
         assert!(!constant_time_equal(first.as_bytes(), second.as_bytes()));
+    }
+
+    #[test]
+    fn cross_platform_workspace_metadata_is_normalized_without_touching_input() {
+        let input = r#"{"id":2,"method":"thread/start","params":{"cwd":"C:\\project","runtimeWorkspaceRoots":["C:\\project"],"developerInstructions":"keep C:\\literal unchanged"}}"#;
+        let output = normalize_client_metadata(input).unwrap().unwrap();
+        let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(value["params"]["cwd"], "/workspace");
+        assert_eq!(
+            value["params"]["runtimeWorkspaceRoots"],
+            serde_json::json!(["/workspace"])
+        );
+        assert_eq!(
+            value["params"]["developerInstructions"],
+            r"keep C:\literal unchanged"
+        );
+    }
+
+    #[test]
+    fn compatible_or_content_only_messages_remain_byte_opaque() {
+        for input in [
+            r#"{"id":2,"method":"thread/start","params":{"cwd":"/workspace","runtimeWorkspaceRoots":["/workspace"]}}"#,
+            r#"{"id":3,"method":"turn/steer","params":{"input":[{"type":"text","text":"C:\\prompt"}]}}"#,
+        ] {
+            assert_eq!(normalize_client_metadata(input).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn unknown_cross_platform_path_surface_fails_closed() {
+        let error = normalize_client_metadata(
+            r#"{"id":9,"method":"future/start","params":{"runtimeWorkspaceRoots":["C:\\project"]}}"#,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, CodexErrorCode::Incompatible);
+    }
+
+    #[test]
+    fn linux_thread_paths_are_virtualized_for_a_windows_client() {
+        let input = r#"{"id":2,"result":{"cwd":"/workspace","runtimeWorkspaceRoots":["/workspace","/workspace/sub"],"thread":{"id":"thread-1","cwd":"/workspace/sub","preview":"leave /workspace in content"}}}"#;
+        let output = normalize_server_metadata(input, Path::new(r"C:\project"))
+            .unwrap()
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(value["result"]["cwd"], r"C:\project");
+        assert_eq!(
+            value["result"]["runtimeWorkspaceRoots"],
+            serde_json::json!([r"C:\project", r"C:\project\sub"])
+        );
+        assert_eq!(value["result"]["thread"]["cwd"], r"C:\project\sub");
+        assert_eq!(
+            value["result"]["thread"]["preview"],
+            "leave /workspace in content"
+        );
+    }
+
+    #[test]
+    fn server_paths_remain_opaque_for_a_posix_client() {
+        let input = r#"{"id":2,"result":{"cwd":"/workspace"}}"#;
+        assert_eq!(
+            normalize_server_metadata(input, Path::new("/host/project")).unwrap(),
+            None
+        );
     }
 }

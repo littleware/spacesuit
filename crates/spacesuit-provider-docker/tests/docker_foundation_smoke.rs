@@ -1273,6 +1273,7 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
         DockerFoundationProvider::new(target),
         resources.clone(),
         process.clone(),
+        std::env::current_dir().unwrap(),
     )
     .unwrap();
     assert_unauthorized(tunnel.endpoint());

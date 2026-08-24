@@ -15,6 +15,7 @@ const PROTECTED_OPTIONS: &[&str] = &[
     "--sandbox",
     "-s",
     "--dangerously-bypass-approvals-and-sandbox",
+    "--add-dir",
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -112,6 +113,8 @@ mod tests {
             "--sandbox",
             "-sdanger-full-access",
             "--dangerously-bypass-approvals-and-sandbox",
+            "--add-dir",
+            "--add-dir=C:\\host",
         ] {
             assert!(protect_remote_arguments(&[OsString::from(argument)]).is_err());
         }
