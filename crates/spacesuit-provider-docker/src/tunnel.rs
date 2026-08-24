@@ -557,13 +557,15 @@ fn map_workspace_path(value: &str, host_workspace: &str) -> Option<String> {
     if !suffix.is_empty() && !suffix.starts_with('/') {
         return None;
     }
-    let mut mapped = PathBuf::from(host_workspace);
-    for component in suffix.trim_start_matches('/').split('/') {
-        if !component.is_empty() {
-            mapped.push(component);
-        }
+    let suffix = suffix.trim_start_matches('/');
+    if suffix.is_empty() {
+        return Some(host_workspace.to_owned());
     }
-    Some(mapped.to_string_lossy().into_owned())
+    Some(format!(
+        "{}\\{}",
+        host_workspace.trim_end_matches(['\\', '/']),
+        suffix.replace('/', "\\")
+    ))
 }
 
 fn is_windows_absolute_path(value: &str) -> bool {
