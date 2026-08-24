@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::{env, ffi::OsString};
 
 use clap::Args;
 use spacesuit_core::{codex::protect_remote_arguments, host_control::HostControlError};
@@ -33,10 +33,13 @@ impl OpenCommand {
         let mut active = runtime::activate()?;
         let installed = active.install_codex()?;
         let process = active.start_app_server(installed.runtime_digest.clone())?;
+        let host_workspace = env::current_dir()
+            .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
         let tunnel = RemoteTunnel::start(
             DockerFoundationProvider::new(active.provider.target().clone()),
             active.resources,
             process,
+            host_workspace,
         )?;
         let exit = tunnel.run_native_client(
             &installed.cache_root,
