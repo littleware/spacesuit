@@ -57,7 +57,7 @@ pub struct CodexCommand {
     prompt: Option<String>,
 
     /// Read the prompt from this host file and send it through `codex exec -`.
-    #[arg(long, value_name = "FILE")]
+    #[arg(long, value_name = "FILE", value_parser = super::native_path::parse)]
     prompt_file: Option<PathBuf>,
 
     /// Read the prompt from Spacesuit stdin and send it through `codex exec -`.

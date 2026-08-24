@@ -7,6 +7,11 @@ on:
         description: Branch or commit to test
         required: false
         default: ""
+      package_precheck:
+        description: Build and exercise an unmistakably unsigned package precheck
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,7 +24,7 @@ jobs:
   cargo:
     name: Cargo (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 8
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -43,3 +48,7 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --all-features -- -D warnings
           cargo test --workspace --all-features
+
+      - name: Exercise the unsigned packaging precheck
+        if: ${{ inputs.package_precheck }}
+        run: bash tests/evidence/macos/package-smoke.sh

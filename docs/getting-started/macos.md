@@ -17,6 +17,22 @@ Desktop context. The runtime remains separately installed and licensed.
 - For Radio, a Slack client on any device plus permission to install a
   workspace-local app.
 
+## Install the native package
+
+Verify the release DMG, its published SHA-256 digest, Developer ID signature,
+stapled notarization ticket, and Gatekeeper result. Open the DMG and run
+`./spacesuit-setup install` as the ordinary user. The installer writes only to
+the user's Application Support directory by default, requests no elevation,
+and does not edit PATH or shell startup files.
+
+The package includes generated Bash and Zsh completion under `completions/`.
+Add the installed `bin` directory to the user PATH through the user's normal
+shell configuration. Source the Bash file or add the installed `completions`
+directory to Zsh's `fpath` when completion is wanted. Setup edits neither PATH
+nor shell startup files. The completion files are data generated from the same
+CLI registry as `spacesuit --help`; completion does not run a Spacesuit
+operation.
+
 ## Runtime selection
 
 Runtime discovery does not silently choose the ambient current context. The
@@ -58,7 +74,8 @@ copied input or reject the request.
    contract.
 3. Select `orbstack` or `docker-desktop` with an exact context.
 4. Review preflight facts and the redacted authority plan.
-5. Run `spacesuit start` to create the managed workspace and environment.
+5. Run `spacesuit open` to create or reuse the managed workspace and
+   environment and open Codex.
 6. Confirm required denial probes before credentials are delivered.
 7. Choose one interface or several: reopen VS Code in the Dev Container, run
    bare `spacesuit` for native Codex, or bind Slack Radio.
@@ -71,6 +88,11 @@ session state.
 Recovery inspects actual runtime state before reconnecting. An update previews
 the native artifact, Codex pair, configuration, migration, and rollback impact
 before activation.
+
+To remove the application, run `./spacesuit-setup uninstall` from the verified
+release package. Setup first verifies its ownership manifest and every owned
+file; it refuses modified or ambiguous state and preserves unrelated files and
+project/state data.
 
 ## Common preflight failures
 
