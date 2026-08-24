@@ -152,7 +152,7 @@ are environment-private unless they reference an active named
 named import grant, while exports remain private.
 
 Do not use a cache as the only copy of source work. Workspace, Codex session,
-service state, private-engine state, registry state, runtime overlay, copied
+service state, private-engine state, runtime overlay, copied
 inputs, and the host-owned controller journal are separate lifecycle scopes.
 Retention does not authorize deletion; reset and removal still require exact
 scope, ownership proof, preview, and authorization.
@@ -178,5 +178,5 @@ Use `spacesuit policy` to review requested and effective authority,
 
 See [Dev Containers and VS Code](dev-containers-and-vscode.md),
 [configuration](../reference/configuration.md),
-[Docker and registries](docker-and-registry.md), and
+[Docker authority and private engines](docker-and-registry.md), and
 [environments and state](../concepts/environments-and-state.md).

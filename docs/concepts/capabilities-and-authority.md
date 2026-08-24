@@ -61,15 +61,14 @@ The generated initialization file itself explicitly selects raw access to the se
 container engine. It is an authored broad grant, not an ambient default, and
 the authority report identifies its source and host-administrative residual
 authority. A strict configuration explicitly denies host access and carries no
-host endpoint. `mediated` is a separate closed native Spacesuit interface, not
-a Docker API or socket proxy. It validates and enrolls each child before start
-while every raw engine transport remains unreachable. A denial is verified
-against every applicable workload origin before Spacesuit makes a containment
-claim.
+host endpoint. `mediated` is reserved for a future closed native Spacesuit
+interface, not a Docker API or socket proxy; the current provider rejects that
+selection before mutation. A denial is verified against every applicable
+workload origin before Spacesuit makes a containment claim.
 
 The environment-private engine is separate. Its rootless or privileged
-realization, storage driver and snapshotter, resources, registries, durability,
-and outer privilege are typed and reported. A backend cannot silently
+realization, storage driver and snapshotter, resources, durability, and outer
+privilege are typed and reported. A backend cannot silently
 substitute between mechanisms.
 
 Radio is also an explicit opt-in leaf. Enabling it permits the trusted host

@@ -80,7 +80,6 @@ concurrency:
   maximumEnvironments: 1
   maximumSessions: 1
   maximumRuns: 1
-  pools: []
 "#;
 
 const REMOTE_WORKSPACE_TEMPLATE: &str = r#"workspace:

@@ -18,7 +18,6 @@ pub enum LockScope {
     Project,
     Environment,
     Resource,
-    Pool,
     GlobalUpdate,
 }
 

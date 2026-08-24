@@ -17,8 +17,8 @@ lifecycle, selection reason, age, dependencies, and estimated size.
 
 Candidates may include stopped replaceable compute, expired ephemeral objects,
 replaced images, eligible caches and log segments, abandoned automatic ports,
-owned partial staging, and stale pool members. A running, leased, durable, or
-pending-delivery resource is not garbage merely because it is old.
+and owned partial staging. A running, durable, or pending-delivery resource is
+not garbage merely because it is old.
 
 Apply requires destructive authorization bound to the exact operation, scope,
 accepted plan where applicable, and previewed candidate set. If any candidate
@@ -50,11 +50,9 @@ remain retained; an unavoidable impact to an omitted scope rejects the whole
 operation. The durable host-owned controller journal is never a provider
 destructive scope.
 
-Dedicated workspace and Codex-session state, durable service/engine/registry
-state, and Radio durable state are not ordinary garbage. A worker-lease
-workspace becomes releasable only after the work has stopped, required results
-have been published/exported, exact ownership is proven, and the reset contract
-passes. Uncertain workers are quarantined.
+Dedicated workspace and Codex-session state, durable service/engine state, and
+Radio durable state are not ordinary garbage. Cleanup never crosses from one
+independently owned environment into another.
 
 ## Radio cleanup
 
@@ -95,7 +93,7 @@ operation or changed set cannot be replayed.
 Removing the native Spacesuit installation and deleting managed environments
 are separate decisions. Application removal must inventory configuration,
 controller state, credentials, environments, images, networks, volumes,
-engines, registries, Radio state, logs, and caches, then preserve every
+engines, Radio state, logs, and caches, then preserve every
 unselected durable scope and every unowned or ambiguous object.
 
 After material cleanup, the typed result lists what was removed, what was

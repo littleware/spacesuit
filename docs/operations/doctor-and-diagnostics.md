@@ -43,11 +43,9 @@ Doctor reports:
 - update, state, journal, and migration compatibility.
 
 For engine authority, Doctor distinguishes explicit denial, an unrestricted
-raw endpoint, and a mediated endpoint. It reports a mediated path as
-containment-eligible only when a closed typed native host interface, governed
-created-workload admission, inspection, and current negative probes are all
-available. A raw endpoint is expanded authority and voids verified policy
-containment.
+raw endpoint, and a deferred mediated request. The current provider reports
+mediated as unsupported; it never reports it containment-eligible. A raw
+endpoint is expanded authority and voids verified policy containment.
 
 Failures are specific: an unreachable Docker Desktop Linux context, mismatched
 engine endpoint, unavailable image platform, stale provider observation, or

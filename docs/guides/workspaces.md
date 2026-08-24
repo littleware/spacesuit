@@ -1,10 +1,8 @@
 # Workspaces
 
 `/workspace` is managed project state owned by Spacesuit. In a dedicated
-environment it is durable. In a reusable worker lease it is a fresh,
-lease-scoped disposable workspace whose results must be published or exported
-before release. It is never an implicit bind mount, copy, or inspection of the
-host checkout from which the command was launched.
+environment it is durable. It is never an implicit bind mount, copy, or
+inspection of the host checkout from which the command was launched.
 
 That separation gives each environment a precise repository identity and
 prevents an agent from modifying the developer's unrelated working tree by
@@ -56,10 +54,9 @@ Local paths, drive paths, UNC paths, device paths, and `file://` URLs are not
 remote workspaces. This rule prevents a repository-shaped path from becoming
 an undeclared host-file import.
 
-The clone occurs inside managed workspace storage: durable for a dedicated
-environment and fresh lease-scoped ephemeral storage for a reusable worker.
-It is complete unless the configuration explicitly defines another supported
-history policy. Submodules and Git LFS are opt-in and run with the same
+The clone occurs inside managed workspace storage for the dedicated
+environment. It is complete unless the configuration explicitly defines
+another supported history policy. Submodules and Git LFS are opt-in and run with the same
 configured Git-host credentials and network boundaries as the parent clone.
 
 ## Initial acquisition and stable state
@@ -80,8 +77,8 @@ remote branch or pull request moved.
 Moving ordinary development to newer remote state is normal Git work performed
 inside the admitted environment or a newly configured environment selection.
 Spacesuit never silently stashes, discards, force-pushes, resets, or rewrites
-an existing managed workspace. Each reusable-pool lease performs a new exact
-acquisition into fresh lease-scoped storage.
+an existing managed workspace. Independent revisions use independent managed
+environments and workspaces.
 
 ## Local-only workspaces
 
@@ -94,9 +91,7 @@ user operations. Adding a remote from inside the environment changes ordinary
 Git configuration but does not automatically grant its credential or network
 route.
 
-Local-only workspaces are dedicated durable environments. Reusable pools
-require a reproducible configured remote revision; combining pool membership
-with local-only mode fails validation.
+Local-only workspaces are dedicated durable environments.
 
 ## Repository authentication
 
@@ -126,7 +121,7 @@ independent:
 - Codex-session state and projections;
 - services and service data;
 - network identities, ports, and target boundaries;
-- credentials, private engines, and registries; and
+- credentials and private engines; and
 - locks, operations, recovery records, and cleanup receipts.
 
 Replaceable caches or service networks are shared only through named active
@@ -152,13 +147,9 @@ owner must first publish the result to an explicitly configured remote or
 checkpoint/export it to a reviewed destination, then request any remaining
 destructive effect through its exact preview and authorization flow.
 
-A reusable lease cannot be released as clean while its disposable workspace
-contains unpublished or unexported results. The lease and reusable capacity are
-quarantined or held for recovery until publication/export succeeds. A
-separately authorized discard is destructive lease removal, not a successful
-publication or normal pool release, and the underlying capacity still requires
-complete cleanup inspection. Dedicated durable workspaces are never reset or
-returned as pooled workers.
+Concurrent work uses separate durable workspaces owned by separate top-level
+environments. Cleanup, reset, recreate, or removal of one environment never
+authorizes mutation of another.
 
 A recreate, reset, or remove operation previews the exact state scopes and
 requires destructive authorization bound to the operation, environment, and

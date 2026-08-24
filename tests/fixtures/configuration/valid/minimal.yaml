@@ -60,4 +60,3 @@ concurrency:
   maximumEnvironments: 1
   maximumSessions: 1
   maximumRuns: 1
-  pools: []

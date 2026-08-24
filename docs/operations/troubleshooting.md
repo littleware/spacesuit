@@ -124,7 +124,7 @@ or CIDR grants. If a restart or recreated namespace bypasses closed admission,
 or the selected provider cannot prove any required fact, keep work blocked and
 classify that provider cell as unsupported.
 
-## Engines, registries, and Kubernetes targets
+## Engines and Kubernetes targets
 
 For host-engine access, compare the configured endpoint kind and target with
 the endpoint actually exposed. For a private engine, inspect the requested and
@@ -133,10 +133,9 @@ network, durability, and every governed workload origin. Spacesuit does not
 substitute another engine mode or security context.
 
 An unrestricted raw endpoint is expanded authority and voids verified policy
-containment. For a mediated endpoint, also verify the closed typed native host
-interface, every exposed operation, and pre-start policy admission for each
-created workload. A mediated label without current inspection and negative
-probes is unverified, not contained.
+containment. Mediated access is deferred: the current provider must return an
+unsupported result before mutation or credentials rather than exposing any
+engine transport.
 
 For external Kubernetes targets, verify exact server/cluster identity,
 configured context, namespace, RBAC, route, CNI enforcement, and immutable

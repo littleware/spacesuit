@@ -23,7 +23,7 @@ Every complete file contains these roots:
 | `environment` | Immutable image/build, both Linux platforms, runtime, tools, hooks, caches, and services. |
 | `capabilities` | The single hierarchical grant tree. |
 | `lifecycle` | Canonical state dispositions. |
-| `concurrency` | Environment/session/run limits and optional worker pools. |
+| `concurrency` | Environment, session, and run limits. |
 
 Spacesuit discovers exactly one file named `spacesuit.yaml`. It does not merge
 ambient user configuration or command-line capability overrides into this
@@ -134,10 +134,9 @@ capabilities:
       access: deny
 ```
 
-`mediated` exposes only Spacesuit's closed native operations. It is not a
-Docker socket or compatible API. Every requested child is validated, attached
-to the governed network policy, externally verified, and only then started.
-All raw engine transports must remain unreachable.
+`mediated` is reserved for a future closed native operation set. The current
+Docker provider rejects it before mutation or credential release; it does not
+fall back to raw access.
 
 If an environment-private engine is needed without host-engine access, keep
 `engines.enabled: true`, keep `host.access: deny`, and configure the separate
@@ -156,7 +155,8 @@ The closed v1 families are:
 - `engines`: the mandatory host-engine decision and an independent optional
   private engine with explicit access, durability, and resources;
 - `privilege`: workload privilege plus the closed runtime-security context;
-- `devices`, including typed vendor/device/function GPU grants;
+- `devices`; GPU assignment is deferred and rejected by the current Docker
+  provider;
 - `kubernetesIdentity`: narrowed external-target identity projections;
 - `sharing`: named runtime-cache, build-cache-import, and service-network
   grants; and
@@ -164,8 +164,8 @@ The closed v1 families are:
 
 There are no named capability or security profiles. Schema 1 has no live
 writable host-input grant. A host engine, privileged runtime, host namespace,
-unconfined seccomp, device, or broad GPU grant remains a visible authority
-expansion; it is never described as contained merely because it is supported.
+unconfined seccomp, or device remains a visible authority expansion. Nonempty
+GPU intent is rejected as deferred rather than silently widened.
 
 ### Radio
 
@@ -234,13 +234,12 @@ Dedicated environments use these authored lifecycle pairs:
 | `runtimeOverlay` | `replaceable` or `ephemeral` |
 | `controllerJournal` | `durable` when present; omission also resolves durable |
 
-Service, engine, and registry records carry their own durable, replaceable, or
-ephemeral decisions. Retention never authorizes deletion.
+Service and engine records carry their own durable, replaceable, or ephemeral
+decisions. Retention never authorizes deletion.
 
 `concurrency` sets positive maxima for environments, sessions, and runs.
-Optional reusable pools add bounded capacity, leases, heartbeats, idle expiry,
-queue policy, reset scopes, and resources. A lease receives fresh isolated
-workspace/session state and cannot create a recursive Spacesuit environment.
+Reusable worker pools are deferred. The current schema accepts only the three
+independent-environment/session/run maxima and rejects a `pools` field.
 
 ## Complete minimal file
 
@@ -309,7 +308,6 @@ concurrency:
   maximumEnvironments: 1
   maximumSessions: 1
   maximumRuns: 1
-  pools: []
 ```
 
 This example matches the generated initialization default. It explicitly

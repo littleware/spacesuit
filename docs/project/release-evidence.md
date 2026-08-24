@@ -18,8 +18,8 @@ and uninstall, not merely environment creation.
 ## Functional evidence
 
 End-to-end journeys cover initialization, planning, interactive open, detach,
-resume, headless work, arbitrary commands, concurrent revisions, pools,
-workspace preservation, services, engines, registries, external targets,
+resume, headless work, arbitrary commands, independent concurrent revisions,
+workspace preservation, services, engines, external targets,
 checkpoint, export, recovery, reset, removal, and garbage collection.
 
 Radio journeys cover workspace-local Slack app setup, exact scope validation,
@@ -58,11 +58,10 @@ credentials, engine endpoints, devices, privilege, ingress, direct and proxy
 egress bypasses, metadata routes, sharing, cross-revision state, external
 target identity, RBAC, and cleanup ownership.
 
-Engine evidence distinguishes unrestricted raw access from denial and mediated
-access. Raw access voids a verified policy-containment verdict. A mediated
-result supports containment only after a closed typed native host interface
-constrains every exposed operation, governs every created workload before
-start, and passes current negative probes from every applicable origin.
+Engine evidence distinguishes unrestricted raw access from denial. Raw access
+voids a verified policy-containment verdict. Mediated host-engine, GPU, and
+private-registry requests prove only typed rejection before mutation or
+credential release in this product cut.
 
 Restricted local cells prove one persistent primary environment container and
 no persistent controller, firewall, DNS, gateway, or engine mediation sidecar
@@ -113,11 +112,11 @@ after preview is retained.
 Measurements include plan compilation, warm attach, local cold start, status,
 headless event throughput, app-server standard-input/output and optional
 loopback-WebSocket controller-added latency, handoff latency, concurrent
-allocation, pool lease/reset, log rotation, and large-state inspection.
+environment allocation, log rotation, and large-state inspection.
 
 Sustained-use tests cover log and cache bounds, repeated start/stop, many
-revisions, port churn, runtime restart, credential refresh, pool quarantine,
-Radio reconnect and queue pressure, and garbage collection without
+revisions, port churn, runtime restart, credential refresh, Radio reconnect
+and queue pressure, and garbage collection without
 durable-resource growth or cross-project collisions.
 
 ## Supply chain and packaging

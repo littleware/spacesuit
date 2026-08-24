@@ -69,13 +69,13 @@ need Codex:
 spacesuit exec -- pnpm test
 ```
 
-## Container builds and private registries
+## Container builds
 
-Grant either the selected host engine or an environment-private engine. The
-plan reports the endpoint, privilege and namespace consequences, storage and
-snapshotter facts, registry identity, credentials, publications, and cleanup
-ownership. Several environments can build the same project without colliding
-when each uses its own private-engine resources.
+Grant either raw access to the selected host engine or an
+environment-private engine. The plan reports the authority, storage,
+snapshotter, network, and cleanup consequences. Several environments can
+build the same project without colliding when each uses its own private-engine
+resources. Private registries and mediated host-engine access are deferred.
 
 ## Work against an external Kubernetes target
 

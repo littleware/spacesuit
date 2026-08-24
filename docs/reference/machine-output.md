@@ -135,5 +135,5 @@ authorization or diagnostic consent is missing, the request returns a typed
 refusal with zero mutation.
 
 See [command-line reference](cli.md),
-[headless use and pools](../guides/headless-and-pools.md), and
+[headless use and independent environments](../guides/headless-and-pools.md), and
 [doctor and diagnostics](../operations/doctor-and-diagnostics.md).

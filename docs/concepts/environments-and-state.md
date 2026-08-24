@@ -9,8 +9,8 @@ keep has an explicit durability contract.
 | Scope | Allowed disposition | Typical contents |
 | --- | --- | --- |
 | `compute` | replaceable, ephemeral | Main runtime and process state |
-| `workspace` | durable in a dedicated environment; lease-scoped ephemeral in a reusable pool | Git checkout, dirty files, untracked files, repository metadata |
-| `codex-session` | durable in a dedicated environment; lease-scoped ephemeral in a reusable pool | Official session state and reconnect metadata |
+| `workspace` | durable | Git checkout, dirty files, untracked files, repository metadata |
+| `codex-session` | durable | Official session state and reconnect metadata |
 | `credentials` | refreshable, ephemeral | Owned snapshots whose source remains external |
 | `caches` | replaceable, ephemeral | Tool and runtime caches |
 | `copied-input` | replaceable, ephemeral | One-way owned host-input snapshots |
@@ -19,7 +19,6 @@ keep has an explicit durability contract.
 | `controller-journal` | durable | Host-owned operation intent, receipts, and recovery state |
 | `environment-context` | replaceable | Redacted generated environment briefing |
 | `engine` | durable, replaceable, ephemeral | Environment-private engine state |
-| `registry` | durable, replaceable, ephemeral | Environment-private registry images and metadata |
 | `radio-state` | durable | Binding, lease, queue, cursor, and delivery records |
 | `radio-spool` | durable with bounded content TTL | Encrypted accepted ingress and pending egress user content |
 | `radio-staging` | replaceable, ephemeral | Verified inbound files and per-job result staging |
@@ -72,31 +71,14 @@ Exports name their included scopes and produce an explicit Git patch, bundle,
 archive, or remote result. Secrets are excluded unless separately and
 deliberately selected through a secret-aware export channel.
 
-## Reusable workers
+## Independent environments
 
-Worker pools lease reusable compute and service capacity, not a prior worker's
-project workspace. Each lease receives empty owned workspace storage and
-acquires its declared remote revision as one exact commit. Workspace,
-credentials, projections, run processes, and ordinary session state are
-lease-scoped. A moving branch or pull request can affect the next lease only;
-it cannot change a running lease.
+Concurrent work uses independently owned top-level environments. Each has its
+own resource identities, lifecycle state, workspace, Codex sessions, and
+controller records. Cleanup of one environment must not mutate another.
 
-Before release, a lease must either have produced no workspace change or have
-published/exported every result to an explicit destination. Its workspace and
-other lease-only state are then removed and inspected. Every mutable reusable
-layer named by the pool contract is reset and independently verified before
-capacity returns to ready.
-
-Dirty or unpushed work, stale credentials, running processes, uncertain
-workspace removal, uncertain service or engine state, or failed reset
-quarantines the capacity instead of assigning it to another run. The
-host-owned controller journal retains the evidence; it is never reset.
-
-A durable project workspace and durable Codex-session state require a
-dedicated environment. Configurations that combine them with reusable pool
-membership, include either scope in a pool reset, combine a reusable pool with
-local-only mode, or retain mutable reusable state without a complete
-reset-and-verification contract fail validation.
+Reusable worker pools, leases, reset-before-reuse, scheduling, and quarantine
+state are deferred and are not present in the current configuration or CLI.
 
 ## Fault behavior
 

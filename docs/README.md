@@ -41,7 +41,7 @@ losing work or widening access silently.
 - [Network control](guides/network-control.md)
 - [Docker authority and private engines](guides/docker-and-registry.md)
 - [External Kubernetes targets](guides/kubernetes-targets.md)
-- [Headless work and pools](guides/headless-and-pools.md)
+- [Headless work and independent environments](guides/headless-and-pools.md)
 - [Radio and Slack](guides/radio-and-slack.md)
 
 ## Reference
@@ -77,6 +77,6 @@ losing work or widening access silently.
 - **I need another host or cloud resource:** capabilities and authority → host
   integration or network control → authentication and Git → authority
   guarantees.
-- **I am automating work:** headless work and pools → machine output → recovery.
+- **I am automating work:** headless work → machine output → recovery.
 - **I am reviewing a release:** platform matrix → release evidence →
   limitations.

@@ -21,8 +21,8 @@ A developer can open a project from native macOS or Windows and receive:
   privilege, sharing, and external Kubernetes identity;
 - managed lifecycle, diagnostics, recovery, checkpoint, export, update,
   rollback, and ownership-safe cleanup;
-- bounded headless work, independent environments for concurrent revisions,
-  and reusable worker pools; and
+- bounded headless work and independent environments for concurrent
+  revisions; and
 - optional Slack-first Radio for remote threaded turns, attachments,
   notifications, status, steering, interruption, and named-job cancellation.
 
@@ -64,8 +64,8 @@ turning Spacesuit into a replacement agent UI or hosted service.
 - Host files only through copied, generated, or explicit live read-only inputs.
 - Typed credential and authentication delivery with explicit consumer and
   lifetime.
-- Independent DNS, egress, ingress, host-service, engine, registry, device,
-  privilege, GPU, Kubernetes identity, cache, and service-network decisions.
+- Independent DNS, egress, ingress, host-service, engine, device, privilege,
+  Kubernetes identity, cache, and service-network decisions.
 - Active allow and denial evidence from every workload origin for which an
   enforcement claim is made.
 - Firewall, DNS, engine mediation, credential, ingress, and external-target
@@ -83,12 +83,11 @@ turning Spacesuit into a replacement agent UI or hosted service.
 
 ### Container and Kubernetes development
 
-- Deliberate host-engine access or an environment-private engine, including
-  builds, isolated resources, and private registries.
+- Deliberate raw host-engine access or an environment-private engine,
+  including builds and isolated resources.
 - Raw engine access reported as expanded authority that voids verified policy
-  containment. Denied or closed typed native-host-mediated engine access is
-  containment-eligible only when its outer controls and negative probes prove
-  the narrower result.
+  containment. Explicit denial is containment-eligible only when its outer
+  controls and negative probes prove the narrower result.
 - External k3d and AKS development targets with exact route, identity,
   namespace, RBAC, ownership, and cleanup.
 - The Spacesuit environment itself remains on the selected local runtime.
@@ -133,6 +132,8 @@ turning Spacesuit into a replacement agent UI or hosted service.
 - Podman, remote Docker, Windows ARM64, Windows Server, general microVMs, and
   automatic backend substitution.
 - Host-checkout bind, copy, import, or live writable workspace modes.
+- Reusable worker pools, worker leases, reset-before-reuse, mediated
+  host-engine access, GPU assignment, and private registries.
 - VM-grade isolation, hostile multi-tenant containment, deterministic model
   behavior, or data-loss-prevention guarantees.
 

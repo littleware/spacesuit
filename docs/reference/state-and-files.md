@@ -18,7 +18,6 @@ workspace are distinct operations with distinct authority.
 | `service-state` | durable, replaceable, or ephemeral | Named database, queue, emulator, and service data |
 | `controller-journal` | durable | Host-owned operation intents, progress, and receipts |
 | `engine` | durable, replaceable, or ephemeral | Private-engine images, containers, volumes, and metadata |
-| `registry` | durable, replaceable, or ephemeral | Private-registry blobs and metadata |
 | `radio-state` | durable | Provider-to-app-server mappings, controller generations, bindings, delivery/job state, watermarks, and recovery metadata |
 | `radio-spool` | durable with hard TTLs | Encrypted provider ingress and normalized bounded message bodies |
 | `radio-staging` | replaceable or ephemeral | Owned attachment and result staging |
@@ -59,9 +58,7 @@ preserves committed, uncommitted, untracked, ignored, and Git metadata.
 
 Schema 1 accepts at most one optional configured ref. Independent concurrent
 work uses independently owned environment/workspace identities. Reusable
-workers acquire fresh lease-scoped workspace/session state, publish required
-results, and prove reset before another lease; uncertain workers are
-quarantined.
+worker pools and reset-before-reuse are deferred.
 
 ## Input and context boundary
 
