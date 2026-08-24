@@ -10,15 +10,16 @@ pub use contract::{
     DockerGpuIntent, DockerGpuSelection, DockerGpuVendor, DockerHostArchitecture,
     DockerHostEngineAccess, DockerHostEngineEndpointIdentity, DockerHostEngineEndpointKind,
     DockerHostEngineMediationBinding, DockerHostEngineRequest, DockerHostNamespace,
-    DockerHostOperatingSystem, DockerNetworkedWorkspace, DockerPrivateEngineAccess,
-    DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerPrivateEngineResources,
-    DockerPrivateEngineRuntimeRequirements, DockerProduct, DockerResourceSet,
-    DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
-    DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
-    FoundationRejection, FoundationRejectionCode, InstallCodexRequest, NetworkAdmissionEvidence,
-    RemoveWorkspaceRequest, UncredentialedNetworkProbe,
+    DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
+    DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineRequest,
+    DockerPrivateEngineResources, DockerPrivateEngineRuntimeRequirements, DockerProduct,
+    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
+    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, InstallCodexRequest,
+    NetworkAdmissionEvidence, RemoveWorkspaceRequest, UncredentialedNetworkProbe,
 };
 pub use provider::{
-    DockerFoundationProvider, DockerProxyConnection, local_interface_inventory_digest,
+    DockerFoundationProvider, DockerProxyConnection, DockerResultFile,
+    local_interface_inventory_digest,
 };
 pub use tunnel::{REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel};

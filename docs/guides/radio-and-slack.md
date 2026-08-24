@@ -87,15 +87,18 @@ environment:
 spacesuit radio enable \
   --app-credential-handle-id slack-radio-app \
   --bot-credential-handle-id slack-radio-bot \
-  --disclosure-version slack-radio-plaintext-v1
+  --disclosure-version slack-radio-plaintext-v1 \
+  --start-at-login
 spacesuit radio start
 ```
 
 `enable` stores host-only credential references and records acceptance of the
 Slack plaintext boundary. `start` validates the exact granted scopes, opens the
 outbound connections, and reports `online` only after the connection and token
-contract are proven. Login autostart is an explicit owner choice; ordinary
-Spacesuit use remains daemonless when Radio is disabled.
+contract are proven. The optional `--start-at-login` flag installs only a
+current-user Windows Run entry or macOS LaunchAgent and requires no elevation.
+Omit it for manual startup. Login autostart is an explicit owner choice;
+ordinary Spacesuit use remains daemonless when Radio is disabled.
 
 ## Pair the owner and bind a thread
 
@@ -267,7 +270,8 @@ spacesuit radio stop
 spacesuit radio unbind --binding-id project-main
 spacesuit radio disable
 spacesuit radio panic
-spacesuit radio uninstall
+spacesuit radio uninstall preview
+spacesuit radio uninstall apply --authorization radio-uninstall:<preview-digest>
 ```
 
 `stop` closes the active connector without deleting the binding. `unbind`
@@ -277,10 +281,13 @@ prevents dispatch while leaving ordinary local Spacesuit operation intact.
 rejects pending dispatch, requests cancellation of Radio-owned work, and locks
 Radio until local recovery.
 
-`uninstall` is the separately authorized destructive path. It revokes provider
-credentials, deletes the OS-stored Radio content key, and removes only proven
-Radio-owned ciphertext and state; it makes no storage-media secure-erase
-claim.
+`uninstall preview` performs no mutation and returns an authorization bound to
+the exact credential handles, autostart entry, and owned-file inventory.
+`uninstall apply` accepts only that unchanged authorization, requires the
+service to be stopped, removes login autostart, revokes provider credentials,
+deletes the OS-stored Radio content key, and then removes the individually
+revalidated owned files. It refuses unknown or changed files and makes no
+storage-media secure-erase claim.
 
 Revoke or rotate both Slack tokens when credential exposure is suspected.
 

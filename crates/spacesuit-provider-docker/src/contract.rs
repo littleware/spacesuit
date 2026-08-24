@@ -85,6 +85,14 @@ pub enum DockerHostNamespace {
     Cgroup,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerNetworkAccess {
+    #[default]
+    Isolated,
+    Unrestricted,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DockerRuntimeSecurityIntent {
@@ -727,6 +735,7 @@ pub struct EnsureWorkspaceRequest {
     pub workspace: PreparedWorkspace,
     pub engine_authority: DockerEngineAuthorityRequest,
     pub private_engine: Option<DockerPrivateEnginePlan>,
+    pub network_access: DockerNetworkAccess,
     pub runtime_security: DockerRuntimeSecurityIntent,
     pub gpus: Vec<DockerGpuIntent>,
 }
@@ -762,6 +771,7 @@ impl EnsureNetworkedWorkspaceRequest {
             || plans.policy.topology.installer.image_digest != helper_image.digest()
             || admission.supervisor_identity_digest
                 != workspace.image.admission_supervisor_identity()
+            || workspace.network_access != DockerNetworkAccess::Isolated
         {
             return Err(HostControlError::invalid(
                 "network plans, host services, and helper image are not exactly bound",
@@ -801,9 +811,16 @@ impl EnsureWorkspaceRequest {
             workspace,
             engine_authority: DockerEngineAuthorityRequest::strict(),
             private_engine: None,
+            network_access: DockerNetworkAccess::Isolated,
             runtime_security: DockerRuntimeSecurityIntent::restrictive(),
             gpus: Vec::new(),
         })
+    }
+
+    #[must_use]
+    pub fn with_unrestricted_network(mut self) -> Self {
+        self.network_access = DockerNetworkAccess::Unrestricted;
+        self
     }
 
     pub fn with_engine_authority(
@@ -1009,6 +1026,7 @@ impl CapturedExecRequest {
 pub enum DockerCleanupScope {
     Compute,
     Workspace,
+    CodexSession,
     Engine,
 }
 
@@ -1100,12 +1118,16 @@ pub struct DockerResourceSet {
     pub runtime_user: Id,
     pub engine_authority: DockerEngineAuthorityRequest,
     #[serde(default)]
+    pub network_access: DockerNetworkAccess,
+    #[serde(default)]
     pub runtime_security: DockerRuntimeSecurityIntent,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpus: Vec<DockerGpuIntent>,
     pub volume_name: String,
+    pub codex_session_volume_name: String,
     pub container_name: String,
     pub volume_ownership: OwnershipProof,
+    pub codex_session_volume_ownership: OwnershipProof,
     pub container_ownership: OwnershipProof,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_name: Option<String>,

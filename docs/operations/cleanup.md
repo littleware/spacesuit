@@ -67,13 +67,16 @@ Radio lifecycle actions intentionally differ:
   OS-stored content key;
 - `radio panic` closes routes, rejects queued dispatch, and cancels Radio-owned
   work where safe; and
-- `radio uninstall` is the only destructive Radio operation.
+- `radio uninstall preview` inventories without mutation; and
+- `radio uninstall apply --authorization <id>` is the only destructive Radio
+  operation.
 
-Destructively authorized `radio uninstall` revokes Slack provider credentials,
-deletes the spool content key first, and then removes only proven-owned
-`radio-state`, `radio-spool` ciphertext, and `radio-staging`. It does not change
-unrelated environments or local Codex use, and it makes no physical
-secure-erase claim.
+The preview binds its authorization to the exact credential handles, login
+entry, and individually enumerated owned files. Apply requires Radio to be
+stopped, refuses changed or unknown inventory, removes login autostart, revokes
+Slack provider credentials, deletes the spool content key, and only then
+revalidates and removes the bounded owned files. It does not change unrelated
+environments or local Codex use, and it makes no physical secure-erase claim.
 
 Ordinary TTL cleanup removes owned Radio ingress, normalized input, attachment,
 and result bytes when they are no longer needed or reach their hard bounds. It

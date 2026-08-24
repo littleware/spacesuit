@@ -1,0 +1,2049 @@
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use serde::{Deserialize, Serialize};
+use spacesuit_core::configuration::Digest;
+
+use crate::{
+    ActionKind, DeliveryState, InboundAction, MAX_QUEUED_JOBS, OpaqueRef, ProviderAttachmentIntent,
+    ProviderIdentity, ProviderInboundEnvelope, ProviderWatermark, RadioError, RadioErrorCode,
+    RadioId, RadioTimestamp,
+};
+
+const STATE_VERSION: &str = "spacesuit.radio-state/v1";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ControllerRole {
+    Radio,
+    RemoteCli,
+    Desktop,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControllerLease {
+    pub role: ControllerRole,
+    pub fence: u64,
+}
+
+impl ControllerLease {
+    pub fn new(role: ControllerRole, fence: u64) -> Result<Self, RadioError> {
+        if fence == 0 {
+            return Err(binding_error("controller fence must be positive"));
+        }
+        Ok(Self { role, fence })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalBindingTarget {
+    pub project_id: RadioId,
+    pub environment_id: RadioId,
+    pub primary_container_id: RadioId,
+    pub stable_app_server_id: RadioId,
+    pub app_server_process_generation: u64,
+    pub plan_fingerprint: Digest,
+    pub driver_compatibility_key: Digest,
+}
+
+impl LocalBindingTarget {
+    #[must_use]
+    pub fn same_stable_target(&self, other: &Self) -> bool {
+        self.project_id == other.project_id
+            && self.environment_id == other.environment_id
+            && self.primary_container_id == other.primary_container_id
+            && self.stable_app_server_id == other.stable_app_server_id
+            && self.plan_fingerprint == other.plan_fingerprint
+            && self.driver_compatibility_key == other.driver_compatibility_key
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RadioBinding {
+    pub binding_id: RadioId,
+    pub provider: ProviderIdentity,
+    pub owner_user_id: RadioId,
+    pub conversation_id: RadioId,
+    pub provider_thread_id: RadioId,
+    pub target: LocalBindingTarget,
+    pub codex_thread_ref: Option<OpaqueRef>,
+    pub lease: ControllerLease,
+}
+
+impl RadioBinding {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        binding_id: RadioId,
+        provider: ProviderIdentity,
+        owner_user_id: RadioId,
+        conversation_id: RadioId,
+        provider_thread_id: RadioId,
+        target: LocalBindingTarget,
+        codex_thread_ref: Option<OpaqueRef>,
+        lease: ControllerLease,
+    ) -> Result<Self, RadioError> {
+        let binding = Self {
+            binding_id,
+            provider,
+            owner_user_id,
+            conversation_id,
+            provider_thread_id,
+            target,
+            codex_thread_ref,
+            lease,
+        };
+        binding.validate()?;
+        Ok(binding)
+    }
+
+    fn validate(&self) -> Result<(), RadioError> {
+        if self.target.app_server_process_generation == 0 || self.lease.fence == 0 {
+            return Err(binding_error(
+                "binding generations and controller fence must be positive",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActiveTurn {
+    pub job_id: RadioId,
+    pub turn_ref: OpaqueRef,
+    pub turn_generation: u64,
+    pub app_server_process_generation: u64,
+    pub controller_fence: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TargetedControl {
+    pub job_id: RadioId,
+    pub turn_ref: OpaqueRef,
+    pub turn_generation: u64,
+    pub app_server_process_generation: u64,
+    pub controller_fence: u64,
+}
+
+impl From<&ActiveTurn> for TargetedControl {
+    fn from(turn: &ActiveTurn) -> Self {
+        Self {
+            job_id: turn.job_id.clone(),
+            turn_ref: turn.turn_ref.clone(),
+            turn_generation: turn.turn_generation,
+            app_server_process_generation: turn.app_server_process_generation,
+            controller_fence: turn.controller_fence,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AuthorizedAction {
+    Message,
+    Status,
+    Steer(TargetedControl),
+    Interrupt(TargetedControl),
+    CancelQueued {
+        target_job_id: RadioId,
+    },
+    CancelActive(TargetedControl),
+    InnerApprovalResponse {
+        request_ref: OpaqueRef,
+        target: TargetedControl,
+    },
+    RequestUserInputResponse {
+        request_ref: OpaqueRef,
+        target: TargetedControl,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum JobState {
+    Received,
+    IngressPersisted,
+    AttachmentPending,
+    Normalized,
+    Authorized,
+    Queued,
+    Dispatched,
+    Running,
+    CancelRequested,
+    Succeeded,
+    Failed,
+    Interrupted,
+    Cancelled,
+    Expired,
+}
+
+impl JobState {
+    const fn permits(self, next: Self) -> bool {
+        use JobState::{
+            AttachmentPending, Authorized, CancelRequested, Cancelled, Dispatched, Expired, Failed,
+            IngressPersisted, Interrupted, Normalized, Queued, Received, Running, Succeeded,
+        };
+        matches!(
+            (self, next),
+            (Received, IngressPersisted)
+                | (
+                    IngressPersisted,
+                    AttachmentPending | Normalized | Failed | Expired
+                )
+                | (AttachmentPending, Normalized | Failed | Cancelled | Expired)
+                | (Normalized, Authorized | Failed | Expired)
+                | (
+                    Authorized,
+                    Queued | Dispatched | Succeeded | Failed | Cancelled | Expired
+                )
+                | (Queued, Dispatched | Cancelled | Expired)
+                | (Dispatched, Running | Succeeded | Failed | Interrupted)
+                | (Running, CancelRequested | Succeeded | Failed | Interrupted)
+                | (
+                    CancelRequested,
+                    Cancelled | Succeeded | Failed | Interrupted
+                )
+        )
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RadioJob {
+    pub job_id: RadioId,
+    pub message_id: RadioId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation_id: Option<RadioId>,
+    pub provider_timestamp: crate::RadioTimestamp,
+    pub action_kind: ActionKind,
+    pub state: JobState,
+    pub command_id: Option<RadioId>,
+    pub driver_sequence: Option<u64>,
+    pub control_target: Option<TargetedControl>,
+    pub interaction_request_ref: Option<OpaqueRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachment_refs: Vec<OpaqueRef>,
+}
+
+impl RadioJob {
+    pub fn transition(&mut self, next: JobState) -> Result<(), RadioError> {
+        if !self.state.permits(next) {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "Radio job transition is not permitted",
+            ));
+        }
+        self.state = next;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum IngestDisposition {
+    Accepted {
+        job_id: RadioId,
+        action: AuthorizedAction,
+    },
+    Rejected {
+        job_id: RadioId,
+        error: RadioError,
+    },
+    Duplicate {
+        job_id: RadioId,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum AttachmentIntentDisposition {
+    Pending { job_id: RadioId },
+    Rejected { job_id: RadioId, error: RadioError },
+    Duplicate { job_id: RadioId },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum AttachmentIntentStatus {
+    New,
+    Duplicate { job_id: RadioId },
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LogicalMessageKey {
+    installation_id: RadioId,
+    conversation_id: RadioId,
+    message_id: RadioId,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LogicalMessage {
+    content_digest: Digest,
+    job_id: RadioId,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum PendingInteractionKind {
+    InnerApproval,
+    RequestUserInput,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PendingInteraction {
+    kind: PendingInteractionKind,
+    driver_request_ref: OpaqueRef,
+    plan_fingerprint: Digest,
+    controller_fence: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LogicalMessageRecord {
+    key: LogicalMessageKey,
+    value: LogicalMessage,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PendingInteractionRecord {
+    correlation: OpaqueRef,
+    value: PendingInteraction,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingOutbound {
+    pub presentation_id: RadioId,
+    pub job_id: RadioId,
+    pub command_id: Option<RadioId>,
+    pub delivery_state: DeliveryState,
+    pub delivery_attempts: u32,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RadioCoreSnapshot {
+    version: String,
+    binding: RadioBinding,
+    current_plan_fingerprint: Digest,
+    enabled: bool,
+    enforcement_healthy: bool,
+    #[serde(default)]
+    history_watermark: Option<ProviderWatermark>,
+    #[serde(default)]
+    reconciliation_gap: bool,
+    #[serde(default)]
+    last_reconciled_at: Option<RadioTimestamp>,
+    logical_messages: Vec<LogicalMessageRecord>,
+    jobs: Vec<RadioJob>,
+    queue: Vec<RadioId>,
+    active_turn: Option<ActiveTurn>,
+    thread_generation: u64,
+    next_driver_sequence: u64,
+    pending_interactions: Vec<PendingInteractionRecord>,
+    pending_outbound: Vec<PendingOutbound>,
+}
+
+/// The provider-neutral, single-binding Radio authority core.
+///
+/// Durable storage and provider/app-server adapters sit outside this type. All
+/// remote input must pass through `ingest`; controller-only methods never
+/// accept provider-selected target generations or paths.
+pub struct RadioCore {
+    binding: RadioBinding,
+    current_plan_fingerprint: Digest,
+    enabled: bool,
+    enforcement_healthy: bool,
+    history_watermark: Option<ProviderWatermark>,
+    reconciliation_gap: bool,
+    last_reconciled_at: Option<RadioTimestamp>,
+    logical_messages: BTreeMap<LogicalMessageKey, LogicalMessage>,
+    jobs: BTreeMap<RadioId, RadioJob>,
+    queue: VecDeque<RadioId>,
+    active_turn: Option<ActiveTurn>,
+    thread_generation: u64,
+    next_driver_sequence: u64,
+    pending_interactions: BTreeMap<OpaqueRef, PendingInteraction>,
+    pending_outbound: BTreeMap<RadioId, PendingOutbound>,
+}
+
+impl RadioCore {
+    #[must_use]
+    pub fn new(binding: RadioBinding) -> Self {
+        let thread_generation = u64::from(binding.codex_thread_ref.is_some());
+        Self {
+            current_plan_fingerprint: binding.target.plan_fingerprint.clone(),
+            binding,
+            enabled: true,
+            enforcement_healthy: true,
+            history_watermark: None,
+            reconciliation_gap: false,
+            last_reconciled_at: None,
+            logical_messages: BTreeMap::new(),
+            jobs: BTreeMap::new(),
+            queue: VecDeque::new(),
+            active_turn: None,
+            thread_generation,
+            next_driver_sequence: 0,
+            pending_interactions: BTreeMap::new(),
+            pending_outbound: BTreeMap::new(),
+        }
+    }
+
+    pub fn ingest(
+        &mut self,
+        envelope: ProviderInboundEnvelope,
+    ) -> Result<IngestDisposition, RadioError> {
+        self.validate_identity(&envelope)?;
+        let key = LogicalMessageKey {
+            installation_id: envelope.principal.provider.installation_id.clone(),
+            conversation_id: envelope.conversation.conversation_id.clone(),
+            message_id: envelope.message_id.clone(),
+        };
+        if let Some(existing) = self.logical_messages.get(&key) {
+            if existing.content_digest == envelope.content_digest {
+                return Ok(IngestDisposition::Duplicate {
+                    job_id: existing.job_id.clone(),
+                });
+            }
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "logical provider message was reused with different content",
+            ));
+        }
+        if self.jobs.contains_key(&envelope.job_id) {
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "Radio job identity was reused for another logical message",
+            ));
+        }
+
+        let mut job = RadioJob {
+            job_id: envelope.job_id.clone(),
+            message_id: envelope.message_id.clone(),
+            correlation_id: Some(envelope.correlation_id.clone()),
+            provider_timestamp: envelope.provider_timestamp,
+            action_kind: envelope.action.kind(),
+            state: JobState::Normalized,
+            command_id: None,
+            driver_sequence: None,
+            control_target: None,
+            interaction_request_ref: None,
+            attachment_refs: envelope
+                .action
+                .attachments()
+                .iter()
+                .map(|attachment| attachment.owned_ref.clone())
+                .collect(),
+        };
+        let action = match self.authorize(&envelope.action) {
+            Ok(action) => action,
+            Err(error) => {
+                job.transition(JobState::Failed)?;
+                self.logical_messages.insert(
+                    key,
+                    LogicalMessage {
+                        content_digest: envelope.content_digest,
+                        job_id: job.job_id.clone(),
+                    },
+                );
+                let job_id = job.job_id.clone();
+                self.jobs.insert(job_id.clone(), job);
+                return Ok(IngestDisposition::Rejected { job_id, error });
+            }
+        };
+
+        if matches!(action, AuthorizedAction::Message)
+            && self.waiting_work_count() >= MAX_QUEUED_JOBS
+        {
+            let error = RadioError::new(
+                RadioErrorCode::QueueFull,
+                false,
+                "Radio queue reached its fixed bound",
+            );
+            job.transition(JobState::Failed)?;
+            self.logical_messages.insert(
+                key,
+                LogicalMessage {
+                    content_digest: envelope.content_digest,
+                    job_id: job.job_id.clone(),
+                },
+            );
+            let job_id = job.job_id.clone();
+            self.jobs.insert(job_id.clone(), job);
+            return Ok(IngestDisposition::Rejected { job_id, error });
+        }
+
+        let control_target = match &action {
+            AuthorizedAction::Steer(target)
+            | AuthorizedAction::Interrupt(target)
+            | AuthorizedAction::CancelActive(target)
+            | AuthorizedAction::InnerApprovalResponse { target, .. }
+            | AuthorizedAction::RequestUserInputResponse { target, .. } => Some(target.clone()),
+            AuthorizedAction::Message
+            | AuthorizedAction::Status
+            | AuthorizedAction::CancelQueued { .. } => None,
+        };
+        let interaction_request_ref = match &action {
+            AuthorizedAction::InnerApprovalResponse { request_ref, .. }
+            | AuthorizedAction::RequestUserInputResponse { request_ref, .. } => {
+                Some(request_ref.clone())
+            }
+            _ => None,
+        };
+        job.control_target = control_target;
+        job.interaction_request_ref = interaction_request_ref;
+        job.transition(JobState::Authorized)?;
+        match &action {
+            AuthorizedAction::Message => {
+                job.transition(JobState::Queued)?;
+                self.insert_fifo(&job);
+            }
+            AuthorizedAction::Status | AuthorizedAction::CancelQueued { .. } => {
+                job.transition(JobState::Succeeded)?;
+            }
+            _ => {}
+        }
+
+        self.logical_messages.insert(
+            key,
+            LogicalMessage {
+                content_digest: envelope.content_digest,
+                job_id: job.job_id.clone(),
+            },
+        );
+        let job_id = job.job_id.clone();
+        self.jobs.insert(job_id.clone(), job);
+        Ok(IngestDisposition::Accepted { job_id, action })
+    }
+
+    pub(crate) fn classify_attachment_intent(
+        &self,
+        intent: &ProviderAttachmentIntent,
+    ) -> Result<AttachmentIntentStatus, RadioError> {
+        self.validate_attachment_identity(intent)?;
+        let key = LogicalMessageKey {
+            installation_id: intent.principal.provider.installation_id.clone(),
+            conversation_id: intent.conversation.conversation_id.clone(),
+            message_id: intent.message_id.clone(),
+        };
+        if let Some(existing) = self.logical_messages.get(&key) {
+            if existing.content_digest == intent.content_digest && existing.job_id == intent.job_id
+            {
+                return Ok(AttachmentIntentStatus::Duplicate {
+                    job_id: existing.job_id.clone(),
+                });
+            }
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "logical provider message was reused with different attachment intent",
+            ));
+        }
+        if self.jobs.contains_key(&intent.job_id) {
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "attachment intent reused an existing Radio job identity",
+            ));
+        }
+        Ok(AttachmentIntentStatus::New)
+    }
+
+    pub(crate) fn register_attachment_intent(
+        &mut self,
+        intent: &ProviderAttachmentIntent,
+    ) -> Result<AttachmentIntentDisposition, RadioError> {
+        if let AttachmentIntentStatus::Duplicate { job_id } =
+            self.classify_attachment_intent(intent)?
+        {
+            return Ok(AttachmentIntentDisposition::Duplicate { job_id });
+        }
+        let key = LogicalMessageKey {
+            installation_id: intent.principal.provider.installation_id.clone(),
+            conversation_id: intent.conversation.conversation_id.clone(),
+            message_id: intent.message_id.clone(),
+        };
+        let mut job = RadioJob {
+            job_id: intent.job_id.clone(),
+            message_id: intent.message_id.clone(),
+            correlation_id: Some(intent.correlation_id.clone()),
+            provider_timestamp: intent.provider_timestamp.clone(),
+            action_kind: ActionKind::Message,
+            state: JobState::Received,
+            command_id: None,
+            driver_sequence: None,
+            control_target: None,
+            interaction_request_ref: None,
+            attachment_refs: Vec::new(),
+        };
+        job.transition(JobState::IngressPersisted)?;
+        let rejection = self.authorize_workload_admission().err().or_else(|| {
+            (self.waiting_work_count() >= MAX_QUEUED_JOBS).then(|| {
+                RadioError::new(
+                    RadioErrorCode::QueueFull,
+                    false,
+                    "Radio queue reached its fixed bound",
+                )
+            })
+        });
+        if let Some(error) = rejection {
+            job.transition(JobState::Failed)?;
+            let job_id = job.job_id.clone();
+            self.logical_messages.insert(
+                key,
+                LogicalMessage {
+                    content_digest: intent.content_digest.clone(),
+                    job_id: job_id.clone(),
+                },
+            );
+            self.jobs.insert(job_id.clone(), job);
+            return Ok(AttachmentIntentDisposition::Rejected { job_id, error });
+        }
+        job.transition(JobState::AttachmentPending)?;
+        let job_id = job.job_id.clone();
+        self.logical_messages.insert(
+            key,
+            LogicalMessage {
+                content_digest: intent.content_digest.clone(),
+                job_id: job_id.clone(),
+            },
+        );
+        self.jobs.insert(job_id.clone(), job);
+        Ok(AttachmentIntentDisposition::Pending { job_id })
+    }
+
+    pub(crate) fn complete_attachment_ingest(
+        &mut self,
+        envelope: &ProviderInboundEnvelope,
+    ) -> Result<IngestDisposition, RadioError> {
+        self.validate_identity(envelope)?;
+        if envelope.action.kind() != ActionKind::Message || envelope.action.attachments().is_empty()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::Malformed,
+                false,
+                "completed attachment ingress is not an attachment message",
+            ));
+        }
+        let key = LogicalMessageKey {
+            installation_id: envelope.principal.provider.installation_id.clone(),
+            conversation_id: envelope.conversation.conversation_id.clone(),
+            message_id: envelope.message_id.clone(),
+        };
+        let logical = self.logical_messages.get(&key).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "completed attachment ingress has no durable intent",
+            )
+        })?;
+        if logical.job_id != envelope.job_id || logical.content_digest != envelope.content_digest {
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "completed attachment ingress changed its durable intent",
+            ));
+        }
+        let state = self
+            .jobs
+            .get(&envelope.job_id)
+            .map(|job| job.state)
+            .ok_or_else(|| {
+                RadioError::new(
+                    RadioErrorCode::UnknownJob,
+                    false,
+                    "completed attachment ingress has no Radio job",
+                )
+            })?;
+        if state != JobState::AttachmentPending {
+            return Ok(IngestDisposition::Duplicate {
+                job_id: envelope.job_id.clone(),
+            });
+        }
+        let job = self
+            .jobs
+            .get_mut(&envelope.job_id)
+            .expect("checked attachment job exists");
+        job.correlation_id = Some(envelope.correlation_id.clone());
+        job.attachment_refs = envelope
+            .action
+            .attachments()
+            .iter()
+            .map(|attachment| attachment.owned_ref.clone())
+            .collect();
+        job.transition(JobState::Normalized)?;
+        let action = match self.authorize(&envelope.action) {
+            Ok(action) => action,
+            Err(error) => {
+                self.jobs
+                    .get_mut(&envelope.job_id)
+                    .expect("checked attachment job exists")
+                    .transition(JobState::Failed)?;
+                return Ok(IngestDisposition::Rejected {
+                    job_id: envelope.job_id.clone(),
+                    error,
+                });
+            }
+        };
+        let queued = {
+            let job = self
+                .jobs
+                .get_mut(&envelope.job_id)
+                .expect("checked attachment job exists");
+            job.transition(JobState::Authorized)?;
+            job.transition(JobState::Queued)?;
+            job.clone()
+        };
+        self.insert_fifo(&queued);
+        Ok(IngestDisposition::Accepted {
+            job_id: envelope.job_id.clone(),
+            action,
+        })
+    }
+
+    pub(crate) fn fail_attachment_ingest(&mut self, job_id: &RadioId) -> Result<(), RadioError> {
+        let job = self.jobs.get_mut(job_id).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::UnknownJob,
+                false,
+                "failed attachment acquisition has no Radio job",
+            )
+        })?;
+        if job.state == JobState::AttachmentPending {
+            job.transition(JobState::Failed)?;
+        }
+        Ok(())
+    }
+
+    pub fn validate_inbound_identity(
+        &self,
+        envelope: &ProviderInboundEnvelope,
+    ) -> Result<(), RadioError> {
+        self.validate_identity(envelope)
+    }
+
+    fn validate_identity(&self, envelope: &ProviderInboundEnvelope) -> Result<(), RadioError> {
+        self.validate_identity_parts(&envelope.principal, &envelope.conversation)
+    }
+
+    fn validate_attachment_identity(
+        &self,
+        intent: &ProviderAttachmentIntent,
+    ) -> Result<(), RadioError> {
+        self.validate_identity_parts(&intent.principal, &intent.conversation)
+    }
+
+    fn validate_identity_parts(
+        &self,
+        principal: &crate::RemotePrincipal,
+        conversation: &crate::ProviderConversation,
+    ) -> Result<(), RadioError> {
+        if !self.enabled {
+            return Err(RadioError::new(
+                RadioErrorCode::Disabled,
+                false,
+                "Radio is locally disabled",
+            ));
+        }
+        if principal.provider != self.binding.provider
+            || conversation.provider != self.binding.provider
+            || principal.user_id != self.binding.owner_user_id
+            || conversation.conversation_id != self.binding.conversation_id
+            || conversation.thread_id != self.binding.provider_thread_id
+            || conversation.is_external_shared()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::Identity,
+                false,
+                "provider identity does not match the local Radio binding",
+            ));
+        }
+        Ok(())
+    }
+
+    fn authorize(&mut self, action: &InboundAction) -> Result<AuthorizedAction, RadioError> {
+        if !matches!(action, InboundAction::Status) {
+            self.authorize_workload_admission()?;
+        }
+        match action {
+            InboundAction::Message { .. } => Ok(AuthorizedAction::Message),
+            InboundAction::Status => Ok(AuthorizedAction::Status),
+            InboundAction::Steer { .. } => {
+                self.radio_owned_active_turn().map(AuthorizedAction::Steer)
+            }
+            InboundAction::Interrupt => self
+                .radio_owned_active_turn()
+                .map(AuthorizedAction::Interrupt),
+            InboundAction::Cancel { job_id } => self.authorize_cancel(job_id),
+            InboundAction::InnerApprovalResponse {
+                interaction_correlation_ref,
+                ..
+            } => self.consume_interaction(
+                interaction_correlation_ref,
+                PendingInteractionKind::InnerApproval,
+            ),
+            InboundAction::RequestUserInputResponse {
+                interaction_correlation_ref,
+                ..
+            } => self.consume_interaction(
+                interaction_correlation_ref,
+                PendingInteractionKind::RequestUserInput,
+            ),
+        }
+    }
+
+    fn authorize_workload_admission(&self) -> Result<(), RadioError> {
+        if self.current_plan_fingerprint != self.binding.target.plan_fingerprint {
+            return Err(RadioError::new(
+                RadioErrorCode::PlanDrift,
+                false,
+                "Radio binding does not match the current resolved plan",
+            ));
+        }
+        if !self.enforcement_healthy {
+            return Err(RadioError::new(
+                RadioErrorCode::Authority,
+                false,
+                "Radio workload admission is closed while enforcement is unhealthy",
+            ));
+        }
+        if self.reconciliation_gap {
+            return Err(RadioError::new(
+                RadioErrorCode::ProviderGap,
+                false,
+                "Radio workload admission is closed by an unresolved provider history gap",
+            ));
+        }
+        Ok(())
+    }
+
+    fn waiting_work_count(&self) -> usize {
+        self.queue.len()
+            + self
+                .jobs
+                .values()
+                .filter(|job| job.state == JobState::AttachmentPending)
+                .count()
+    }
+
+    fn authorize_cancel(
+        &mut self,
+        target_job_id: &RadioId,
+    ) -> Result<AuthorizedAction, RadioError> {
+        let state = self
+            .jobs
+            .get(target_job_id)
+            .map(|job| job.state)
+            .ok_or_else(|| {
+                RadioError::new(
+                    RadioErrorCode::UnknownJob,
+                    false,
+                    "cancel target is not a Radio job in this binding",
+                )
+            })?;
+        if matches!(state, JobState::Queued | JobState::AttachmentPending) {
+            self.jobs
+                .get_mut(target_job_id)
+                .expect("checked Radio job exists")
+                .transition(JobState::Cancelled)?;
+            self.queue.retain(|job_id| job_id != target_job_id);
+            return Ok(AuthorizedAction::CancelQueued {
+                target_job_id: target_job_id.clone(),
+            });
+        }
+        if matches!(state, JobState::Dispatched | JobState::Running) {
+            let target = self.radio_owned_active_turn()?;
+            if target.job_id != *target_job_id {
+                return Err(RadioError::new(
+                    RadioErrorCode::StaleTurn,
+                    false,
+                    "cancel target is not the exact active Radio job",
+                ));
+            }
+            return Ok(AuthorizedAction::CancelActive(target));
+        }
+        Err(RadioError::new(
+            RadioErrorCode::InvalidState,
+            false,
+            "Radio job cannot be cancelled from its current state",
+        ))
+    }
+
+    fn radio_owned_active_turn(&self) -> Result<TargetedControl, RadioError> {
+        if self.binding.lease.role != ControllerRole::Radio {
+            return Err(RadioError::new(
+                RadioErrorCode::Lease,
+                false,
+                "Radio does not own the controlling lease",
+            ));
+        }
+        let turn = self.active_turn.as_ref().ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "no exact active Radio turn exists",
+            )
+        })?;
+        if turn.controller_fence != self.binding.lease.fence
+            || turn.app_server_process_generation
+                != self.binding.target.app_server_process_generation
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "active Radio turn generation is stale",
+            ));
+        }
+        Ok(turn.into())
+    }
+
+    fn consume_interaction(
+        &mut self,
+        correlation: &OpaqueRef,
+        expected_kind: PendingInteractionKind,
+    ) -> Result<AuthorizedAction, RadioError> {
+        let pending = self.pending_interactions.get(correlation).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::Authority,
+                false,
+                "interactive response is unknown stale or already consumed",
+            )
+        })?;
+        if pending.kind != expected_kind
+            || pending.plan_fingerprint != self.current_plan_fingerprint
+            || pending.controller_fence != self.binding.lease.fence
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::Authority,
+                false,
+                "interactive response does not match current controller authority",
+            ));
+        }
+        let target = self.radio_owned_active_turn()?;
+        let request_ref = pending.driver_request_ref.clone();
+        self.pending_interactions.remove(correlation);
+        match expected_kind {
+            PendingInteractionKind::InnerApproval => Ok(AuthorizedAction::InnerApprovalResponse {
+                request_ref,
+                target,
+            }),
+            PendingInteractionKind::RequestUserInput => {
+                Ok(AuthorizedAction::RequestUserInputResponse {
+                    request_ref,
+                    target,
+                })
+            }
+        }
+    }
+
+    fn insert_fifo(&mut self, job: &RadioJob) {
+        let position = self.queue.iter().position(|queued_id| {
+            let queued = self
+                .jobs
+                .get(queued_id)
+                .expect("queued Radio job remains in the job map");
+            (job.provider_timestamp.instant(), &job.message_id)
+                < (queued.provider_timestamp.instant(), &queued.message_id)
+        });
+        self.queue
+            .insert(position.unwrap_or(self.queue.len()), job.job_id.clone());
+    }
+
+    pub fn take_next_queued(&mut self) -> Option<RadioId> {
+        let job_id = self.queue.pop_front()?;
+        self.jobs
+            .get_mut(&job_id)
+            .expect("queued Radio job remains in the job map")
+            .transition(JobState::Dispatched)
+            .expect("queued to dispatched is a valid transition");
+        Some(job_id)
+    }
+
+    pub fn assign_driver_command(
+        &mut self,
+        job_id: &RadioId,
+        command_id: RadioId,
+    ) -> Result<u64, RadioError> {
+        let job = self.jobs.get_mut(job_id).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::UnknownJob,
+                false,
+                "driver command does not belong to a known Radio job",
+            )
+        })?;
+        if let (Some(existing_id), Some(sequence)) = (&job.command_id, job.driver_sequence) {
+            return if existing_id == &command_id {
+                Ok(sequence)
+            } else {
+                Err(RadioError::new(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "Radio job was assigned a different driver command",
+                ))
+            };
+        }
+        if job.command_id.is_some()
+            || job.driver_sequence.is_some()
+            || !matches!(job.state, JobState::Authorized | JobState::Dispatched)
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "Radio job cannot receive a driver command in its current state",
+            ));
+        }
+        if job.state == JobState::Authorized {
+            job.transition(JobState::Dispatched)?;
+        }
+        let sequence = self.next_driver_sequence;
+        self.next_driver_sequence = self.next_driver_sequence.checked_add(1).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "Radio driver command sequence overflowed",
+            )
+        })?;
+        job.command_id = Some(command_id);
+        job.driver_sequence = Some(sequence);
+        Ok(sequence)
+    }
+
+    pub fn reserve_controller_driver_sequence(&mut self) -> Result<u64, RadioError> {
+        let sequence = self.next_driver_sequence;
+        self.next_driver_sequence = self.next_driver_sequence.checked_add(1).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "Radio driver command sequence overflowed",
+            )
+        })?;
+        Ok(sequence)
+    }
+
+    pub fn complete_driver_command(
+        &mut self,
+        job_id: &RadioId,
+        succeeded: bool,
+    ) -> Result<(), RadioError> {
+        let job = self.jobs.get_mut(job_id).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::UnknownJob,
+                false,
+                "driver result does not belong to a known Radio job",
+            )
+        })?;
+        if job.command_id.is_none() || job.driver_sequence.is_none() {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "driver result has no assigned Radio command",
+            ));
+        }
+        job.transition(if succeeded {
+            JobState::Succeeded
+        } else {
+            JobState::Failed
+        })
+    }
+
+    pub fn register_driver_turn(
+        &mut self,
+        thread_ref: OpaqueRef,
+        turn: ActiveTurn,
+    ) -> Result<(), RadioError> {
+        let expected_generation = self.thread_generation.checked_add(1).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "Radio thread generation overflowed",
+            )
+        })?;
+        if turn.turn_generation != expected_generation
+            || self
+                .binding
+                .codex_thread_ref
+                .as_ref()
+                .is_some_and(|current| current != &thread_ref)
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "driver accepted a stale or different Codex thread generation",
+            ));
+        }
+        self.register_active_turn(turn)?;
+        self.binding.codex_thread_ref = Some(thread_ref);
+        self.thread_generation = expected_generation;
+        Ok(())
+    }
+
+    fn register_active_turn(&mut self, turn: ActiveTurn) -> Result<(), RadioError> {
+        if self.binding.lease.role != ControllerRole::Radio
+            || turn.controller_fence != self.binding.lease.fence
+            || turn.app_server_process_generation
+                != self.binding.target.app_server_process_generation
+            || turn.turn_generation == 0
+            || self.active_turn.is_some()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::Lease,
+                false,
+                "active turn does not match the current Radio controller lease",
+            ));
+        }
+        let job = self.jobs.get_mut(&turn.job_id).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::UnknownJob,
+                false,
+                "active turn does not belong to a known Radio job",
+            )
+        })?;
+        if job.command_id.is_none() || job.driver_sequence.is_none() {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "active turn has no durably assigned driver command",
+            ));
+        }
+        job.transition(JobState::Running)?;
+        self.active_turn = Some(turn);
+        Ok(())
+    }
+
+    pub fn finish_active_turn(&mut self, terminal: JobState) -> Result<RadioId, RadioError> {
+        if !matches!(
+            terminal,
+            JobState::Succeeded | JobState::Failed | JobState::Interrupted | JobState::Cancelled
+        ) {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "active turn terminal state is invalid",
+            ));
+        }
+        let turn = self.active_turn.take().ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "no active Radio turn exists",
+            )
+        })?;
+        self.jobs
+            .get_mut(&turn.job_id)
+            .expect("active Radio turn belongs to a known job")
+            .transition(terminal)?;
+        Ok(turn.job_id)
+    }
+
+    pub fn mark_active_cancel_requested(
+        &mut self,
+        target_job_id: &RadioId,
+    ) -> Result<(), RadioError> {
+        if self
+            .active_turn
+            .as_ref()
+            .is_none_or(|turn| &turn.job_id != target_job_id)
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "cancel does not target the exact active Radio job",
+            ));
+        }
+        self.jobs
+            .get_mut(target_job_id)
+            .expect("active Radio turn belongs to a known job")
+            .transition(JobState::CancelRequested)
+    }
+
+    pub fn register_pending_inner_approval(
+        &mut self,
+        correlation: OpaqueRef,
+        driver_request_ref: OpaqueRef,
+    ) -> Result<(), RadioError> {
+        self.register_pending_interaction(
+            correlation,
+            driver_request_ref,
+            PendingInteractionKind::InnerApproval,
+        )
+    }
+
+    pub fn register_pending_request_user_input(
+        &mut self,
+        correlation: OpaqueRef,
+        driver_request_ref: OpaqueRef,
+        capability_qualified: bool,
+    ) -> Result<(), RadioError> {
+        if !capability_qualified {
+            return Err(RadioError::new(
+                RadioErrorCode::Unsupported,
+                false,
+                "requestUserInput is not qualified for this app-server tuple",
+            ));
+        }
+        self.register_pending_interaction(
+            correlation,
+            driver_request_ref,
+            PendingInteractionKind::RequestUserInput,
+        )
+    }
+
+    fn register_pending_interaction(
+        &mut self,
+        correlation: OpaqueRef,
+        driver_request_ref: OpaqueRef,
+        kind: PendingInteractionKind,
+    ) -> Result<(), RadioError> {
+        if self.binding.lease.role != ControllerRole::Radio || self.active_turn.is_none() {
+            return Err(RadioError::new(
+                RadioErrorCode::Lease,
+                false,
+                "pending interaction requires an active Radio-controlled turn",
+            ));
+        }
+        if self.pending_interactions.contains_key(&correlation) {
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "interactive correlation is already pending",
+            ));
+        }
+        self.pending_interactions.insert(
+            correlation,
+            PendingInteraction {
+                kind,
+                driver_request_ref,
+                plan_fingerprint: self.current_plan_fingerprint.clone(),
+                controller_fence: self.binding.lease.fence,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn register_pending_outbound(
+        &mut self,
+        presentation_id: RadioId,
+        job_id: RadioId,
+        command_id: Option<RadioId>,
+    ) -> Result<(), RadioError> {
+        let job = self.jobs.get(&job_id).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::UnknownJob,
+                false,
+                "outbound presentation does not belong to a known Radio job",
+            )
+        })?;
+        if command_id.is_some() && command_id != job.command_id {
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "outbound presentation command does not match its Radio job",
+            ));
+        }
+        let pending = PendingOutbound {
+            presentation_id: presentation_id.clone(),
+            job_id,
+            command_id,
+            delivery_state: DeliveryState::DeliveryPending,
+            delivery_attempts: 0,
+        };
+        match self.pending_outbound.get(&presentation_id) {
+            Some(existing) if existing == &pending => Ok(()),
+            Some(_) => Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "outbound presentation identity was reused",
+            )),
+            None => {
+                self.pending_outbound.insert(presentation_id, pending);
+                Ok(())
+            }
+        }
+    }
+
+    pub fn record_outbound_delivery(
+        &mut self,
+        presentation_id: &RadioId,
+        state: DeliveryState,
+    ) -> Result<bool, RadioError> {
+        let pending = self
+            .pending_outbound
+            .get_mut(presentation_id)
+            .ok_or_else(|| {
+                RadioError::new(
+                    RadioErrorCode::UnknownJob,
+                    false,
+                    "delivery receipt does not match pending Radio output",
+                )
+            })?;
+        match state {
+            DeliveryState::DeliveryPending => Ok(false),
+            DeliveryState::DeliveryFailed => {
+                pending.delivery_state = state;
+                pending.delivery_attempts =
+                    pending.delivery_attempts.checked_add(1).ok_or_else(|| {
+                        RadioError::new(
+                            RadioErrorCode::Conflict,
+                            false,
+                            "outbound delivery attempt count overflowed",
+                        )
+                    })?;
+                Ok(false)
+            }
+            DeliveryState::Delivered => {
+                pending.delivery_state = state;
+                Ok(true)
+            }
+        }
+    }
+
+    pub fn forget_delivered_outbound(
+        &mut self,
+        presentation_id: &RadioId,
+    ) -> Result<(), RadioError> {
+        if self
+            .pending_outbound
+            .get(presentation_id)
+            .is_none_or(|pending| pending.delivery_state != DeliveryState::Delivered)
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "only a durably delivered presentation can leave the outbox",
+            ));
+        }
+        self.pending_outbound.remove(presentation_id);
+        Ok(())
+    }
+
+    pub fn set_current_plan_fingerprint(&mut self, fingerprint: Digest) {
+        self.current_plan_fingerprint = fingerprint;
+    }
+
+    pub fn set_enforcement_healthy(&mut self, healthy: bool) {
+        self.enforcement_healthy = healthy;
+    }
+
+    pub fn advance_history_watermark(
+        &mut self,
+        watermark: ProviderWatermark,
+    ) -> Result<(), RadioError> {
+        if self.history_watermark.as_ref().is_some_and(|current| {
+            (
+                watermark.provider_timestamp.instant(),
+                &watermark.message_id,
+            ) < (current.provider_timestamp.instant(), &current.message_id)
+        }) {
+            // Live delivery may be reordered. This message is already
+            // durable, so retain the high-water mark without misclassifying
+            // normal provider ordering as a history gap.
+            return Ok(());
+        }
+        self.history_watermark = Some(watermark);
+        Ok(())
+    }
+
+    pub fn complete_history_reconciliation(
+        &mut self,
+        watermark: Option<ProviderWatermark>,
+        observed_at: RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        if let Some(watermark) = watermark {
+            self.advance_history_watermark(watermark)?;
+        }
+        self.reconciliation_gap = false;
+        self.last_reconciled_at = Some(observed_at);
+        Ok(())
+    }
+
+    pub fn record_history_gap(&mut self, observed_at: RadioTimestamp) {
+        self.reconciliation_gap = true;
+        self.last_reconciled_at = Some(observed_at);
+    }
+
+    pub fn advance_app_server_process_generation(
+        &mut self,
+        generation: u64,
+    ) -> Result<(), RadioError> {
+        if generation <= self.binding.target.app_server_process_generation {
+            return Err(RadioError::new(
+                RadioErrorCode::DriverConflict,
+                false,
+                "app-server process generation did not advance",
+            ));
+        }
+        if self.active_turn.is_some()
+            || !self.pending_interactions.is_empty()
+            || self.jobs.values().any(|job| {
+                matches!(
+                    job.state,
+                    JobState::Dispatched | JobState::Running | JobState::CancelRequested
+                )
+            })
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::DriverHandoff,
+                false,
+                "app-server process generation can advance only while Radio is quiescent",
+            ));
+        }
+        self.binding.target.app_server_process_generation = generation;
+        Ok(())
+    }
+
+    pub fn disable(&mut self) {
+        self.enabled = false;
+    }
+
+    pub fn finalize_applied_panic_interrupt(&mut self) -> Result<bool, RadioError> {
+        if self.enabled
+            || self.active_turn.as_ref().is_none_or(|turn| {
+                self.jobs
+                    .get(&turn.job_id)
+                    .is_none_or(|job| job.state != JobState::CancelRequested)
+            })
+        {
+            return Ok(false);
+        }
+        self.pending_interactions.clear();
+        self.finish_active_turn(JobState::Interrupted)?;
+        Ok(true)
+    }
+
+    pub fn enable(&mut self) {
+        self.enabled = true;
+    }
+
+    pub(crate) fn snapshot_bytes(&self) -> Result<Vec<u8>, RadioError> {
+        let snapshot = RadioCoreSnapshot {
+            version: STATE_VERSION.to_owned(),
+            binding: self.binding.clone(),
+            current_plan_fingerprint: self.current_plan_fingerprint.clone(),
+            enabled: self.enabled,
+            enforcement_healthy: self.enforcement_healthy,
+            history_watermark: self.history_watermark.clone(),
+            reconciliation_gap: self.reconciliation_gap,
+            last_reconciled_at: self.last_reconciled_at.clone(),
+            logical_messages: self
+                .logical_messages
+                .iter()
+                .map(|(key, value)| LogicalMessageRecord {
+                    key: key.clone(),
+                    value: value.clone(),
+                })
+                .collect(),
+            jobs: self.jobs.values().cloned().collect(),
+            queue: self.queue.iter().cloned().collect(),
+            active_turn: self.active_turn.clone(),
+            thread_generation: self.thread_generation,
+            next_driver_sequence: self.next_driver_sequence,
+            pending_interactions: self
+                .pending_interactions
+                .iter()
+                .map(|(correlation, value)| PendingInteractionRecord {
+                    correlation: correlation.clone(),
+                    value: value.clone(),
+                })
+                .collect(),
+            pending_outbound: self.pending_outbound.values().cloned().collect(),
+        };
+        serde_json::to_vec(&snapshot)
+            .map_err(|_| state_integrity("Radio state could not be serialized"))
+    }
+
+    pub(crate) fn restore(bytes: &[u8]) -> Result<Self, RadioError> {
+        let snapshot: RadioCoreSnapshot = serde_json::from_slice(bytes)
+            .map_err(|_| state_integrity("Radio state is corrupt or unsupported"))?;
+        if snapshot.version != STATE_VERSION {
+            return Err(state_integrity("Radio state version is unsupported"));
+        }
+        if snapshot.reconciliation_gap && snapshot.last_reconciled_at.is_none() {
+            return Err(state_integrity(
+                "Radio reconciliation gap has no observation timestamp",
+            ));
+        }
+        snapshot.binding.validate()?;
+
+        let mut jobs = BTreeMap::new();
+        for job in snapshot.jobs {
+            if jobs.insert(job.job_id.clone(), job).is_some() {
+                return Err(state_integrity("Radio state contains a duplicate job"));
+            }
+        }
+        let queue_set: BTreeSet<_> = snapshot.queue.iter().cloned().collect();
+        if snapshot.queue.len() > MAX_QUEUED_JOBS || queue_set.len() != snapshot.queue.len() {
+            return Err(state_integrity("Radio state queue is invalid"));
+        }
+        for job_id in &snapshot.queue {
+            if jobs
+                .get(job_id)
+                .is_none_or(|job| job.state != JobState::Queued)
+            {
+                return Err(state_integrity(
+                    "Radio state queue references an invalid job",
+                ));
+            }
+        }
+        if jobs
+            .values()
+            .any(|job| job.state == JobState::Queued && !queue_set.contains(&job.job_id))
+        {
+            return Err(state_integrity("Radio state omits a queued job"));
+        }
+
+        let mut logical_messages = BTreeMap::new();
+        for record in snapshot.logical_messages {
+            if jobs
+                .get(&record.value.job_id)
+                .is_none_or(|job| job.message_id != record.key.message_id)
+                || logical_messages.insert(record.key, record.value).is_some()
+            {
+                return Err(state_integrity(
+                    "Radio logical-message index is inconsistent",
+                ));
+            }
+        }
+
+        if let Some(turn) = &snapshot.active_turn {
+            if turn.turn_generation == 0
+                || turn.controller_fence != snapshot.binding.lease.fence
+                || turn.app_server_process_generation
+                    != snapshot.binding.target.app_server_process_generation
+                || jobs.get(&turn.job_id).is_none_or(|job| {
+                    !matches!(job.state, JobState::Running | JobState::CancelRequested)
+                })
+            {
+                return Err(state_integrity("Radio active-turn state is inconsistent"));
+            }
+        } else if jobs
+            .values()
+            .any(|job| matches!(job.state, JobState::Running | JobState::CancelRequested))
+        {
+            return Err(state_integrity("Radio state omits its active turn"));
+        }
+
+        if (snapshot.binding.codex_thread_ref.is_none() && snapshot.thread_generation != 0)
+            || (snapshot.binding.codex_thread_ref.is_some() && snapshot.thread_generation == 0)
+            || snapshot
+                .active_turn
+                .as_ref()
+                .is_some_and(|turn| turn.turn_generation != snapshot.thread_generation)
+        {
+            return Err(state_integrity(
+                "Radio Codex thread generation is inconsistent",
+            ));
+        }
+        let assigned_sequences: BTreeSet<_> = jobs
+            .values()
+            .filter_map(|job| job.driver_sequence)
+            .collect();
+        if assigned_sequences.len()
+            != jobs
+                .values()
+                .filter(|job| job.driver_sequence.is_some())
+                .count()
+            || u64::try_from(assigned_sequences.len())
+                .ok()
+                .is_none_or(|count| count > snapshot.next_driver_sequence)
+            || jobs.values().any(|job| {
+                job.command_id.is_some() != job.driver_sequence.is_some()
+                    || job
+                        .driver_sequence
+                        .is_some_and(|sequence| sequence >= snapshot.next_driver_sequence)
+            })
+        {
+            return Err(state_integrity(
+                "Radio driver command sequence is inconsistent",
+            ));
+        }
+
+        let mut pending_interactions = BTreeMap::new();
+        for record in snapshot.pending_interactions {
+            if record.value.controller_fence != snapshot.binding.lease.fence
+                || record.value.plan_fingerprint != snapshot.current_plan_fingerprint
+                || pending_interactions
+                    .insert(record.correlation, record.value)
+                    .is_some()
+            {
+                return Err(state_integrity(
+                    "Radio pending-interaction state is inconsistent",
+                ));
+            }
+        }
+        if !pending_interactions.is_empty() && snapshot.active_turn.is_none() {
+            return Err(state_integrity(
+                "Radio pending interaction has no active turn",
+            ));
+        }
+
+        let mut pending_outbound = BTreeMap::new();
+        for pending in snapshot.pending_outbound {
+            if jobs.get(&pending.job_id).is_none_or(|job| {
+                pending.command_id.is_some() && pending.command_id != job.command_id
+            }) || pending_outbound
+                .insert(pending.presentation_id.clone(), pending)
+                .is_some()
+            {
+                return Err(state_integrity(
+                    "Radio pending-outbound state is inconsistent",
+                ));
+            }
+        }
+
+        Ok(Self {
+            binding: snapshot.binding,
+            current_plan_fingerprint: snapshot.current_plan_fingerprint,
+            enabled: snapshot.enabled,
+            enforcement_healthy: snapshot.enforcement_healthy,
+            history_watermark: snapshot.history_watermark,
+            reconciliation_gap: snapshot.reconciliation_gap,
+            last_reconciled_at: snapshot.last_reconciled_at,
+            logical_messages,
+            jobs,
+            queue: snapshot.queue.into(),
+            active_turn: snapshot.active_turn,
+            thread_generation: snapshot.thread_generation,
+            next_driver_sequence: snapshot.next_driver_sequence,
+            pending_interactions,
+            pending_outbound,
+        })
+    }
+
+    #[must_use]
+    pub fn job(&self, job_id: &RadioId) -> Option<&RadioJob> {
+        self.jobs.get(job_id)
+    }
+
+    pub fn job_by_command_id(&self, command_id: &RadioId) -> Option<&RadioJob> {
+        self.jobs
+            .values()
+            .find(|job| job.command_id.as_ref() == Some(command_id))
+    }
+
+    pub fn queued_job_ids(&self) -> impl Iterator<Item = &RadioId> {
+        self.queue.iter()
+    }
+
+    pub fn next_authorized_driver_job_id(&self) -> Option<&RadioId> {
+        self.jobs
+            .values()
+            .filter(|job| job.state == JobState::Authorized)
+            .min_by(|left, right| {
+                (left.provider_timestamp.instant(), &left.message_id)
+                    .cmp(&(right.provider_timestamp.instant(), &right.message_id))
+            })
+            .map(|job| &job.job_id)
+    }
+
+    #[must_use]
+    pub const fn binding(&self) -> &RadioBinding {
+        &self.binding
+    }
+
+    #[must_use]
+    pub const fn active_turn(&self) -> Option<&ActiveTurn> {
+        self.active_turn.as_ref()
+    }
+
+    #[must_use]
+    pub const fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    #[must_use]
+    pub const fn enforcement_healthy(&self) -> bool {
+        self.enforcement_healthy
+    }
+
+    #[must_use]
+    pub const fn history_watermark(&self) -> Option<&ProviderWatermark> {
+        self.history_watermark.as_ref()
+    }
+
+    #[must_use]
+    pub const fn reconciliation_gap(&self) -> bool {
+        self.reconciliation_gap
+    }
+
+    #[must_use]
+    pub const fn last_reconciled_at(&self) -> Option<&RadioTimestamp> {
+        self.last_reconciled_at.as_ref()
+    }
+
+    #[must_use]
+    pub fn workload_admission_open(&self) -> bool {
+        self.enabled
+            && self.enforcement_healthy
+            && !self.reconciliation_gap
+            && self.current_plan_fingerprint == self.binding.target.plan_fingerprint
+    }
+
+    #[must_use]
+    pub const fn thread_generation(&self) -> u64 {
+        self.thread_generation
+    }
+
+    pub fn pending_outbound(&self) -> impl Iterator<Item = &PendingOutbound> {
+        self.pending_outbound.values()
+    }
+
+    pub fn pending_outbound_by_id(&self, presentation_id: &RadioId) -> Option<&PendingOutbound> {
+        self.pending_outbound.get(presentation_id)
+    }
+}
+
+fn binding_error(message: &'static str) -> RadioError {
+    RadioError::new(RadioErrorCode::Binding, false, message)
+}
+
+fn state_integrity(message: &'static str) -> RadioError {
+    RadioError::new(RadioErrorCode::Integrity, false, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use spacesuit_core::configuration::Digest;
+
+    use super::{
+        ActiveTurn, AuthorizedAction, ControllerLease, ControllerRole, IngestDisposition, JobState,
+        LocalBindingTarget, RadioBinding, RadioCore,
+    };
+    use crate::{
+        ActionSource, BoundedText, InboundAction, OpaqueRef, ProviderConversation,
+        ProviderIdentity, ProviderInboundEnvelope, RadioErrorCode, RadioId, RadioTimestamp,
+        RemotePrincipal,
+    };
+
+    fn id(value: &str) -> RadioId {
+        RadioId::new(value).unwrap()
+    }
+
+    fn provider() -> ProviderIdentity {
+        ProviderIdentity::slack(id("install-1"), id("team-1"), id("app-1"))
+    }
+
+    fn binding() -> RadioBinding {
+        RadioBinding::new(
+            id("binding-1"),
+            provider(),
+            id("owner-1"),
+            id("channel-1"),
+            id("root-1"),
+            LocalBindingTarget {
+                project_id: id("project-1"),
+                environment_id: id("environment-1"),
+                primary_container_id: id("container-1"),
+                stable_app_server_id: id("app-server-1"),
+                app_server_process_generation: 1,
+                plan_fingerprint: Digest::of_text("plan-1"),
+                driver_compatibility_key: Digest::of_text("driver-1"),
+            },
+            None,
+            ControllerLease::new(ControllerRole::Radio, 1).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn envelope(
+        job: &str,
+        message: &str,
+        timestamp: &str,
+        action: InboundAction,
+    ) -> ProviderInboundEnvelope {
+        let provider = provider();
+        let source = match action {
+            InboundAction::Message { .. } => ActionSource::OrdinaryMessage,
+            InboundAction::InnerApprovalResponse { .. }
+            | InboundAction::RequestUserInputResponse { .. } => {
+                ActionSource::ControllerAuthoredInteraction
+            }
+            _ => ActionSource::LeadingAppMention,
+        };
+        ProviderInboundEnvelope::new(
+            id(job),
+            id(&format!("delivery-{message}")),
+            id(message),
+            id(&format!("correlation-{message}")),
+            RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+            RadioTimestamp::new(timestamp).unwrap(),
+            RemotePrincipal::owner(provider.clone(), id("owner-1")),
+            ProviderConversation::private(provider, id("channel-1"), id("root-1")),
+            source,
+            action,
+            Digest::of_text(message),
+        )
+        .unwrap()
+    }
+
+    fn message(text: &str) -> InboundAction {
+        InboundAction::message(Some(BoundedText::new(text).unwrap()), vec![]).unwrap()
+    }
+
+    #[test]
+    fn ordinary_messages_need_no_codex_thread_and_queue_in_provider_order() {
+        let mut core = RadioCore::new(binding());
+        core.ingest(envelope(
+            "job-2",
+            "message-2",
+            "2026-08-23T18:00:02Z",
+            message("second"),
+        ))
+        .unwrap();
+        core.ingest(envelope(
+            "job-1",
+            "message-1",
+            "2026-08-23T18:00:01Z",
+            message("first"),
+        ))
+        .unwrap();
+        assert_eq!(
+            core.queued_job_ids()
+                .map(RadioId::as_str)
+                .collect::<Vec<_>>(),
+            ["job-1", "job-2"]
+        );
+    }
+
+    #[test]
+    fn duplicate_delivery_is_idempotent_but_changed_content_conflicts() {
+        let mut core = RadioCore::new(binding());
+        let first = envelope(
+            "job-1",
+            "message-1",
+            "2026-08-23T18:00:00Z",
+            message("same"),
+        );
+        let duplicate = first.clone();
+        assert!(matches!(
+            core.ingest(first).unwrap(),
+            IngestDisposition::Accepted { .. }
+        ));
+        assert_eq!(
+            core.ingest(duplicate).unwrap(),
+            IngestDisposition::Duplicate {
+                job_id: id("job-1")
+            }
+        );
+
+        let mut conflict = envelope(
+            "job-2",
+            "message-1",
+            "2026-08-23T18:00:00Z",
+            message("different"),
+        );
+        conflict.content_digest = Digest::of_text("different-content");
+        assert_eq!(
+            core.ingest(conflict).unwrap_err().code,
+            RadioErrorCode::Conflict
+        );
+
+        let reused_job = envelope(
+            "job-1",
+            "message-2",
+            "2026-08-23T18:00:01Z",
+            message("another"),
+        );
+        assert_eq!(
+            core.ingest(reused_job).unwrap_err().code,
+            RadioErrorCode::Conflict
+        );
+    }
+
+    #[test]
+    fn controls_resolve_only_the_controller_owned_active_turn() {
+        let mut core = RadioCore::new(binding());
+        core.ingest(envelope(
+            "job-1",
+            "message-1",
+            "2026-08-23T18:00:00Z",
+            message("run"),
+        ))
+        .unwrap();
+        assert_eq!(core.take_next_queued(), Some(id("job-1")));
+        assert_eq!(
+            core.assign_driver_command(&id("job-1"), id("command-1"))
+                .unwrap(),
+            0
+        );
+        core.register_driver_turn(
+            OpaqueRef::new("thread-reference-0001").unwrap(),
+            ActiveTurn {
+                job_id: id("job-1"),
+                turn_ref: OpaqueRef::new("turn-reference-0001").unwrap(),
+                turn_generation: 1,
+                app_server_process_generation: 1,
+                controller_fence: 1,
+            },
+        )
+        .unwrap();
+        let disposition = core
+            .ingest(envelope(
+                "job-control",
+                "message-control",
+                "2026-08-23T18:00:01Z",
+                InboundAction::Interrupt,
+            ))
+            .unwrap();
+        assert!(matches!(
+            disposition,
+            IngestDisposition::Accepted {
+                action: AuthorizedAction::Interrupt(_),
+                ..
+            }
+        ));
+        core.finish_active_turn(JobState::Interrupted).unwrap();
+    }
+
+    #[test]
+    fn plan_drift_and_unhealthy_enforcement_close_workload_admission() {
+        let mut core = RadioCore::new(binding());
+        core.set_current_plan_fingerprint(Digest::of_text("changed"));
+        assert!(matches!(
+            core.ingest(envelope(
+                "job-1",
+                "message-1",
+                "2026-08-23T18:00:00Z",
+                message("blocked"),
+            ))
+            .unwrap(),
+            IngestDisposition::Rejected { error, .. }
+                if error.code == RadioErrorCode::PlanDrift
+        ));
+        assert!(
+            core.ingest(envelope(
+                "job-status",
+                "message-status",
+                "2026-08-23T18:00:01Z",
+                InboundAction::Status,
+            ))
+            .is_ok()
+        );
+
+        let mut core = RadioCore::new(binding());
+        core.set_enforcement_healthy(false);
+        assert!(matches!(
+            core.ingest(envelope(
+                "job-1",
+                "message-1",
+                "2026-08-23T18:00:00Z",
+                message("blocked"),
+            ))
+            .unwrap(),
+            IngestDisposition::Rejected { error, .. }
+                if error.code == RadioErrorCode::Authority
+        ));
+        assert!(
+            core.ingest(envelope(
+                "job-status",
+                "message-status",
+                "2026-08-23T18:00:01Z",
+                InboundAction::Status,
+            ))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn request_user_input_fails_visibly_until_the_tuple_is_qualified() {
+        let mut core = RadioCore::new(binding());
+        assert_eq!(
+            core.register_pending_request_user_input(
+                OpaqueRef::new("question-correlation-1").unwrap(),
+                OpaqueRef::new("driver-request-ref-1").unwrap(),
+                false,
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::Unsupported
+        );
+    }
+
+    #[test]
+    fn app_server_generation_advances_only_forward_while_quiescent() {
+        let mut core = RadioCore::new(binding());
+        let original = core.binding().target.clone();
+        let mut restarted = original.clone();
+        restarted.app_server_process_generation = 2;
+        assert!(original.same_stable_target(&restarted));
+        assert_ne!(original, restarted);
+
+        core.advance_app_server_process_generation(2).unwrap();
+        assert_eq!(core.binding().target.app_server_process_generation, 2);
+        assert_eq!(
+            core.advance_app_server_process_generation(2)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::DriverConflict
+        );
+
+        core.ingest(envelope(
+            "job-1",
+            "message-1",
+            "2026-08-23T18:00:00Z",
+            message("run"),
+        ))
+        .unwrap();
+        assert_eq!(core.take_next_queued(), Some(id("job-1")));
+        assert_eq!(
+            core.advance_app_server_process_generation(3)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::DriverHandoff
+        );
+        assert_eq!(core.binding().target.app_server_process_generation, 2);
+    }
+
+    #[test]
+    fn command_and_thread_generations_survive_restart_without_replay() {
+        let mut core = RadioCore::new(binding());
+        core.ingest(envelope(
+            "job-1",
+            "message-1",
+            "2026-08-23T18:00:00Z",
+            message("first"),
+        ))
+        .unwrap();
+        assert_eq!(core.take_next_queued(), Some(id("job-1")));
+        assert_eq!(
+            core.assign_driver_command(&id("job-1"), id("command-1"))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            core.assign_driver_command(&id("job-1"), id("command-1"))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            core.assign_driver_command(&id("job-1"), id("command-other"))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        let thread = OpaqueRef::new("thread-reference-0001").unwrap();
+        core.register_driver_turn(
+            thread.clone(),
+            ActiveTurn {
+                job_id: id("job-1"),
+                turn_ref: OpaqueRef::new("turn-reference-0001").unwrap(),
+                turn_generation: 1,
+                app_server_process_generation: 1,
+                controller_fence: 1,
+            },
+        )
+        .unwrap();
+        core.finish_active_turn(JobState::Succeeded).unwrap();
+
+        let restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(restored.thread_generation(), 1);
+        assert_eq!(restored.binding().codex_thread_ref.as_ref(), Some(&thread));
+        assert_eq!(restored.job(&id("job-1")).unwrap().driver_sequence, Some(0));
+    }
+}

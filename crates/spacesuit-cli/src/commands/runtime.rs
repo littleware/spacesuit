@@ -16,7 +16,9 @@ use spacesuit_core::{
         ObservationSupport, OperationalSelector, ProviderKind, compile_resolved_plan,
     },
     environment::prepare_environment,
-    host_control::{HostControlError, Id, Journal},
+    host_control::{
+        HostControlError, Id, Journal, JournalEvent, ProviderDisposition, TerminalDisposition,
+    },
     operations::{
         BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
         DurabilityDecision, DurabilityDisposition, DurabilityScope, EnvironmentStateRecord,
@@ -47,6 +49,8 @@ pub(crate) struct ActiveDockerEnvironment {
     journal: Journal,
     store: OperationsStore,
     state: EnvironmentStateRecord,
+    host_architecture: DockerHostArchitecture,
+    radio_enabled: bool,
     codex_version: String,
     authentication: Option<AuthenticationIntent>,
 }
@@ -57,6 +61,7 @@ pub(crate) struct InstalledCodex {
     pub native_client_path: std::path::PathBuf,
     pub native_digest: Digest,
     pub runtime_digest: Digest,
+    pub release: String,
 }
 
 impl ActiveDockerEnvironment {
@@ -116,7 +121,7 @@ impl ActiveDockerEnvironment {
         let mut next_state = self.state.clone();
         next_state.codex = Some(CodexCompatibility {
             native_client_version: release.clone(),
-            environment_runtime_version: release,
+            environment_runtime_version: release.clone(),
             native_client_digest: native_digest.clone(),
             environment_runtime_digest: runtime_digest.clone(),
             evidence: ContractRecordReference::new(
@@ -138,6 +143,7 @@ impl ActiveDockerEnvironment {
             native_client_path: resolved.native_client_path,
             native_digest,
             runtime_digest,
+            release,
         })
     }
 
@@ -145,10 +151,47 @@ impl ActiveDockerEnvironment {
         &mut self,
         runtime_digest: Digest,
     ) -> Result<AppServerProcess, CommandError> {
+        let instance_id = Id::new(format!("app-server-{}", self.resources.environment_id))?;
+        let known_generation = successful_app_server_generation(&self.journal);
+        let inspected_generation = known_generation.unwrap_or(1);
+        let inspection = AppServerRequest::new(
+            self.resources.clone(),
+            instance_id.clone(),
+            inspected_generation,
+            runtime_digest.clone(),
+        )?;
+        let inspection_intent = Digest::of_json(&json!({
+            "kind": "inspect-app-server",
+            "environment": self.resources.environment_id,
+            "instance": inspection.instance_id,
+            "generation": inspection.process_generation,
+            "runtime": inspection.runtime_digest,
+        }))?;
+        let response = invoke_foundation(
+            &mut self.provider,
+            &mut self.journal,
+            "inspect-app-server",
+            inspection_intent,
+            DockerFoundationRequest::InspectAppServer(inspection),
+        )?;
+        let inspected = match response.payload {
+            DockerFoundationResponse::AppServer(process) => process,
+            _ => return Err(HostControlError::provider_contract_mismatch().into()),
+        };
+        if inspected.running {
+            return Ok(inspected);
+        }
+
+        let generation = match known_generation {
+            Some(generation) => generation.checked_add(1).ok_or_else(|| {
+                HostControlError::invalid("app-server process generation is exhausted")
+            })?,
+            None => 1,
+        };
         let request = AppServerRequest::new(
             self.resources.clone(),
-            Id::new(format!("app-server-{}", self.resources.environment_id))?,
-            1,
+            instance_id,
+            generation,
             runtime_digest,
         )?;
         let intent = Digest::of_json(&json!({
@@ -161,7 +204,7 @@ impl ActiveDockerEnvironment {
         let response = invoke_foundation(
             &mut self.provider,
             &mut self.journal,
-            "start-app-server",
+            &format!("start-app-server-generation-{generation}"),
             intent,
             DockerFoundationRequest::StartAppServer(request),
         )?;
@@ -170,10 +213,71 @@ impl ActiveDockerEnvironment {
             _ => Err(HostControlError::provider_contract_mismatch().into()),
         }
     }
+
+    #[must_use]
+    pub const fn project_id(&self) -> &Id {
+        &self.state.project_id
+    }
+
+    pub fn plan_fingerprint(&self) -> Result<&Digest, CommandError> {
+        self.state
+            .plan_fingerprint
+            .as_ref()
+            .ok_or_else(|| HostControlError::provider_contract_mismatch().into())
+    }
+
+    #[must_use]
+    pub const fn host_architecture(&self) -> DockerHostArchitecture {
+        self.host_architecture
+    }
+
+    #[must_use]
+    pub const fn radio_enabled(&self) -> bool {
+        self.radio_enabled
+    }
+}
+
+fn successful_app_server_generation(journal: &Journal) -> Option<u64> {
+    successful_app_server_generation_from_events(
+        journal.records().iter().map(|record| &record.event),
+    )
+}
+
+fn successful_app_server_generation_from_events<'a>(
+    events: impl Iterator<Item = &'a JournalEvent>,
+) -> Option<u64> {
+    events
+        .filter_map(|event| match event {
+            JournalEvent::ProviderObserved {
+                operation_id,
+                disposition: ProviderDisposition::Succeeded,
+                receipt_digest: Some(_),
+            }
+            | JournalEvent::Terminal {
+                operation_id,
+                disposition: TerminalDisposition::Succeeded,
+            } => app_server_generation_from_operation_id(operation_id),
+            _ => None,
+        })
+        .max()
+}
+
+fn app_server_generation_from_operation_id(operation_id: &Id) -> Option<u64> {
+    const GENERATION_PREFIX: &str = "start-app-server-generation-";
+    const LEGACY_PREFIX: &str = "start-app-server-";
+
+    if let Some(remainder) = operation_id.as_str().strip_prefix(GENERATION_PREFIX) {
+        return remainder
+            .split_once('-')
+            .and_then(|(generation, _)| generation.parse::<u64>().ok())
+            .filter(|generation| *generation > 0);
+    }
+    operation_id.as_str().strip_prefix(LEGACY_PREFIX).map(|_| 1)
 }
 
 pub(crate) fn activate() -> Result<ActiveDockerEnvironment, CommandError> {
     let configuration = ConfigurationDocument::from_path(Path::new(CONFIGURATION_PATH))?;
+    let radio_enabled = configuration.radio_enabled();
     let target = selected_target(&configuration)?;
     let mut provider = DockerFoundationProvider::new(target.clone());
     let (discovery, observed_at) = discover(&mut provider, &target)?;
@@ -223,6 +327,10 @@ pub(crate) fn activate() -> Result<ActiveDockerEnvironment, CommandError> {
         environment.runtime_user(),
         workspace,
     )?;
+    if configuration.network_control_enabled() {
+        return Err(HostControlError::backend_unsupported().into());
+    }
+    ensure = ensure.with_unrestricted_network();
     ensure = match configuration.host_engine_access() {
         "deny" => ensure,
         "raw" => ensure.with_engine_authority(
@@ -285,6 +393,8 @@ pub(crate) fn activate() -> Result<ActiveDockerEnvironment, CommandError> {
         journal,
         store,
         state,
+        host_architecture: discovery.runtime.host_architecture,
+        radio_enabled,
         codex_version: configuration.codex_version().to_owned(),
         authentication: projection_manifest.into_authentication(),
     })
@@ -336,6 +446,13 @@ fn environment_state(
             "workspace-volume",
             &resources.volume_ownership,
             DurabilityScope::Workspace,
+            DurabilityDisposition::Durable,
+            true,
+        )?,
+        resource_observation(
+            "codex-session-volume",
+            &resources.codex_session_volume_ownership,
+            DurabilityScope::CodexSession,
             DurabilityDisposition::Durable,
             true,
         )?,
@@ -533,5 +650,75 @@ pub(crate) fn provider_failure(failure: ProviderFailure) -> CommandError {
         HostControlError::partial_state().into()
     } else {
         HostControlError::backend_failure(failure.retryable).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        JournalEvent, ProviderDisposition, TerminalDisposition,
+        app_server_generation_from_operation_id, successful_app_server_generation_from_events,
+    };
+    use spacesuit_core::configuration::Digest;
+    use spacesuit_core::host_control::Id;
+
+    fn terminal(operation_id: &str, disposition: TerminalDisposition) -> JournalEvent {
+        JournalEvent::Terminal {
+            operation_id: Id::new(operation_id).unwrap(),
+            disposition,
+        }
+    }
+
+    fn observed(operation_id: &str, disposition: ProviderDisposition) -> JournalEvent {
+        JournalEvent::ProviderObserved {
+            operation_id: Id::new(operation_id).unwrap(),
+            disposition,
+            receipt_digest: Some(Digest::of_text(operation_id)),
+        }
+    }
+
+    #[test]
+    fn successful_app_server_generation_recovers_new_and_legacy_operations() {
+        let events = [
+            observed("start-app-server-12", ProviderDisposition::Succeeded),
+            observed(
+                "start-app-server-generation-2-24",
+                ProviderDisposition::Succeeded,
+            ),
+            observed(
+                "start-app-server-generation-4-36",
+                ProviderDisposition::Failed,
+            ),
+            observed("inspect-app-server-40", ProviderDisposition::Succeeded),
+            terminal(
+                "start-app-server-generation-3-44",
+                TerminalDisposition::Succeeded,
+            ),
+        ];
+
+        assert_eq!(
+            successful_app_server_generation_from_events(events.iter()),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn generation_operation_id_parser_rejects_invalid_encoded_generations() {
+        assert_eq!(
+            app_server_generation_from_operation_id(
+                &Id::new("start-app-server-generation-7-20").unwrap()
+            ),
+            Some(7)
+        );
+        assert_eq!(
+            app_server_generation_from_operation_id(
+                &Id::new("start-app-server-generation-0-20").unwrap()
+            ),
+            None
+        );
+        assert_eq!(
+            app_server_generation_from_operation_id(&Id::new("inspect-app-server-20").unwrap()),
+            None
+        );
     }
 }
