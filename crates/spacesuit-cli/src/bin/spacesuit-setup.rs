@@ -1,14 +1,14 @@
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn main() -> std::process::ExitCode {
-    eprintln!("PLATFORM_DISTRIBUTION_INVALID: Windows setup requires native Windows");
+    eprintln!("PLATFORM_DISTRIBUTION_INVALID: setup requires native macOS or Windows");
     std::process::ExitCode::from(2)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn main() -> std::process::ExitCode {
-    match windows::run() {
+    match setup::run() {
         Ok(message) => {
             println!("{message}");
             std::process::ExitCode::SUCCESS
@@ -20,8 +20,8 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(windows)]
-mod windows {
+#[cfg(any(windows, target_os = "macos"))]
+mod setup {
     use std::{
         collections::BTreeMap,
         fmt,
@@ -34,11 +34,54 @@ mod windows {
     use serde::{Deserialize, Serialize};
     use sha2::{Digest as _, Sha256};
 
+    #[cfg(windows)]
     const MANIFEST_SCHEMA: &str = "spacesuit.windows-installation/v1";
+    #[cfg(target_os = "macos")]
+    const MANIFEST_SCHEMA: &str = "spacesuit.macos-installation/v1";
     const MANIFEST_NAME: &str = "install-manifest.json";
-    const OWNED_FILES: [(&str, &str); 2] = [
-        ("payload/spacesuit.exe", "bin/spacesuit.exe"),
-        ("payload/spacesuit.ps1", "completions/spacesuit.ps1"),
+    const TRANSACTION_SCHEMA: &str = "spacesuit.setup-transaction/v1";
+    const TRANSACTION_NAME: &str = "install-transaction.json";
+    const TRANSACTION_STAGE_NAME: &str = "install-transaction.json.new";
+    const REMOVING_SUFFIX: &str = "spacesuit-removing";
+    #[cfg(target_os = "macos")]
+    const PACKAGE_BINDING_SCHEMA: &str = "spacesuit.macos-package-payload/v1";
+    #[derive(Clone, Copy)]
+    struct OwnedFileSpec {
+        source: &'static str,
+        target: &'static str,
+        unix_mode: Option<u32>,
+    }
+
+    #[cfg(windows)]
+    const OWNED_FILES: [OwnedFileSpec; 2] = [
+        OwnedFileSpec {
+            source: "payload/spacesuit.exe",
+            target: "bin/spacesuit.exe",
+            unix_mode: None,
+        },
+        OwnedFileSpec {
+            source: "payload/spacesuit.ps1",
+            target: "completions/spacesuit.ps1",
+            unix_mode: None,
+        },
+    ];
+    #[cfg(target_os = "macos")]
+    const OWNED_FILES: [OwnedFileSpec; 3] = [
+        OwnedFileSpec {
+            source: "payload/spacesuit",
+            target: "bin/spacesuit",
+            unix_mode: Some(0o755),
+        },
+        OwnedFileSpec {
+            source: "payload/spacesuit.bash",
+            target: "completions/spacesuit.bash",
+            unix_mode: Some(0o644),
+        },
+        OwnedFileSpec {
+            source: "payload/_spacesuit",
+            target: "completions/_spacesuit",
+            unix_mode: Some(0o644),
+        },
     ];
 
     #[derive(Parser)]
@@ -55,13 +98,13 @@ mod windows {
     enum Action {
         /// Install or update the package beside this setup executable.
         Install {
-            /// Absolute user-owned destination; defaults below LocalAppData.
+            /// Absolute user-owned destination; defaults below the native per-user data root.
             #[arg(long)]
             root: Option<PathBuf>,
         },
         /// Remove only files proven owned by the installed manifest.
         Uninstall {
-            /// Exact installation root; defaults below LocalAppData.
+            /// Exact installation root; defaults below the native per-user data root.
             #[arg(long)]
             root: Option<PathBuf>,
         },
@@ -81,6 +124,31 @@ mod windows {
     struct OwnedFile {
         path: String,
         sha256: String,
+    }
+
+    #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+    #[serde(rename_all = "kebab-case")]
+    enum SetupOperation {
+        Install,
+        Uninstall,
+    }
+
+    #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct SetupTransaction {
+        schema: String,
+        operation: SetupOperation,
+        canonical_root: PathBuf,
+        prior: Option<InstallationManifest>,
+        next: Option<InstallationManifest>,
+    }
+
+    #[cfg(target_os = "macos")]
+    #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct PackageBinding {
+        schema: String,
+        files: Vec<OwnedFile>,
     }
 
     struct PreparedFile {
@@ -120,10 +188,7 @@ mod windows {
     fn resolve_root(root: Option<PathBuf>) -> Result<PathBuf, SetupError> {
         let root = match root {
             Some(root) => root,
-            None => dirs::data_local_dir()
-                .ok_or(SetupError("LocalAppData is unavailable"))?
-                .join("Programs")
-                .join("Spacesuit"),
+            None => default_root()?,
         };
         if !root.is_absolute() {
             return Err(SetupError("installation root must be absolute"));
@@ -131,26 +196,59 @@ mod windows {
         Ok(root)
     }
 
+    #[cfg(windows)]
+    fn default_root() -> Result<PathBuf, SetupError> {
+        dirs::data_local_dir()
+            .ok_or(SetupError("LocalAppData is unavailable"))
+            .map(|root| root.join("Programs").join("Spacesuit"))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn default_root() -> Result<PathBuf, SetupError> {
+        dirs::data_local_dir()
+            .ok_or(SetupError("the macOS user data directory is unavailable"))
+            .map(|root| root.join("Spacesuit"))
+    }
+
     fn install(package_root: &Path, root: &Path) -> Result<(), SetupError> {
-        inspect_package(package_root)?;
         ensure_directory(root)?;
         let canonical_root = fs::canonicalize(root)
             .map_err(|_| SetupError("installation root cannot be resolved"))?;
+        recover_transaction(root, &canonical_root)?;
+        let package_files = inspect_package(package_root)?;
         let prior = read_manifest(root)?;
         if let Some(prior) = &prior {
             validate_manifest(prior, &canonical_root)?;
             verify_owned_files(root, prior)?;
         } else {
-            for (_, relative) in OWNED_FILES {
-                if root.join(relative).exists() {
+            for file in OWNED_FILES {
+                if path_present(&root.join(file.target))? {
                     return Err(SetupError("an installation target is not proven owned"));
                 }
             }
         }
 
+        let next = InstallationManifest {
+            schema: MANIFEST_SCHEMA.to_owned(),
+            product_version: env!("CARGO_PKG_VERSION").to_owned(),
+            canonical_root: canonical_root.clone(),
+            files: package_files,
+        };
+        preflight_install_transients(root)?;
+        write_transaction(
+            root,
+            &SetupTransaction {
+                schema: TRANSACTION_SCHEMA.to_owned(),
+                operation: SetupOperation::Install,
+                canonical_root: canonical_root.clone(),
+                prior: prior.clone(),
+                next: Some(next.clone()),
+            },
+        )?;
+
         let mut prepared = Vec::new();
-        for (_, target_relative) in OWNED_FILES {
-            let target = root.join(target_relative);
+        for (index, file) in OWNED_FILES.into_iter().enumerate() {
+            let target = root.join(file.target);
             let parent = target
                 .parent()
                 .ok_or(SetupError("installation target is invalid"))?;
@@ -163,24 +261,20 @@ mod windows {
                 target,
                 stage,
                 backup,
-                record: OwnedFile {
-                    path: target_relative.to_owned(),
-                    sha256: String::new(),
-                },
+                record: next.files[index].clone(),
             });
         }
-        for (index, (source_relative, _)) in OWNED_FILES.into_iter().enumerate() {
+        for (index, file) in OWNED_FILES.into_iter().enumerate() {
             let stage = prepared[index].stage.clone();
-            if let Err(error) = copy_new(&package_root.join(source_relative), &stage) {
+            if let Err(error) = copy_new(&package_root.join(file.source), &stage, file.unix_mode) {
                 remove_stages(&prepared);
                 return Err(error);
             }
-            match sha256(&stage) {
-                Ok(digest) => prepared[index].record.sha256 = digest,
-                Err(error) => {
-                    remove_stages(&prepared);
-                    return Err(error);
-                }
+            if sha256(&stage)? != prepared[index].record.sha256 {
+                remove_stages(&prepared);
+                return Err(SetupError(
+                    "staged package payload changed during installation",
+                ));
             }
         }
 
@@ -199,62 +293,474 @@ mod windows {
             }
             activated += 1;
         }
-        let next = InstallationManifest {
-            schema: MANIFEST_SCHEMA.to_owned(),
-            product_version: env!("CARGO_PKG_VERSION").to_owned(),
-            canonical_root,
-            files: prepared.iter().map(|file| file.record.clone()).collect(),
-        };
         if let Err(error) = write_manifest(root, &next) {
             rollback_files(&prepared, activated);
             return Err(error);
         }
-        for file in &prepared {
-            if file.backup.exists() {
-                fs::remove_file(&file.backup)
-                    .map_err(|_| SetupError("obsolete owned file could not be removed"))?;
-            }
-        }
+        recover_transaction(root, &canonical_root)?;
         Ok(())
     }
 
     fn uninstall(root: &Path) -> Result<(), SetupError> {
         let canonical_root = fs::canonicalize(root)
             .map_err(|_| SetupError("installation root cannot be resolved"))?;
-        let manifest =
-            read_manifest(root)?.ok_or(SetupError("installation manifest is unavailable"))?;
+        let recovering = path_present(&root.join(TRANSACTION_NAME))?;
+        recover_transaction(root, &canonical_root)?;
+        let Some(manifest) = read_manifest(root)? else {
+            if recovering {
+                for directory in [root.join("completions"), root.join("bin"), root.to_owned()] {
+                    let _ = fs::remove_dir(directory);
+                }
+                return Ok(());
+            }
+            return Err(SetupError("installation manifest is unavailable"));
+        };
         validate_manifest(&manifest, &canonical_root)?;
         verify_owned_files(root, &manifest)?;
-        for file in &manifest.files {
-            fs::remove_file(root.join(&file.path))
-                .map_err(|_| SetupError("owned application file could not be removed"))?;
-        }
-        fs::remove_file(root.join(MANIFEST_NAME))
-            .map_err(|_| SetupError("installation manifest could not be removed"))?;
+        write_transaction(
+            root,
+            &SetupTransaction {
+                schema: TRANSACTION_SCHEMA.to_owned(),
+                operation: SetupOperation::Uninstall,
+                canonical_root: canonical_root.clone(),
+                prior: Some(manifest),
+                next: None,
+            },
+        )?;
+        recover_transaction(root, &canonical_root)?;
         for directory in [root.join("completions"), root.join("bin"), root.to_owned()] {
             let _ = fs::remove_dir(directory);
         }
         Ok(())
     }
 
-    fn inspect_package(package_root: &Path) -> Result<(), SetupError> {
-        for (source, _) in OWNED_FILES {
-            inspect_regular_file(&package_root.join(source), "package payload is unavailable")?;
+    fn inspect_package(package_root: &Path) -> Result<Vec<OwnedFile>, SetupError> {
+        let mut records = Vec::with_capacity(OWNED_FILES.len());
+        for file in OWNED_FILES {
+            let path = package_root.join(file.source);
+            inspect_regular_file(&path, "package payload is unavailable")?;
+            records.push(OwnedFile {
+                path: file.target.to_owned(),
+                sha256: sha256(&path)?,
+            });
+        }
+        verify_package_binding(&records)?;
+        Ok(records)
+    }
+
+    #[cfg(windows)]
+    fn verify_package_binding(_records: &[OwnedFile]) -> Result<(), SetupError> {
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn verify_package_binding(records: &[OwnedFile]) -> Result<(), SetupError> {
+        let Some(encoded) = option_env!("SPACESUIT_MACOS_PACKAGE_BINDING") else {
+            if cfg!(test) {
+                return Ok(());
+            }
+            return Err(SetupError(
+                "the signed setup payload binding is unavailable",
+            ));
+        };
+        let binding: PackageBinding = serde_json::from_str(encoded)
+            .map_err(|_| SetupError("the signed setup payload binding is invalid"))?;
+        if binding.schema != PACKAGE_BINDING_SCHEMA || binding.files != records {
+            return Err(SetupError(
+                "the package payload does not match signed setup",
+            ));
         }
         Ok(())
     }
 
+    fn recover_transaction(root: &Path, canonical_root: &Path) -> Result<(), SetupError> {
+        let transaction_path = root.join(TRANSACTION_NAME);
+        let transaction_stage = root.join(TRANSACTION_STAGE_NAME);
+        let transaction_present = path_present(&transaction_path)?;
+        if path_present(&transaction_stage)? {
+            return Err(SetupError(if transaction_present {
+                "setup transaction staging conflicts with recovery"
+            } else {
+                "uncommitted setup transaction staging is not proven owned"
+            }));
+        }
+        if !transaction_present {
+            return Ok(());
+        }
+
+        let transaction: SetupTransaction = read_json_file(
+            &transaction_path,
+            "setup transaction is unavailable or invalid",
+        )?;
+        validate_transaction(&transaction, canonical_root)?;
+        match transaction.operation {
+            SetupOperation::Install => recover_install(root, &transaction)?,
+            SetupOperation::Uninstall => complete_uninstall(root, &transaction)?,
+        }
+        Ok(())
+    }
+
+    fn validate_transaction(
+        transaction: &SetupTransaction,
+        canonical_root: &Path,
+    ) -> Result<(), SetupError> {
+        if transaction.schema != TRANSACTION_SCHEMA || transaction.canonical_root != canonical_root
+        {
+            return Err(SetupError("setup transaction identity does not match"));
+        }
+        match transaction.operation {
+            SetupOperation::Install => {
+                let next = transaction
+                    .next
+                    .as_ref()
+                    .ok_or(SetupError("install transaction has no next manifest"))?;
+                validate_manifest(next, canonical_root)?;
+                if let Some(prior) = &transaction.prior {
+                    validate_manifest(prior, canonical_root)?;
+                }
+            }
+            SetupOperation::Uninstall => {
+                let prior = transaction
+                    .prior
+                    .as_ref()
+                    .ok_or(SetupError("uninstall transaction has no prior manifest"))?;
+                validate_manifest(prior, canonical_root)?;
+                if transaction.next.is_some() {
+                    return Err(SetupError(
+                        "uninstall transaction unexpectedly has a next manifest",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn write_transaction(root: &Path, transaction: &SetupTransaction) -> Result<(), SetupError> {
+        let target = root.join(TRANSACTION_NAME);
+        let stage = root.join(TRANSACTION_STAGE_NAME);
+        reject_existing(&target)?;
+        reject_existing(&stage)?;
+        let bytes = serde_json::to_vec_pretty(transaction)
+            .map_err(|_| SetupError("setup transaction could not be serialized"))?;
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&stage)
+            .map_err(|_| SetupError("setup transaction could not be staged"))?;
+        if file
+            .write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .is_err()
+        {
+            drop(file);
+            let _ = fs::remove_file(&stage);
+            return Err(SetupError("setup transaction could not be staged"));
+        }
+        drop(file);
+        if fs::rename(&stage, &target).is_err() {
+            let _ = fs::remove_file(&stage);
+            return Err(SetupError("setup transaction could not be activated"));
+        }
+        Ok(())
+    }
+
+    fn recover_install(root: &Path, transaction: &SetupTransaction) -> Result<(), SetupError> {
+        let next = transaction
+            .next
+            .as_ref()
+            .ok_or(SetupError("install transaction has no next manifest"))?;
+        let current = read_manifest(root)?;
+        if current.as_ref() == Some(next) {
+            verify_owned_files(root, next)?;
+            cleanup_committed_install(root, transaction)?;
+        } else {
+            rollback_interrupted_install(root, transaction, current.as_ref())?;
+        }
+        remove_transaction(root)
+    }
+
+    fn cleanup_committed_install(
+        root: &Path,
+        transaction: &SetupTransaction,
+    ) -> Result<(), SetupError> {
+        let prior = transaction.prior.as_ref();
+        let next = transaction
+            .next
+            .as_ref()
+            .ok_or(SetupError("install transaction has no next manifest"))?;
+        for (index, file) in OWNED_FILES.into_iter().enumerate() {
+            let target = root.join(file.target);
+            let stage = sibling(&target, "spacesuit-new")?;
+            let backup = sibling(&target, "spacesuit-previous")?;
+            if path_present(&stage)? {
+                verify_staged_payload(&stage, &next.files[index].sha256, file.unix_mode)?;
+                remove_owned_regular_file(&stage, "install staging is unsafe")?;
+            }
+            if path_present(&backup)? {
+                let prior = prior.ok_or(SetupError("unexpected install backup is present"))?;
+                verify_file_digest(&backup, &prior.files[index].sha256)?;
+                fs::remove_file(&backup)
+                    .map_err(|_| SetupError("obsolete owned file could not be removed"))?;
+            }
+            verify_file_digest(&target, &next.files[index].sha256)?;
+        }
+        cleanup_manifest_transients(root, transaction)
+    }
+
+    fn rollback_interrupted_install(
+        root: &Path,
+        transaction: &SetupTransaction,
+        current_manifest: Option<&InstallationManifest>,
+    ) -> Result<(), SetupError> {
+        let prior = transaction.prior.as_ref();
+        let next = transaction
+            .next
+            .as_ref()
+            .ok_or(SetupError("install transaction has no next manifest"))?;
+        for (index, file) in OWNED_FILES.into_iter().enumerate() {
+            let target = root.join(file.target);
+            let stage = sibling(&target, "spacesuit-new")?;
+            let backup = sibling(&target, "spacesuit-previous")?;
+            if path_present(&stage)? {
+                verify_staged_payload(&stage, &next.files[index].sha256, file.unix_mode)?;
+                remove_owned_regular_file(&stage, "install staging is unsafe")?;
+            }
+            if path_present(&backup)? {
+                let prior = prior.ok_or(SetupError("unexpected install backup is present"))?;
+                verify_file_digest(&backup, &prior.files[index].sha256)?;
+                if path_present(&target)? {
+                    let digest = sha256_regular(&target, "interrupted install target is unsafe")?;
+                    if digest == prior.files[index].sha256 {
+                        fs::remove_file(&backup).map_err(|_| {
+                            SetupError("duplicate install backup could not be removed")
+                        })?;
+                        continue;
+                    }
+                    if digest != next.files[index].sha256 {
+                        return Err(SetupError("interrupted install target is not recoverable"));
+                    }
+                    fs::remove_file(&target).map_err(|_| {
+                        SetupError("interrupted install target could not be removed")
+                    })?;
+                }
+                fs::rename(&backup, &target)
+                    .map_err(|_| SetupError("prior installed file could not be restored"))?;
+            } else if path_present(&target)? {
+                let digest = sha256_regular(&target, "interrupted install target is unsafe")?;
+                match prior {
+                    Some(prior) if digest == prior.files[index].sha256 => {}
+                    None if digest == next.files[index].sha256 => {
+                        fs::remove_file(&target).map_err(|_| {
+                            SetupError("interrupted first-install file could not be removed")
+                        })?;
+                    }
+                    _ => return Err(SetupError("interrupted install target is not recoverable")),
+                }
+            } else if prior.is_some() {
+                return Err(SetupError(
+                    "prior installed file is unavailable for recovery",
+                ));
+            }
+        }
+        restore_prior_manifest(root, transaction, current_manifest)?;
+        match prior {
+            Some(prior) => verify_owned_files(root, prior)?,
+            None => {
+                for file in OWNED_FILES {
+                    if path_present(&root.join(file.target))? {
+                        return Err(SetupError("first-install rollback retained an owned file"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn restore_prior_manifest(
+        root: &Path,
+        transaction: &SetupTransaction,
+        current_manifest: Option<&InstallationManifest>,
+    ) -> Result<(), SetupError> {
+        let target = root.join(MANIFEST_NAME);
+        let stage = root.join("install-manifest.json.new");
+        let backup = root.join("install-manifest.json.previous");
+        if path_present(&stage)? {
+            let next = transaction
+                .next
+                .as_ref()
+                .ok_or(SetupError("install transaction has no next manifest"))?;
+            verify_manifest_file(&stage, next, "installation manifest staging is unsafe")?;
+            remove_owned_regular_file(&stage, "installation manifest staging is unsafe")?;
+        }
+        if path_present(&backup)? {
+            let prior = transaction.prior.as_ref().ok_or(SetupError(
+                "unexpected prior installation manifest is present",
+            ))?;
+            let backup_manifest: InstallationManifest = read_json_file(
+                &backup,
+                "prior installation manifest is unavailable or invalid",
+            )?;
+            if backup_manifest != *prior {
+                return Err(SetupError(
+                    "prior installation manifest does not match recovery",
+                ));
+            }
+            match current_manifest {
+                Some(current) if current == prior => {
+                    fs::remove_file(&backup)
+                        .map_err(|_| SetupError("duplicate prior manifest could not be removed"))?;
+                }
+                Some(current) if Some(current) == transaction.next.as_ref() => {
+                    fs::remove_file(&target).map_err(|_| {
+                        SetupError("new installation manifest could not be removed")
+                    })?;
+                    fs::rename(&backup, &target).map_err(|_| {
+                        SetupError("prior installation manifest could not be restored")
+                    })?;
+                }
+                None => fs::rename(&backup, &target)
+                    .map_err(|_| SetupError("prior installation manifest could not be restored"))?,
+                _ => return Err(SetupError("installation manifest is not recoverable")),
+            }
+        } else {
+            match (transaction.prior.as_ref(), current_manifest) {
+                (Some(prior), Some(current)) if prior == current => {}
+                (None, Some(current)) if Some(current) == transaction.next.as_ref() => {
+                    fs::remove_file(&target).map_err(|_| {
+                        SetupError("interrupted first-install manifest could not be removed")
+                    })?;
+                }
+                (None, None) => {}
+                _ => return Err(SetupError("installation manifest is not recoverable")),
+            }
+        }
+        Ok(())
+    }
+
+    fn cleanup_manifest_transients(
+        root: &Path,
+        transaction: &SetupTransaction,
+    ) -> Result<(), SetupError> {
+        let stage = root.join("install-manifest.json.new");
+        let backup = root.join("install-manifest.json.previous");
+        if path_present(&stage)? {
+            let next = transaction
+                .next
+                .as_ref()
+                .ok_or(SetupError("install transaction has no next manifest"))?;
+            verify_manifest_file(&stage, next, "installation manifest staging is unsafe")?;
+            remove_owned_regular_file(&stage, "installation manifest staging is unsafe")?;
+        }
+        if path_present(&backup)? {
+            let expected = transaction.prior.as_ref().ok_or(SetupError(
+                "unexpected installation manifest backup is present",
+            ))?;
+            let actual: InstallationManifest = read_json_file(
+                &backup,
+                "installation manifest backup is unavailable or invalid",
+            )?;
+            if actual != *expected {
+                return Err(SetupError(
+                    "installation manifest backup does not match recovery",
+                ));
+            }
+            fs::remove_file(&backup)
+                .map_err(|_| SetupError("installation manifest backup could not be removed"))?;
+        }
+        Ok(())
+    }
+
+    fn preflight_install_transients(root: &Path) -> Result<(), SetupError> {
+        for file in OWNED_FILES {
+            let target = root.join(file.target);
+            reject_existing(&sibling(&target, "spacesuit-new")?)?;
+            reject_existing(&sibling(&target, "spacesuit-previous")?)?;
+        }
+        reject_existing(&root.join("install-manifest.json.new"))?;
+        reject_existing(&root.join("install-manifest.json.previous"))
+    }
+
+    fn complete_uninstall(root: &Path, transaction: &SetupTransaction) -> Result<(), SetupError> {
+        let prior = transaction
+            .prior
+            .as_ref()
+            .ok_or(SetupError("uninstall transaction has no prior manifest"))?;
+        for (index, file) in OWNED_FILES.into_iter().enumerate() {
+            let target = root.join(file.target);
+            let removing = sibling(&target, REMOVING_SUFFIX)?;
+            let target_present = path_present(&target)?;
+            let removing_present = path_present(&removing)?;
+            if target_present && removing_present {
+                return Err(SetupError("uninstall target conflicts with staged removal"));
+            }
+            if target_present {
+                verify_file_digest(&target, &prior.files[index].sha256)?;
+                fs::rename(&target, &removing).map_err(|_| {
+                    SetupError("owned application file could not be staged for removal")
+                })?;
+            }
+            if path_present(&removing)? {
+                verify_file_digest(&removing, &prior.files[index].sha256)?;
+                fs::remove_file(&removing)
+                    .map_err(|_| SetupError("owned application file could not be removed"))?;
+            }
+        }
+
+        let manifest = root.join(MANIFEST_NAME);
+        let removing = root.join("install-manifest.json.spacesuit-removing");
+        let manifest_present = path_present(&manifest)?;
+        let removing_present = path_present(&removing)?;
+        if manifest_present && removing_present {
+            return Err(SetupError(
+                "installation manifest conflicts with staged removal",
+            ));
+        }
+        if manifest_present {
+            let actual: InstallationManifest =
+                read_json_file(&manifest, "installation manifest is unavailable or invalid")?;
+            if actual != *prior {
+                return Err(SetupError("installation manifest changed during uninstall"));
+            }
+            fs::rename(&manifest, &removing)
+                .map_err(|_| SetupError("installation manifest could not be staged for removal"))?;
+        }
+        if path_present(&removing)? {
+            let actual: InstallationManifest = read_json_file(
+                &removing,
+                "staged installation manifest is unavailable or invalid",
+            )?;
+            if actual != *prior {
+                return Err(SetupError(
+                    "staged installation manifest changed during uninstall",
+                ));
+            }
+            fs::remove_file(&removing)
+                .map_err(|_| SetupError("installation manifest could not be removed"))?;
+        }
+        remove_transaction(root)
+    }
+
+    fn remove_transaction(root: &Path) -> Result<(), SetupError> {
+        let path = root.join(TRANSACTION_NAME);
+        inspect_regular_file(&path, "setup transaction is unavailable or unsafe")?;
+        fs::remove_file(path).map_err(|_| SetupError("setup transaction could not be removed"))
+    }
+
     fn read_manifest(root: &Path) -> Result<Option<InstallationManifest>, SetupError> {
         let path = root.join(MANIFEST_NAME);
-        if !path.exists() {
+        if !path_present(&path)? {
             return Ok(None);
         }
-        inspect_regular_file(&path, "installation manifest is not a regular file")?;
-        let bytes =
-            fs::read(path).map_err(|_| SetupError("installation manifest could not be read"))?;
-        serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|_| SetupError("installation manifest is invalid"))
+        read_json_file(&path, "installation manifest is unavailable or invalid").map(Some)
+    }
+
+    fn read_json_file<T: for<'de> Deserialize<'de>>(
+        path: &Path,
+        message: &'static str,
+    ) -> Result<T, SetupError> {
+        inspect_regular_file(path, message)?;
+        let bytes = fs::read(path).map_err(|_| SetupError(message))?;
+        serde_json::from_slice(&bytes).map_err(|_| SetupError(message))
     }
 
     fn validate_manifest(
@@ -263,7 +769,7 @@ mod windows {
     ) -> Result<(), SetupError> {
         let expected = OWNED_FILES
             .into_iter()
-            .map(|(_, target)| target)
+            .map(|file| file.target)
             .collect::<Vec<_>>();
         let actual = manifest
             .files
@@ -289,10 +795,10 @@ mod windows {
             .iter()
             .map(|file| (file.path.as_str(), file.sha256.as_str()))
             .collect::<BTreeMap<_, _>>();
-        for (_, relative) in OWNED_FILES {
-            let path = root.join(relative);
+        for file in OWNED_FILES {
+            let path = root.join(file.target);
             inspect_regular_file(&path, "an installed file is unavailable or unsafe")?;
-            if sha256(&path)? != expected[relative] {
+            if sha256(&path)? != expected[file.target] || !mode_matches(&path, file.unix_mode)? {
                 return Err(SetupError("an installed file is modified or unowned"));
             }
         }
@@ -366,10 +872,10 @@ mod windows {
     }
 
     fn ensure_directory(path: &Path) -> Result<(), SetupError> {
-        if path.exists() {
+        if path_present(path)? {
             let metadata = fs::symlink_metadata(path)
                 .map_err(|_| SetupError("installation directory cannot be inspected"))?;
-            if !metadata.is_dir() || is_reparse(&metadata) {
+            if !metadata.is_dir() || is_unsafe_link(&metadata) {
                 return Err(SetupError("installation directory is not a safe directory"));
             }
             return Ok(());
@@ -378,7 +884,7 @@ mod windows {
             .map_err(|_| SetupError("installation directory could not be created"))?;
         let metadata = fs::symlink_metadata(path)
             .map_err(|_| SetupError("installation directory cannot be inspected"))?;
-        if metadata.is_dir() && !is_reparse(&metadata) {
+        if metadata.is_dir() && !is_unsafe_link(&metadata) {
             Ok(())
         } else {
             Err(SetupError("installation directory is not a safe directory"))
@@ -387,21 +893,78 @@ mod windows {
 
     fn inspect_regular_file(path: &Path, message: &'static str) -> Result<(), SetupError> {
         let metadata = fs::symlink_metadata(path).map_err(|_| SetupError(message))?;
-        if metadata.is_file() && !is_reparse(&metadata) {
+        if metadata.is_file() && !is_unsafe_link(&metadata) {
             Ok(())
         } else {
             Err(SetupError(message))
         }
     }
 
-    fn is_reparse(metadata: &fs::Metadata) -> bool {
+    fn path_present(path: &Path) -> Result<bool, SetupError> {
+        match fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err(SetupError("setup path cannot be inspected")),
+        }
+    }
+
+    fn sha256_regular(path: &Path, message: &'static str) -> Result<String, SetupError> {
+        inspect_regular_file(path, message)?;
+        sha256(path)
+    }
+
+    fn verify_file_digest(path: &Path, expected: &str) -> Result<(), SetupError> {
+        if sha256_regular(path, "owned setup file is unavailable or unsafe")? != expected {
+            return Err(SetupError(
+                "owned setup file digest does not match recovery",
+            ));
+        }
+        Ok(())
+    }
+
+    fn verify_staged_payload(
+        path: &Path,
+        expected_digest: &str,
+        expected_mode: Option<u32>,
+    ) -> Result<(), SetupError> {
+        verify_file_digest(path, expected_digest)?;
+        if !mode_matches(path, expected_mode)? {
+            return Err(SetupError("staged setup file mode does not match recovery"));
+        }
+        Ok(())
+    }
+
+    fn verify_manifest_file(
+        path: &Path,
+        expected: &InstallationManifest,
+        message: &'static str,
+    ) -> Result<(), SetupError> {
+        let actual: InstallationManifest = read_json_file(path, message)?;
+        if actual != *expected {
+            return Err(SetupError(message));
+        }
+        Ok(())
+    }
+
+    fn remove_owned_regular_file(path: &Path, message: &'static str) -> Result<(), SetupError> {
+        inspect_regular_file(path, message)?;
+        fs::remove_file(path).map_err(|_| SetupError(message))
+    }
+
+    #[cfg(windows)]
+    fn is_unsafe_link(metadata: &fs::Metadata) -> bool {
         use std::os::windows::fs::MetadataExt as _;
 
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
         metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     }
 
-    fn copy_new(source: &Path, target: &Path) -> Result<(), SetupError> {
+    #[cfg(target_os = "macos")]
+    fn is_unsafe_link(metadata: &fs::Metadata) -> bool {
+        metadata.file_type().is_symlink()
+    }
+
+    fn copy_new(source: &Path, target: &Path, unix_mode: Option<u32>) -> Result<(), SetupError> {
         let mut input =
             File::open(source).map_err(|_| SetupError("package payload could not be opened"))?;
         let mut output = OpenOptions::new()
@@ -411,7 +974,40 @@ mod windows {
             .map_err(|_| SetupError("package payload could not be staged"))?;
         std::io::copy(&mut input, &mut output)
             .and_then(|_| output.sync_all())
-            .map_err(|_| SetupError("package payload could not be staged"))
+            .map_err(|_| SetupError("package payload could not be staged"))?;
+        set_mode(target, unix_mode)
+    }
+
+    #[cfg(windows)]
+    fn set_mode(_path: &Path, _mode: Option<u32>) -> Result<(), SetupError> {
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn set_mode(path: &Path, mode: Option<u32>) -> Result<(), SetupError> {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let mode = mode.ok_or(SetupError("package payload mode is unavailable"))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            .map_err(|_| SetupError("package payload mode could not be applied"))
+    }
+
+    #[cfg(windows)]
+    fn mode_matches(_path: &Path, _mode: Option<u32>) -> Result<bool, SetupError> {
+        Ok(true)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn mode_matches(path: &Path, mode: Option<u32>) -> Result<bool, SetupError> {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let expected = mode.ok_or(SetupError("installed file mode is unavailable"))?;
+        let actual = fs::metadata(path)
+            .map_err(|_| SetupError("installed file mode could not be inspected"))?
+            .permissions()
+            .mode()
+            & 0o777;
+        Ok(actual == expected)
     }
 
     fn sha256(path: &Path) -> Result<String, SetupError> {
@@ -454,7 +1050,7 @@ mod windows {
     }
 
     fn reject_existing(path: &Path) -> Result<(), SetupError> {
-        if path.exists() {
+        if path_present(path)? {
             Err(SetupError("a setup staging path already exists"))
         } else {
             Ok(())
@@ -465,7 +1061,11 @@ mod windows {
     mod tests {
         use std::{fs, path::PathBuf};
 
-        use super::{install, uninstall};
+        use super::{
+            MANIFEST_SCHEMA, OWNED_FILES, REMOVING_SUFFIX, SetupOperation, SetupTransaction,
+            TRANSACTION_SCHEMA, inspect_package, install, read_manifest, sibling, uninstall,
+            write_transaction,
+        };
 
         struct TestDirectory(PathBuf);
 
@@ -495,9 +1095,32 @@ mod windows {
             let root = directory.0.join("package");
             fs::create_dir(&root).unwrap();
             fs::create_dir(root.join("payload")).unwrap();
-            fs::write(root.join("payload/spacesuit.exe"), binary).unwrap();
-            fs::write(root.join("payload/spacesuit.ps1"), completion).unwrap();
+            for file in OWNED_FILES {
+                fs::write(
+                    root.join(file.source),
+                    if file.target.starts_with("bin/") {
+                        binary
+                    } else {
+                        completion
+                    },
+                )
+                .unwrap();
+            }
             root
+        }
+
+        fn binary() -> super::OwnedFileSpec {
+            OWNED_FILES
+                .into_iter()
+                .find(|file| file.target.starts_with("bin/"))
+                .unwrap()
+        }
+
+        fn first_completion() -> super::OwnedFileSpec {
+            OWNED_FILES
+                .into_iter()
+                .find(|file| file.target.starts_with("completions/"))
+                .unwrap()
         }
 
         #[test]
@@ -506,17 +1129,30 @@ mod windows {
             let package = package(&directory, b"binary-one", b"completion-one");
             let root = directory.0.join("installed");
             install(&package, &root).unwrap();
+            #[cfg(target_os = "macos")]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+
+                for file in OWNED_FILES {
+                    assert_eq!(
+                        fs::metadata(root.join(file.target))
+                            .unwrap()
+                            .permissions()
+                            .mode()
+                            & 0o777,
+                        file.unix_mode.unwrap()
+                    );
+                }
+            }
             fs::write(root.join("foreign.txt"), b"preserve").unwrap();
-            fs::write(package.join("payload/spacesuit.exe"), b"binary-two").unwrap();
+            fs::write(package.join(binary().source), b"binary-two").unwrap();
             install(&package, &root).unwrap();
-            assert_eq!(
-                fs::read(root.join("bin/spacesuit.exe")).unwrap(),
-                b"binary-two"
-            );
+            assert_eq!(fs::read(root.join(binary().target)).unwrap(), b"binary-two");
             uninstall(&root).unwrap();
             assert_eq!(fs::read(root.join("foreign.txt")).unwrap(), b"preserve");
-            assert!(!root.join("bin/spacesuit.exe").exists());
-            assert!(!root.join("completions/spacesuit.ps1").exists());
+            for file in OWNED_FILES {
+                assert!(!root.join(file.target).exists());
+            }
             assert!(!root.join("install-manifest.json").exists());
         }
 
@@ -526,14 +1162,14 @@ mod windows {
             let package = package(&directory, b"binary", b"completion");
             let root = directory.0.join("installed");
             install(&package, &root).unwrap();
-            fs::write(root.join("bin/spacesuit.exe"), b"foreign-change").unwrap();
+            fs::write(root.join(binary().target), b"foreign-change").unwrap();
             assert!(install(&package, &root).is_err());
             assert!(uninstall(&root).is_err());
             assert_eq!(
-                fs::read(root.join("bin/spacesuit.exe")).unwrap(),
+                fs::read(root.join(binary().target)).unwrap(),
                 b"foreign-change"
             );
-            assert!(root.join("completions/spacesuit.ps1").exists());
+            assert!(root.join(first_completion().target).exists());
             assert!(root.join("install-manifest.json").exists());
         }
 
@@ -544,19 +1180,27 @@ mod windows {
             let root = directory.0.join("installed");
             install(&package, &root).unwrap();
             let prior_manifest = fs::read(root.join("install-manifest.json")).unwrap();
-            fs::write(package.join("payload/spacesuit.exe"), b"binary-two").unwrap();
-            fs::write(package.join("payload/spacesuit.ps1"), b"completion-two").unwrap();
+            for file in OWNED_FILES {
+                fs::write(
+                    package.join(file.source),
+                    if file.target.starts_with("bin/") {
+                        b"binary-two".as_slice()
+                    } else {
+                        b"completion-two".as_slice()
+                    },
+                )
+                .unwrap();
+            }
             fs::write(root.join("install-manifest.json.new"), b"foreign").unwrap();
 
             assert!(install(&package, &root).is_err());
-            assert_eq!(
-                fs::read(root.join("bin/spacesuit.exe")).unwrap(),
-                b"binary-one"
-            );
-            assert_eq!(
-                fs::read(root.join("completions/spacesuit.ps1")).unwrap(),
-                b"completion-one"
-            );
+            assert_eq!(fs::read(root.join(binary().target)).unwrap(), b"binary-one");
+            for file in OWNED_FILES
+                .into_iter()
+                .filter(|file| file.target.starts_with("completions/"))
+            {
+                assert_eq!(fs::read(root.join(file.target)).unwrap(), b"completion-one");
+            }
             assert_eq!(
                 fs::read(root.join("install-manifest.json")).unwrap(),
                 prior_manifest
@@ -564,6 +1208,98 @@ mod windows {
             assert_eq!(
                 fs::read(root.join("install-manifest.json.new")).unwrap(),
                 b"foreign"
+            );
+            assert!(!root.join(super::TRANSACTION_NAME).exists());
+            assert!(install(&package, &root).is_err());
+            assert_eq!(
+                fs::read(root.join("install-manifest.json.new")).unwrap(),
+                b"foreign"
+            );
+        }
+
+        #[test]
+        fn interrupted_update_recovers_before_applying_the_new_package() {
+            let directory = TestDirectory::new("interrupted-update");
+            let package = package(&directory, b"binary-one", b"completion-one");
+            let root = directory.0.join("installed");
+            install(&package, &root).unwrap();
+            let prior = read_manifest(&root).unwrap().unwrap();
+
+            fs::write(package.join(binary().source), b"binary-two").unwrap();
+            let next = super::InstallationManifest {
+                schema: MANIFEST_SCHEMA.to_owned(),
+                product_version: env!("CARGO_PKG_VERSION").to_owned(),
+                canonical_root: fs::canonicalize(&root).unwrap(),
+                files: inspect_package(&package).unwrap(),
+            };
+            write_transaction(
+                &root,
+                &SetupTransaction {
+                    schema: TRANSACTION_SCHEMA.to_owned(),
+                    operation: SetupOperation::Install,
+                    canonical_root: fs::canonicalize(&root).unwrap(),
+                    prior: Some(prior),
+                    next: Some(next),
+                },
+            )
+            .unwrap();
+            let target = root.join(binary().target);
+            fs::rename(&target, sibling(&target, "spacesuit-previous").unwrap()).unwrap();
+
+            install(&package, &root).unwrap();
+            assert_eq!(fs::read(root.join(binary().target)).unwrap(), b"binary-two");
+            assert!(!root.join(super::TRANSACTION_NAME).exists());
+        }
+
+        #[test]
+        fn interrupted_uninstall_completes_without_removing_foreign_files() {
+            let directory = TestDirectory::new("interrupted-uninstall");
+            let package = package(&directory, b"binary", b"completion");
+            let root = directory.0.join("installed");
+            install(&package, &root).unwrap();
+            fs::write(root.join("foreign.txt"), b"preserve").unwrap();
+            let prior = read_manifest(&root).unwrap().unwrap();
+            write_transaction(
+                &root,
+                &SetupTransaction {
+                    schema: TRANSACTION_SCHEMA.to_owned(),
+                    operation: SetupOperation::Uninstall,
+                    canonical_root: fs::canonicalize(&root).unwrap(),
+                    prior: Some(prior),
+                    next: None,
+                },
+            )
+            .unwrap();
+            let target = root.join(binary().target);
+            let removing = sibling(&target, REMOVING_SUFFIX).unwrap();
+            fs::rename(&target, &removing).unwrap();
+            fs::remove_file(removing).unwrap();
+
+            uninstall(&root).unwrap();
+            assert_eq!(fs::read(root.join("foreign.txt")).unwrap(), b"preserve");
+            assert!(!root.join("install-manifest.json").exists());
+            assert!(!root.join(super::TRANSACTION_NAME).exists());
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn dangling_symlink_at_an_install_target_is_never_adopted() {
+            use std::os::unix::fs::symlink;
+
+            let directory = TestDirectory::new("dangling-target");
+            let package = package(&directory, b"binary", b"completion");
+            let root = directory.0.join("installed");
+            fs::create_dir(&root).unwrap();
+            fs::create_dir(root.join("bin")).unwrap();
+            let target = root.join(binary().target);
+            symlink(root.join("missing"), &target).unwrap();
+
+            assert!(install(&package, &root).is_err());
+            assert!(
+                fs::symlink_metadata(&target)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
             );
         }
     }

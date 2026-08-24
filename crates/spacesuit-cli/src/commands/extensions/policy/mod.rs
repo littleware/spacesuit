@@ -20,7 +20,11 @@ enum PolicyFormat {
 #[derive(Clone, Debug, Args)]
 pub struct PolicyCommand {
     /// Project configuration used to compile the requested authority.
-    #[arg(long, default_value = "spacesuit.yaml")]
+    #[arg(
+        long,
+        default_value = "spacesuit.yaml",
+        value_parser = super::super::native_path::parse
+    )]
     config: PathBuf,
 
     /// Select a project explicitly instead of its configuration ID.

@@ -1,0 +1,45 @@
+# macOS package
+
+`package.sh` builds only the two native Rust executables and data files,
+generates Bash and Zsh completion from that exact CLI, and creates one native
+DMG for the Mac running the build. Packaging refuses a dirty source tree, and
+records that clean checkout's exact revision in the release manifest. The
+setup executable embeds the hashes and destinations of the payload it is
+allowed to install, so replacing a payload file makes setup fail before it
+creates an ownership manifest or installs an executable.
+
+A release build requires a Developer ID Application identity and a notarytool
+keychain profile. The script signs both executables and the DMG, waits for
+Apple notarization, staples and validates the ticket, and requires Gatekeeper
+to accept the DMG:
+
+```bash
+bash packaging/macos/package.sh \
+  --output-directory dist/macos-arm64 \
+  --image-compatibility-manifest release/image-compatibility-manifest.json \
+  --codex-version 0.149.0 \
+  --signing-identity 'Developer ID Application: Example (TEAMID)' \
+  --notary-profile spacesuit-release
+```
+
+The explicitly named `--unsigned-precheck` mode exists only for bounded CI
+checks on GitHub-hosted Macs. Its artifact name and manifest say
+`unsigned-precheck`; it is not a releasable package and cannot be combined
+with signing or notarization arguments.
+
+After verifying a release DMG and its `.sha256` file, open the DMG and run:
+
+```bash
+./spacesuit-setup install
+```
+
+The default destination is the current user's Application Support directory.
+Setup never requests elevation and does not edit shell startup files or PATH.
+Add the installed `bin` directory to the user PATH, source
+`completions/spacesuit.bash` from Bash, or add the installed completion
+directory to Zsh's `fpath` according to the user's own shell configuration.
+Run the verified package's setup executable with `uninstall` to remove only
+manifest-proven application files while preserving unrelated files and
+Spacesuit project/state data. Install, update, and uninstall use a durable
+transaction record so the next setup invocation safely finishes or rolls back
+an operation interrupted by process or machine failure.

@@ -15,7 +15,7 @@ enum ConfigAction {
     /// Validate one complete spacesuit.yaml without provider access or mutation.
     Validate {
         /// Configuration file to validate.
-        #[arg(default_value = "spacesuit.yaml")]
+        #[arg(default_value = "spacesuit.yaml", value_parser = super::native_path::parse)]
         path: PathBuf,
 
         /// Select human or versioned JSON output.

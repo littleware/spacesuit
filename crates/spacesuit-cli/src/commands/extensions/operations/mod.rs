@@ -63,7 +63,11 @@ pub fn render_version(format: VersionFormat) -> Result<(), HostControlError> {
 #[derive(Clone, Debug, Args)]
 pub struct StatusCommand {
     /// Project configuration used only to select its stable project ID.
-    #[arg(long, default_value = "spacesuit.yaml")]
+    #[arg(
+        long,
+        default_value = "spacesuit.yaml",
+        value_parser = super::super::native_path::parse
+    )]
     config: PathBuf,
 
     /// Select a project explicitly instead of reading spacesuit.yaml.
@@ -117,12 +121,14 @@ enum DoctorAction {
     },
     /// Preview the exact typed records in a local diagnostic archive.
     BundlePreview {
+        #[arg(value_parser = super::super::native_path::parse)]
         destination: PathBuf,
         #[command(flatten)]
         selection: OptionalSelection,
     },
     /// Create the unchanged previewed archive using its consent ID.
     BundleCreate {
+        #[arg(value_parser = super::super::native_path::parse)]
         destination: PathBuf,
         #[arg(long)]
         consent: String,
@@ -175,7 +181,11 @@ impl DoctorCommand {
 
 #[derive(Clone, Debug, Default, Args)]
 struct OptionalSelection {
-    #[arg(long, default_value = "spacesuit.yaml")]
+    #[arg(
+        long,
+        default_value = "spacesuit.yaml",
+        value_parser = super::super::native_path::parse
+    )]
     config: PathBuf,
     #[arg(long)]
     project: Option<String>,
@@ -332,7 +342,11 @@ impl RecoverCommand {
 
 #[derive(Clone, Debug, Args)]
 struct RequiredSelection {
-    #[arg(long, default_value = "spacesuit.yaml")]
+    #[arg(
+        long,
+        default_value = "spacesuit.yaml",
+        value_parser = super::super::native_path::parse
+    )]
     config: PathBuf,
     #[arg(long)]
     project: Option<String>,
