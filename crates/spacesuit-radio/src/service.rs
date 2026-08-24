@@ -769,7 +769,7 @@ mod tests {
 
         assert_eq!(
             service.step(timestamp()).unwrap(),
-            RadioServiceStep::Activity { presentations: 2 }
+            RadioServiceStep::Activity { presentations: 1 }
         );
         let (controller, provider) = service.into_parts();
         let acknowledged = provider
@@ -814,7 +814,7 @@ mod tests {
             .persist_attachment_intent(attachment_intent(&binding, &bytes), timestamp())
             .unwrap();
         assert!(acquire);
-        assert_eq!(pending.len(), 1);
+        assert!(pending.is_empty());
         assert_eq!(
             controller.core().job(&id("job-attachment")).unwrap().state,
             JobState::AttachmentPending
@@ -834,8 +834,11 @@ mod tests {
         provider.events.push("acknowledge");
         let mut service = RadioService::new(controller, provider);
 
-        assert_eq!(service.recover(timestamp()).unwrap(), 2);
-        assert_eq!(service.step(timestamp()).unwrap(), RadioServiceStep::Idle);
+        assert_eq!(service.recover(timestamp()).unwrap(), 0);
+        assert_eq!(
+            service.step(timestamp()).unwrap(),
+            RadioServiceStep::Activity { presentations: 1 }
+        );
         let (controller, provider) = service.into_parts();
         assert_eq!(
             controller.core().job(&id("job-attachment")).unwrap().state,
@@ -888,7 +891,7 @@ mod tests {
             });
         let mut service = RadioService::new(controller, provider);
 
-        assert_eq!(service.recover(timestamp()).unwrap(), 2);
+        assert_eq!(service.recover(timestamp()).unwrap(), 0);
         let (controller, provider) = service.into_parts();
         assert_eq!(
             controller

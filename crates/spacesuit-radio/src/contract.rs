@@ -5,7 +5,7 @@ use spacesuit_core::configuration::Digest;
 
 use crate::{RadioError, RadioErrorCode};
 
-pub const CONTRACT_VERSION: &str = "2.0.0";
+pub const CONTRACT_VERSION: &str = "3.0.0";
 pub const MAX_TEXT_CHARACTERS: usize = 65_536;
 pub const MAX_ATTACHMENTS: usize = 10;
 pub const MAX_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
@@ -666,8 +666,13 @@ pub enum InboundAction {
     Status,
     Steer {
         text: BoundedText,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        interaction_correlation_ref: Option<OpaqueRef>,
     },
-    Interrupt,
+    Interrupt {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        interaction_correlation_ref: Option<OpaqueRef>,
+    },
     Cancel {
         job_id: RadioId,
     },
@@ -705,7 +710,31 @@ impl InboundAction {
     }
 
     pub fn steer(text: BoundedText) -> Self {
-        Self::Steer { text }
+        Self::Steer {
+            text,
+            interaction_correlation_ref: None,
+        }
+    }
+
+    pub fn interactive_steer(text: BoundedText, correlation: OpaqueRef) -> Self {
+        Self::Steer {
+            text,
+            interaction_correlation_ref: Some(correlation),
+        }
+    }
+
+    #[must_use]
+    pub const fn interrupt() -> Self {
+        Self::Interrupt {
+            interaction_correlation_ref: None,
+        }
+    }
+
+    #[must_use]
+    pub fn interactive_interrupt(correlation: OpaqueRef) -> Self {
+        Self::Interrupt {
+            interaction_correlation_ref: Some(correlation),
+        }
     }
 
     pub fn cancel(job_id: RadioId) -> Self {
@@ -728,7 +757,7 @@ impl InboundAction {
             Self::Message { .. } => ActionKind::Message,
             Self::Status => ActionKind::Status,
             Self::Steer { .. } => ActionKind::Steer,
-            Self::Interrupt => ActionKind::Interrupt,
+            Self::Interrupt { .. } => ActionKind::Interrupt,
             Self::Cancel { .. } => ActionKind::Cancel,
             Self::InnerApprovalResponse { .. } => ActionKind::InnerApprovalResponse,
             Self::RequestUserInputResponse { .. } => ActionKind::RequestUserInputResponse,
@@ -738,7 +767,7 @@ impl InboundAction {
     pub fn text(&self) -> Option<&BoundedText> {
         match self {
             Self::Message { text, .. } => text.as_ref(),
-            Self::Steer { text } => Some(text),
+            Self::Steer { text, .. } => Some(text),
             _ => None,
         }
     }
@@ -750,6 +779,28 @@ impl InboundAction {
                 ..
             } => attachments,
             _ => &[],
+        }
+    }
+
+    #[must_use]
+    pub const fn interaction_correlation_ref(&self) -> Option<&OpaqueRef> {
+        match self {
+            Self::Steer {
+                interaction_correlation_ref,
+                ..
+            }
+            | Self::Interrupt {
+                interaction_correlation_ref,
+            } => interaction_correlation_ref.as_ref(),
+            Self::InnerApprovalResponse {
+                interaction_correlation_ref,
+                ..
+            }
+            | Self::RequestUserInputResponse {
+                interaction_correlation_ref,
+                ..
+            } => Some(interaction_correlation_ref),
+            _ => None,
         }
     }
 
@@ -889,9 +940,16 @@ impl ProviderInboundEnvelope {
             return Err(malformed("provider identity tuple is contradictory"));
         }
         self.action.validate()?;
-        let expected = match self.action {
+        let expected = match &self.action {
             InboundAction::Message { .. } => ActionSource::OrdinaryMessage,
-            InboundAction::InnerApprovalResponse { .. }
+            InboundAction::Steer {
+                interaction_correlation_ref: Some(_),
+                ..
+            }
+            | InboundAction::Interrupt {
+                interaction_correlation_ref: Some(_),
+            }
+            | InboundAction::InnerApprovalResponse { .. }
             | InboundAction::RequestUserInputResponse { .. } => {
                 ActionSource::ControllerAuthoredInteraction
             }
@@ -990,6 +1048,11 @@ pub enum OutboundPresentation {
     Status {
         text: BoundedText,
     },
+    ActiveTurn {
+        text: BoundedText,
+        steer_interaction_correlation_ref: OpaqueRef,
+        interrupt_interaction_correlation_ref: OpaqueRef,
+    },
     InnerApproval {
         interaction_correlation_ref: OpaqueRef,
         text: BoundedText,
@@ -1008,6 +1071,7 @@ impl OutboundPresentation {
             Self::Progress { .. }
                 | Self::Final { .. }
                 | Self::Failure { .. }
+                | Self::ActiveTurn { .. }
                 | Self::InnerApproval { .. }
                 | Self::RequestUserInput { .. }
         )
@@ -1253,7 +1317,7 @@ mod tests {
     #[test]
     fn direct_deserialization_cannot_construct_an_unvalidated_envelope() {
         let value = json!({
-            "contractVersion": "2.0.0",
+            "contractVersion": "3.0.0",
             "jobId": "job-1",
             "deliveryId": "delivery-1",
             "messageId": "message-1",

@@ -92,6 +92,11 @@ release records exact client and provider/API versions. Slack owns service
 internals and final notification delivery; Spacesuit reports only the
 integration behavior it can observe.
 
+Ordinary messages read as a direct agent conversation and hide successful
+internal acceptance, acquisition, queue-stage, and opaque-job-ID diagnostics.
+Steer and Interrupt are available as fixed controller-authored active-turn
+controls as well as through the exact text grammar.
+
 Radio evidence also proves exact owner/workspace/app/private-channel/thread
 binding, one fenced writer lease, retry/deduplication, persistence before Socket
 acknowledgement, asynchronous complete attachment staging, bounded queues and

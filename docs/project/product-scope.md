@@ -109,6 +109,10 @@ turning Spacesuit into a replacement agent UI or hosted service.
   inner approvals use signed controller-authored Slack actions inside the
   frozen outer plan. Experimental `requestUserInput` is represented only when
   the pinned release advertises it and its G1R fixtures pass.
+- Ordinary conversation hides successful internal acceptance, acquisition,
+  queue-stage, and opaque-job-ID diagnostics. Fixed controller-authored Steer
+  and Interrupt controls target the exact active turn; text controls remain
+  available for accessibility and recovery.
 - Optional official Codex Remote through an authenticated host-loopback
   app-server WebSocket exposed by a controller-owned backend raw tunnel, with
   no container port publication or general forwarding path and with serialized
@@ -127,6 +131,8 @@ turning Spacesuit into a replacement agent UI or hosted service.
   kept provider-neutral for later.
 - Multiple Radio owners, multiple simultaneous Spacesuit instances in one
   thread, role-based agent teams, voting, consensus, or distributed leases.
+- Project-per-channel routing with one Slack thread per concurrent Codex agent;
+  this is the specifically named next phase after the current work packages.
 - Kubernetes-hosted Spacesuit environments, a product-managed internal
   cluster, or recursive Spacesuit-managed environments.
 - Podman, remote Docker, Windows ARM64, Windows Server, general microVMs, and

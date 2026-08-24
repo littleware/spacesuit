@@ -12,15 +12,15 @@ use crate::{
     DeliveryState, DriverAttachmentInput, DriverCommand, DriverCommandEnvelope, DriverControlState,
     DriverEvent, DriverEventEnvelope, DriverPreflightRejection, DriverQuestionAnswer,
     DriverServerRequestState, DriverTerminalOutcome, DriverThreadBinding,
-    ExistingDriverThreadBinding, InboundAction, InboundAttachment, IngestDisposition, JobState,
-    MAX_INGRESS_RETENTION_SECONDS, MAX_PENDING_OUTBOUND_RETENTION_SECONDS,
-    MAX_STAGING_RETENTION_SECONDS, NativeCodexDriver, NewDriverThreadBinding, NotificationHint,
-    OutboundAttachment, OutboundPresentation, PROGRESS_POST_MINIMUM_INTERVAL_SECONDS,
-    ProviderAcknowledgement, ProviderAttachmentIntent, ProviderDeliveryReceipt,
-    ProviderInboundEnvelope, ProviderInteractiveQuestion, ProviderOutboundEnvelope,
-    ProviderQuestionResponseMode, ProviderWatermark, QuestionResponseMode, RadioCore, RadioError,
-    RadioErrorCode, RadioId, RadioStateStore, RadioTimestamp, ResultArtifactSource,
-    SpoolRecordIdentity, SpoolScope, TurnTarget,
+    ExistingDriverThreadBinding, InboundAction, InboundAttachment, IngestDisposition,
+    JOB_ADMISSION_TTL_SECONDS, JobState, MAX_INGRESS_RETENTION_SECONDS,
+    MAX_PENDING_OUTBOUND_RETENTION_SECONDS, MAX_STAGING_RETENTION_SECONDS, NativeCodexDriver,
+    NewDriverThreadBinding, NotificationHint, OutboundAttachment, OutboundPresentation,
+    PROGRESS_POST_MINIMUM_INTERVAL_SECONDS, ProviderAcknowledgement, ProviderAttachmentIntent,
+    ProviderDeliveryReceipt, ProviderInboundEnvelope, ProviderInteractiveQuestion,
+    ProviderOutboundEnvelope, ProviderQuestionResponseMode, ProviderWatermark,
+    QuestionResponseMode, RadioCore, RadioError, RadioErrorCode, RadioId, RadioStateStore,
+    RadioTimestamp, ResultArtifactSource, SpoolRecordIdentity, SpoolScope, TurnTarget,
 };
 
 pub trait CodexDriverPort {
@@ -393,36 +393,40 @@ impl<D: CodexDriverPort> RadioController<D> {
         );
         let mut outbound = Vec::new();
         match disposition {
-            IngestDisposition::Accepted { job_id, action } => {
+            IngestDisposition::Accepted { action, .. } => {
                 let cancelled_job_id = match &action {
                     crate::AuthorizedAction::CancelQueued { target_job_id } => {
                         Some(target_job_id.clone())
                     }
                     _ => None,
                 };
-                let presentation = match action {
-                    crate::AuthorizedAction::Status => OutboundPresentation::Status {
-                        text: self.status_text()?,
-                    },
+                match action {
+                    crate::AuthorizedAction::Status => outbound.push(self.stage_presentation(
+                        &envelope,
+                        None,
+                        OutboundPresentation::Status {
+                            text: self.status_text()?,
+                        },
+                        NotificationHint::Normal,
+                        &acknowledged_at,
+                        "status",
+                    )?),
                     crate::AuthorizedAction::CancelQueued { target_job_id } => {
-                        OutboundPresentation::Receipt {
-                            text: BoundedText::new(format!(
-                                "Cancelled queued Radio job {target_job_id}."
-                            ))?,
-                        }
+                        outbound.push(self.stage_presentation(
+                            &envelope,
+                            None,
+                            OutboundPresentation::Receipt {
+                                text: BoundedText::new(format!(
+                                    "Cancelled queued Radio job {target_job_id}."
+                                ))?,
+                            },
+                            NotificationHint::Normal,
+                            &acknowledged_at,
+                            "cancelled",
+                        )?)
                     }
-                    _ => OutboundPresentation::Receipt {
-                        text: BoundedText::new(format!("Accepted Radio job {job_id}."))?,
-                    },
-                };
-                outbound.push(self.stage_presentation(
-                    &envelope,
-                    None,
-                    presentation,
-                    NotificationHint::Normal,
-                    &acknowledged_at,
-                    "receipt",
-                )?);
+                    _ => {}
+                }
                 if let Some(cancelled_job_id) = cancelled_job_id {
                     let attachment_refs = self
                         .core
@@ -591,24 +595,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             },
         );
         match disposition {
-            AttachmentIntentDisposition::Pending { job_id } => {
-                let presentation = self.stage_presentation_context(
-                    &job_id,
-                    &record.intent.correlation_id,
-                    &record.intent.conversation,
-                    None,
-                    OutboundPresentation::Receipt {
-                        text: BoundedText::new(format!(
-                            "Accepted Radio job {job_id}; acquiring {} attachment(s).",
-                            record.intent.attachments.len()
-                        ))?,
-                    },
-                    NotificationHint::Normal,
-                    &acknowledged_at,
-                    "attachment-pending",
-                )?;
-                Ok((acknowledgement, vec![presentation], true))
-            }
+            AttachmentIntentDisposition::Pending { .. } => Ok((acknowledgement, Vec::new(), true)),
             AttachmentIntentDisposition::Rejected { job_id, error } => {
                 let presentation = self.stage_presentation_context(
                     &job_id,
@@ -777,18 +764,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         self.spool
             .delete(SpoolScope::Inbox, &self.inbox_identity(&envelope.job_id))?;
         let outbound = match disposition {
-            IngestDisposition::Accepted { job_id, .. } => vec![self.stage_presentation(
-                &envelope,
-                None,
-                OutboundPresentation::Receipt {
-                    text: BoundedText::new(format!(
-                        "Attachments verified; Radio job {job_id} is queued."
-                    ))?,
-                },
-                NotificationHint::Normal,
-                observed_at,
-                "attachment-ready",
-            )?],
+            IngestDisposition::Accepted { .. } => Vec::new(),
             IngestDisposition::Rejected { job_id, error } => {
                 self.cleanup_attachments(&envelope.action)?;
                 vec![self.stage_presentation(
@@ -1082,6 +1058,31 @@ impl<D: CodexDriverPort> RadioController<D> {
                         controller_fence: self.core.binding().lease.fence,
                     },
                 )?;
+                let steer_source = crate::OpaqueRef::new(format!(
+                    "radio-steer-control:{}",
+                    event.command_id.as_str()
+                ))?;
+                let interrupt_source = crate::OpaqueRef::new(format!(
+                    "radio-interrupt-control:{}",
+                    event.command_id.as_str()
+                ))?;
+                let steer_correlation = self.spool.seal_interaction_correlation(&steer_source)?;
+                let interrupt_correlation =
+                    self.spool.seal_interaction_correlation(&interrupt_source)?;
+                self.core.register_pending_active_turn_controls(
+                    steer_correlation.clone(),
+                    interrupt_correlation.clone(),
+                    expires_at(observed_at, JOB_ADMISSION_TTL_SECONDS)?,
+                )?;
+                output = Some((
+                    OutboundPresentation::ActiveTurn {
+                        text: bounded("Working...")?,
+                        steer_interaction_correlation_ref: steer_correlation,
+                        interrupt_interaction_correlation_ref: interrupt_correlation,
+                    },
+                    NotificationHint::None,
+                    "active-turn",
+                ));
                 self.pending_progress = None;
                 self.last_progress_posted_at = None;
             }
@@ -1101,8 +1102,11 @@ impl<D: CodexDriverPort> RadioController<D> {
             } => {
                 self.ensure_active_target(target)?;
                 let correlation = self.spool.seal_interaction_correlation(request_ref)?;
-                self.core
-                    .register_pending_inner_approval(correlation.clone(), request_ref.clone())?;
+                self.core.register_pending_inner_approval(
+                    correlation.clone(),
+                    request_ref.clone(),
+                    expires_at(observed_at, JOB_ADMISSION_TTL_SECONDS)?,
+                )?;
                 output = Some((
                     OutboundPresentation::InnerApproval {
                         interaction_correlation_ref: correlation,
@@ -1123,6 +1127,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                     correlation.clone(),
                     request_ref.clone(),
                     self.driver.request_user_input_qualified(),
+                    expires_at(observed_at, JOB_ADMISSION_TTL_SECONDS)?,
                 )?;
                 let questions = questions
                     .iter()
@@ -1409,11 +1414,11 @@ impl<D: CodexDriverPort> RadioController<D> {
                     DriverCommand::start(action.text().cloned(), attachments)
                 }
             }
-            InboundAction::Steer { text } => Ok(DriverCommand::SteerTurn {
+            InboundAction::Steer { text, .. } => Ok(DriverCommand::SteerTurn {
                 target: target()?,
                 text: text.clone(),
             }),
-            InboundAction::Interrupt | InboundAction::Cancel { .. } => {
+            InboundAction::Interrupt { .. } | InboundAction::Cancel { .. } => {
                 Ok(DriverCommand::InterruptTurn { target: target()? })
             }
             InboundAction::InnerApprovalResponse { decision, .. } => {
@@ -1691,19 +1696,29 @@ impl<D: CodexDriverPort> RadioController<D> {
         } else {
             "closed"
         };
-        let queued = self.core.queued_job_ids().count();
+        let queued_job_ids = self
+            .core
+            .queued_job_ids()
+            .map(RadioId::as_str)
+            .collect::<Vec<_>>();
+        let queued = queued_job_ids.len();
+        let queued_detail = if queued_job_ids.is_empty() {
+            String::new()
+        } else {
+            format!(" Queued job IDs: {}.", queued_job_ids.join(", "))
+        };
         if self.core.reconciliation_gap() {
             return BoundedText::new(format!(
-                "Radio has an unresolved provider history gap; workload admission is closed. Codex queued jobs: {queued}."
+                "Radio has an unresolved provider history gap; workload admission is closed. Codex queued jobs: {queued}.{queued_detail}"
             ));
         }
         match self.core.active_turn() {
             Some(active) => BoundedText::new(format!(
-                "Radio is healthy; workload admission is {admission}. Codex is working on job {}; queued jobs: {queued}.",
-                active.job_id
+                "Radio is healthy; workload admission is {admission}. Codex is working on job {}; queued jobs: {queued}.{queued_detail}",
+                active.job_id,
             )),
             None => BoundedText::new(format!(
-                "Radio is healthy; workload admission is {admission}. Codex is idle; queued jobs: {queued}."
+                "Radio is healthy; workload admission is {admission}. Codex is idle; queued jobs: {queued}.{queued_detail}"
             )),
         }
     }
@@ -2277,6 +2292,13 @@ mod tests {
         )
         .unwrap();
         controller.ingest(ingress(&binding), timestamp()).unwrap();
+        assert!(
+            controller
+                .status_text()
+                .unwrap()
+                .as_str()
+                .contains("Queued job IDs: job-1.")
+        );
 
         let cancel_job_id = id("job-cancel");
         let cancel = ProviderInboundEnvelope::new(
@@ -2331,7 +2353,14 @@ mod tests {
         )
         .unwrap();
         controller.ingest(ingress(&binding), timestamp()).unwrap();
-        assert!(controller.pump(timestamp()).unwrap().is_empty());
+        let active = controller.pump(timestamp()).unwrap();
+        assert!(matches!(
+            &active[..],
+            [ProviderOutboundEnvelope {
+                presentation: OutboundPresentation::ActiveTurn { .. },
+                ..
+            }]
+        ));
         assert!(controller.core().active_turn().is_some());
 
         assert!(controller.panic().unwrap());
@@ -2368,7 +2397,14 @@ mod tests {
         )
         .unwrap();
         controller.ingest(ingress(&binding), timestamp()).unwrap();
-        assert!(controller.pump(timestamp()).unwrap().is_empty());
+        let active = controller.pump(timestamp()).unwrap();
+        assert!(matches!(
+            &active[..],
+            [ProviderOutboundEnvelope {
+                presentation: OutboundPresentation::ActiveTurn { .. },
+                ..
+            }]
+        ));
         assert!(
             controller
                 .spool
@@ -2512,11 +2548,7 @@ mod tests {
 
         let (ack, receipt) = controller.ingest(ingress(&binding), timestamp()).unwrap();
         assert_eq!(ack.job_id, id("job-1"));
-        assert_eq!(receipt.len(), 1);
-        assert!(matches!(
-            receipt[0].presentation,
-            OutboundPresentation::Receipt { .. }
-        ));
+        assert!(receipt.is_empty());
         assert_eq!(
             controller
                 .spool
@@ -2528,10 +2560,14 @@ mod tests {
         );
 
         let output = controller.pump(timestamp()).unwrap();
-        assert_eq!(output.len(), 1);
-        assert_eq!(output[0].notification_hint, NotificationHint::Normal);
+        assert_eq!(output.len(), 2);
         assert!(matches!(
             output[0].presentation,
+            OutboundPresentation::ActiveTurn { .. }
+        ));
+        assert_eq!(output[1].notification_hint, NotificationHint::Normal);
+        assert!(matches!(
+            output[1].presentation,
             OutboundPresentation::Final { .. }
         ));
         assert_eq!(
@@ -2554,9 +2590,9 @@ mod tests {
         controller
             .record_delivery(
                 &ProviderDeliveryReceipt::new(
-                    receipt[0].presentation_id.clone(),
-                    receipt[0].job_id.clone(),
-                    receipt[0].command_id.clone(),
+                    output[0].presentation_id.clone(),
+                    output[0].job_id.clone(),
+                    output[0].command_id.clone(),
                     DeliveryState::Delivered,
                     Some(id("provider-message-1")),
                     timestamp(),
@@ -2575,7 +2611,7 @@ mod tests {
         )
         .unwrap();
         let recovered = restored.recover_pending_outbound(&timestamp()).unwrap();
-        assert_eq!(recovered, output);
+        assert_eq!(recovered, output[1..]);
     }
 
     #[test]
@@ -2596,16 +2632,16 @@ mod tests {
 
         controller.ingest(ingress(&binding), timestamp()).unwrap();
         let output = controller.pump(timestamp()).unwrap();
-        assert_eq!(output.len(), 1);
+        assert_eq!(output.len(), 2);
         assert!(matches!(
-            &output[0].presentation,
+            &output[1].presentation,
             OutboundPresentation::Final {
                 attachments: Some(attachments),
                 ..
             } if attachments.len() == 1
         ));
         assert_eq!(state.lock().unwrap().prepared, 1);
-        let sources = controller.result_artifact_sources(&output[0]).unwrap();
+        let sources = controller.result_artifact_sources(&output[1]).unwrap();
         assert_eq!(sources.len(), 1);
         assert_eq!(sources[0].host_path, result_path);
         assert!(result_path.is_file());
@@ -2613,9 +2649,9 @@ mod tests {
         controller
             .record_delivery(
                 &ProviderDeliveryReceipt::new(
-                    output[0].presentation_id.clone(),
-                    output[0].job_id.clone(),
-                    output[0].command_id.clone(),
+                    output[1].presentation_id.clone(),
+                    output[1].job_id.clone(),
+                    output[1].command_id.clone(),
                     DeliveryState::Delivered,
                     Some(id("provider-result-message-1")),
                     timestamp(),

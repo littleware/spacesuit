@@ -287,6 +287,8 @@ struct LogicalMessage {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum PendingInteractionKind {
+    Steer,
+    Interrupt,
     InnerApproval,
     RequestUserInput,
 }
@@ -295,9 +297,12 @@ enum PendingInteractionKind {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PendingInteraction {
     kind: PendingInteractionKind,
-    driver_request_ref: OpaqueRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    driver_request_ref: Option<OpaqueRef>,
+    target: TargetedControl,
     plan_fingerprint: Digest,
     controller_fence: u64,
+    expires_at: RadioTimestamp,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -442,7 +447,7 @@ impl RadioCore {
                 .map(|attachment| attachment.owned_ref.clone())
                 .collect(),
         };
-        let action = match self.authorize(&envelope.action) {
+        let action = match self.authorize(&envelope.action, &envelope.received_at) {
             Ok(action) => action,
             Err(error) => {
                 job.transition(JobState::Failed)?;
@@ -679,7 +684,7 @@ impl RadioCore {
             .map(|attachment| attachment.owned_ref.clone())
             .collect();
         job.transition(JobState::Normalized)?;
-        let action = match self.authorize(&envelope.action) {
+        let action = match self.authorize(&envelope.action, &envelope.received_at) {
             Ok(action) => action,
             Err(error) => {
                 self.jobs
@@ -768,17 +773,32 @@ impl RadioCore {
         Ok(())
     }
 
-    fn authorize(&mut self, action: &InboundAction) -> Result<AuthorizedAction, RadioError> {
+    fn authorize(
+        &mut self,
+        action: &InboundAction,
+        observed_at: &RadioTimestamp,
+    ) -> Result<AuthorizedAction, RadioError> {
         if !matches!(action, InboundAction::Status) {
             self.authorize_workload_admission()?;
         }
         match action {
             InboundAction::Message { .. } => Ok(AuthorizedAction::Message),
             InboundAction::Status => Ok(AuthorizedAction::Status),
+            InboundAction::Steer {
+                interaction_correlation_ref: Some(correlation),
+                ..
+            } => self.consume_interaction(correlation, PendingInteractionKind::Steer, observed_at),
             InboundAction::Steer { .. } => {
                 self.radio_owned_active_turn().map(AuthorizedAction::Steer)
             }
-            InboundAction::Interrupt => self
+            InboundAction::Interrupt {
+                interaction_correlation_ref: Some(correlation),
+            } => self.consume_interaction(
+                correlation,
+                PendingInteractionKind::Interrupt,
+                observed_at,
+            ),
+            InboundAction::Interrupt { .. } => self
                 .radio_owned_active_turn()
                 .map(AuthorizedAction::Interrupt),
             InboundAction::Cancel { job_id } => self.authorize_cancel(job_id),
@@ -788,6 +808,7 @@ impl RadioCore {
             } => self.consume_interaction(
                 interaction_correlation_ref,
                 PendingInteractionKind::InnerApproval,
+                observed_at,
             ),
             InboundAction::RequestUserInputResponse {
                 interaction_correlation_ref,
@@ -795,6 +816,7 @@ impl RadioCore {
             } => self.consume_interaction(
                 interaction_correlation_ref,
                 PendingInteractionKind::RequestUserInput,
+                observed_at,
             ),
         }
     }
@@ -908,14 +930,27 @@ impl RadioCore {
         &mut self,
         correlation: &OpaqueRef,
         expected_kind: PendingInteractionKind,
+        observed_at: &RadioTimestamp,
     ) -> Result<AuthorizedAction, RadioError> {
-        let pending = self.pending_interactions.get(correlation).ok_or_else(|| {
-            RadioError::new(
-                RadioErrorCode::Authority,
+        let pending = self
+            .pending_interactions
+            .get(correlation)
+            .cloned()
+            .ok_or_else(|| {
+                RadioError::new(
+                    RadioErrorCode::Authority,
+                    false,
+                    "interactive response is unknown stale or already consumed",
+                )
+            })?;
+        if observed_at.instant() >= pending.expires_at.instant() {
+            self.pending_interactions.remove(correlation);
+            return Err(RadioError::new(
+                RadioErrorCode::Expired,
                 false,
-                "interactive response is unknown stale or already consumed",
-            )
-        })?;
+                "interactive response correlation expired",
+            ));
+        }
         if pending.kind != expected_kind
             || pending.plan_fingerprint != self.current_plan_fingerprint
             || pending.controller_fence != self.binding.lease.fence
@@ -927,16 +962,29 @@ impl RadioCore {
             ));
         }
         let target = self.radio_owned_active_turn()?;
-        let request_ref = pending.driver_request_ref.clone();
+        if target != pending.target {
+            self.pending_interactions.remove(correlation);
+            return Err(RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "interactive response does not target the exact active Radio turn",
+            ));
+        }
         self.pending_interactions.remove(correlation);
         match expected_kind {
+            PendingInteractionKind::Steer => Ok(AuthorizedAction::Steer(target)),
+            PendingInteractionKind::Interrupt => Ok(AuthorizedAction::Interrupt(target)),
             PendingInteractionKind::InnerApproval => Ok(AuthorizedAction::InnerApprovalResponse {
-                request_ref,
+                request_ref: pending.driver_request_ref.ok_or_else(|| {
+                    state_integrity("inner approval correlation has no driver request")
+                })?,
                 target,
             }),
             PendingInteractionKind::RequestUserInput => {
                 Ok(AuthorizedAction::RequestUserInputResponse {
-                    request_ref,
+                    request_ref: pending.driver_request_ref.ok_or_else(|| {
+                        state_integrity("question correlation has no driver request")
+                    })?,
                     target,
                 })
             }
@@ -1139,6 +1187,7 @@ impl RadioCore {
             .get_mut(&turn.job_id)
             .expect("active Radio turn belongs to a known job")
             .transition(terminal)?;
+        self.pending_interactions.clear();
         Ok(turn.job_id)
     }
 
@@ -1167,11 +1216,13 @@ impl RadioCore {
         &mut self,
         correlation: OpaqueRef,
         driver_request_ref: OpaqueRef,
+        expires_at: RadioTimestamp,
     ) -> Result<(), RadioError> {
         self.register_pending_interaction(
             correlation,
-            driver_request_ref,
+            Some(driver_request_ref),
             PendingInteractionKind::InnerApproval,
+            expires_at,
         )
     }
 
@@ -1180,6 +1231,7 @@ impl RadioCore {
         correlation: OpaqueRef,
         driver_request_ref: OpaqueRef,
         capability_qualified: bool,
+        expires_at: RadioTimestamp,
     ) -> Result<(), RadioError> {
         if !capability_qualified {
             return Err(RadioError::new(
@@ -1190,16 +1242,64 @@ impl RadioCore {
         }
         self.register_pending_interaction(
             correlation,
-            driver_request_ref,
+            Some(driver_request_ref),
             PendingInteractionKind::RequestUserInput,
+            expires_at,
         )
+    }
+
+    pub fn register_pending_active_turn_controls(
+        &mut self,
+        steer_correlation: OpaqueRef,
+        interrupt_correlation: OpaqueRef,
+        expires_at: RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        if steer_correlation == interrupt_correlation
+            || self.pending_interactions.contains_key(&steer_correlation)
+            || self
+                .pending_interactions
+                .contains_key(&interrupt_correlation)
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "active-turn interaction correlation is already pending",
+            ));
+        }
+        let target = self.radio_owned_active_turn()?;
+        let plan_fingerprint = self.current_plan_fingerprint.clone();
+        let controller_fence = self.binding.lease.fence;
+        self.pending_interactions.insert(
+            steer_correlation,
+            PendingInteraction {
+                kind: PendingInteractionKind::Steer,
+                driver_request_ref: None,
+                target: target.clone(),
+                plan_fingerprint: plan_fingerprint.clone(),
+                controller_fence,
+                expires_at: expires_at.clone(),
+            },
+        );
+        self.pending_interactions.insert(
+            interrupt_correlation,
+            PendingInteraction {
+                kind: PendingInteractionKind::Interrupt,
+                driver_request_ref: None,
+                target,
+                plan_fingerprint,
+                controller_fence,
+                expires_at,
+            },
+        );
+        Ok(())
     }
 
     fn register_pending_interaction(
         &mut self,
         correlation: OpaqueRef,
-        driver_request_ref: OpaqueRef,
+        driver_request_ref: Option<OpaqueRef>,
         kind: PendingInteractionKind,
+        expires_at: RadioTimestamp,
     ) -> Result<(), RadioError> {
         if self.binding.lease.role != ControllerRole::Radio || self.active_turn.is_none() {
             return Err(RadioError::new(
@@ -1215,13 +1315,16 @@ impl RadioCore {
                 "interactive correlation is already pending",
             ));
         }
+        let target = self.radio_owned_active_turn()?;
         self.pending_interactions.insert(
             correlation,
             PendingInteraction {
                 kind,
                 driver_request_ref,
+                target,
                 plan_fingerprint: self.current_plan_fingerprint.clone(),
                 controller_fence: self.binding.lease.fence,
+                expires_at,
             },
         );
         Ok(())
@@ -1564,10 +1667,17 @@ impl RadioCore {
             ));
         }
 
+        let active_interaction_target = snapshot.active_turn.as_ref().map(TargetedControl::from);
         let mut pending_interactions = BTreeMap::new();
         for record in snapshot.pending_interactions {
             if record.value.controller_fence != snapshot.binding.lease.fence
                 || record.value.plan_fingerprint != snapshot.current_plan_fingerprint
+                || active_interaction_target.as_ref() != Some(&record.value.target)
+                || matches!(
+                    record.value.kind,
+                    PendingInteractionKind::InnerApproval
+                        | PendingInteractionKind::RequestUserInput
+                ) != record.value.driver_request_ref.is_some()
                 || pending_interactions
                     .insert(record.correlation, record.value)
                     .is_some()
@@ -1758,9 +1868,16 @@ mod tests {
         action: InboundAction,
     ) -> ProviderInboundEnvelope {
         let provider = provider();
-        let source = match action {
+        let source = match &action {
             InboundAction::Message { .. } => ActionSource::OrdinaryMessage,
-            InboundAction::InnerApprovalResponse { .. }
+            InboundAction::Steer {
+                interaction_correlation_ref: Some(_),
+                ..
+            }
+            | InboundAction::Interrupt {
+                interaction_correlation_ref: Some(_),
+            }
+            | InboundAction::InnerApprovalResponse { .. }
             | InboundAction::RequestUserInputResponse { .. } => {
                 ActionSource::ControllerAuthoredInteraction
             }
@@ -1771,7 +1888,7 @@ mod tests {
             id(&format!("delivery-{message}")),
             id(message),
             id(&format!("correlation-{message}")),
-            RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+            RadioTimestamp::new(timestamp).unwrap(),
             RadioTimestamp::new(timestamp).unwrap(),
             RemotePrincipal::owner(provider.clone(), id("owner-1")),
             ProviderConversation::private(provider, id("channel-1"), id("root-1")),
@@ -1883,12 +2000,69 @@ mod tests {
             },
         )
         .unwrap();
+        let steer_correlation = OpaqueRef::new("steer-correlation-0001").unwrap();
+        let interrupt_correlation = OpaqueRef::new("interrupt-correlation-0001").unwrap();
+        core.register_pending_active_turn_controls(
+            steer_correlation.clone(),
+            interrupt_correlation.clone(),
+            RadioTimestamp::new("2026-08-23T18:00:10Z").unwrap(),
+        )
+        .unwrap();
+        let interactive = core
+            .ingest(envelope(
+                "job-interactive",
+                "message-interactive",
+                "2026-08-23T18:00:01Z",
+                InboundAction::interactive_interrupt(interrupt_correlation.clone()),
+            ))
+            .unwrap();
+        assert!(matches!(
+            interactive,
+            IngestDisposition::Accepted {
+                action: AuthorizedAction::Interrupt(_),
+                ..
+            }
+        ));
+        assert!(matches!(
+            core.ingest(envelope(
+                "job-replay",
+                "message-replay",
+                "2026-08-23T18:00:02Z",
+                InboundAction::interactive_interrupt(interrupt_correlation),
+            ))
+            .unwrap(),
+            IngestDisposition::Rejected { error, .. }
+                if error.code == RadioErrorCode::Authority
+        ));
+
+        let expired_steer = OpaqueRef::new("expired-steer-correlation-0001").unwrap();
+        core.register_pending_active_turn_controls(
+            expired_steer.clone(),
+            OpaqueRef::new("expired-interrupt-correlation-0001").unwrap(),
+            RadioTimestamp::new("2026-08-23T18:00:03Z").unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            core.ingest(envelope(
+                "job-expired",
+                "message-expired",
+                "2026-08-23T18:00:03Z",
+                InboundAction::interactive_steer(
+                    BoundedText::new("new direction").unwrap(),
+                    expired_steer,
+                ),
+            ))
+            .unwrap(),
+            IngestDisposition::Rejected { error, .. }
+                if error.code == RadioErrorCode::Expired
+        ));
+
         let disposition = core
             .ingest(envelope(
                 "job-control",
                 "message-control",
                 "2026-08-23T18:00:01Z",
-                InboundAction::Interrupt,
+                InboundAction::interrupt(),
             ))
             .unwrap();
         assert!(matches!(
@@ -1958,6 +2132,7 @@ mod tests {
                 OpaqueRef::new("question-correlation-1").unwrap(),
                 OpaqueRef::new("driver-request-ref-1").unwrap(),
                 false,
+                RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
             )
             .unwrap_err()
             .code,

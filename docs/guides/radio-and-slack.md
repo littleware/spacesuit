@@ -148,9 +148,11 @@ Send an ordinary message in the bound thread:
 Find the cause of the failing checkout integration test and propose a fix.
 ```
 
-Radio posts an immediate receipt with the stable Radio job ID, project,
-environment, ref, and policy fingerprint. It streams or coalesces bounded
-progress and posts the final response in the same thread. If that final prose
+Radio acknowledges accepted work internally, then streams or coalesces bounded
+progress and posts the final response in the same thread. Successful internal
+acceptance, acquisition, and queue stages—and opaque job IDs—do not clutter the
+ordinary transcript. Exact job IDs remain available through explicit status or
+diagnostics when named cancellation needs one. If that final prose
 asks a question, an ordinary reply is the next resumed turn. Native inner
 approval requests are required by G1R. Experimental `requestUserInput`
 questions are available only when the exact pinned method is advertised and
@@ -162,8 +164,11 @@ prompt or follow-up and never approves anything. Model-authored Slack markup
 is inert.
 
 While a turn is active, ordinary new messages queue in accepted local order.
-They are never injected into a running terminal process. An explicit steer
-action targets only the exact active turn and controller generation.
+They are never injected into a running terminal process. Fixed
+controller-authored Steer and Interrupt controls target only the exact active
+turn and controller generation. Steer opens a bounded text modal; Interrupt
+accepts no caller-supplied payload. Each control is single-use; a stale,
+expired, or replayed click is rejected visibly and cannot target a later turn.
 
 ## Control grammar
 
@@ -189,7 +194,7 @@ A malformed leading app mention is rejected, not turned into a prompt. A
 control message with files is also rejected. Mentions later in prose, quotes,
 or code remain ordinary prompt content.
 
-Slack inner-approval actions and supported question modals are
+Slack active-turn controls, inner-approval actions, and supported question modals are
 controller-authored controls. Every payload is signed and reauthenticated
 against the immutable owner, workspace, app, channel, thread, action identity,
 expiry, frozen outer plan, and active controller generation. The experimental
@@ -241,14 +246,14 @@ posted back to the bound thread.
 - seven days for a pending outbound result.
 
 Radio enforces these ceilings after downtime before reconnect or dispatch.
-Progress posts are coalesced to at least five seconds apart; receipts, final
+Progress posts are coalesced to at least five seconds apart; final
 results, and failures are not delayed by that interval. The complete retained
 scope and key lifecycle are listed in [state and files](../reference/state-and-files.md).
 
 ## Notifications, disconnects, and offline work
 
-Slack’s native clients decide when and how to notify you. Spacesuit posts the
-receipt, progress, result, or failure; it does not claim that an operating
+Slack’s native clients decide when and how to notify you. Spacesuit posts
+progress, result, or failure; it does not claim that an operating
 system displayed a push notification.
 
 If the host or provider disconnects, Radio persists accepted bounded work,
