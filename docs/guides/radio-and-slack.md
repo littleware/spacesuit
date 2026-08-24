@@ -93,9 +93,10 @@ spacesuit radio start
 ```
 
 `enable` stores host-only credential references and records acceptance of the
-Slack plaintext boundary. `start` validates the exact granted scopes, opens the
-outbound connections, and reports `online` only after the connection and token
-contract are proven. The optional `--start-at-login` flag installs only a
+Slack plaintext boundary. `start` launches the user service; `radio status`
+reports `connecting`, `online`, `rate-limited`, `reconciling`, `degraded-gap`,
+`unauthorized`, or `offline` as the service proves and maintains the exact
+connection and token contract. The optional `--start-at-login` flag installs only a
 current-user Windows Run entry or macOS LaunchAgent and requires no elevation.
 Omit it for manual startup. Login autostart is an explicit owner choice;
 ordinary Spacesuit use remains daemonless when Radio is disabled.
