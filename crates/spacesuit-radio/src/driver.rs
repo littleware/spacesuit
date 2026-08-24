@@ -2244,6 +2244,7 @@ mod tests {
         assert_eq!(sent[1], json!({"method":"initialized"}));
     }
 
+    // TC-ACC-CODEX-002: direct start, progress, and terminal correlation.
     #[test]
     fn starts_turn_and_normalizes_progress_and_terminal() {
         let inbound = vec![
