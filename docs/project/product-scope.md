@@ -88,8 +88,9 @@ turning Spacesuit into a replacement agent UI or hosted service.
 - Raw engine access reported as expanded authority that voids verified policy
   containment. Explicit denial is containment-eligible only when its outer
   controls and negative probes prove the narrower result.
-- External k3d and AKS development targets with exact route, identity,
-  namespace, RBAC, ownership, and cleanup.
+- External Kubernetes development targets, release-qualified against local
+  k3d with exact route, identity, namespace, RBAC, ownership, and cleanup.
+  Live AKS qualification is optional.
 - The Spacesuit environment itself remains on the selected local runtime.
 
 ### Radio
