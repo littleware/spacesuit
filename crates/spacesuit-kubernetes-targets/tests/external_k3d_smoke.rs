@@ -31,6 +31,7 @@ use spacesuit_kubernetes_targets::{
 fn environment_local_adapter_realizes_and_removes_external_k3d_boundary() {
     let context = required("SPACESUIT_WP012_DOCKER_CONTEXT");
     let image = required("SPACESUIT_WP012_IMAGE");
+    let probe_image = required("SPACESUIT_WP012_PROBE_IMAGE");
     let linux_kubectl = PathBuf::from(required("SPACESUIT_WP012_KUBECTL_LINUX"));
     let kubeconfig_path = PathBuf::from(required("SPACESUIT_WP012_KUBECONFIG"));
     let endpoint = required("SPACESUIT_WP012_ENDPOINT");
@@ -85,7 +86,7 @@ fn environment_local_adapter_realizes_and_removes_external_k3d_boundary() {
     let snapshot = capture_kubeconfig(&declaration, &temporary, &temporary).unwrap();
     let channel = LiveDockerChannel::new(context, container);
     let mut controller = KubernetesTargetController::new(channel, declaration.clone())
-        .with_probe_image(image)
+        .with_probe_image(probe_image)
         .unwrap();
     let prepared = controller.prepare(snapshot).unwrap();
     let realized = controller.realize(prepared).unwrap();
