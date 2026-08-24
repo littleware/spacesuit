@@ -134,6 +134,28 @@ impl HostControlError {
         )
     }
 
+    /// A selected provider failed before it reported any possible mutation.
+    #[must_use]
+    pub fn backend_failure(retryable: bool) -> Self {
+        Self::new(
+            HostControlErrorCode::BackendFailure,
+            ErrorCategory::Backend,
+            "the selected environment provider operation failed",
+            retryable,
+        )
+    }
+
+    /// The selected provider cannot realize the exact configured authority.
+    #[must_use]
+    pub fn backend_unsupported() -> Self {
+        Self::new(
+            HostControlErrorCode::BackendFailure,
+            ErrorCategory::Prerequisite,
+            "the selected environment provider cannot realize the configured request exactly",
+            false,
+        )
+    }
+
     #[must_use]
     pub fn process_exit() -> Self {
         Self::new(

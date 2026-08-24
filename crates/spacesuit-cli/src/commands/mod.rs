@@ -3,13 +3,15 @@ mod config;
 mod extensions;
 mod foundation;
 mod headless;
+mod runtime;
 
 use std::fmt;
 
 use clap::{Parser, Subcommand};
 
 use spacesuit_core::{
-    codex::CodexError, configuration::ConfigurationError, host_control::HostControlError,
+    codex::CodexError, configuration::ConfigurationError, environment::EnvironmentError,
+    host_control::HostControlError, projections::ProjectionError, workspace::WorkspaceError,
 };
 
 #[derive(Debug, Parser)]
@@ -79,11 +81,11 @@ impl Cli {
         }
         match self.command.unwrap_or(Command::Open(Default::default())) {
             Command::Init(command) => command.run().map_err(Into::into),
-            Command::Open(command) => command.run().map_err(Into::into),
+            Command::Open(command) => command.run(),
             Command::Config(command) => command.run().map_err(Into::into),
             Command::Completion(command) => command.run().map_err(Into::into),
             Command::Codex(command) => command.run(),
-            Command::Exec(command) => command.run().map_err(Into::into),
+            Command::Exec(command) => command.run(),
             Command::Policy(command) => command.run(),
             Command::Status(command) => command.run().map_err(Into::into),
             Command::Doctor(command) => command.run().map_err(Into::into),
@@ -130,6 +132,9 @@ pub enum CommandError {
     Configuration(ConfigurationError),
     HostControl(HostControlError),
     Codex(CodexError),
+    Environment(EnvironmentError),
+    Projection(ProjectionError),
+    Workspace(WorkspaceError),
 }
 
 impl From<ConfigurationError> for CommandError {
@@ -150,12 +155,33 @@ impl From<CodexError> for CommandError {
     }
 }
 
+impl From<EnvironmentError> for CommandError {
+    fn from(value: EnvironmentError) -> Self {
+        Self::Environment(value)
+    }
+}
+
+impl From<ProjectionError> for CommandError {
+    fn from(value: ProjectionError) -> Self {
+        Self::Projection(value)
+    }
+}
+
+impl From<WorkspaceError> for CommandError {
+    fn from(value: WorkspaceError) -> Self {
+        Self::Workspace(value)
+    }
+}
+
 impl fmt::Display for CommandError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Configuration(error) => error.fmt(formatter),
             Self::HostControl(error) => error.fmt(formatter),
             Self::Codex(error) => error.fmt(formatter),
+            Self::Environment(error) => error.fmt(formatter),
+            Self::Projection(error) => error.fmt(formatter),
+            Self::Workspace(error) => error.fmt(formatter),
         }
     }
 }

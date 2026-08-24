@@ -1369,10 +1369,12 @@ dependencies = [
  "clap",
  "clap_complete",
  "dirs",
+ "jiff",
  "serde",
  "serde_json",
  "sha2",
  "spacesuit-core",
+ "spacesuit-provider-docker",
 ]
 
 [[package]]

@@ -557,6 +557,15 @@ pub struct ProjectionError {
 }
 
 impl ProjectionError {
+    #[must_use]
+    pub const fn authentication_unavailable() -> Self {
+        Self {
+            code: ProjectionErrorCode::AuthenticationUnavailable,
+            message: "the selected official Codex authentication source is unavailable",
+            retryable: true,
+        }
+    }
+
     pub(crate) const fn contract(message: &'static str) -> Self {
         Self {
             code: ProjectionErrorCode::KindUnsupported,

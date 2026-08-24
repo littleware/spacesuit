@@ -1,4 +1,7 @@
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -876,29 +879,83 @@ pub enum UncredentialedNetworkProbe {
 pub struct InstallCodexRequest {
     pub resources: DockerResourceSet,
     pub cache_root: PathBuf,
-    pub artifact_path: PathBuf,
-    pub digest: Digest,
+    pub package_archive_path: PathBuf,
+    pub package_digest: Digest,
+    pub package_files: BTreeMap<String, Digest>,
+    pub runtime_digest: Digest,
+    pub version: String,
+    pub target: String,
 }
 
 impl InstallCodexRequest {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         resources: DockerResourceSet,
         cache_root: PathBuf,
-        artifact_path: PathBuf,
-        digest: Digest,
+        package_archive_path: PathBuf,
+        package_digest: Digest,
+        package_files: BTreeMap<String, Digest>,
+        runtime_digest: Digest,
+        version: impl Into<String>,
+        target: impl Into<String>,
     ) -> Result<Self, HostControlError> {
-        if !cache_root.is_absolute() || !artifact_path.is_absolute() {
+        if !cache_root.is_absolute() || !package_archive_path.is_absolute() {
             return Err(HostControlError::invalid(
                 "Codex cache and artifact paths must be absolute",
+            ));
+        }
+        let version = version.into();
+        let target = target.into();
+        let valid_version = !version.is_empty()
+            && version.len() <= 64
+            && version
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'));
+        let valid_target = matches!(
+            target.as_str(),
+            "x86_64-unknown-linux-musl" | "aarch64-unknown-linux-musl"
+        );
+        let required_files = [
+            "bin/codex",
+            "bin/codex-code-mode-host",
+            "codex-package.json",
+            "codex-path/rg",
+            "codex-resources/bwrap",
+        ];
+        let valid_files = !package_files.is_empty()
+            && package_files.len() <= 128
+            && package_files.keys().all(|path| valid_package_path(path))
+            && required_files
+                .iter()
+                .all(|path| package_files.contains_key(*path))
+            && package_files.get("bin/codex") == Some(&runtime_digest);
+        if !valid_version || !valid_target || !valid_files {
+            return Err(HostControlError::invalid(
+                "Codex package identity or file set is outside its bounded contract",
             ));
         }
         Ok(Self {
             resources,
             cache_root,
-            artifact_path,
-            digest,
+            package_archive_path,
+            package_digest,
+            package_files,
+            runtime_digest,
+            version,
+            target,
         })
     }
+}
+
+fn valid_package_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 512
+        && !path.starts_with('/')
+        && !path.ends_with('/')
+        && !path.contains(['\\', '\0'])
+        && path
+            .split('/')
+            .all(|component| !component.is_empty() && component != "." && component != "..")
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -97,6 +97,16 @@ pub struct PreparedEnvironment {
 
 impl PreparedEnvironment {
     #[must_use]
+    pub fn environment_id(&self) -> &str {
+        &self.environment_id
+    }
+
+    #[must_use]
+    pub fn runtime_user(&self) -> &str {
+        &self.runtime_user
+    }
+
+    #[must_use]
     pub fn image_build_plan(&self) -> Option<&ImageBuildPlan> {
         match &self.image {
             PreparedImage::Build(plan) => Some(plan),
@@ -228,7 +238,12 @@ pub fn prepare_environment(
         "env",
         &json!({
             "project": configuration.project_id(),
-            "plan": resolved_plan.plan_id(),
+            // Fresh equivalent provider observations have new timestamps and
+            // observation IDs. They must not create another environment.
+            // The authored configuration and component content are the
+            // stable identity; compatibility evidence remains separately
+            // bound to the resolved plan.
+            "configuration": configuration.configuration_digest(),
             "component": &component_plan_digest,
         }),
     )?;
@@ -1148,7 +1163,9 @@ mod tests {
 
     use super::{BuildContext, prepare_environment};
     use crate::{
-        configuration::{ConfigurationDocument, Digest, PUBLIC_SCHEMA, compile_test_plan},
+        configuration::{
+            ConfigurationDocument, Digest, PUBLIC_SCHEMA, compile_test_plan, compile_test_plan_at,
+        },
         environment::{EnvironmentErrorCode, ImageArtifact, Platform, VerifiedImageSet},
         host_control::test_support::TestDirectory,
     };
@@ -1220,6 +1237,28 @@ mod tests {
         ));
         serialized["unknown"] = json!(true);
         assert!(crate::environment::EnvironmentContract::from_json(serialized).is_err());
+    }
+
+    #[test]
+    fn equivalent_fresh_provider_observations_reuse_the_environment_identity() {
+        let configuration = document(&example_value());
+        let first_plan = compile_test_plan_at(
+            &configuration,
+            "2026-08-22T00:00:00Z",
+            "2026-08-22T01:00:00Z",
+            "2026-08-22T00:30:00Z",
+        );
+        let second_plan = compile_test_plan_at(
+            &configuration,
+            "2026-08-22T02:00:00Z",
+            "2026-08-22T03:00:00Z",
+            "2026-08-22T02:30:00Z",
+        );
+        assert_ne!(first_plan.plan_id(), second_plan.plan_id());
+
+        let first = prepare_environment(&configuration, &first_plan, None).unwrap();
+        let second = prepare_environment(&configuration, &second_plan, None).unwrap();
+        assert_eq!(first.environment_id(), second.environment_id());
     }
 
     #[test]

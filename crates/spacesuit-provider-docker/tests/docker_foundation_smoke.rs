@@ -1204,7 +1204,9 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     let pair_started = Instant::now();
     let resolved = resolve_official_pair(&mut release_source, &selector, TIMESTAMP).unwrap();
     let pair_elapsed = pair_started.elapsed();
-    let runtime_digest = resolved.pair.environment_runtime().digest().clone();
+    let package_digest = resolved.pair.environment_runtime().digest().clone();
+    let runtime_digest = resolved.linux_runtime_digest.clone();
+    let release = resolved.pair.pair_key().release().as_str().to_owned();
     let installed = invoke_operation(
         &mut provider,
         &mut journal,
@@ -1214,8 +1216,12 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
             InstallCodexRequest::new(
                 resources.clone(),
                 cache_root,
-                resolved.linux_runtime_path,
+                resolved.linux_package_archive_path,
+                package_digest,
+                resolved.linux_package_files,
                 runtime_digest.clone(),
+                release,
+                resolved.linux_target,
             )
             .unwrap(),
         ),

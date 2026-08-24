@@ -1,14 +1,15 @@
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
+    time::{Duration, UNIX_EPOCH},
 };
 
 use flate2::read::GzDecoder;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::configuration::Digest;
@@ -20,6 +21,8 @@ use super::{
 
 const MAX_ASSET_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_EXECUTABLE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_PACKAGE_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_PACKAGE_ENTRIES: u16 = 128;
 const MAX_METADATA_BYTES: u64 = 4 * 1024 * 1024;
 const GITHUB_API_ROOT: &str = "https://api.github.com/repos/openai/codex";
 const GITHUB_DOWNLOAD_ROOT: &str = "https://github.com/openai/codex/releases/download/";
@@ -35,6 +38,7 @@ pub enum AssetRole {
 pub enum AssetPackaging {
     Raw,
     TarGz,
+    PackageTarGz,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -79,8 +83,41 @@ pub trait ReleaseMetadataSource {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AcquiredAsset {
     pub path: PathBuf,
+    pub archive_path: PathBuf,
+    pub package_root: Option<PathBuf>,
+    pub package_files: BTreeMap<String, Digest>,
     pub executable_digest: Digest,
     pub cache_hit: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExtractedPackageReceipt {
+    archive_digest: Digest,
+    archive_stat: CachedFileStat,
+    entrypoint: String,
+    files: BTreeMap<String, Digest>,
+    file_stats: BTreeMap<String, CachedFileStat>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CachedFileStat {
+    bytes: u64,
+    modified_seconds: u64,
+    modified_nanoseconds: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CodexPackageManifest {
+    layout_version: u8,
+    version: String,
+    target: String,
+    variant: String,
+    entrypoint: String,
+    resources_dir: String,
+    path_dir: String,
 }
 
 pub struct GithubReleaseSource {
@@ -295,9 +332,329 @@ impl GithubReleaseSource {
         result
     }
 
+    fn extract_package(
+        &self,
+        archive_path: &Path,
+        archive_digest: &Digest,
+        entrypoint: &str,
+    ) -> Result<(PathBuf, PathBuf, Digest, BTreeMap<String, Digest>), CodexError> {
+        let entrypoint_path = Path::new(entrypoint);
+        if !safe_archive_path(entrypoint_path) {
+            return Err(integrity_error());
+        }
+        let directory = self.cache_root.join(&archive_digest.as_str()[7..]);
+        let package_root = directory.join("package");
+        let receipt_path = directory.join("package-receipt.json");
+        if let Some(receipt) = valid_cached_package(
+            &package_root,
+            &receipt_path,
+            archive_path,
+            archive_digest,
+            entrypoint,
+        ) {
+            let executable = package_root.join(entrypoint_path);
+            let executable_digest = receipt
+                .files
+                .get(entrypoint)
+                .cloned()
+                .ok_or_else(integrity_error)?;
+            return Ok((package_root, executable, executable_digest, receipt.files));
+        }
+
+        fs::create_dir_all(&directory).map_err(|_| cache_error())?;
+        let serial = NEXT_PARTIAL.fetch_add(1, Ordering::Relaxed);
+        let staging = directory.join(format!(
+            ".package.{}.{}.partial",
+            std::process::id(),
+            serial
+        ));
+        let receipt_partial = directory.join(format!(
+            ".package-receipt.{}.{}.partial",
+            std::process::id(),
+            serial
+        ));
+        let result = (|| {
+            fs::create_dir(&staging).map_err(|_| cache_error())?;
+            let archive = File::open(archive_path).map_err(|_| cache_error())?;
+            let mut archive = tar::Archive::new(GzDecoder::new(archive));
+            let entries = archive.entries().map_err(|_| integrity_error())?;
+            let mut paths = BTreeSet::new();
+            let mut files = BTreeMap::new();
+            let mut entry_count = 0_u16;
+            let mut total_bytes = 0_u64;
+
+            for entry in entries {
+                entry_count = entry_count.checked_add(1).ok_or_else(integrity_error)?;
+                if entry_count > MAX_PACKAGE_ENTRIES {
+                    return Err(integrity_error());
+                }
+                let mut entry = entry.map_err(|_| integrity_error())?;
+                let path = entry.path().map_err(|_| integrity_error())?.into_owned();
+                if !safe_archive_path(&path) {
+                    return Err(integrity_error());
+                }
+                let key = portable_relative_path(&path).ok_or_else(integrity_error)?;
+                if !paths.insert(key.clone()) {
+                    return Err(integrity_error());
+                }
+                let destination = staging.join(&path);
+                let kind = entry.header().entry_type();
+                if kind.is_dir() {
+                    fs::create_dir_all(&destination).map_err(|_| cache_error())?;
+                    continue;
+                }
+                if !kind.is_file() {
+                    return Err(integrity_error());
+                }
+                let declared = entry.size();
+                if declared == 0 || declared > MAX_EXECUTABLE_BYTES {
+                    return Err(integrity_error());
+                }
+                total_bytes = total_bytes
+                    .checked_add(declared)
+                    .ok_or_else(integrity_error)?;
+                if total_bytes > MAX_PACKAGE_BYTES {
+                    return Err(integrity_error());
+                }
+                let parent = destination.parent().ok_or_else(integrity_error)?;
+                fs::create_dir_all(parent).map_err(|_| cache_error())?;
+                let mut output = private_new_file(&destination)?;
+                let mut hasher = Sha256::new();
+                let mut observed = 0_u64;
+                let mut buffer = [0_u8; 64 * 1024];
+                loop {
+                    let count = entry.read(&mut buffer).map_err(|_| integrity_error())?;
+                    if count == 0 {
+                        break;
+                    }
+                    observed = observed
+                        .checked_add(count as u64)
+                        .ok_or_else(integrity_error)?;
+                    if observed > declared {
+                        return Err(integrity_error());
+                    }
+                    hasher.update(&buffer[..count]);
+                    output
+                        .write_all(&buffer[..count])
+                        .map_err(|_| cache_error())?;
+                }
+                if observed != declared {
+                    return Err(integrity_error());
+                }
+                output.sync_all().map_err(|_| cache_error())?;
+                drop(output);
+                if entry.header().mode().map_err(|_| integrity_error())? & 0o111 != 0 {
+                    make_executable(&destination)?;
+                }
+                files.insert(key, digest_from_hasher(hasher));
+            }
+
+            let executable_digest = files.get(entrypoint).cloned().ok_or_else(integrity_error)?;
+            let mut file_stats = BTreeMap::new();
+            collect_package_stats(&staging, &staging, &mut file_stats, 0)?;
+            let receipt = ExtractedPackageReceipt {
+                archive_digest: archive_digest.clone(),
+                archive_stat: cached_file_stat(archive_path)?,
+                entrypoint: entrypoint.to_owned(),
+                files,
+                file_stats,
+            };
+            validate_package_digests(&staging, &receipt)?;
+            let receipt_bytes = serde_json::to_vec(&receipt).map_err(|_| cache_error())?;
+            let mut receipt_file = private_new_file(&receipt_partial)?;
+            receipt_file
+                .write_all(&receipt_bytes)
+                .map_err(|_| cache_error())?;
+            receipt_file.sync_all().map_err(|_| cache_error())?;
+            drop(receipt_file);
+
+            if package_root.exists() {
+                fs::remove_dir_all(&package_root).map_err(|_| cache_error())?;
+            }
+            if receipt_path.exists() {
+                fs::remove_file(&receipt_path).map_err(|_| cache_error())?;
+            }
+            fs::rename(&staging, &package_root).map_err(|_| cache_error())?;
+            fs::rename(&receipt_partial, &receipt_path).map_err(|_| cache_error())?;
+            Ok((
+                package_root.clone(),
+                package_root.join(entrypoint_path),
+                executable_digest,
+                receipt.files,
+            ))
+        })();
+        if staging.exists() {
+            let _ = fs::remove_dir_all(&staging);
+        }
+        if receipt_partial.exists() {
+            let _ = fs::remove_file(&receipt_partial);
+        }
+        result
+    }
+
     fn valid_cached_executable(path: &Path, expected: &Digest) -> bool {
         path.is_file() && digest_file(path).is_ok_and(|digest| &digest == expected)
     }
+}
+
+fn valid_cached_package(
+    package_root: &Path,
+    receipt_path: &Path,
+    archive_path: &Path,
+    archive_digest: &Digest,
+    entrypoint: &str,
+) -> Option<ExtractedPackageReceipt> {
+    let metadata = fs::metadata(receipt_path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES {
+        return None;
+    }
+    let receipt: ExtractedPackageReceipt =
+        serde_json::from_reader(File::open(receipt_path).ok()?).ok()?;
+    if &receipt.archive_digest != archive_digest
+        || receipt.entrypoint != entrypoint
+        || cached_file_stat(archive_path).ok()? != receipt.archive_stat
+    {
+        return None;
+    }
+    validate_package_stats(package_root, &receipt).ok()?;
+    Some(receipt)
+}
+
+fn validate_package_digests(
+    package_root: &Path,
+    receipt: &ExtractedPackageReceipt,
+) -> Result<(), CodexError> {
+    if !package_root.is_dir() || receipt.files.is_empty() {
+        return Err(integrity_error());
+    }
+    let mut observed = BTreeMap::new();
+    collect_package_files(package_root, package_root, &mut observed, 0)?;
+    if observed != receipt.files {
+        return Err(integrity_error());
+    }
+    Ok(())
+}
+
+fn validate_package_stats(
+    package_root: &Path,
+    receipt: &ExtractedPackageReceipt,
+) -> Result<(), CodexError> {
+    if !package_root.is_dir() || receipt.file_stats.is_empty() {
+        return Err(integrity_error());
+    }
+    let mut observed = BTreeMap::new();
+    collect_package_stats(package_root, package_root, &mut observed, 0)?;
+    if observed != receipt.file_stats || receipt.files.keys().ne(receipt.file_stats.keys()) {
+        return Err(integrity_error());
+    }
+    Ok(())
+}
+
+fn collect_package_files(
+    package_root: &Path,
+    directory: &Path,
+    files: &mut BTreeMap<String, Digest>,
+    depth: u8,
+) -> Result<(), CodexError> {
+    if depth > 8 {
+        return Err(integrity_error());
+    }
+    let entries = fs::read_dir(directory).map_err(|_| cache_error())?;
+    for entry in entries {
+        let entry = entry.map_err(|_| cache_error())?;
+        let file_type = entry.file_type().map_err(|_| cache_error())?;
+        if file_type.is_symlink() {
+            return Err(integrity_error());
+        }
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_package_files(package_root, &path, files, depth + 1)?;
+            continue;
+        }
+        if !file_type.is_file() || files.len() >= usize::from(MAX_PACKAGE_ENTRIES) {
+            return Err(integrity_error());
+        }
+        let relative = path
+            .strip_prefix(package_root)
+            .map_err(|_| integrity_error())?;
+        let key = portable_relative_path(relative).ok_or_else(integrity_error)?;
+        if files.insert(key, digest_file(&path)?).is_some() {
+            return Err(integrity_error());
+        }
+    }
+    Ok(())
+}
+
+fn collect_package_stats(
+    package_root: &Path,
+    directory: &Path,
+    files: &mut BTreeMap<String, CachedFileStat>,
+    depth: u8,
+) -> Result<(), CodexError> {
+    if depth > 8 {
+        return Err(integrity_error());
+    }
+    for entry in fs::read_dir(directory).map_err(|_| cache_error())? {
+        let entry = entry.map_err(|_| cache_error())?;
+        let file_type = entry.file_type().map_err(|_| cache_error())?;
+        if file_type.is_symlink() {
+            return Err(integrity_error());
+        }
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_package_stats(package_root, &path, files, depth + 1)?;
+            continue;
+        }
+        if !file_type.is_file() || files.len() >= usize::from(MAX_PACKAGE_ENTRIES) {
+            return Err(integrity_error());
+        }
+        let relative = path
+            .strip_prefix(package_root)
+            .map_err(|_| integrity_error())?;
+        let key = portable_relative_path(relative).ok_or_else(integrity_error)?;
+        if files.insert(key, cached_file_stat(&path)?).is_some() {
+            return Err(integrity_error());
+        }
+    }
+    Ok(())
+}
+
+fn cached_file_stat(path: &Path) -> Result<CachedFileStat, CodexError> {
+    let metadata = fs::metadata(path).map_err(|_| cache_error())?;
+    if !metadata.is_file() {
+        return Err(integrity_error());
+    }
+    let modified = metadata
+        .modified()
+        .map_err(|_| cache_error())?
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| cache_error())?;
+    Ok(CachedFileStat {
+        bytes: metadata.len(),
+        modified_seconds: modified.as_secs(),
+        modified_nanoseconds: modified.subsec_nanos(),
+    })
+}
+
+fn portable_relative_path(path: &Path) -> Option<String> {
+    if !safe_archive_path(path) {
+        return None;
+    }
+    let mut value = String::new();
+    for component in path.components() {
+        let Component::Normal(component) = component else {
+            return None;
+        };
+        let component = component.to_str()?;
+        if component.is_empty() {
+            return None;
+        }
+        if !value.is_empty() {
+            value.push('/');
+        }
+        value.push_str(component);
+    }
+    (!value.is_empty()).then_some(value)
 }
 
 impl ReleaseMetadataSource for GithubReleaseSource {
@@ -327,7 +684,20 @@ impl ReleaseMetadataSource for GithubReleaseSource {
         packaging: AssetPackaging,
     ) -> Result<AcquiredAsset, CodexError> {
         let destination = self.cached_path(expected, &asset.name);
-        let cache_hit = Self::valid_cached(&destination, expected, asset.size);
+        let fast_package_hit = if packaging == AssetPackaging::PackageTarGz {
+            let directory = destination.parent().ok_or_else(cache_error)?;
+            valid_cached_package(
+                &directory.join("package"),
+                &directory.join("package-receipt.json"),
+                &destination,
+                expected,
+                executable_name,
+            )
+            .is_some()
+        } else {
+            false
+        };
+        let cache_hit = fast_package_hit || Self::valid_cached(&destination, expected, asset.size);
         if !cache_hit {
             if destination.exists() {
                 fs::remove_file(&destination).map_err(|_| cache_error())?;
@@ -337,17 +707,27 @@ impl ReleaseMetadataSource for GithubReleaseSource {
                 return Err(integrity_error());
             }
         }
-        let (path, executable_digest) = match packaging {
+        let (path, package_root, package_files, executable_digest) = match packaging {
             AssetPackaging::Raw => {
                 make_executable(&destination)?;
-                (destination, expected.clone())
+                (destination.clone(), None, BTreeMap::new(), expected.clone())
             }
             AssetPackaging::TarGz => {
-                self.extract_executable(&destination, expected, executable_name)?
+                let (path, digest) =
+                    self.extract_executable(&destination, expected, executable_name)?;
+                (path, None, BTreeMap::new(), digest)
+            }
+            AssetPackaging::PackageTarGz => {
+                let (root, path, digest, files) =
+                    self.extract_package(&destination, expected, executable_name)?;
+                (path, Some(root), files, digest)
             }
         };
         Ok(AcquiredAsset {
             path,
+            archive_path: destination,
+            package_root,
+            package_files,
             executable_digest,
             cache_hit,
         })
@@ -401,9 +781,11 @@ impl TryFrom<GithubRelease> for OfficialRelease {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReleaseAssetNames {
     pub native_client: String,
+    pub native_target: String,
     pub native_executable: String,
     pub native_packaging: AssetPackaging,
     pub linux_runtime: String,
+    pub linux_target: String,
     pub linux_executable: String,
     pub linux_packaging: AssetPackaging,
 }
@@ -415,18 +797,24 @@ impl ReleaseAssetNames {
             Architecture::Arm64 => "aarch64",
             Architecture::Amd64 => "x86_64",
         };
-        let native_executable = match pair.native_platform() {
-            NativePlatform::Macos => format!("codex-{architecture}-apple-darwin"),
-            NativePlatform::Windows11 => format!("codex-{architecture}-pc-windows-msvc.exe"),
+        let native_target = match pair.native_platform() {
+            NativePlatform::Macos => format!("{architecture}-apple-darwin"),
+            NativePlatform::Windows11 => format!("{architecture}-pc-windows-msvc"),
         };
-        let linux_executable = format!("codex-{architecture}-unknown-linux-musl");
+        let native_executable = match pair.native_platform() {
+            NativePlatform::Macos => "bin/codex",
+            NativePlatform::Windows11 => "bin/codex.exe",
+        };
+        let linux_target = format!("{architecture}-unknown-linux-musl");
         Self {
-            native_client: format!("{native_executable}.tar.gz"),
-            native_executable,
-            native_packaging: AssetPackaging::TarGz,
-            linux_runtime: format!("{linux_executable}.tar.gz"),
-            linux_executable,
-            linux_packaging: AssetPackaging::TarGz,
+            native_client: format!("codex-package-{native_target}.tar.gz"),
+            native_target,
+            native_executable: native_executable.to_owned(),
+            native_packaging: AssetPackaging::PackageTarGz,
+            linux_runtime: format!("codex-package-{linux_target}.tar.gz"),
+            linux_target,
+            linux_executable: "bin/codex".to_owned(),
+            linux_packaging: AssetPackaging::PackageTarGz,
         }
     }
 }
@@ -435,7 +823,12 @@ impl ReleaseAssetNames {
 pub struct ResolvedArtifacts {
     pub pair: CodexPair,
     pub native_client_path: PathBuf,
-    pub linux_runtime_path: PathBuf,
+    pub native_client_digest: Digest,
+    pub native_package_root: PathBuf,
+    pub linux_package_archive_path: PathBuf,
+    pub linux_target: String,
+    pub linux_package_files: BTreeMap<String, Digest>,
+    pub linux_runtime_digest: Digest,
 }
 
 pub fn resolve_official_pair(
@@ -468,6 +861,7 @@ pub fn resolve_official_pair(
     if release.prerelease && matches!(selector, VersionSelector::Latest) {
         return Err(pair_error("latest Codex resolved to a prerelease"));
     }
+    let exact_version = exact.as_str().to_owned();
     let pair_key = ReleasePairKey::for_current_host(exact)?;
     let names = ReleaseAssetNames::for_pair(&pair_key);
     let native = exact_asset(&release, &names.native_client)?;
@@ -486,6 +880,28 @@ pub fn resolve_official_pair(
         &names.linux_executable,
         names.linux_packaging,
     )?;
+    let native_package_root = native_acquired
+        .package_root
+        .as_ref()
+        .ok_or_else(integrity_error)?
+        .clone();
+    let linux_package_root = linux_acquired
+        .package_root
+        .as_ref()
+        .ok_or_else(integrity_error)?
+        .clone();
+    validate_codex_package(
+        &native_package_root,
+        &exact_version,
+        &names.native_target,
+        &names.native_executable,
+    )?;
+    validate_codex_package(
+        &linux_package_root,
+        &exact_version,
+        &names.linux_target,
+        &names.linux_executable,
+    )?;
     let resolution_basis = match selector {
         VersionSelector::Latest => ResolutionBasis::Latest,
         VersionSelector::Exact { .. } => ResolutionBasis::Exact,
@@ -493,8 +909,8 @@ pub fn resolve_official_pair(
     let pair = CodexPair::new(
         pair_key,
         resolution_basis,
-        native_acquired.executable_digest.clone(),
-        linux_acquired.executable_digest.clone(),
+        native_digest,
+        linux_digest,
         resolved_at,
         if matches!(selector, VersionSelector::Exact { .. })
             && native_acquired.cache_hit
@@ -508,8 +924,64 @@ pub fn resolve_official_pair(
     Ok(ResolvedArtifacts {
         pair,
         native_client_path: native_acquired.path,
-        linux_runtime_path: linux_acquired.path,
+        native_client_digest: native_acquired.executable_digest,
+        native_package_root,
+        linux_package_archive_path: linux_acquired.archive_path,
+        linux_target: names.linux_target,
+        linux_package_files: linux_acquired.package_files,
+        linux_runtime_digest: linux_acquired.executable_digest,
     })
+}
+
+fn validate_codex_package(
+    package_root: &Path,
+    expected_version: &str,
+    expected_target: &str,
+    expected_entrypoint: &str,
+) -> Result<(), CodexError> {
+    let manifest_path = package_root.join("codex-package.json");
+    let metadata = fs::metadata(&manifest_path).map_err(|_| integrity_error())?;
+    if !metadata.is_file() || metadata.len() > MAX_METADATA_BYTES {
+        return Err(integrity_error());
+    }
+    let manifest: CodexPackageManifest =
+        serde_json::from_reader(File::open(manifest_path).map_err(|_| integrity_error())?)
+            .map_err(|_| integrity_error())?;
+    if manifest.layout_version != 1
+        || manifest.version != expected_version
+        || manifest.target != expected_target
+        || manifest.variant != "codex"
+        || manifest.entrypoint != expected_entrypoint
+        || manifest.resources_dir != "codex-resources"
+        || manifest.path_dir != "codex-path"
+    {
+        return Err(integrity_error());
+    }
+
+    let executable_suffix = if expected_target.contains("windows") {
+        ".exe"
+    } else {
+        ""
+    };
+    let mut required = vec![
+        expected_entrypoint.to_owned(),
+        format!("bin/codex-code-mode-host{executable_suffix}"),
+        format!("codex-path/rg{executable_suffix}"),
+    ];
+    if expected_target.contains("linux") {
+        required.push("codex-resources/bwrap".to_owned());
+    }
+    if expected_target.contains("windows") {
+        required.push("codex-resources/codex-command-runner.exe".to_owned());
+        required.push("codex-resources/codex-windows-sandbox-setup.exe".to_owned());
+    }
+    if required
+        .iter()
+        .any(|relative| !package_root.join(relative).is_file())
+    {
+        return Err(integrity_error());
+    }
+    Ok(())
 }
 
 fn exact_asset<'a>(
@@ -634,6 +1106,7 @@ mod tests {
     struct FakeSource {
         release: OfficialRelease,
         paths: BTreeMap<String, PathBuf>,
+        package_roots: BTreeMap<String, PathBuf>,
     }
 
     impl ReleaseMetadataSource for FakeSource {
@@ -650,6 +1123,9 @@ mod tests {
         ) -> Result<super::AcquiredAsset, CodexError> {
             Ok(super::AcquiredAsset {
                 path: self.paths[&asset.name].clone(),
+                archive_path: PathBuf::from(format!("{}.archive", asset.name)),
+                package_root: Some(self.package_roots[&asset.name].clone()),
+                package_files: BTreeMap::new(),
                 executable_digest: expected.clone(),
                 cache_hit: false,
             })
@@ -665,6 +1141,59 @@ mod tests {
         }
     }
 
+    fn package_fixture(version: &str, target: &str, entrypoint: &str) -> PathBuf {
+        let serial = super::NEXT_PARTIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-codex-package-test-{}-{serial}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::create_dir_all(root.join("codex-path")).unwrap();
+        std::fs::create_dir_all(root.join("codex-resources")).unwrap();
+        let suffix = if target.contains("windows") {
+            ".exe"
+        } else {
+            ""
+        };
+        for file in [
+            entrypoint.to_owned(),
+            format!("bin/codex-code-mode-host{suffix}"),
+            format!("codex-path/rg{suffix}"),
+        ] {
+            std::fs::write(root.join(file), b"fixture").unwrap();
+        }
+        if target.contains("linux") {
+            std::fs::write(root.join("codex-resources/bwrap"), b"fixture").unwrap();
+        }
+        if target.contains("windows") {
+            std::fs::write(
+                root.join("codex-resources/codex-command-runner.exe"),
+                b"fixture",
+            )
+            .unwrap();
+            std::fs::write(
+                root.join("codex-resources/codex-windows-sandbox-setup.exe"),
+                b"fixture",
+            )
+            .unwrap();
+        }
+        let manifest = serde_json::json!({
+            "layoutVersion": 1,
+            "version": version,
+            "target": target,
+            "variant": "codex",
+            "entrypoint": entrypoint,
+            "resourcesDir": "codex-resources",
+            "pathDir": "codex-path",
+        });
+        std::fs::write(
+            root.join("codex-package.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        root
+    }
+
     #[test]
     fn exact_pair_selects_one_native_and_one_linux_asset() {
         let selector = VersionSelector::parse("0.149.0").unwrap();
@@ -676,9 +1205,19 @@ mod tests {
         let names = super::ReleaseAssetNames::for_pair(&release_key.unwrap());
         let native = asset(names.native_client.clone(), "native");
         let linux = asset(names.linux_runtime.clone(), "linux");
+        let native_root =
+            package_fixture("0.149.0", &names.native_target, &names.native_executable);
+        let linux_root = package_fixture("0.149.0", &names.linux_target, &names.linux_executable);
         let paths = BTreeMap::from([
-            (native.name.clone(), PathBuf::from("native")),
-            (linux.name.clone(), PathBuf::from("linux")),
+            (
+                native.name.clone(),
+                native_root.join(&names.native_executable),
+            ),
+            (linux.name.clone(), linux_root.join(&names.linux_executable)),
+        ]);
+        let package_roots = BTreeMap::from([
+            (native.name.clone(), native_root.clone()),
+            (linux.name.clone(), linux_root.clone()),
         ]);
         let mut source = FakeSource {
             release: OfficialRelease {
@@ -688,10 +1227,13 @@ mod tests {
                 assets: vec![native, linux],
             },
             paths,
+            package_roots,
         };
         let resolved =
             resolve_official_pair(&mut source, &selector, "2026-08-22T12:00:00Z").unwrap();
         assert_eq!(resolved.pair.pair_key().release().as_str(), "0.149.0");
+        std::fs::remove_dir_all(native_root).unwrap();
+        std::fs::remove_dir_all(linux_root).unwrap();
     }
 
     #[test]
@@ -726,6 +1268,7 @@ mod tests {
                     assets,
                 },
                 paths: BTreeMap::new(),
+                package_roots: BTreeMap::new(),
             };
             assert!(resolve_official_pair(&mut source, &selector, "2026-08-22T12:00:00Z").is_err());
         }

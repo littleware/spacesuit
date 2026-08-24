@@ -1309,6 +1309,33 @@ pub(crate) fn compile_test_plan_with_claims(
     configuration: &ConfigurationDocument,
     target_claims: &[TargetClaim],
 ) -> ResolvedPlan {
+    compile_test_plan_at_with_claims(
+        configuration,
+        target_claims,
+        "2026-08-22T00:00:00Z",
+        "2026-08-22T01:00:00Z",
+        "2026-08-22T00:30:00Z",
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn compile_test_plan_at(
+    configuration: &ConfigurationDocument,
+    observed_at: &str,
+    valid_until: &str,
+    observed_now: &str,
+) -> ResolvedPlan {
+    compile_test_plan_at_with_claims(configuration, &[], observed_at, valid_until, observed_now)
+}
+
+#[cfg(test)]
+fn compile_test_plan_at_with_claims(
+    configuration: &ConfigurationDocument,
+    target_claims: &[TargetClaim],
+    observed_at: &str,
+    valid_until: &str,
+    observed_now: &str,
+) -> ResolvedPlan {
     let drafts = resolve_capabilities(configuration).expect("test configuration resolves");
     let observations: Vec<_> = DESCRIPTORS
         .iter()
@@ -1331,8 +1358,8 @@ pub(crate) fn compile_test_plan_with_claims(
             support: ObservationSupport::Supported,
             consistency: ObservationConsistency::Consistent,
             mechanism: "typed-test-fixture".to_owned(),
-            observed_at: "2026-08-22T00:00:00Z".to_owned(),
-            valid_until: "2026-08-22T01:00:00Z".to_owned(),
+            observed_at: observed_at.to_owned(),
+            valid_until: valid_until.to_owned(),
             evidence_digest: Digest::of_text(descriptor.path.as_str()),
         })
         .collect();
@@ -1351,8 +1378,8 @@ pub(crate) fn compile_test_plan_with_claims(
             support: ObservationSupport::Supported,
             consistency: ObservationConsistency::Consistent,
             mechanism: "typed-test-fixture".to_owned(),
-            observed_at: "2026-08-22T00:00:00Z".to_owned(),
-            valid_until: "2026-08-22T01:00:00Z".to_owned(),
+            observed_at: observed_at.to_owned(),
+            valid_until: valid_until.to_owned(),
             evidence_digest: Digest::of_text(descriptor.path.as_str()),
         })
         .collect();
@@ -1361,8 +1388,8 @@ pub(crate) fn compile_test_plan_with_claims(
     let backend = BackendCapabilityInput::new(
         ProviderKind::Docker,
         CONTRACT_VERSION,
-        "2026-08-22T00:00:00Z",
-        "2026-08-22T01:00:00Z",
+        observed_at,
+        valid_until,
         observations,
     )
     .expect("test observations are valid");
@@ -1371,8 +1398,8 @@ pub(crate) fn compile_test_plan_with_claims(
             BackendCapabilityInput::new(
                 ProviderKind::KubernetesTargets,
                 CONTRACT_VERSION,
-                "2026-08-22T00:00:00Z",
-                "2026-08-22T01:00:00Z",
+                observed_at,
+                valid_until,
                 kubernetes_observations,
             )
         })
@@ -1386,7 +1413,7 @@ pub(crate) fn compile_test_plan_with_claims(
             kubernetes_targets_backend: kubernetes_backend.as_ref(),
             target_claims,
             reserved_target_claims: &[],
-            observed_now: "2026-08-22T00:30:00Z",
+            observed_now,
             host_engine_mediation: None,
             git_context_resolutions: &[],
             owner_command_bindings: &[],

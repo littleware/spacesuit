@@ -13,8 +13,10 @@ use crate::configuration::{ConfigurationDocument, Digest};
 use super::{ErrorCategory, HostControlError, HostControlErrorCode, Id, derived_project_id};
 
 pub const INIT_TEMPLATE_ID: &str = "spacesuit-default";
-pub const INIT_TEMPLATE_VERSION: &str = "1";
-pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/1";
+pub const INIT_TEMPLATE_VERSION: &str = "2";
+pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/2";
+
+const PINNED_CODEX_VERSION: Option<&str> = option_env!("SPACESUIT_PINNED_CODEX_VERSION");
 
 const CONFIGURATION_TEMPLATE: &str = r#"schemaVersion: "1"
 project:
@@ -24,7 +26,8 @@ backend:
   target:
     product: docker-desktop
     context: desktop-linux
-codex: {}
+codex:
+  version: "{{CODEX_VERSION}}"
 {{WORKSPACE}}
 environment:
   image:
@@ -332,6 +335,11 @@ pub fn preview(input: &InitInput) -> Result<InitializationPreview, HostControlEr
         &mut content,
         "{{IMAGE_DIGEST}}",
         input.image.digest.as_str(),
+    )?;
+    replace_once(
+        &mut content,
+        "{{CODEX_VERSION}}",
+        PINNED_CODEX_VERSION.unwrap_or("latest"),
     )?;
     if content.contains("{{")
         || content.contains("}}")

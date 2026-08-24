@@ -1,13 +1,26 @@
-use std::{ffi::OsString, io::Read as _, path::PathBuf};
+use std::{
+    ffi::OsString,
+    io::{Read as _, Write as _},
+    path::PathBuf,
+    time::Duration,
+};
 
 use clap::{ArgGroup, Args};
 use spacesuit_core::{
     codex::{
-        HeadlessInput, HeadlessInvocation, HeadlessOutputLimits, HeadlessOutputMode,
-        MAX_HEADLESS_PROMPT_BYTES, PreparedHeadlessInvocation,
+        HeadlessEventCollector, HeadlessInput, HeadlessInvocation, HeadlessOutputLimits,
+        HeadlessOutputMode, HeadlessTermination, MAX_HEADLESS_PROMPT_BYTES,
+        PreparedHeadlessInvocation,
     },
-    host_control::HostControlError,
+    host_control::{HostControlError, Id},
+    process::{
+        CancellationToken, NativeProcessTermination, SupervisedTermination, SupervisionLimits,
+        supervise_child,
+    },
 };
+use spacesuit_provider_docker::CapturedExecResult;
+
+use crate::commands::runtime;
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 30 * 60;
 const DEFAULT_BUFFER_BYTES: u64 = 16 * 1024 * 1024;
@@ -129,8 +142,66 @@ impl CodexCommand {
         } else {
             None
         };
-        let _request = self.normalize(stdin)?;
-        Err(HostControlError::provider_unavailable().into())
+        let request = self.normalize(stdin)?;
+        let mut active = runtime::activate()?;
+        let installed = active.install_codex()?;
+        let started_at = jiff::Timestamp::now().to_string();
+        let run_digest = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
+            "environment": active.resources.environment_id,
+            "startedAt": &started_at,
+            "arguments": request.invocation.arguments(),
+        }))?;
+        let run_id = Id::new(format!("run-{}", &run_digest.as_str()[7..31]))?;
+        let child = active
+            .provider
+            .spawn_headless_codex(
+                &active.resources,
+                &installed.receipt,
+                request.invocation.arguments(),
+            )
+            .map_err(runtime::provider_failure)?;
+        let outcome = supervise_child(
+            child,
+            request.invocation.stdin().map(<[u8]>::to_vec),
+            request.limits.supervision(request.timeout_seconds)?,
+            CancellationToken::default(),
+        )?;
+        let completed_at = jiff::Timestamp::now().to_string();
+        let termination = HeadlessTermination::from_outcome(
+            &outcome,
+            Some(completed_at.clone()),
+            request.timeout_seconds,
+        )?;
+        let mut collector = HeadlessEventCollector::new(run_id);
+        for line in outcome
+            .stdout
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
+            collector.push_upstream_line(&completed_at, line)?;
+        }
+        collector.finish(&completed_at, &termination)?;
+        std::io::stdout()
+            .lock()
+            .write_all(&collector.render(request.format)?)
+            .map_err(|_| HostControlError::invalid("headless result could not be written"))?;
+
+        match outcome.termination {
+            SupervisedTermination::Natural
+                if matches!(
+                    outcome.process,
+                    NativeProcessTermination::Exit { exit_code: 0 }
+                ) =>
+            {
+                Ok(())
+            }
+            SupervisedTermination::Natural => Err(HostControlError::process_exit().into()),
+            SupervisedTermination::Cancelled => Err(HostControlError::process_cancelled().into()),
+            SupervisedTermination::TimedOut => Err(HostControlError::process_timed_out().into()),
+            SupervisedTermination::Backpressure(_) => {
+                Err(HostControlError::process_backpressure().into())
+            }
+        }
     }
 }
 
@@ -201,9 +272,50 @@ impl ExecCommand {
         })
     }
 
-    pub fn run(self) -> Result<(), HostControlError> {
-        let _request = self.normalize()?;
-        Err(HostControlError::provider_unavailable())
+    pub fn run(self) -> Result<(), crate::commands::CommandError> {
+        let request = self.normalize()?;
+        let mut active = runtime::activate()?;
+        let child = active
+            .provider
+            .spawn_tty_free_exec(&active.resources, &request.argv)
+            .map_err(runtime::provider_failure)?;
+        let outcome = supervise_child(
+            child,
+            None,
+            SupervisionLimits::new(
+                request.maximum_buffered_bytes,
+                request.maximum_retained_bytes,
+                Duration::from_secs(request.timeout_seconds),
+            )?,
+            CancellationToken::default(),
+        )?;
+        let exit_code = match &outcome.process {
+            NativeProcessTermination::Exit { exit_code } => i32::try_from(*exit_code).ok(),
+            NativeProcessTermination::Signal { .. } => None,
+        };
+        let result = CapturedExecResult {
+            exit_code,
+            stdout_digest: spacesuit_core::configuration::Digest::of_bytes(&outcome.stdout),
+            stderr_digest: spacesuit_core::configuration::Digest::of_bytes(&outcome.stderr),
+            stdout: outcome.stdout,
+            stderr: outcome.stderr,
+        };
+        serde_json::to_writer(std::io::stdout().lock(), &result)
+            .map_err(|_| HostControlError::invalid("exec result could not be rendered"))?;
+        std::io::stdout()
+            .lock()
+            .write_all(b"\n")
+            .map_err(|_| HostControlError::invalid("exec result could not be written"))?;
+
+        match outcome.termination {
+            SupervisedTermination::Natural if exit_code == Some(0) => Ok(()),
+            SupervisedTermination::Natural => Err(HostControlError::process_exit().into()),
+            SupervisedTermination::Cancelled => Err(HostControlError::process_cancelled().into()),
+            SupervisedTermination::TimedOut => Err(HostControlError::process_timed_out().into()),
+            SupervisedTermination::Backpressure(_) => {
+                Err(HostControlError::process_backpressure().into())
+            }
+        }
     }
 }
 
