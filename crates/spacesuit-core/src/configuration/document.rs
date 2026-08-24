@@ -97,6 +97,72 @@ impl ConfigurationDocument {
             .expect("validated configuration has project.id")
     }
 
+    /// Product selected for the validated primary Docker target.
+    #[must_use]
+    pub fn docker_product(&self) -> &str {
+        self.resolved_value["backend"]["target"]["product"]
+            .as_str()
+            .expect("validated Docker configuration has backend.target.product")
+    }
+
+    /// Explicit native Docker context selected by the validated configuration.
+    #[must_use]
+    pub fn docker_context(&self) -> &str {
+        self.resolved_value["backend"]["target"]["context"]
+            .as_str()
+            .expect("validated Docker configuration has backend.target.context")
+    }
+
+    /// Exact or latest official Codex release selector after safe defaults.
+    #[must_use]
+    pub fn codex_version(&self) -> &str {
+        self.resolved_value["codex"]["version"]
+            .as_str()
+            .expect("validated configuration has resolved codex.version")
+    }
+
+    /// Immutable prebuilt environment image selected by this configuration.
+    #[must_use]
+    pub fn prebuilt_image(&self) -> Option<(&str, &str)> {
+        (self.resolved_value["environment"]["image"]["kind"].as_str() == Some("image")).then(|| {
+            let image = &self.resolved_value["environment"]["image"]["image"];
+            (
+                image["reference"]
+                    .as_str()
+                    .expect("validated prebuilt image has a reference"),
+                image["digest"]
+                    .as_str()
+                    .expect("validated prebuilt image has a digest"),
+            )
+        })
+    }
+
+    /// Portable Linux account used for project commands in the environment.
+    #[must_use]
+    pub fn runtime_user(&self) -> &str {
+        self.resolved_value["environment"]["runtime"]["user"]
+            .as_str()
+            .expect("validated environment has runtime.user")
+    }
+
+    /// Closed host-engine access decision after safe defaults and suppression.
+    #[must_use]
+    pub fn host_engine_access(&self) -> &str {
+        self.resolved_value
+            .pointer("/capabilities/engines/host/access")
+            .and_then(Value::as_str)
+            .unwrap_or("deny")
+    }
+
+    /// Closed private-engine access decision after safe defaults.
+    #[must_use]
+    pub fn private_engine_access(&self) -> &str {
+        self.resolved_value
+            .pointer("/capabilities/engines/private/access")
+            .and_then(Value::as_str)
+            .unwrap_or("deny")
+    }
+
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, ConfigurationError> {
         canonical_json_bytes(&self.value)
     }

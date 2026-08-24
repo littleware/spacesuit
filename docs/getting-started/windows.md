@@ -41,18 +41,24 @@ a host path.
 
 ## First open
 
-1. Verify the signed Spacesuit artifact and checksum.
-2. Run `spacesuit init` and review its complete preview and generated project
-   contract.
-3. Select Docker Desktop's Linux context.
-4. Run preflight to verify container mode, path sharing, storage, networking,
-   engine endpoints, and inspection support.
-5. Review the redacted authority plan and every requested host projection.
-6. Run `spacesuit start` to create the managed workspace and environment.
-7. Confirm required denial probes before credentials are delivered.
-8. Choose one interface or several: reopen VS Code in the Dev Container, run
-   bare `spacesuit` in native PowerShell or Windows Terminal for native Codex,
-   or bind Slack Radio.
+1. Verify the release ZIP against its `.sha256` file and release signature,
+   extract it, and run `spacesuit-setup.exe install`.
+2. Add the installed `bin` directory to your user PATH by your normal PATH
+   management and explicitly import `completions/spacesuit.ps1` from your
+   PowerShell profile if completion is wanted. Setup never edits either one.
+3. In the project directory, run `spacesuit init` and review the generated
+   `spacesuit.yaml`, including the Docker context, exact Codex release, host
+   engine authority, and every requested projection.
+4. Configure the one-way official Codex authentication projection described in
+   [authentication and Git](../guides/auth-and-git.md) when this environment
+   should use the host's existing Codex login.
+5. Run `spacesuit open`. Spacesuit creates or reuses the Linux environment,
+   verifies and installs the selected official Codex package inside it, starts
+   that package's app-server, and launches the matching native Windows Codex
+   client through an authenticated host-loopback tunnel.
+6. Use `spacesuit status` for the recorded plan, backend, image, and Codex-pair
+   compatibility. Use `spacesuit codex` for bounded noninteractive work and
+   `spacesuit exec -- <program> ...` for one literal environment command.
 
 ## Docker engine endpoints
 

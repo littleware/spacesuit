@@ -60,7 +60,10 @@ use crate::{
 
 const WORKSPACE_PATH: &str = "/workspace";
 const CODEX_INSTALL_DIRECTORY: &str = "/opt/spacesuit";
-const CODEX_INSTALL_PATH: &str = "/opt/spacesuit/codex";
+const CODEX_PACKAGE_PATH: &str = "/opt/spacesuit/codex-package";
+const CODEX_INSTALL_PATH: &str = "/opt/spacesuit/codex-package/bin/codex";
+const CODEX_PACKAGE_MANIFEST_PATH: &str = "/opt/spacesuit/codex-package/codex-package.json";
+const CODEX_INSTALL_RECEIPT_PATH: &str = "/opt/spacesuit/codex-package-receipt.json";
 const APP_SERVER_ROOT: &str = "/tmp/spacesuit-app-server";
 const APP_SERVER_READY_TIMEOUT: Duration = Duration::from_secs(8);
 const LABEL_PREFIX: &str = "dev.spacesuit.";
@@ -105,6 +108,40 @@ struct CommandOutput {
     exit_code: Option<i32>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InstalledCodexPackageManifest {
+    layout_version: u8,
+    version: String,
+    target: String,
+    variant: String,
+    entrypoint: String,
+    resources_dir: String,
+    path_dir: String,
+}
+
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct InstalledCodexBinding {
+    package_digest: Digest,
+    runtime_digest: Digest,
+    version: String,
+    target: String,
+    files: BTreeMap<String, Digest>,
+}
+
+impl From<&InstallCodexRequest> for InstalledCodexBinding {
+    fn from(request: &InstallCodexRequest) -> Self {
+        Self {
+            package_digest: request.package_digest.clone(),
+            runtime_digest: request.runtime_digest.clone(),
+            version: request.version.clone(),
+            target: request.target.clone(),
+            files: request.package_files.clone(),
+        }
+    }
 }
 
 trait CommandRunner: Send {
@@ -237,6 +274,20 @@ fn native_docker_command(arguments: &[String]) -> Result<NativeCommand, ()> {
         }
     }
     Ok(command)
+}
+
+fn docker_host_path_argument(path: &Path) -> Option<String> {
+    let value = path.to_str()?;
+    #[cfg(windows)]
+    {
+        if let Some(unc) = value.strip_prefix("\\\\?\\UNC\\") {
+            return Some(format!("\\\\{unc}"));
+        }
+        if let Some(local) = value.strip_prefix("\\\\?\\") {
+            return Some(local.to_owned());
+        }
+    }
+    Some(value.to_owned())
 }
 
 fn command_output(outcome: NativeProcessOutcome) -> CommandOutput {
@@ -2248,35 +2299,33 @@ impl DockerFoundationProvider {
                 ));
             }
         };
-        let artifact = match request.artifact_path.canonicalize() {
+        let artifact = match request.package_archive_path.canonicalize() {
             Ok(path) if path.starts_with(&cache_root) && path.is_file() => path,
             _ => {
                 return Ok(Handled::rejected(
                     FoundationRejectionCode::DkrArtifactIntegrity,
-                    "the Codex artifact is not a regular file inside the verified cache",
+                    "the Codex package is not a regular file inside the verified cache",
                 ));
             }
         };
-        let Some(artifact_argument) = artifact.to_str() else {
+        let Some(artifact_argument) = docker_host_path_argument(&artifact) else {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrArtifactIntegrity,
                 "the Codex artifact path cannot be represented exactly for Docker",
             ));
         };
-        if digest_file(&artifact).as_ref() != Ok(&request.digest) {
+        if digest_file(&artifact).as_ref() != Ok(&request.package_digest) {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrArtifactIntegrity,
-                "the cached Codex artifact digest does not match its verified identity",
+                "the cached Codex package digest does not match its verified identity",
             ));
         }
-        if self.container_file_digest(&resources, CODEX_INSTALL_PATH)?
-            == Some(request.digest.clone())
-        {
+        if self.installed_codex_package_matches(&resources, &request)? {
             return Handled::success(DockerFoundationResponse::CodexInstall(
                 CodexInstallReceipt {
                     primary_container_id: resources.container_ownership.resource_id.clone(),
                     installed_path: CODEX_INSTALL_PATH.to_owned(),
-                    digest: request.digest,
+                    digest: request.runtime_digest,
                 },
             ));
         }
@@ -2287,80 +2336,336 @@ impl DockerFoundationProvider {
             ));
         }
 
+        let package_key = &request.package_digest.as_str()[7..23];
+        let staging = format!("{CODEX_INSTALL_DIRECTORY}/.codex-package-{package_key}.partial");
+        let archive = format!("{CODEX_INSTALL_DIRECTORY}/.codex-package-{package_key}.tar.gz");
+        let previous = format!("{CODEX_INSTALL_DIRECTORY}/.codex-package-{package_key}.previous");
         self.container_exec(
             &resources,
             "root",
             [
                 "install",
                 "--directory",
-                "--owner",
-                resources.runtime_user.as_str(),
-                "--group",
-                resources.runtime_user.as_str(),
                 "--mode",
                 "0755",
                 CODEX_INSTALL_DIRECTORY,
             ],
             true,
         )?;
-        let staging = format!(
-            "{CODEX_INSTALL_DIRECTORY}/.codex-{}.partial",
-            &request.digest.as_str()[7..23]
-        );
-        self.container_exec(
+        self.container_exec_slice(
             &resources,
             "root",
-            ["rm", "--force", staging.as_str()],
+            &[
+                "rm",
+                "--recursive",
+                "--force",
+                staging.as_str(),
+                archive.as_str(),
+                previous.as_str(),
+            ],
             true,
         )?;
-        let destination = format!("{}:{staging}", resources.container_name);
+        let destination = format!("{}:{archive}", resources.container_name);
         self.successful_docker(
             vec![
                 "container".to_owned(),
                 "cp".to_owned(),
-                artifact_argument.to_owned(),
+                artifact_argument,
                 destination,
             ],
             true,
         )?;
+        if self.container_file_digest_transient_as(&resources, &archive, "root")?
+            != Some(request.package_digest.clone())
+        {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrArtifactIntegrity,
+                "the copied Codex package no longer matches its verified identity",
+            ));
+        }
+        self.container_exec(
+            &resources,
+            "root",
+            ["install", "--directory", "--mode", "0755", staging.as_str()],
+            true,
+        )?;
+        self.container_exec_slice(
+            &resources,
+            "root",
+            &[
+                "tar",
+                "--extract",
+                "--gzip",
+                "--file",
+                archive.as_str(),
+                "--directory",
+                staging.as_str(),
+                "--no-same-owner",
+                "--no-same-permissions",
+            ],
+            true,
+        )?;
+        for (relative, expected) in &request.package_files {
+            let path = format!("{staging}/{relative}");
+            if self.container_file_digest_transient_as(&resources, &path, "root")?
+                != Some(expected.clone())
+            {
+                return Ok(Handled::rejected(
+                    FoundationRejectionCode::DkrArtifactIntegrity,
+                    "the extracted Codex package file set failed integrity validation",
+                ));
+            }
+        }
+        for relative in [
+            "bin/codex",
+            "bin/codex-code-mode-host",
+            "codex-path/rg",
+            "codex-resources/bwrap",
+            "codex-resources/zsh/bin/zsh",
+        ] {
+            if request.package_files.contains_key(relative) {
+                let path = format!("{staging}/{relative}");
+                self.container_exec(&resources, "root", ["chmod", "0755", path.as_str()], true)?;
+            }
+        }
+        self.container_exec(
+            &resources,
+            "root",
+            ["chmod", "--recursive", "go-w", staging.as_str()],
+            true,
+        )?;
+        if !self.codex_package_manifest_matches(&resources, &request, &staging)? {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrArtifactIntegrity,
+                "the extracted Codex package manifest does not match its selected release",
+            ));
+        }
         self.container_exec(
             &resources,
             "root",
             [
-                "chown",
-                &format!(
-                    "{}:{}",
-                    resources.runtime_user.as_str(),
-                    resources.runtime_user.as_str()
-                ),
-                staging.as_str(),
+                "install",
+                "--directory",
+                "--mode",
+                "0755",
+                CODEX_PACKAGE_PATH,
             ],
             true,
         )?;
         self.container_exec(
             &resources,
             "root",
-            ["chmod", "0755", staging.as_str()],
+            ["mv", CODEX_PACKAGE_PATH, previous.as_str()],
             true,
         )?;
         self.container_exec(
             &resources,
             "root",
-            ["mv", "--force", staging.as_str(), CODEX_INSTALL_PATH],
+            ["mv", staging.as_str(), CODEX_PACKAGE_PATH],
             true,
         )?;
-        if self.container_file_digest(&resources, CODEX_INSTALL_PATH)?
-            != Some(request.digest.clone())
-        {
+        self.write_codex_binding(&resources, &request)?;
+        self.container_exec_slice(
+            &resources,
+            "root",
+            &[
+                "rm",
+                "--recursive",
+                "--force",
+                previous.as_str(),
+                archive.as_str(),
+                "/opt/spacesuit/codex",
+            ],
+            true,
+        )?;
+        if !self.installed_codex_package_matches(&resources, &request)? {
             return Err(uncertain());
         }
         Handled::success(DockerFoundationResponse::CodexInstall(
             CodexInstallReceipt {
                 primary_container_id: resources.container_ownership.resource_id.clone(),
                 installed_path: CODEX_INSTALL_PATH.to_owned(),
-                digest: request.digest,
+                digest: request.runtime_digest,
             },
         ))
+    }
+
+    fn installed_codex_package_matches(
+        &mut self,
+        resources: &DockerResourceSet,
+        request: &InstallCodexRequest,
+    ) -> Result<bool, ProviderFailure> {
+        if self.installed_codex_binding_matches(resources, request)?
+            && self.installed_codex_package_is_protected(resources, request)?
+        {
+            return Ok(true);
+        }
+        if !self.codex_package_manifest_matches(resources, request, CODEX_PACKAGE_PATH)? {
+            return Ok(false);
+        }
+        for (relative, expected) in &request.package_files {
+            let path = format!("{CODEX_PACKAGE_PATH}/{relative}");
+            if self.container_file_digest_transient_as(resources, &path, "root")?
+                != Some(expected.clone())
+            {
+                return Ok(false);
+            }
+        }
+        for relative in [
+            "bin/codex",
+            "bin/codex-code-mode-host",
+            "codex-path/rg",
+            "codex-resources/bwrap",
+            "codex-resources/zsh/bin/zsh",
+        ] {
+            if request.package_files.contains_key(relative) {
+                let path = format!("{CODEX_PACKAGE_PATH}/{relative}");
+                if self.container_file_mode_transient_as(resources, &path, "root")? != Some(0o755) {
+                    return Ok(false);
+                }
+            }
+        }
+        let matches =
+            self.container_file_digest_transient_as(resources, CODEX_INSTALL_PATH, "root")?
+                == Some(request.runtime_digest.clone());
+        if matches {
+            self.write_codex_binding(resources, request)?;
+        }
+        Ok(matches)
+    }
+
+    fn installed_codex_binding_matches(
+        &mut self,
+        resources: &DockerResourceSet,
+        request: &InstallCodexRequest,
+    ) -> Result<bool, ProviderFailure> {
+        let Some(bytes) =
+            self.container_read_file(resources, CODEX_INSTALL_RECEIPT_PATH, "root", 64 * 1024)?
+        else {
+            return Ok(false);
+        };
+        let Ok(binding) = serde_json::from_slice::<InstalledCodexBinding>(&bytes) else {
+            return Ok(false);
+        };
+        Ok(binding == InstalledCodexBinding::from(request))
+    }
+
+    fn installed_codex_package_is_protected(
+        &mut self,
+        resources: &DockerResourceSet,
+        request: &InstallCodexRequest,
+    ) -> Result<bool, ProviderFailure> {
+        let mut paths = vec![
+            CODEX_PACKAGE_PATH,
+            "/opt/spacesuit/codex-package/bin",
+            "/opt/spacesuit/codex-package/codex-path",
+            "/opt/spacesuit/codex-package/codex-resources",
+            CODEX_INSTALL_RECEIPT_PATH,
+            CODEX_INSTALL_PATH,
+            "/opt/spacesuit/codex-package/bin/codex-code-mode-host",
+            "/opt/spacesuit/codex-package/codex-path/rg",
+            "/opt/spacesuit/codex-package/codex-resources/bwrap",
+        ];
+        if request
+            .package_files
+            .contains_key("codex-resources/zsh/bin/zsh")
+        {
+            paths.push("/opt/spacesuit/codex-package/codex-resources/zsh/bin/zsh");
+        }
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--user",
+            "root",
+            resources.container_name.as_str(),
+            "stat",
+            "--format=%u:%a",
+        ]);
+        arguments.extend(paths.iter().map(|path| (*path).to_owned()));
+        let mut outcome = self.docker(arguments)?;
+        if outcome.exit_code != Some(0) {
+            outcome.stdout.zeroize();
+            outcome.stderr.zeroize();
+            return Ok(false);
+        }
+        let expected = paths
+            .iter()
+            .map(|path| {
+                if *path == CODEX_INSTALL_RECEIPT_PATH {
+                    "0:444"
+                } else {
+                    "0:755"
+                }
+            })
+            .collect::<Vec<_>>();
+        let observed = std::str::from_utf8(&outcome.stdout)
+            .ok()
+            .map(str::lines)
+            .map(|lines| lines.collect::<Vec<_>>());
+        let matches = observed.as_ref() == Some(&expected);
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        Ok(matches)
+    }
+
+    fn write_codex_binding(
+        &mut self,
+        resources: &DockerResourceSet,
+        request: &InstallCodexRequest,
+    ) -> Result<(), ProviderFailure> {
+        let bytes = serde_json::to_vec(&InstalledCodexBinding::from(request))
+            .map_err(|_| provider_contract())?;
+        let staging = "/opt/spacesuit/.codex-package-receipt.partial";
+        let mut outcome = self.successful_docker_with_input(
+            strings([
+                "container",
+                "exec",
+                "--interactive",
+                "--user",
+                "root",
+                resources.container_name.as_str(),
+                "tee",
+                staging,
+            ]),
+            bytes,
+            true,
+        )?;
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        self.container_exec(resources, "root", ["chmod", "0444", staging], true)?;
+        self.container_exec(
+            resources,
+            "root",
+            ["mv", "--force", staging, CODEX_INSTALL_RECEIPT_PATH],
+            true,
+        )?;
+        Ok(())
+    }
+
+    fn codex_package_manifest_matches(
+        &mut self,
+        resources: &DockerResourceSet,
+        request: &InstallCodexRequest,
+        package_root: &str,
+    ) -> Result<bool, ProviderFailure> {
+        let manifest_path = if package_root == CODEX_PACKAGE_PATH {
+            CODEX_PACKAGE_MANIFEST_PATH.to_owned()
+        } else {
+            format!("{package_root}/codex-package.json")
+        };
+        let Some(bytes) = self.container_read_file(resources, &manifest_path, "root", 4096)? else {
+            return Ok(false);
+        };
+        let Ok(manifest) = serde_json::from_slice::<InstalledCodexPackageManifest>(&bytes) else {
+            return Ok(false);
+        };
+        Ok(manifest.layout_version == 1
+            && manifest.version == request.version
+            && manifest.target == request.target
+            && manifest.variant == "codex"
+            && manifest.entrypoint == "bin/codex"
+            && manifest.resources_dir == "codex-resources"
+            && manifest.path_dir == "codex-path")
     }
 
     fn start_app_server(&mut self, request: AppServerRequest) -> Result<Handled, ProviderFailure> {
@@ -2634,6 +2939,36 @@ impl DockerFoundationProvider {
         path: &str,
     ) -> Result<Option<Digest>, ProviderFailure> {
         self.container_file_digest_transient_as(resources, path, resources.runtime_user.as_str())
+    }
+
+    fn container_read_file(
+        &mut self,
+        resources: &DockerResourceSet,
+        path: &str,
+        user: &str,
+        limit: usize,
+    ) -> Result<Option<Vec<u8>>, ProviderFailure> {
+        let mut outcome = self.docker(strings([
+            "container",
+            "exec",
+            "--user",
+            user,
+            resources.container_name.as_str(),
+            "cat",
+            path,
+        ]))?;
+        if outcome.exit_code != Some(0) {
+            outcome.stdout.zeroize();
+            outcome.stderr.zeroize();
+            return Ok(None);
+        }
+        if outcome.stdout.len() > limit {
+            outcome.stdout.zeroize();
+            outcome.stderr.zeroize();
+            return Err(provider_contract());
+        }
+        outcome.stderr.zeroize();
+        Ok(Some(std::mem::take(&mut outcome.stdout)))
     }
 
     fn container_file_digest_transient_as(
@@ -3701,7 +4036,10 @@ impl DockerFoundationProvider {
         } else {
             arguments.extend(strings([
                 "--network",
-                runtime_network_mode(&expected.runtime_security),
+                runtime_network_mode(
+                    &expected.runtime_security,
+                    expected.engine_authority.host().access() == DockerHostEngineAccess::Raw,
+                ),
                 "--restart",
                 "no",
                 "--user",
@@ -4783,9 +5121,10 @@ impl ExpectedWorkspace {
             }
             None => {
                 observed.config.user == self.runtime_user.as_str()
-                    && observed
-                        .host_config
-                        .runtime_security_matches(&self.runtime_security)
+                    && observed.host_config.runtime_security_matches(
+                        &self.runtime_security,
+                        self.engine_authority.host().access() == DockerHostEngineAccess::Raw,
+                    )
                     && observed.host_config.dns.is_empty()
                     && observed.host_config.dns_options.is_empty()
                     && observed.host_config.dns_search.is_empty()
@@ -4987,12 +5326,20 @@ fn gpu_intents_are_valid(gpus: &[DockerGpuIntent]) -> bool {
         .all(|gpu| gpu.validate().is_ok() && grant_ids.insert(gpu.grant_id.clone()))
 }
 
-fn runtime_network_mode(intent: &DockerRuntimeSecurityIntent) -> &'static str {
+fn runtime_network_mode(
+    intent: &DockerRuntimeSecurityIntent,
+    raw_host_engine: bool,
+) -> &'static str {
     if intent
         .host_namespaces
         .contains(&DockerHostNamespace::Network)
     {
         "host"
+    } else if raw_host_engine {
+        // Raw engine authority is already host-administrative expanded
+        // authority. Give that explicitly non-contained mode ordinary Docker
+        // egress so the default daily-driver path remains functional.
+        "bridge"
     } else {
         "none"
     }
@@ -5230,9 +5577,10 @@ fn recorded_matches_container(
         }
         None => {
             observed.config.user == recorded.runtime_user.as_str()
-                && observed
-                    .host_config
-                    .runtime_security_matches(&recorded.runtime_security)
+                && observed.host_config.runtime_security_matches(
+                    &recorded.runtime_security,
+                    recorded.engine_authority.host().access() == DockerHostEngineAccess::Raw,
+                )
                 && observed.host_config.dns.is_empty()
                 && observed.host_config.dns_options.is_empty()
                 && observed.host_config.dns_search.is_empty()
@@ -6105,7 +6453,11 @@ impl ContainerHostConfig {
             && self.restart_policy.is_disabled()
     }
 
-    fn runtime_security_matches(&self, intent: &DockerRuntimeSecurityIntent) -> bool {
+    fn runtime_security_matches(
+        &self,
+        intent: &DockerRuntimeSecurityIntent,
+        raw_host_engine: bool,
+    ) -> bool {
         let mut expected_capability_add = intent.capability_add.clone();
         if intent.sys_ptrace {
             expected_capability_add.insert("SYS_PTRACE".to_owned());
@@ -6131,7 +6483,7 @@ impl ContainerHostConfig {
         else {
             return false;
         };
-        self.network_mode == runtime_network_mode(intent)
+        self.network_mode == runtime_network_mode(intent, raw_host_engine)
             && self.privileged == intent.privileged
             && !self.readonly_rootfs
             && observed_capability_add == expected_capability_add
@@ -6439,8 +6791,28 @@ mod tests {
         CommandOutput, CommandRunner, ContainerConfig, ContainerHostConfig, ContainerMount,
         ContainerNetworkSettings, ContainerObservation, ContainerState, DockerFoundationProvider,
         ExpectedWorkspace, ObservedAppServer, RequestMetadata, VolumeObservation,
-        parse_app_servers, parse_snapshotter, same_engine_platform,
+        docker_host_path_argument, parse_app_servers, parse_snapshotter, same_engine_platform,
     };
+
+    #[test]
+    fn ordinary_docker_host_path_is_preserved() {
+        let path = std::path::Path::new("ordinary/cache/codex");
+        assert_eq!(docker_host_path_argument(path).as_deref(), path.to_str());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_extended_paths_are_projected_for_docker_cli() {
+        assert_eq!(
+            docker_host_path_argument(std::path::Path::new(r"\\?\C:\cache\codex")).as_deref(),
+            Some(r"C:\cache\codex")
+        );
+        assert_eq!(
+            docker_host_path_argument(std::path::Path::new(r"\\?\UNC\server\share\codex"))
+                .as_deref(),
+            Some(r"\\server\share\codex")
+        );
+    }
 
     struct RecordingRunner(Arc<Mutex<Vec<Vec<String>>>>);
 
@@ -7062,9 +7434,9 @@ mod tests {
             security_opt: vec!["seccomp=unconfined".to_owned(), "label=disable".to_owned()],
             ..ContainerHostConfig::default()
         };
-        assert!(observed.runtime_security_matches(&runtime_security));
+        assert!(observed.runtime_security_matches(&runtime_security, false));
         observed.cap_add.push("SYS_ADMIN".to_owned());
-        assert!(!observed.runtime_security_matches(&runtime_security));
+        assert!(!observed.runtime_security_matches(&runtime_security, false));
 
         let mut unknown_capability = DockerRuntimeSecurityIntent::restrictive();
         unknown_capability
@@ -7176,6 +7548,11 @@ mod tests {
         assert!(provider.create_primary_container(&expected).is_err());
         let calls = calls.lock().unwrap();
         let create = &calls[0];
+        assert!(
+            create
+                .windows(2)
+                .any(|pair| pair == ["--network", "bridge"])
+        );
         assert!(
             create
                 .windows(2)

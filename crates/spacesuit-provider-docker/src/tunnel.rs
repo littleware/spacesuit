@@ -151,6 +151,7 @@ impl RemoteTunnel {
                 self.endpoint(),
                 "--remote-auth-token-env",
                 REMOTE_AUTH_TOKEN_ENV,
+                "--dangerously-bypass-approvals-and-sandbox",
                 "-C",
                 "/workspace",
             ])
@@ -165,6 +166,8 @@ impl RemoteTunnel {
             "TERM",
             "COLORTERM",
             "WT_SESSION",
+            "TEMP",
+            "TMP",
         ] {
             if let Some(value) = std::env::var_os(name) {
                 command = command.env(name, value);

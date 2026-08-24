@@ -1,7 +1,10 @@
 use std::ffi::OsString;
 
 use clap::Args;
-use spacesuit_core::host_control::HostControlError;
+use spacesuit_core::{codex::protect_remote_arguments, host_control::HostControlError};
+use spacesuit_provider_docker::{DockerFoundationProvider, RemoteTunnel};
+
+use crate::commands::{CommandError, runtime};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
 pub struct OpenCommand {
@@ -24,8 +27,27 @@ impl OpenCommand {
         }
     }
 
-    pub fn run(self) -> Result<(), HostControlError> {
-        let _request = self.normalize();
-        Err(HostControlError::provider_unavailable())
+    pub fn run(self) -> Result<(), CommandError> {
+        let request = self.normalize();
+        let arguments = protect_remote_arguments(&request.codex_arguments)?;
+        let mut active = runtime::activate()?;
+        let installed = active.install_codex()?;
+        let process = active.start_app_server(installed.runtime_digest.clone())?;
+        let tunnel = RemoteTunnel::start(
+            DockerFoundationProvider::new(active.provider.target().clone()),
+            active.resources,
+            process,
+        )?;
+        let exit = tunnel.run_native_client(
+            &installed.cache_root,
+            &installed.native_client_path,
+            &installed.native_digest,
+            &arguments,
+        )?;
+        if exit.exit_code == Some(0) {
+            Ok(())
+        } else {
+            Err(HostControlError::process_exit().into())
+        }
     }
 }

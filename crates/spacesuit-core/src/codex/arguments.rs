@@ -4,7 +4,18 @@ use serde::Serialize;
 
 use super::{CodexError, CodexErrorCode};
 
-const PROTECTED_OPTIONS: &[&str] = &["--remote", "--remote-auth-token-env", "--cd", "-C"];
+const PROTECTED_OPTIONS: &[&str] = &[
+    "--remote",
+    "--remote-auth-token-env",
+    "--cd",
+    "-C",
+    "--approve-for-me",
+    "--ask-for-approval",
+    "-a",
+    "--sandbox",
+    "-s",
+    "--dangerously-bypass-approvals-and-sandbox",
+];
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,7 +74,7 @@ pub fn protect_remote_arguments(arguments: &[OsString]) -> Result<ArgumentPassth
 fn protected(argument: &str) -> bool {
     PROTECTED_OPTIONS.iter().any(|option| {
         argument == *option
-            || (*option == "-C" && argument.starts_with("-C"))
+            || (matches!(*option, "-C" | "-a" | "-s") && argument.starts_with(*option))
             || argument
                 .strip_prefix(option)
                 .is_some_and(|suffix| suffix.starts_with('='))
@@ -96,6 +107,11 @@ mod tests {
             "-C",
             "-C=/host",
             "-C/host",
+            "--ask-for-approval=on-request",
+            "-anever",
+            "--sandbox",
+            "-sdanger-full-access",
+            "--dangerously-bypass-approvals-and-sandbox",
         ] {
             assert!(protect_remote_arguments(&[OsString::from(argument)]).is_err());
         }
