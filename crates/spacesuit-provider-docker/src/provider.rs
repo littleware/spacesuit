@@ -6827,7 +6827,7 @@ fn same_engine_platform(
 fn native_host_cell() -> Result<(DockerHostOperatingSystem, DockerHostArchitecture), ProviderFailure>
 {
     let operating_system = if cfg!(target_os = "windows") {
-        DockerHostOperatingSystem::Windows11
+        DockerHostOperatingSystem::Windows
     } else if cfg!(target_os = "macos") {
         DockerHostOperatingSystem::Macos
     } else {

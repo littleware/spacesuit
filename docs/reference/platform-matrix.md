@@ -14,7 +14,7 @@ required row is qualified independently on real hardware.
 | macOS | arm64 | Docker Desktop Linux | Linux arm64 |
 | macOS | amd64 | OrbStack | Linux amd64 |
 | macOS | amd64 | Docker Desktop Linux | Linux amd64 |
-| Windows 11 | amd64 | Docker Desktop Linux | Linux amd64 |
+| Windows 10 | amd64 | Docker Desktop Linux | Linux amd64 |
 
 Native means the Spacesuit controller and official Codex client run as native
 processes of the listed host. Docker Desktop may use its Linux-container WSL2

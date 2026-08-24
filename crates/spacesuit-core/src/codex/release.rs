@@ -815,11 +815,11 @@ impl ReleaseAssetNames {
         };
         let native_target = match pair.native_platform() {
             NativePlatform::Macos => format!("{architecture}-apple-darwin"),
-            NativePlatform::Windows11 => format!("{architecture}-pc-windows-msvc"),
+            NativePlatform::Windows => format!("{architecture}-pc-windows-msvc"),
         };
         let native_executable = match pair.native_platform() {
             NativePlatform::Macos => "bin/codex",
-            NativePlatform::Windows11 => "bin/codex.exe",
+            NativePlatform::Windows => "bin/codex.exe",
         };
         let linux_target = format!("{architecture}-unknown-linux-musl");
         Self {
