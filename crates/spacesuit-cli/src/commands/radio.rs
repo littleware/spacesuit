@@ -570,7 +570,7 @@ fn run_setup_service(generation: u64, process_id: u32) -> Result<(), RadioError>
     let mut last_heartbeat = Instant::now()
         .checked_sub(Duration::from_secs(3))
         .unwrap_or_else(Instant::now);
-    let mut retry_seconds = 1_u64;
+    let mut retry_backoff = ProviderRetryBackoff::default();
     loop {
         if !setup_service_generation_is_current(
             &store,
@@ -587,7 +587,7 @@ fn run_setup_service(generation: u64, process_id: u32) -> Result<(), RadioError>
             .map_or("SPACESUIT-NO-PAIRING-INTENT", |intent| {
                 intent.challenge.as_str()
             });
-        let reconnect = match connection.poll_pairing(challenge) {
+        let reconnect_error = match connection.poll_pairing(challenge) {
             Ok(SlackPairingPoll::Candidate(observation)) => {
                 let observed_at = current_timestamp()?;
                 store.update(|current| {
@@ -611,35 +611,37 @@ fn run_setup_service(generation: u64, process_id: u32) -> Result<(), RadioError>
                     )
                 })?;
                 connection.acknowledge(&observation.delivery_id)?;
-                retry_seconds = 1;
-                false
+                retry_backoff.reset();
+                None
             }
             Ok(SlackPairingPoll::Idle) => {
-                retry_seconds = 1;
-                false
+                retry_backoff.reset();
+                None
             }
-            Ok(SlackPairingPoll::Disconnect) => true,
-            Err(error) if retryable_provider_failure(&error) => true,
+            Ok(SlackPairingPoll::Disconnect) => Some(None),
+            Err(error) if retryable_provider_failure(&error) => Some(Some(error)),
             Err(error) => return Err(error),
         };
-        if reconnect {
+        if let Some(mut retry_error) = reconnect_error {
             loop {
-                std::thread::sleep(Duration::from_secs(retry_seconds));
-                if !setup_service_generation_is_current(
-                    &store,
-                    generation,
-                    process_id,
-                    &mut last_heartbeat,
-                )? {
+                let delay = retry_backoff.next_delay(retry_error.as_ref());
+                if !wait_for_provider_retry(delay, || {
+                    setup_service_generation_is_current(
+                        &store,
+                        generation,
+                        process_id,
+                        &mut last_heartbeat,
+                    )
+                })? {
                     return Ok(());
                 }
                 match connection.reconnect() {
                     Ok(()) => {
-                        retry_seconds = 1;
+                        retry_backoff.reset();
                         break;
                     }
                     Err(error) if retryable_provider_failure(&error) => {
-                        retry_seconds = retry_seconds.saturating_mul(2).min(30);
+                        retry_error = Some(error);
                     }
                     Err(error) => return Err(error),
                 }
@@ -796,30 +798,50 @@ fn run_bound_service(generation: u64, process_id: u32) -> Result<(), CommandErro
     let controller =
         RadioController::restore(state_store, spool, controller_root.join("staging"), driver)?;
     let mut service = RadioService::new(controller, connection);
-    let recovered = recover_bound_service(&mut service)?;
+    let recovered = recover_bound_service(&mut service, generation, process_id)?;
     run_connected_service(&mut service, generation, process_id, recovered)
 }
 
 fn recover_bound_service<D>(
     service: &mut RadioService<D, spacesuit_radio::SlackConnection>,
+    generation: u64,
+    process_id: u32,
 ) -> Result<usize, CommandError>
 where
     D: spacesuit_radio::CodexDriverPort,
 {
-    let mut retry_seconds = 1_u64;
+    let setup_store = RadioSetupStore::open(radio_root()?)?;
+    let mut last_heartbeat = Instant::now()
+        .checked_sub(Duration::from_secs(3))
+        .unwrap_or_else(Instant::now);
+    let mut retry_backoff = ProviderRetryBackoff::default();
+    let mut retry_error = match service.recover(current_timestamp()?) {
+        Ok(recovered) => return Ok(recovered),
+        Err(error) if retryable_provider_failure(&error) => error,
+        Err(error) => return Err(error.into()),
+    };
     loop {
-        match service.recover(current_timestamp()?) {
-            Ok(recovered) => return Ok(recovered),
-            Err(error) if retryable_provider_failure(&error) => {}
-            Err(error) => return Err(error.into()),
+        let delay = retry_backoff.next_delay(Some(&retry_error));
+        if !wait_for_provider_retry(delay, || {
+            service_generation_is_current(
+                &setup_store,
+                service,
+                generation,
+                process_id,
+                &mut last_heartbeat,
+            )
+        })? {
+            return Ok(0);
         }
-        std::thread::sleep(Duration::from_secs(retry_seconds));
         match service.reconnect_provider() {
-            Ok(()) => {}
-            Err(error) if retryable_provider_failure(&error) => {}
+            Ok(()) => match service.recover(current_timestamp()?) {
+                Ok(recovered) => return Ok(recovered),
+                Err(error) if retryable_provider_failure(&error) => retry_error = error,
+                Err(error) => return Err(error.into()),
+            },
+            Err(error) if retryable_provider_failure(&error) => retry_error = error,
             Err(error) => return Err(error.into()),
         }
-        retry_seconds = retry_seconds.saturating_mul(2).min(30);
     }
 }
 
@@ -837,7 +859,7 @@ where
         .checked_sub(Duration::from_secs(3))
         .unwrap_or_else(Instant::now);
     let _ = recovered;
-    let mut retry_seconds = 1_u64;
+    let mut retry_backoff = ProviderRetryBackoff::default();
     loop {
         if !service_generation_is_current(
             &setup_store,
@@ -848,38 +870,107 @@ where
         )? {
             return Ok(());
         }
-        let reconnect = match service.step(current_timestamp()?) {
-            Ok(RadioServiceStep::ProviderDisconnected) => true,
+        let reconnect_error = match service.step(current_timestamp()?) {
+            Ok(RadioServiceStep::ProviderDisconnected) => Some(None),
             Ok(_) => {
-                retry_seconds = 1;
+                retry_backoff.reset();
                 continue;
             }
-            Err(error) if retryable_provider_failure(&error) => true,
+            Err(error) if retryable_provider_failure(&error) => Some(Some(error)),
             Err(error) => return Err(error.into()),
         };
-        if !reconnect {
+        let Some(mut retry_error) = reconnect_error else {
             continue;
-        }
+        };
         eprintln!("Radio lost Slack connectivity; reconnecting.");
         loop {
-            std::thread::sleep(Duration::from_secs(retry_seconds));
+            let delay = retry_backoff.next_delay(retry_error.as_ref());
+            if !wait_for_provider_retry(delay, || {
+                service_generation_is_current(
+                    &setup_store,
+                    service,
+                    generation,
+                    process_id,
+                    &mut last_heartbeat,
+                )
+            })? {
+                return Ok(());
+            }
             match service.reconnect_provider() {
                 Ok(()) => match service.recover(current_timestamp()?) {
                     Ok(recovered) => {
                         eprintln!(
                             "Radio reconnected; recovered {recovered} pending Slack presentations."
                         );
-                        retry_seconds = 1;
+                        retry_backoff.reset();
                         break;
                     }
-                    Err(error) if retryable_provider_failure(&error) => {}
+                    Err(error) if retryable_provider_failure(&error) => {
+                        retry_error = Some(error);
+                    }
                     Err(error) => return Err(error.into()),
                 },
-                Err(error) if retryable_provider_failure(&error) => {}
+                Err(error) if retryable_provider_failure(&error) => {
+                    retry_error = Some(error);
+                }
                 Err(error) => return Err(error.into()),
             }
-            retry_seconds = retry_seconds.saturating_mul(2).min(30);
         }
+    }
+}
+
+#[derive(Default)]
+struct ProviderRetryBackoff {
+    attempt: u32,
+}
+
+impl ProviderRetryBackoff {
+    fn next_delay(&mut self, error: Option<&RadioError>) -> Duration {
+        let mut random = [0_u8; 2];
+        let sample = if getrandom::getrandom(&mut random).is_ok() {
+            u16::from_le_bytes(random)
+        } else {
+            (std::process::id() as u16).wrapping_add(self.attempt as u16)
+        };
+        self.next_delay_with_sample(error, sample)
+    }
+
+    fn next_delay_with_sample(&mut self, error: Option<&RadioError>, sample: u16) -> Duration {
+        const MAX_BACKOFF_MILLISECONDS: u64 = 30_000;
+        let nominal = 1_000_u64
+            .checked_shl(self.attempt.min(5))
+            .unwrap_or(MAX_BACKOFF_MILLISECONDS)
+            .min(MAX_BACKOFF_MILLISECONDS);
+        self.attempt = self.attempt.saturating_add(1);
+        let floor = nominal.saturating_mul(3) / 4;
+        let jitter = (nominal - floor).saturating_mul(u64::from(sample)) / u64::from(u16::MAX);
+        let jittered = floor.saturating_add(jitter);
+        let provider_minimum = error
+            .and_then(RadioError::retry_after_seconds)
+            .and_then(|seconds| seconds.checked_mul(1_000))
+            .unwrap_or_default();
+        Duration::from_millis(jittered.max(provider_minimum))
+    }
+
+    fn reset(&mut self) {
+        self.attempt = 0;
+    }
+}
+
+fn wait_for_provider_retry(
+    delay: Duration,
+    mut generation_is_current: impl FnMut() -> Result<bool, RadioError>,
+) -> Result<bool, RadioError> {
+    let started = Instant::now();
+    loop {
+        if !generation_is_current()? {
+            return Ok(false);
+        }
+        let remaining = delay.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Ok(true);
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(250)));
     }
 }
 
@@ -1246,10 +1337,14 @@ fn credential_input_error() -> RadioError {
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser as _;
-    use spacesuit_radio::{RadioHostConfiguration, RadioId, RadioTimestamp};
+    use std::time::Duration;
 
-    use super::radio_service_lifecycle;
+    use clap::Parser as _;
+    use spacesuit_radio::{
+        RadioError, RadioErrorCode, RadioHostConfiguration, RadioId, RadioTimestamp,
+    };
+
+    use super::{ProviderRetryBackoff, radio_service_lifecycle};
     use crate::commands::{Cli, Command};
 
     #[test]
@@ -1334,5 +1429,46 @@ mod tests {
         assert_eq!(radio_service_lifecycle(&setup, &now), "running");
         let stale = RadioTimestamp::new("2026-08-24T08:00:07Z").unwrap();
         assert_eq!(radio_service_lifecycle(&setup, &stale), "unhealthy");
+    }
+
+    #[test]
+    fn provider_retry_backoff_is_exponential_jittered_and_bounded() {
+        let mut backoff = ProviderRetryBackoff::default();
+        let maximum_sample = u16::MAX;
+        let delays: Vec<_> = (0..7)
+            .map(|_| backoff.next_delay_with_sample(None, maximum_sample))
+            .collect();
+        assert_eq!(delays, [1, 2, 4, 8, 16, 30, 30].map(Duration::from_secs));
+
+        backoff.reset();
+        assert_eq!(
+            backoff.next_delay_with_sample(None, 0),
+            Duration::from_millis(750)
+        );
+        assert_eq!(
+            backoff.next_delay_with_sample(None, 0),
+            Duration::from_millis(1_500)
+        );
+    }
+
+    #[test]
+    fn provider_retry_guidance_is_a_minimum_and_reset_restarts_backoff() {
+        let error = RadioError::new(
+            RadioErrorCode::ProviderRateLimit,
+            true,
+            "provider rate limit",
+        )
+        .with_retry_after_seconds(17);
+        let mut backoff = ProviderRetryBackoff::default();
+        assert_eq!(
+            backoff.next_delay_with_sample(Some(&error), 0),
+            Duration::from_secs(17)
+        );
+        let _ = backoff.next_delay_with_sample(None, u16::MAX);
+        backoff.reset();
+        assert_eq!(
+            backoff.next_delay_with_sample(None, u16::MAX),
+            Duration::from_secs(1)
+        );
     }
 }

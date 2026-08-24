@@ -28,6 +28,7 @@ const SLACK_API_ROOT: &str = "https://slack.com/api";
 const MAX_SLACK_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_SLACK_MESSAGE_CHARACTERS: usize = 39_000;
 const MAX_SLACK_BLOCK_TEXT_CHARACTERS: usize = 3_000;
+const MAX_SLACK_RETRY_AFTER_SECONDS: u64 = 3_600;
 const SOCKET_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const SLACK_HISTORY_PAGE_LIMIT: usize = 200;
 const MAX_SLACK_HISTORY_PAGES: usize = 5;
@@ -261,6 +262,7 @@ pub struct SlackConnection {
 struct SlackApiResponse {
     value: Value,
     granted_scopes: BTreeSet<String>,
+    retry_after_seconds: Option<u64>,
 }
 
 pub enum SlackReceive {
@@ -287,6 +289,7 @@ impl SlackTransport {
     pub fn new(credentials: SlackCredentials) -> Self {
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
+            .http_status_as_error(false)
             .build();
         Self {
             agent: config.into(),
@@ -430,12 +433,21 @@ impl SlackTransport {
             )
             .send(&file)
             .map_err(map_http_error)?;
-        if response.status().as_u16() != 200 {
-            return Err(provider_error(
-                RadioErrorCode::ProviderDelivery,
-                true,
-                "Slack result upload failed",
-            ));
+        match response.status().as_u16() {
+            200 => {}
+            429 => {
+                return Err(rate_limit_error(
+                    "Slack rate-limited result upload",
+                    retry_after_seconds(&response)?,
+                ));
+            }
+            _ => {
+                return Err(provider_error(
+                    RadioErrorCode::ProviderDelivery,
+                    true,
+                    "Slack result upload failed",
+                ));
+            }
         }
         Ok(file_id)
     }
@@ -543,10 +555,9 @@ impl SlackTransport {
                     ));
                 }
                 429 => {
-                    return Err(provider_error(
-                        RadioErrorCode::ProviderRateLimit,
-                        true,
+                    return Err(rate_limit_error(
                         "Slack rate-limited attachment acquisition",
+                        retry_after_seconds(&response)?,
                     ));
                 }
                 _ => {
@@ -691,6 +702,8 @@ impl SlackTransport {
             .header("Authorization", authorization.as_str())
             .send_form(fields.iter().copied())
             .map_err(map_http_error)?;
+        validate_http_status(&response)?;
+        let retry_after_seconds = retry_after_seconds(&response)?;
         let granted_scopes = response
             .headers()
             .get("x-oauth-scopes")
@@ -710,8 +723,9 @@ impl SlackTransport {
             .read_json()
             .map_err(|_| malformed_provider("Slack API response is not bounded JSON"))?;
         Ok(SlackApiResponse {
-            value: validate_api_response(method, value)?,
+            value: validate_api_response(method, value, retry_after_seconds)?,
             granted_scopes,
+            retry_after_seconds,
         })
     }
 
@@ -722,7 +736,8 @@ impl SlackTransport {
     ) -> Result<SlackApiResponse, RadioError> {
         let mut response = self.call_history_raw(method, &self.credentials.bot_token, body)?;
         ensure_scope_equality(&response.granted_scopes, &BOT_TOKEN_SCOPES)?;
-        response.value = validate_history_api_response(response.value)?;
+        response.value =
+            validate_history_api_response(response.value, response.retry_after_seconds)?;
         Ok(response)
     }
 
@@ -771,6 +786,8 @@ impl SlackTransport {
             request = request.query("cursor", cursor);
         }
         let mut response = request.call().map_err(map_http_error)?;
+        validate_http_status(&response)?;
+        let retry_after_seconds = retry_after_seconds(&response)?;
         let granted_scopes = response
             .headers()
             .get("x-oauth-scopes")
@@ -792,6 +809,7 @@ impl SlackTransport {
         Ok(SlackApiResponse {
             value,
             granted_scopes,
+            retry_after_seconds,
         })
     }
 
@@ -802,7 +820,8 @@ impl SlackTransport {
         body: &Value,
     ) -> Result<SlackApiResponse, RadioError> {
         let mut response = self.call_raw(method, token, body)?;
-        response.value = validate_api_response(method, response.value)?;
+        response.value =
+            validate_api_response(method, response.value, response.retry_after_seconds)?;
         Ok(response)
     }
 
@@ -821,6 +840,8 @@ impl SlackTransport {
             .header("Content-Type", "application/json; charset=utf-8")
             .send_json(body)
             .map_err(map_http_error)?;
+        validate_http_status(&response)?;
+        let retry_after_seconds = retry_after_seconds(&response)?;
         let granted_scopes = response
             .headers()
             .get("x-oauth-scopes")
@@ -842,6 +863,7 @@ impl SlackTransport {
         Ok(SlackApiResponse {
             value,
             granted_scopes,
+            retry_after_seconds,
         })
     }
 }
@@ -2879,7 +2901,11 @@ fn ensure_scope_equality<const N: usize>(
     }
 }
 
-fn validate_api_response(method: &'static str, value: Value) -> Result<Value, RadioError> {
+fn validate_api_response(
+    method: &'static str,
+    value: Value,
+    retry_after_seconds: Option<u64>,
+) -> Result<Value, RadioError> {
     if value.get("ok").and_then(Value::as_bool) == Some(true) {
         return Ok(value);
     }
@@ -2985,10 +3011,17 @@ fn validate_api_response(method: &'static str, value: Value) -> Result<Value, Ra
             "Slack API rejected the Radio operation",
         ),
     };
-    Err(provider_error(code, retryable, message))
+    if code == RadioErrorCode::ProviderRateLimit {
+        Err(rate_limit_error(message, retry_after_seconds))
+    } else {
+        Err(provider_error(code, retryable, message))
+    }
 }
 
-fn validate_history_api_response(value: Value) -> Result<Value, RadioError> {
+fn validate_history_api_response(
+    value: Value,
+    retry_after_seconds: Option<u64>,
+) -> Result<Value, RadioError> {
     if value.get("ok").and_then(Value::as_bool) == Some(true) {
         return Ok(value);
     }
@@ -3010,7 +3043,67 @@ fn validate_history_api_response(value: Value) -> Result<Value, RadioError> {
             "Slack history cannot prove continuity from the durable watermark",
         ));
     }
-    validate_api_response("conversations.replies", value)
+    validate_api_response("conversations.replies", value, retry_after_seconds)
+}
+
+fn validate_http_status(response: &ureq::http::Response<ureq::Body>) -> Result<(), RadioError> {
+    let status = response.status().as_u16();
+    let retry_after_seconds = if status == 429 {
+        retry_after_seconds(response)?
+    } else {
+        None
+    };
+    validate_http_status_code(status, retry_after_seconds)
+}
+
+fn validate_http_status_code(
+    status: u16,
+    retry_after_seconds: Option<u64>,
+) -> Result<(), RadioError> {
+    match status {
+        200..=299 => Ok(()),
+        401 | 403 => Err(provider_error(
+            RadioErrorCode::ProviderUnauthorized,
+            false,
+            "Slack rejected the HTTP authorization",
+        )),
+        429 => Err(rate_limit_error(
+            "Slack rate-limited the HTTP operation",
+            retry_after_seconds,
+        )),
+        _ => Err(provider_error(
+            RadioErrorCode::ProviderUnavailable,
+            true,
+            "Slack HTTP operation failed",
+        )),
+    }
+}
+
+fn retry_after_seconds(
+    response: &ureq::http::Response<ureq::Body>,
+) -> Result<Option<u64>, RadioError> {
+    let Some(value) = response.headers().get("retry-after") else {
+        return Ok(None);
+    };
+    parse_retry_after_seconds(value.to_str().ok())
+}
+
+fn parse_retry_after_seconds(value: Option<&str>) -> Result<Option<u64>, RadioError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let seconds = value
+        .parse::<u64>()
+        .ok()
+        .filter(|seconds| (1..=MAX_SLACK_RETRY_AFTER_SECONDS).contains(seconds))
+        .ok_or_else(|| {
+            provider_error(
+                RadioErrorCode::ProviderRateLimit,
+                false,
+                "Slack Retry-After is invalid or exceeds the local bound",
+            )
+        })?;
+    Ok(Some(seconds))
 }
 
 fn map_http_error(error: ureq::Error) -> RadioError {
@@ -3045,6 +3138,14 @@ fn interaction_error(message: &'static str) -> RadioError {
     provider_error(RadioErrorCode::ProviderInteraction, false, message)
 }
 
+fn rate_limit_error(message: &'static str, retry_after_seconds: Option<u64>) -> RadioError {
+    let error = provider_error(RadioErrorCode::ProviderRateLimit, true, message);
+    match retry_after_seconds {
+        Some(seconds) => error.with_retry_after_seconds(seconds),
+        None => error,
+    }
+}
+
 fn provider_error(code: RadioErrorCode, retryable: bool, message: &'static str) -> RadioError {
     RadioError::new(code, retryable, message)
 }
@@ -3056,8 +3157,9 @@ mod tests {
 
     use super::{
         SlackCredentials, SlackSocketFrame, ensure_scope_equality, normalize_history_messages,
-        parse_scope_header, parse_socket_frame, render_binding_root_request,
-        render_message_requests, render_steer_modal_request, validate_history_api_response,
+        parse_retry_after_seconds, parse_scope_header, parse_socket_frame,
+        render_binding_root_request, render_message_requests, render_steer_modal_request,
+        validate_api_response, validate_history_api_response, validate_http_status_code,
     };
     use crate::{
         ApprovalDecision, BoundedText, ControllerLease, ControllerRole, InboundAction,
@@ -3695,10 +3797,47 @@ mod tests {
     #[test]
     fn history_permission_and_retention_failures_have_a_non_retryable_gap_code() {
         for code in ["missing_scope", "not_in_channel", "thread_not_found"] {
-            let error =
-                validate_history_api_response(json!({"ok": false, "error": code})).unwrap_err();
+            let error = validate_history_api_response(json!({"ok": false, "error": code}), None)
+                .unwrap_err();
             assert_eq!(error.code, RadioErrorCode::ProviderGap);
             assert!(!error.retryable);
         }
+    }
+
+    #[test]
+    fn retry_after_is_bounded_and_preserved_on_rate_limits() {
+        assert_eq!(parse_retry_after_seconds(None).unwrap(), None);
+        assert_eq!(parse_retry_after_seconds(Some("1")).unwrap(), Some(1));
+        assert_eq!(parse_retry_after_seconds(Some("3600")).unwrap(), Some(3600));
+        for invalid in ["0", "3601", "later", " 5"] {
+            let error = parse_retry_after_seconds(Some(invalid)).unwrap_err();
+            assert_eq!(error.code, RadioErrorCode::ProviderRateLimit);
+            assert!(!error.retryable);
+        }
+
+        let error = validate_http_status_code(429, Some(17)).unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::ProviderRateLimit);
+        assert!(error.retryable);
+        assert_eq!(error.retry_after_seconds(), Some(17));
+
+        let error = validate_api_response(
+            "chat.postMessage",
+            json!({"ok": false, "error": "ratelimited"}),
+            Some(23),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::ProviderRateLimit);
+        assert_eq!(error.retry_after_seconds(), Some(23));
+    }
+
+    #[test]
+    fn http_statuses_keep_retryability_typed() {
+        validate_http_status_code(200, None).unwrap();
+        let unauthorized = validate_http_status_code(401, None).unwrap_err();
+        assert_eq!(unauthorized.code, RadioErrorCode::ProviderUnauthorized);
+        assert!(!unauthorized.retryable);
+        let unavailable = validate_http_status_code(503, None).unwrap_err();
+        assert_eq!(unavailable.code, RadioErrorCode::ProviderUnavailable);
+        assert!(unavailable.retryable);
     }
 }

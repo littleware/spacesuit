@@ -79,6 +79,7 @@ impl RadioErrorCode {
 pub struct RadioError {
     pub code: RadioErrorCode,
     pub retryable: bool,
+    retry_after_seconds: Option<u64>,
     message: &'static str,
 }
 
@@ -88,8 +89,20 @@ impl RadioError {
         Self {
             code,
             retryable,
+            retry_after_seconds: None,
             message,
         }
+    }
+
+    #[must_use]
+    pub const fn with_retry_after_seconds(mut self, retry_after_seconds: u64) -> Self {
+        self.retry_after_seconds = Some(retry_after_seconds);
+        self
+    }
+
+    #[must_use]
+    pub const fn retry_after_seconds(&self) -> Option<u64> {
+        self.retry_after_seconds
     }
 
     #[must_use]
