@@ -914,9 +914,23 @@ fn normalize_history_messages(
         {
             return Ok(ProviderReconciliation::Gap);
         }
+        let has_attachments = message
+            .get("files")
+            .and_then(Value::as_array)
+            .is_some_and(|files| !files.is_empty());
+        let supported_subtype = if has_attachments {
+            !message
+                .as_object()
+                .is_some_and(|value| value.contains_key("subtype"))
+                || message.get("subtype").and_then(Value::as_str) == Some("file_share")
+        } else {
+            !message
+                .as_object()
+                .is_some_and(|value| value.contains_key("subtype"))
+        };
         if message.get("type").and_then(Value::as_str) != Some("message")
             || message.get("bot_id").is_some()
-            || message.get("subtype").is_some()
+            || !supported_subtype
             || message.get("edited").is_some()
             || message.get("hidden").and_then(Value::as_bool) == Some(true)
             || message.get("user").and_then(Value::as_str) != Some(binding.owner_user_id.as_str())
@@ -1937,6 +1951,8 @@ impl SlackSocketDelivery {
             .get("event")
             .and_then(Value::as_object)
             .ok_or_else(|| malformed_provider("Slack attachment event is malformed"))?;
+        let supported_subtype = !event.contains_key("subtype")
+            || event.get("subtype").and_then(Value::as_str) == Some("file_share");
         if api_app_id != binding.provider.application_id
             || team_id != binding.provider.tenant_id
             || event.get("channel").and_then(Value::as_str)
@@ -1944,7 +1960,7 @@ impl SlackSocketDelivery {
             || event.get("thread_ts").and_then(Value::as_str)
                 != Some(binding.provider_thread_id.as_str())
             || event.contains_key("bot_id")
-            || event.contains_key("subtype")
+            || !supported_subtype
         {
             return Err(provider_error(
                 RadioErrorCode::Identity,
@@ -2851,6 +2867,7 @@ mod tests {
                 "team_id": "T123",
                 "event": {
                     "type": "message",
+                    "subtype": "file_share",
                     "user": "U123",
                     "channel": "C123",
                     "thread_ts": "1700000000.000001",
@@ -3128,6 +3145,22 @@ mod tests {
                 "thread_ts": "1700000000.000001",
                 "ts": "1700000003.000004"
             }),
+            json!({
+                "type": "message",
+                "subtype": "file_share",
+                "user": "U123",
+                "text": "owner attachment",
+                "thread_ts": "1700000000.000001",
+                "ts": "1700000004.000005",
+                "files": [{
+                    "id": "F123",
+                    "size": 12,
+                    "mimetype": "text/plain",
+                    "mode": "hosted",
+                    "is_external": false,
+                    "url_private_download": "https://files.slack.com/files-pri/T123-F123/content"
+                }]
+            }),
         ];
         let ProviderReconciliation::Complete { items, watermark } = normalize_history_messages(
             messages,
@@ -3139,16 +3172,20 @@ mod tests {
         .unwrap() else {
             panic!("contiguous history was reported as a gap");
         };
-        assert_eq!(items.len(), 2);
+        assert_eq!(items.len(), 3);
         let ProviderHistoryItem::Delivery(first) = &items[0] else {
             panic!("first history item was not a message");
         };
         let ProviderHistoryItem::Delivery(second) = &items[1] else {
             panic!("second history item was not a message");
         };
+        let ProviderHistoryItem::AttachmentIntent(attachment) = &items[2] else {
+            panic!("third history item was not an attachment");
+        };
         assert_eq!(first.message_id, id("1700000001.000002"));
         assert_eq!(second.message_id, id("1700000003.000004"));
-        assert_eq!(watermark.unwrap().message_id, id("1700000003.000004"));
+        assert_eq!(attachment.message_id, id("1700000004.000005"));
+        assert_eq!(watermark.unwrap().message_id, id("1700000004.000005"));
     }
 
     #[test]
