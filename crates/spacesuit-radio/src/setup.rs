@@ -9,7 +9,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use spacesuit_core::configuration::Digest;
 
-use crate::{ProviderIdentity, RadioError, RadioErrorCode, RadioId, RadioTimestamp};
+use crate::{
+    ProviderHealthState, ProviderIdentity, RadioError, RadioErrorCode, RadioId, RadioTimestamp,
+};
 
 pub const SLACK_DISCLOSURE_VERSION: &str = "slack-radio-plaintext-v1";
 const SETUP_VERSION: &str = "spacesuit.radio-setup/v1";
@@ -78,6 +80,12 @@ pub struct RadioServiceState {
     pub heartbeat_at: Option<RadioTimestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error_code: Option<String>,
+    #[serde(default)]
+    pub provider_state: ProviderHealthState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_state_at: Option<RadioTimestamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_retry_after_seconds: Option<u64>,
 }
 
 impl RadioHostConfiguration {
@@ -95,7 +103,10 @@ impl RadioHostConfiguration {
             start_at_login: false,
             pairing_intent: None,
             pairing: None,
-            service: RadioServiceState::default(),
+            service: RadioServiceState {
+                provider_state: ProviderHealthState::Offline,
+                ..RadioServiceState::default()
+            },
         };
         value.validate()?;
         Ok(value)
@@ -115,6 +126,14 @@ impl RadioHostConfiguration {
                 .last_error_code
                 .as_ref()
                 .is_some_and(|value| !valid_error_code(value))
+            || (!self.enabled && self.service.provider_state != ProviderHealthState::Disabled)
+            || self
+                .service
+                .provider_retry_after_seconds
+                .is_some_and(|seconds| {
+                    self.service.provider_state != ProviderHealthState::RateLimited
+                        || !(1..=3_600).contains(&seconds)
+                })
             || self.pairing_intent.as_ref().is_some_and(|intent| {
                 intent.challenge.len() != 12
                     || !intent
@@ -252,6 +271,9 @@ impl RadioHostConfiguration {
         self.service.process_id = None;
         self.service.heartbeat_at = None;
         self.service.last_error_code = None;
+        self.service.provider_state = ProviderHealthState::Connecting;
+        self.service.provider_state_at = None;
+        self.service.provider_retry_after_seconds = None;
         Ok(self.service.generation)
     }
 
@@ -273,7 +295,10 @@ impl RadioHostConfiguration {
             ));
         }
         self.service.process_id = Some(process_id);
-        self.service.heartbeat_at = Some(observed_at);
+        self.service.heartbeat_at = Some(observed_at.clone());
+        self.service.provider_state = ProviderHealthState::Connecting;
+        self.service.provider_state_at = Some(observed_at);
+        self.service.provider_retry_after_seconds = None;
         Ok(())
     }
 
@@ -298,6 +323,38 @@ impl RadioHostConfiguration {
         Ok(())
     }
 
+    pub fn record_provider_health(
+        &mut self,
+        generation: u64,
+        process_id: u32,
+        state: ProviderHealthState,
+        observed_at: RadioTimestamp,
+        error_code: Option<&str>,
+        retry_after_seconds: Option<u64>,
+    ) -> Result<(), RadioError> {
+        if generation != self.service.generation
+            || self.service.process_id != Some(process_id)
+            || !self.service.desired_running
+            || !self.enabled
+            || self.service.panic_locked
+            || state == ProviderHealthState::Disabled
+            || error_code.is_some_and(|value| !valid_error_code(value))
+            || retry_after_seconds.is_some_and(|seconds| {
+                state != ProviderHealthState::RateLimited || !(1..=3_600).contains(&seconds)
+            })
+        {
+            return Err(setup_error(
+                RadioErrorCode::Lease,
+                "Radio provider health does not hold the current local generation",
+            ));
+        }
+        self.service.provider_state = state;
+        self.service.provider_state_at = Some(observed_at);
+        self.service.provider_retry_after_seconds = retry_after_seconds;
+        self.service.last_error_code = error_code.map(str::to_owned);
+        self.validate()
+    }
+
     pub fn request_stop(&mut self) -> Result<u64, RadioError> {
         self.stop_with_state(false, self.enabled)
     }
@@ -320,6 +377,9 @@ impl RadioHostConfiguration {
         self.service.process_id = None;
         self.service.heartbeat_at = None;
         self.service.last_error_code = None;
+        self.service.provider_state = ProviderHealthState::Offline;
+        self.service.provider_state_at = None;
+        self.service.provider_retry_after_seconds = None;
     }
 
     pub fn configure_start_at_login(&mut self, enabled: bool) -> Result<(), RadioError> {
@@ -345,6 +405,14 @@ impl RadioHostConfiguration {
         self.service.process_id = None;
         self.service.heartbeat_at = None;
         self.service.last_error_code = error_code.map(str::to_owned);
+        self.service.provider_state = if !self.enabled {
+            ProviderHealthState::Disabled
+        } else if error_code == Some(RadioErrorCode::ProviderUnauthorized.as_str()) {
+            ProviderHealthState::Unauthorized
+        } else {
+            ProviderHealthState::Offline
+        };
+        self.service.provider_retry_after_seconds = None;
         self.validate()
     }
 
@@ -375,6 +443,13 @@ impl RadioHostConfiguration {
         self.service.process_id = None;
         self.service.heartbeat_at = None;
         self.service.last_error_code = None;
+        self.service.provider_state = if enabled {
+            ProviderHealthState::Offline
+        } else {
+            ProviderHealthState::Disabled
+        };
+        self.service.provider_state_at = None;
+        self.service.provider_retry_after_seconds = None;
         Ok(self.service.generation)
     }
 }
@@ -574,7 +649,7 @@ mod tests {
         RadioHostConfiguration, RadioPairingCandidate, RadioSetupStore, SLACK_DISCLOSURE_VERSION,
         setup_lock,
     };
-    use crate::{ProviderIdentity, RadioId, RadioTimestamp};
+    use crate::{ProviderHealthState, ProviderIdentity, RadioErrorCode, RadioId, RadioTimestamp};
 
     struct TestRoot(PathBuf);
 
@@ -673,6 +748,60 @@ mod tests {
         assert!(setup.request_start().is_err());
         setup.reenable(false);
         assert!(setup.request_start().unwrap() > panic_generation);
+    }
+
+    #[test]
+    fn provider_health_is_generation_fenced_bounded_and_reset_by_lifecycle() {
+        let mut setup = RadioHostConfiguration::enabled(
+            id("app-handle"),
+            id("bot-handle"),
+            SLACK_DISCLOSURE_VERSION,
+        )
+        .unwrap();
+        assert_eq!(setup.service.provider_state, ProviderHealthState::Offline);
+
+        let now = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        let generation = setup.request_start().unwrap();
+        setup
+            .record_service_process(generation, 42, now.clone())
+            .unwrap();
+        setup
+            .record_provider_health(
+                generation,
+                42,
+                ProviderHealthState::RateLimited,
+                now.clone(),
+                Some(RadioErrorCode::ProviderRateLimit.as_str()),
+                Some(17),
+            )
+            .unwrap();
+        assert_eq!(
+            setup.service.provider_state,
+            ProviderHealthState::RateLimited
+        );
+        assert_eq!(setup.service.provider_retry_after_seconds, Some(17));
+        assert!(
+            setup
+                .record_provider_health(
+                    generation,
+                    42,
+                    ProviderHealthState::Online,
+                    now.clone(),
+                    None,
+                    Some(1),
+                )
+                .is_err()
+        );
+        setup
+            .record_provider_health(generation, 42, ProviderHealthState::Online, now, None, None)
+            .unwrap();
+        assert_eq!(setup.service.provider_state, ProviderHealthState::Online);
+        assert_eq!(setup.service.provider_retry_after_seconds, None);
+
+        setup.request_stop().unwrap();
+        assert_eq!(setup.service.provider_state, ProviderHealthState::Offline);
+        setup.disable().unwrap();
+        assert_eq!(setup.service.provider_state, ProviderHealthState::Disabled);
     }
 
     #[test]

@@ -468,9 +468,10 @@ impl AcceptedProviderCapabilities {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProviderHealthState {
+    #[default]
     Disabled,
     Connecting,
     Online,
@@ -479,6 +480,22 @@ pub enum ProviderHealthState {
     DegradedGap,
     Unauthorized,
     Offline,
+}
+
+impl ProviderHealthState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Connecting => "connecting",
+            Self::Online => "online",
+            Self::RateLimited => "rate-limited",
+            Self::Reconciling => "reconciling",
+            Self::DegradedGap => "degraded-gap",
+            Self::Unauthorized => "unauthorized",
+            Self::Offline => "offline",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

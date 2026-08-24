@@ -12,11 +12,11 @@ use spacesuit_provider_docker::{
 use spacesuit_radio::{
     AcceptedDriverCompatibility, ContentKeyStore, ControllerLease, ControllerRole,
     DriverArchitecture, EncryptedSpool, LocalBindingTarget, MappedAttachmentResolver,
-    NativeCodexDriver, OsContentKeyStore, OsSlackCredentialStore, RadioBinding, RadioController,
-    RadioCore, RadioError, RadioErrorCode, RadioHostConfiguration, RadioId, RadioService,
-    RadioServiceStep, RadioSetupStore, RadioStateStore, RadioTimestamp, RadioUninstallInventory,
-    RadioUninstallScope, SlackCredentialStore, SlackCredentials, SlackPairingPoll, SlackTransport,
-    accepted_g1r_compatibility,
+    NativeCodexDriver, OsContentKeyStore, OsSlackCredentialStore, ProviderHealthState,
+    RadioBinding, RadioController, RadioCore, RadioError, RadioErrorCode, RadioHostConfiguration,
+    RadioId, RadioService, RadioServiceStep, RadioSetupStore, RadioStateStore, RadioTimestamp,
+    RadioUninstallInventory, RadioUninstallScope, SlackConnection, SlackCredentialStore,
+    SlackCredentials, SlackPairingPoll, SlackTransport, accepted_g1r_compatibility,
 };
 
 use super::{CommandError, radio_autostart, runtime};
@@ -564,12 +564,14 @@ fn service_run(generation: u64) -> Result<(), CommandError> {
 
 fn run_setup_service(generation: u64, process_id: u32) -> Result<(), RadioError> {
     let store = RadioSetupStore::open(radio_root()?)?;
-    let setup = enabled_setup(&store)?;
-    let credentials = load_credentials(&setup)?;
-    let mut connection = SlackTransport::new(credentials).connect()?;
     let mut last_heartbeat = Instant::now()
         .checked_sub(Duration::from_secs(3))
         .unwrap_or_else(Instant::now);
+    let health = ProviderHealthRecorder::new(&store, generation, process_id);
+    let Some(mut connection) = connect_slack_service(health, &mut last_heartbeat)? else {
+        return Ok(());
+    };
+    health.online()?;
     let mut retry_backoff = ProviderRetryBackoff::default();
     loop {
         if !setup_service_generation_is_current(
@@ -623,6 +625,7 @@ fn run_setup_service(generation: u64, process_id: u32) -> Result<(), RadioError>
             Err(error) => return Err(error),
         };
         if let Some(mut retry_error) = reconnect_error {
+            health.retry(retry_error.as_ref())?;
             loop {
                 let delay = retry_backoff.next_delay(retry_error.as_ref());
                 if !wait_for_provider_retry(delay, || {
@@ -635,12 +638,15 @@ fn run_setup_service(generation: u64, process_id: u32) -> Result<(), RadioError>
                 })? {
                     return Ok(());
                 }
+                health.connecting()?;
                 match connection.reconnect() {
                     Ok(()) => {
+                        health.online()?;
                         retry_backoff.reset();
                         break;
                     }
                     Err(error) if retryable_provider_failure(&error) => {
+                        health.retry(Some(&error))?;
                         retry_error = Some(error);
                     }
                     Err(error) => return Err(error),
@@ -725,7 +731,8 @@ fn prepare_radio_runtime() -> Result<PreparedRadioRuntime, CommandError> {
 }
 
 fn run_bound_service(generation: u64, process_id: u32) -> Result<(), CommandError> {
-    let setup = enabled_setup(&RadioSetupStore::open(radio_root()?)?)?;
+    let setup_store = RadioSetupStore::open(radio_root()?)?;
+    let setup = enabled_setup(&setup_store)?;
     let pairing = setup.pairing().cloned().ok_or_else(|| {
         RadioError::new(
             RadioErrorCode::Binding,
@@ -741,8 +748,13 @@ fn run_bound_service(generation: u64, process_id: u32) -> Result<(), CommandErro
         target,
     } = prepare_radio_runtime()?;
 
-    let credentials = load_credentials(&setup)?;
-    let connection = SlackTransport::new(credentials).connect()?;
+    let mut initial_heartbeat = Instant::now()
+        .checked_sub(Duration::from_secs(3))
+        .unwrap_or_else(Instant::now);
+    let health = ProviderHealthRecorder::new(&setup_store, generation, process_id);
+    let Some(connection) = connect_slack_service(health, &mut initial_heartbeat)? else {
+        return Ok(());
+    };
     if connection.identity().team_id != pairing.provider.tenant_id {
         return Err(RadioError::new(
             RadioErrorCode::Identity,
@@ -798,6 +810,7 @@ fn run_bound_service(generation: u64, process_id: u32) -> Result<(), CommandErro
     let controller =
         RadioController::restore(state_store, spool, controller_root.join("staging"), driver)?;
     let mut service = RadioService::new(controller, connection);
+    health.reconciling()?;
     let recovered = recover_bound_service(&mut service, generation, process_id)?;
     run_connected_service(&mut service, generation, process_id, recovered)
 }
@@ -811,15 +824,20 @@ where
     D: spacesuit_radio::CodexDriverPort,
 {
     let setup_store = RadioSetupStore::open(radio_root()?)?;
+    let health = ProviderHealthRecorder::new(&setup_store, generation, process_id);
     let mut last_heartbeat = Instant::now()
         .checked_sub(Duration::from_secs(3))
         .unwrap_or_else(Instant::now);
     let mut retry_backoff = ProviderRetryBackoff::default();
     let mut retry_error = match service.recover(current_timestamp()?) {
-        Ok(recovered) => return Ok(recovered),
+        Ok(recovered) => {
+            health.online()?;
+            return Ok(recovered);
+        }
         Err(error) if retryable_provider_failure(&error) => error,
         Err(error) => return Err(error.into()),
     };
+    health.retry(Some(&retry_error))?;
     loop {
         let delay = retry_backoff.next_delay(Some(&retry_error));
         if !wait_for_provider_retry(delay, || {
@@ -833,13 +851,26 @@ where
         })? {
             return Ok(0);
         }
+        health.connecting()?;
         match service.reconnect_provider() {
-            Ok(()) => match service.recover(current_timestamp()?) {
-                Ok(recovered) => return Ok(recovered),
-                Err(error) if retryable_provider_failure(&error) => retry_error = error,
-                Err(error) => return Err(error.into()),
-            },
-            Err(error) if retryable_provider_failure(&error) => retry_error = error,
+            Ok(()) => {
+                health.reconciling()?;
+                match service.recover(current_timestamp()?) {
+                    Ok(recovered) => {
+                        health.online()?;
+                        return Ok(recovered);
+                    }
+                    Err(error) if retryable_provider_failure(&error) => {
+                        health.retry(Some(&error))?;
+                        retry_error = error;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Err(error) if retryable_provider_failure(&error) => {
+                health.retry(Some(&error))?;
+                retry_error = error;
+            }
             Err(error) => return Err(error.into()),
         }
     }
@@ -855,6 +886,7 @@ where
     D: spacesuit_radio::CodexDriverPort,
 {
     let setup_store = RadioSetupStore::open(radio_root()?)?;
+    let health = ProviderHealthRecorder::new(&setup_store, generation, process_id);
     let mut last_heartbeat = Instant::now()
         .checked_sub(Duration::from_secs(3))
         .unwrap_or_else(Instant::now);
@@ -883,6 +915,7 @@ where
             continue;
         };
         eprintln!("Radio lost Slack connectivity; reconnecting.");
+        health.retry(retry_error.as_ref())?;
         loop {
             let delay = retry_backoff.next_delay(retry_error.as_ref());
             if !wait_for_provider_retry(delay, || {
@@ -896,21 +929,28 @@ where
             })? {
                 return Ok(());
             }
+            health.connecting()?;
             match service.reconnect_provider() {
-                Ok(()) => match service.recover(current_timestamp()?) {
-                    Ok(recovered) => {
-                        eprintln!(
-                            "Radio reconnected; recovered {recovered} pending Slack presentations."
-                        );
-                        retry_backoff.reset();
-                        break;
+                Ok(()) => {
+                    health.reconciling()?;
+                    match service.recover(current_timestamp()?) {
+                        Ok(recovered) => {
+                            eprintln!(
+                                "Radio reconnected; recovered {recovered} pending Slack presentations."
+                            );
+                            health.online()?;
+                            retry_backoff.reset();
+                            break;
+                        }
+                        Err(error) if retryable_provider_failure(&error) => {
+                            health.retry(Some(&error))?;
+                            retry_error = Some(error);
+                        }
+                        Err(error) => return Err(error.into()),
                     }
-                    Err(error) if retryable_provider_failure(&error) => {
-                        retry_error = Some(error);
-                    }
-                    Err(error) => return Err(error.into()),
-                },
+                }
                 Err(error) if retryable_provider_failure(&error) => {
+                    health.retry(Some(&error))?;
                     retry_error = Some(error);
                 }
                 Err(error) => return Err(error.into()),
@@ -982,6 +1022,116 @@ fn retryable_provider_failure(error: &RadioError) -> bool {
                 | RadioErrorCode::ProviderRateLimit
                 | RadioErrorCode::ProviderDelivery
         )
+}
+
+fn provider_state_for_error(error: &RadioError) -> ProviderHealthState {
+    match error.code {
+        RadioErrorCode::ProviderRateLimit => ProviderHealthState::RateLimited,
+        RadioErrorCode::ProviderUnauthorized => ProviderHealthState::Unauthorized,
+        _ => ProviderHealthState::Offline,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ProviderHealthRecorder<'a> {
+    store: &'a RadioSetupStore,
+    generation: u64,
+    process_id: u32,
+}
+
+impl<'a> ProviderHealthRecorder<'a> {
+    const fn new(store: &'a RadioSetupStore, generation: u64, process_id: u32) -> Self {
+        Self {
+            store,
+            generation,
+            process_id,
+        }
+    }
+
+    fn record(
+        self,
+        state: ProviderHealthState,
+        error: Option<&RadioError>,
+    ) -> Result<(), RadioError> {
+        let observed_at = current_timestamp()?;
+        self.store.update(|setup| {
+            setup.record_provider_health(
+                self.generation,
+                self.process_id,
+                state,
+                observed_at,
+                error.map(|value| value.code.as_str()),
+                error.and_then(RadioError::retry_after_seconds),
+            )
+        })
+    }
+
+    fn connecting(self) -> Result<(), RadioError> {
+        self.record(ProviderHealthState::Connecting, None)
+    }
+
+    fn online(self) -> Result<(), RadioError> {
+        self.record(ProviderHealthState::Online, None)
+    }
+
+    fn reconciling(self) -> Result<(), RadioError> {
+        self.record(ProviderHealthState::Reconciling, None)
+    }
+
+    fn retry(self, error: Option<&RadioError>) -> Result<(), RadioError> {
+        self.record(
+            error.map_or(ProviderHealthState::Offline, provider_state_for_error),
+            error,
+        )
+    }
+}
+
+fn retry_provider_connect<C>(
+    mut connect: impl FnMut() -> Result<C, RadioError>,
+    mut observe: impl FnMut(ProviderHealthState, Option<&RadioError>) -> Result<(), RadioError>,
+    mut wait: impl FnMut(Duration) -> Result<bool, RadioError>,
+) -> Result<Option<C>, RadioError> {
+    let mut retry_backoff = ProviderRetryBackoff::default();
+    loop {
+        observe(ProviderHealthState::Connecting, None)?;
+        match connect() {
+            Ok(connection) => return Ok(Some(connection)),
+            Err(error) if retryable_provider_failure(&error) => {
+                observe(provider_state_for_error(&error), Some(&error))?;
+                if !wait(retry_backoff.next_delay(Some(&error)))? {
+                    return Ok(None);
+                }
+            }
+            Err(error) => {
+                observe(provider_state_for_error(&error), Some(&error))?;
+                return Err(error);
+            }
+        }
+    }
+}
+
+fn connect_slack_service(
+    health: ProviderHealthRecorder<'_>,
+    last_heartbeat: &mut Instant,
+) -> Result<Option<SlackConnection>, RadioError> {
+    retry_provider_connect(
+        || {
+            let setup = enabled_setup(health.store)?;
+            let credentials = load_credentials(&setup)?;
+            SlackTransport::new(credentials).connect()
+        },
+        |state, error| health.record(state, error),
+        |delay| {
+            wait_for_provider_retry(delay, || {
+                setup_service_generation_is_current(
+                    health.store,
+                    health.generation,
+                    health.process_id,
+                    last_heartbeat,
+                )
+            })
+        },
+    )
 }
 
 fn spawn_service_process(generation: u64) -> Result<u32, RadioError> {
@@ -1141,6 +1291,14 @@ fn status() -> Result<(), RadioError> {
     };
     let observed_at = current_timestamp()?;
     let lifecycle = radio_service_lifecycle(&setup, &observed_at);
+    let state = RadioStateStore::open(root.join("controller").join("state"))?.read()?;
+    let provider_state = provider_health_state(
+        &setup,
+        &observed_at,
+        state
+            .as_ref()
+            .is_some_and(spacesuit_radio::RadioCore::reconciliation_gap),
+    );
     let login_autostart = if setup.start_at_login {
         match radio_autostart::inspect(&current_executable()?)? {
             radio_autostart::LoginAutostartState::Installed => "enabled",
@@ -1162,7 +1320,20 @@ fn status() -> Result<(), RadioError> {
             .process_id
             .map_or_else(|| "none".to_owned(), |value| value.to_string())
     );
-    let state = RadioStateStore::open(root.join("controller").join("state"))?.read()?;
+    println!(
+        "Provider {}; observed {}; retry after {}; error {}.",
+        provider_state.as_str(),
+        setup
+            .service
+            .provider_state_at
+            .as_ref()
+            .map_or("never", RadioTimestamp::as_str),
+        setup
+            .service
+            .provider_retry_after_seconds
+            .map_or_else(|| "none".to_owned(), |seconds| format!("{seconds}s")),
+        setup.service.last_error_code.as_deref().unwrap_or("none")
+    );
     if let Some(core) = state {
         let binding = core.binding();
         println!(
@@ -1224,6 +1395,30 @@ fn radio_service_lifecycle(
         "unhealthy"
     } else {
         "stopped"
+    }
+}
+
+fn provider_health_state(
+    setup: &RadioHostConfiguration,
+    observed_at: &RadioTimestamp,
+    reconciliation_gap: bool,
+) -> ProviderHealthState {
+    if !setup.enabled || setup.service.panic_locked {
+        ProviderHealthState::Disabled
+    } else if setup.service.provider_state == ProviderHealthState::Unauthorized {
+        ProviderHealthState::Unauthorized
+    } else if reconciliation_gap {
+        ProviderHealthState::DegradedGap
+    } else if !setup.service.desired_running {
+        ProviderHealthState::Offline
+    } else if setup.service.process_id.is_none() {
+        ProviderHealthState::Connecting
+    } else if !setup.service_healthy(observed_at) {
+        ProviderHealthState::Offline
+    } else if setup.service.provider_state == ProviderHealthState::Disabled {
+        ProviderHealthState::Connecting
+    } else {
+        setup.service.provider_state
     }
 }
 
@@ -1337,14 +1532,18 @@ fn credential_input_error() -> RadioError {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{collections::VecDeque, time::Duration};
 
     use clap::Parser as _;
     use spacesuit_radio::{
-        RadioError, RadioErrorCode, RadioHostConfiguration, RadioId, RadioTimestamp,
+        ProviderHealthState, RadioError, RadioErrorCode, RadioHostConfiguration, RadioId,
+        RadioTimestamp,
     };
 
-    use super::{ProviderRetryBackoff, radio_service_lifecycle};
+    use super::{
+        ProviderRetryBackoff, provider_health_state, radio_service_lifecycle,
+        retry_provider_connect,
+    };
     use crate::commands::{Cli, Command};
 
     #[test]
@@ -1469,6 +1668,135 @@ mod tests {
         assert_eq!(
             backoff.next_delay_with_sample(None, u16::MAX),
             Duration::from_secs(1)
+        );
+    }
+
+    #[test]
+    fn initial_provider_connection_retries_transient_failures_and_surfaces_state() {
+        let mut attempts = VecDeque::from([
+            Err(RadioError::new(
+                RadioErrorCode::ProviderUnavailable,
+                true,
+                "provider unavailable",
+            )),
+            Err(RadioError::new(
+                RadioErrorCode::ProviderRateLimit,
+                true,
+                "provider rate limit",
+            )
+            .with_retry_after_seconds(17)),
+            Ok(42_u8),
+        ]);
+        let mut observed = Vec::new();
+        let mut waits = Vec::new();
+        let connected = retry_provider_connect(
+            || attempts.pop_front().expect("bounded connection attempt"),
+            |state, error| {
+                observed.push((state, error.map(|value| value.code)));
+                Ok(())
+            },
+            |delay| {
+                waits.push(delay);
+                Ok(true)
+            },
+        )
+        .unwrap();
+
+        assert_eq!(connected, Some(42));
+        assert_eq!(
+            observed,
+            [
+                (ProviderHealthState::Connecting, None),
+                (
+                    ProviderHealthState::Offline,
+                    Some(RadioErrorCode::ProviderUnavailable)
+                ),
+                (ProviderHealthState::Connecting, None),
+                (
+                    ProviderHealthState::RateLimited,
+                    Some(RadioErrorCode::ProviderRateLimit)
+                ),
+                (ProviderHealthState::Connecting, None),
+            ]
+        );
+        assert!((Duration::from_millis(750)..=Duration::from_secs(1)).contains(&waits[0]));
+        assert_eq!(waits[1], Duration::from_secs(17));
+    }
+
+    #[test]
+    fn initial_provider_connection_does_not_retry_unauthorized_credentials() {
+        let mut observed = Vec::new();
+        let error = retry_provider_connect(
+            || {
+                Err::<(), _>(RadioError::new(
+                    RadioErrorCode::ProviderUnauthorized,
+                    false,
+                    "provider unauthorized",
+                ))
+            },
+            |state, error| {
+                observed.push((state, error.map(|value| value.code)));
+                Ok(())
+            },
+            |_| panic!("unauthorized connection must not wait or retry"),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.code, RadioErrorCode::ProviderUnauthorized);
+        assert_eq!(
+            observed,
+            [
+                (ProviderHealthState::Connecting, None),
+                (
+                    ProviderHealthState::Unauthorized,
+                    Some(RadioErrorCode::ProviderUnauthorized)
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn provider_health_derives_disabled_gap_and_stale_offline_states() {
+        let id = |value| RadioId::new(value).unwrap();
+        let mut setup = RadioHostConfiguration::enabled(
+            id("app-handle"),
+            id("bot-handle"),
+            spacesuit_radio::SLACK_DISCLOSURE_VERSION,
+        )
+        .unwrap();
+        let now = RadioTimestamp::new("2026-08-24T08:00:00Z").unwrap();
+        assert_eq!(
+            provider_health_state(&setup, &now, false),
+            ProviderHealthState::Offline
+        );
+
+        let generation = setup.request_start().unwrap();
+        setup
+            .record_service_process(generation, 42, now.clone())
+            .unwrap();
+        setup
+            .record_provider_health(
+                generation,
+                42,
+                ProviderHealthState::Online,
+                now.clone(),
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            provider_health_state(&setup, &now, true),
+            ProviderHealthState::DegradedGap
+        );
+        let stale = RadioTimestamp::new("2026-08-24T08:00:07Z").unwrap();
+        assert_eq!(
+            provider_health_state(&setup, &stale, false),
+            ProviderHealthState::Offline
+        );
+        setup.disable().unwrap();
+        assert_eq!(
+            provider_health_state(&setup, &now, false),
+            ProviderHealthState::Disabled
         );
     }
 }
