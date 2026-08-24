@@ -225,9 +225,11 @@ jobs:
 
           $expanded = Join-Path $env:RUNNER_TEMP 'spacesuit-windows-package'
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $expanded
-          $roots = @(Get-ChildItem -LiteralPath $expanded -Directory)
-          if ($roots.Count -ne 1) { throw 'Expected exactly one archive root.' }
-          $manifest = Get-Content -LiteralPath (Join-Path $roots[0].FullName 'release-manifest.json') -Raw |
+          $directories = @(Get-ChildItem -LiteralPath $expanded -Directory)
+          if ($directories.Count -ne 1 -or $directories[0].Name -ne 'payload') {
+            throw 'Expected the closed flat package layout and one payload directory.'
+          }
+          $manifest = Get-Content -LiteralPath (Join-Path $expanded 'release-manifest.json') -Raw |
             ConvertFrom-Json -Depth 20
           if ($manifest.schema -ne 'spacesuit.release-package/v1' -or
               $manifest.sourceRevision -ne $env:SOURCE_REVISION -or
@@ -236,7 +238,7 @@ jobs:
             throw 'Embedded release manifest identity mismatch.'
           }
           foreach ($file in $manifest.files) {
-            $path = Join-Path $roots[0].FullName ($file.path.Replace('/', '\'))
+            $path = Join-Path $expanded ($file.path.Replace('/', '\'))
             $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($digest -ne $file.sha256) { throw "Payload checksum mismatch: $($file.path)" }
           }
