@@ -113,11 +113,10 @@ or local Radio state.
 
 ## External Kubernetes targets
 
-External-target qualification is the cross-product of all five local rows with
-both:
-
-- external k3d; and
-- Azure Kubernetes Service with Linux nodes.
+External-target release qualification requires one complete external-k3d
+journey from the native Windows 10 Docker Desktop row. Live Azure Kubernetes
+Service qualification against Linux nodes is optional and is not a
+release-blocking cell.
 
 Each target result records the exact target product/server version and
 identity, configured context and namespace, API version, credential mechanism,
@@ -159,7 +158,8 @@ Each release manifest binds:
 - configuration, state, journal, machine-output, and component contract
   versions;
 - Slack Socket Mode, Web API, app manifest, and native-client versions; and
-- external target, k3d/AKS, identity, and network-enforcement versions.
+- external target, k3d and any optional AKS identity, and network-enforcement
+  versions.
 
 `codex.version: latest` resolves once for a new session. During a transient
 discovery outage, Spacesuit may use only the last previously verified exact
