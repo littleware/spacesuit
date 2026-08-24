@@ -128,14 +128,10 @@ the app-server thread or stop Slack recovery.
 ## Durable user work
 
 Dedicated workspace and Codex-session state survive detach, stop, host/runtime
-restart, and supported compute replacement. An absent container, expired pool
-lease, or missing receipt is never evidence that workspace bytes may be
-deleted.
-
-A worker lease is released only after required results are published/exported,
-its work has stopped, and its exact reset contract passes. If preservation,
-publication, ownership, or reset cannot be proven, Spacesuit quarantines the
-state or requires manual action instead of silently losing it.
+restart, and supported compute replacement. An absent container or missing
+receipt is never evidence that workspace bytes may be deleted. If preservation
+or ownership cannot be proven, Spacesuit requires manual action instead of
+silently losing state.
 
 See [environments and state](../concepts/environments-and-state.md),
 [cleanup](cleanup.md), and [state and files](../reference/state-and-files.md).

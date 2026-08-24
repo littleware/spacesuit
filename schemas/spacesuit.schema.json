@@ -2866,57 +2866,15 @@
         "controllerJournal": { "const": "durable", "default": "durable" }
       }
     },
-    "PoolQueuePolicy": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["mode", "capacity", "timeoutSeconds"],
-      "properties": {
-        "mode": { "type": "string", "enum": ["wait", "fail"] },
-        "capacity": { "type": "integer", "minimum": 0 },
-        "timeoutSeconds": { "type": "integer", "minimum": 0 }
-      }
-    },
-    "WorkerPoolConfiguration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "capacity", "leaseSeconds", "heartbeatSeconds", "idleSeconds", "queue", "resetScopes", "resources"],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "capacity": { "type": "integer", "minimum": 1 },
-        "leaseSeconds": { "type": "integer", "minimum": 1 },
-        "heartbeatSeconds": { "type": "integer", "minimum": 1 },
-        "idleSeconds": { "type": "integer", "minimum": 1 },
-        "queue": { "$ref": "#/$defs/PoolQueuePolicy" },
-        "resetScopes": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "compute", "workspace", "codex-session", "credentials",
-              "caches", "copied-input", "runtime-overlay", "service-state", "engine",
-              "registry"
-            ]
-          },
-          "minItems": 1,
-          "uniqueItems": true
-        },
-        "resources": { "$ref": "#/$defs/ResourceLimits" }
-      }
-    },
     "ConcurrencyConfiguration": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "maximumEnvironments", "maximumSessions", "maximumRuns", "pools"],
+      "required": ["enabled", "maximumEnvironments", "maximumSessions", "maximumRuns"],
       "properties": {
         "enabled": { "type": "boolean" },
         "maximumEnvironments": { "type": "integer", "minimum": 1 },
         "maximumSessions": { "type": "integer", "minimum": 1 },
-        "maximumRuns": { "type": "integer", "minimum": 1 },
-        "pools": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/WorkerPoolConfiguration" },
-          "uniqueItems": true
-        }
+        "maximumRuns": { "type": "integer", "minimum": 1 }
       }
     },
     "ResolvedHostEngineEndpointIdentity": {
@@ -3358,8 +3316,7 @@
             "enabled": false,
             "maximumEnvironments": 1,
             "maximumSessions": 1,
-            "maximumRuns": 1,
-            "pools": []
+            "maximumRuns": 1
           }
         },
         {
@@ -3447,8 +3404,7 @@
             "enabled": true,
             "maximumEnvironments": 4,
             "maximumSessions": 4,
-            "maximumRuns": 8,
-            "pools": []
+            "maximumRuns": 8
           }
         }
       ]
@@ -3458,7 +3414,7 @@
       "enum": [
         "init", "start", "open", "codex", "exec", "stop", "remove",
         "reset", "list", "status", "logs", "sync", "auth", "policy",
-        "doctor", "gc", "update", "pool", "k8s", "reconcile",
+        "doctor", "gc", "update", "k8s", "reconcile",
         "reconnect", "recreate", "checkpoint", "export", "recover",
         "follow", "wait", "cancel"
       ]

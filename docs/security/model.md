@@ -158,6 +158,8 @@ verified policy-containment verdict. A mediated endpoint is
 containment-eligible only when its native host implementation exposes closed
 typed operations, constrains every relevant operation, governs every created
 workload before start, remains inspectable, and passes current negative tests.
+Mediation is deferred in the current provider, which rejects it before
+mutation; these are the minimum criteria for a future implementation.
 Merely proxying an engine API without proving those properties does not narrow
 the grant.
 

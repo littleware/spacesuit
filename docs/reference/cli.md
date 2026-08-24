@@ -110,17 +110,16 @@ compute and caches.
 
 | Command | Purpose |
 | --- | --- |
-| `spacesuit follow` | Follow one operation, session, run, or pool lease by its stable identity. |
+| `spacesuit follow` | Follow one operation, session, or run by its stable identity. |
 | `spacesuit wait` | Wait, optionally with a positive timeout, for one named subject. |
-| `spacesuit cancel` | Cancel one exact operation, session, run, or pool lease idempotently. |
-| `spacesuit pool status` | Inspect one worker pool. |
-| `spacesuit pool acquire` | Acquire one fenced worker lease for a named holder. |
-| `spacesuit pool release` | Release one exact lease after its reset and publication contract completes. |
-| `spacesuit pool recover` | Reconcile stale or partial pool state; uncertain workers are quarantined. |
+| `spacesuit cancel` | Cancel one exact operation, session, or run idempotently. |
 
 Headless Codex uses the same accepted environment and exact official release
 pair as interactive use. JSON/JSONL output, timeouts, cancellation, signals,
 final results, and backpressure remain typed and bounded.
+
+Reusable worker pools and their command family are deferred. Concurrent work
+uses independent top-level environments.
 
 ## External Kubernetes targets
 

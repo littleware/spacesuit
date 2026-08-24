@@ -46,7 +46,7 @@ variable override for that trust decision.
 | Authentication or secret | Typed credential channel | Never through the input path |
 | Host service | Exact network route and port | Protocol-defined only |
 | Environment service on the host | Explicit ingress publication | Network only |
-| Hardware | Exact device or GPU grant | Device-defined |
+| Hardware | Exact device grant | Device-defined |
 | Host container engine | Exact allowed endpoint | Broad engine authority |
 
 V1 has no live writable host projection. Results leave through explicit,
@@ -100,18 +100,18 @@ decision. Loopback is the normal target. LAN or public binding needs its own
 explicit acknowledgement and appears as residual authority. Automatic ports
 are allocated under a lock and reported in status.
 
-## Devices, GPUs, and privilege
+## Devices and privilege
 
 Devices name an exact host device or provider identity and environment target.
-GPU grants name vendor, all or selected devices, and admitted functions.
 Privilege independently controls root behavior, `noNewPrivileges`, Linux
 capability add/drop, seccomp, user namespace, host namespaces, and a dedicated
 `SYS_PTRACE` choice.
 
-One grant never implies another. A GPU does not imply broad devices; a device
-does not imply privileged mode; privileged mode does not select a host
-namespace. When runtime realization is broader than requested, the authority
-report states that fact and the request fails if it violates the contract.
+One grant never implies another. A device does not imply privileged mode;
+privileged mode does not select a host namespace. GPU assignment is deferred;
+a nonempty GPU request fails before provider mutation. When runtime realization
+is broader than requested, the authority report states that fact and the
+request fails if it violates the contract.
 
 ## Container-engine access
 
@@ -125,13 +125,12 @@ endpoint. For the strict boundary, author `host.access: deny`, provide no host
 endpoint, and require current negative probes from every applicable workload
 origin before opening the environment.
 
-Mediated access exposes only Spacesuit's closed native operation set. No raw
-Docker transport is reachable, and each child is validated, policy-enrolled,
-externally verified, and only then started. It is not a generic socket proxy.
+Mediated access is deferred. The current provider rejects it before mutation
+or credential release and never substitutes a raw Docker transport.
 
 An environment-private engine is a separate capability with its own resources,
-durability, storage, snapshotter, registry, rootless or privileged mechanism,
-and ownership. See [Docker and registries](docker-and-registry.md).
+durability, storage, snapshotter, rootless or privileged mechanism, and
+ownership. See [Docker authority and private engines](docker-and-registry.md).
 
 ## Review checklist
 
@@ -140,7 +139,7 @@ Before opening work, review:
 - every host source and environment target;
 - snapshot versus continuing read-only visibility;
 - every credential consumer and matching route;
-- routes, publications, devices, GPUs, privilege, and engine endpoints;
+- routes, publications, devices, privilege, and engine endpoints;
 - the backend mechanism and verification evidence; and
 - residual authority from any broad grant.
 

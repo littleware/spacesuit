@@ -43,10 +43,10 @@ Every local row covers the same v1 behavior:
 - one persistent primary environment container, no persistent policy-control
   sidecar container, a departed pinned setup helper, and native host policy DNS
   and pass-through gateway components;
-- explicit host-engine raw/mediated/deny, independent private-engine allow/deny,
-  private registries, runtime security, devices, GPUs, and named sharing;
+- explicit host-engine raw/deny, independent private-engine allow/deny,
+  supported runtime security, devices, and named sharing;
 - checkpoints, diagnostics, update, rollback, recovery, reset, removal,
-  ownership-proven garbage collection, concurrency, and worker leases; and
+  ownership-proven garbage collection, and independent concurrency; and
 - opt-in Slack Radio through the official Codex app-server inside the
   environment, with official Codex Remote independently optional.
 

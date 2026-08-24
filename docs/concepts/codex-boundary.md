@@ -152,5 +152,5 @@ states, and timing metadata, not prompts, model payloads, auth values, or
 app-server frames.
 
 See [authentication and Git](../guides/auth-and-git.md),
-[headless use and worker pools](../guides/headless-and-pools.md),
+[headless use and independent environments](../guides/headless-and-pools.md),
 [machine output](../reference/machine-output.md), and [Radio](radio.md).

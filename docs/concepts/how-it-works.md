@@ -158,8 +158,9 @@ new sensitive delivery, and requires explicit recovery. It never silently
 falls back to host execution or a weaker approximation.
 
 An unrestricted raw host-engine endpoint is expanded authority and voids a
-verified policy-containment verdict. Only explicit denial or a proved mediated
-engine path can retain a narrower containment claim. Every optional workload
+verified policy-containment verdict. In the current product cut only explicit
+denial can retain a narrower containment claim; mediated access is deferred.
+Every optional workload
 created through an allowed engine must enter the governed-origin inventory and
 pass the applicable controls before it starts.
 

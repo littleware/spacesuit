@@ -458,6 +458,14 @@ mod tests {
     }
 
     #[test]
+    fn deferred_worker_pools_are_not_a_configuration_interface() {
+        let with_pool = MINIMAL.replace("  maximumRuns: 1", "  maximumRuns: 1\n  pools: []");
+        let error = ConfigurationDocument::from_yaml_bytes(with_pool.as_bytes())
+            .expect_err("deferred worker pools must remain absent from schema 1");
+        assert_eq!(error.code, ErrorCode::SchemaInvalid);
+    }
+
+    #[test]
     fn unsupported_schema_version_is_rejected() {
         let unsupported = MINIMAL.replacen("schemaVersion: \"1\"", "schemaVersion: \"2\"", 1);
         let error = ConfigurationDocument::from_yaml_bytes(unsupported.as_bytes())

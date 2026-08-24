@@ -75,10 +75,11 @@ images, layers, build caches, and default exports.
 ## Engines, devices, and privilege
 
 Raw host-engine access is an explicit broad grant to one exact endpoint and is
-reported with its real residual authority. Private engines, registries,
-devices, GPUs, root behavior, Linux capabilities, seccomp, user namespaces,
-host namespaces, and `SYS_PTRACE` are separate choices. One does not imply
-another, and a backend cannot replace an unsupported mechanism silently.
+reported with its real residual authority. Private engines, devices, root
+behavior, Linux capabilities, seccomp, user namespaces, host namespaces, and
+`SYS_PTRACE` are separate choices. One does not imply another, and a backend
+cannot replace an unsupported mechanism silently. Mediated host-engine access,
+GPU assignment, and private registries are deferred and fail before mutation.
 
 The generated initialization configuration explicitly selects raw access to
 the selected host container engine by default. Because engine control can
@@ -97,6 +98,8 @@ eligible for a narrower containment claim only when a closed typed native host
 interface constrains every exposed operation, governs every created workload
 before start, and passes current inspection and negative probes. A raw socket,
 generic authorization plugin, or proxy label proves nothing.
+The current provider has no qualifying mediated path and reports that selection
+as unsupported.
 
 ## Ownership and destructive operations
 

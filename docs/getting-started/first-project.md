@@ -117,7 +117,7 @@ Start with no more authority than the project needs:
   forwarding, credential-manager, generated, or approved command-backed
   channels with explicit consumer and lifetime;
 - list exact DNS, egress, ingress, host-service, engine, device, privilege,
-  GPU, and external-target grants; and
+  and external-target grants; and
 - name any cache import or service-network sharing explicitly.
 
 Credentials do not create routes. Routes do not create credentials. Dev
@@ -125,7 +125,8 @@ Container or Compose metadata cannot add either. Host-engine access remains an
 explicit `raw`, `mediated`, or `deny` decision whenever the engine subtree is
 active. The initialization template authors `raw` for the selected backend;
 strict projects author `deny`. Spacesuit never turns backend availability alone
-into an engine grant.
+into an engine grant. `mediated` is reserved but rejected by the current
+provider before mutation or credential release.
 
 ## 6. Review the effective policy
 
@@ -156,8 +157,8 @@ Policy DNS and hostname pass-through routing remain native host-controller
 components. A required provider cell that cannot prove this sequence fails.
 
 An explicit raw host-engine grant changes the result to expanded authority and
-voids verified policy containment. Use denial, or a separately proved closed
-typed mediated interface, when that containment verdict matters.
+voids verified policy containment. Use denial when that containment verdict
+matters in the current product cut; mediated access is deferred.
 
 ## 7. Open Codex
 
