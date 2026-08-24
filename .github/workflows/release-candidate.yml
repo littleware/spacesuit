@@ -12,7 +12,7 @@ on:
         required: true
         default: "0.149.0"
       publish_image:
-        description: Push and attest a candidate image, then build the Windows package
+        description: Push a provenance-bearing candidate image and build the unsigned Windows package precheck
         required: true
         type: boolean
         default: false
@@ -75,9 +75,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
-      attestations: write
       contents: read
-      id-token: write
       packages: write
     outputs:
       image_digest: ${{ steps.build.outputs.digest }}
@@ -127,29 +125,25 @@ jobs:
           sbom: true
           tags: ${{ steps.identity.outputs.tag }}
 
-      - name: Attest the pushed image
-        id: image-attestation
-        if: ${{ inputs.publish_image }}
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ${{ steps.identity.outputs.reference }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
-
-      - name: Create the closed image compatibility manifest
+      - name: Create the candidate image compatibility material
         id: manifest
         if: ${{ inputs.publish_image }}
         shell: bash
         env:
-          ATTESTATION_BUNDLE: ${{ steps.image-attestation.outputs.bundle-path }}
+          BUILD_METADATA: ${{ steps.build.outputs.metadata }}
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
           IMAGE_REFERENCE: ${{ steps.identity.outputs.tag }}
         run: |
           set -euo pipefail
           [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          test -f "$ATTESTATION_BUNDLE"
-          verification="sha256:$(sha256sum "$ATTESTATION_BUNDLE" | awk '{print $1}')"
           mkdir -p release
+          printf '%s' "$BUILD_METADATA" | jq -S . > release/image-build-metadata.json
+          test "$(jq -r '."containerimage.digest"' release/image-build-metadata.json)" = "$IMAGE_DIGEST"
+          jq -e '
+            has("buildx.build.provenance/linux/amd64") and
+            has("buildx.build.provenance/linux/arm64")
+          ' release/image-build-metadata.json >/dev/null
+          verification="sha256:$(sha256sum release/image-build-metadata.json | awk '{print $1}')"
           jq -n \
             --arg imageReference "$IMAGE_REFERENCE" \
             --arg imageDigest "$IMAGE_DIGEST" \
@@ -169,12 +163,14 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: image-compatibility-${{ needs.source.outputs.revision }}
-          path: release/image-compatibility-manifest.json
+          path: |
+            release/image-build-metadata.json
+            release/image-compatibility-manifest.json
           if-no-files-found: error
           retention-days: 14
 
   windows-package:
-    name: Build and verify the Windows candidate package
+    name: Build and verify the unsigned Windows package precheck
     if: ${{ inputs.publish_image }}
     needs:
       - source
@@ -182,10 +178,6 @@ jobs:
       - image
     runs-on: windows-2025
     timeout-minutes: 25
-    permissions:
-      attestations: write
-      contents: read
-      id-token: write
     steps:
       - name: Check out the frozen revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -249,15 +241,10 @@ jobs:
             if ($digest -ne $file.sha256) { throw "Payload checksum mismatch: $($file.path)" }
           }
 
-      - name: Attest the Windows archive
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/windows/*.zip
-
-      - name: Upload the Windows candidate package
+      - name: Upload the unsigned Windows package precheck
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: spacesuit-windows-${{ needs.source.outputs.revision }}
+          name: spacesuit-windows-unsigned-${{ needs.source.outputs.revision }}
           path: |
             dist/windows/*.zip
             dist/windows/*.zip.sha256
