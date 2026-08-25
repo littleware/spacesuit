@@ -577,6 +577,8 @@ pub struct DockerPrivateEnginePlan {
     pub snapshotter: Option<String>,
     pub requirements: DockerPrivateEngineRuntimeRequirements,
     pub mechanism: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_resources: Option<ResourceLimits>,
 }
 
 impl DockerPrivateEnginePlan {
@@ -602,7 +604,21 @@ impl DockerPrivateEnginePlan {
             snapshotter,
             requirements: DockerPrivateEngineRuntimeRequirements::docker_desktop_rootless_dind(),
             mechanism: Id::new("rootless-dind-shared-primary-network-v1")?,
+            runtime_resources: None,
         })
+    }
+
+    pub fn with_runtime_resources(
+        mut self,
+        runtime_resources: ResourceLimits,
+    ) -> Result<Self, HostControlError> {
+        if !docker_resource_limits_supported(&runtime_resources) {
+            return Err(HostControlError::invalid(
+                "private-engine resources are outside Docker's supported bounds",
+            ));
+        }
+        self.runtime_resources = Some(runtime_resources);
+        Ok(self)
     }
 
     pub fn validate(&self) -> Result<(), HostControlError> {
@@ -611,6 +627,10 @@ impl DockerPrivateEnginePlan {
             && self.snapshotter.as_deref().is_none_or(provider_token)
             && self.requirements.is_supported_rootless_dind()
             && self.mechanism.as_str() == "rootless-dind-shared-primary-network-v1"
+            && self
+                .runtime_resources
+                .as_ref()
+                .is_none_or(docker_resource_limits_supported)
         {
             Ok(())
         } else {
@@ -627,6 +647,17 @@ fn provider_token(value: &str) -> bool {
         && value
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || ".:_+-/".contains(character))
+}
+
+fn docker_resource_limits_supported(resources: &ResourceLimits) -> bool {
+    resources.memory_bytes >= 6 * 1024 * 1024
+        && resources.memory_bytes <= i64::MAX as u64
+        && resources.process_limit <= i64::MAX as u64
+        && resources.storage_bytes <= i64::MAX as u64
+        && resources
+            .cpu_milli
+            .checked_mul(1_000_000)
+            .is_some_and(|value| value <= i64::MAX as u64)
 }
 
 impl DockerPrivateEngineRequest {
@@ -1020,15 +1051,7 @@ impl EnsureWorkspaceRequest {
         mut self,
         runtime_resources: ResourceLimits,
     ) -> Result<Self, HostControlError> {
-        let supported = runtime_resources.memory_bytes >= 6 * 1024 * 1024
-            && runtime_resources.memory_bytes <= i64::MAX as u64
-            && runtime_resources.process_limit <= i64::MAX as u64
-            && runtime_resources.storage_bytes <= i64::MAX as u64
-            && runtime_resources
-                .cpu_milli
-                .checked_mul(1_000_000)
-                .is_some_and(|value| value <= i64::MAX as u64);
-        if !supported {
+        if !docker_resource_limits_supported(&runtime_resources) {
             return Err(HostControlError::invalid(
                 "runtime resources are outside Docker's supported bounds",
             ));

@@ -1004,7 +1004,7 @@ pub(crate) fn activate_for_project(
     let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
     let target = selected_target(&configuration)?;
     let runtime_security = configured_runtime_security(&configuration, &target)?;
-    let _ = private_engine_mechanism(&configuration)?;
+    let private_engine_plan = configured_private_engine_plan(&configuration)?;
     let local_project_root = fs::canonicalize(project_root)
         .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
     let mut secret_manager = NativeConfiguredSecretManager::default();
@@ -1170,7 +1170,7 @@ pub(crate) fn activate_for_project(
     ensure = ensure
         .with_unrestricted_network()
         .with_runtime_security(runtime_security)?;
-    ensure = configure_engine_authority(ensure, &configuration, &target)?;
+    ensure = configure_engine_authority(ensure, &configuration, &target, private_engine_plan)?;
 
     let mut journal = store.open_or_create_journal(&owner_id, &environment_id)?;
     let ensure_intent = Digest::of_json(&json!({
@@ -1771,6 +1771,7 @@ fn configure_engine_authority(
     ensure: EnsureWorkspaceRequest,
     configuration: &ConfigurationDocument,
     target: &DockerTarget,
+    private_engine_plan: Option<DockerPrivateEnginePlan>,
 ) -> Result<EnsureWorkspaceRequest, CommandError> {
     let host = match configuration.host_engine_access() {
         "deny" => DockerHostEngineRequest::deny(),
@@ -1781,16 +1782,21 @@ fn configure_engine_authority(
         _ => return Err(HostControlError::provider_contract_mismatch().into()),
     };
     match configuration.private_engine_access() {
-        "deny" => ensure
-            .with_engine_authority(
-                target,
-                DockerEngineAuthorityRequest::new(
-                    host,
-                    DockerPrivateEngineRequest::deny(),
+        "deny" => {
+            if private_engine_plan.is_some() {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            ensure
+                .with_engine_authority(
                     target,
-                )?,
-            )
-            .map_err(Into::into),
+                    DockerEngineAuthorityRequest::new(
+                        host,
+                        DockerPrivateEngineRequest::deny(),
+                        target,
+                    )?,
+                )
+                .map_err(Into::into)
+        }
         "allow" => {
             let durability = match configuration.private_engine_durability() {
                 "durable" => DockerEngineDurability::Durable,
@@ -1798,14 +1804,32 @@ fn configure_engine_authority(
                 "ephemeral" => DockerEngineDurability::Ephemeral,
                 _ => return Err(HostControlError::provider_contract_mismatch().into()),
             };
+            let plan =
+                private_engine_plan.ok_or_else(HostControlError::provider_contract_mismatch)?;
+            ensure
+                .with_private_engine(target, host, durability, plan)
+                .map_err(Into::into)
+        }
+        _ => Err(HostControlError::provider_contract_mismatch().into()),
+    }
+}
+
+fn configured_private_engine_plan(
+    configuration: &ConfigurationDocument,
+) -> Result<Option<DockerPrivateEnginePlan>, CommandError> {
+    match configuration.private_engine_access() {
+        "deny" => Ok(None),
+        "allow" => {
+            let resources = configuration
+                .private_engine_resources()
+                .ok_or_else(HostControlError::provider_contract_mismatch)?;
             let plan = DockerPrivateEnginePlan::docker_desktop_rootless_dind(
                 ContainerImage::new(PRIVATE_ENGINE_IMAGE)?,
                 PRIVATE_ENGINE_STORAGE_DRIVER,
                 Some(PRIVATE_ENGINE_SNAPSHOTTER.to_owned()),
-            )?;
-            ensure
-                .with_private_engine(target, host, durability, plan)
-                .map_err(Into::into)
+            )?
+            .with_runtime_resources(resources)?;
+            Ok(Some(plan))
         }
         _ => Err(HostControlError::provider_contract_mismatch().into()),
     }
