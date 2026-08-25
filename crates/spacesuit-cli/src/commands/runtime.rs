@@ -303,9 +303,6 @@ pub(crate) fn activate() -> Result<ActiveDockerEnvironment, CommandError> {
     )?;
     let projection_manifest = compile_projection_manifest(&configuration, &plan)?;
     let workspace = prepare_workspace(&configuration, &plan)?;
-    if workspace.local_plan().is_none() {
-        return Err(HostControlError::backend_unsupported().into());
-    }
     let environment = prepare_environment(&configuration, &plan, None)?;
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
