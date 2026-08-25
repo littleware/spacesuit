@@ -36,6 +36,16 @@ pub enum Platform {
     LinuxArm64,
 }
 
+impl Platform {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LinuxAmd64 => "linux/amd64",
+            Self::LinuxArm64 => "linux/arm64",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResourceLimits {
@@ -268,8 +278,43 @@ pub struct ImageBuildPlan {
 }
 
 impl ImageBuildPlan {
-    pub(crate) fn validate(&self) -> Result<(), EnvironmentError> {
+    pub fn validate(&self) -> Result<(), EnvironmentError> {
         schema::validate("ImageBuildPlan", self)
+    }
+
+    #[must_use]
+    pub fn build_id(&self) -> &str {
+        &self.build_id
+    }
+
+    #[must_use]
+    pub fn dockerfile(&self) -> &str {
+        &self.dockerfile
+    }
+
+    #[must_use]
+    pub fn target(&self) -> Option<&str> {
+        self.target.as_deref()
+    }
+
+    #[must_use]
+    pub const fn cache(&self) -> &BuildCachePlan {
+        &self.cache
+    }
+
+    #[must_use]
+    pub fn secret_bindings(&self) -> &[BuildChannelBinding] {
+        &self.secret_bindings
+    }
+
+    #[must_use]
+    pub fn ssh_bindings(&self) -> &[BuildChannelBinding] {
+        &self.ssh_bindings
+    }
+
+    #[must_use]
+    pub const fn resources(&self) -> &ResourceLimits {
+        &self.resources
     }
 
     pub fn canonical_digest(&self) -> Result<Digest, EnvironmentError> {

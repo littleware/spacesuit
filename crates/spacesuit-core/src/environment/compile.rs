@@ -23,6 +23,7 @@ pub struct BuildContext {
     root: PathBuf,
     source_content_identity: Digest,
     configuration_digest: Digest,
+    context_ref: Digest,
 }
 
 impl BuildContext {
@@ -42,16 +43,54 @@ impl BuildContext {
                 "a build context can bind only a custom-build configuration",
             ));
         }
+        let runtime_user = configuration
+            .resolved_value()
+            .pointer("/environment/runtime/user")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                EnvironmentError::build(
+                    "/environment/runtime/user",
+                    "custom image build requires a runtime user",
+                )
+            })?;
+        let configured_context: RawEnvironmentPath = serde_json::from_value(
+            configuration
+                .resolved_value()
+                .pointer("/environment/image/context")
+                .cloned()
+                .ok_or_else(|| {
+                    EnvironmentError::build(
+                        "/environment/image/context",
+                        "custom image build requires a context path",
+                    )
+                })?,
+        )
+        .map_err(|_| {
+            EnvironmentError::build(
+                "/environment/image/context",
+                "custom image build context could not be decoded",
+            )
+        })?;
+        let context_ref = build_context_ref(
+            &configured_context.normalized(runtime_user)?,
+            &source_content_identity,
+        )?;
         Ok(Self {
             root: root.into(),
             source_content_identity,
             configuration_digest: configuration.configuration_digest().clone(),
+            context_ref,
         })
     }
 
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    #[must_use]
+    pub fn binds(&self, plan: &ImageBuildPlan) -> bool {
+        plan.context_ref == self.context_ref.to_string()
     }
 }
 
@@ -333,16 +372,16 @@ fn compile_image(
             })?;
             let dockerfile = ContextRelativePath::parse(dockerfile)?;
             dockerfile.prove_contained(build_context.root())?;
-            let context_ref = Digest::of_json(&json!({
-                "configuredPath": context.normalized(runtime_user)?,
-                "sourceContentIdentity": &build_context.source_content_identity,
-            }))
-            .map_err(|_| {
-                EnvironmentError::build(
+            let context_ref = build_context_ref(
+                &context.normalized(runtime_user)?,
+                &build_context.source_content_identity,
+            )?;
+            if context_ref != build_context.context_ref {
+                return Err(EnvironmentError::build(
                     "/environment/image/context",
-                    "build context identity could not be canonicalized",
-                )
-            })?;
+                    "build context identity does not match the selected configuration",
+                ));
+            }
             let cache = compile_build_cache(cache, sharing, suppressed)?;
             let secret_bindings = compile_channels(secrets, true)?;
             let ssh_bindings = compile_channels(ssh, false)?;
@@ -370,6 +409,22 @@ fn compile_image(
             Ok(PreparedImage::Build(plan))
         }
     }
+}
+
+fn build_context_ref(
+    configured_path: &str,
+    source_content_identity: &Digest,
+) -> Result<Digest, EnvironmentError> {
+    Digest::of_json(&json!({
+        "configuredPath": configured_path,
+        "sourceContentIdentity": source_content_identity,
+    }))
+    .map_err(|_| {
+        EnvironmentError::build(
+            "/environment/image/context",
+            "build context identity could not be canonicalized",
+        )
+    })
 }
 
 fn compile_build_cache(
@@ -1469,20 +1524,23 @@ mod tests {
         });
         let configuration = document(&value);
         let resolved = compile_test_plan(&configuration);
-        let prepared = prepare_environment(
+        let build_context = BuildContext::bind(
             &configuration,
-            &resolved,
-            Some(
-                &BuildContext::bind(
-                    &configuration,
-                    context.path(),
-                    Digest::of_text("source-content"),
-                )
-                .unwrap(),
-            ),
+            context.path(),
+            Digest::of_text("source-content"),
         )
         .unwrap();
+        let prepared =
+            prepare_environment(&configuration, &resolved, Some(&build_context)).unwrap();
         let build = prepared.image_build_plan().unwrap();
+        assert!(build_context.binds(build));
+        let wrong_context = BuildContext::bind(
+            &configuration,
+            context.path(),
+            Digest::of_text("different-source-content"),
+        )
+        .unwrap();
+        assert!(!wrong_context.binds(build));
         let serialized = serde_json::to_string(build).unwrap();
         assert_eq!(
             build.platforms,

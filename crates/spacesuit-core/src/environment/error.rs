@@ -59,7 +59,7 @@ impl EnvironmentError {
         Self::new(EnvironmentErrorCode::ImageUnverified, field, message)
     }
 
-    pub(crate) const fn build(field: &'static str, message: &'static str) -> Self {
+    pub const fn build(field: &'static str, message: &'static str) -> Self {
         Self::new(EnvironmentErrorCode::BuildFailed, field, message)
     }
 

@@ -96,6 +96,14 @@ and SSH mounts, resource bounds, and verification. Absolute, drive, UNC,
 device, backslash, traversal, symlink-escape, and reparse-point-escape
 Dockerfile paths fail before the builder or any secret source is touched.
 
+The Docker adapter runs BuildKit against the explicitly selected Docker
+context, re-proves Dockerfile containment immediately before execution, and
+loads only the selected platform. It accepts a result only when structured
+image inspection confirms the immutable identity, Linux architecture, and
+exact build-plan binding. That immutable identity is then the image supplied
+to primary-environment creation; a prebuilt fallback is never substituted.
+An unresolved cache, secret, or SSH handle fails before Docker is invoked.
+
 Build credentials use opaque step-scoped BuildKit channels. They never appear
 in build arguments, context files, layers, image history, caches, logs,
 diagnostics, or provenance.
