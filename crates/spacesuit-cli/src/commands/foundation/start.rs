@@ -51,6 +51,8 @@ impl StartCommand {
 
     pub fn run(self) -> Result<(), CommandError> {
         let request = self.normalize();
+        let attach_project_root = std::path::absolute(&request.project_root)
+            .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
         let project_root = std::fs::canonicalize(&request.project_root)
             .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
         if !project_root.is_dir() {
@@ -59,7 +61,7 @@ impl StartCommand {
         std::env::set_current_dir(project_root)
             .map_err(|_| HostControlError::invalid("project root cannot be selected"))?;
 
-        let active = runtime::activate()?;
+        let active = runtime::activate_for_project(&attach_project_root)?;
         let resource_digest = Digest::of_json(
             &serde_json::to_value(&active.resources)
                 .expect("the typed environment resources always serialize"),

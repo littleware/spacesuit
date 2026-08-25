@@ -51,15 +51,15 @@ use zeroize::Zeroize;
 
 use crate::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
-    CodexInstallReceipt, DockerCleanupReceipt, DockerCleanupScope, DockerDaemonMode,
-    DockerDiscovery, DockerFoundationRequest, DockerFoundationResponse, DockerGpuIntent,
-    DockerHostArchitecture, DockerHostEngineAccess, DockerHostNamespace, DockerHostOperatingSystem,
-    DockerNetworkAccess, DockerNetworkedWorkspace, DockerPrivateEngineAccess,
-    DockerPrivateEnginePlan, DockerPrivateEngineResources, DockerResourceSet,
-    DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
-    DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
-    FoundationRejection, FoundationRejectionCode, InstallCodexRequest, RemoveWorkspaceRequest,
-    UncredentialedNetworkProbe,
+    CodexInstallReceipt, DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
+    DockerDaemonMode, DockerDiscovery, DockerFoundationRequest, DockerFoundationResponse,
+    DockerGpuIntent, DockerHostArchitecture, DockerHostEngineAccess, DockerHostNamespace,
+    DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
+    DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineResources,
+    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
+    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, InstallCodexRequest,
+    RemoveWorkspaceRequest, UncredentialedNetworkProbe,
 };
 
 const WORKSPACE_PATH: &str = "/workspace";
@@ -91,6 +91,9 @@ const LABEL_GPUS: &str = "dev.spacesuit.gpus";
 const LABEL_REMOTE_REF: &str = "dev.spacesuit.remote-ref";
 const LABEL_REMOTE_COMMIT: &str = "dev.spacesuit.remote-commit";
 const LABEL_ACQUISITION: &str = "dev.spacesuit.acquisition";
+const LABEL_DEVCONTAINER_ATTACH: &str = "dev.spacesuit.devcontainer-attach";
+const DEVCONTAINER_LOCAL_FOLDER_LABEL: &str = "devcontainer.local_folder";
+const DEVCONTAINER_CONFIG_FILE_LABEL: &str = "devcontainer.config_file";
 const HOST_GATEWAY_NAME: &str = "host.docker.internal";
 const HOST_ENGINE_SOURCE: &str = "/var/run/docker.sock";
 const HOST_ENGINE_DESTINATION: &str = "/run/spacesuit/host-engine/docker.sock";
@@ -5061,6 +5064,20 @@ impl DockerFoundationProvider {
             ),
         ]));
         append_labels(&mut arguments, &expected.container_labels);
+        if let Some(identity) = &expected.dev_container_attach {
+            arguments.extend(strings([
+                "--label",
+                &format!(
+                    "{DEVCONTAINER_LOCAL_FOLDER_LABEL}={}",
+                    identity.local_folder()
+                ),
+                "--label",
+                &format!(
+                    "{DEVCONTAINER_CONFIG_FILE_LABEL}={}",
+                    identity.config_file()
+                ),
+            ]));
+        }
         arguments.push(expected.image.as_str().to_owned());
         if expected.network.is_none() {
             arguments.extend(strings(["sleep", "infinity"]));
@@ -5932,6 +5949,7 @@ struct ExpectedWorkspace {
     network_access: DockerNetworkAccess,
     runtime_security: DockerRuntimeSecurityIntent,
     gpus: Vec<DockerGpuIntent>,
+    dev_container_attach: Option<DevContainerAttachIdentity>,
     target_fingerprint: Digest,
     provider_id: Id,
     volume_name: String,
@@ -6133,6 +6151,14 @@ impl ExpectedWorkspace {
                 state_volume_labels: labels_for(&common, "private-engine-state-volume"),
                 socket_volume_labels: labels_for(&common, "private-engine-socket-volume"),
             });
+        let dev_container_attach = request.dev_container_attach.clone();
+        let mut container_labels = labels_for(&common, "primary-container");
+        if let Some(identity) = &dev_container_attach {
+            container_labels.insert(
+                LABEL_DEVCONTAINER_ATTACH.to_owned(),
+                digest_json(identity)?.to_string(),
+            );
+        }
         Ok(Self {
             owner_id: request.owner_id.clone(),
             environment_id: request.environment_id.clone(),
@@ -6144,6 +6170,7 @@ impl ExpectedWorkspace {
             network_access: request.network_access,
             runtime_security: request.runtime_security.clone(),
             gpus: request.gpus.clone(),
+            dev_container_attach,
             target_fingerprint: target.fingerprint().clone(),
             provider_id,
             volume_name,
@@ -6155,7 +6182,7 @@ impl ExpectedWorkspace {
             private_engine,
             volume_labels: labels_for(&common, "workspace-volume"),
             codex_session_volume_labels: labels_for(&common, "codex-session-volume"),
-            container_labels: labels_for(&common, "primary-container"),
+            container_labels,
             helper_labels: labels_for(&common, "workspace-initializer"),
             codex_session_helper_labels: labels_for(&common, "codex-session-initializer"),
         })
@@ -6243,6 +6270,10 @@ impl ExpectedWorkspace {
                 &observed.config.labels,
                 &self.container_labels,
                 exact_creation,
+            )
+            && dev_container_attach_matches(
+                &observed.config.labels,
+                self.dev_container_attach.as_ref(),
             )
     }
 
@@ -6756,6 +6787,45 @@ fn labels_match(
         })
 }
 
+fn dev_container_attach_matches(
+    labels: &BTreeMap<String, String>,
+    expected: Option<&DevContainerAttachIdentity>,
+) -> bool {
+    match expected {
+        Some(identity) => {
+            labels
+                .get(DEVCONTAINER_LOCAL_FOLDER_LABEL)
+                .map(String::as_str)
+                == Some(identity.local_folder())
+                && labels
+                    .get(DEVCONTAINER_CONFIG_FILE_LABEL)
+                    .map(String::as_str)
+                    == Some(identity.config_file())
+        }
+        None => {
+            !labels.contains_key(DEVCONTAINER_LOCAL_FOLDER_LABEL)
+                && !labels.contains_key(DEVCONTAINER_CONFIG_FILE_LABEL)
+        }
+    }
+}
+
+fn recorded_dev_container_attach_matches(labels: &BTreeMap<String, String>) -> bool {
+    match (
+        labels.get(DEVCONTAINER_LOCAL_FOLDER_LABEL),
+        labels.get(DEVCONTAINER_CONFIG_FILE_LABEL),
+        labels.get(LABEL_DEVCONTAINER_ATTACH),
+    ) {
+        (None, None, None) => true,
+        (Some(local_folder), Some(config_file), Some(recorded_digest)) => {
+            DevContainerAttachIdentity::from_label_values(local_folder.clone(), config_file.clone())
+                .ok()
+                .and_then(|identity| digest_json(&identity).ok())
+                .is_some_and(|digest| digest.as_str() == recorded_digest)
+        }
+        _ => false,
+    }
+}
+
 fn recorded_labels_match(
     recorded: &DockerResourceSet,
     labels: &BTreeMap<String, String>,
@@ -6782,7 +6852,9 @@ fn recorded_labels_match(
         _ => false,
     };
     let remote_len = usize::from(labels.contains_key(LABEL_REMOTE_REF)) * 2;
-    let expected_len = base_len + remote_len;
+    let attach_label = labels.get(LABEL_DEVCONTAINER_ATTACH);
+    let attach_len = usize::from(resource_kind == "primary-container" && attach_label.is_some());
+    let expected_len = base_len + remote_len + attach_len;
     let fixed = [
         (LABEL_OWNER, recorded.owner_id.as_str()),
         (LABEL_ENVIRONMENT, recorded.environment_id.as_str()),
@@ -6795,6 +6867,11 @@ fn recorded_labels_match(
     ];
     labels.len() == expected_len
         && remote_resolution_is_valid
+        && if resource_kind == "primary-container" {
+            attach_label.is_none_or(|value| Digest::try_from(value.clone()).is_ok())
+        } else {
+            attach_label.is_none()
+        }
         && fixed
             .iter()
             .all(|(key, value)| labels.get(*key).is_some_and(|actual| actual == value))
@@ -6911,6 +6988,7 @@ fn recorded_matches_container(
             target,
             "primary-container",
         )
+        || !recorded_dev_container_attach_matches(&observed.config.labels)
     {
         return false;
     }
@@ -8192,23 +8270,23 @@ mod tests {
     };
 
     use crate::{
-        ContainerImage, DockerCleanupScope, DockerEngineAuthorityRequest, DockerEngineDurability,
-        DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent,
-        DockerGpuSelection, DockerGpuVendor, DockerHostEngineEndpointIdentity,
-        DockerHostEngineRequest, DockerHostNamespace, DockerPrivateEnginePlan,
-        DockerPrivateEngineRequest, DockerProduct, DockerRuntimeSecurityIntent,
-        DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureWorkspaceRequest,
-        FoundationRejectionCode, RemoveWorkspaceRequest,
+        ContainerImage, DevContainerAttachIdentity, DockerCleanupScope,
+        DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationRequest,
+        DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
+        DockerGpuVendor, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
+        DockerHostNamespace, DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
+        DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
+        EnsureWorkspaceRequest, FoundationRejectionCode, RemoveWorkspaceRequest,
     };
 
     use super::{
         CommandOutput, CommandRunner, ContainerConfig, ContainerHostConfig, ContainerMount,
         ContainerNetworkSettings, ContainerObservation, ContainerState, DockerFoundationProvider,
         ExpectedWorkspace, ObservedAppServer, RequestMetadata, VolumeObservation, codex_home_path,
-        docker_host_path_argument, parse_app_servers, parse_default_remote_resolution,
-        parse_explicit_remote_resolution, parse_result_file_stat, parse_result_names,
-        parse_snapshotter, radio_result_child_path, radio_result_path, remote_ref_name,
-        same_engine_platform,
+        dev_container_attach_matches, docker_host_path_argument, parse_app_servers,
+        parse_default_remote_resolution, parse_explicit_remote_resolution, parse_result_file_stat,
+        parse_result_names, parse_snapshotter, radio_result_child_path, radio_result_path,
+        recorded_dev_container_attach_matches, remote_ref_name, same_engine_platform,
     };
 
     #[test]
@@ -8469,6 +8547,57 @@ mod tests {
             workspace,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn primary_container_binds_exact_dev_container_discovery_labels() {
+        let plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        #[cfg(target_os = "windows")]
+        let project_root = std::path::Path::new(r"D:\Projects\Project One");
+        #[cfg(not(target_os = "windows"))]
+        let project_root = std::path::Path::new("/Users/developer/Project One");
+        let identity = DevContainerAttachIdentity::for_project_root(project_root).unwrap();
+        let request = ensure_request(PreparedWorkspace::Local(plan.clone()))
+            .with_dev_container_attach(identity.clone());
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(plan.workspace_id()).unwrap(),
+            super::digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+        let mut labels = expected.container_labels.clone();
+        labels.insert(
+            super::DEVCONTAINER_LOCAL_FOLDER_LABEL.to_owned(),
+            identity.local_folder().to_owned(),
+        );
+        labels.insert(
+            super::DEVCONTAINER_CONFIG_FILE_LABEL.to_owned(),
+            identity.config_file().to_owned(),
+        );
+
+        assert!(dev_container_attach_matches(
+            &labels,
+            expected.dev_container_attach.as_ref()
+        ));
+        assert!(recorded_dev_container_attach_matches(&labels));
+        labels.insert(
+            super::DEVCONTAINER_CONFIG_FILE_LABEL.to_owned(),
+            format!("{}-wrong", identity.config_file()),
+        );
+        assert!(!dev_container_attach_matches(
+            &labels,
+            expected.dev_container_attach.as_ref()
+        ));
+        assert!(!recorded_dev_container_attach_matches(&labels));
     }
 
     fn metadata() -> RequestMetadata {
