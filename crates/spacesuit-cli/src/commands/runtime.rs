@@ -233,6 +233,11 @@ pub(crate) struct InstalledCodex {
     pub release: String,
 }
 
+pub(crate) struct AcceptedCodexRuntime {
+    pub runtime_digest: Digest,
+    pub release: String,
+}
+
 #[derive(Default)]
 struct NativeConfiguredSecretManager {
     cache: BTreeMap<(String, String), SecretBytes>,
@@ -1403,6 +1408,132 @@ pub(crate) fn activate_for_project(
         authentication,
         operation_record,
     })
+}
+
+/// Reopen the exact accepted environment for a Radio service restart.
+/// Recompiling here would create a new plan from fresh provider observations;
+/// a changed plan requires an explicit local rebind instead.
+pub(crate) fn restore_accepted_radio_environment(
+    expected_project_id: &str,
+    expected_environment_id: &str,
+    expected_primary_container_id: &str,
+    expected_plan_fingerprint: &Digest,
+) -> Result<(ActiveDockerEnvironment, AcceptedCodexRuntime), CommandError> {
+    let project_root = std::env::current_dir()
+        .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
+    let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
+    if !configuration.radio_enabled() {
+        return Err(
+            HostControlError::invalid("the accepted environment no longer enables Radio").into(),
+        );
+    }
+    let owner_id = Id::new(configuration.project_id())?;
+    let environment_id = Id::new(expected_environment_id)?;
+    if owner_id.as_str() != expected_project_id {
+        return Err(
+            HostControlError::invalid("the accepted Radio project identity has changed").into(),
+        );
+    }
+
+    let target = selected_target(&configuration)?;
+    let store = OperationsStore::for_current_user()?;
+    let state = store
+        .read_environment(&owner_id, &environment_id)?
+        .ok_or_else(|| {
+            HostControlError::invalid("the accepted Radio environment is unavailable")
+        })?;
+    let operation_record = load_docker_operation_record(&store, &state)?;
+    if state.lifecycle != LifecycleState::Ready
+        || state.plan_fingerprint.as_ref() != Some(expected_plan_fingerprint)
+        || operation_record.configuration_digest != *configuration.configuration_digest()
+        || operation_record.plan_fingerprint != *expected_plan_fingerprint
+        || operation_record.target != target
+        || operation_record
+            .resources
+            .container_ownership
+            .resource_id
+            .as_str()
+            != expected_primary_container_id
+        || !operation_record.resources.running
+    {
+        return Err(HostControlError::invalid(
+            "the accepted Radio environment or plan has changed",
+        )
+        .into());
+    }
+
+    let mut provider = DockerFoundationProvider::new(target.clone());
+    let (discovery, _) = discover(&mut provider, &target)?;
+    let discovery_digest = Digest::of_json(
+        &serde_json::to_value(&discovery)
+            .expect("a typed Docker discovery result always serializes"),
+    )?;
+    let backend = state.backend.as_ref().ok_or_else(|| {
+        HostControlError::invalid("the accepted Radio backend record is unavailable")
+    })?;
+    let runtime_name = match discovery.runtime.product {
+        DockerProduct::DockerDesktop => "docker-desktop",
+        DockerProduct::OrbStack => "orbstack",
+    };
+    if backend.verdict != CompatibilityVerdict::Compatible
+        || backend.runtime_name.as_str() != runtime_name
+        || backend.runtime_version != discovery.runtime.version
+        || backend.target_fingerprint != *target.fingerprint()
+        || backend.evidence.record_digest != discovery_digest
+    {
+        return Err(
+            HostControlError::invalid("the accepted Radio backend facts have changed").into(),
+        );
+    }
+
+    let codex = state.codex.as_ref().ok_or_else(|| {
+        HostControlError::invalid("the accepted Radio Codex runtime is unavailable")
+    })?;
+    if codex.verdict != CompatibilityVerdict::Compatible
+        || codex.native_client_version != codex.environment_runtime_version
+    {
+        return Err(
+            HostControlError::invalid("the accepted Radio Codex runtime is incompatible").into(),
+        );
+    }
+    let accepted_codex = AcceptedCodexRuntime {
+        runtime_digest: codex.environment_runtime_digest.clone(),
+        release: codex.environment_runtime_version.clone(),
+    };
+
+    let mut journal = store.open_or_create_journal(&owner_id, &environment_id)?;
+    let inspect_intent = Digest::of_json(&json!({
+        "kind": "restore-radio-environment",
+        "plan": expected_plan_fingerprint,
+        "resources": &operation_record.resources,
+    }))?;
+    let response = invoke_foundation(
+        &mut provider,
+        &mut journal,
+        &format!(
+            "restore-radio-environment-{}",
+            &expected_plan_fingerprint.as_str()[7..31]
+        ),
+        inspect_intent,
+        DockerFoundationRequest::Inspect(operation_record.resources.clone()),
+    )?;
+    if workspace_response(response)? != operation_record.resources {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+
+    let active = ActiveDockerEnvironment {
+        provider,
+        resources: operation_record.resources.clone(),
+        journal,
+        store,
+        state,
+        host_architecture: discovery.runtime.host_architecture,
+        radio_enabled: true,
+        codex_version: configuration.codex_version().to_owned(),
+        authentication: None,
+        operation_record,
+    };
+    Ok((active, accepted_codex))
 }
 
 fn prior_replaceable_compute_ownership(
