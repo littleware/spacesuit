@@ -48,6 +48,28 @@ pub struct RemoteWorkspaceIntent {
 }
 
 impl RemoteWorkspaceIntent {
+    pub fn new(
+        workspace_id: impl Into<String>,
+        remote: GitRemote,
+        credential_handle: Option<String>,
+        requested_ref: Option<WorkspaceRef>,
+        submodules: bool,
+        lfs: bool,
+    ) -> Result<Self, WorkspaceError> {
+        let workspace_id = workspace_id.into();
+        validate_id(&workspace_id, "/workspace/workspaceId")?;
+        if let Some(reference) = &requested_ref {
+            reference.validate()?;
+        }
+        Ok(Self {
+            workspace_id,
+            repository: RepositoryIdentity::new(remote, credential_handle)?,
+            requested_ref,
+            submodules,
+            lfs,
+        })
+    }
+
     #[must_use]
     pub fn workspace_id(&self) -> &str {
         &self.workspace_id
@@ -61,6 +83,16 @@ impl RemoteWorkspaceIntent {
     #[must_use]
     pub fn requested_ref(&self) -> Option<&WorkspaceRef> {
         self.requested_ref.as_ref()
+    }
+
+    #[must_use]
+    pub const fn submodules(&self) -> bool {
+        self.submodules
+    }
+
+    #[must_use]
+    pub const fn lfs(&self) -> bool {
+        self.lfs
     }
 
     pub fn resolve(
@@ -110,6 +142,21 @@ impl RemoteRefResolution {
             commit,
             source,
         })
+    }
+
+    #[must_use]
+    pub fn selected(&self) -> &WorkspaceRef {
+        &self.selected
+    }
+
+    #[must_use]
+    pub fn commit(&self) -> &str {
+        &self.commit
+    }
+
+    #[must_use]
+    pub const fn source(&self) -> RefSource {
+        self.source
     }
 }
 
@@ -186,13 +233,14 @@ pub fn prepare_workspace(
             if let Some(handle) = &credential_handle {
                 validate_id(handle, "/workspace/repository/credential/id")?;
             }
-            Ok(PreparedWorkspace::Remote(RemoteWorkspaceIntent {
+            Ok(PreparedWorkspace::Remote(RemoteWorkspaceIntent::new(
                 workspace_id,
-                repository: RepositoryIdentity::new(repository.remote, credential_handle)?,
-                requested_ref: reference,
+                repository.remote,
+                credential_handle,
+                reference,
                 submodules,
                 lfs,
-            }))
+            )?))
         }
     }
 }
@@ -343,5 +391,7 @@ mod tests {
         for value in ["https://other.test/repo", "user@host:repo", "../main"] {
             assert!(WorkspaceRef::new(WorkspaceRefKind::Branch, value).is_err());
         }
+        assert!(WorkspaceRef::new(WorkspaceRefKind::RemoteRef, "changes/42").is_err());
+        assert!(WorkspaceRef::new(WorkspaceRefKind::RemoteRef, "refs/changes/42/head").is_ok());
     }
 }

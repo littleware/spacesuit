@@ -252,8 +252,11 @@ impl WorkspaceRef {
                     && self.value.len() <= 20
                     && self.value.bytes().all(|byte| byte.is_ascii_digit())
             }
-            WorkspaceRefKind::Branch | WorkspaceRefKind::Tag | WorkspaceRefKind::RemoteRef => {
+            WorkspaceRefKind::Branch | WorkspaceRefKind::Tag => {
                 valid_git_ref(&self.value, self.kind == WorkspaceRefKind::Branch)
+            }
+            WorkspaceRefKind::RemoteRef => {
+                self.value.starts_with("refs/") && valid_git_ref(&self.value, false)
             }
         };
         if valid {

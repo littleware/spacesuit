@@ -41,7 +41,11 @@ use spacesuit_core::{
         AuthenticationMaterialization, AuthenticationSnapshot, MaterializationReceipt,
         OpaqueHandle, RefreshDecision, SecretBytes,
     },
-    workspace::{ResolvedWorkspaceCreation, WorkspaceContract},
+    workspace::{
+        GitRemoteKind, PreparedWorkspace, RefSource, RemoteRefResolution, RemoteWorkspaceIntent,
+        RepositoryIdentity, ResolvedWorkspaceCreation, WorkspaceContract, WorkspacePlan,
+        WorkspaceRef, WorkspaceRefKind,
+    },
 };
 use zeroize::Zeroize;
 
@@ -84,6 +88,9 @@ const LABEL_ENGINE_AUTHORITY: &str = "dev.spacesuit.engine-authority";
 const LABEL_PRIVATE_ENGINE_PLAN: &str = "dev.spacesuit.private-engine-plan";
 const LABEL_RUNTIME_SECURITY: &str = "dev.spacesuit.runtime-security";
 const LABEL_GPUS: &str = "dev.spacesuit.gpus";
+const LABEL_REMOTE_REF: &str = "dev.spacesuit.remote-ref";
+const LABEL_REMOTE_COMMIT: &str = "dev.spacesuit.remote-commit";
+const LABEL_ACQUISITION: &str = "dev.spacesuit.acquisition";
 const HOST_GATEWAY_NAME: &str = "host.docker.internal";
 const HOST_ENGINE_SOURCE: &str = "/var/run/docker.sock";
 const HOST_ENGINE_DESTINATION: &str = "/run/spacesuit/host-engine/docker.sock";
@@ -1931,6 +1938,232 @@ impl DockerFoundationProvider {
         self.ensure_workspace_mode(metadata, request, None)
     }
 
+    fn prepare_workspace_for_ensure(
+        &mut self,
+        metadata: &RequestMetadata,
+        request: &EnsureWorkspaceRequest,
+        networked: bool,
+    ) -> Result<WorkspacePreparation, ProviderFailure> {
+        match &request.workspace {
+            PreparedWorkspace::Local(plan) => {
+                if !matches!(
+                    plan.creation(),
+                    ResolvedWorkspaceCreation::LocalOnly { initial_branch }
+                        if initial_branch == "main"
+                ) {
+                    return Ok(WorkspacePreparation::Rejected(Handled::rejected(
+                        FoundationRejectionCode::DkrContractMismatch,
+                        "a pre-resolved remote cannot replace the configured workspace intent",
+                    )));
+                }
+                Ok(WorkspacePreparation::Ready {
+                    plan: plan.clone(),
+                    remote: None,
+                })
+            }
+            PreparedWorkspace::Remote(intent) => {
+                if let Some(rejection) = remote_acquisition_rejection(
+                    request,
+                    intent.repository(),
+                    intent.submodules(),
+                    intent.lfs(),
+                    networked,
+                ) {
+                    return Ok(WorkspacePreparation::Rejected(rejection));
+                }
+                let workspace_id = match Id::new(intent.workspace_id()) {
+                    Ok(workspace_id) => workspace_id,
+                    Err(_) => {
+                        return Ok(WorkspacePreparation::Rejected(Handled::rejected(
+                            FoundationRejectionCode::DkrContractMismatch,
+                            "workspace identity cannot be represented by the foundational provider",
+                        )));
+                    }
+                };
+                let volume_name = resource_name(
+                    "workspace",
+                    &request.owner_id,
+                    &request.environment_id,
+                    &workspace_id,
+                );
+                let resolution = match self.observe_volume(&volume_name) {
+                    Ok(Some(volume)) => {
+                        match remote_resolution_from_labels(intent, &volume.labels) {
+                            Some(resolution) => resolution,
+                            None => {
+                                return Ok(WorkspacePreparation::Rejected(Handled::rejected(
+                                    FoundationRejectionCode::DkrOwnershipMismatch,
+                                    "the existing workspace volume has no valid acquisition resolution",
+                                )));
+                            }
+                        }
+                    }
+                    Ok(None) => {
+                        match self.resolve_remote_ref(metadata, request, intent, &workspace_id)? {
+                            RemoteResolutionAttempt::Ready(resolution) => resolution,
+                            RemoteResolutionAttempt::Rejected(rejection) => {
+                                return Ok(WorkspacePreparation::Rejected(*rejection));
+                            }
+                        }
+                    }
+                    Err(ObservationIssue::Mismatch) => {
+                        return Ok(WorkspacePreparation::Rejected(Handled::rejected(
+                            FoundationRejectionCode::DkrOwnershipMismatch,
+                            "the existing workspace volume cannot be inspected exactly",
+                        )));
+                    }
+                    Err(ObservationIssue::Failure(failure)) => return Err(failure),
+                };
+                let plan = match intent.resolve(resolution.clone()) {
+                    Ok(plan) => plan,
+                    Err(_) => {
+                        return Ok(WorkspacePreparation::Rejected(Handled::rejected(
+                            FoundationRejectionCode::DkrContractMismatch,
+                            "the acquired ref does not match the configured workspace selector",
+                        )));
+                    }
+                };
+                Ok(WorkspacePreparation::Ready {
+                    plan,
+                    remote: Some(RemoteAcquisition {
+                        repository: intent.repository().clone(),
+                        resolution,
+                    }),
+                })
+            }
+        }
+    }
+
+    fn resolve_remote_ref(
+        &mut self,
+        metadata: &RequestMetadata,
+        request: &EnsureWorkspaceRequest,
+        intent: &RemoteWorkspaceIntent,
+        workspace_id: &Id,
+    ) -> Result<RemoteResolutionAttempt, ProviderFailure> {
+        if let Some(reference) = intent.requested_ref()
+            && reference.kind() == WorkspaceRefKind::Commit
+        {
+            let resolution =
+                RemoteRefResolution::new(reference.clone(), reference.value(), RefSource::Authored)
+                    .map_err(|_| provider_contract())?;
+            return Ok(RemoteResolutionAttempt::Ready(resolution));
+        }
+
+        let helper_name = resource_name(
+            "workspace-resolver",
+            &request.owner_id,
+            &request.environment_id,
+            workspace_id,
+        );
+        if self.container_exists(&helper_name)? {
+            return Ok(RemoteResolutionAttempt::Rejected(Box::new(
+                Handled::rejected(
+                    FoundationRejectionCode::DkrOwnershipMismatch,
+                    "an earlier workspace resolver remains and requires reconciliation",
+                ),
+            )));
+        }
+        let acquisition_digest = Digest::of_json(&json!({
+            "workspaceId": intent.workspace_id(),
+            "repository": intent.repository(),
+            "requestedRef": intent.requested_ref(),
+            "submodules": intent.submodules(),
+            "lfs": intent.lfs(),
+        }))
+        .map_err(|_| provider_contract())?;
+        let labels = remote_resolver_labels(
+            &self.target,
+            metadata,
+            request,
+            workspace_id,
+            &acquisition_digest,
+        );
+        let mut arguments = strings([
+            "container",
+            "run",
+            "--rm",
+            "--pull",
+            "never",
+            "--name",
+            helper_name.as_str(),
+            "--network",
+            "bridge",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,nodev,size=67108864",
+            "--user",
+            request.runtime_user.as_str(),
+            "--env",
+            "HOME=/tmp",
+            "--env",
+            "GIT_TERMINAL_PROMPT=0",
+            "--env",
+            "GIT_LFS_SKIP_SMUDGE=1",
+            "--env",
+            "GIT_CONFIG_NOSYSTEM=1",
+            "--env",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+        ]);
+        append_labels(&mut arguments, &labels);
+        arguments.extend(strings([
+            "--entrypoint",
+            "git",
+            request.image.as_str(),
+            "-c",
+            "http.followRedirects=false",
+            "ls-remote",
+        ]));
+        let remote = intent.repository().canonical_remote().url();
+        if let Some(reference) = intent.requested_ref() {
+            arguments.push("--exit-code".to_owned());
+            arguments.push(remote.to_owned());
+            let Some(remote_ref) = remote_ref_name(reference) else {
+                return Ok(RemoteResolutionAttempt::Rejected(Box::new(
+                    Handled::rejected(
+                        FoundationRejectionCode::DkrContractMismatch,
+                        "the selected remote ref is not an exact repository-local ref",
+                    ),
+                )));
+            };
+            arguments.push(remote_ref.clone());
+            if reference.kind() == WorkspaceRefKind::Tag {
+                arguments.push(format!("{remote_ref}^{{}}"));
+            }
+        } else {
+            arguments.extend(strings(["--symref", "--exit-code", remote, "HEAD"]));
+        }
+        let outcome = self.docker(arguments)?;
+        if self.container_exists(&helper_name)? {
+            return Err(uncertain());
+        }
+        if outcome.exit_code != Some(0) {
+            return Ok(RemoteResolutionAttempt::Rejected(Box::new(
+                Handled::rejected(
+                    FoundationRejectionCode::DkrArtifactIntegrity,
+                    "the configured public remote or ref could not be resolved",
+                ),
+            )));
+        }
+        let resolution = match intent.requested_ref() {
+            Some(reference) => parse_explicit_remote_resolution(&outcome.stdout, reference),
+            None => parse_default_remote_resolution(&outcome.stdout),
+        };
+        match resolution {
+            Some(resolution) => Ok(RemoteResolutionAttempt::Ready(resolution)),
+            None => Ok(RemoteResolutionAttempt::Rejected(Box::new(
+                Handled::rejected(
+                    FoundationRejectionCode::DkrArtifactIntegrity,
+                    "the configured remote returned no unambiguous commit for the selected ref",
+                ),
+            ))),
+        }
+    }
+
     fn ensure_workspace_mode(
         &mut self,
         metadata: &RequestMetadata,
@@ -2010,17 +2243,16 @@ impl DockerFoundationProvider {
                 "a verified restricted network plan requires the exact restrictive runtime-security baseline",
             ));
         }
-        let Some(plan) = request.workspace.local_plan() else {
-            return Ok(Handled::unsupported(
-                FoundationRejectionCode::DkrCapabilityUnsupported,
-                "remote workspace acquisition is deferred until its credential and network packages",
-            ));
-        };
-        let valid_contract = serde_json::to_value(plan)
+        let (plan, remote) =
+            match self.prepare_workspace_for_ensure(metadata, &request, networked.is_some())? {
+                WorkspacePreparation::Ready { plan, remote } => (plan, remote),
+                WorkspacePreparation::Rejected(rejection) => return Ok(rejection),
+            };
+        let valid_contract = serde_json::to_value(&plan)
             .ok()
             .and_then(|value| WorkspaceContract::from_json(value).ok())
             .is_some_and(
-                |contract| matches!(contract, WorkspaceContract::Plan(validated) if validated == *plan),
+                |contract| matches!(contract, WorkspaceContract::Plan(validated) if validated == plan),
             );
         if !valid_contract {
             return Ok(Handled::rejected(
@@ -2028,15 +2260,10 @@ impl DockerFoundationProvider {
                 "workspace plan does not match the frozen workspace contract",
             ));
         }
-        if plan.runtime_path() != WORKSPACE_PATH
-            || !matches!(
-                plan.creation(),
-                ResolvedWorkspaceCreation::LocalOnly { initial_branch } if initial_branch == "main"
-            )
-        {
+        if plan.runtime_path() != WORKSPACE_PATH {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrContractMismatch,
-                "WP-005 accepts only the frozen local-only workspace plan",
+                "the workspace plan does not use the frozen runtime path",
             ));
         }
         let workspace_id = match Id::new(plan.workspace_id()) {
@@ -2048,7 +2275,7 @@ impl DockerFoundationProvider {
                 ));
             }
         };
-        let plan_digest = digest_json(plan)?;
+        let plan_digest = digest_json(&plan)?;
         let expected = if let Some(networked) = networked {
             ExpectedWorkspace::new_networked(
                 &self.target,
@@ -2056,6 +2283,15 @@ impl DockerFoundationProvider {
                 networked,
                 workspace_id,
                 plan_digest,
+            )?
+        } else if let Some(remote) = &remote {
+            ExpectedWorkspace::new_remote(
+                &self.target,
+                metadata,
+                &request,
+                workspace_id,
+                plan_digest,
+                remote.resolution.clone(),
             )?
         } else {
             ExpectedWorkspace::new(&self.target, metadata, &request, workspace_id, plan_digest)?
@@ -2100,6 +2336,12 @@ impl DockerFoundationProvider {
                 "the primary container exists without both proven durable volumes",
             ));
         }
+        if codex_session_volume_exists && !volume_exists {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrOwnershipMismatch,
+                "the Codex session volume exists without its proven workspace volume",
+            ));
+        }
         if container_exists && expected.network.is_some() && !network_exists {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrOwnershipMismatch,
@@ -2140,6 +2382,34 @@ impl DockerFoundationProvider {
                 Err(ObservationIssue::Failure(_)) => return Err(uncertain()),
             }
         };
+
+        if self.container_exists(&expected.helper_name)? {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrOwnershipMismatch,
+                "an earlier workspace initializer remains and requires reconciliation",
+            ));
+        }
+        if self.container_exists(&expected.codex_session_helper_name)? {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrOwnershipMismatch,
+                "an earlier Codex session initializer remains and requires reconciliation",
+            ));
+        }
+        if let Some(remote) = &remote
+            && !codex_session_volume_exists
+        {
+            if reused_durable_volume {
+                if !self.remote_workspace_matches(&expected, remote)? {
+                    return Ok(Handled::rejected(
+                        FoundationRejectionCode::DkrArtifactIntegrity,
+                        "the preserved staging workspace does not match its resolved acquisition",
+                    ));
+                }
+            } else {
+                self.initialize_remote_git(&expected, remote)?;
+            }
+        }
+
         let reused_codex_session_volume = if codex_session_volume_exists {
             match self.observe_volume(&expected.codex_session_volume_name) {
                 Ok(Some(volume)) if expected.codex_session_volume_matches(&volume, false) => true,
@@ -2191,19 +2461,9 @@ impl DockerFoundationProvider {
             }
         }
 
-        if self.container_exists(&expected.helper_name)? {
-            return Ok(Handled::rejected(
-                FoundationRejectionCode::DkrOwnershipMismatch,
-                "an earlier workspace initializer remains and requires reconciliation",
-            ));
+        if remote.is_none() {
+            self.initialize_local_git(&expected)?;
         }
-        if self.container_exists(&expected.codex_session_helper_name)? {
-            return Ok(Handled::rejected(
-                FoundationRejectionCode::DkrOwnershipMismatch,
-                "an earlier Codex session initializer remains and requires reconciliation",
-            ));
-        }
-        self.initialize_local_git(&expected)?;
         self.initialize_codex_session(&expected)?;
         self.create_primary_container(&expected)?;
         if let Some(private_engine) = &expected.private_engine {
@@ -4397,6 +4657,281 @@ impl DockerFoundationProvider {
         self.successful_docker(arguments, true).map(|_| ())
     }
 
+    fn initialize_remote_git(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        remote: &RemoteAcquisition,
+    ) -> Result<(), ProviderFailure> {
+        let url = remote.repository.canonical_remote().url();
+        self.remote_git(
+            expected,
+            "bridge",
+            strings([
+                "clone",
+                "--no-local",
+                "--origin",
+                "origin",
+                "--no-checkout",
+                "--no-recurse-submodules",
+                url,
+                WORKSPACE_PATH,
+            ]),
+            true,
+        )?;
+
+        let selected = remote.resolution.selected();
+        let (fetch_source, fetch_destination) = match selected.kind() {
+            WorkspaceRefKind::Commit => (selected.value().to_owned(), None),
+            WorkspaceRefKind::Branch => (
+                remote_ref_name(selected).ok_or_else(provider_contract)?,
+                Some(format!("refs/remotes/origin/{}", selected.value())),
+            ),
+            WorkspaceRefKind::Tag => (
+                remote_ref_name(selected).ok_or_else(provider_contract)?,
+                Some(format!("refs/tags/{}", selected.value())),
+            ),
+            WorkspaceRefKind::RemoteRef | WorkspaceRefKind::PullRequest => (
+                remote_ref_name(selected).ok_or_else(provider_contract)?,
+                Some("refs/spacesuit/acquired".to_owned()),
+            ),
+        };
+        let fetch_spec = fetch_destination.as_ref().map_or_else(
+            || fetch_source.clone(),
+            |destination| format!("+{fetch_source}:{destination}"),
+        );
+        self.remote_git(
+            expected,
+            "bridge",
+            strings([
+                "-C",
+                WORKSPACE_PATH,
+                "fetch",
+                "--force",
+                "--no-recurse-submodules",
+                "origin",
+                fetch_spec.as_str(),
+            ]),
+            true,
+        )?;
+
+        let fetched = fetch_destination.as_deref().unwrap_or("FETCH_HEAD");
+        let fetched_commit = self.remote_git(
+            expected,
+            "none",
+            strings([
+                "-C",
+                WORKSPACE_PATH,
+                "rev-parse",
+                "--verify",
+                &format!("{fetched}^{{commit}}"),
+            ]),
+            false,
+        )?;
+        if trim_ascii(&fetched_commit.stdout) != remote.resolution.commit().as_bytes() {
+            return Err(uncertain());
+        }
+
+        match selected.kind() {
+            WorkspaceRefKind::Branch => {
+                self.remote_git(
+                    expected,
+                    "none",
+                    strings([
+                        "-C",
+                        WORKSPACE_PATH,
+                        "checkout",
+                        "--force",
+                        "-B",
+                        selected.value(),
+                        remote.resolution.commit(),
+                    ]),
+                    true,
+                )?;
+                self.remote_git(
+                    expected,
+                    "none",
+                    strings([
+                        "-C",
+                        WORKSPACE_PATH,
+                        "branch",
+                        &format!("--set-upstream-to=origin/{}", selected.value()),
+                        selected.value(),
+                    ]),
+                    true,
+                )?;
+            }
+            WorkspaceRefKind::Tag
+            | WorkspaceRefKind::Commit
+            | WorkspaceRefKind::RemoteRef
+            | WorkspaceRefKind::PullRequest => {
+                self.remote_git(
+                    expected,
+                    "none",
+                    strings([
+                        "-C",
+                        WORKSPACE_PATH,
+                        "checkout",
+                        "--detach",
+                        "--force",
+                        remote.resolution.commit(),
+                    ]),
+                    true,
+                )?;
+            }
+        }
+        if matches!(
+            selected.kind(),
+            WorkspaceRefKind::RemoteRef | WorkspaceRefKind::PullRequest
+        ) {
+            self.remote_git(
+                expected,
+                "none",
+                strings([
+                    "-C",
+                    WORKSPACE_PATH,
+                    "update-ref",
+                    "-d",
+                    "refs/spacesuit/acquired",
+                ]),
+                true,
+            )?;
+        }
+        if self.remote_workspace_matches(expected, remote)? {
+            Ok(())
+        } else {
+            Err(uncertain())
+        }
+    }
+
+    fn remote_workspace_matches(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        remote: &RemoteAcquisition,
+    ) -> Result<bool, ProviderFailure> {
+        let head = self.remote_git(
+            expected,
+            "none",
+            strings([
+                "-C",
+                WORKSPACE_PATH,
+                "rev-parse",
+                "--verify",
+                "HEAD^{commit}",
+            ]),
+            false,
+        );
+        let Ok(head) = head else {
+            return Ok(false);
+        };
+        if trim_ascii(&head.stdout) != remote.resolution.commit().as_bytes() {
+            return Ok(false);
+        }
+        let origin = self.remote_git(
+            expected,
+            "none",
+            strings(["-C", WORKSPACE_PATH, "remote", "get-url", "origin"]),
+            false,
+        );
+        let Ok(origin) = origin else {
+            return Ok(false);
+        };
+        if trim_ascii(&origin.stdout) != remote.repository.canonical_remote().url().as_bytes() {
+            return Ok(false);
+        }
+        if remote.resolution.selected().kind() == WorkspaceRefKind::Branch {
+            let branch = self.remote_git(
+                expected,
+                "none",
+                strings(["-C", WORKSPACE_PATH, "symbolic-ref", "--short", "HEAD"]),
+                false,
+            );
+            let Ok(branch) = branch else {
+                return Ok(false);
+            };
+            if trim_ascii(&branch.stdout) != remote.resolution.selected().value().as_bytes() {
+                return Ok(false);
+            }
+        }
+        let status = self.remote_git(
+            expected,
+            "none",
+            strings([
+                "-C",
+                WORKSPACE_PATH,
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+            ]),
+            false,
+        );
+        Ok(status.is_ok_and(|outcome| trim_ascii(&outcome.stdout).is_empty()))
+    }
+
+    fn remote_git(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        network: &str,
+        argv: Vec<String>,
+        may_have_mutated: bool,
+    ) -> Result<CommandOutput, ProviderFailure> {
+        let mut arguments = strings([
+            "container",
+            "run",
+            "--rm",
+            "--pull",
+            "never",
+            "--name",
+            expected.helper_name.as_str(),
+            "--network",
+            network,
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,nodev,size=67108864",
+            "--user",
+            expected.runtime_user.as_str(),
+            "--env",
+            "HOME=/tmp",
+            "--env",
+            "GIT_TERMINAL_PROMPT=0",
+            "--env",
+            "GIT_LFS_SKIP_SMUDGE=1",
+            "--env",
+            "GIT_CONFIG_NOSYSTEM=1",
+            "--env",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+            "--mount",
+            &volume_mount(&expected.volume_name),
+        ]);
+        append_labels(&mut arguments, &expected.helper_labels);
+        arguments.extend(strings([
+            "--entrypoint",
+            "git",
+            expected.image.as_str(),
+            "-c",
+            "http.followRedirects=false",
+        ]));
+        arguments.extend(argv);
+        let outcome = self.docker(arguments).map_err(|mut failure| {
+            failure.may_have_mutated = may_have_mutated;
+            failure
+        })?;
+        if self.container_exists(&expected.helper_name)? {
+            return Err(uncertain());
+        }
+        if outcome.exit_code == Some(0) {
+            Ok(outcome)
+        } else {
+            Err(ProviderFailure {
+                retryable: !may_have_mutated,
+                may_have_mutated,
+            })
+        }
+    }
+
     fn initialize_codex_session(
         &mut self,
         expected: &ExpectedWorkspace,
@@ -5366,6 +5901,25 @@ impl Handled {
     }
 }
 
+enum WorkspacePreparation {
+    Ready {
+        plan: WorkspacePlan,
+        remote: Option<RemoteAcquisition>,
+    },
+    Rejected(Handled),
+}
+
+enum RemoteResolutionAttempt {
+    Ready(RemoteRefResolution),
+    Rejected(Box<Handled>),
+}
+
+#[derive(Clone)]
+struct RemoteAcquisition {
+    repository: RepositoryIdentity,
+    resolution: RemoteRefResolution,
+}
+
 #[derive(Clone)]
 struct ExpectedWorkspace {
     owner_id: Id,
@@ -5423,7 +5977,34 @@ impl ExpectedWorkspace {
         workspace_id: Id,
         plan_digest: Digest,
     ) -> Result<Self, ProviderFailure> {
-        Self::new_internal(target, metadata, request, workspace_id, plan_digest, None)
+        Self::new_internal(
+            target,
+            metadata,
+            request,
+            workspace_id,
+            plan_digest,
+            None,
+            None,
+        )
+    }
+
+    fn new_remote(
+        target: &DockerTarget,
+        metadata: &RequestMetadata,
+        request: &EnsureWorkspaceRequest,
+        workspace_id: Id,
+        plan_digest: Digest,
+        resolution: RemoteRefResolution,
+    ) -> Result<Self, ProviderFailure> {
+        Self::new_internal(
+            target,
+            metadata,
+            request,
+            workspace_id,
+            plan_digest,
+            Some(resolution),
+            None,
+        )
     }
 
     fn new_networked(
@@ -5444,6 +6025,7 @@ impl ExpectedWorkspace {
             &request.workspace,
             workspace_id,
             plan_digest,
+            None,
             Some((
                 policy_digest,
                 request.plans.publications.requests.clone(),
@@ -5458,6 +6040,7 @@ impl ExpectedWorkspace {
         request: &EnsureWorkspaceRequest,
         workspace_id: Id,
         plan_digest: Digest,
+        remote_resolution: Option<RemoteRefResolution>,
         network: Option<(
             Digest,
             Vec<spacesuit_core::network_control::RequestedPublication>,
@@ -5495,7 +6078,14 @@ impl ExpectedWorkspace {
             &workspace_id,
         );
         let provider_id = provider_id(target)?;
-        let common = common_labels(target, metadata, request, &workspace_id, &plan_digest);
+        let common = common_labels(
+            target,
+            metadata,
+            request,
+            &workspace_id,
+            &plan_digest,
+            remote_resolution.as_ref(),
+        );
         let network = network.map(
             |(policy_digest, publications, supervisor_identity_digest)| {
                 let name = resource_name(
@@ -5775,14 +6365,165 @@ impl ExpectedPrivateEngine {
     }
 }
 
+fn remote_acquisition_rejection(
+    request: &EnsureWorkspaceRequest,
+    repository: &RepositoryIdentity,
+    submodules: bool,
+    lfs: bool,
+    networked: bool,
+) -> Option<Handled> {
+    if repository.credential_handle().is_some() {
+        return Some(Handled::unsupported(
+            FoundationRejectionCode::DkrCapabilityUnsupported,
+            "authenticated Git acquisition requires the configured credential projection",
+        ));
+    }
+    if repository.canonical_remote().kind() == GitRemoteKind::Ssh {
+        return Some(Handled::unsupported(
+            FoundationRejectionCode::DkrCapabilityUnsupported,
+            "SSH Git acquisition requires selected key and known-host projections",
+        ));
+    }
+    if submodules || lfs {
+        return Some(Handled::unsupported(
+            FoundationRejectionCode::DkrCapabilityUnsupported,
+            "submodule and Git LFS acquisition require their governed source projections",
+        ));
+    }
+    if networked || request.network_access != DockerNetworkAccess::Unrestricted {
+        return Some(Handled::unsupported(
+            FoundationRejectionCode::DkrCapabilityUnsupported,
+            "public Git acquisition requires an explicitly enabled bounded acquisition path",
+        ));
+    }
+    None
+}
+
+fn remote_resolution_from_labels(
+    intent: &RemoteWorkspaceIntent,
+    labels: &BTreeMap<String, String>,
+) -> Option<RemoteRefResolution> {
+    let selected: WorkspaceRef = serde_json::from_str(labels.get(LABEL_REMOTE_REF)?).ok()?;
+    let source = if intent.requested_ref().is_some() {
+        RefSource::Authored
+    } else {
+        RefSource::AdvertisedDefault
+    };
+    RemoteRefResolution::new(selected, labels.get(LABEL_REMOTE_COMMIT)?.clone(), source).ok()
+}
+
+fn remote_ref_name(reference: &WorkspaceRef) -> Option<String> {
+    match reference.kind() {
+        WorkspaceRefKind::Branch => Some(format!("refs/heads/{}", reference.value())),
+        WorkspaceRefKind::Tag => Some(format!("refs/tags/{}", reference.value())),
+        WorkspaceRefKind::RemoteRef if reference.value().starts_with("refs/") => {
+            Some(reference.value().to_owned())
+        }
+        WorkspaceRefKind::PullRequest => Some(format!("refs/pull/{}/head", reference.value())),
+        WorkspaceRefKind::Commit | WorkspaceRefKind::RemoteRef => None,
+    }
+}
+
+fn parse_default_remote_resolution(output: &[u8]) -> Option<RemoteRefResolution> {
+    let mut branch = None;
+    let mut commit = None;
+    for (value, name) in git_remote_records(output)? {
+        if name != "HEAD" {
+            continue;
+        }
+        if let Some(reference) = value.strip_prefix("ref: refs/heads/") {
+            branch = Some(reference.to_owned());
+        } else {
+            commit = Some(value.to_owned());
+        }
+    }
+    RemoteRefResolution::new(
+        WorkspaceRef::new(WorkspaceRefKind::Branch, branch?).ok()?,
+        commit?,
+        RefSource::AdvertisedDefault,
+    )
+    .ok()
+}
+
+fn parse_explicit_remote_resolution(
+    output: &[u8],
+    selected: &WorkspaceRef,
+) -> Option<RemoteRefResolution> {
+    let remote_ref = remote_ref_name(selected)?;
+    let peeled = format!("{remote_ref}^{{}}");
+    let mut direct = None;
+    let mut dereferenced = None;
+    for (value, name) in git_remote_records(output)? {
+        if name == remote_ref {
+            direct = Some(value.to_owned());
+        } else if name == peeled {
+            dereferenced = Some(value.to_owned());
+        }
+    }
+    let commit = if selected.kind() == WorkspaceRefKind::Tag {
+        dereferenced.or(direct)?
+    } else {
+        direct?
+    };
+    RemoteRefResolution::new(selected.clone(), commit, RefSource::Authored).ok()
+}
+
+fn git_remote_records(output: &[u8]) -> Option<Vec<(&str, &str)>> {
+    let text = std::str::from_utf8(output).ok()?;
+    text.lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| line.trim_end_matches('\r').split_once('\t'))
+        .collect()
+}
+
+fn remote_resolver_labels(
+    target: &DockerTarget,
+    metadata: &RequestMetadata,
+    request: &EnsureWorkspaceRequest,
+    workspace_id: &Id,
+    acquisition_digest: &Digest,
+) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        (LABEL_OWNER.to_owned(), request.owner_id.to_string()),
+        (
+            LABEL_ENVIRONMENT.to_owned(),
+            request.environment_id.to_string(),
+        ),
+        (LABEL_WORKSPACE.to_owned(), workspace_id.to_string()),
+        (LABEL_NONCE.to_owned(), request.creation_nonce.to_string()),
+        (LABEL_TARGET.to_owned(), target.fingerprint().to_string()),
+        (LABEL_IMAGE.to_owned(), request.image.as_str().to_owned()),
+        (
+            LABEL_RUNTIME_USER.to_owned(),
+            request.runtime_user.to_string(),
+        ),
+        (LABEL_PLAN.to_owned(), acquisition_digest.to_string()),
+        (LABEL_ACQUISITION.to_owned(), acquisition_digest.to_string()),
+        (LABEL_INTENT.to_owned(), metadata.intent_digest.to_string()),
+        (
+            LABEL_OPERATION.to_owned(),
+            metadata.operation_id.to_string(),
+        ),
+        (
+            LABEL_IDEMPOTENCY.to_owned(),
+            metadata.idempotency_key.to_string(),
+        ),
+        (
+            LABEL_RESOURCE_KIND.to_owned(),
+            "workspace-resolver".to_owned(),
+        ),
+    ])
+}
+
 fn common_labels(
     target: &DockerTarget,
     metadata: &RequestMetadata,
     request: &EnsureWorkspaceRequest,
     workspace_id: &Id,
     plan_digest: &Digest,
+    remote_resolution: Option<&RemoteRefResolution>,
 ) -> BTreeMap<String, String> {
-    BTreeMap::from([
+    let mut labels = BTreeMap::from([
         (LABEL_OWNER.to_owned(), request.owner_id.to_string()),
         (
             LABEL_ENVIRONMENT.to_owned(),
@@ -5830,7 +6571,19 @@ fn common_labels(
             LABEL_IDEMPOTENCY.to_owned(),
             metadata.idempotency_key.to_string(),
         ),
-    ])
+    ]);
+    if let Some(resolution) = remote_resolution {
+        labels.insert(
+            LABEL_REMOTE_REF.to_owned(),
+            serde_json::to_string(resolution.selected())
+                .expect("a typed workspace ref is canonical JSON"),
+        );
+        labels.insert(
+            LABEL_REMOTE_COMMIT.to_owned(),
+            resolution.commit().to_owned(),
+        );
+    }
+    labels
 }
 
 fn gpu_intents_are_valid(gpus: &[DockerGpuIntent]) -> bool {
@@ -6010,11 +6763,26 @@ fn recorded_labels_match(
     resource_kind: &str,
 ) -> bool {
     let labels = spacesuit_labels(labels);
-    let expected_len = if resource_kind == "environment-network" {
+    let base_len = if resource_kind == "environment-network" {
         17
     } else {
         16
     };
+    let remote_resolution_is_valid = match (
+        labels.get(LABEL_REMOTE_REF),
+        labels.get(LABEL_REMOTE_COMMIT),
+    ) {
+        (None, None) => true,
+        (Some(reference), Some(commit)) => serde_json::from_str::<WorkspaceRef>(reference)
+            .ok()
+            .and_then(|reference| {
+                RemoteRefResolution::new(reference, commit.clone(), RefSource::Authored).ok()
+            })
+            .is_some(),
+        _ => false,
+    };
+    let remote_len = usize::from(labels.contains_key(LABEL_REMOTE_REF)) * 2;
+    let expected_len = base_len + remote_len;
     let fixed = [
         (LABEL_OWNER, recorded.owner_id.as_str()),
         (LABEL_ENVIRONMENT, recorded.environment_id.as_str()),
@@ -6026,6 +6794,7 @@ fn recorded_labels_match(
         (LABEL_RESOURCE_KIND, resource_kind),
     ];
     labels.len() == expected_len
+        && remote_resolution_is_valid
         && fixed
             .iter()
             .all(|(key, value)| labels.get(*key).is_some_and(|actual| actual == value))
@@ -7416,7 +8185,10 @@ mod tests {
         configuration::Digest,
         host_control::Id,
         projections::{AuthenticationSnapshot, SecretBytes},
-        workspace::{PreparedWorkspace, WorkspacePlan},
+        workspace::{
+            GitRemote, GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, WorkspacePlan,
+            WorkspaceRef, WorkspaceRefKind,
+        },
     };
 
     use crate::{
@@ -7433,8 +8205,10 @@ mod tests {
         CommandOutput, CommandRunner, ContainerConfig, ContainerHostConfig, ContainerMount,
         ContainerNetworkSettings, ContainerObservation, ContainerState, DockerFoundationProvider,
         ExpectedWorkspace, ObservedAppServer, RequestMetadata, VolumeObservation, codex_home_path,
-        docker_host_path_argument, parse_app_servers, parse_result_file_stat, parse_result_names,
-        parse_snapshotter, radio_result_child_path, radio_result_path, same_engine_platform,
+        docker_host_path_argument, parse_app_servers, parse_default_remote_resolution,
+        parse_explicit_remote_resolution, parse_result_file_stat, parse_result_names,
+        parse_snapshotter, radio_result_child_path, radio_result_path, remote_ref_name,
+        same_engine_platform,
     };
 
     #[test]
@@ -7867,7 +8641,7 @@ mod tests {
     }
 
     #[test]
-    fn remote_acquisition_is_unsupported_before_any_docker_call() {
+    fn pre_resolved_remote_is_rejected_before_any_docker_call() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mut provider = DockerFoundationProvider::with_runner(
             target(),
@@ -7890,6 +8664,110 @@ mod tests {
                 if value.code == FoundationRejectionCode::DkrContractMismatch
         ));
         assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn remote_acquisition_requires_an_explicit_network_before_any_docker_call() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(RecordingRunner(Arc::clone(&calls))),
+        );
+        let intent = RemoteWorkspaceIntent::new(
+            "workspace-1",
+            GitRemote::parse(GitRemoteKind::Https, "https://example.test/owner/repo.git").unwrap(),
+            None,
+            Some(WorkspaceRef::new(WorkspaceRefKind::Branch, "main").unwrap()),
+            false,
+            false,
+        )
+        .unwrap();
+        let response = provider
+            .invoke(ProviderRequest {
+                operation_id: Id::new("operation-1").unwrap(),
+                idempotency_key: Id::new("idempotency-1").unwrap(),
+                intent_digest: Digest::of_text("intent"),
+                payload: DockerFoundationRequest::EnsureWorkspace(ensure_request(
+                    PreparedWorkspace::Remote(intent),
+                )),
+            })
+            .unwrap();
+        assert_eq!(response.status, ProviderStatus::Unsupported);
+        assert!(matches!(
+            response.payload,
+            DockerFoundationResponse::Rejected(value)
+                if value.code == FoundationRejectionCode::DkrCapabilityUnsupported
+        ));
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ssh_acquisition_requires_its_projections_before_any_docker_call() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(RecordingRunner(Arc::clone(&calls))),
+        );
+        let intent = RemoteWorkspaceIntent::new(
+            "workspace-1",
+            GitRemote::parse(GitRemoteKind::Ssh, "git@example.test:owner/repo.git").unwrap(),
+            None,
+            Some(WorkspaceRef::new(WorkspaceRefKind::Branch, "main").unwrap()),
+            false,
+            false,
+        )
+        .unwrap();
+        let request = ensure_request(PreparedWorkspace::Remote(intent)).with_unrestricted_network();
+        let response = provider
+            .invoke(ProviderRequest {
+                operation_id: Id::new("operation-1").unwrap(),
+                idempotency_key: Id::new("idempotency-1").unwrap(),
+                intent_digest: Digest::of_text("intent"),
+                payload: DockerFoundationRequest::EnsureWorkspace(request),
+            })
+            .unwrap();
+        assert_eq!(response.status, ProviderStatus::Unsupported);
+        assert!(matches!(
+            response.payload,
+            DockerFoundationResponse::Rejected(value)
+                if value.code == FoundationRejectionCode::DkrCapabilityUnsupported
+        ));
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn remote_resolution_parsers_require_the_exact_advertised_ref() {
+        let default = parse_default_remote_resolution(
+            b"ref: refs/heads/main\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n",
+        )
+        .unwrap();
+        assert_eq!(default.selected().kind(), WorkspaceRefKind::Branch);
+        assert_eq!(default.selected().value(), "main");
+        assert_eq!(default.commit(), "0123456789abcdef0123456789abcdef01234567");
+
+        let tag = WorkspaceRef::new(WorkspaceRefKind::Tag, "v1.0.0").unwrap();
+        let resolved = parse_explicit_remote_resolution(
+            b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/tags/v1.0.0\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\trefs/tags/v1.0.0^{}\n",
+            &tag,
+        )
+        .unwrap();
+        assert_eq!(
+            resolved.commit(),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        );
+        assert!(
+            parse_explicit_remote_resolution(
+                b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/tags/other\n",
+                &tag,
+            )
+            .is_none()
+        );
+
+        let pull_request = WorkspaceRef::new(WorkspaceRefKind::PullRequest, "184").unwrap();
+        assert_eq!(
+            remote_ref_name(&pull_request).as_deref(),
+            Some("refs/pull/184/head")
+        );
     }
 
     #[test]

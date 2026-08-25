@@ -34,7 +34,10 @@ use spacesuit_core::{
         supervise_child,
     },
     projections::{AuthenticationSnapshot, RefreshDecision, SecretBytes, SourceVersion},
-    workspace::{PreparedWorkspace, WorkspacePlan},
+    workspace::{
+        GitRemote, GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, WorkspacePlan,
+        WorkspaceRef, WorkspaceRefKind,
+    },
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, ContainerImage, DockerCleanupReceipt,
@@ -346,6 +349,234 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     drop(journal);
     cleanup.finish();
     fs::remove_dir_all(journal_directory).unwrap();
+}
+
+#[test]
+#[ignore = "requires the WP-005 image, public Git source, exact commit, and selected Docker context"]
+fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
+    let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT")
+        .expect("SPACESUIT_WP005_DOCKER_CONTEXT is required");
+    let image = ContainerImage::new(
+        std::env::var("SPACESUIT_WP005_DOCKER_IMAGE")
+            .expect("SPACESUIT_WP005_DOCKER_IMAGE is required"),
+    )
+    .unwrap();
+    let remote = std::env::var("SPACESUIT_WP005_PUBLIC_REMOTE")
+        .expect("SPACESUIT_WP005_PUBLIC_REMOTE is required");
+    let branch = std::env::var("SPACESUIT_WP005_PUBLIC_BRANCH")
+        .expect("SPACESUIT_WP005_PUBLIC_BRANCH is required");
+    let commit = std::env::var("SPACESUIT_WP005_PUBLIC_COMMIT")
+        .expect("SPACESUIT_WP005_PUBLIC_COMMIT is required");
+    let requested_ref = match std::env::var("SPACESUIT_WP005_PUBLIC_REF_MODE").as_deref() {
+        Ok("default") => None,
+        Ok("explicit") | Err(_) => {
+            Some(WorkspaceRef::new(WorkspaceRefKind::Branch, &branch).unwrap())
+        }
+        Ok(value) => panic!("unsupported SPACESUIT_WP005_PUBLIC_REF_MODE {value}"),
+    };
+    let serial = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let owner = Id::new(format!("wp005-remote-{serial}")).unwrap();
+    let environment = Id::new("environment-1").unwrap();
+    let nonce = Id::new("creation-1").unwrap();
+    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let mut cleanup = OwnedCleanup::new(context.clone(), owner.clone(), nonce.clone());
+    let temporary = temporary_directory(serial);
+    fs::create_dir(&temporary).unwrap();
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let intent = RemoteWorkspaceIntent::new(
+        "workspace-remote",
+        GitRemote::parse(GitRemoteKind::Https, &remote).unwrap(),
+        None,
+        requested_ref,
+        false,
+        false,
+    )
+    .unwrap();
+    let request = EnsureWorkspaceRequest::new(
+        owner,
+        environment,
+        nonce,
+        image.clone(),
+        "developer",
+        PreparedWorkspace::Remote(intent),
+    )
+    .unwrap()
+    .with_unrestricted_network();
+    let mut provider = DockerFoundationProvider::new(target.clone());
+    let resources = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "ensure-remote-1",
+        "ensure-public-remote",
+        DockerFoundationRequest::EnsureWorkspace(request.clone()),
+    ));
+    cleanup.track(&resources);
+    let started = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "start-remote-1",
+        "start-public-remote",
+        DockerFoundationRequest::Start(resources),
+    ));
+    assert_eq!(
+        trim_exec(exec(
+            &mut provider,
+            &mut journal,
+            "remote-origin",
+            started.clone(),
+            ["git", "remote", "get-url", "origin"],
+        )),
+        remote.as_bytes()
+    );
+    assert_eq!(
+        trim_exec(exec(
+            &mut provider,
+            &mut journal,
+            "remote-head",
+            started.clone(),
+            ["git", "rev-parse", "HEAD"],
+        )),
+        commit.as_bytes()
+    );
+    assert_eq!(
+        trim_exec(exec(
+            &mut provider,
+            &mut journal,
+            "remote-branch",
+            started.clone(),
+            ["git", "symbolic-ref", "--short", "HEAD"],
+        )),
+        branch.as_bytes()
+    );
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "remote-dirty",
+            started.clone(),
+            ["touch", "/workspace/wp005-remote-dirty"],
+        )
+        .exit_code,
+        Some(0)
+    );
+    let stopped = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "stop-remote-1",
+        "stop-public-remote",
+        DockerFoundationRequest::Stop(started),
+    ));
+    drop(provider);
+
+    let mut provider = DockerFoundationProvider::new(target);
+    let reused = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "ensure-remote-2",
+        "ensure-public-remote",
+        DockerFoundationRequest::EnsureWorkspace(request),
+    ));
+    assert_eq!(reused.volume_ownership, stopped.volume_ownership);
+    let restarted = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "start-remote-2",
+        "restart-public-remote",
+        DockerFoundationRequest::Start(reused),
+    ));
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "remote-dirty-preserved",
+            restarted.clone(),
+            ["test", "-f", "/workspace/wp005-remote-dirty"],
+        )
+        .exit_code,
+        Some(0)
+    );
+    let stopped = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "stop-remote-2",
+        "stop-reused-public-remote",
+        DockerFoundationRequest::Stop(restarted),
+    ));
+    cleanup.track(&stopped);
+    drop(provider);
+    drop(journal);
+    cleanup.finish();
+    fs::remove_dir_all(temporary).unwrap();
+
+    let failed_owner = Id::new(format!("wp005-failed-{serial}")).unwrap();
+    let failed_nonce = Id::new("creation-1").unwrap();
+    let mut failed_cleanup = OwnedCleanup::new(context, failed_owner.clone(), failed_nonce.clone());
+    let failed_temporary = temporary_directory(serial + 1);
+    fs::create_dir(&failed_temporary).unwrap();
+    let mut failed_journal = Journal::open(failed_temporary.join("operations.jsonl")).unwrap();
+    let failed_request = EnsureWorkspaceRequest::new(
+        failed_owner.clone(),
+        Id::new("environment-1").unwrap(),
+        failed_nonce.clone(),
+        image,
+        "developer",
+        PreparedWorkspace::Remote(
+            RemoteWorkspaceIntent::new(
+                "workspace-failed",
+                GitRemote::parse(GitRemoteKind::Https, "https://127.0.0.1:1/missing.git").unwrap(),
+                None,
+                Some(WorkspaceRef::new(WorkspaceRefKind::Commit, &commit).unwrap()),
+                false,
+                false,
+            )
+            .unwrap(),
+        ),
+    )
+    .unwrap()
+    .with_unrestricted_network();
+    assert!(
+        invoke(
+            &mut DockerFoundationProvider::new(
+                DockerTarget::new(DockerProduct::DockerDesktop, failed_cleanup.context.clone(),)
+                    .unwrap()
+            ),
+            &mut failed_journal,
+            TIMESTAMP,
+            TIMESTAMP,
+            ProviderRequest {
+                operation_id: Id::new("ensure-failed-remote").unwrap(),
+                idempotency_key: Id::new("ensure-failed-remote-key").unwrap(),
+                intent_digest: Digest::of_text("failed-public-remote"),
+                payload: DockerFoundationRequest::EnsureWorkspace(failed_request),
+            },
+        )
+        .is_err()
+    );
+    assert_eq!(
+        list_owned(
+            &failed_cleanup.context,
+            ResourceKind::Volume,
+            &failed_owner,
+            &failed_nonce,
+        )
+        .len(),
+        1
+    );
+    assert!(
+        list_owned(
+            &failed_cleanup.context,
+            ResourceKind::Container,
+            &failed_owner,
+            &failed_nonce,
+        )
+        .is_empty()
+    );
+    drop(failed_journal);
+    failed_cleanup.finish();
+    fs::remove_dir_all(failed_temporary).unwrap();
 }
 
 #[test]
@@ -1939,6 +2170,21 @@ fn local_plan_with_id(workspace_id: &str) -> WorkspacePlan {
         "pushPolicy": "disabled-until-user-configures"
     }))
     .unwrap()
+}
+
+fn trim_exec(result: spacesuit_provider_docker::CapturedExecResult) -> Vec<u8> {
+    assert_eq!(result.exit_code, Some(0));
+    let start = result
+        .stdout
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .unwrap_or(result.stdout.len());
+    let end = result
+        .stdout
+        .iter()
+        .rposition(|byte| !byte.is_ascii_whitespace())
+        .map_or(start, |index| index + 1);
+    result.stdout[start..end].to_vec()
 }
 
 fn wp013_network_plans(helper_image_digest: Digest, label: &str) -> CompiledNetworkControlPlans {
