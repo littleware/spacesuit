@@ -1039,6 +1039,12 @@ const DESCRIPTORS: &[CapabilityDescriptor] = &[
         RecordComponent::Projections,
     ),
     descriptor(
+        "capabilities.hostInputs.liveReadWrite",
+        Some("capabilities.hostInputs"),
+        "/capabilities/hostInputs/liveReadWrite",
+        RecordComponent::Projections,
+    ),
+    descriptor(
         "capabilities.hostInputs.environment",
         Some("capabilities.hostInputs"),
         "/capabilities/hostInputs/environment",
@@ -3559,6 +3565,154 @@ mod tests {
         assert_eq!(backend.interface_id(), "IFC-BACKEND-DOCKER-PROVIDER-001");
         assert_eq!(backend.contract_version(), CONTRACT_VERSION);
         assert_eq!(plan.contract_version(), CONTRACT_VERSION);
+    }
+
+    #[test]
+    fn usable_project_descriptors_are_bound_to_their_owning_component() {
+        let baseline = compile(&fixture());
+
+        let mut workspace_value = fixture_value();
+        workspace_value["workspace"] = json!({
+            "mode": "remote",
+            "repository": {
+                "remote": {
+                    "kind": "https",
+                    "url": "https://example.test/owner/project.git"
+                }
+            },
+            "ref": {"kind": "branch", "value": "main"},
+            "submodules": true,
+            "lfs": true
+        });
+        let workspace = compile(
+            &ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&workspace_value).unwrap())
+                .unwrap(),
+        );
+        assert_ne!(
+            baseline
+                .component_plan(ComponentKind::Workspace)
+                .plan_digest(),
+            workspace
+                .component_plan(ComponentKind::Workspace)
+                .plan_digest()
+        );
+        assert_eq!(
+            baseline
+                .component_plan(ComponentKind::Projections)
+                .plan_digest(),
+            workspace
+                .component_plan(ComponentKind::Projections)
+                .plan_digest()
+        );
+
+        let mut environment_value = fixture_value();
+        environment_value["environment"]["image"] = json!({
+            "kind": "build",
+            "context": {"base": "workspace", "path": "."},
+            "dockerfile": "Dockerfile",
+            "platforms": ["linux/amd64", "linux/arm64"],
+            "cache": {"mode": "disabled"},
+            "secrets": [],
+            "ssh": [],
+            "resources": {
+                "cpuMilli": 2000,
+                "memoryBytes": 4294967296_u64,
+                "processLimit": 1024,
+                "storageBytes": 21474836480_u64
+            },
+            "verification": {"sbom": true, "provenance": true, "vulnerabilityScan": true}
+        });
+        environment_value["environment"]["tools"] = json!([{
+            "id": "rust",
+            "kind": "compiler",
+            "version": "stable",
+            "check": ["rustc", "--version"]
+        }]);
+        let environment = compile(
+            &ConfigurationDocument::from_yaml_bytes(
+                &serde_json::to_vec(&environment_value).unwrap(),
+            )
+            .unwrap(),
+        );
+        assert_ne!(
+            baseline
+                .component_plan(ComponentKind::Environment)
+                .plan_digest(),
+            environment
+                .component_plan(ComponentKind::Environment)
+                .plan_digest()
+        );
+        assert_eq!(
+            baseline
+                .component_plan(ComponentKind::Workspace)
+                .plan_digest(),
+            environment
+                .component_plan(ComponentKind::Workspace)
+                .plan_digest()
+        );
+
+        let mut projection_value = fixture_value();
+        projection_value["capabilities"]["hostInputs"] = json!({
+            "enabled": true,
+            "liveReadWrite": {
+                "enabled": true,
+                "items": [{
+                    "id": "project-source",
+                    "source": {"base": "project", "path": "src"},
+                    "target": {"base": "workspace", "path": "src"},
+                    "access": "read-write"
+                }]
+            }
+        });
+        let projections = compile(
+            &ConfigurationDocument::from_yaml_bytes(
+                &serde_json::to_vec(&projection_value).unwrap(),
+            )
+            .unwrap(),
+        );
+        assert_ne!(
+            baseline
+                .component_plan(ComponentKind::Projections)
+                .plan_digest(),
+            projections
+                .component_plan(ComponentKind::Projections)
+                .plan_digest()
+        );
+        assert!(
+            projections
+                .component_plan(ComponentKind::Projections)
+                .capability_paths()
+                .contains(&path("capabilities.hostInputs.liveReadWrite"))
+        );
+        assert_eq!(
+            baseline.component_plan(ComponentKind::Codex).plan_digest(),
+            projections
+                .component_plan(ComponentKind::Codex)
+                .plan_digest()
+        );
+
+        let mut codex_value = fixture_value();
+        codex_value["codex"]["configuration"] = json!({
+            "approval_policy": "never",
+            "sandbox_mode": "danger-full-access",
+            "model_reasoning_effort": "high"
+        });
+        let codex = compile(
+            &ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&codex_value).unwrap())
+                .unwrap(),
+        );
+        assert_ne!(
+            baseline.component_plan(ComponentKind::Codex).plan_digest(),
+            codex.component_plan(ComponentKind::Codex).plan_digest()
+        );
+        assert_eq!(
+            baseline
+                .component_plan(ComponentKind::Projections)
+                .plan_digest(),
+            codex
+                .component_plan(ComponentKind::Projections)
+                .plan_digest()
+        );
     }
 
     #[test]
