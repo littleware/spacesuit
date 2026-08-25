@@ -1,11 +1,15 @@
 mod init;
 mod open;
+mod start;
 
 pub use init::InitCommand;
 pub use open::OpenCommand;
+pub use start::StartCommand;
 
 #[cfg(test)]
 pub use open::OpenRequest;
+#[cfg(test)]
+pub use start::StartRequest;
 
 #[cfg(test)]
 mod tests {
@@ -66,6 +70,40 @@ mod tests {
         assert_eq!(
             fs::read_to_string(directory.path().join("spacesuit.yaml")).unwrap(),
             result.manifest.files[0].content
+        );
+        assert_eq!(
+            fs::read_to_string(
+                directory
+                    .path()
+                    .join(".devcontainer")
+                    .join("devcontainer.json")
+            )
+            .unwrap(),
+            result.manifest.files[1].content
+        );
+    }
+
+    #[test]
+    fn start_normalizes_the_exact_project_root_from_the_adapter() {
+        let root = PathBuf::from(r"D:\projects\example project");
+        let request = Cli::try_parse_from([
+            "spacesuit",
+            "start",
+            "--project-root",
+            root.to_str().unwrap(),
+        ])
+        .unwrap()
+        .into_start_request()
+        .unwrap();
+
+        assert_eq!(request.project_root, root);
+        assert_eq!(
+            Cli::try_parse_from(["spacesuit", "start"])
+                .unwrap()
+                .into_start_request()
+                .unwrap()
+                .project_root,
+            PathBuf::from(".")
         );
     }
 }

@@ -30,10 +30,14 @@ external verification identities agree. Restart, restore, namespace change,
 provider transition, or late attachment closes every gate and requires a new
 admission epoch.
 
-`spacesuit init` publishes exactly one `spacesuit.yaml` without overwriting an
-existing path. Its image reference and digest can come only from the installed
-build's verified compatibility record; there is no command-line or environment
-variable override for that trust decision.
+`spacesuit init` publishes exactly `spacesuit.yaml` and
+`.devcontainer/devcontainer.json` without merging or overwriting an existing
+path. Its image reference and digest can come only from the installed build's
+verified compatibility record; there is no command-line or environment
+variable override for that trust decision. The descriptor invokes
+`spacesuit start --project-root ${localWorkspaceFolder}` so VS Code realizes
+the selected managed environment without launching Codex; its invalid fallback
+image makes a missed attach fail closed.
 
 ## Choose the narrowest connection
 
