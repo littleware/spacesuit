@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use spacesuit_core::{
     configuration::Digest,
+    environment::ResourceLimits,
     host_control::{HostControlError, Id, OwnershipProof},
     network_control::{
         CompiledNetworkControlPlans, DnsName, HostPolicyServiceBinding, IpAddress, NetworkReceipt,
@@ -823,6 +824,7 @@ pub struct EnsureWorkspaceRequest {
     pub private_engine: Option<DockerPrivateEnginePlan>,
     pub network_access: DockerNetworkAccess,
     pub runtime_security: DockerRuntimeSecurityIntent,
+    pub runtime_resources: Option<ResourceLimits>,
     pub gpus: Vec<DockerGpuIntent>,
     pub dev_container_attach: Option<DevContainerAttachIdentity>,
     pub projection_mounts: Vec<ProjectionMount>,
@@ -903,6 +905,7 @@ impl EnsureWorkspaceRequest {
             private_engine: None,
             network_access: DockerNetworkAccess::Isolated,
             runtime_security: DockerRuntimeSecurityIntent::restrictive(),
+            runtime_resources: None,
             gpus: Vec::new(),
             dev_container_attach: None,
             projection_mounts: Vec::new(),
@@ -1010,6 +1013,27 @@ impl EnsureWorkspaceRequest {
     ) -> Result<Self, HostControlError> {
         runtime_security.validate()?;
         self.runtime_security = runtime_security;
+        Ok(self)
+    }
+
+    pub fn with_runtime_resources(
+        mut self,
+        runtime_resources: ResourceLimits,
+    ) -> Result<Self, HostControlError> {
+        let supported = runtime_resources.memory_bytes >= 6 * 1024 * 1024
+            && runtime_resources.memory_bytes <= i64::MAX as u64
+            && runtime_resources.process_limit <= i64::MAX as u64
+            && runtime_resources.storage_bytes <= i64::MAX as u64
+            && runtime_resources
+                .cpu_milli
+                .checked_mul(1_000_000)
+                .is_some_and(|value| value <= i64::MAX as u64);
+        if !supported {
+            return Err(HostControlError::invalid(
+                "runtime resources are outside Docker's supported bounds",
+            ));
+        }
+        self.runtime_resources = Some(runtime_resources);
         Ok(self)
     }
 
@@ -1312,6 +1336,8 @@ pub struct DockerResourceSet {
     pub network_access: DockerNetworkAccess,
     #[serde(default)]
     pub runtime_security: DockerRuntimeSecurityIntent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_resources: Option<ResourceLimits>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpus: Vec<DockerGpuIntent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

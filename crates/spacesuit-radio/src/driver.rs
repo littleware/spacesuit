@@ -2159,6 +2159,7 @@ mod tests {
             engine_authority: DockerEngineAuthorityRequest::strict(),
             network_access: Default::default(),
             runtime_security: Default::default(),
+            runtime_resources: None,
             gpus: vec![],
             projection_mounts: vec![],
             projection_environment: vec![],
