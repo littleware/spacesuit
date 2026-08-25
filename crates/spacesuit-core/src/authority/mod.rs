@@ -341,22 +341,15 @@ fn validate_mechanism(
     let valid = match mechanism {
         ReferenceMechanism::DockerHostEngine(access) => {
             name == "capabilities.engines.host"
-                && configuration
-                    .resolved_value()
-                    .pointer("/capabilities/engines/host/access")
-                    .and_then(serde_json::Value::as_str)
-                    == Some(match access {
+                && configuration.host_engine_access()
+                    == match access {
                         HostEngineAccess::Deny => "deny",
                         HostEngineAccess::Mediated => "mediated",
                         HostEngineAccess::Raw => "raw",
-                    })
+                    }
         }
         ReferenceMechanism::DockerPrivateEngine(state) => {
-            let access = configuration
-                .resolved_value()
-                .pointer("/capabilities/engines/private/access")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("deny");
+            let access = configuration.private_engine_access();
             match state {
                 PrivateEngineMechanism::Denied => {
                     name == "capabilities.engines.private" && access == "deny"
