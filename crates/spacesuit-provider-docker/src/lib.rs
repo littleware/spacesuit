@@ -5,11 +5,12 @@ mod tunnel;
 
 pub use contract::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
-    CodexInstallReceipt, ContainerImage, DockerCleanupReceipt, DockerCleanupScope,
-    DockerDaemonMode, DockerDiscovery, DockerEndpointKind, DockerEngineAuthorityRequest,
-    DockerEngineDurability, DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction,
-    DockerGpuIntent, DockerGpuSelection, DockerGpuVendor, DockerHostArchitecture,
-    DockerHostEngineAccess, DockerHostEngineEndpointIdentity, DockerHostEngineEndpointKind,
+    CodexInstallReceipt, ContainerImage, DevContainerAttachIdentity, DockerCleanupReceipt,
+    DockerCleanupScope, DockerDaemonMode, DockerDiscovery, DockerEndpointKind,
+    DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationRequest,
+    DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
+    DockerGpuVendor, DockerHostArchitecture, DockerHostEngineAccess,
+    DockerHostEngineEndpointIdentity, DockerHostEngineEndpointKind,
     DockerHostEngineMediationBinding, DockerHostEngineRequest, DockerHostNamespace,
     DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
     DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineRequest,

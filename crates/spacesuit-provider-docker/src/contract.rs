@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
@@ -726,6 +726,90 @@ impl DockerEngineAuthorityRequest {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevContainerAttachIdentity {
+    local_folder: String,
+    config_file: String,
+}
+
+impl DevContainerAttachIdentity {
+    pub fn for_project_root(project_root: &Path) -> Result<Self, HostControlError> {
+        if !project_root.is_absolute() {
+            return Err(HostControlError::invalid(
+                "the Dev Containers project root must be absolute",
+            ));
+        }
+        let config_file = project_root.join(".devcontainer").join("devcontainer.json");
+        Self::new(
+            upstream_label_path(project_root)?,
+            upstream_label_path(&config_file)?,
+        )
+    }
+
+    pub(crate) fn from_label_values(
+        local_folder: String,
+        config_file: String,
+    ) -> Result<Self, HostControlError> {
+        Self::new(local_folder, config_file)
+    }
+
+    fn new(local_folder: String, config_file: String) -> Result<Self, HostControlError> {
+        let valid = [local_folder.as_str(), config_file.as_str()]
+            .into_iter()
+            .all(|value| !value.is_empty() && !value.chars().any(char::is_control));
+        let expected_config = Path::new(&local_folder)
+            .join(".devcontainer")
+            .join("devcontainer.json");
+        if !valid || expected_config != Path::new(&config_file) {
+            return Err(HostControlError::invalid(
+                "the Dev Containers attach identity contains an invalid host path",
+            ));
+        }
+        Ok(Self {
+            local_folder,
+            config_file,
+        })
+    }
+
+    #[must_use]
+    pub fn local_folder(&self) -> &str {
+        &self.local_folder
+    }
+
+    #[must_use]
+    pub fn config_file(&self) -> &str {
+        &self.config_file
+    }
+}
+
+fn upstream_label_path(path: &Path) -> Result<String, HostControlError> {
+    let value = path.to_str().ok_or_else(|| {
+        HostControlError::invalid("the Dev Containers host path is not valid Unicode")
+    })?;
+    #[cfg(target_os = "windows")]
+    {
+        let value = value
+            .strip_prefix(r"\\?\UNC\")
+            .map(|suffix| format!(r"\\{suffix}"))
+            .or_else(|| value.strip_prefix(r"\\?\").map(str::to_owned))
+            .unwrap_or_else(|| value.to_owned());
+        let bytes = value.as_bytes();
+        if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+            return Ok(format!(
+                "{}{}",
+                char::from(bytes[0].to_ascii_lowercase()),
+                &value[1..]
+            ));
+        }
+        Ok(value)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(value.to_owned())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EnsureWorkspaceRequest {
     pub owner_id: Id,
@@ -739,6 +823,7 @@ pub struct EnsureWorkspaceRequest {
     pub network_access: DockerNetworkAccess,
     pub runtime_security: DockerRuntimeSecurityIntent,
     pub gpus: Vec<DockerGpuIntent>,
+    pub dev_container_attach: Option<DevContainerAttachIdentity>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -815,7 +900,14 @@ impl EnsureWorkspaceRequest {
             network_access: DockerNetworkAccess::Isolated,
             runtime_security: DockerRuntimeSecurityIntent::restrictive(),
             gpus: Vec::new(),
+            dev_container_attach: None,
         })
+    }
+
+    #[must_use]
+    pub fn with_dev_container_attach(mut self, identity: DevContainerAttachIdentity) -> Self {
+        self.dev_container_attach = Some(identity);
+        self
     }
 
     #[must_use]
@@ -1234,15 +1326,16 @@ pub enum DockerFoundationResponse {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::{collections::BTreeSet, path::PathBuf};
 
     use spacesuit_core::{configuration::Digest, host_control::Id};
 
     use super::{
-        ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability, DockerGpuFunction,
-        DockerGpuIntent, DockerGpuSelection, DockerGpuVendor, DockerHostEngineEndpointIdentity,
-        DockerHostEngineRequest, DockerPrivateEnginePlan, DockerPrivateEngineRequest,
-        DockerProduct, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
+        ContainerImage, DevContainerAttachIdentity, DockerEngineAuthorityRequest,
+        DockerEngineDurability, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
+        DockerGpuVendor, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
+        DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
+        DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
     };
 
     #[test]
@@ -1265,6 +1358,44 @@ mod tests {
         assert!(ContainerImage::new(format!("example.test/image@{digest}")).is_ok());
         assert!(ContainerImage::new("example.test/image:latest").is_err());
         assert!(ContainerImage::new(format!("first@second@{digest}")).is_err());
+    }
+
+    #[test]
+    fn dev_container_attach_identity_is_exact_absolute_and_path_only() {
+        #[cfg(target_os = "windows")]
+        let (root, expected_root, expected_config) = (
+            PathBuf::from(r"D:\Projects\Project One"),
+            r"d:\Projects\Project One",
+            r"d:\Projects\Project One\.devcontainer\devcontainer.json",
+        );
+        #[cfg(not(target_os = "windows"))]
+        let (root, expected_root, expected_config) = (
+            PathBuf::from("/Users/developer/Project One"),
+            "/Users/developer/Project One",
+            "/Users/developer/Project One/.devcontainer/devcontainer.json",
+        );
+
+        let identity = DevContainerAttachIdentity::for_project_root(&root).unwrap();
+        assert_eq!(identity.local_folder(), expected_root);
+        assert_eq!(identity.config_file(), expected_config);
+        assert_eq!(
+            serde_json::to_value(&identity).unwrap(),
+            serde_json::json!({
+                "localFolder": expected_root,
+                "configFile": expected_config,
+            })
+        );
+        assert!(
+            DevContainerAttachIdentity::for_project_root(PathBuf::from("relative").as_path())
+                .is_err()
+        );
+        assert!(
+            DevContainerAttachIdentity::from_label_values(
+                expected_root.to_owned(),
+                format!("{expected_root}/other.json")
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -33,10 +33,10 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CodexInstallReceipt, ContainerImage,
-    DockerEngineAuthorityRequest, DockerFoundationProvider, DockerFoundationRequest,
-    DockerFoundationResponse, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
-    DockerHostEngineRequest, DockerPrivateEngineRequest, DockerProduct, DockerResourceSet,
-    DockerTarget, EnsureWorkspaceRequest, InstallCodexRequest,
+    DevContainerAttachIdentity, DockerEngineAuthorityRequest, DockerFoundationProvider,
+    DockerFoundationRequest, DockerFoundationResponse, DockerHostArchitecture,
+    DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerPrivateEngineRequest,
+    DockerProduct, DockerResourceSet, DockerTarget, EnsureWorkspaceRequest, InstallCodexRequest,
 };
 
 use super::CommandError;
@@ -276,6 +276,14 @@ fn app_server_generation_from_operation_id(operation_id: &Id) -> Option<u64> {
 }
 
 pub(crate) fn activate() -> Result<ActiveDockerEnvironment, CommandError> {
+    let project_root = std::env::current_dir()
+        .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
+    activate_for_project(&project_root)
+}
+
+pub(crate) fn activate_for_project(
+    project_root: &Path,
+) -> Result<ActiveDockerEnvironment, CommandError> {
     let configuration = ConfigurationDocument::from_path(Path::new(CONFIGURATION_PATH))?;
     let radio_enabled = configuration.radio_enabled();
     let target = selected_target(&configuration)?;
@@ -323,7 +331,8 @@ pub(crate) fn activate() -> Result<ActiveDockerEnvironment, CommandError> {
         image,
         environment.runtime_user(),
         workspace,
-    )?;
+    )?
+    .with_dev_container_attach(DevContainerAttachIdentity::for_project_root(project_root)?);
     if configuration.network_control_enabled() {
         return Err(HostControlError::backend_unsupported().into());
     }
@@ -351,6 +360,12 @@ pub(crate) fn activate() -> Result<ActiveDockerEnvironment, CommandError> {
         "configuration": configuration.configuration_digest(),
         "target": target.fingerprint(),
         "environment": environment.environment_id(),
+        "devContainerAttach": Digest::of_json(&json!(
+            ensure
+                .dev_container_attach
+                .as_ref()
+                .expect("the project activation always binds Dev Containers attach identity")
+        ))?,
     }))?;
     let response = invoke_foundation(
         &mut provider,
