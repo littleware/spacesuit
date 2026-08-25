@@ -1,0 +1,312 @@
+schemaVersion: "1"
+project:
+  id: spacesuit-development
+backend:
+  kind: docker
+  target:
+    product: docker-desktop
+    context: desktop-linux
+codex:
+  version: 0.149.0
+  configuration:
+    approval_policy: never
+    sandbox_mode: danger-full-access
+workspace:
+  mode: remote
+  repository:
+    remote:
+      kind: https
+      url: https://github.com/littleware/spacesuit.git
+    credential:
+      kind: credential
+      id: workspace-github
+  ref:
+    kind: branch
+    value: main
+  submodules: false
+  lfs: false
+environment:
+  image:
+    kind: build
+    context:
+      base: workspace
+      path: .devcontainer
+    dockerfile: Dockerfile
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    cache:
+      mode: disabled
+    secrets: []
+    ssh: []
+    resources:
+      cpuMilli: 4000
+      memoryBytes: 8589934592
+      processLimit: 2048
+      storageBytes: 42949672960
+    verification:
+      sbom: true
+      provenance: true
+      vulnerabilityScan: true
+  runtime:
+    user: developer
+    init:
+      - /usr/bin/tini
+      - --
+    resources:
+      cpuMilli: 4000
+      memoryBytes: 8589934592
+      processLimit: 2048
+      storageBytes: 42949672960
+  tools:
+    - id: rustc
+      kind: compiler
+      version: 1.94.1
+      check: [rustc, --version]
+    - id: python
+      kind: runtime
+      version: "3"
+      check: [python3, --version]
+    - id: git
+      kind: other
+      version: "2"
+      check: [git, --version]
+    - id: docker
+      kind: infrastructure
+      version: "29"
+      check: [docker, --version]
+    - id: github-cli
+      kind: infrastructure
+      version: "2"
+      check: [gh, --version]
+    - id: kubectl
+      kind: infrastructure
+      version: 1.36.4
+      check: [kubectl, version, --client]
+    - id: k3d
+      kind: infrastructure
+      version: 5.9.0
+      check: [k3d, version]
+    - id: chromium
+      kind: browser
+      version: system
+      check: [chromium, --version]
+  hooks:
+    hooks: []
+    edges: []
+  caches: []
+  services: []
+capabilities:
+  enabled: true
+  hostInputs:
+    enabled: true
+    copied:
+      enabled: true
+      items:
+        - id: project-license
+          source:
+            base: project
+            path: LICENSE
+          target:
+            base: environment-home
+            path: .local/share/spacesuit/LICENSE
+          permissions: "0644"
+    generated:
+      enabled: true
+      items:
+        - id: self-host-marker
+          content: "spacesuit-development\n"
+          target:
+            base: environment-home
+            path: .config/spacesuit/project
+          permissions: "0644"
+          substitutions: []
+    liveReadOnly:
+      enabled: true
+      items:
+        - id: spec-tools-skills-source
+          source:
+            base: project
+            path: .skills
+          target:
+            base: workspace
+            path: .skills
+          required: false
+          access: read-only
+        - id: spec-tools-source
+          source:
+            base: project
+            path: spec-tools
+          target:
+            base: workspace
+            path: spec-tools
+          required: false
+          access: read-only
+        - id: spec-tools-launcher-source
+          source:
+            base: project
+            path: bin
+          target:
+            base: workspace
+            path: bin
+          required: false
+          access: read-only
+    liveReadWrite:
+      enabled: true
+      items:
+        - id: canonical-specification
+          source:
+            base: project
+            path: spec
+          target:
+            base: workspace
+            path: spec
+          required: false
+          access: read-write
+    environment:
+      enabled: true
+      items:
+        - id: self-host-environment
+          source:
+            kind: inline-non-secret
+            value: "true"
+          target: SPACESUIT_SELF_HOST
+    contexts:
+      enabled: true
+      items:
+        - id: root-agent-instructions
+          kind: instructions
+          source:
+            base: project
+            path: AGENTS.md
+          target:
+            base: workspace
+            path: AGENTS.md
+          includes: []
+          excludes: []
+          precedence: 5
+          permissions: "0644"
+          refresh: recreate
+        - id: project-instructions
+          kind: instructions
+          source:
+            base: project
+            path: SPACESUIT_PROJECT.md
+          target:
+            base: workspace
+            path: SPACESUIT_PROJECT.md
+          includes: []
+          excludes: []
+          precedence: 10
+          permissions: "0644"
+          refresh: recreate
+        - id: project-development-skill
+          kind: skills
+          source:
+            base: project
+            path: dev/skills/spacesuit-development
+          target:
+            base: environment-home
+            path: .codex/skills/spacesuit-development
+          includes:
+            - "**/*"
+          excludes: []
+          precedence: 20
+          permissions: "0644"
+          refresh: recreate
+  credentials:
+    enabled: true
+    secrets:
+      enabled: true
+      items:
+        - id: workspace-github
+          source:
+            kind: configured-manager
+            managerId: github-cli
+            entryId: github.com
+          target:
+            channel: runtime-forward
+            consumer: github.com
+          lifetime: operation
+          refresh: create
+        - id: github-cli-token
+          source:
+            kind: configured-manager
+            managerId: github-cli
+            entryId: github.com
+          target:
+            channel: runtime-secret-environment
+            name: GH_TOKEN
+          lifetime: environment
+          refresh: recreate
+        - id: git-author-name
+          source:
+            kind: configured-manager
+            managerId: git-config
+            entryId: user.name
+          target:
+            channel: runtime-secret-environment
+            name: GIT_AUTHOR_NAME
+          lifetime: environment
+          refresh: recreate
+        - id: git-author-email
+          source:
+            kind: configured-manager
+            managerId: git-config
+            entryId: user.email
+          target:
+            channel: runtime-secret-environment
+            name: GIT_AUTHOR_EMAIL
+          lifetime: environment
+          refresh: recreate
+        - id: git-committer-name
+          source:
+            kind: configured-manager
+            managerId: git-config
+            entryId: user.name
+          target:
+            channel: runtime-secret-environment
+            name: GIT_COMMITTER_NAME
+          lifetime: environment
+          refresh: recreate
+        - id: git-committer-email
+          source:
+            kind: configured-manager
+            managerId: git-config
+            entryId: user.email
+          target:
+            channel: runtime-secret-environment
+            name: GIT_COMMITTER_EMAIL
+          lifetime: environment
+          refresh: recreate
+    authentication:
+      enabled: true
+      items:
+        - id: codex-owner
+          source:
+            kind: official-codex-home
+          target:
+            kind: codex-authentication-file
+            consumer: official-codex
+            permissions: "0600"
+            direction: host-to-environment
+  engines:
+    enabled: true
+    host:
+      access: raw
+      endpoint:
+        kind: selected-backend
+lifecycle:
+  compute: replaceable
+  workspace: durable
+  codexSession: durable
+  credentials: refreshable
+  caches: replaceable
+  copiedInputs: replaceable
+  runtimeOverlay: replaceable
+  controllerJournal: durable
+concurrency:
+  enabled: false
+  maximumEnvironments: 1
+  maximumSessions: 1
+  maximumRuns: 1

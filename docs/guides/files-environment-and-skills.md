@@ -106,6 +106,20 @@ capabilities:
           cacheMode: immutable-by-commit-and-content-digest
           driftPolicy: fail-closed
           refresh: explicit
+  credentials:
+    enabled: true
+    secrets:
+      enabled: true
+      items:
+        - id: acme-context-read
+          source:
+            kind: host-environment
+            name: SPACESUIT_CONTEXT_GITHUB_TOKEN
+          target:
+            channel: runtime-forward
+            consumer: github.com
+          lifetime: operation
+          refresh: create
   engines:
     enabled: false
     host:
@@ -113,9 +127,11 @@ capabilities:
 ```
 
 Spacesuit resolves the ref to one commit, verifies the selected content digest,
-and caches by both identities. If the ref moves or cached bytes differ, the
-projection fails closed until an eligible refresh resolves and accepts the new
-identity. A running environment is never silently changed.
+and binds publication to both identities. The first implementation uses a
+bounded temporary checkout and retains no controller-side repository or cache
+service. If the ref moves or selected bytes differ, the projection fails closed
+until an eligible refresh resolves and accepts the new identity. A running
+environment is never silently changed.
 
 Precedence is deterministic across all context items. A local overlay may
 replace only the exact non-pattern paths listed in `explicitOverrides`; it
@@ -126,9 +142,8 @@ path, credential, overlay, command, precedence, refresh policy, or environment
 network route. Optional fetch authentication remains in the host controller
 and is never projected with the repository.
 
-Use `spacesuit sync` to refresh eligible non-secret context projections.
-Refresh revalidates the same accepted authority and publishes atomically; it
-does not broaden the source selection or target.
+An eligible context refresh revalidates the same accepted authority and
+publishes atomically; it does not broaden the source selection or target.
 
 ## Skills and instructions
 

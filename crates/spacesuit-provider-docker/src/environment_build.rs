@@ -180,7 +180,23 @@ impl DockerProjectImageBuilder {
         let dockerfile = ContextRelativePath::parse(plan.dockerfile())?;
         dockerfile.prove_contained(&canonical_root)?;
         let build_plan_digest = plan.canonical_digest()?;
-        let arguments = build_arguments(&self.target, plan, platform, &build_plan_digest);
+        let local_reference = local_build_reference(&build_plan_digest);
+        if let Some(image_id) = self.inspect_reusable_result(
+            &canonical_root,
+            &local_reference,
+            plan,
+            platform,
+            &build_plan_digest,
+        )? {
+            return project_image(image_id, plan, platform, build_plan_digest);
+        }
+        let arguments = build_arguments(
+            &self.target,
+            plan,
+            platform,
+            &build_plan_digest,
+            &local_reference,
+        );
         let output = self
             .runner
             .run(&canonical_root, &arguments)
@@ -200,76 +216,68 @@ impl DockerProjectImageBuilder {
         })?;
         self.inspect_result(
             &canonical_root,
+            &local_reference,
             &image_id,
             plan,
             platform,
             &build_plan_digest,
         )?;
-        Ok(DockerProjectImage {
-            image,
-            build_id: plan.build_id().to_owned(),
-            build_plan_digest,
-            platform,
-        })
+        project_image(image.as_str().to_owned(), plan, platform, build_plan_digest)
+    }
+
+    fn inspect_reusable_result(
+        &mut self,
+        current_directory: &Path,
+        local_reference: &str,
+        plan: &ImageBuildPlan,
+        platform: Platform,
+        build_plan_digest: &Digest,
+    ) -> Result<Option<String>, EnvironmentError> {
+        let output = self.inspect(current_directory, local_reference)?;
+        if output.exit_code != Some(0) {
+            return Ok(None);
+        }
+        let inspection = parse_single_inspection(&output.stdout)?;
+        if inspection_matches(&inspection, None, plan, platform, build_plan_digest) {
+            ContainerImage::new(inspection.id.clone()).map_err(|_| {
+                build_error(
+                    "/environment/image",
+                    "reusable project image has an invalid immutable identity",
+                )
+            })?;
+            Ok(Some(inspection.id))
+        } else {
+            Err(build_error(
+                "/environment/image",
+                "the stable project-build reference does not match its exact build plan",
+            ))
+        }
     }
 
     fn inspect_result(
         &mut self,
         current_directory: &Path,
+        local_reference: &str,
         image_id: &str,
         plan: &ImageBuildPlan,
         platform: Platform,
         build_plan_digest: &Digest,
     ) -> Result<(), EnvironmentError> {
-        let arguments = strings([
-            "--context",
-            self.target.context(),
-            "image",
-            "inspect",
-            image_id,
-        ]);
-        let output = self
-            .runner
-            .run(current_directory, &arguments)
-            .map_err(|_| {
-                build_error(
-                    "/environment/image",
-                    "built image inspection could not be executed",
-                )
-            })?;
+        let output = self.inspect(current_directory, local_reference)?;
         if output.exit_code != Some(0) {
             return Err(build_error(
                 "/environment/image",
                 "built image is unavailable from the selected Docker target",
             ));
         }
-        let mut inspections: Vec<DockerImageInspection> = serde_json::from_slice(&output.stdout)
-            .map_err(|_| {
-                build_error(
-                    "/environment/image",
-                    "built image inspection was not valid structured output",
-                )
-            })?;
-        if inspections.len() != 1 {
-            return Err(build_error(
-                "/environment/image",
-                "built image inspection did not return one exact image",
-            ));
-        }
-        let inspection = inspections.pop().expect("inspection length is exactly one");
-        let expected_architecture = match platform {
-            Platform::LinuxAmd64 => "amd64",
-            Platform::LinuxArm64 => "arm64",
-        };
-        let labels = inspection.config.labels.unwrap_or_default();
-        let exact = inspection.id == image_id
-            && inspection.operating_system == "linux"
-            && inspection.architecture == expected_architecture
-            && labels.get(BUILD_PLAN_LABEL) == Some(&build_plan_digest.to_string())
-            && labels
-                .get(BUILD_ID_LABEL)
-                .is_some_and(|value| value == plan.build_id());
-        if exact {
+        let inspection = parse_single_inspection(&output.stdout)?;
+        if inspection_matches(
+            &inspection,
+            Some(image_id),
+            plan,
+            platform,
+            build_plan_digest,
+        ) {
             Ok(())
         } else {
             Err(build_error(
@@ -277,6 +285,26 @@ impl DockerProjectImageBuilder {
                 "built image identity, platform, or plan binding did not match",
             ))
         }
+    }
+
+    fn inspect(
+        &mut self,
+        current_directory: &Path,
+        image: &str,
+    ) -> Result<CommandOutput, EnvironmentError> {
+        let arguments = strings([
+            "--context",
+            self.target.context(),
+            "image",
+            "inspect",
+            image,
+        ]);
+        self.runner.run(current_directory, &arguments).map_err(|_| {
+            build_error(
+                "/environment/image",
+                "built image inspection could not be executed",
+            )
+        })
     }
 
     #[cfg(test)]
@@ -290,6 +318,7 @@ fn build_arguments(
     plan: &ImageBuildPlan,
     platform: Platform,
     build_plan_digest: &Digest,
+    local_reference: &str,
 ) -> Vec<String> {
     let mut arguments = strings([
         "--context",
@@ -304,6 +333,8 @@ fn build_arguments(
         plan.dockerfile(),
         "--provenance=mode=max",
         "--sbom=true",
+        "--tag",
+        local_reference,
     ]);
     arguments.extend([
         "--label".to_owned(),
@@ -316,6 +347,77 @@ fn build_arguments(
     }
     arguments.push(".".to_owned());
     arguments
+}
+
+fn local_build_reference(build_plan_digest: &Digest) -> String {
+    format!(
+        "spacesuit-project-build:{}",
+        build_plan_digest
+            .as_str()
+            .strip_prefix("sha256:")
+            .expect("a validated digest has the sha256 prefix")
+    )
+}
+
+fn parse_single_inspection(stdout: &[u8]) -> Result<DockerImageInspection, EnvironmentError> {
+    let mut inspections: Vec<DockerImageInspection> =
+        serde_json::from_slice(stdout).map_err(|_| {
+            build_error(
+                "/environment/image",
+                "built image inspection was not valid structured output",
+            )
+        })?;
+    if inspections.len() != 1 {
+        return Err(build_error(
+            "/environment/image",
+            "built image inspection did not return one exact image",
+        ));
+    }
+    Ok(inspections.pop().expect("inspection length is exactly one"))
+}
+
+fn inspection_matches(
+    inspection: &DockerImageInspection,
+    expected_image_id: Option<&str>,
+    plan: &ImageBuildPlan,
+    platform: Platform,
+    build_plan_digest: &Digest,
+) -> bool {
+    let expected_architecture = match platform {
+        Platform::LinuxAmd64 => "amd64",
+        Platform::LinuxArm64 => "arm64",
+    };
+    let labels = inspection.config.labels.as_ref();
+    expected_image_id.is_none_or(|expected| inspection.id == expected)
+        && Digest::try_from(inspection.id.clone()).is_ok()
+        && inspection.operating_system == "linux"
+        && inspection.architecture == expected_architecture
+        && labels.is_some_and(|labels| {
+            labels.get(BUILD_PLAN_LABEL) == Some(&build_plan_digest.to_string())
+                && labels
+                    .get(BUILD_ID_LABEL)
+                    .is_some_and(|value| value == plan.build_id())
+        })
+}
+
+fn project_image(
+    image_id: String,
+    plan: &ImageBuildPlan,
+    platform: Platform,
+    build_plan_digest: Digest,
+) -> Result<DockerProjectImage, EnvironmentError> {
+    let image = ContainerImage::new(image_id).map_err(|_| {
+        build_error(
+            "/environment/image",
+            "Docker BuildKit returned an invalid immutable image identity",
+        )
+    })?;
+    Ok(DockerProjectImage {
+        image,
+        build_id: plan.build_id().to_owned(),
+        build_plan_digest,
+        platform,
+    })
 }
 
 fn parse_image_id(stdout: &[u8]) -> Result<String, EnvironmentError> {
@@ -389,7 +491,7 @@ mod tests {
 
     use super::{
         BUILD_ID_LABEL, BUILD_PLAN_LABEL, CommandOutput, DockerBuildRunner,
-        DockerProjectImageBuilder,
+        DockerProjectImageBuilder, local_build_reference,
     };
     use crate::{
         CapturedExecRequest, DockerCleanupScope, DockerFoundationProvider, DockerFoundationRequest,
@@ -487,6 +589,10 @@ mod tests {
         let runner = FakeRunner {
             outputs: VecDeque::from([
                 Ok(CommandOutput {
+                    exit_code: Some(1),
+                    stdout: Vec::new(),
+                }),
+                Ok(CommandOutput {
                     exit_code: Some(0),
                     stdout: format!("{image_id}\n").into_bytes(),
                 }),
@@ -506,18 +612,66 @@ mod tests {
         assert_eq!(receipt.platform(), Platform::LinuxAmd64);
 
         let calls = calls.lock().unwrap();
-        assert_eq!(calls.len(), 2);
+        assert_eq!(calls.len(), 3);
         assert_eq!(calls[0].0, fs::canonicalize(&directory.0).unwrap());
+        let local_reference = local_build_reference(&digest);
+        assert_eq!(
+            calls[0].1.last().map(String::as_str),
+            Some(local_reference.as_str())
+        );
         assert!(
-            calls[0]
+            calls[1]
                 .1
                 .windows(2)
                 .any(|pair| pair == ["--file", "Dockerfile"])
         );
-        assert_eq!(calls[0].1.last().map(String::as_str), Some("."));
+        assert!(calls[1].1.windows(2).any(|pair| {
+            pair.first().map(String::as_str) == Some("--tag")
+                && pair.get(1).map(String::as_str) == Some(local_reference.as_str())
+        }));
+        assert_eq!(calls[1].1.last().map(String::as_str), Some("."));
         assert_eq!(
-            calls[1].1.last().map(String::as_str),
-            Some(image_id.as_str())
+            calls[2].1.last().map(String::as_str),
+            Some(local_reference.as_str())
+        );
+    }
+
+    #[test]
+    fn matching_stable_reference_reuses_the_verified_immutable_image() {
+        let directory = TestDirectory::new();
+        let plan = plan(json!({"mode": "disabled"}));
+        let digest = plan.canonical_digest().unwrap();
+        let image_id = format!("sha256:{}", "c".repeat(64));
+        let inspection = serde_json::to_vec(&json!([{
+            "Id": image_id,
+            "Architecture": "amd64",
+            "Os": "linux",
+            "Config": {"Labels": {
+                BUILD_PLAN_LABEL: digest.to_string(),
+                BUILD_ID_LABEL: plan.build_id()
+            }}
+        }]))
+        .unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let runner = FakeRunner {
+            outputs: VecDeque::from([Ok(CommandOutput {
+                exit_code: Some(0),
+                stdout: inspection,
+            })]),
+            calls: Arc::clone(&calls),
+        };
+        let mut builder = DockerProjectImageBuilder::with_runner(target(), Box::new(runner));
+
+        let receipt = builder
+            .build_from_root(&directory.0, &plan, Platform::LinuxAmd64)
+            .unwrap();
+
+        assert_eq!(receipt.image().as_str(), image_id);
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].1.last().map(String::as_str),
+            Some(local_build_reference(&digest).as_str())
         );
     }
 
@@ -550,10 +704,16 @@ mod tests {
         let plan = plan(json!({"mode": "disabled"}));
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runner = FakeRunner {
-            outputs: VecDeque::from([Ok(CommandOutput {
-                exit_code: Some(1),
-                stdout: Vec::new(),
-            })]),
+            outputs: VecDeque::from([
+                Ok(CommandOutput {
+                    exit_code: Some(1),
+                    stdout: Vec::new(),
+                }),
+                Ok(CommandOutput {
+                    exit_code: Some(1),
+                    stdout: Vec::new(),
+                }),
+            ]),
             calls: Arc::clone(&calls),
         };
         let mut builder = DockerProjectImageBuilder::with_runner(target(), Box::new(runner));
@@ -561,7 +721,7 @@ mod tests {
             .build_from_root(&directory.0, &plan, Platform::LinuxAmd64)
             .unwrap_err();
         assert_eq!(error.code, EnvironmentErrorCode::BuildFailed);
-        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert_eq!(calls.lock().unwrap().len(), 2);
     }
 
     #[test]

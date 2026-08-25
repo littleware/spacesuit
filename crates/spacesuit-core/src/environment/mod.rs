@@ -7,7 +7,7 @@ mod schema;
 
 pub use compile::{
     BuildContext, PreparedEnvironment, SuppressedResource, SuppressedResourceKind,
-    prepare_environment,
+    bind_project_build_context, prepare_environment,
 };
 pub use contract::{
     BuildCacheImportReference, BuildCachePlan, BuildChannelBinding, CachePlan, CacheRetention,

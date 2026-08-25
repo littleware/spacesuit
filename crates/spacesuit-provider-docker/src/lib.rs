@@ -15,10 +15,11 @@ pub use contract::{
     DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
     DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineRequest,
     DockerPrivateEngineResources, DockerPrivateEngineRuntimeRequirements, DockerProduct,
-    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
-    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, InstallCodexRequest,
-    NetworkAdmissionEvidence, RemoveWorkspaceRequest, UncredentialedNetworkProbe,
+    DockerProjectionEnvironmentRecord, DockerProjectionMountRecord, DockerResourceSet,
+    DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
+    DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
+    FoundationRejection, FoundationRejectionCode, InstallCodexRequest, NetworkAdmissionEvidence,
+    RemoveWorkspaceRequest, UncredentialedNetworkProbe,
 };
 pub use environment_build::{DockerProjectImage, DockerProjectImageBuilder};
 pub use provider::{

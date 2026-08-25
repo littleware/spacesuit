@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::{Engine as _, engine::general_purpose};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -39,7 +40,8 @@ use spacesuit_core::{
     },
     projections::{
         AuthenticationMaterialization, AuthenticationSnapshot, MaterializationReceipt,
-        OpaqueHandle, RefreshDecision, SecretBytes,
+        OpaqueHandle, ProjectionEnvironment, ProjectionFile, ProjectionMount, RefreshDecision,
+        SecretBytes,
     },
     workspace::{
         GitRemoteKind, PreparedWorkspace, RefSource, RemoteRefResolution, RemoteWorkspaceIntent,
@@ -47,19 +49,20 @@ use spacesuit_core::{
         WorkspaceRef, WorkspaceRefKind,
     },
 };
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
-    CodexInstallReceipt, DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
-    DockerDaemonMode, DockerDiscovery, DockerFoundationRequest, DockerFoundationResponse,
-    DockerGpuIntent, DockerHostArchitecture, DockerHostEngineAccess, DockerHostNamespace,
-    DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
+    CodexInstallReceipt, ContainerImage, DevContainerAttachIdentity, DockerCleanupReceipt,
+    DockerCleanupScope, DockerDaemonMode, DockerDiscovery, DockerFoundationRequest,
+    DockerFoundationResponse, DockerGpuIntent, DockerHostArchitecture, DockerHostEngineAccess,
+    DockerHostNamespace, DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
     DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineResources,
-    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
-    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, InstallCodexRequest,
-    RemoveWorkspaceRequest, UncredentialedNetworkProbe,
+    DockerProjectionEnvironmentRecord, DockerProjectionMountRecord, DockerResourceSet,
+    DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
+    DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
+    FoundationRejection, FoundationRejectionCode, InstallCodexRequest, RemoveWorkspaceRequest,
+    UncredentialedNetworkProbe,
 };
 
 const WORKSPACE_PATH: &str = "/workspace";
@@ -92,6 +95,8 @@ const LABEL_REMOTE_REF: &str = "dev.spacesuit.remote-ref";
 const LABEL_REMOTE_COMMIT: &str = "dev.spacesuit.remote-commit";
 const LABEL_ACQUISITION: &str = "dev.spacesuit.acquisition";
 const LABEL_DEVCONTAINER_ATTACH: &str = "dev.spacesuit.devcontainer-attach";
+const LABEL_PROJECTION_MOUNTS: &str = "dev.spacesuit.projection-mounts";
+const LABEL_PROJECTION_ENVIRONMENT: &str = "dev.spacesuit.projection-environment";
 const DEVCONTAINER_LOCAL_FOLDER_LABEL: &str = "devcontainer.local_folder";
 const DEVCONTAINER_CONFIG_FILE_LABEL: &str = "devcontainer.config_file";
 const HOST_GATEWAY_NAME: &str = "host.docker.internal";
@@ -195,6 +200,23 @@ trait CommandRunner: Send {
     ) -> Result<CommandOutput, ()> {
         Err(())
     }
+
+    fn run_with_environment(
+        &mut self,
+        _arguments: &[String],
+        _environment: &[ProjectionEnvironment],
+    ) -> Result<CommandOutput, ()> {
+        Err(())
+    }
+
+    fn run_with_secret_environment(
+        &mut self,
+        _arguments: &[String],
+        _name: &str,
+        _value: &SecretBytes,
+    ) -> Result<CommandOutput, ()> {
+        Err(())
+    }
 }
 
 struct NativeDockerRunner;
@@ -288,6 +310,40 @@ impl CommandRunner for NativeDockerRunner {
             stderr: outcome.stderr,
         })
     }
+
+    fn run_with_environment(
+        &mut self,
+        arguments: &[String],
+        environment: &[ProjectionEnvironment],
+    ) -> Result<CommandOutput, ()> {
+        let mut command = native_docker_command(arguments)?;
+        for binding in environment {
+            command = binding.expose(|value| command.env(binding.name(), value));
+        }
+        let outcome = command.run().map_err(|_| ())?;
+        if outcome.stdout_truncated || outcome.stderr_truncated {
+            return Err(());
+        }
+        Ok(command_output(outcome))
+    }
+
+    fn run_with_secret_environment(
+        &mut self,
+        arguments: &[String],
+        name: &str,
+        value: &SecretBytes,
+    ) -> Result<CommandOutput, ()> {
+        let command = native_docker_command(arguments)?;
+        let command = value.expose(|bytes| {
+            let value = std::str::from_utf8(bytes).map_err(|_| ())?;
+            Ok::<_, ()>(command.env(name, value))
+        })?;
+        let outcome = command.run().map_err(|_| ())?;
+        if outcome.stdout_truncated || outcome.stderr_truncated {
+            return Err(());
+        }
+        Ok(command_output(outcome))
+    }
 }
 
 fn native_docker_command(arguments: &[String]) -> Result<NativeCommand, ()> {
@@ -337,8 +393,23 @@ fn command_output(outcome: NativeProcessOutcome) -> CommandOutput {
 pub struct DockerFoundationProvider {
     target: DockerTarget,
     runner: Box<dyn CommandRunner>,
+    workspace_https_credential: Option<WorkspaceHttpsCredential>,
+    workspace_ssh_credential: Option<WorkspaceSshCredential>,
     pending_network_admissions: BTreeMap<String, PendingNetworkAdmission>,
     active_network_admissions: BTreeMap<String, ActiveNetworkAdmission>,
+}
+
+struct WorkspaceHttpsCredential {
+    handle: Id,
+    host: String,
+    authorization_header: SecretBytes,
+}
+
+struct WorkspaceSshCredential {
+    handle: Id,
+    host: String,
+    private_key: SecretBytes,
+    known_hosts: SecretBytes,
 }
 
 #[derive(Clone)]
@@ -486,6 +557,8 @@ impl DockerFoundationProvider {
         Self {
             target,
             runner: Box::new(NativeDockerRunner),
+            workspace_https_credential: None,
+            workspace_ssh_credential: None,
             pending_network_admissions: BTreeMap::new(),
             active_network_admissions: BTreeMap::new(),
         }
@@ -494,6 +567,67 @@ impl DockerFoundationProvider {
     #[must_use]
     pub fn target(&self) -> &DockerTarget {
         &self.target
+    }
+
+    /// Bind one opaque HTTPS token to one exact workspace credential handle
+    /// and host. The derived authorization header remains out of argv, logs,
+    /// labels, receipts, and the primary environment.
+    pub fn configure_workspace_https_credential(
+        &mut self,
+        handle: Id,
+        host: String,
+        token: SecretBytes,
+    ) -> Result<(), spacesuit_core::host_control::HostControlError> {
+        if self.workspace_https_credential.is_some() || !valid_git_credential_host(&host) {
+            return Err(spacesuit_core::host_control::HostControlError::invalid(
+                "the workspace HTTPS credential binding is invalid",
+            ));
+        }
+        let token = token.into_zeroizing();
+        let mut basic = Zeroizing::new(b"x-access-token:".to_vec());
+        basic.extend_from_slice(&token);
+        let encoded = Zeroizing::new(general_purpose::STANDARD.encode(&basic));
+        let mut header = Zeroizing::new(b"Authorization: Basic ".to_vec());
+        header.extend_from_slice(encoded.as_bytes());
+        let authorization_header = SecretBytes::new(header.to_vec()).map_err(|_| {
+            spacesuit_core::host_control::HostControlError::invalid(
+                "the workspace HTTPS credential is outside its bounded contract",
+            )
+        })?;
+        self.workspace_https_credential = Some(WorkspaceHttpsCredential {
+            handle,
+            host,
+            authorization_header,
+        });
+        Ok(())
+    }
+
+    /// Bind one selected read-only private key and known-host set to one exact
+    /// SSH repository handle and host. Both values remain stdin-only and are
+    /// written only into the short-lived resolver's tmpfs.
+    pub fn configure_workspace_ssh_credential(
+        &mut self,
+        handle: Id,
+        host: String,
+        private_key: SecretBytes,
+        known_hosts: SecretBytes,
+    ) -> Result<(), spacesuit_core::host_control::HostControlError> {
+        if self.workspace_ssh_credential.is_some()
+            || !valid_git_credential_host(&host)
+            || private_key.is_empty()
+            || known_hosts.is_empty()
+        {
+            return Err(spacesuit_core::host_control::HostControlError::invalid(
+                "the workspace SSH credential binding is invalid",
+            ));
+        }
+        self.workspace_ssh_credential = Some(WorkspaceSshCredential {
+            handle,
+            host,
+            private_key,
+            known_hosts,
+        });
+        Ok(())
     }
 
     /// Consume one verified, namespace-bound admission decision and maintain
@@ -1629,6 +1763,165 @@ impl DockerFoundationProvider {
         })
     }
 
+    /// Publish one accepted-plan-bound file projection through the same
+    /// ownership-checked, stdin-only, atomic container boundary used for
+    /// official Codex authentication.
+    pub fn publish_projection_file(
+        &mut self,
+        recorded: &DockerResourceSet,
+        file: ProjectionFile,
+    ) -> Result<MaterializationReceipt, ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
+        let (
+            projection_id,
+            target_claim_id_digest,
+            target_path,
+            permissions,
+            source_version,
+            integrity_digest,
+            content,
+        ) = file.into_parts();
+        if !safe_absolute_container_path(&target_path) || permissions > 0o777 {
+            return Err(provider_contract());
+        }
+        let parent = target_path
+            .rsplit_once('/')
+            .map(|(parent, _)| parent)
+            .filter(|parent| !parent.is_empty())
+            .ok_or_else(provider_contract)?;
+        let staging = format!("{target_path}.spacesuit-staging-{}", random_suffix()?);
+        for ancestor in absolute_path_ancestors(parent).ok_or_else(provider_contract)? {
+            self.container_exec(
+                &resources,
+                resources.runtime_user.as_str(),
+                ["test", "!", "-L", ancestor.as_str()],
+                false,
+            )?;
+        }
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["mkdir", "--parents", parent],
+            true,
+        )?;
+        for ancestor in absolute_path_ancestors(parent).ok_or_else(provider_contract)? {
+            for argv in [
+                vec!["test", "!", "-L", ancestor.as_str()],
+                vec!["test", "-d", ancestor.as_str()],
+            ] {
+                if self
+                    .container_exec_slice(&resources, resources.runtime_user.as_str(), &argv, false)
+                    .is_err()
+                {
+                    return self.projection_publish_failure(&resources, &staging);
+                }
+            }
+        }
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "dd",
+        ]);
+        arguments.extend([
+            format!("of={staging}"),
+            "bs=65536".to_owned(),
+            "status=none".to_owned(),
+            "conv=fsync,excl".to_owned(),
+            "oflag=nofollow".to_owned(),
+        ]);
+        if self
+            .successful_docker_with_secret(arguments, content)
+            .is_err()
+        {
+            return self.projection_publish_failure(&resources, &staging);
+        }
+        let mode = format!("{permissions:04o}");
+        for (argv, mutates) in [
+            (vec!["test", "!", "-L", staging.as_str()], false),
+            (vec!["test", "-f", staging.as_str()], false),
+            (vec!["chmod", mode.as_str(), staging.as_str()], true),
+        ] {
+            if self
+                .container_exec_slice(&resources, resources.runtime_user.as_str(), &argv, mutates)
+                .is_err()
+            {
+                return self.projection_publish_failure(&resources, &staging);
+            }
+        }
+        let digest = self.container_file_digest_transient(&resources, &staging);
+        let observed_mode = if digest.is_ok() {
+            self.container_file_mode_transient(&resources, &staging)
+        } else {
+            Err(uncertain())
+        };
+        if digest.ok().flatten() != Some(integrity_digest)
+            || observed_mode.ok().flatten() != Some(permissions)
+        {
+            return self.projection_publish_failure(&resources, &staging);
+        }
+        if self
+            .container_exec(
+                &resources,
+                resources.runtime_user.as_str(),
+                [
+                    "mv",
+                    "--force",
+                    "--no-target-directory",
+                    staging.as_str(),
+                    target_path.as_str(),
+                ],
+                true,
+            )
+            .is_err()
+        {
+            let _ = self.container_exec(
+                &resources,
+                resources.runtime_user.as_str(),
+                ["rm", "--force", staging.as_str()],
+                true,
+            );
+            return Err(uncertain());
+        }
+        let target_id = derived_id(
+            "projection-target",
+            &json!({
+                "containerId": resources.container_ownership.resource_id,
+                "targetPath": target_path,
+            }),
+        )?;
+        let result_ref = OpaqueHandle::from_binding(&json!({
+            "projectionId": projection_id,
+            "targetClaimIdDigest": target_claim_id_digest,
+            "sourceVersion": source_version,
+            "containerIdDigest": Digest::of_text(resources.container_ownership.resource_id.as_str()),
+        }))
+        .map_err(|_| provider_contract())?;
+        let receipt_id = derived_id(
+            "projection-receipt",
+            &json!({
+                "projectionId": projection_id,
+                "targetId": target_id,
+                "resultRef": result_ref,
+                "sourceVersion": source_version,
+            }),
+        )?;
+        Ok(MaterializationReceipt::new(
+            receipt_id,
+            projection_id,
+            target_id,
+            result_ref,
+            Timestamp::now().to_string(),
+            derived_id("ownership", &resources.container_ownership)?,
+        ))
+    }
+
     pub fn open_app_server_proxy(
         &mut self,
         recorded: &DockerResourceSet,
@@ -1704,6 +1997,8 @@ impl DockerFoundationProvider {
         Self {
             target,
             runner,
+            workspace_https_credential: None,
+            workspace_ssh_credential: None,
             pending_network_admissions: BTreeMap::new(),
             active_network_admissions: BTreeMap::new(),
         }
@@ -1715,6 +2010,64 @@ impl DockerFoundationProvider {
         self.runner.run(&exact).map_err(|()| ProviderFailure {
             retryable: true,
             may_have_mutated: false,
+        })
+    }
+
+    fn docker_with_workspace_https_credential(
+        &mut self,
+        arguments: Vec<String>,
+        repository: &RepositoryIdentity,
+    ) -> Result<CommandOutput, ProviderFailure> {
+        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        exact.extend(arguments);
+        let handle = repository
+            .credential_handle()
+            .ok_or_else(provider_contract)?;
+        let authority = https_remote_authority(repository).ok_or_else(provider_contract)?;
+        let (runner, credential) = (
+            &mut self.runner,
+            self.workspace_https_credential
+                .as_ref()
+                .ok_or_else(provider_contract)?,
+        );
+        if credential.handle.as_str() != handle || !credential.host.eq_ignore_ascii_case(authority)
+        {
+            return Err(provider_contract());
+        }
+        runner
+            .run_with_secret_environment(
+                &exact,
+                "GIT_CONFIG_VALUE_0",
+                &credential.authorization_header,
+            )
+            .map_err(|()| ProviderFailure {
+                retryable: true,
+                may_have_mutated: false,
+            })
+    }
+
+    fn matching_workspace_https_credential(
+        &self,
+        repository: &RepositoryIdentity,
+    ) -> Option<&WorkspaceHttpsCredential> {
+        let handle = repository.credential_handle()?;
+        let authority = https_remote_authority(repository)?;
+        self.workspace_https_credential
+            .as_ref()
+            .filter(|credential| {
+                credential.handle.as_str() == handle
+                    && credential.host.eq_ignore_ascii_case(authority)
+            })
+    }
+
+    fn matching_workspace_ssh_credential(
+        &self,
+        repository: &RepositoryIdentity,
+    ) -> Option<&WorkspaceSshCredential> {
+        let handle = repository.credential_handle()?;
+        let authority = ssh_remote_authority(repository)?;
+        self.workspace_ssh_credential.as_ref().filter(|credential| {
+            credential.handle.as_str() == handle && credential.host.eq_ignore_ascii_case(authority)
         })
     }
 
@@ -1733,6 +2086,31 @@ impl DockerFoundationProvider {
             Ok(outcome)
         } else {
             Err(uncertain())
+        }
+    }
+
+    fn successful_docker_with_environment(
+        &mut self,
+        arguments: Vec<String>,
+        environment: &[ProjectionEnvironment],
+        may_have_mutated: bool,
+    ) -> Result<CommandOutput, ProviderFailure> {
+        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        exact.extend(arguments);
+        let outcome = self
+            .runner
+            .run_with_environment(&exact, environment)
+            .map_err(|()| ProviderFailure {
+                retryable: !may_have_mutated,
+                may_have_mutated,
+            })?;
+        if outcome.exit_code == Some(0) {
+            Ok(outcome)
+        } else {
+            Err(ProviderFailure {
+                retryable: !may_have_mutated,
+                may_have_mutated,
+            })
         }
     }
 
@@ -1965,12 +2343,19 @@ impl DockerFoundationProvider {
                 })
             }
             PreparedWorkspace::Remote(intent) => {
+                let credential_available = match intent.repository().canonical_remote().kind() {
+                    GitRemoteKind::Https => self
+                        .matching_workspace_https_credential(intent.repository())
+                        .is_some(),
+                    GitRemoteKind::Ssh => self
+                        .matching_workspace_ssh_credential(intent.repository())
+                        .is_some(),
+                };
                 if let Some(rejection) = remote_acquisition_rejection(
                     request,
                     intent.repository(),
-                    intent.submodules(),
-                    intent.lfs(),
                     networked,
+                    credential_available,
                 ) {
                     return Ok(WorkspacePreparation::Rejected(rejection));
                 }
@@ -2031,6 +2416,8 @@ impl DockerFoundationProvider {
                     remote: Some(RemoteAcquisition {
                         repository: intent.repository().clone(),
                         resolution,
+                        submodules: intent.submodules(),
+                        lfs: intent.lfs(),
                     }),
                 })
             }
@@ -2082,49 +2469,11 @@ impl DockerFoundationProvider {
             workspace_id,
             &acquisition_digest,
         );
-        let mut arguments = strings([
-            "container",
-            "run",
-            "--rm",
-            "--pull",
-            "never",
-            "--name",
-            helper_name.as_str(),
-            "--network",
-            "bridge",
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--read-only",
-            "--tmpfs",
-            "/tmp:rw,noexec,nosuid,nodev,size=67108864",
-            "--user",
-            request.runtime_user.as_str(),
-            "--env",
-            "HOME=/tmp",
-            "--env",
-            "GIT_TERMINAL_PROMPT=0",
-            "--env",
-            "GIT_LFS_SKIP_SMUDGE=1",
-            "--env",
-            "GIT_CONFIG_NOSYSTEM=1",
-            "--env",
-            "GIT_CONFIG_GLOBAL=/dev/null",
-        ]);
-        append_labels(&mut arguments, &labels);
-        arguments.extend(strings([
-            "--entrypoint",
-            "git",
-            request.image.as_str(),
-            "-c",
-            "http.followRedirects=false",
-            "ls-remote",
-        ]));
         let remote = intent.repository().canonical_remote().url();
+        let mut git_arguments = strings(["-c", "http.followRedirects=false", "ls-remote"]);
         if let Some(reference) = intent.requested_ref() {
-            arguments.push("--exit-code".to_owned());
-            arguments.push(remote.to_owned());
+            git_arguments.push("--exit-code".to_owned());
+            git_arguments.push(remote.to_owned());
             let Some(remote_ref) = remote_ref_name(reference) else {
                 return Ok(RemoteResolutionAttempt::Rejected(Box::new(
                     Handled::rejected(
@@ -2133,14 +2482,71 @@ impl DockerFoundationProvider {
                     ),
                 )));
             };
-            arguments.push(remote_ref.clone());
+            git_arguments.push(remote_ref.clone());
             if reference.kind() == WorkspaceRefKind::Tag {
-                arguments.push(format!("{remote_ref}^{{}}"));
+                git_arguments.push(format!("{remote_ref}^{{}}"));
             }
         } else {
-            arguments.extend(strings(["--symref", "--exit-code", remote, "HEAD"]));
+            git_arguments.extend(strings(["--symref", "--exit-code", remote, "HEAD"]));
         }
-        let outcome = self.docker(arguments)?;
+        let outcome = if intent.repository().canonical_remote().kind() == GitRemoteKind::Ssh {
+            self.ssh_remote_git(
+                helper_name.as_str(),
+                &labels,
+                &request.image,
+                &request.runtime_user,
+                intent.repository(),
+                "bridge",
+                None,
+                git_arguments,
+                false,
+            )?
+        } else {
+            let mut arguments = strings([
+                "container",
+                "run",
+                "--rm",
+                "--pull",
+                "never",
+                "--name",
+                helper_name.as_str(),
+                "--network",
+                "bridge",
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges",
+                "--read-only",
+                "--tmpfs",
+                "/tmp:rw,noexec,nosuid,nodev,size=67108864",
+                "--user",
+                request.runtime_user.as_str(),
+                "--env",
+                "HOME=/tmp",
+                "--env",
+                "GIT_TERMINAL_PROMPT=0",
+                "--env",
+                "GIT_LFS_SKIP_SMUDGE=1",
+                "--env",
+                "GIT_CONFIG_NOSYSTEM=1",
+                "--env",
+                "GIT_CONFIG_GLOBAL=/dev/null",
+            ]);
+            let credentialed = append_workspace_https_credential_arguments(
+                &mut arguments,
+                intent.repository(),
+                self.matching_workspace_https_credential(intent.repository())
+                    .is_some(),
+            )?;
+            append_labels(&mut arguments, &labels);
+            arguments.extend(strings(["--entrypoint", "git", request.image.as_str()]));
+            arguments.extend(git_arguments);
+            if credentialed {
+                self.docker_with_workspace_https_credential(arguments, intent.repository())?
+            } else {
+                self.docker(arguments)?
+            }
+        };
         if self.container_exists(&helper_name)? {
             return Err(uncertain());
         }
@@ -2312,7 +2718,7 @@ impl DockerFoundationProvider {
         let volume_exists = self.volume_exists(&expected.volume_name)?;
         let codex_session_volume_exists =
             self.volume_exists(&expected.codex_session_volume_name)?;
-        let container_exists = self.container_exists(&expected.container_name)?;
+        let mut container_exists = self.container_exists(&expected.container_name)?;
         let network_exists = match &expected.network {
             Some(network) => self.network_exists(&network.name)?,
             None => false,
@@ -2353,18 +2759,30 @@ impl DockerFoundationProvider {
         }
 
         if volume_exists && codex_session_volume_exists && container_exists {
-            let resources = match self.observe_expected(&expected, false) {
-                Ok(resources) => resources,
+            match self.observe_expected(&expected, false) {
+                Ok(resources) => {
+                    return Handled::success(DockerFoundationResponse::Workspace(Box::new(
+                        resources,
+                    )));
+                }
                 Err(ObservationIssue::Mismatch) => {
-                    return Ok(Handled::rejected(
-                        FoundationRejectionCode::DkrOwnershipMismatch,
-                        "existing Docker resources do not exactly match the workspace contract",
-                    ));
+                    if self.replace_recorded_primary_container(
+                        &expected,
+                        request.prior_replaceable_compute_ownership.as_ref(),
+                    )? {
+                        container_exists = false;
+                    } else {
+                        return Ok(Handled::rejected(
+                            FoundationRejectionCode::DkrOwnershipMismatch,
+                            "existing Docker resources do not exactly match the workspace contract",
+                        ));
+                    }
                 }
                 Err(ObservationIssue::Failure(failure)) => return Err(failure),
-            };
-            return Handled::success(DockerFoundationResponse::Workspace(Box::new(resources)));
+            }
         }
+
+        debug_assert!(!container_exists);
 
         let reused_durable_volume = if volume_exists {
             match self.observe_volume(&expected.volume_name) {
@@ -3586,6 +4004,25 @@ impl DockerFoundationProvider {
         }
     }
 
+    fn projection_publish_failure(
+        &mut self,
+        resources: &DockerResourceSet,
+        staging: &str,
+    ) -> Result<MaterializationReceipt, ProviderFailure> {
+        match self.container_exec(
+            resources,
+            resources.runtime_user.as_str(),
+            ["rm", "--force", staging],
+            true,
+        ) {
+            Ok(_) => Err(ProviderFailure {
+                retryable: true,
+                may_have_mutated: false,
+            }),
+            Err(_) => Err(uncertain()),
+        }
+    }
+
     fn container_file_digest_transient(
         &mut self,
         resources: &DockerResourceSet,
@@ -3870,6 +4307,72 @@ impl DockerFoundationProvider {
             return Err(uncertain());
         }
         Ok(())
+    }
+
+    fn replace_recorded_primary_container(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        recorded: Option<&OwnershipProof>,
+    ) -> Result<bool, ProviderFailure> {
+        let Some(recorded) = recorded else {
+            return Ok(false);
+        };
+        if expected.network.is_some()
+            || expected.private_engine.is_some()
+            || recorded.owner_id != expected.owner_id
+            || recorded.resource_id.as_str() != expected.container_name
+            || recorded.provider_id != expected.provider_id
+        {
+            return Ok(false);
+        }
+
+        let volume_matches = match self.observe_volume(&expected.volume_name) {
+            Ok(Some(observed)) => expected.volume_matches(&observed, false),
+            Ok(None) | Err(ObservationIssue::Mismatch) => false,
+            Err(ObservationIssue::Failure(failure)) => return Err(failure),
+        };
+        let codex_session_volume_matches =
+            match self.observe_volume(&expected.codex_session_volume_name) {
+                Ok(Some(observed)) => expected.codex_session_volume_matches(&observed, false),
+                Ok(None) | Err(ObservationIssue::Mismatch) => false,
+                Err(ObservationIssue::Failure(failure)) => return Err(failure),
+            };
+        if !volume_matches || !codex_session_volume_matches {
+            return Ok(false);
+        }
+
+        let observed = match self.observe_container(&expected.container_name) {
+            Ok(Some(observed)) => observed,
+            Ok(None) | Err(ObservationIssue::Mismatch) => return Ok(false),
+            Err(ObservationIssue::Failure(failure)) => return Err(failure),
+        };
+        if require_fresh_ownership(
+            &self.target,
+            &expected.container_name,
+            &observed.config.labels,
+            recorded,
+        )
+        .is_err()
+        {
+            return Ok(false);
+        }
+
+        let stopped_here = observed.state.running;
+        if stopped_here {
+            self.successful_docker(
+                strings([
+                    "container",
+                    "stop",
+                    "--time",
+                    "10",
+                    expected.container_name.as_str(),
+                ]),
+                true,
+            )?;
+        }
+        self.remove_owned_container(&expected.container_name, recorded)
+            .map_err(|failure| cleanup_failure(failure, stopped_here))?;
+        Ok(true)
     }
 
     fn remove_owned_network(
@@ -4668,6 +5171,7 @@ impl DockerFoundationProvider {
         let url = remote.repository.canonical_remote().url();
         self.remote_git(
             expected,
+            &remote.repository,
             "bridge",
             strings([
                 "clone",
@@ -4704,6 +5208,7 @@ impl DockerFoundationProvider {
         );
         self.remote_git(
             expected,
+            &remote.repository,
             "bridge",
             strings([
                 "-C",
@@ -4720,6 +5225,7 @@ impl DockerFoundationProvider {
         let fetched = fetch_destination.as_deref().unwrap_or("FETCH_HEAD");
         let fetched_commit = self.remote_git(
             expected,
+            &remote.repository,
             "none",
             strings([
                 "-C",
@@ -4738,6 +5244,7 @@ impl DockerFoundationProvider {
             WorkspaceRefKind::Branch => {
                 self.remote_git(
                     expected,
+                    &remote.repository,
                     "none",
                     strings([
                         "-C",
@@ -4752,6 +5259,7 @@ impl DockerFoundationProvider {
                 )?;
                 self.remote_git(
                     expected,
+                    &remote.repository,
                     "none",
                     strings([
                         "-C",
@@ -4769,6 +5277,7 @@ impl DockerFoundationProvider {
             | WorkspaceRefKind::PullRequest => {
                 self.remote_git(
                     expected,
+                    &remote.repository,
                     "none",
                     strings([
                         "-C",
@@ -4788,6 +5297,7 @@ impl DockerFoundationProvider {
         ) {
             self.remote_git(
                 expected,
+                &remote.repository,
                 "none",
                 strings([
                     "-C",
@@ -4796,6 +5306,63 @@ impl DockerFoundationProvider {
                     "-d",
                     "refs/spacesuit/acquired",
                 ]),
+                true,
+            )?;
+        }
+        if remote.submodules {
+            self.remote_git(
+                expected,
+                &remote.repository,
+                "none",
+                strings([
+                    "-c",
+                    "protocol.file.allow=never",
+                    "-C",
+                    WORKSPACE_PATH,
+                    "submodule",
+                    "sync",
+                    "--recursive",
+                ]),
+                true,
+            )?;
+            self.remote_git(
+                expected,
+                &remote.repository,
+                "bridge",
+                strings([
+                    "-c",
+                    "protocol.file.allow=never",
+                    "-C",
+                    WORKSPACE_PATH,
+                    "submodule",
+                    "update",
+                    "--init",
+                    "--recursive",
+                    "--force",
+                ]),
+                true,
+            )?;
+        }
+        if remote.lfs {
+            self.remote_git(
+                expected,
+                &remote.repository,
+                "bridge",
+                strings([
+                    "-C",
+                    WORKSPACE_PATH,
+                    "lfs",
+                    "fetch",
+                    "origin",
+                    remote.resolution.commit(),
+                ]),
+                true,
+            )?;
+            self.remote_git(
+                expected,
+                &remote.repository,
+                "none",
+                lfs_git_arguments(["-C", WORKSPACE_PATH, "lfs", "checkout"]),
                 true,
             )?;
         }
@@ -4813,6 +5380,7 @@ impl DockerFoundationProvider {
     ) -> Result<bool, ProviderFailure> {
         let head = self.remote_git(
             expected,
+            &remote.repository,
             "none",
             strings([
                 "-C",
@@ -4831,6 +5399,7 @@ impl DockerFoundationProvider {
         }
         let origin = self.remote_git(
             expected,
+            &remote.repository,
             "none",
             strings(["-C", WORKSPACE_PATH, "remote", "get-url", "origin"]),
             false,
@@ -4844,6 +5413,7 @@ impl DockerFoundationProvider {
         if remote.resolution.selected().kind() == WorkspaceRefKind::Branch {
             let branch = self.remote_git(
                 expected,
+                &remote.repository,
                 "none",
                 strings(["-C", WORKSPACE_PATH, "symbolic-ref", "--short", "HEAD"]),
                 false,
@@ -4855,16 +5425,54 @@ impl DockerFoundationProvider {
                 return Ok(false);
             }
         }
+        if remote.submodules {
+            let submodules = self.remote_git(
+                expected,
+                &remote.repository,
+                "none",
+                strings(["-C", WORKSPACE_PATH, "submodule", "status", "--recursive"]),
+                false,
+            );
+            let Ok(submodules) = submodules else {
+                return Ok(false);
+            };
+            if submodules.stdout.split(|byte| *byte == b'\n').any(|line| {
+                trim_ascii(line)
+                    .first()
+                    .is_some_and(|byte| matches!(byte, b'-' | b'+' | b'U'))
+            }) {
+                return Ok(false);
+            }
+        }
+        if remote.lfs
+            && self
+                .remote_git(
+                    expected,
+                    &remote.repository,
+                    "none",
+                    strings(["-C", WORKSPACE_PATH, "lfs", "fsck"]),
+                    false,
+                )
+                .is_err()
+        {
+            return Ok(false);
+        }
+        let status_arguments = [
+            "-C",
+            WORKSPACE_PATH,
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        ];
         let status = self.remote_git(
             expected,
+            &remote.repository,
             "none",
-            strings([
-                "-C",
-                WORKSPACE_PATH,
-                "status",
-                "--porcelain",
-                "--untracked-files=all",
-            ]),
+            if remote.lfs {
+                lfs_git_arguments(status_arguments)
+            } else {
+                strings(status_arguments)
+            },
             false,
         );
         Ok(status.is_ok_and(|outcome| trim_ascii(&outcome.stdout).is_empty()))
@@ -4873,10 +5481,24 @@ impl DockerFoundationProvider {
     fn remote_git(
         &mut self,
         expected: &ExpectedWorkspace,
+        repository: &RepositoryIdentity,
         network: &str,
         argv: Vec<String>,
         may_have_mutated: bool,
     ) -> Result<CommandOutput, ProviderFailure> {
+        if network != "none" && repository.canonical_remote().kind() == GitRemoteKind::Ssh {
+            return self.ssh_remote_git(
+                expected.helper_name.as_str(),
+                &expected.helper_labels,
+                &expected.image,
+                &expected.runtime_user,
+                repository,
+                network,
+                Some(expected.volume_name.as_str()),
+                argv,
+                may_have_mutated,
+            );
+        }
         let mut arguments = strings([
             "container",
             "run",
@@ -4909,6 +5531,13 @@ impl DockerFoundationProvider {
             "--mount",
             &volume_mount(&expected.volume_name),
         ]);
+        let credentialed = network != "none"
+            && append_workspace_https_credential_arguments(
+                &mut arguments,
+                repository,
+                self.matching_workspace_https_credential(repository)
+                    .is_some(),
+            )?;
         append_labels(&mut arguments, &expected.helper_labels);
         arguments.extend(strings([
             "--entrypoint",
@@ -4918,7 +5547,12 @@ impl DockerFoundationProvider {
             "http.followRedirects=false",
         ]));
         arguments.extend(argv);
-        let outcome = self.docker(arguments).map_err(|mut failure| {
+        let outcome = if credentialed {
+            self.docker_with_workspace_https_credential(arguments, repository)
+        } else {
+            self.docker(arguments)
+        }
+        .map_err(|mut failure| {
             failure.may_have_mutated = may_have_mutated;
             failure
         })?;
@@ -4933,6 +5567,224 @@ impl DockerFoundationProvider {
                 may_have_mutated,
             })
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ssh_remote_git(
+        &mut self,
+        helper_name: &str,
+        helper_labels: &BTreeMap<String, String>,
+        image: &ContainerImage,
+        runtime_user: &Id,
+        repository: &RepositoryIdentity,
+        network: &str,
+        volume_name: Option<&str>,
+        argv: Vec<String>,
+        may_have_mutated: bool,
+    ) -> Result<CommandOutput, ProviderFailure> {
+        if network == "none" || self.container_exists(helper_name)? {
+            return Err(provider_contract());
+        }
+        let credential = self
+            .matching_workspace_ssh_credential(repository)
+            .ok_or_else(provider_contract)?;
+        let host = credential.host.clone();
+        let private_key = credential
+            .private_key
+            .try_clone()
+            .map_err(|_| provider_contract())?;
+        let known_hosts = credential
+            .known_hosts
+            .try_clone()
+            .map_err(|_| provider_contract())?;
+        let mut create = strings([
+            "container",
+            "create",
+            "--rm",
+            "--pull",
+            "never",
+            "--name",
+            helper_name,
+            "--network",
+            network,
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,nodev,size=67108864",
+            "--user",
+            runtime_user.as_str(),
+            "--env",
+            "HOME=/tmp",
+            "--env",
+            "SSH_AUTH_SOCK=",
+            "--env",
+            "GIT_SSH_COMMAND=ssh -F /tmp/.ssh/config",
+            "--env",
+            "GIT_TERMINAL_PROMPT=0",
+            "--env",
+            "GIT_LFS_SKIP_SMUDGE=1",
+            "--env",
+            "GIT_CONFIG_NOSYSTEM=1",
+            "--env",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+        ]);
+        if let Some(volume_name) = volume_name {
+            create.extend(strings(["--mount", &volume_mount(volume_name)]));
+        }
+        append_labels(&mut create, helper_labels);
+        create.extend(strings(["--entrypoint", "sleep", image.as_str(), "600"]));
+        self.successful_docker(create, true)?;
+        let operation = (|| {
+            self.successful_docker(strings(["container", "start", helper_name]), true)?;
+            self.successful_docker(
+                strings([
+                    "container",
+                    "exec",
+                    "--user",
+                    runtime_user.as_str(),
+                    helper_name,
+                    "mkdir",
+                    "--parents",
+                    "/tmp/.ssh",
+                ]),
+                true,
+            )?;
+            self.successful_docker(
+                strings([
+                    "container",
+                    "exec",
+                    "--user",
+                    runtime_user.as_str(),
+                    helper_name,
+                    "chmod",
+                    "0700",
+                    "/tmp/.ssh",
+                ]),
+                true,
+            )?;
+            self.publish_ssh_helper_file(
+                helper_name,
+                runtime_user,
+                "/tmp/.ssh/id_spacesuit",
+                "0600",
+                private_key,
+            )?;
+            self.publish_ssh_helper_file(
+                helper_name,
+                runtime_user,
+                "/tmp/.ssh/known_hosts",
+                "0600",
+                known_hosts,
+            )?;
+            let mut ssh_config = Zeroizing::new(String::new());
+            write!(
+                ssh_config,
+                "Host {host}\n  IdentityFile /tmp/.ssh/id_spacesuit\n  IdentitiesOnly yes\n  IdentityAgent none\nHost *\n  BatchMode yes\n  IdentitiesOnly yes\n  IdentityAgent none\n  UserKnownHostsFile /tmp/.ssh/known_hosts\n  GlobalKnownHostsFile /dev/null\n  StrictHostKeyChecking yes\n  PasswordAuthentication no\n  KbdInteractiveAuthentication no\n  UpdateHostKeys no\n"
+            )
+            .map_err(|_| provider_contract())?;
+            self.publish_ssh_helper_file(
+                helper_name,
+                runtime_user,
+                "/tmp/.ssh/config",
+                "0600",
+                SecretBytes::new(ssh_config.as_bytes().to_vec())
+                    .map_err(|_| provider_contract())?,
+            )?;
+            let mut arguments = strings([
+                "container",
+                "exec",
+                "--user",
+                runtime_user.as_str(),
+                "--env",
+                "HOME=/tmp",
+                "--env",
+                "SSH_AUTH_SOCK=",
+                "--env",
+                "GIT_SSH_COMMAND=ssh -F /tmp/.ssh/config",
+                "--env",
+                "GIT_TERMINAL_PROMPT=0",
+                "--env",
+                "GIT_LFS_SKIP_SMUDGE=1",
+                "--env",
+                "GIT_CONFIG_NOSYSTEM=1",
+                "--env",
+                "GIT_CONFIG_GLOBAL=/dev/null",
+                helper_name,
+                "git",
+                "-c",
+                "credential.helper=",
+                "-c",
+                "core.askPass=",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "http.followRedirects=false",
+            ]);
+            arguments.extend(argv);
+            self.successful_docker(arguments, may_have_mutated)
+        })();
+        let cleanup =
+            self.successful_docker(strings(["container", "rm", "--force", helper_name]), true);
+        if cleanup.is_err() || self.container_exists(helper_name)? {
+            return Err(uncertain());
+        }
+        operation
+    }
+
+    fn publish_ssh_helper_file(
+        &mut self,
+        helper_name: &str,
+        runtime_user: &Id,
+        path: &str,
+        mode: &str,
+        secret: SecretBytes,
+    ) -> Result<(), ProviderFailure> {
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            runtime_user.as_str(),
+            helper_name,
+            "dd",
+        ]);
+        arguments.extend([
+            format!("of={path}"),
+            "bs=65536".to_owned(),
+            "status=none".to_owned(),
+            "conv=fsync,excl".to_owned(),
+            "oflag=nofollow".to_owned(),
+        ]);
+        self.successful_docker_with_secret(arguments, secret)?;
+        for argv in [
+            strings([
+                "container",
+                "exec",
+                "--user",
+                runtime_user.as_str(),
+                helper_name,
+                "test",
+                "!",
+                "-L",
+                path,
+            ]),
+            strings([
+                "container",
+                "exec",
+                "--user",
+                runtime_user.as_str(),
+                helper_name,
+                "chmod",
+                mode,
+                path,
+            ]),
+        ] {
+            self.successful_docker(argv, true)?;
+        }
+        Ok(())
     }
 
     fn initialize_codex_session(
@@ -5052,6 +5904,15 @@ impl DockerFoundationProvider {
                 ),
             ]));
         }
+        for binding in &expected.projection_environment {
+            arguments.extend(["--env".to_owned(), binding.name().to_owned()]);
+        }
+        for mount in &expected.projection_mounts {
+            arguments.extend([
+                "--mount".to_owned(),
+                projection_mount_argument(mount).ok_or_else(provider_contract)?,
+            ]);
+        }
         arguments.extend(strings([
             "--workdir",
             WORKSPACE_PATH,
@@ -5082,7 +5943,16 @@ impl DockerFoundationProvider {
         if expected.network.is_none() {
             arguments.extend(strings(["sleep", "infinity"]));
         }
-        self.successful_docker(arguments, true).map(|_| ())
+        if expected.projection_environment.is_empty() {
+            self.successful_docker(arguments, true).map(|_| ())
+        } else {
+            self.successful_docker_with_environment(
+                arguments,
+                &expected.projection_environment,
+                true,
+            )
+            .map(|_| ())
+        }
     }
 
     fn create_private_engine_container(
@@ -5935,6 +6805,8 @@ enum RemoteResolutionAttempt {
 struct RemoteAcquisition {
     repository: RepositoryIdentity,
     resolution: RemoteRefResolution,
+    submodules: bool,
+    lfs: bool,
 }
 
 #[derive(Clone)]
@@ -5950,6 +6822,8 @@ struct ExpectedWorkspace {
     runtime_security: DockerRuntimeSecurityIntent,
     gpus: Vec<DockerGpuIntent>,
     dev_container_attach: Option<DevContainerAttachIdentity>,
+    projection_mounts: Vec<ProjectionMount>,
+    projection_environment: Vec<ProjectionEnvironment>,
     target_fingerprint: Digest,
     provider_id: Id,
     volume_name: String,
@@ -6152,6 +7026,16 @@ impl ExpectedWorkspace {
                 socket_volume_labels: labels_for(&common, "private-engine-socket-volume"),
             });
         let dev_container_attach = request.dev_container_attach.clone();
+        let projection_mounts = request.projection_mounts.clone();
+        let projection_environment = request.projection_environment.clone();
+        let projection_mount_records = projection_mounts
+            .iter()
+            .map(DockerProjectionMountRecord::from)
+            .collect::<Vec<_>>();
+        let projection_environment_records = projection_environment
+            .iter()
+            .map(DockerProjectionEnvironmentRecord::from)
+            .collect::<Vec<_>>();
         let mut container_labels = labels_for(&common, "primary-container");
         if let Some(identity) = &dev_container_attach {
             container_labels.insert(
@@ -6159,6 +7043,14 @@ impl ExpectedWorkspace {
                 digest_json(identity)?.to_string(),
             );
         }
+        container_labels.insert(
+            LABEL_PROJECTION_MOUNTS.to_owned(),
+            digest_json(&projection_mount_records)?.to_string(),
+        );
+        container_labels.insert(
+            LABEL_PROJECTION_ENVIRONMENT.to_owned(),
+            digest_json(&projection_environment_records)?.to_string(),
+        );
         Ok(Self {
             owner_id: request.owner_id.clone(),
             environment_id: request.environment_id.clone(),
@@ -6171,6 +7063,8 @@ impl ExpectedWorkspace {
             runtime_security: request.runtime_security.clone(),
             gpus: request.gpus.clone(),
             dev_container_attach,
+            projection_mounts,
+            projection_environment,
             target_fingerprint: target.fingerprint().clone(),
             provider_id,
             volume_name,
@@ -6191,7 +7085,7 @@ impl ExpectedWorkspace {
     fn volume_matches(&self, observed: &VolumeObservation, exact_creation: bool) -> bool {
         observed.name == self.volume_name
             && observed.driver == "local"
-            && labels_match(&observed.labels, &self.volume_labels, exact_creation)
+            && durable_volume_labels_match(&observed.labels, &self.volume_labels, exact_creation)
     }
 
     fn codex_session_volume_matches(
@@ -6201,7 +7095,7 @@ impl ExpectedWorkspace {
     ) -> bool {
         observed.name == self.codex_session_volume_name
             && observed.driver == "local"
-            && labels_match(
+            && durable_volume_labels_match(
                 &observed.labels,
                 &self.codex_session_volume_labels,
                 exact_creation,
@@ -6264,7 +7158,9 @@ impl ExpectedWorkspace {
                 self.private_engine
                     .as_ref()
                     .map(|engine| engine.socket_volume_name.as_str()),
+                &self.projection_mounts,
             )
+            && projection_environment_matches(&observed.config.env, &self.projection_environment)
             && container_engine_authority_matches(observed, &self.engine_authority)
             && labels_match(
                 &observed.config.labels,
@@ -6324,6 +7220,16 @@ impl ExpectedWorkspace {
             network_access: self.network_access,
             runtime_security: self.runtime_security.clone(),
             gpus: self.gpus.clone(),
+            projection_mounts: self
+                .projection_mounts
+                .iter()
+                .map(DockerProjectionMountRecord::from)
+                .collect(),
+            projection_environment: self
+                .projection_environment
+                .iter()
+                .map(DockerProjectionEnvironmentRecord::from)
+                .collect(),
             volume_name: self.volume_name.clone(),
             codex_session_volume_name: self.codex_session_volume_name.clone(),
             container_name: self.container_name.clone(),
@@ -6399,26 +7305,24 @@ impl ExpectedPrivateEngine {
 fn remote_acquisition_rejection(
     request: &EnsureWorkspaceRequest,
     repository: &RepositoryIdentity,
-    submodules: bool,
-    lfs: bool,
     networked: bool,
+    credential_available: bool,
 ) -> Option<Handled> {
-    if repository.credential_handle().is_some() {
+    if repository.canonical_remote().kind() == GitRemoteKind::Ssh
+        && (repository.credential_handle().is_none() || !credential_available)
+    {
+        return Some(Handled::unsupported(
+            FoundationRejectionCode::DkrCapabilityUnsupported,
+            "SSH Git acquisition requires the configured key and known-host projection",
+        ));
+    }
+    if repository.canonical_remote().kind() == GitRemoteKind::Https
+        && repository.credential_handle().is_some()
+        && !credential_available
+    {
         return Some(Handled::unsupported(
             FoundationRejectionCode::DkrCapabilityUnsupported,
             "authenticated Git acquisition requires the configured credential projection",
-        ));
-    }
-    if repository.canonical_remote().kind() == GitRemoteKind::Ssh {
-        return Some(Handled::unsupported(
-            FoundationRejectionCode::DkrCapabilityUnsupported,
-            "SSH Git acquisition requires selected key and known-host projections",
-        ));
-    }
-    if submodules || lfs {
-        return Some(Handled::unsupported(
-            FoundationRejectionCode::DkrCapabilityUnsupported,
-            "submodule and Git LFS acquisition require their governed source projections",
         ));
     }
     if networked || request.network_access != DockerNetworkAccess::Unrestricted {
@@ -6428,6 +7332,78 @@ fn remote_acquisition_rejection(
         ));
     }
     None
+}
+
+fn https_remote_authority(repository: &RepositoryIdentity) -> Option<&str> {
+    if repository.canonical_remote().kind() != GitRemoteKind::Https {
+        return None;
+    }
+    repository
+        .canonical_remote()
+        .url()
+        .strip_prefix("https://")?
+        .split_once('/')
+        .map(|(authority, _)| authority)
+}
+
+fn ssh_remote_authority(repository: &RepositoryIdentity) -> Option<&str> {
+    if repository.canonical_remote().kind() != GitRemoteKind::Ssh {
+        return None;
+    }
+    let remote = repository.canonical_remote().url();
+    if let Some(authority) = remote.strip_prefix("ssh://") {
+        let authority = authority.split_once('/')?.0;
+        let authority = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        return Some(
+            authority
+                .split_once(':')
+                .map_or(authority, |(host, _)| host),
+        );
+    }
+    let authority = remote.split_once(':')?.0;
+    Some(
+        authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host),
+    )
+}
+
+fn valid_git_credential_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 255
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+}
+
+fn append_workspace_https_credential_arguments(
+    arguments: &mut Vec<String>,
+    repository: &RepositoryIdentity,
+    credential_available: bool,
+) -> Result<bool, ProviderFailure> {
+    match repository.credential_handle() {
+        None => Ok(false),
+        Some(_) if !credential_available => Err(provider_contract()),
+        Some(_) => {
+            let authority = https_remote_authority(repository).ok_or_else(provider_contract)?;
+            arguments.extend(strings([
+                "--env",
+                "GIT_CONFIG_COUNT=1",
+                "--env",
+                &format!("GIT_CONFIG_KEY_0=http.https://{authority}/.extraHeader"),
+                "--env",
+                "GIT_CONFIG_VALUE_0",
+            ]));
+            Ok(true)
+        }
+    }
 }
 
 fn remote_resolution_from_labels(
@@ -6787,6 +7763,35 @@ fn labels_match(
         })
 }
 
+fn durable_volume_labels_match(
+    observed: &BTreeMap<String, String>,
+    expected: &BTreeMap<String, String>,
+    exact_creation: bool,
+) -> bool {
+    if exact_creation {
+        return labels_match(observed, expected, true);
+    }
+    let observed = spacesuit_labels(observed);
+    observed.len() == expected.len()
+        && expected.iter().all(|(key, value)| {
+            matches!(
+                key.as_str(),
+                LABEL_OPERATION | LABEL_IDEMPOTENCY | LABEL_IMAGE | LABEL_INTENT
+            ) || observed.get(key) == Some(value)
+        })
+        && [LABEL_OPERATION, LABEL_IDEMPOTENCY].iter().all(|key| {
+            observed
+                .get(*key)
+                .is_some_and(|value| Id::new(value).is_ok())
+        })
+        && observed
+            .get(LABEL_IMAGE)
+            .is_some_and(|value| ContainerImage::new(value).is_ok())
+        && observed
+            .get(LABEL_INTENT)
+            .is_some_and(|value| Digest::try_from(value.clone()).is_ok())
+}
+
 fn dev_container_attach_matches(
     labels: &BTreeMap<String, String>,
     expected: Option<&DevContainerAttachIdentity>,
@@ -6832,6 +7837,25 @@ fn recorded_labels_match(
     target: &DockerTarget,
     resource_kind: &str,
 ) -> bool {
+    recorded_labels_match_inner(recorded, labels, target, resource_kind, false)
+}
+
+fn recorded_durable_volume_labels_match(
+    recorded: &DockerResourceSet,
+    labels: &BTreeMap<String, String>,
+    target: &DockerTarget,
+    resource_kind: &str,
+) -> bool {
+    recorded_labels_match_inner(recorded, labels, target, resource_kind, true)
+}
+
+fn recorded_labels_match_inner(
+    recorded: &DockerResourceSet,
+    labels: &BTreeMap<String, String>,
+    target: &DockerTarget,
+    resource_kind: &str,
+    durable_volume: bool,
+) -> bool {
     let labels = spacesuit_labels(labels);
     let base_len = if resource_kind == "environment-network" {
         17
@@ -6854,23 +7878,44 @@ fn recorded_labels_match(
     let remote_len = usize::from(labels.contains_key(LABEL_REMOTE_REF)) * 2;
     let attach_label = labels.get(LABEL_DEVCONTAINER_ATTACH);
     let attach_len = usize::from(resource_kind == "primary-container" && attach_label.is_some());
-    let expected_len = base_len + remote_len + attach_len;
+    let projection_len = usize::from(resource_kind == "primary-container") * 2;
+    let expected_len = base_len + remote_len + attach_len + projection_len;
     let fixed = [
         (LABEL_OWNER, recorded.owner_id.as_str()),
         (LABEL_ENVIRONMENT, recorded.environment_id.as_str()),
         (LABEL_WORKSPACE, recorded.workspace_id.as_str()),
         (LABEL_NONCE, recorded.creation_nonce.as_str()),
         (LABEL_TARGET, target.fingerprint().as_str()),
-        (LABEL_IMAGE, recorded.image.as_str()),
         (LABEL_RUNTIME_USER, recorded.runtime_user.as_str()),
         (LABEL_RESOURCE_KIND, resource_kind),
     ];
     labels.len() == expected_len
         && remote_resolution_is_valid
+        && if durable_volume {
+            labels
+                .get(LABEL_IMAGE)
+                .is_some_and(|value| ContainerImage::new(value).is_ok())
+        } else {
+            labels
+                .get(LABEL_IMAGE)
+                .is_some_and(|value| value == recorded.image.as_str())
+        }
         && if resource_kind == "primary-container" {
             attach_label.is_none_or(|value| Digest::try_from(value.clone()).is_ok())
+                && labels.get(LABEL_PROJECTION_MOUNTS).is_some_and(|value| {
+                    digest_json(&recorded.projection_mounts)
+                        .is_ok_and(|expected| value == expected.as_str())
+                })
+                && labels
+                    .get(LABEL_PROJECTION_ENVIRONMENT)
+                    .is_some_and(|value| {
+                        digest_json(&recorded.projection_environment)
+                            .is_ok_and(|expected| value == expected.as_str())
+                    })
         } else {
             attach_label.is_none()
+                && !labels.contains_key(LABEL_PROJECTION_MOUNTS)
+                && !labels.contains_key(LABEL_PROJECTION_ENVIRONMENT)
         }
         && fixed
             .iter()
@@ -6909,7 +7954,12 @@ fn recorded_matches_volume(
 ) -> bool {
     if observed.name != recorded.volume_name
         || observed.driver != "local"
-        || !recorded_labels_match(recorded, &observed.labels, target, "workspace-volume")
+        || !recorded_durable_volume_labels_match(
+            recorded,
+            &observed.labels,
+            target,
+            "workspace-volume",
+        )
     {
         return false;
     }
@@ -6928,7 +7978,12 @@ fn recorded_matches_codex_session_volume(
 ) -> bool {
     if observed.name != recorded.codex_session_volume_name
         || observed.driver != "local"
-        || !recorded_labels_match(recorded, &observed.labels, target, "codex-session-volume")
+        || !recorded_durable_volume_labels_match(
+            recorded,
+            &observed.labels,
+            target,
+            "codex-session-volume",
+        )
     {
         return false;
     }
@@ -6970,7 +8025,7 @@ fn recorded_matches_container(
     if observed.name.trim_start_matches('/') != recorded.container_name
         || observed.config.image != recorded.image.as_str()
         || !network_matches
-        || !container_mounts_match(
+        || !recorded_container_mounts_match(
             &observed.mounts,
             &recorded.volume_name,
             &recorded.codex_session_volume_name,
@@ -6980,6 +8035,11 @@ fn recorded_matches_container(
                 .private_engine
                 .as_ref()
                 .map(|engine| engine.socket_volume_name.as_str()),
+            &recorded.projection_mounts,
+        )
+        || !recorded_projection_environment_matches(
+            &observed.config.env,
+            &recorded.projection_environment,
         )
         || !container_engine_authority_matches(observed, &recorded.engine_authority)
         || !recorded_labels_match(
@@ -7167,6 +8227,27 @@ fn host_engine_mount() -> String {
     format!("type=bind,src={HOST_ENGINE_SOURCE},dst={HOST_ENGINE_DESTINATION}")
 }
 
+fn projection_mount_argument(mount: &ProjectionMount) -> Option<String> {
+    let source = docker_host_path_argument(mount.source_path())?;
+    let mut value = format!(
+        "type=bind,src={},dst={}",
+        docker_mount_field(&source),
+        docker_mount_field(mount.target_path())
+    );
+    if !mount.writable() {
+        value.push_str(",readonly");
+    }
+    Some(value)
+}
+
+fn docker_mount_field(value: &str) -> String {
+    if value.contains([',', '"']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
 fn is_engine_environment(value: &str) -> bool {
     value.split_once('=').is_some_and(|(name, _)| {
         matches!(
@@ -7188,6 +8269,7 @@ fn container_mounts_match(
     codex_home: &str,
     authority: &crate::DockerEngineAuthorityRequest,
     private_socket_volume: Option<&str>,
+    projection_mounts: &[ProjectionMount],
 ) -> bool {
     let workspace = mounts.iter().filter(|mount| {
         mount.kind == "volume"
@@ -7243,7 +8325,166 @@ fn container_mounts_match(
         }
         _ => return false,
     };
-    mounts.len() == 2 + host_count + private_count
+    let projections_match = projection_mounts.iter().all(|expected| {
+        mounts
+            .iter()
+            .filter(|mount| {
+                mount.kind == "bind"
+                    && host_mount_source_matches(&mount.source, expected.source_path())
+                    && mount.destination == expected.target_path()
+                    && mount.read_write == expected.writable()
+            })
+            .count()
+            == 1
+    });
+    projections_match && mounts.len() == 2 + host_count + private_count + projection_mounts.len()
+}
+
+fn recorded_container_mounts_match(
+    mounts: &[ContainerMount],
+    volume_name: &str,
+    codex_session_volume_name: &str,
+    codex_home: &str,
+    authority: &crate::DockerEngineAuthorityRequest,
+    private_socket_volume: Option<&str>,
+    projection_mounts: &[DockerProjectionMountRecord],
+) -> bool {
+    if mounts
+        .iter()
+        .filter(|mount| {
+            mount.kind == "volume"
+                && mount.name == volume_name
+                && mount.destination == WORKSPACE_PATH
+                && mount.read_write
+        })
+        .count()
+        != 1
+        || mounts
+            .iter()
+            .filter(|mount| {
+                mount.kind == "volume"
+                    && mount.name == codex_session_volume_name
+                    && mount.destination == codex_home
+                    && mount.read_write
+            })
+            .count()
+            != 1
+    {
+        return false;
+    }
+    let host_count = match authority.host().access() {
+        DockerHostEngineAccess::Deny => 0,
+        DockerHostEngineAccess::Raw
+            if mounts
+                .iter()
+                .filter(|mount| {
+                    mount.kind == "bind"
+                        && mount.source == HOST_ENGINE_SOURCE
+                        && mount.destination == HOST_ENGINE_DESTINATION
+                        && mount.read_write
+                })
+                .count()
+                == 1 =>
+        {
+            1
+        }
+        DockerHostEngineAccess::Raw | DockerHostEngineAccess::Mediated => return false,
+    };
+    let private_count = match (authority.private().access(), private_socket_volume) {
+        (DockerPrivateEngineAccess::Deny, None) => 0,
+        (DockerPrivateEngineAccess::Allow, Some(volume))
+            if mounts
+                .iter()
+                .filter(|mount| {
+                    mount.kind == "volume"
+                        && mount.name == volume
+                        && mount.destination == PRIVATE_ENGINE_PRIMARY_DIRECTORY
+                        && mount.read_write
+                })
+                .count()
+                == 1 =>
+        {
+            1
+        }
+        _ => return false,
+    };
+    let projections_match = projection_mounts.iter().all(|expected| {
+        mounts
+            .iter()
+            .filter(|mount| {
+                mount.kind == "bind"
+                    && Digest::of_text(&normalized_host_mount_source(&mount.source))
+                        == expected.source_path_digest
+                    && mount.destination == expected.target_path
+                    && mount.read_write == expected.writable
+            })
+            .count()
+            == 1
+    });
+    projections_match && mounts.len() == 2 + host_count + private_count + projection_mounts.len()
+}
+
+fn host_mount_source_matches(observed: &str, expected: &Path) -> bool {
+    docker_host_path_argument(expected).is_some_and(|expected| {
+        normalized_host_mount_source(observed) == normalized_host_mount_source(&expected)
+    })
+}
+
+fn normalized_host_mount_source(value: &str) -> String {
+    #[cfg(windows)]
+    {
+        let value = value
+            .strip_prefix(r"\\?\UNC\")
+            .map(|suffix| format!(r"\\{suffix}"))
+            .or_else(|| value.strip_prefix(r"\\?\").map(str::to_owned))
+            .unwrap_or_else(|| value.to_owned());
+        let bytes = value.as_bytes();
+        if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+            return format!(
+                "{}{}",
+                char::from(bytes[0].to_ascii_lowercase()),
+                &value[1..]
+            );
+        }
+        value
+    }
+    #[cfg(not(windows))]
+    {
+        value.to_owned()
+    }
+}
+
+fn projection_environment_matches(observed: &[String], expected: &[ProjectionEnvironment]) -> bool {
+    expected.iter().all(|binding| {
+        observed
+            .iter()
+            .filter(|value| {
+                value.split_once('=').is_some_and(|(name, value)| {
+                    name == binding.name()
+                        && binding.expose(|expected| expected.as_bytes() == value.as_bytes())
+                })
+            })
+            .count()
+            == 1
+    })
+}
+
+fn recorded_projection_environment_matches(
+    observed: &[String],
+    expected: &[DockerProjectionEnvironmentRecord],
+) -> bool {
+    expected.iter().all(|binding| {
+        observed
+            .iter()
+            .filter(|value| {
+                value.split_once('=').is_some_and(|(name, value)| {
+                    name == binding.name
+                        && Digest::of_bytes(value.as_bytes()) == binding.value_digest
+                })
+            })
+            .count()
+            == 1
+    })
 }
 
 fn private_engine_mounts_match(
@@ -7406,6 +8647,20 @@ fn safe_absolute_container_path(path: &str) -> bool {
         && !path.split('/').any(|component| component == "..")
 }
 
+fn absolute_path_ancestors(path: &str) -> Option<Vec<String>> {
+    if !safe_absolute_container_path(path) {
+        return None;
+    }
+    let mut current = String::new();
+    let mut ancestors = Vec::new();
+    for component in path.split('/').filter(|component| !component.is_empty()) {
+        current.push('/');
+        current.push_str(component);
+        ancestors.push(current.clone());
+    }
+    Some(ancestors)
+}
+
 fn runtime_home_path(resources: &DockerResourceSet, path: &str) -> bool {
     safe_absolute_container_path(path)
         && path.starts_with(&format!("/home/{}/", resources.runtime_user.as_str()))
@@ -7503,6 +8758,21 @@ fn parse_result_file_stat(bytes: &[u8]) -> Result<DockerResultFileStat, Provider
 
 fn strings<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     values.into_iter().map(str::to_owned).collect()
+}
+
+fn lfs_git_arguments<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut arguments = strings([
+        "-c",
+        "filter.lfs.process=git-lfs filter-process",
+        "-c",
+        "filter.lfs.required=true",
+        "-c",
+        "filter.lfs.clean=git-lfs clean -- %f",
+        "-c",
+        "filter.lfs.smudge=git-lfs smudge --skip -- %f",
+    ]);
+    arguments.extend(values.into_iter().map(str::to_owned));
+    arguments
 }
 
 fn random_suffix() -> Result<String, ProviderFailure> {
@@ -8347,6 +9617,39 @@ mod tests {
         }
     }
 
+    struct SshRunner {
+        calls: Arc<Mutex<Vec<Vec<String>>>>,
+        secret_inputs: Arc<Mutex<Vec<Vec<u8>>>>,
+    }
+
+    impl CommandRunner for SshRunner {
+        fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+            self.calls.lock().unwrap().push(arguments.to_vec());
+            Ok(CommandOutput {
+                exit_code: Some(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        }
+
+        fn run_with_secret(
+            &mut self,
+            arguments: &[String],
+            input: SecretBytes,
+        ) -> Result<CommandOutput, ()> {
+            self.calls.lock().unwrap().push(arguments.to_vec());
+            self.secret_inputs
+                .lock()
+                .unwrap()
+                .push(input.expose(<[u8]>::to_vec));
+            Ok(CommandOutput {
+                exit_code: Some(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+
     struct AuthenticationRunner {
         calls: Arc<Mutex<Vec<Vec<String>>>>,
         secret_seen: Arc<Mutex<bool>>,
@@ -8415,6 +9718,15 @@ mod tests {
                 .any(|pair| pair == ["container", "inspect"])
             {
                 self.container_output.clone()
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["container", "stop"])
+            {
+                let mut observed: serde_json::Value =
+                    serde_json::from_slice(&self.container_output).map_err(|_| ())?;
+                observed["State"]["Running"] = json!(false);
+                self.container_output = serde_json::to_vec(&observed).map_err(|_| ())?;
+                Vec::new()
             } else if arguments.windows(2).any(|pair| pair == ["container", "rm"]) {
                 self.container_present = false;
                 Vec::new()
@@ -8862,6 +10174,79 @@ mod tests {
                 if value.code == FoundationRejectionCode::DkrCapabilityUnsupported
         ));
         assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ssh_acquisition_uses_tmpfs_strict_host_keys_and_stdin_only_secrets() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let secret_inputs = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(SshRunner {
+                calls: Arc::clone(&calls),
+                secret_inputs: Arc::clone(&secret_inputs),
+            }),
+        );
+        let private_key = b"private-key-canary";
+        let known_hosts = b"known-host-canary";
+        provider
+            .configure_workspace_ssh_credential(
+                Id::new("workspace-ssh").unwrap(),
+                "example.test".to_owned(),
+                SecretBytes::new(private_key.to_vec()).unwrap(),
+                SecretBytes::new(known_hosts.to_vec()).unwrap(),
+            )
+            .unwrap();
+        let intent = RemoteWorkspaceIntent::new(
+            "workspace-1",
+            GitRemote::parse(GitRemoteKind::Ssh, "git@example.test:owner/repo.git").unwrap(),
+            Some("workspace-ssh".to_owned()),
+            Some(WorkspaceRef::new(WorkspaceRefKind::Branch, "main").unwrap()),
+            false,
+            false,
+        )
+        .unwrap();
+        let image = ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap();
+        let outcome = provider
+            .ssh_remote_git(
+                "spacesuit-test-ssh-helper",
+                &BTreeMap::new(),
+                &image,
+                &Id::new("developer").unwrap(),
+                intent.repository(),
+                "bridge",
+                None,
+                vec![
+                    "ls-remote".to_owned(),
+                    "git@example.test:owner/repo.git".to_owned(),
+                ],
+                false,
+            )
+            .unwrap();
+        assert_eq!(outcome.exit_code, Some(0));
+        let calls = calls.lock().unwrap();
+        let argv = calls
+            .iter()
+            .flat_map(|call| call.iter())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!argv.contains(std::str::from_utf8(private_key).unwrap()));
+        assert!(!argv.contains(std::str::from_utf8(known_hosts).unwrap()));
+        assert!(argv.contains("/tmp:rw,noexec,nosuid,nodev,size=67108864"));
+        assert!(argv.contains("--read-only"));
+        assert!(argv.contains("SSH_AUTH_SOCK="));
+        assert!(argv.contains("GIT_SSH_COMMAND=ssh -F /tmp/.ssh/config"));
+        drop(calls);
+        let secret_inputs = secret_inputs.lock().unwrap();
+        assert_eq!(secret_inputs.len(), 3);
+        assert_eq!(secret_inputs[0], private_key);
+        assert_eq!(secret_inputs[1], known_hosts);
+        let config = std::str::from_utf8(&secret_inputs[2]).unwrap();
+        assert!(config.contains("Host example.test"));
+        assert!(config.contains("StrictHostKeyChecking yes"));
+        assert!(config.contains("IdentityAgent none"));
+        assert!(config.contains("GlobalKnownHostsFile /dev/null"));
     }
 
     #[test]
@@ -9738,6 +11123,147 @@ mod tests {
         assert!(recovered.volume_matches(&observed, false));
         assert!(!recovered.codex_session_volume_matches(&observed_codex_session, true));
         assert!(recovered.codex_session_volume_matches(&observed_codex_session, false));
+
+        let mut replacement_image_request = request;
+        replacement_image_request.image =
+            ContainerImage::new(format!("sha256:{}", "d".repeat(64))).unwrap();
+        let replacement_image = ExpectedWorkspace::new(
+            &target(),
+            &retry,
+            &replacement_image_request,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+        assert!(replacement_image.volume_matches(&observed, false));
+        assert!(replacement_image.codex_session_volume_matches(&observed_codex_session, false));
+
+        let changed_intent = RequestMetadata {
+            intent_digest: Digest::of_text("changed-intent"),
+            ..retry
+        };
+        let replacement_intent = ExpectedWorkspace::new(
+            &target(),
+            &changed_intent,
+            &replacement_image_request,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+        assert!(replacement_intent.volume_matches(&observed, false));
+        assert!(replacement_intent.codex_session_volume_matches(&observed_codex_session, false));
+    }
+
+    #[test]
+    fn exact_recorded_compute_ownership_permits_only_container_replacement() {
+        let (resources, volume_output, codex_session_volume_output, container_output) =
+            recorded_resources();
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let mut replacement = ensure_request(PreparedWorkspace::Local(local_plan.clone()));
+        replacement.image = ContainerImage::new(format!("sha256:{}", "d".repeat(64))).unwrap();
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &replacement,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(CleanupRunner {
+                calls: Arc::clone(&calls),
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                volume_present: true,
+                container_present: true,
+            }),
+        );
+
+        assert!(
+            provider
+                .replace_recorded_primary_container(
+                    &expected,
+                    Some(&resources.container_ownership),
+                )
+                .unwrap()
+        );
+        let calls = calls.lock().unwrap();
+        assert!(
+            calls
+                .iter()
+                .any(|call| call.windows(2).any(|pair| pair == ["container", "stop"]))
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|call| call.windows(2).any(|pair| pair == ["container", "rm"]))
+        );
+        assert!(
+            calls
+                .iter()
+                .all(|call| !call.windows(2).any(|pair| pair == ["volume", "rm"]))
+        );
+    }
+
+    #[test]
+    fn mismatched_recorded_compute_ownership_blocks_mutation() {
+        let (resources, volume_output, codex_session_volume_output, container_output) =
+            recorded_resources();
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let mut replacement = ensure_request(PreparedWorkspace::Local(local_plan.clone()));
+        replacement.image = ContainerImage::new(format!("sha256:{}", "d".repeat(64))).unwrap();
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &replacement,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+        let mut forged = resources.container_ownership;
+        forged.creation_nonce = Id::new("different-nonce").unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(CleanupRunner {
+                calls: Arc::clone(&calls),
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                volume_present: true,
+                container_present: true,
+            }),
+        );
+
+        assert!(
+            !provider
+                .replace_recorded_primary_container(&expected, Some(&forged))
+                .unwrap()
+        );
+        assert!(calls.lock().unwrap().iter().all(|call| {
+            !call.windows(2).any(|pair| {
+                pair == ["container", "stop"]
+                    || pair == ["container", "rm"]
+                    || pair == ["volume", "rm"]
+            })
+        }));
     }
 
     #[test]

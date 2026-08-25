@@ -2160,6 +2160,8 @@ mod tests {
             network_access: Default::default(),
             runtime_security: Default::default(),
             gpus: vec![],
+            projection_mounts: vec![],
+            projection_environment: vec![],
             volume_name: "spacesuit-volume".to_owned(),
             codex_session_volume_name: "spacesuit-codex-session".to_owned(),
             container_name: "spacesuit-container".to_owned(),

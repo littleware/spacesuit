@@ -1,0 +1,29 @@
+{
+  "name": "Spacesuit development",
+  "image": "spacesuit.invalid/managed-environment:attach-only",
+  "initializeCommand": [
+    "cargo",
+    "run",
+    "--quiet",
+    "--package",
+    "spacesuit-cli",
+    "--bin",
+    "spacesuit",
+    "--",
+    "start",
+    "--project-root",
+    "${localWorkspaceFolder}"
+  ],
+  "workspaceFolder": "/workspace",
+  "remoteUser": "developer",
+  "overrideCommand": false,
+  "shutdownAction": "none",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml"
+      ]
+    }
+  }
+}

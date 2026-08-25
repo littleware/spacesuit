@@ -1,9 +1,13 @@
 use std::{fmt, path::PathBuf};
 
 use serde::Serialize;
+use serde_json::Value;
 use zeroize::Zeroizing;
 
-use crate::{configuration::Digest, host_control::Id};
+use crate::{
+    configuration::{Digest, GitContextResolution},
+    host_control::Id,
+};
 
 const MAX_SECRET_BYTES: usize = 16 * 1024 * 1024;
 
@@ -25,6 +29,7 @@ pub enum ProjectionTargetMechanism {
     Copy,
     Generate,
     LiveReadOnly,
+    LiveReadWrite,
     Environment,
     Context,
     OpaqueSecret,
@@ -64,10 +69,11 @@ impl ProjectionDescriptor {
 }
 
 /// The enabled projection subset bound to one accepted plan.
-#[derive(Debug)]
 pub struct ProjectionManifest {
     pub(crate) plan_fingerprint: Digest,
+    pub(crate) runtime_user: String,
     pub(crate) descriptors: Vec<ProjectionDescriptor>,
+    pub(crate) declarations: Vec<ProjectionDeclaration>,
     pub(crate) authentication: Option<AuthenticationIntent>,
 }
 
@@ -89,6 +95,355 @@ impl ProjectionManifest {
 
     pub fn into_authentication(self) -> Option<AuthenticationIntent> {
         self.authentication
+    }
+}
+
+impl fmt::Debug for ProjectionManifest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProjectionManifest")
+            .field("plan_fingerprint", &self.plan_fingerprint)
+            .field("runtime_user", &self.runtime_user)
+            .field("descriptors", &self.descriptors)
+            .field("declaration_count", &self.declarations.len())
+            .field("declarations", &"[REDACTED]")
+            .field("authentication", &self.authentication)
+            .finish()
+    }
+}
+
+pub(crate) enum ProjectionDeclaration {
+    Copied(Value),
+    Generated(Value),
+    Mount { value: Value, writable: bool },
+    Environment(Value),
+    Context(Value),
+    Secret(Value),
+    CodexConfiguration(Value),
+}
+
+/// One exact native host bind selected by the accepted projection plan.
+/// The source path is deliberately absent from Debug and serialized records.
+#[derive(Clone, Eq, PartialEq)]
+pub struct ProjectionMount {
+    pub(crate) projection_id: Id,
+    pub(crate) target_claim_id_digest: Digest,
+    pub(crate) source_path: PathBuf,
+    pub(crate) source_path_digest: Digest,
+    pub(crate) target_path: String,
+    pub(crate) writable: bool,
+}
+
+impl ProjectionMount {
+    #[must_use]
+    pub fn projection_id(&self) -> &Id {
+        &self.projection_id
+    }
+
+    #[must_use]
+    pub fn source_path(&self) -> &std::path::Path {
+        &self.source_path
+    }
+
+    #[must_use]
+    pub fn target_claim_id_digest(&self) -> &Digest {
+        &self.target_claim_id_digest
+    }
+
+    #[must_use]
+    pub fn source_path_digest(&self) -> &Digest {
+        &self.source_path_digest
+    }
+
+    #[must_use]
+    pub fn target_path(&self) -> &str {
+        &self.target_path
+    }
+
+    #[must_use]
+    pub const fn writable(&self) -> bool {
+        self.writable
+    }
+}
+
+impl fmt::Debug for ProjectionMount {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProjectionMount")
+            .field("projection_id", &self.projection_id)
+            .field("target_claim_id_digest", &self.target_claim_id_digest)
+            .field("source_path", &"[REDACTED]")
+            .field("source_path_digest", &self.source_path_digest)
+            .field("target_path", &self.target_path)
+            .field("writable", &self.writable)
+            .finish()
+    }
+}
+
+/// One explicit environment binding. Its value is zeroed on drop and never
+/// appears in Debug output.
+#[derive(Eq, PartialEq)]
+pub struct ProjectionEnvironment {
+    pub(crate) projection_id: Id,
+    pub(crate) target_claim_id_digest: Digest,
+    pub(crate) name: String,
+    pub(crate) value: Zeroizing<String>,
+    pub(crate) value_digest: Digest,
+}
+
+impl ProjectionEnvironment {
+    #[must_use]
+    pub fn projection_id(&self) -> &Id {
+        &self.projection_id
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[must_use]
+    pub fn target_claim_id_digest(&self) -> &Digest {
+        &self.target_claim_id_digest
+    }
+
+    #[must_use]
+    pub fn value_digest(&self) -> &Digest {
+        &self.value_digest
+    }
+
+    pub fn expose<T>(&self, consumer: impl FnOnce(&str) -> T) -> T {
+        consumer(&self.value)
+    }
+}
+
+impl Clone for ProjectionEnvironment {
+    fn clone(&self) -> Self {
+        Self {
+            projection_id: self.projection_id.clone(),
+            target_claim_id_digest: self.target_claim_id_digest.clone(),
+            name: self.name.clone(),
+            value: Zeroizing::new(self.value.to_string()),
+            value_digest: self.value_digest.clone(),
+        }
+    }
+}
+
+impl fmt::Debug for ProjectionEnvironment {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProjectionEnvironment")
+            .field("projection_id", &self.projection_id)
+            .field("target_claim_id_digest", &self.target_claim_id_digest)
+            .field("name", &self.name)
+            .field("value", &"[REDACTED]")
+            .field("value_digest", &self.value_digest)
+            .finish()
+    }
+}
+
+/// One bounded file payload to publish atomically after the primary container
+/// is running. All bytes use the secret-safe buffer regardless of provenance.
+pub struct ProjectionFile {
+    pub(crate) projection_id: Id,
+    pub(crate) target_claim_id_digest: Digest,
+    pub(crate) target_path: String,
+    pub(crate) permissions: u32,
+    pub(crate) source_version: SourceVersion,
+    pub(crate) integrity_digest: Digest,
+    pub(crate) content: SecretBytes,
+}
+
+impl ProjectionFile {
+    #[must_use]
+    pub fn projection_id(&self) -> &Id {
+        &self.projection_id
+    }
+
+    #[must_use]
+    pub fn target_path(&self) -> &str {
+        &self.target_path
+    }
+
+    #[must_use]
+    pub const fn permissions(&self) -> u32 {
+        self.permissions
+    }
+
+    pub fn try_clone_content(&self) -> Result<SecretBytes, ProjectionError> {
+        self.content.try_clone()
+    }
+
+    pub fn into_parts(self) -> (Id, Digest, String, u32, SourceVersion, Digest, SecretBytes) {
+        (
+            self.projection_id,
+            self.target_claim_id_digest,
+            self.target_path,
+            self.permissions,
+            self.source_version,
+            self.integrity_digest,
+            self.content,
+        )
+    }
+}
+
+impl fmt::Debug for ProjectionFile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProjectionFile")
+            .field("projection_id", &self.projection_id)
+            .field("target_claim_id_digest", &self.target_claim_id_digest)
+            .field("target_path", &self.target_path)
+            .field("permissions", &format_args!("{:04o}", self.permissions))
+            .field("source_version", &self.source_version)
+            .field("integrity_digest", &self.integrity_digest)
+            .field("content", &self.content)
+            .finish()
+    }
+}
+
+/// One fully selected Git-backed context before it is bound to the accepted
+/// plan. Repository bytes and private resolution fields remain nonserializable
+/// and redacted.
+pub struct PreparedGitContext {
+    pub(crate) projection_id: Id,
+    pub(crate) declaration_digest: Digest,
+    pub(crate) selected_content_digest: Digest,
+    pub(crate) resolution: GitContextResolution,
+    pub(crate) files: Vec<PreparedGitContextFile>,
+}
+
+pub(crate) struct PreparedGitContextFile {
+    pub(crate) relative_path: String,
+    pub(crate) content: SecretBytes,
+}
+
+impl PreparedGitContext {
+    #[must_use]
+    pub fn projection_id(&self) -> &Id {
+        &self.projection_id
+    }
+
+    #[must_use]
+    pub fn resolution(&self) -> GitContextResolution {
+        self.resolution.clone()
+    }
+
+    #[must_use]
+    pub fn bind(self, plan_fingerprint: Digest) -> BoundGitContext {
+        BoundGitContext {
+            plan_fingerprint,
+            projection_id: self.projection_id,
+            declaration_digest: self.declaration_digest,
+            selected_content_digest: self.selected_content_digest,
+            files: self.files,
+        }
+    }
+}
+
+impl fmt::Debug for PreparedGitContext {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PreparedGitContext")
+            .field("projection_id", &self.projection_id)
+            .field("declaration_digest", &self.declaration_digest)
+            .field("selected_content_digest", &self.selected_content_digest)
+            .field("resolution", &self.resolution)
+            .field("file_count", &self.files.len())
+            .field("files", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// One selected Git context tied to the same accepted plan consumed by the
+/// projection manifest.
+pub struct BoundGitContext {
+    pub(crate) plan_fingerprint: Digest,
+    pub(crate) projection_id: Id,
+    pub(crate) declaration_digest: Digest,
+    pub(crate) selected_content_digest: Digest,
+    pub(crate) files: Vec<PreparedGitContextFile>,
+}
+
+impl fmt::Debug for BoundGitContext {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("BoundGitContext")
+            .field("plan_fingerprint", &self.plan_fingerprint)
+            .field("projection_id", &self.projection_id)
+            .field("declaration_digest", &self.declaration_digest)
+            .field("selected_content_digest", &self.selected_content_digest)
+            .field("file_count", &self.files.len())
+            .field("files", &"[REDACTED]")
+            .finish()
+    }
+}
+
+pub struct PreparedProjectionSet {
+    pub mounts: Vec<ProjectionMount>,
+    pub environment: Vec<ProjectionEnvironment>,
+    pub files: Vec<ProjectionFile>,
+    pub forwarded_secrets: Vec<ForwardedSecret>,
+    pub authentication: Option<AuthenticationIntent>,
+}
+
+impl fmt::Debug for PreparedProjectionSet {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PreparedProjectionSet")
+            .field("mounts", &self.mounts)
+            .field("environment", &self.environment)
+            .field("files", &self.files)
+            .field("forwarded_secrets", &self.forwarded_secrets)
+            .field("authentication", &self.authentication)
+            .finish()
+    }
+}
+
+/// One opaque value delivered only to a named provider-side consumer. The
+/// value is zeroed on drop and is never serializable or debug-printable.
+pub struct ForwardedSecret {
+    pub(crate) projection_id: Id,
+    pub(crate) target_claim_id_digest: Digest,
+    pub(crate) consumer: String,
+    pub(crate) value: SecretBytes,
+}
+
+impl ForwardedSecret {
+    #[must_use]
+    pub fn projection_id(&self) -> &Id {
+        &self.projection_id
+    }
+
+    #[must_use]
+    pub fn consumer(&self) -> &str {
+        &self.consumer
+    }
+
+    #[must_use]
+    pub fn target_claim_id_digest(&self) -> &Digest {
+        &self.target_claim_id_digest
+    }
+
+    pub fn into_parts(self) -> (Id, Digest, String, SecretBytes) {
+        (
+            self.projection_id,
+            self.target_claim_id_digest,
+            self.consumer,
+            self.value,
+        )
+    }
+}
+
+impl fmt::Debug for ForwardedSecret {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ForwardedSecret")
+            .field("projection_id", &self.projection_id)
+            .field("target_claim_id_digest", &self.target_claim_id_digest)
+            .field("consumer", &self.consumer)
+            .field("value", &"[REDACTED]")
+            .finish()
     }
 }
 
@@ -147,7 +502,7 @@ impl SourceVersion {
         &self.0
     }
 
-    fn random() -> Result<Self, ProjectionError> {
+    pub(crate) fn random() -> Result<Self, ProjectionError> {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut bytes = [0_u8; 16];
         getrandom::getrandom(&mut bytes).map_err(|_| {
@@ -197,6 +552,10 @@ impl SecretBytes {
 
     pub fn into_zeroizing(self) -> Zeroizing<Vec<u8>> {
         self.0
+    }
+
+    pub fn try_clone(&self) -> Result<Self, ProjectionError> {
+        self.expose(|bytes| Self::new(bytes.to_vec()))
     }
 }
 
@@ -566,7 +925,7 @@ impl ProjectionError {
         }
     }
 
-    pub(crate) const fn contract(message: &'static str) -> Self {
+    pub const fn contract(message: &'static str) -> Self {
         Self {
             code: ProjectionErrorCode::KindUnsupported,
             message,
@@ -582,7 +941,7 @@ impl ProjectionError {
         }
     }
 
-    pub(crate) const fn source(message: &'static str) -> Self {
+    pub const fn source(message: &'static str) -> Self {
         Self {
             code: ProjectionErrorCode::SourceUnavailable,
             message,
@@ -590,7 +949,7 @@ impl ProjectionError {
         }
     }
 
-    pub(crate) const fn context(message: &'static str) -> Self {
+    pub const fn context(message: &'static str) -> Self {
         Self {
             code: ProjectionErrorCode::ContextUnsafe,
             message,

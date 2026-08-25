@@ -1,10 +1,14 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    fs::{self, File},
+    io::Read,
     path::{Path, PathBuf},
 };
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
 use crate::configuration::{ConfigurationDocument, Digest, ResolvedPlan};
 
@@ -92,6 +96,181 @@ impl BuildContext {
     pub fn binds(&self, plan: &ImageBuildPlan) -> bool {
         plan.context_ref == self.context_ref.to_string()
     }
+}
+
+const MAX_BUILD_CONTEXT_ENTRIES: usize = 100_000;
+const MAX_BUILD_CONTEXT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Bind the configured project build context to the exact local project tree.
+///
+/// A project build is evaluated before the managed workspace exists, so its
+/// context must be explicitly rooted in the initialized project. Other
+/// environment path bases fail closed instead of being guessed or mapped to
+/// ambient host state.
+pub fn bind_project_build_context(
+    configuration: &ConfigurationDocument,
+    project_root: &Path,
+) -> Result<Option<BuildContext>, EnvironmentError> {
+    if configuration
+        .resolved_value()
+        .pointer("/environment/image/kind")
+        .and_then(Value::as_str)
+        != Some("build")
+    {
+        return Ok(None);
+    }
+    let configured_context: RawEnvironmentPath = serde_json::from_value(
+        configuration
+            .resolved_value()
+            .pointer("/environment/image/context")
+            .cloned()
+            .ok_or_else(|| {
+                EnvironmentError::build(
+                    "/environment/image/context",
+                    "custom image build requires a context path",
+                )
+            })?,
+    )
+    .map_err(|_| {
+        EnvironmentError::build(
+            "/environment/image/context",
+            "custom image build context could not be decoded",
+        )
+    })?;
+    let relative = match configured_context {
+        RawEnvironmentPath::Workspace { path } => path,
+        RawEnvironmentPath::EnvironmentHome { .. } | RawEnvironmentPath::Absolute { .. } => {
+            return Err(EnvironmentError::build(
+                "/environment/image/context",
+                "a native project build context must be workspace-relative",
+            ));
+        }
+    };
+    let canonical_project = fs::canonicalize(project_root).map_err(|_| {
+        EnvironmentError::build(
+            "/environment/image/context",
+            "the project root is unavailable or cannot be resolved",
+        )
+    })?;
+    let candidate = canonical_project.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let canonical_context = fs::canonicalize(candidate).map_err(|_| {
+        EnvironmentError::build(
+            "/environment/image/context",
+            "the configured build context is unavailable or cannot be resolved",
+        )
+    })?;
+    if !canonical_context.is_dir() || !canonical_context.starts_with(&canonical_project) {
+        return Err(EnvironmentError::build(
+            "/environment/image/context",
+            "the configured build context escapes the selected project",
+        ));
+    }
+    let source_content_identity = digest_build_context(&canonical_context)?;
+    BuildContext::bind(configuration, canonical_context, source_content_identity).map(Some)
+}
+
+fn digest_build_context(root: &Path) -> Result<Digest, EnvironmentError> {
+    let mut entries = Vec::new();
+    collect_build_context_entries(root, root, &mut entries)?;
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    if entries.len() > MAX_BUILD_CONTEXT_ENTRIES {
+        return Err(build_context_unavailable());
+    }
+
+    let mut total_bytes = 0_u64;
+    let mut hasher = Sha256::new();
+    for (relative, path, is_directory, length) in entries {
+        hasher.update(if is_directory {
+            b"directory\0".as_slice()
+        } else {
+            b"file\0".as_slice()
+        });
+        hasher.update((relative.len() as u64).to_le_bytes());
+        hasher.update(relative.as_bytes());
+        hasher.update(length.to_le_bytes());
+        if is_directory {
+            continue;
+        }
+        total_bytes = total_bytes
+            .checked_add(length)
+            .filter(|bytes| *bytes <= MAX_BUILD_CONTEXT_BYTES)
+            .ok_or_else(build_context_unavailable)?;
+        let mut file = File::open(path).map_err(|_| build_context_unavailable())?;
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let count = file
+                .read(&mut buffer)
+                .map_err(|_| build_context_unavailable())?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+        }
+    }
+    let mut value = String::with_capacity(71);
+    value.push_str("sha256:");
+    for byte in hasher.finalize() {
+        write!(&mut value, "{byte:02x}").expect("writing to String cannot fail");
+    }
+    Ok(Digest::try_from(value).expect("SHA-256 formatting is canonical"))
+}
+
+fn collect_build_context_entries(
+    root: &Path,
+    directory: &Path,
+    entries: &mut Vec<(String, PathBuf, bool, u64)>,
+) -> Result<(), EnvironmentError> {
+    let children = fs::read_dir(directory).map_err(|_| build_context_unavailable())?;
+    for child in children {
+        let child = child.map_err(|_| build_context_unavailable())?;
+        let path = child.path();
+        let metadata = fs::symlink_metadata(&path).map_err(|_| build_context_unavailable())?;
+        if unsafe_build_context_entry(&metadata) {
+            return Err(EnvironmentError::build(
+                "/environment/image/context",
+                "the build context contains a link or reparse point",
+            ));
+        }
+        let relative = path
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::to_str)
+            .map(|value| value.replace('\\', "/"))
+            .filter(|value| !value.is_empty())
+            .ok_or_else(build_context_unavailable)?;
+        let is_directory = metadata.is_dir();
+        if !is_directory && !metadata.is_file() {
+            return Err(build_context_unavailable());
+        }
+        entries.push((relative, path.clone(), is_directory, metadata.len()));
+        if entries.len() > MAX_BUILD_CONTEXT_ENTRIES {
+            return Err(build_context_unavailable());
+        }
+        if is_directory {
+            collect_build_context_entries(root, &path, entries)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn unsafe_build_context_entry(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn unsafe_build_context_entry(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
+const fn build_context_unavailable() -> EnvironmentError {
+    EnvironmentError::build(
+        "/environment/image/context",
+        "the build context is unreadable or outside its bounded contract",
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -277,13 +456,10 @@ pub fn prepare_environment(
         "env",
         &json!({
             "project": configuration.project_id(),
-            // Fresh equivalent provider observations have new timestamps and
-            // observation IDs. They must not create another environment.
-            // The authored configuration and component content are the
-            // stable identity; compatibility evidence remains separately
-            // bound to the resolved plan.
-            "configuration": configuration.configuration_digest(),
-            "component": &component_plan_digest,
+            // V1 has one primary environment slot per configured project.
+            // Configuration and resolved-plan changes replace compute in
+            // that slot; they do not allocate a new durable environment.
+            "slot": "primary-v1",
         }),
     )?;
     let sharing = SharingState::from_configuration(configuration.resolved_value());
@@ -292,7 +468,7 @@ pub fn prepare_environment(
         raw.image,
         build_context,
         &sharing,
-        &plan_fingerprint,
+        &component_plan_digest,
         &raw.runtime.user,
         &mut suppressed,
     )?;
@@ -329,7 +505,7 @@ fn compile_image(
     raw: RawImage,
     build_context: Option<&BuildContext>,
     sharing: &SharingState,
-    plan_fingerprint: &Digest,
+    component_plan_digest: &Digest,
     runtime_user: &str,
     suppressed: &mut Vec<SuppressedResource>,
 ) -> Result<PreparedImage, EnvironmentError> {
@@ -388,7 +564,10 @@ fn compile_image(
             let build_id = derived_id(
                 "build",
                 &json!({
-                    "plan": plan_fingerprint,
+                    // Equivalent fresh provider observations must not force a
+                    // new project image. The stable environment component and
+                    // exact context content own the build identity.
+                    "component": component_plan_digest,
                     "context": &context_ref,
                     "dockerfile": dockerfile.as_str(),
                     "target": target,
@@ -1216,7 +1395,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{BuildContext, prepare_environment};
+    use super::{BuildContext, bind_project_build_context, prepare_environment};
     use crate::{
         configuration::{
             ConfigurationDocument, Digest, PUBLIC_SCHEMA, compile_test_plan, compile_test_plan_at,
@@ -1314,6 +1493,39 @@ mod tests {
         let first = prepare_environment(&configuration, &first_plan, None).unwrap();
         let second = prepare_environment(&configuration, &second_plan, None).unwrap();
         assert_eq!(first.environment_id(), second.environment_id());
+    }
+
+    #[test]
+    fn configuration_changes_reuse_the_primary_environment_identity() {
+        let first_value = example_value();
+        let mut second_value = first_value.clone();
+        second_value["environment"]["runtime"]["resources"]["cpuMilli"] = json!(3000);
+
+        let first_configuration = document(&first_value);
+        let second_configuration = document(&second_value);
+        let first_plan = compile_test_plan(&first_configuration);
+        let second_plan = compile_test_plan(&second_configuration);
+        assert_ne!(first_plan.fingerprint(), second_plan.fingerprint());
+
+        let first = prepare_environment(&first_configuration, &first_plan, None).unwrap();
+        let second = prepare_environment(&second_configuration, &second_plan, None).unwrap();
+        assert_eq!(first.environment_id(), second.environment_id());
+    }
+
+    #[test]
+    fn distinct_projects_receive_distinct_primary_environment_identities() {
+        let first_value = example_value();
+        let mut second_value = first_value.clone();
+        second_value["project"]["id"] = json!("another-project");
+
+        let first_configuration = document(&first_value);
+        let second_configuration = document(&second_value);
+        let first_plan = compile_test_plan(&first_configuration);
+        let second_plan = compile_test_plan(&second_configuration);
+
+        let first = prepare_environment(&first_configuration, &first_plan, None).unwrap();
+        let second = prepare_environment(&second_configuration, &second_plan, None).unwrap();
+        assert_ne!(first.environment_id(), second.environment_id());
     }
 
     #[test]
@@ -1551,6 +1763,60 @@ mod tests {
         assert!(serialized.contains("ssh-handle"));
         assert!(!serialized.contains(context.path().to_string_lossy().as_ref()));
         assert!(!serialized.contains("actual-secret-value"));
+    }
+
+    #[test]
+    fn project_build_context_is_content_bound_and_project_contained() {
+        let project = TestDirectory::new();
+        let context = project.path().join(".devcontainer");
+        fs::create_dir(&context).unwrap();
+        fs::write(context.join("Dockerfile"), b"FROM scratch\n").unwrap();
+        let mut value = example_value();
+        value["environment"]["image"] = json!({
+            "kind": "build",
+            "context": {"base": "workspace", "path": ".devcontainer"},
+            "dockerfile": "Dockerfile",
+            "platforms": ["linux/amd64", "linux/arm64"],
+            "cache": {"mode": "disabled"},
+            "secrets": [],
+            "ssh": [],
+            "resources": {"cpuMilli": 1000, "memoryBytes": 1048576, "processLimit": 64, "storageBytes": 1048576},
+            "verification": {"sbom": true, "provenance": true, "vulnerabilityScan": true}
+        });
+        let configuration = document(&value);
+        let resolved = compile_test_plan(&configuration);
+        let first = bind_project_build_context(&configuration, project.path())
+            .unwrap()
+            .unwrap();
+        let first_environment =
+            prepare_environment(&configuration, &resolved, Some(&first)).unwrap();
+        assert!(first.binds(first_environment.image_build_plan().unwrap()));
+
+        fs::write(context.join("Dockerfile"), b"FROM scratch\n# changed\n").unwrap();
+        let second = bind_project_build_context(&configuration, project.path())
+            .unwrap()
+            .unwrap();
+        assert!(!second.binds(first_environment.image_build_plan().unwrap()));
+    }
+
+    #[test]
+    fn project_build_context_rejects_non_project_path_bases() {
+        let project = TestDirectory::new();
+        let mut value = example_value();
+        value["environment"]["image"] = json!({
+            "kind": "build",
+            "context": {"base": "environment-home", "path": ".devcontainer"},
+            "dockerfile": "Dockerfile",
+            "platforms": ["linux/amd64", "linux/arm64"],
+            "cache": {"mode": "disabled"},
+            "secrets": [],
+            "ssh": [],
+            "resources": {"cpuMilli": 1000, "memoryBytes": 1048576, "processLimit": 64, "storageBytes": 1048576},
+            "verification": {"sbom": true, "provenance": true, "vulnerabilityScan": true}
+        });
+        let configuration = document(&value);
+        let error = bind_project_build_context(&configuration, project.path()).unwrap_err();
+        assert_eq!(error.code, EnvironmentErrorCode::BuildFailed);
     }
 
     #[test]
