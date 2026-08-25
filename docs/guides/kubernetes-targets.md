@@ -78,6 +78,9 @@ capabilities:
             kind: kubectl
             operations: [api, apply, exec, logs, port-forward]
         boundary:
+          probeImage:
+            reference: registry.example.test/development/network-probe
+            digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
           serviceAccountTokenTtlSeconds: 900
           rules:
             - apiGroup: core
@@ -153,8 +156,8 @@ Context refresh is atomic and one-way.
 
 ## Preflight before credentials
 
-Run the `spacesuit k8s-target preflight` operation before target access.
-Preflight verifies:
+Ordinary `spacesuit start` completes target preflight and realization before
+it reports the environment ready. Preflight verifies:
 
 1. exact target and server identity;
 2. API and Kubernetes version compatibility;
@@ -200,10 +203,10 @@ name, UID, owner, and plan identities. A replacement object with the same name
 is not the owned object. Cleanup requires separate exact authorization and
 refuses namespace deletion while any unowned or mismatched object remains.
 
-The closed operation family is `spacesuit k8s-target` with `preflight`,
-`status`, `reconcile`, `inspect`, and `remove`. Use `spacesuit policy` for
-effective authority, `spacesuit status --format json` for environment health,
-and `spacesuit doctor inspect` for host and tool prerequisites.
+Ordinary `spacesuit stop` removes the exact recorded Kubernetes resources
+before stopping the primary container. Use `spacesuit policy` for effective
+authority, `spacesuit status --format json` for environment health, and
+`spacesuit doctor inspect` for host and tool prerequisites.
 
 See [network control](network-control.md),
 [authentication, secrets, and Git](auth-and-git.md), and

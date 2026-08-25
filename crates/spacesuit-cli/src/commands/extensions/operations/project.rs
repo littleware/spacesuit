@@ -23,7 +23,8 @@ use crate::commands::{
     CommandError,
     runtime::{
         DockerOperationRecord, invoke_foundation, load_docker_operation_record,
-        persist_docker_operation_state, provider_failure, workspace_response,
+        persist_docker_operation_state, provider_failure, remove_recorded_kubernetes_targets,
+        workspace_response,
     },
 };
 
@@ -179,6 +180,28 @@ impl StopCommand {
         }
         let mut record = load_docker_operation_record(&store, &state)?;
         let mut provider = DockerFoundationProvider::new(record.target().clone());
+        if !record.kubernetes_targets().is_empty() {
+            if state.lifecycle == LifecycleState::Stopped {
+                return Err(HostControlError::invalid(
+                    "a stopped environment cannot clean up recorded Kubernetes targets; run recovery inspection",
+                )
+                .into());
+            }
+            let project_root = std::env::current_dir()
+                .map_err(|_| HostControlError::invalid("native host workspace is unavailable"))?;
+            let host_home = dirs::home_dir().ok_or_else(|| {
+                HostControlError::invalid("native user home directory is unavailable")
+            })?;
+            remove_recorded_kubernetes_targets(
+                &mut provider,
+                record.resources(),
+                record.kubernetes_targets(),
+                &project_root,
+                &host_home,
+            )?;
+            record.replace_kubernetes_targets(Vec::new())?;
+            persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)?;
+        }
         let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
         let intent = Digest::of_json(&json!({
             "kind": "stop-workspace",

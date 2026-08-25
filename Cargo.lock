@@ -1513,6 +1513,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "spacesuit-core",
+ "spacesuit-kubernetes-targets",
  "spacesuit-provider-docker",
  "spacesuit-radio",
  "winreg",

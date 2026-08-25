@@ -179,7 +179,8 @@ pub struct OpaqueCredentialHandle {
     pub identity_digest: Digest,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum KubernetesCredentialMechanism {
     Token,
     ClientCertificate,
@@ -187,7 +188,8 @@ pub enum KubernetesCredentialMechanism {
     Exec { argv: Vec<String> },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KubernetesCredentialBinding {
     pub mechanism: KubernetesCredentialMechanism,
     pub handle: OpaqueCredentialHandle,
@@ -239,7 +241,8 @@ pub struct KubernetesServerIdentity {
     pub ca_digest: Digest,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KubernetesToolSelection {
     pub tool_id: Id,
     pub kind: KubernetesToolKind,
@@ -339,7 +342,22 @@ pub struct KubernetesBoundaryNetwork {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KubernetesProbeImage {
+    pub reference: String,
+    pub digest: Digest,
+}
+
+impl KubernetesProbeImage {
+    #[must_use]
+    pub fn immutable_reference(&self) -> String {
+        format!("{}@{}", self.reference, self.digest)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KubernetesBoundaryPlan {
+    pub probe_image: KubernetesProbeImage,
     pub service_account_token_ttl_seconds: u64,
     pub rules: Vec<KubernetesBoundaryRule>,
     pub quota: KubernetesBoundaryQuota,
@@ -347,7 +365,8 @@ pub struct KubernetesBoundaryPlan {
     pub network: KubernetesBoundaryNetwork,
 }
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KubernetesTargetDeclaration {
     pub target_id: Id,
     pub kind: KubernetesTargetKind,

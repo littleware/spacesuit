@@ -1730,8 +1730,9 @@
     "KubernetesBoundary": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["serviceAccountTokenTtlSeconds", "rules", "quota", "limits", "network"],
+      "required": ["probeImage", "serviceAccountTokenTtlSeconds", "rules", "quota", "limits", "network"],
       "properties": {
+        "probeImage": { "$ref": "#/$defs/ImmutableImageReference" },
         "serviceAccountTokenTtlSeconds": { "type": "integer", "minimum": 300, "maximum": 3600 },
         "rules": {
           "type": "array",

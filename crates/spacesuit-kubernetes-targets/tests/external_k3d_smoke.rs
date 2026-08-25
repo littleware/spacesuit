@@ -82,12 +82,10 @@ fn environment_local_adapter_realizes_and_removes_external_k3d_boundary() {
         ],
     );
 
-    let declaration = declaration(&kubeconfig_path, endpoint, tls_server_name);
+    let declaration = declaration(&kubeconfig_path, endpoint, tls_server_name, probe_image);
     let snapshot = capture_kubeconfig(&declaration, &temporary, &temporary).unwrap();
     let channel = LiveDockerChannel::new(context, container);
-    let mut controller = KubernetesTargetController::new(channel, declaration.clone())
-        .with_probe_image(probe_image)
-        .unwrap();
+    let mut controller = KubernetesTargetController::new(channel, declaration.clone());
     let prepared = controller.prepare(snapshot).unwrap();
     let realized = controller.realize(prepared).unwrap();
     assert!(!realized.resources.is_empty());
@@ -108,6 +106,7 @@ fn declaration(
     source: &std::path::Path,
     endpoint: String,
     tls_server_name: String,
+    probe_image: String,
 ) -> KubernetesTargetDeclaration {
     let source_value: Value = serde_yaml_ng::from_slice(&fs::read(source).unwrap()).unwrap();
     let context = source_value["current-context"].as_str().unwrap().to_owned();
@@ -177,6 +176,21 @@ fn declaration(
             operations: vec![KubernetesToolOperation::Api],
         }],
         boundary: KubernetesBoundaryPlan {
+            probe_image: spacesuit_core::kubernetes_targets::KubernetesProbeImage {
+                reference: probe_image
+                    .split_once('@')
+                    .expect("the live probe image is immutable")
+                    .0
+                    .to_owned(),
+                digest: Digest::try_from(
+                    probe_image
+                        .split_once('@')
+                        .expect("the live probe image is immutable")
+                        .1
+                        .to_owned(),
+                )
+                .unwrap(),
+            },
             service_account_token_ttl_seconds: 900,
             rules: vec![KubernetesBoundaryRule {
                 api_group: "core".to_owned(),
@@ -304,6 +318,49 @@ impl LiveDockerChannel {
             ));
         }
         Ok(())
+    }
+
+    fn execute_as(
+        &self,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+        maximum_output_bytes: usize,
+        user: &str,
+    ) -> Result<CommandOutput, KubernetesTargetError> {
+        let mut command = self.exec_command_as(argv, stdin.is_some(), user);
+        command
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command
+            .spawn()
+            .map_err(|_| KubernetesTargetError::partial("environment command could not start"))?;
+        if let Some(input) = stdin {
+            child
+                .stdin
+                .take()
+                .ok_or_else(|| KubernetesTargetError::partial("command input channel is absent"))?
+                .write_all(input)
+                .map_err(|_| KubernetesTargetError::partial("environment command input failed"))?;
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|_| KubernetesTargetError::partial("environment command was not reaped"))?;
+        if output.stdout.len() > maximum_output_bytes || output.stderr.len() > maximum_output_bytes
+        {
+            return Err(KubernetesTargetError::partial(
+                "environment command output exceeds the test bound",
+            ));
+        }
+        let exit_code = output
+            .status
+            .code()
+            .ok_or_else(|| KubernetesTargetError::partial("environment command was signaled"))?;
+        CommandOutput::new(exit_code, output.stdout, output.stderr)
     }
 }
 
@@ -434,40 +491,16 @@ impl EnvironmentCommandChannel for LiveDockerChannel {
         stdin: Option<&[u8]>,
         maximum_output_bytes: usize,
     ) -> Result<CommandOutput, KubernetesTargetError> {
-        let mut command = self.exec_command_as(argv, stdin.is_some(), "0:0");
-        command
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
-            .map_err(|_| KubernetesTargetError::partial("environment command could not start"))?;
-        if let Some(input) = stdin {
-            child
-                .stdin
-                .take()
-                .ok_or_else(|| KubernetesTargetError::partial("command input channel is absent"))?
-                .write_all(input)
-                .map_err(|_| KubernetesTargetError::partial("environment command input failed"))?;
-        }
-        let output = child
-            .wait_with_output()
-            .map_err(|_| KubernetesTargetError::partial("environment command was not reaped"))?;
-        if output.stdout.len() > maximum_output_bytes || output.stderr.len() > maximum_output_bytes
-        {
-            return Err(KubernetesTargetError::partial(
-                "environment command output exceeds the test bound",
-            ));
-        }
-        let exit_code = output
-            .status
-            .code()
-            .ok_or_else(|| KubernetesTargetError::partial("environment command was signaled"))?;
-        CommandOutput::new(exit_code, output.stdout, output.stderr)
+        self.execute_as(argv, stdin, maximum_output_bytes, "0:0")
+    }
+
+    fn execute_project(
+        &mut self,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+        maximum_output_bytes: usize,
+    ) -> Result<CommandOutput, KubernetesTargetError> {
+        self.execute_as(argv, stdin, maximum_output_bytes, "developer")
     }
 
     fn delete_uid_exact(
