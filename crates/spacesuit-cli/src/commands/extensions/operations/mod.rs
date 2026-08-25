@@ -13,6 +13,8 @@ use spacesuit_core::{
     },
 };
 
+use crate::commands::{CommandError, runtime};
+
 macro_rules! print_json {
     ($value:expr) => {
         println!(
@@ -442,8 +444,8 @@ struct DestructiveArguments {
 fn run_destructive(
     operation: DestructiveOperation,
     arguments: DestructiveArguments,
-) -> Result<(), HostControlError> {
-    let (_store, state) = selected_state(
+) -> Result<(), CommandError> {
+    let (store, mut state) = selected_state(
         &arguments.target.config,
         &arguments.target.project,
         &arguments.target.environment,
@@ -451,10 +453,10 @@ fn run_destructive(
     let preview = DestructivePreview::new(
         operation,
         OperationScope::Environment {
-            project_id: state.project_id,
-            environment_id: state.environment_id,
+            project_id: state.project_id.clone(),
+            environment_id: state.environment_id.clone(),
         },
-        Some(state.plan_fingerprint.ok_or_else(|| {
+        Some(state.plan_fingerprint.clone().ok_or_else(|| {
             HostControlError::invalid(
                 "destructive environment operation requires the accepted plan",
             )
@@ -466,7 +468,8 @@ fn run_destructive(
         if arguments.authorization.is_some() {
             return Err(HostControlError::invalid(
                 "a destructive dry run does not accept authorization",
-            ));
+            )
+            .into());
         }
         print_json!(preview);
         return Ok(());
@@ -477,9 +480,20 @@ fn run_destructive(
         )
     })?;
     if preview.destructive_authorization_id != Id::new(authorization)? {
-        return Err(HostControlError::destructive_refused());
+        return Err(HostControlError::destructive_refused().into());
     }
-    Err(HostControlError::provider_unavailable())
+    if operation == DestructiveOperation::Remove {
+        let receipt = runtime::remove_docker_environment(
+            &store,
+            &mut state,
+            &preview,
+            &preview.destructive_authorization_id,
+        )?;
+        print_json!(receipt);
+        Ok(())
+    } else {
+        Err(HostControlError::provider_unavailable().into())
+    }
 }
 
 macro_rules! destructive_command {
@@ -491,7 +505,7 @@ macro_rules! destructive_command {
         }
 
         impl $name {
-            pub fn run(self) -> Result<(), HostControlError> {
+            pub fn run(self) -> Result<(), CommandError> {
                 run_destructive($operation, self.arguments)
             }
         }

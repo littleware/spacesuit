@@ -2195,27 +2195,8 @@ fn component_configuration(configuration: &ConfigurationDocument, component: &st
 }
 
 fn resolved_runtime_security(configuration: &ConfigurationDocument) -> Value {
-    let authored = configuration.value();
-    let enabled = authored
-        .pointer("/capabilities/enabled")
-        .and_then(Value::as_bool)
-        == Some(true)
-        && authored
-            .pointer("/capabilities/privilege/enabled")
-            .and_then(Value::as_bool)
-            == Some(true);
-    if enabled && let Some(runtime) = authored.pointer("/capabilities/privilege/runtime") {
-        return runtime.clone();
-    }
-    json!({
-        "privileged": false,
-        "noNewPrivileges": true,
-        "linuxCapabilities": {"add": [], "drop": ["ALL"]},
-        "seccomp": {"mode": "runtime-default"},
-        "userNamespace": "runtime-default",
-        "hostNamespaces": [],
-        "debugging": {"sysPtrace": false},
-    })
+    serde_json::to_value(configuration.runtime_security())
+        .expect("the validated runtime-security configuration always serializes")
 }
 
 fn resolved_gpus(configuration: &ConfigurationDocument) -> Value {

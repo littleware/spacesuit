@@ -14,7 +14,9 @@ pub use bindings::{
 };
 pub use canonical::{Digest, canonical_json_bytes};
 pub use document::{
-    ConfigurationDocument, ConfiguredSecretValue, RadioSlackCredentialConfiguration,
+    ConfigurationDocument, ConfiguredSecretValue, LinuxCapabilityConfiguration,
+    RadioSlackCredentialConfiguration, RuntimeDebuggingConfiguration, RuntimeHostNamespace,
+    RuntimeSeccompConfiguration, RuntimeSecurityConfiguration, RuntimeUserNamespaceConfiguration,
 };
 pub use error::{ConfigurationError, ErrorCode};
 pub use plan::{

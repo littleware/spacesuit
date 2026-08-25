@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use spacesuit_core::{
     authority::{
-        HostEngineAccess, PrivateEngineMechanism, ReferenceCapabilityFact, ReferenceMechanism,
-        ReferenceProviderSnapshot, RuntimeControl,
+        DockerDaemonMode as AuthorityDockerDaemonMode, DockerPrivateEngineFacts, HostEngineAccess,
+        PrivateEngineMechanism, PrivateEngineRequirement, ReferenceCapabilityFact,
+        ReferenceMechanism, ReferenceProviderSnapshot, RuntimeControl,
     },
     backend::{
         Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus, invoke,
@@ -21,7 +22,8 @@ use spacesuit_core::{
     codex::{GithubReleaseSource, VersionSelector, resolve_official_pair},
     configuration::{
         CompilationInputs, ConfigurationDocument, Digest, ObservationConsistency,
-        ObservationSupport, OperationalSelector, ProviderKind, compile_resolved_plan,
+        ObservationSupport, OperationalSelector, ProviderKind, RuntimeHostNamespace,
+        RuntimeSeccompConfiguration, RuntimeUserNamespaceConfiguration, compile_resolved_plan,
     },
     environment::{Platform, bind_project_build_context, prepare_environment},
     host_control::{
@@ -30,9 +32,10 @@ use spacesuit_core::{
     },
     operations::{
         BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
-        DurabilityDecision, DurabilityDisposition, DurabilityScope, EnvironmentStateRecord,
-        ImageCompatibility, LifecycleState, OperationsStore, ResolvedSchemaVersions,
-        ResourceActivity, ResourceObservation, TargetArchitecture, current_timestamp,
+        DestructiveOperation, DestructivePreview, DurabilityDecision, DurabilityDisposition,
+        DurabilityScope, EnvironmentStateRecord, ImageCompatibility, LifecycleState,
+        OperationScope, OperationsStore, ResolvedSchemaVersions, ResourceActivity,
+        ResourceObservation, TargetArchitecture, current_timestamp,
     },
     process::{
         CancellationToken, NativeCommand, NativeProcessTermination, SupervisedTermination,
@@ -49,17 +52,22 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CodexInstallReceipt, ContainerImage,
-    DevContainerAttachIdentity, DockerEngineAuthorityRequest, DockerFoundationProvider,
+    DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
+    DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationProvider,
     DockerFoundationRequest, DockerFoundationResponse, DockerHostArchitecture,
-    DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerPrivateEngineRequest,
-    DockerProduct, DockerProjectImageBuilder, DockerResourceSet, DockerTarget,
-    EnsureWorkspaceRequest, InstallCodexRequest,
+    DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerHostNamespace,
+    DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct, DockerProjectImageBuilder,
+    DockerResourceSet, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
+    DockerUserNamespaceIntent, EnsureWorkspaceRequest, InstallCodexRequest, RemoveWorkspaceRequest,
 };
 use zeroize::Zeroizing;
 
 use super::CommandError;
 
 const CONFIGURATION_PATH: &str = "spacesuit.yaml";
+const PRIVATE_ENGINE_IMAGE: &str = "docker.io/library/docker@sha256:5fd70e50e710078a3c8c3eaa96c0e788740ee71934f48efce17573a47db7cf4b";
+const PRIVATE_ENGINE_STORAGE_DRIVER: &str = "overlayfs";
+const PRIVATE_ENGINE_SNAPSHOTTER: &str = "io.containerd.snapshotter.v1";
 
 pub(crate) struct ActiveDockerEnvironment {
     pub provider: DockerFoundationProvider,
@@ -994,6 +1002,9 @@ pub(crate) fn activate_for_project(
     project_root: &Path,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
     let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
+    let target = selected_target(&configuration)?;
+    let runtime_security = configured_runtime_security(&configuration, &target)?;
+    let _ = private_engine_mechanism(&configuration)?;
     let local_project_root = fs::canonicalize(project_root)
         .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
     let mut secret_manager = NativeConfiguredSecretManager::default();
@@ -1006,7 +1017,6 @@ pub(crate) fn activate_for_project(
         .map(PreparedGitContext::resolution)
         .collect::<Vec<_>>();
     let radio_enabled = configuration.radio_enabled();
-    let target = selected_target(&configuration)?;
     let mut provider = DockerFoundationProvider::new(target.clone());
     let (discovery, observed_at) = discover(&mut provider, &target)?;
     let valid_until = (observed_at + SignedDuration::from_mins(5)).to_string();
@@ -1156,22 +1166,10 @@ pub(crate) fn activate_for_project(
     if configuration.network_control_enabled() {
         return Err(HostControlError::backend_unsupported().into());
     }
-    ensure = ensure.with_unrestricted_network();
-    ensure = match configuration.host_engine_access() {
-        "deny" => ensure,
-        "raw" => ensure.with_engine_authority(
-            &target,
-            DockerEngineAuthorityRequest::new(
-                DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(
-                    &target,
-                )),
-                DockerPrivateEngineRequest::deny(),
-                &target,
-            )?,
-        )?,
-        "mediated" => return Err(HostControlError::backend_unsupported().into()),
-        _ => return Err(HostControlError::provider_contract_mismatch().into()),
-    };
+    ensure = ensure
+        .with_unrestricted_network()
+        .with_runtime_security(runtime_security)?;
+    ensure = configure_engine_authority(ensure, &configuration, &target)?;
 
     let mut journal = store.open_or_create_journal(&owner_id, &environment_id)?;
     let ensure_intent = Digest::of_json(&json!({
@@ -1450,14 +1448,14 @@ fn resource_observations(
             &resources.volume_ownership,
             DurabilityScope::Workspace,
             DurabilityDisposition::Durable,
-            true,
+            resources.running,
         )?,
         resource_observation(
             "codex-session-volume",
             &resources.codex_session_volume_ownership,
             DurabilityScope::CodexSession,
             DurabilityDisposition::Durable,
-            true,
+            resources.running,
         )?,
     ];
     if let Some(ownership) = &resources.network_ownership {
@@ -1466,8 +1464,37 @@ fn resource_observations(
             ownership,
             DurabilityScope::Compute,
             DurabilityDisposition::Replaceable,
-            true,
+            resources.running,
         )?);
+    }
+    if let Some(engine) = &resources.private_engine {
+        let disposition = match resources.engine_authority.private().durability() {
+            DockerEngineDurability::Durable => DurabilityDisposition::Durable,
+            DockerEngineDurability::Replaceable => DurabilityDisposition::Replaceable,
+            DockerEngineDurability::Ephemeral => DurabilityDisposition::Ephemeral,
+            DockerEngineDurability::NotApplicable => {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+        };
+        for (kind, ownership) in [
+            ("private-engine-container", &engine.container_ownership),
+            (
+                "private-engine-state-volume",
+                &engine.state_volume_ownership,
+            ),
+            (
+                "private-engine-socket-volume",
+                &engine.socket_volume_ownership,
+            ),
+        ] {
+            observations.push(resource_observation(
+                kind,
+                ownership,
+                DurabilityScope::Engine,
+                disposition,
+                engine.running,
+            )?);
+        }
     }
     Ok(observations)
 }
@@ -1513,6 +1540,135 @@ pub(crate) fn persist_docker_operation_state(
     Ok(())
 }
 
+pub(crate) fn remove_docker_environment(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+    preview: &DestructivePreview,
+    authorization: &Id,
+) -> Result<DockerCleanupReceipt, CommandError> {
+    if state.lifecycle != LifecycleState::Stopped {
+        return Err(HostControlError::invalid(
+            "Docker cleanup requires the selected environment to be stopped",
+        )
+        .into());
+    }
+    let scope = OperationScope::Environment {
+        project_id: state.project_id.clone(),
+        environment_id: state.environment_id.clone(),
+    };
+    let current = DestructivePreview::new(
+        DestructiveOperation::Remove,
+        scope,
+        state.plan_fingerprint.clone(),
+        preview.selected_scopes.clone(),
+        &state.resources,
+    )?;
+    if preview.operation != DestructiveOperation::Remove
+        || preview.preview_digest != current.preview_digest
+        || preview.destructive_authorization_id != *authorization
+        || current.destructive_authorization_id != *authorization
+    {
+        return Err(HostControlError::destructive_refused().into());
+    }
+
+    let record = load_docker_operation_record(store, state)?;
+    if record.resources().running {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    let recorded_observations = resource_observations(record.resources())?;
+    let recorded = DestructivePreview::new(
+        DestructiveOperation::Remove,
+        current.scope.clone(),
+        state.plan_fingerprint.clone(),
+        current.selected_scopes.clone(),
+        &recorded_observations,
+    )?;
+    if recorded.preview_digest != current.preview_digest
+        || recorded.candidates.iter().any(|candidate| {
+            current
+                .selected_scopes
+                .contains(&candidate.durability.scope)
+                && !candidate.is_selected()
+        })
+    {
+        return Err(HostControlError::destructive_refused().into());
+    }
+
+    let mut docker_scopes = BTreeSet::new();
+    for scope in &current.selected_scopes {
+        docker_scopes.insert(match scope {
+            DurabilityScope::Compute => DockerCleanupScope::Compute,
+            DurabilityScope::Workspace => DockerCleanupScope::Workspace,
+            DurabilityScope::CodexSession => DockerCleanupScope::CodexSession,
+            DurabilityScope::Engine => DockerCleanupScope::Engine,
+            _ => return Err(HostControlError::backend_unsupported().into()),
+        });
+    }
+    let request = RemoveWorkspaceRequest::new(
+        record.resources().clone(),
+        authorization.clone(),
+        docker_scopes.clone(),
+    )?;
+    let mut provider = DockerFoundationProvider::new(record.target().clone());
+    let mut journal = store
+        .open_existing_journal(&state.project_id, &state.environment_id)?
+        .ok_or_else(|| {
+            HostControlError::invalid("selected environment has no operation journal")
+        })?;
+    let response = invoke_foundation(
+        &mut provider,
+        &mut journal,
+        "remove-workspace",
+        current.preview_digest.clone(),
+        DockerFoundationRequest::Remove(request),
+    )?;
+    let receipt = match response.payload {
+        DockerFoundationResponse::Cleanup(receipt) => receipt,
+        _ => return Err(HostControlError::provider_contract_mismatch().into()),
+    };
+    let selected: BTreeSet<_> = current
+        .selected_candidates()
+        .map(|candidate| candidate.ownership.resource_id.clone())
+        .collect();
+    let removed: BTreeSet<_> = receipt
+        .removed_resources
+        .iter()
+        .map(|ownership| ownership.resource_id.clone())
+        .collect();
+    if receipt.destructive_authorization_id != *authorization
+        || receipt.authorized_scopes != docker_scopes
+        || selected != removed
+        || receipt.target_fingerprint != *record.target().fingerprint()
+        || receipt.owner_id != state.project_id
+        || receipt.environment_id != state.environment_id
+    {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+
+    state
+        .resources
+        .retain(|resource| !removed.contains(&resource.recorded_ownership.resource_id));
+    state.lifecycle = LifecycleState::Absent;
+    state.codex = None;
+    state.session = None;
+    state.updated_at = current_timestamp();
+    let removed_record = if state.resources.is_empty() {
+        let reference = state.image.as_ref().map(|image| image.evidence.clone());
+        state.plan_fingerprint = None;
+        state.backend = None;
+        state.image = None;
+        reference
+    } else {
+        None
+    };
+    state.validate()?;
+    store.write_environment(state)?;
+    if let Some(reference) = removed_record {
+        store.remove_contract_record(&reference)?;
+    }
+    Ok(receipt)
+}
+
 fn remove_replaced_operation_record(
     store: &OperationsStore,
     previous: Option<&EnvironmentStateRecord>,
@@ -1552,6 +1708,127 @@ fn resource_observation(
         retained_dependency: false,
         estimated_bytes: None,
     })
+}
+
+fn configured_runtime_security(
+    configuration: &ConfigurationDocument,
+    target: &DockerTarget,
+) -> Result<DockerRuntimeSecurityIntent, CommandError> {
+    if configuration.host_engine_access() == "mediated"
+        || configuration.private_registries_requested()
+        || configuration.gpus_requested()
+        || (configuration.private_engine_access() == "allow"
+            && target.product() != DockerProduct::DockerDesktop)
+    {
+        return Err(HostControlError::backend_unsupported().into());
+    }
+    let runtime = configuration.runtime_security();
+    let seccomp = match runtime.seccomp {
+        RuntimeSeccompConfiguration::RuntimeDefault => DockerSeccompIntent::RuntimeDefault,
+        RuntimeSeccompConfiguration::Unconfined { acknowledged } => {
+            DockerSeccompIntent::Unconfined { acknowledged }
+        }
+        RuntimeSeccompConfiguration::Custom { .. } => {
+            return Err(HostControlError::backend_unsupported().into());
+        }
+    };
+    let user_namespace = match runtime.user_namespace {
+        RuntimeUserNamespaceConfiguration::RuntimeDefault => {
+            DockerUserNamespaceIntent::RuntimeDefault
+        }
+        RuntimeUserNamespaceConfiguration::Host => DockerUserNamespaceIntent::Host,
+        RuntimeUserNamespaceConfiguration::Private => {
+            return Err(HostControlError::backend_unsupported().into());
+        }
+    };
+    let host_namespaces = runtime
+        .host_namespaces
+        .into_iter()
+        .map(|namespace| match namespace {
+            RuntimeHostNamespace::Network => DockerHostNamespace::Network,
+            RuntimeHostNamespace::Pid => DockerHostNamespace::Pid,
+            RuntimeHostNamespace::Ipc => DockerHostNamespace::Ipc,
+            RuntimeHostNamespace::Uts => DockerHostNamespace::Uts,
+            RuntimeHostNamespace::Cgroup => DockerHostNamespace::Cgroup,
+        })
+        .collect();
+    let intent = DockerRuntimeSecurityIntent {
+        privileged: runtime.privileged,
+        no_new_privileges: runtime.no_new_privileges,
+        capability_add: runtime.linux_capabilities.add.into_iter().collect(),
+        capability_drop: runtime.linux_capabilities.drop.into_iter().collect(),
+        seccomp,
+        user_namespace,
+        host_namespaces,
+        sys_ptrace: runtime.debugging.sys_ptrace,
+    };
+    intent.validate()?;
+    Ok(intent)
+}
+
+fn configure_engine_authority(
+    ensure: EnsureWorkspaceRequest,
+    configuration: &ConfigurationDocument,
+    target: &DockerTarget,
+) -> Result<EnsureWorkspaceRequest, CommandError> {
+    let host = match configuration.host_engine_access() {
+        "deny" => DockerHostEngineRequest::deny(),
+        "raw" => {
+            DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(target))
+        }
+        "mediated" => return Err(HostControlError::backend_unsupported().into()),
+        _ => return Err(HostControlError::provider_contract_mismatch().into()),
+    };
+    match configuration.private_engine_access() {
+        "deny" => ensure
+            .with_engine_authority(
+                target,
+                DockerEngineAuthorityRequest::new(
+                    host,
+                    DockerPrivateEngineRequest::deny(),
+                    target,
+                )?,
+            )
+            .map_err(Into::into),
+        "allow" => {
+            let durability = match configuration.private_engine_durability() {
+                "durable" => DockerEngineDurability::Durable,
+                "replaceable" => DockerEngineDurability::Replaceable,
+                "ephemeral" => DockerEngineDurability::Ephemeral,
+                _ => return Err(HostControlError::provider_contract_mismatch().into()),
+            };
+            let plan = DockerPrivateEnginePlan::docker_desktop_rootless_dind(
+                ContainerImage::new(PRIVATE_ENGINE_IMAGE)?,
+                PRIVATE_ENGINE_STORAGE_DRIVER,
+                Some(PRIVATE_ENGINE_SNAPSHOTTER.to_owned()),
+            )?;
+            ensure
+                .with_private_engine(target, host, durability, plan)
+                .map_err(Into::into)
+        }
+        _ => Err(HostControlError::provider_contract_mismatch().into()),
+    }
+}
+
+fn private_engine_mechanism(
+    configuration: &ConfigurationDocument,
+) -> Result<PrivateEngineMechanism, CommandError> {
+    match configuration.private_engine_access() {
+        "deny" => Ok(PrivateEngineMechanism::Denied),
+        "allow" => Ok(PrivateEngineMechanism::Available(
+            DockerPrivateEngineFacts::new(
+                AuthorityDockerDaemonMode::Rootless,
+                PRIVATE_ENGINE_STORAGE_DRIVER,
+                Some(PRIVATE_ENGINE_SNAPSHOTTER.to_owned()),
+                [
+                    PrivateEngineRequirement::Privileged,
+                    PrivateEngineRequirement::NoNewPrivilegesDisabled,
+                    PrivateEngineRequirement::SeccompUnconfined,
+                ],
+            )?,
+        )),
+        _ => Err(HostControlError::provider_contract_mismatch().into()),
+    }
 }
 
 fn selected_target(configuration: &ConfigurationDocument) -> Result<DockerTarget, CommandError> {
@@ -1598,9 +1875,6 @@ fn backend_observations(
     observed_at: &str,
     valid_until: &str,
 ) -> Result<spacesuit_core::configuration::BackendCapabilityInput, CommandError> {
-    if configuration.private_engine_access() != "deny" {
-        return Err(HostControlError::backend_unsupported().into());
-    }
     let evidence = Digest::of_json(
         &serde_json::to_value(discovery)
             .expect("a typed Docker discovery result always serializes"),
@@ -1630,7 +1904,7 @@ fn backend_observations(
             "capabilities.engines.private",
             ObservationSupport::Supported,
             ObservationConsistency::Consistent,
-            ReferenceMechanism::DockerPrivateEngine(PrivateEngineMechanism::Denied),
+            ReferenceMechanism::DockerPrivateEngine(private_engine_mechanism(configuration)?),
             evidence,
         )?,
     ];

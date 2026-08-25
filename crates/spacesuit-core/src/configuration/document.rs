@@ -1,6 +1,7 @@
 use std::{fmt, fs, path::Path};
 
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::{ConfigurationError, Digest, canonical_json_bytes, schema, semantics, strict_yaml};
 use crate::configuration::error::ErrorCode;
@@ -53,6 +54,63 @@ impl fmt::Debug for ConfiguredSecretValue {
 pub struct RadioSlackCredentialConfiguration {
     pub app_token: ConfiguredSecretValue,
     pub bot_token: ConfiguredSecretValue,
+}
+
+/// Effective runtime-security configuration after hierarchical suppression.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeSecurityConfiguration {
+    pub privileged: bool,
+    pub no_new_privileges: bool,
+    pub linux_capabilities: LinuxCapabilityConfiguration,
+    pub seccomp: RuntimeSeccompConfiguration,
+    pub user_namespace: RuntimeUserNamespaceConfiguration,
+    pub host_namespaces: Vec<RuntimeHostNamespace>,
+    pub debugging: RuntimeDebuggingConfiguration,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinuxCapabilityConfiguration {
+    pub add: Vec<String>,
+    pub drop: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(
+    tag = "mode",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum RuntimeSeccompConfiguration {
+    RuntimeDefault,
+    Unconfined { acknowledged: bool },
+    Custom { profile_projection: String },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuntimeUserNamespaceConfiguration {
+    RuntimeDefault,
+    Private,
+    Host,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuntimeHostNamespace {
+    Network,
+    Pid,
+    Ipc,
+    Uts,
+    Cgroup,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeDebuggingConfiguration {
+    pub sys_ptrace: bool,
 }
 
 impl ConfigurationDocument {
@@ -216,6 +274,9 @@ impl ConfigurationDocument {
     /// Closed host-engine access decision after safe defaults and suppression.
     #[must_use]
     pub fn host_engine_access(&self) -> &str {
+        if !self.capability_tree_enabled("engines") {
+            return "deny";
+        }
         self.resolved_value
             .pointer("/capabilities/engines/host/access")
             .and_then(Value::as_str)
@@ -225,10 +286,74 @@ impl ConfigurationDocument {
     /// Closed private-engine access decision after safe defaults.
     #[must_use]
     pub fn private_engine_access(&self) -> &str {
+        if !self.capability_tree_enabled("engines") {
+            return "deny";
+        }
         self.resolved_value
             .pointer("/capabilities/engines/private/access")
             .and_then(Value::as_str)
             .unwrap_or("deny")
+    }
+
+    /// Effective private-engine durability after hierarchical suppression.
+    #[must_use]
+    pub fn private_engine_durability(&self) -> &str {
+        if self.private_engine_access() != "allow" {
+            return "not-applicable";
+        }
+        self.resolved_value
+            .pointer("/capabilities/engines/private/durability")
+            .and_then(Value::as_str)
+            .unwrap_or("not-applicable")
+    }
+
+    /// Effective runtime security with the restrictive baseline materialized.
+    #[must_use]
+    pub fn runtime_security(&self) -> RuntimeSecurityConfiguration {
+        let value = if self.capability_tree_enabled("privilege") {
+            self.resolved_value
+                .pointer("/capabilities/privilege/runtime")
+                .cloned()
+                .unwrap_or_else(restrictive_runtime_security)
+        } else {
+            restrictive_runtime_security()
+        };
+        serde_json::from_value(value)
+            .expect("schema validation guarantees the runtime-security shape")
+    }
+
+    /// Whether a deferred private-registry realization was effectively requested.
+    #[must_use]
+    pub fn private_registries_requested(&self) -> bool {
+        self.private_engine_access() == "allow"
+            && self
+                .resolved_value
+                .pointer("/capabilities/engines/private/registries/enabled")
+                .and_then(Value::as_bool)
+                == Some(true)
+    }
+
+    /// Whether a deferred GPU realization was effectively requested.
+    #[must_use]
+    pub fn gpus_requested(&self) -> bool {
+        self.capability_tree_enabled("devices")
+            && self
+                .resolved_value
+                .pointer("/capabilities/devices/gpus/enabled")
+                .and_then(Value::as_bool)
+                == Some(true)
+    }
+
+    fn capability_tree_enabled(&self, tree: &str) -> bool {
+        self.resolved_value
+            .pointer("/capabilities/enabled")
+            .and_then(Value::as_bool)
+            == Some(true)
+            && self
+                .resolved_value
+                .pointer(&format!("/capabilities/{tree}/enabled"))
+                .and_then(Value::as_bool)
+                == Some(true)
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, ConfigurationError> {
@@ -242,6 +367,18 @@ impl ConfigurationDocument {
     pub(crate) fn resolved_value(&self) -> &Value {
         &self.resolved_value
     }
+}
+
+fn restrictive_runtime_security() -> Value {
+    json!({
+        "privileged": false,
+        "noNewPrivileges": true,
+        "linuxCapabilities": {"add": [], "drop": ["ALL"]},
+        "seccomp": {"mode": "runtime-default"},
+        "userNamespace": "runtime-default",
+        "hostNamespaces": [],
+        "debugging": {"sysPtrace": false},
+    })
 }
 
 fn parse_radio_slack_credentials(
@@ -584,6 +721,47 @@ mod tests {
                 .and_then(serde_json::Value::as_str),
             Some("deny")
         );
+        assert_eq!(document.runtime_security().linux_capabilities.drop, ["ALL"]);
+    }
+
+    #[test]
+    fn effective_engine_and_runtime_views_apply_hierarchical_suppression() {
+        let source = MINIMAL.replace("\r\n", "\n").replace(
+            "engines:\n    enabled: true",
+            "engines:\n    enabled: false",
+        );
+        let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+        assert_eq!(document.host_engine_access(), "deny");
+        assert_eq!(document.private_engine_access(), "deny");
+        assert!(document.runtime_security().no_new_privileges);
+    }
+
+    #[test]
+    fn effective_runtime_security_preserves_the_closed_authored_shape() {
+        let mut value = minimal_json();
+        value["capabilities"]["privilege"] = json!({
+            "enabled": true,
+            "mode": "direct-root",
+            "runtime": {
+                "privileged": false,
+                "noNewPrivileges": true,
+                "linuxCapabilities": {"add": ["NET_ADMIN"], "drop": ["ALL"]},
+                "seccomp": {"mode": "runtime-default"},
+                "userNamespace": "host",
+                "hostNamespaces": ["pid"],
+                "debugging": {"sysPtrace": true}
+            }
+        });
+        let document =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let runtime = document.runtime_security();
+        assert_eq!(runtime.linux_capabilities.add, ["NET_ADMIN"]);
+        assert_eq!(
+            runtime.user_namespace,
+            super::RuntimeUserNamespaceConfiguration::Host
+        );
+        assert_eq!(runtime.host_namespaces, [super::RuntimeHostNamespace::Pid]);
+        assert!(runtime.debugging.sys_ptrace);
     }
 
     #[test]
