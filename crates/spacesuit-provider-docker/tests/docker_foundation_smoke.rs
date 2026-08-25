@@ -463,6 +463,37 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
         .exit_code,
         Some(0)
     );
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "remote-commit",
+            started.clone(),
+            [
+                "git",
+                "-C",
+                "/workspace",
+                "-c",
+                "user.name=Spacesuit Test",
+                "-c",
+                "user.email=spacesuit-test@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "preserved workspace commit",
+            ],
+        )
+        .exit_code,
+        Some(0)
+    );
+    let advanced_commit = trim_exec(exec(
+        &mut provider,
+        &mut journal,
+        "advanced-remote-head",
+        started.clone(),
+        ["git", "rev-parse", "HEAD"],
+    ));
+    assert_ne!(advanced_commit, commit.as_bytes());
     let stopped = workspace_response(invoke_operation(
         &mut provider,
         &mut journal,
@@ -470,6 +501,28 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
         "stop-public-remote",
         DockerFoundationRequest::Stop(started),
     ));
+    let preserved_workspace = stopped.volume_ownership.clone();
+    let preserved_session = stopped.codex_session_volume_ownership.clone();
+    let receipt = cleanup_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "remove-remote-compute-1",
+        "remove-public-remote-compute",
+        DockerFoundationRequest::Remove(
+            RemoveWorkspaceRequest::new(
+                stopped,
+                Id::new("remove-remote-compute-authorization-1").unwrap(),
+                [DockerCleanupScope::Compute],
+            )
+            .unwrap(),
+        ),
+    ));
+    assert!(
+        receipt
+            .removed_resources
+            .iter()
+            .all(|ownership| ownership != &preserved_workspace && ownership != &preserved_session)
+    );
     drop(provider);
 
     let mut provider = DockerFoundationProvider::new(target);
@@ -480,7 +533,8 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
         "ensure-public-remote",
         DockerFoundationRequest::EnsureWorkspace(request.clone()),
     ));
-    assert_eq!(reused.volume_ownership, stopped.volume_ownership);
+    assert_eq!(reused.volume_ownership, preserved_workspace);
+    assert_eq!(reused.codex_session_volume_ownership, preserved_session);
     let restarted = workspace_response(invoke_operation(
         &mut provider,
         &mut journal,
@@ -499,6 +553,16 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
         .exit_code,
         Some(0)
     );
+    assert_eq!(
+        trim_exec(exec(
+            &mut provider,
+            &mut journal,
+            "advanced-remote-head-preserved",
+            restarted.clone(),
+            ["git", "rev-parse", "HEAD"],
+        )),
+        advanced_commit
+    );
     let stopped = workspace_response(invoke_operation(
         &mut provider,
         &mut journal,
@@ -506,7 +570,6 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
         "stop-reused-public-remote",
         DockerFoundationRequest::Stop(restarted),
     ));
-    let preserved_session = stopped.codex_session_volume_ownership.clone();
     let receipt = cleanup_response(invoke_operation(
         &mut provider,
         &mut journal,

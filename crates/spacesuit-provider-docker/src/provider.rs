@@ -2811,17 +2811,10 @@ impl DockerFoundationProvider {
                 "an earlier Codex session initializer remains and requires reconciliation",
             ));
         }
-        if let Some(remote) = &remote {
-            if reused_durable_volume {
-                if !self.remote_workspace_matches(&expected, remote)? {
-                    return Ok(Handled::rejected(
-                        FoundationRejectionCode::DkrArtifactIntegrity,
-                        "the preserved staging workspace does not match its resolved acquisition",
-                    ));
-                }
-            } else {
-                self.initialize_remote_git(&expected, remote)?;
-            }
+        if let Some(remote) = &remote
+            && !reused_durable_volume
+        {
+            self.initialize_remote_git(&expected, remote)?;
         }
 
         let reused_codex_session_volume = if codex_session_volume_exists {
