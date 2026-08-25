@@ -270,6 +270,11 @@ impl ProjectionFile {
         self.permissions
     }
 
+    #[must_use]
+    pub fn integrity_digest(&self) -> &Digest {
+        &self.integrity_digest
+    }
+
     pub fn try_clone_content(&self) -> Result<SecretBytes, ProjectionError> {
         self.content.try_clone()
     }
@@ -500,6 +505,19 @@ impl SourceVersion {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn parse(value: impl Into<String>) -> Result<Self, ProjectionError> {
+        let value = value.into();
+        let suffix = value
+            .strip_prefix("auth-source-")
+            .ok_or_else(|| ProjectionError::contract("the recorded source version is invalid"))?;
+        if suffix.len() != 32 || !suffix.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(ProjectionError::contract(
+                "the recorded source version is invalid",
+            ));
+        }
+        Ok(Self(value))
     }
 
     pub(crate) fn random() -> Result<Self, ProjectionError> {

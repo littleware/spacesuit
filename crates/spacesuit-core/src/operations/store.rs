@@ -6,7 +6,9 @@ use std::{
 
 use crate::host_control::{HostControlError, Id, Journal, JournalRecord};
 
-use super::EnvironmentStateRecord;
+use super::{ContractRecordReference, EnvironmentStateRecord};
+
+const MAX_CONTRACT_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The one host-owned operations state root. Environment records are replaced
 /// through a recoverable staging/backup sequence while the file is locked.
@@ -153,6 +155,127 @@ impl OperationsStore {
         Ok(ids)
     }
 
+    pub fn project_ids(&self) -> Result<Vec<Id>, HostControlError> {
+        let directory = self.root.join("environments");
+        if !directory.exists() {
+            return Ok(Vec::new());
+        }
+        inspect_optional_directory(&directory)?;
+        let mut ids = Vec::new();
+        for entry in fs::read_dir(directory)
+            .map_err(|error| HostControlError::io("project state listing", &error))?
+        {
+            let entry =
+                entry.map_err(|error| HostControlError::io("project state listing", &error))?;
+            let file_type = entry
+                .file_type()
+                .map_err(|error| HostControlError::io("project state inspection", &error))?;
+            if !file_type.is_dir() || file_type.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if let Ok(id) = Id::new(name) {
+                ids.push(id);
+            }
+        }
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
+    }
+
+    /// Persist one immutable, digest-addressed typed contract record. Existing
+    /// bytes are reused only after their canonical digest is verified.
+    pub fn write_contract_record(
+        &self,
+        reference: &ContractRecordReference,
+        bytes: &[u8],
+    ) -> Result<(), HostControlError> {
+        validate_contract_record(reference, bytes)?;
+        ensure_directory(&self.root)?;
+        let directory = self.root.join("contract-records");
+        ensure_directory(&directory)?;
+        let path = contract_record_path(&directory, reference)?;
+        let stage = path.with_extension("json.new");
+        let lock_path = directory.join("records.lock");
+        let lock = locked_file(&lock_path)?;
+        reject_existing_non_file(&path)?;
+        reject_existing_non_file(&stage)?;
+        if path.exists() {
+            let existing = read_bounded_file(&path, "contract record")?;
+            validate_contract_record(reference, &existing)?;
+            lock.unlock()
+                .map_err(|error| HostControlError::io("contract record lock release", &error))?;
+            return Ok(());
+        }
+        if stage.exists() {
+            fs::remove_file(&stage)
+                .map_err(|error| HostControlError::io("contract record staging cleanup", &error))?;
+        }
+        write_new_file(&stage, bytes)?;
+        fs::rename(&stage, &path)
+            .map_err(|error| HostControlError::io("contract record publish", &error))?;
+        sync_directory(&directory);
+        lock.unlock()
+            .map_err(|error| HostControlError::io("contract record lock release", &error))?;
+        Ok(())
+    }
+
+    pub fn read_contract_record(
+        &self,
+        reference: &ContractRecordReference,
+    ) -> Result<Vec<u8>, HostControlError> {
+        let directory = self.root.join("contract-records");
+        inspect_optional_directory(&directory)?;
+        if !directory.exists() {
+            return Err(HostControlError::invalid(
+                "referenced contract record is unavailable",
+            ));
+        }
+        let path = contract_record_path(&directory, reference)?;
+        reject_existing_non_file(&path)?;
+        let bytes = read_bounded_file(&path, "contract record")?;
+        validate_contract_record(reference, &bytes)?;
+        Ok(bytes)
+    }
+
+    /// Remove one exact immutable record after its environment state has been
+    /// durably advanced to a different reference.
+    pub fn remove_contract_record(
+        &self,
+        reference: &ContractRecordReference,
+    ) -> Result<(), HostControlError> {
+        let directory = self.root.join("contract-records");
+        inspect_optional_directory(&directory)?;
+        if !directory.exists() {
+            return Ok(());
+        }
+        let path = contract_record_path(&directory, reference)?;
+        let lock_path = directory.join("records.lock");
+        let lock = locked_file(&lock_path)?;
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {
+                let bytes = read_bounded_file(&path, "contract record")?;
+                validate_contract_record(reference, &bytes)?;
+                fs::remove_file(&path)
+                    .map_err(|error| HostControlError::io("contract record removal", &error))?;
+                sync_directory(&directory);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(HostControlError::io(
+                    "contract record removal inspection",
+                    &error,
+                ));
+            }
+        }
+        lock.unlock()
+            .map_err(|error| HostControlError::io("contract record lock release", &error))?;
+        Ok(())
+    }
+
     pub fn journal_records(
         &self,
         project_id: &Id,
@@ -211,6 +334,63 @@ impl OperationsStore {
             Ok(None)
         }
     }
+}
+
+fn contract_record_path(
+    directory: &Path,
+    reference: &ContractRecordReference,
+) -> Result<PathBuf, HostControlError> {
+    let digest = reference
+        .record_digest
+        .as_str()
+        .strip_prefix("sha256:")
+        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(|| HostControlError::invalid("contract record digest is invalid"))?;
+    Ok(directory.join(format!("{digest}.json")))
+}
+
+fn validate_contract_record(
+    reference: &ContractRecordReference,
+    bytes: &[u8],
+) -> Result<(), HostControlError> {
+    if bytes.len() as u64 > MAX_CONTRACT_RECORD_BYTES {
+        return Err(HostControlError::invalid(
+            "contract record exceeds its bounded size",
+        ));
+    }
+    let value: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|_| HostControlError::invalid("contract record is not valid JSON"))?;
+    let digest = crate::configuration::Digest::of_json(&value)
+        .map_err(|_| HostControlError::invalid("contract record is not canonicalizable"))?;
+    if digest != reference.record_digest {
+        return Err(HostControlError::invalid(
+            "contract record digest does not match its reference",
+        ));
+    }
+    Ok(())
+}
+
+fn read_bounded_file(path: &Path, operation: &'static str) -> Result<Vec<u8>, HostControlError> {
+    let metadata =
+        fs::symlink_metadata(path).map_err(|error| HostControlError::io(operation, &error))?;
+    if metadata.file_type().is_symlink()
+        || !metadata.is_file()
+        || metadata.len() > MAX_CONTRACT_RECORD_BYTES
+    {
+        return Err(HostControlError::invalid(
+            "contract record is not a bounded regular file",
+        ));
+    }
+    let mut file = File::open(path).map_err(|error| HostControlError::io(operation, &error))?;
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.read_to_end(&mut bytes)
+        .map_err(|error| HostControlError::io(operation, &error))?;
+    if bytes.len() as u64 != metadata.len() {
+        return Err(HostControlError::invalid(
+            "contract record changed while it was read",
+        ));
+    }
+    Ok(bytes)
 }
 
 fn inspect_optional_directory(path: &Path) -> Result<(), HostControlError> {
@@ -336,10 +516,13 @@ fn sync_directory(path: &Path) {
 mod tests {
     use std::fs;
 
-    use super::OperationsStore;
+    use super::{OperationsStore, contract_record_path};
     use crate::{
+        configuration::Digest,
         host_control::{Id, test_support::TestDirectory},
-        operations::{EnvironmentStateRecord, LifecycleState, ResolvedSchemaVersions},
+        operations::{
+            ContractRecordReference, EnvironmentStateRecord, LifecycleState, ResolvedSchemaVersions,
+        },
     };
 
     fn state() -> EnvironmentStateRecord {
@@ -393,5 +576,47 @@ mod tests {
             .unwrap();
         assert_eq!(actual, expected);
         assert!(!path.with_extension("json.new").exists());
+    }
+
+    #[test]
+    fn project_listing_is_identity_checked_and_sorted() {
+        let directory = TestDirectory::new();
+        let store = OperationsStore::open(directory.path().join("state")).unwrap();
+        let first = state();
+        let mut second = state();
+        second.project_id = Id::new("project-0").unwrap();
+        store.write_environment(&first).unwrap();
+        store.write_environment(&second).unwrap();
+        assert_eq!(
+            store.project_ids().unwrap(),
+            vec![Id::new("project-0").unwrap(), Id::new("project-1").unwrap()]
+        );
+    }
+
+    #[test]
+    fn contract_records_are_immutable_bounded_and_digest_verified() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("state");
+        let store = OperationsStore::open(&root).unwrap();
+        let value = serde_json::json!({"kind": "typed-record", "version": 1});
+        let bytes = serde_json::to_vec(&value).unwrap();
+        let reference = ContractRecordReference::new(
+            "IFC-TEST-001",
+            "1.0.0",
+            "test-record",
+            "record-1",
+            Digest::of_json(&value).unwrap(),
+        )
+        .unwrap();
+        store.write_contract_record(&reference, &bytes).unwrap();
+        assert_eq!(store.read_contract_record(&reference).unwrap(), bytes);
+        store.remove_contract_record(&reference).unwrap();
+        assert!(store.read_contract_record(&reference).is_err());
+        store.write_contract_record(&reference, &bytes).unwrap();
+
+        let path = contract_record_path(&root.join("contract-records"), &reference).unwrap();
+        fs::write(path, b"{}").unwrap();
+        assert!(store.read_contract_record(&reference).is_err());
+        assert!(store.write_contract_record(&reference, b"{}").is_err());
     }
 }

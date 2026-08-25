@@ -8,6 +8,7 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose};
 use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use spacesuit_core::{
     authority::{
@@ -39,7 +40,7 @@ use spacesuit_core::{
     },
     projections::{
         AuthenticationCapture, AuthenticationIntent, ConfiguredSecretManager, PreparedGitContext,
-        PreparedProjectionSet, ProjectionError, SecretBytes, capture_authentication,
+        PreparedProjectionSet, ProjectionError, SecretBytes, SourceVersion, capture_authentication,
         compile_projection_manifest, configured_git_context_declarations,
         prepare_git_context_checkout, prepare_projection_set_with_git_contexts_and_manager,
         projection_target_claims, resolve_declared_forward_secret, resolve_declared_ssh_material,
@@ -70,6 +71,96 @@ pub(crate) struct ActiveDockerEnvironment {
     radio_enabled: bool,
     codex_version: String,
     authentication: Option<AuthenticationIntent>,
+    operation_record: DockerOperationRecord,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DockerOperationRecord {
+    contract_version: String,
+    configuration_digest: Digest,
+    plan_fingerprint: Digest,
+    target: DockerTarget,
+    resources: DockerResourceSet,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    authentication_source_version: Option<String>,
+}
+
+impl DockerOperationRecord {
+    fn new(
+        configuration_digest: Digest,
+        plan_fingerprint: Digest,
+        target: DockerTarget,
+        resources: DockerResourceSet,
+        authentication_source_version: Option<String>,
+    ) -> Result<Self, HostControlError> {
+        let record = Self {
+            contract_version: "1.0.0".to_owned(),
+            configuration_digest,
+            plan_fingerprint,
+            target,
+            resources,
+            authentication_source_version,
+        };
+        record.validate()?;
+        Ok(record)
+    }
+
+    fn validate(&self) -> Result<(), HostControlError> {
+        if self.contract_version != "1.0.0"
+            || self.target.fingerprint() != &self.resources.target_fingerprint
+            || self.resources.owner_id != self.resources.container_ownership.owner_id
+            || self.resources.creation_nonce != self.resources.container_ownership.creation_nonce
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        if let Some(version) = &self.authentication_source_version {
+            SourceVersion::parse(version.clone())
+                .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub(crate) fn target(&self) -> &DockerTarget {
+        &self.target
+    }
+
+    #[must_use]
+    pub(crate) fn resources(&self) -> &DockerResourceSet {
+        &self.resources
+    }
+
+    pub(crate) fn replace_resources(
+        &mut self,
+        resources: DockerResourceSet,
+    ) -> Result<(), HostControlError> {
+        self.resources = resources;
+        self.validate()
+    }
+
+    #[must_use]
+    pub(crate) fn configuration_digest(&self) -> &Digest {
+        &self.configuration_digest
+    }
+
+    #[must_use]
+    pub(crate) fn plan_fingerprint(&self) -> &Digest {
+        &self.plan_fingerprint
+    }
+
+    pub(crate) fn authentication_source_version(
+        &self,
+    ) -> Result<Option<SourceVersion>, ProjectionError> {
+        self.authentication_source_version
+            .as_ref()
+            .map(|value| SourceVersion::parse(value.clone()))
+            .transpose()
+    }
+
+    pub(crate) fn set_authentication_source_version(&mut self, version: &SourceVersion) {
+        self.authentication_source_version = Some(version.as_str().to_owned());
+    }
 }
 
 pub(crate) struct InstalledCodex {
@@ -708,6 +799,7 @@ impl ActiveDockerEnvironment {
             DockerFoundationResponse::CodexInstall(receipt) => receipt,
             _ => return Err(HostControlError::provider_contract_mismatch().into()),
         };
+        let mut published_authentication_source_version = None;
         if let Some(intent) = self.authentication.take() {
             let snapshot = match capture_authentication(intent, None) {
                 AuthenticationCapture::Available(snapshot) => snapshot,
@@ -715,6 +807,7 @@ impl ActiveDockerEnvironment {
                     return Err(ProjectionError::authentication_unavailable().into());
                 }
             };
+            published_authentication_source_version = Some(snapshot.source_version().clone());
             self.provider
                 .publish_codex_authentication(&self.resources, snapshot)
                 .map_err(provider_failure)?;
@@ -738,9 +831,20 @@ impl ActiveDockerEnvironment {
             )?,
             verdict: CompatibilityVerdict::Compatible,
         });
+        if let Some(version) = published_authentication_source_version {
+            self.operation_record
+                .set_authentication_source_version(&version);
+            let evidence = store_docker_operation_record(&self.store, &self.operation_record)?;
+            next_state
+                .image
+                .as_mut()
+                .expect("an active environment always has image compatibility")
+                .evidence = evidence;
+        }
         next_state.updated_at = current_timestamp();
         next_state.validate()?;
         self.store.write_environment(&next_state)?;
+        remove_replaced_operation_record(&self.store, Some(&self.state), &next_state)?;
         self.state = next_state;
         Ok(InstalledCodex {
             receipt,
@@ -1004,8 +1108,10 @@ pub(crate) fn activate_for_project(
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
     let store = OperationsStore::for_current_user()?;
+    let prior_state = store.read_environment(&owner_id, &environment_id)?;
+    let prior_operation_record = prior_docker_operation_record(&store, prior_state.as_ref())?;
     let prior_replaceable_compute = prior_replaceable_compute_ownership(
-        store.read_environment(&owner_id, &environment_id)?.as_ref(),
+        prior_state.as_ref(),
         &owner_id,
         &environment_id,
         &target,
@@ -1109,13 +1215,31 @@ pub(crate) fn activate_for_project(
             .map_err(provider_failure)?;
     }
 
+    let prior_authentication_source_version = prior_operation_record
+        .filter(|record| {
+            record.configuration_digest == *configuration.configuration_digest()
+                && record.plan_fingerprint == *plan.fingerprint()
+                && record.target == target
+        })
+        .and_then(|record| record.authentication_source_version);
+    let operation_record = DockerOperationRecord::new(
+        configuration.configuration_digest().clone(),
+        plan.fingerprint().clone(),
+        target,
+        resources.clone(),
+        prior_authentication_source_version,
+    )?;
+    let resource_evidence = store_docker_operation_record(&store, &operation_record)?;
+
     let state = environment_state(
         &discovery,
         &resources,
         plan.fingerprint().clone(),
+        resource_evidence,
         current_timestamp(),
     )?;
     store.write_environment(&state)?;
+    remove_replaced_operation_record(&store, prior_state.as_ref(), &state)?;
 
     Ok(ActiveDockerEnvironment {
         provider,
@@ -1127,6 +1251,7 @@ pub(crate) fn activate_for_project(
         radio_enabled,
         codex_version: configuration.codex_version().to_owned(),
         authentication,
+        operation_record,
     })
 }
 
@@ -1179,10 +1304,87 @@ fn creation_nonce(
     Id::new(format!("creation-{}", &identity.as_str()[7..31])).map_err(Into::into)
 }
 
+pub(crate) fn store_docker_operation_record(
+    store: &OperationsStore,
+    record: &DockerOperationRecord,
+) -> Result<ContractRecordReference, CommandError> {
+    record.validate()?;
+    let value =
+        serde_json::to_value(record).map_err(|_| HostControlError::provider_contract_mismatch())?;
+    let reference = ContractRecordReference::new(
+        "IFC-HOST-CONTROL-OPERATIONS-001",
+        "1.0.0",
+        "docker-operation-record",
+        record.resources.container_ownership.resource_id.as_str(),
+        Digest::of_json(&value)?,
+    )?;
+    let bytes =
+        serde_json::to_vec(&value).map_err(|_| HostControlError::provider_contract_mismatch())?;
+    store.write_contract_record(&reference, &bytes)?;
+    Ok(reference)
+}
+
+pub(crate) fn load_docker_operation_record(
+    store: &OperationsStore,
+    state: &EnvironmentStateRecord,
+) -> Result<DockerOperationRecord, CommandError> {
+    let reference = &state
+        .image
+        .as_ref()
+        .ok_or_else(|| HostControlError::invalid("selected environment has no image record"))?
+        .evidence;
+    if reference.interface_id.as_str() != "IFC-HOST-CONTROL-OPERATIONS-001"
+        || reference.contract_version != "1.0.0"
+        || reference.record_type.as_str() != "docker-operation-record"
+    {
+        return Err(HostControlError::invalid(
+            "selected environment must be started once by this build before the operation",
+        )
+        .into());
+    }
+    let bytes = store.read_contract_record(reference)?;
+    let record: DockerOperationRecord = serde_json::from_slice(&bytes)
+        .map_err(|_| HostControlError::provider_contract_mismatch())?;
+    record.validate()?;
+    let backend = state.backend.as_ref().ok_or_else(|| {
+        HostControlError::invalid("selected environment has no backend compatibility record")
+    })?;
+    let image = state.image.as_ref().expect("image presence was checked");
+    if state.project_id != record.resources.owner_id
+        || state.environment_id != record.resources.environment_id
+        || state.plan_fingerprint.as_ref() != Some(&record.plan_fingerprint)
+        || backend.target_fingerprint != record.resources.target_fingerprint
+        || image.digest != record.resources.image.digest()
+        || reference.record_id != record.resources.container_ownership.resource_id
+    {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    Ok(record)
+}
+
+fn prior_docker_operation_record(
+    store: &OperationsStore,
+    state: Option<&EnvironmentStateRecord>,
+) -> Result<Option<DockerOperationRecord>, CommandError> {
+    let Some(state) = state else {
+        return Ok(None);
+    };
+    let Some(reference) = state.image.as_ref().map(|image| &image.evidence) else {
+        return Ok(None);
+    };
+    if reference.record_type.as_str() != "docker-operation-record"
+        || reference.interface_id.as_str() != "IFC-HOST-CONTROL-OPERATIONS-001"
+    {
+        return Ok(None);
+    }
+    load_docker_operation_record(store, state).map(Some)
+}
+
 fn environment_state(
     discovery: &spacesuit_provider_docker::DockerDiscovery,
     resources: &DockerResourceSet,
     plan_fingerprint: Digest,
+    resource_evidence: ContractRecordReference,
     updated_at: String,
 ) -> Result<EnvironmentStateRecord, CommandError> {
     let discovery_evidence = ContractRecordReference::new(
@@ -1195,16 +1397,6 @@ fn environment_state(
                 .expect("a typed Docker discovery result always serializes"),
         )?,
     )?;
-    let resource_evidence = ContractRecordReference::new(
-        "IFC-BACKEND-DOCKER-PROVIDER-001",
-        "1.0.0",
-        "docker-resource-set",
-        resources.container_ownership.resource_id.as_str(),
-        Digest::of_json(
-            &serde_json::to_value(resources)
-                .expect("a typed Docker resource set always serializes"),
-        )?,
-    )?;
     let runtime_name = match discovery.runtime.product {
         DockerProduct::DockerDesktop => "docker-desktop",
         DockerProduct::OrbStack => "orbstack",
@@ -1213,6 +1405,38 @@ fn environment_state(
         DockerHostArchitecture::Arm64 => TargetArchitecture::Arm64,
         DockerHostArchitecture::Amd64 => TargetArchitecture::Amd64,
     };
+    let observations = resource_observations(resources)?;
+    EnvironmentStateRecord::new(
+        resources.owner_id.clone(),
+        resources.environment_id.clone(),
+        LifecycleState::Ready,
+        Some(plan_fingerprint),
+        ResolvedSchemaVersions::current(),
+        Some(BackendCompatibility {
+            provider: "docker".to_owned(),
+            runtime_name: Id::new(runtime_name)?,
+            runtime_version: discovery.runtime.version.clone(),
+            target_fingerprint: resources.target_fingerprint.clone(),
+            evidence: discovery_evidence,
+            verdict: CompatibilityVerdict::Compatible,
+        }),
+        Some(ImageCompatibility {
+            digest: resources.image.digest(),
+            architecture,
+            evidence: resource_evidence,
+            verdict: CompatibilityVerdict::Compatible,
+        }),
+        None,
+        None,
+        observations,
+        updated_at,
+    )
+    .map_err(Into::into)
+}
+
+fn resource_observations(
+    resources: &DockerResourceSet,
+) -> Result<Vec<ResourceObservation>, CommandError> {
     let mut observations = vec![
         resource_observation(
             "primary-container",
@@ -1245,32 +1469,67 @@ fn environment_state(
             true,
         )?);
     }
-    EnvironmentStateRecord::new(
-        resources.owner_id.clone(),
-        resources.environment_id.clone(),
-        LifecycleState::Ready,
-        Some(plan_fingerprint),
-        ResolvedSchemaVersions::current(),
-        Some(BackendCompatibility {
-            provider: "docker".to_owned(),
-            runtime_name: Id::new(runtime_name)?,
-            runtime_version: discovery.runtime.version.clone(),
-            target_fingerprint: resources.target_fingerprint.clone(),
-            evidence: discovery_evidence,
-            verdict: CompatibilityVerdict::Compatible,
-        }),
-        Some(ImageCompatibility {
-            digest: resources.image.digest(),
-            architecture,
-            evidence: resource_evidence,
-            verdict: CompatibilityVerdict::Compatible,
-        }),
-        None,
-        None,
-        observations,
-        updated_at,
-    )
-    .map_err(Into::into)
+    Ok(observations)
+}
+
+pub(crate) fn persist_docker_operation_state(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+    record: &DockerOperationRecord,
+    lifecycle: LifecycleState,
+) -> Result<(), CommandError> {
+    record.validate()?;
+    if state.project_id != record.resources.owner_id
+        || state.environment_id != record.resources.environment_id
+        || state.plan_fingerprint.as_ref() != Some(&record.plan_fingerprint)
+        || (lifecycle == LifecycleState::Ready) != record.resources.running
+    {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    let previous_evidence = state.image.as_ref().map(|image| image.evidence.clone());
+    let evidence = store_docker_operation_record(store, record)?;
+    state.lifecycle = lifecycle;
+    state
+        .image
+        .as_mut()
+        .ok_or_else(HostControlError::provider_contract_mismatch)?
+        .evidence = evidence;
+    state.resources = resource_observations(&record.resources)?;
+    state.updated_at = current_timestamp();
+    state.validate()?;
+    store.write_environment(state)?;
+    if let Some(previous) = previous_evidence
+        && previous.record_type.as_str() == "docker-operation-record"
+        && previous.record_digest
+            != state
+                .image
+                .as_ref()
+                .expect("image was checked")
+                .evidence
+                .record_digest
+    {
+        store.remove_contract_record(&previous)?;
+    }
+    Ok(())
+}
+
+fn remove_replaced_operation_record(
+    store: &OperationsStore,
+    previous: Option<&EnvironmentStateRecord>,
+    current: &EnvironmentStateRecord,
+) -> Result<(), CommandError> {
+    let Some(previous) = previous.and_then(|state| state.image.as_ref()) else {
+        return Ok(());
+    };
+    let Some(current) = current.image.as_ref() else {
+        return Ok(());
+    };
+    if previous.evidence.record_type.as_str() == "docker-operation-record"
+        && previous.evidence.record_digest != current.evidence.record_digest
+    {
+        store.remove_contract_record(&previous.evidence)?;
+    }
+    Ok(())
 }
 
 fn resource_observation(
@@ -1445,7 +1704,7 @@ fn backend_observations(
         .map_err(Into::into)
 }
 
-fn invoke_foundation(
+pub(crate) fn invoke_foundation(
     provider: &mut DockerFoundationProvider,
     journal: &mut Journal,
     kind: &str,
@@ -1483,7 +1742,7 @@ fn require_success<T>(response: &ProviderResponse<T>) -> Result<(), CommandError
     }
 }
 
-fn workspace_response(
+pub(crate) fn workspace_response(
     response: ProviderResponse<DockerFoundationResponse>,
 ) -> Result<DockerResourceSet, CommandError> {
     match response.payload {
