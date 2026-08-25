@@ -16,8 +16,6 @@ pub const INIT_TEMPLATE_ID: &str = "spacesuit-default";
 pub const INIT_TEMPLATE_VERSION: &str = "2";
 pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/2";
 
-const PINNED_CODEX_VERSION: Option<&str> = option_env!("SPACESUIT_PINNED_CODEX_VERSION");
-
 const CONFIGURATION_TEMPLATE: &str = r#"schemaVersion: "1"
 project:
   id: "{{PROJECT_ID}}"
@@ -27,7 +25,9 @@ backend:
     product: docker-desktop
     context: desktop-linux
 codex:
-  version: "{{CODEX_VERSION}}"
+  configuration:
+    approval_policy: never
+    sandbox_mode: danger-full-access
 {{WORKSPACE}}
 environment:
   image:
@@ -80,6 +80,22 @@ concurrency:
   maximumEnvironments: 1
   maximumSessions: 1
   maximumRuns: 1
+"#;
+
+const DEVCONTAINER_TEMPLATE: &str = r#"{
+  "name": "Spacesuit: {{PROJECT_ID}}",
+  "image": "spacesuit.invalid/managed-environment:attach-only",
+  "initializeCommand": [
+    "spacesuit",
+    "start",
+    "--project-root",
+    "${localWorkspaceFolder}"
+  ],
+  "workspaceFolder": "/workspace",
+  "remoteUser": "developer",
+  "overrideCommand": false,
+  "shutdownAction": "none"
+}
 "#;
 
 const REMOTE_WORKSPACE_TEMPLATE: &str = r#"workspace:
@@ -265,7 +281,7 @@ pub struct InitializationFileManifest {
 pub struct InitializationManifest {
     pub template_id: String,
     pub template_version: String,
-    pub files: [InitializationFileManifest; 1],
+    pub files: [InitializationFileManifest; 2],
     pub manifest_digest: Digest,
 }
 
@@ -322,41 +338,37 @@ pub fn preview(input: &InitInput) -> Result<InitializationPreview, HostControlEr
         }
     };
 
-    let mut content = CONFIGURATION_TEMPLATE.to_owned();
-    replace_once(&mut content, "{{PROJECT_ID}}", project_id.as_str())?;
-    replace_once(&mut content, "{{WORKSPACE}}", &workspace)?;
+    let mut configuration = CONFIGURATION_TEMPLATE.to_owned();
+    replace_once(&mut configuration, "{{PROJECT_ID}}", project_id.as_str())?;
+    replace_once(&mut configuration, "{{WORKSPACE}}", &workspace)?;
     replace_once(
-        &mut content,
+        &mut configuration,
         "{{IMAGE_REFERENCE}}",
         &escape_yaml_string(&input.image.reference)?,
     )?;
     replace_once(
-        &mut content,
+        &mut configuration,
         "{{IMAGE_DIGEST}}",
         input.image.digest.as_str(),
     )?;
-    replace_once(
-        &mut content,
-        "{{CODEX_VERSION}}",
-        PINNED_CODEX_VERSION.unwrap_or("latest"),
-    )?;
-    if content.contains("{{")
-        || content.contains("}}")
-        || content.contains('\r')
-        || content.starts_with('\u{feff}')
-        || !content.ends_with('\n')
-    {
-        return Err(init_template_mismatch());
-    }
-
-    let document = ConfigurationDocument::from_yaml_bytes(content.as_bytes())
+    validate_rendered_text(&configuration)?;
+    let document = ConfigurationDocument::from_yaml_bytes(configuration.as_bytes())
         .map_err(|_| init_template_mismatch())?;
     if document.project_id() != project_id.as_str() {
         return Err(init_template_mismatch());
     }
-    let byte_length = u64::try_from(content.len()).map_err(|_| init_template_mismatch())?;
-    let content_digest = Digest::of_bytes(content.as_bytes());
-    let manifest_digest = manifest_digest(byte_length, &content_digest)?;
+
+    let mut devcontainer = DEVCONTAINER_TEMPLATE.to_owned();
+    replace_once(&mut devcontainer, "{{PROJECT_ID}}", project_id.as_str())?;
+    validate_rendered_text(&devcontainer)?;
+    serde_json::from_str::<serde_json::Value>(&devcontainer)
+        .map_err(|_| init_template_mismatch())?;
+
+    let files = [
+        file_manifest("spacesuit.yaml", configuration)?,
+        file_manifest(".devcontainer/devcontainer.json", devcontainer)?,
+    ];
+    let manifest_digest = manifest_digest(&files)?;
     Ok(InitializationPreview {
         input_fingerprint: input_fingerprint(input, &project_root_identity)?,
         result: InitializationOperationResult {
@@ -366,13 +378,7 @@ pub fn preview(input: &InitInput) -> Result<InitializationPreview, HostControlEr
             manifest: InitializationManifest {
                 template_id: INIT_TEMPLATE_ID.to_owned(),
                 template_version: INIT_TEMPLATE_VERSION.to_owned(),
-                files: [InitializationFileManifest {
-                    path: "spacesuit.yaml".to_owned(),
-                    content_encoding: "utf-8".to_owned(),
-                    content,
-                    byte_length,
-                    content_digest,
-                }],
+                files,
                 manifest_digest,
             },
         },
@@ -397,65 +403,85 @@ pub fn apply(
         return Err(init_source_invalid());
     }
 
-    let file = &result.manifest.files[0];
-    let destination = root.join("spacesuit.yaml");
-    match fs::symlink_metadata(&destination) {
-        Ok(_) => return Err(init_conflict()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(HostControlError::io(
-                "initialization target inspection",
-                &error,
-            ));
-        }
+    let devcontainer_directory = root.join(".devcontainer");
+    require_absent(&root.join("spacesuit.yaml"))?;
+    require_absent(&devcontainer_directory)?;
+
+    let suffix = &result.manifest.manifest_digest.as_str()[7..23];
+    let mut staged = StagedPaths::default();
+    for (index, file) in result.manifest.files.iter().enumerate() {
+        let stage = root.join(format!(".spacesuit-init-{suffix}-{index}.tmp"));
+        let stage_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&stage)
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    init_conflict()
+                } else {
+                    HostControlError::io("initialization staging", &error)
+                }
+            })?;
+        staged.0.push(stage);
+        write_and_sync(stage_file, file.content.as_bytes())?;
     }
-    let suffix = &file.content_digest.as_str()[7..23];
-    let stage = root.join(format!(".spacesuit-init-{suffix}.tmp"));
-    let stage_file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&stage)
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                init_conflict()
-            } else {
-                HostControlError::io("initialization staging", &error)
-            }
-        })?;
-    let stage_guard = StagedPath(stage.clone());
-    write_and_sync(stage_file, file.content.as_bytes())?;
-    fs::hard_link(&stage, &destination).map_err(|error| {
+
+    fs::create_dir(&devcontainer_directory).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             init_conflict()
         } else {
-            HostControlError::io("initialization publish", &error)
+            HostControlError::io("initialization directory creation", &error)
         }
     })?;
-    if fs::remove_file(&stage).is_ok() {
-        stage_guard.disarm();
+    let mut published = PublishedPaths::new(devcontainer_directory.clone());
+    for (file, stage) in result.manifest.files.iter().zip(&staged.0) {
+        let destination = root.join(&file.path);
+        fs::hard_link(stage, &destination).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                init_conflict()
+            } else {
+                HostControlError::io("initialization publish", &error)
+            }
+        })?;
+        published.files.push(destination);
     }
+    for stage in &staged.0 {
+        fs::remove_file(stage)
+            .map_err(|error| HostControlError::io("initialization staging cleanup", &error))?;
+    }
+    staged.0.clear();
+    sync_directory(&devcontainer_directory);
     sync_directory(&root);
+    published.commit();
     result.applied = true;
     Ok(result)
 }
 
 fn validate_preview(preview: &InitializationOperationResult) -> Result<(), HostControlError> {
-    let file = &preview.manifest.files[0];
-    let length = u64::try_from(file.content.len()).map_err(|_| init_template_mismatch())?;
-    let digest = Digest::of_bytes(file.content.as_bytes());
+    let [configuration, devcontainer] = &preview.manifest.files;
+    let mut expected_devcontainer = DEVCONTAINER_TEMPLATE.to_owned();
+    replace_once(
+        &mut expected_devcontainer,
+        "{{PROJECT_ID}}",
+        preview.project_id.as_str(),
+    )?;
     let valid = preview.kind == InitializationResultKind::Initialization
         && !preview.applied
         && preview.manifest.template_id == INIT_TEMPLATE_ID
         && preview.manifest.template_version == INIT_TEMPLATE_VERSION
-        && file.path == "spacesuit.yaml"
-        && file.content_encoding == "utf-8"
-        && file.content.ends_with('\n')
-        && !file.content.contains('\r')
-        && length == file.byte_length
-        && digest == file.content_digest
-        && manifest_digest(length, &digest)? == preview.manifest.manifest_digest
-        && ConfigurationDocument::from_yaml_bytes(file.content.as_bytes())
-            .is_ok_and(|document| document.project_id() == preview.project_id.as_str());
+        && configuration.path == "spacesuit.yaml"
+        && devcontainer.path == ".devcontainer/devcontainer.json"
+        && preview.manifest.files.iter().all(|file| {
+            file.content_encoding == "utf-8"
+                && validate_rendered_text(&file.content).is_ok()
+                && u64::try_from(file.content.len()).is_ok_and(|length| length == file.byte_length)
+                && Digest::of_bytes(file.content.as_bytes()) == file.content_digest
+        })
+        && ConfigurationDocument::from_yaml_bytes(configuration.content.as_bytes())
+            .is_ok_and(|document| document.project_id() == preview.project_id.as_str())
+        && serde_json::from_str::<serde_json::Value>(&devcontainer.content).is_ok()
+        && devcontainer.content == expected_devcontainer
+        && manifest_digest(&preview.manifest.files)? == preview.manifest.manifest_digest;
     if valid {
         Ok(())
     } else {
@@ -463,14 +489,47 @@ fn validate_preview(preview: &InitializationOperationResult) -> Result<(), HostC
     }
 }
 
-fn manifest_digest(byte_length: u64, content_digest: &Digest) -> Result<Digest, HostControlError> {
-    Digest::of_json(&json!([{
-        "path": "spacesuit.yaml",
-        "contentEncoding": "utf-8",
-        "byteLength": byte_length,
-        "contentDigest": content_digest,
-    }]))
-    .map_err(|_| init_template_mismatch())
+fn validate_rendered_text(content: &str) -> Result<(), HostControlError> {
+    if content.contains("{{")
+        || content.contains("}}")
+        || content.contains('\r')
+        || content.starts_with('\u{feff}')
+        || !content.ends_with('\n')
+    {
+        Err(init_template_mismatch())
+    } else {
+        Ok(())
+    }
+}
+
+fn file_manifest(
+    path: &str,
+    content: String,
+) -> Result<InitializationFileManifest, HostControlError> {
+    let byte_length = u64::try_from(content.len()).map_err(|_| init_template_mismatch())?;
+    let content_digest = Digest::of_bytes(content.as_bytes());
+    Ok(InitializationFileManifest {
+        path: path.to_owned(),
+        content_encoding: "utf-8".to_owned(),
+        content,
+        byte_length,
+        content_digest,
+    })
+}
+
+fn manifest_digest(files: &[InitializationFileManifest; 2]) -> Result<Digest, HostControlError> {
+    let projections = files
+        .iter()
+        .map(|file| {
+            json!({
+                "path": file.path,
+                "contentEncoding": file.content_encoding,
+                "byteLength": file.byte_length,
+                "contentDigest": file.content_digest,
+            })
+        })
+        .collect::<Vec<_>>();
+    Digest::of_json(&serde_json::Value::Array(projections)).map_err(|_| init_template_mismatch())
 }
 
 fn input_fingerprint(
@@ -559,19 +618,57 @@ fn sync_directory(path: &Path) {
 #[cfg(windows)]
 fn sync_directory(_path: &Path) {}
 
-struct StagedPath(PathBuf);
-
-impl StagedPath {
-    fn disarm(mut self) {
-        self.0 = PathBuf::new();
+fn require_absent(path: &Path) -> Result<(), HostControlError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(init_conflict()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(HostControlError::io(
+            "initialization destination inspection",
+            &error,
+        )),
     }
 }
 
-impl Drop for StagedPath {
+#[derive(Default)]
+struct StagedPaths(Vec<PathBuf>);
+
+impl Drop for StagedPaths {
     fn drop(&mut self) {
-        if !self.0.as_os_str().is_empty() {
-            let _ = fs::remove_file(&self.0);
+        for path in self.0.iter().rev() {
+            let _ = fs::remove_file(path);
         }
+    }
+}
+
+struct PublishedPaths {
+    files: Vec<PathBuf>,
+    directory: PathBuf,
+    committed: bool,
+}
+
+impl PublishedPaths {
+    fn new(directory: PathBuf) -> Self {
+        Self {
+            files: Vec::new(),
+            directory,
+            committed: false,
+        }
+    }
+
+    fn commit(&mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for PublishedPaths {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        for path in self.files.iter().rev() {
+            let _ = fs::remove_file(path);
+        }
+        let _ = fs::remove_dir(&self.directory);
     }
 }
 
@@ -621,8 +718,9 @@ mod tests {
     };
 
     use super::{
-        CONFIGURATION_TEMPLATE, GitRemote, InitInput, InitSource, LOCAL_WORKSPACE_TEMPLATE,
-        REMOTE_WORKSPACE_TEMPLATE, VerifiedImage, WorkspaceRef, WorkspaceRefKind, apply, preview,
+        CONFIGURATION_TEMPLATE, DEVCONTAINER_TEMPLATE, GitRemote, InitInput, InitSource,
+        LOCAL_WORKSPACE_TEMPLATE, REMOTE_WORKSPACE_TEMPLATE, VerifiedImage, WorkspaceRef,
+        WorkspaceRefKind, apply, preview,
     };
 
     fn image() -> VerifiedImage {
@@ -637,7 +735,7 @@ mod tests {
     #[test]
     fn embedded_templates_match_the_canonical_contract_when_present() {
         let contract = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../spec/system/interfaces/host-control/init-template-v1.yaml");
+            .join("../../../spec/system/interfaces/host-control/init-template-v2.yaml");
         if !contract.is_file() {
             return;
         }
@@ -646,6 +744,10 @@ mod tests {
         assert_eq!(
             document["manifest"]["files"][0]["contentTemplate"].as_str(),
             Some(CONFIGURATION_TEMPLATE)
+        );
+        assert_eq!(
+            document["manifest"]["files"][1]["contentTemplate"].as_str(),
+            Some(DEVCONTAINER_TEMPLATE)
         );
         assert_eq!(
             document["workspaceVariants"]["remote"]["content"].as_str(),
@@ -658,7 +760,7 @@ mod tests {
     }
 
     #[test]
-    fn local_preview_is_one_deterministic_schema_valid_file() {
+    fn local_preview_is_two_deterministic_schema_valid_files() {
         let directory = TestDirectory::new();
         let input = InitInput {
             project_root: directory.path().to_owned(),
@@ -669,17 +771,27 @@ mod tests {
         let right = preview(&input).unwrap();
         assert!(left == right);
         assert!(!left.result.applied);
-        assert_eq!(left.result.manifest.files.len(), 1);
+        assert_eq!(left.result.manifest.files.len(), 2);
         assert_eq!(left.result.manifest.files[0].path, "spacesuit.yaml");
+        assert_eq!(
+            left.result.manifest.files[1].path,
+            ".devcontainer/devcontainer.json"
+        );
         assert!(left.result.manifest.files[0].content.ends_with('\n'));
         assert!(!left.result.manifest.files[0].content.contains('\r'));
-        ConfigurationDocument::from_yaml_bytes(left.result.manifest.files[0].content.as_bytes())
-            .unwrap();
+        let document = ConfigurationDocument::from_yaml_bytes(
+            left.result.manifest.files[0].content.as_bytes(),
+        )
+        .unwrap();
+        let codex = document.codex_configuration().unwrap();
+        assert_eq!(codex["approval_policy"], "never");
+        assert_eq!(codex["sandbox_mode"], "danger-full-access");
+        serde_json::from_str::<serde_json::Value>(&left.result.manifest.files[1].content).unwrap();
 
         let value = serde_json::to_value(&left.result).unwrap();
         assert_eq!(value["kind"], "initialization");
         assert!(value.get("environmentId").is_none());
-        assert_eq!(value["manifest"]["files"].as_array().unwrap().len(), 1);
+        assert_eq!(value["manifest"]["files"].as_array().unwrap().len(), 2);
         let decoded: super::InitializationOperationResult = serde_json::from_value(value).unwrap();
         assert!(decoded == left.result);
     }
@@ -717,15 +829,23 @@ mod tests {
             image: image(),
         };
         let expected = preview(&input).unwrap();
-        let expected_bytes = expected.result.manifest.files[0]
-            .content
-            .as_bytes()
-            .to_vec();
+        let expected_configuration = expected.result.manifest.files[0].content.clone();
+        let expected_devcontainer = expected.result.manifest.files[1].content.clone();
         let result = apply(&input, expected).unwrap();
         assert!(result.applied);
         assert_eq!(
-            fs::read(directory.path().join("spacesuit.yaml")).unwrap(),
-            expected_bytes
+            fs::read_to_string(directory.path().join("spacesuit.yaml")).unwrap(),
+            expected_configuration
+        );
+        assert_eq!(
+            fs::read_to_string(
+                directory
+                    .path()
+                    .join(".devcontainer")
+                    .join("devcontainer.json")
+            )
+            .unwrap(),
+            expected_devcontainer
         );
 
         let error = match apply(&input, preview(&input).unwrap()) {
@@ -734,8 +854,33 @@ mod tests {
         };
         assert_eq!(error.code, HostControlErrorCode::Conflict);
         assert_eq!(
-            fs::read(directory.path().join("spacesuit.yaml")).unwrap(),
-            expected_bytes
+            fs::read_to_string(directory.path().join("spacesuit.yaml")).unwrap(),
+            expected_configuration
+        );
+    }
+
+    #[test]
+    fn existing_devcontainer_conflicts_before_any_write() {
+        let directory = TestDirectory::new();
+        fs::create_dir(directory.path().join(".devcontainer")).unwrap();
+        let input = InitInput {
+            project_root: directory.path().to_owned(),
+            source: InitSource::LocalOnly,
+            image: image(),
+        };
+
+        let error = match apply(&input, preview(&input).unwrap()) {
+            Ok(_) => panic!("existing Dev Containers path was accepted"),
+            Err(error) => error,
+        };
+
+        assert_eq!(error.code, HostControlErrorCode::Conflict);
+        assert!(!directory.path().join("spacesuit.yaml").exists());
+        assert_eq!(
+            fs::read_dir(directory.path().join(".devcontainer"))
+                .unwrap()
+                .count(),
+            0
         );
     }
 

@@ -40,8 +40,10 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Create the one-file Spacesuit project configuration.
+    /// Create the minimal Spacesuit configuration and Dev Containers adapter.
     Init(foundation::InitCommand),
+    /// Resolve or reuse the environment without launching Codex.
+    Start(foundation::StartCommand),
     /// Resolve or reuse the environment and open the official Codex client.
     Open(foundation::OpenCommand),
     /// Inspect the frozen Spacesuit configuration contract.
@@ -86,6 +88,7 @@ impl Cli {
         }
         match self.command.unwrap_or(Command::Open(Default::default())) {
             Command::Init(command) => command.run().map_err(Into::into),
+            Command::Start(command) => command.run(),
             Command::Open(command) => command.run(),
             Command::Config(command) => command.run().map_err(Into::into),
             Command::Completion(command) => command.run().map_err(Into::into),
@@ -114,6 +117,7 @@ impl Cli {
         match self.command.unwrap_or(Command::Open(Default::default())) {
             Command::Open(command) => Some(command.normalize()),
             Command::Init(_)
+            | Command::Start(_)
             | Command::Config(_)
             | Command::Completion(_)
             | Command::Codex(_)
@@ -130,6 +134,17 @@ impl Cli {
             | Command::Gc(_)
             | Command::Update(_) => None,
             Command::Radio(_) => None,
+        }
+    }
+
+    #[cfg(test)]
+    fn into_start_request(self) -> Option<foundation::StartRequest> {
+        if self.version {
+            return None;
+        }
+        match self.command? {
+            Command::Start(command) => Some(command.normalize()),
+            _ => None,
         }
     }
 }
