@@ -478,7 +478,7 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
         &mut journal,
         "ensure-remote-2",
         "ensure-public-remote",
-        DockerFoundationRequest::EnsureWorkspace(request),
+        DockerFoundationRequest::EnsureWorkspace(request.clone()),
     ));
     assert_eq!(reused.volume_ownership, stopped.volume_ownership);
     let restarted = workspace_response(invoke_operation(
@@ -506,7 +506,65 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
         "stop-reused-public-remote",
         DockerFoundationRequest::Stop(restarted),
     ));
-    cleanup.track(&stopped);
+    let preserved_session = stopped.codex_session_volume_ownership.clone();
+    let receipt = cleanup_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "remove-remote-workspace-1",
+        "remove-public-remote-workspace",
+        DockerFoundationRequest::Remove(
+            RemoveWorkspaceRequest::new(
+                stopped,
+                Id::new("remove-remote-workspace-authorization-1").unwrap(),
+                [DockerCleanupScope::Compute, DockerCleanupScope::Workspace],
+            )
+            .unwrap(),
+        ),
+    ));
+    assert!(
+        receipt
+            .removed_resources
+            .iter()
+            .all(|ownership| ownership != &preserved_session)
+    );
+
+    let recreated = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "ensure-remote-3",
+        "recreate-public-remote-workspace",
+        DockerFoundationRequest::EnsureWorkspace(request),
+    ));
+    assert_eq!(recreated.codex_session_volume_ownership, preserved_session);
+    let recreated = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "start-remote-3",
+        "start-recreated-public-remote-workspace",
+        DockerFoundationRequest::Start(recreated),
+    ));
+    assert_eq!(
+        trim_exec(exec(
+            &mut provider,
+            &mut journal,
+            "recreated-remote-head",
+            recreated.clone(),
+            ["git", "rev-parse", "HEAD"],
+        )),
+        commit.as_bytes()
+    );
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "recreated-remote-is-clean",
+            recreated.clone(),
+            ["test", "!", "-e", "/workspace/wp005-remote-dirty"],
+        )
+        .exit_code,
+        Some(0)
+    );
+    cleanup.track(&recreated);
     drop(provider);
     drop(journal);
     cleanup.finish();

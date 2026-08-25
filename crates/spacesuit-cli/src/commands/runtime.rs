@@ -1800,7 +1800,11 @@ pub(crate) fn remove_docker_environment(
     state
         .resources
         .retain(|resource| !removed.contains(&resource.recorded_ownership.resource_id));
-    state.lifecycle = LifecycleState::Absent;
+    state.lifecycle = if state.resources.is_empty() {
+        LifecycleState::Absent
+    } else {
+        LifecycleState::Stopped
+    };
     state.codex = None;
     state.session = None;
     state.updated_at = current_timestamp();

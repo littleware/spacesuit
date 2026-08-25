@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use spacesuit_core::configuration::Digest;
 use tungstenite::{Message, WebSocket, client::IntoClientRequest, stream::MaybeTlsStream};
-use zeroize::{Zeroize, Zeroizing};
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 use crate::{
     APP_TOKEN_SCOPES, AcquiredAttachment, ActionSource, ApprovalDecision, AttachmentAcquisition,

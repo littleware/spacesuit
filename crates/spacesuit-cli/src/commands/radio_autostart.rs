@@ -5,7 +5,21 @@ use spacesuit_radio::{RadioError, RadioErrorCode};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LoginAutostartState {
     Absent,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     Installed,
+}
+
+impl LoginAutostartState {
+    pub fn is_installed(self) -> bool {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            self == Self::Installed
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            false
+        }
+    }
 }
 
 pub fn inspect(executable: &Path) -> Result<LoginAutostartState, RadioError> {
@@ -20,10 +34,12 @@ pub fn remove(executable: &Path) -> Result<(), RadioError> {
     platform::remove(executable)
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn storage(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::Storage, true, message)
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn integrity(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::Integrity, false, message)
 }

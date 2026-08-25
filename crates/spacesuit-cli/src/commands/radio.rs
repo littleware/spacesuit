@@ -161,10 +161,7 @@ impl UninstallCommand {
         let state = RadioStateStore::open(root.join("controller").join("state"))?.read()?;
         let content_key_store_id = state.as_ref().map(|core| core.binding().binding_id.clone());
         let login_autostart = if setup.start_at_login {
-            matches!(
-                radio_autostart::inspect(&current_executable()?)?,
-                radio_autostart::LoginAutostartState::Installed
-            )
+            radio_autostart::inspect(&current_executable()?)?.is_installed()
         } else {
             false
         };
@@ -1369,9 +1366,10 @@ fn status() -> Result<(), RadioError> {
             .is_some_and(spacesuit_radio::RadioCore::reconciliation_gap),
     );
     let login_autostart = if setup.start_at_login {
-        match radio_autostart::inspect(&current_executable()?)? {
-            radio_autostart::LoginAutostartState::Installed => "enabled",
-            radio_autostart::LoginAutostartState::Absent => "missing",
+        if radio_autostart::inspect(&current_executable()?)?.is_installed() {
+            "enabled"
+        } else {
+            "missing"
         }
     } else {
         "disabled"

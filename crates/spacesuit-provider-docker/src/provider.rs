@@ -2746,12 +2746,6 @@ impl DockerFoundationProvider {
                 "the primary container exists without both proven durable volumes",
             ));
         }
-        if codex_session_volume_exists && !volume_exists {
-            return Ok(Handled::rejected(
-                FoundationRejectionCode::DkrOwnershipMismatch,
-                "the Codex session volume exists without its proven workspace volume",
-            ));
-        }
         if container_exists && expected.network.is_some() && !network_exists {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrOwnershipMismatch,
@@ -2817,9 +2811,7 @@ impl DockerFoundationProvider {
                 "an earlier Codex session initializer remains and requires reconciliation",
             ));
         }
-        if let Some(remote) = &remote
-            && !codex_session_volume_exists
-        {
+        if let Some(remote) = &remote {
             if reused_durable_volume {
                 if !self.remote_workspace_matches(&expected, remote)? {
                     return Ok(Handled::rejected(

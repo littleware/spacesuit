@@ -431,7 +431,25 @@ mod tests {
     use flate2::read::GzDecoder;
 
     use super::{DiagnosticDestination, DiagnosticPreview, DiagnosticSnapshot};
-    use crate::{host_control::test_support::TestDirectory, operations::VersionReport};
+    use crate::{
+        host_control::test_support::TestDirectory,
+        operations::{ProductBuild, SchemaSupport, TargetArchitecture, TargetOs, VersionReport},
+    };
+
+    fn version_report() -> VersionReport {
+        VersionReport::new(
+            ProductBuild::new(
+                "0.1.0",
+                "test-diagnostics",
+                "0000000000000000000000000000000000000000",
+                TargetOs::Windows,
+                TargetArchitecture::Amd64,
+            )
+            .unwrap(),
+            SchemaSupport::current(),
+        )
+        .unwrap()
+    }
 
     #[test]
     fn bundles_have_no_file_scanner_and_ignore_adjacent_forbidden_artifacts() {
@@ -442,9 +460,7 @@ mod tests {
         let destination =
             DiagnosticDestination::new(directory.path().join("bundle.tar.gz")).unwrap();
         let mut snapshot = DiagnosticSnapshot::new();
-        snapshot
-            .add_version(&VersionReport::current().unwrap())
-            .unwrap();
+        snapshot.add_version(&version_report()).unwrap();
         let preview = DiagnosticPreview::create(&snapshot, &destination).unwrap();
         preview
             .write_bundle(&snapshot, &destination, &preview.consent_id)
@@ -473,9 +489,7 @@ mod tests {
         let path = directory.path().join("bundle.tar.gz");
         let destination = DiagnosticDestination::new(&path).unwrap();
         let mut original = DiagnosticSnapshot::new();
-        original
-            .add_version(&VersionReport::current().unwrap())
-            .unwrap();
+        original.add_version(&version_report()).unwrap();
         let preview = DiagnosticPreview::create(&original, &destination).unwrap();
         let wrong = crate::host_control::Id::new("different-consent").unwrap();
         assert!(
