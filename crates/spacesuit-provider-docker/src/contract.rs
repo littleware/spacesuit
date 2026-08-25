@@ -12,6 +12,7 @@ use spacesuit_core::{
         CompiledNetworkControlPlans, DnsName, HostPolicyServiceBinding, IpAddress, NetworkReceipt,
         Timestamp,
     },
+    projections::{ProjectionEnvironment, ProjectionMount},
     workspace::PreparedWorkspace,
 };
 
@@ -824,6 +825,9 @@ pub struct EnsureWorkspaceRequest {
     pub runtime_security: DockerRuntimeSecurityIntent,
     pub gpus: Vec<DockerGpuIntent>,
     pub dev_container_attach: Option<DevContainerAttachIdentity>,
+    pub projection_mounts: Vec<ProjectionMount>,
+    pub projection_environment: Vec<ProjectionEnvironment>,
+    pub prior_replaceable_compute_ownership: Option<OwnershipProof>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -901,12 +905,64 @@ impl EnsureWorkspaceRequest {
             runtime_security: DockerRuntimeSecurityIntent::restrictive(),
             gpus: Vec::new(),
             dev_container_attach: None,
+            projection_mounts: Vec::new(),
+            projection_environment: Vec::new(),
+            prior_replaceable_compute_ownership: None,
         })
     }
 
     #[must_use]
     pub fn with_dev_container_attach(mut self, identity: DevContainerAttachIdentity) -> Self {
         self.dev_container_attach = Some(identity);
+        self
+    }
+
+    pub fn with_projections(
+        mut self,
+        mut mounts: Vec<ProjectionMount>,
+        mut environment: Vec<ProjectionEnvironment>,
+    ) -> Result<Self, HostControlError> {
+        mounts.sort_by(|left, right| left.target_path().cmp(right.target_path()));
+        environment.sort_by(|left, right| left.name().cmp(right.name()));
+        let mount_targets = mounts
+            .iter()
+            .map(ProjectionMount::target_path)
+            .collect::<BTreeSet<_>>();
+        let environment_names = environment
+            .iter()
+            .map(ProjectionEnvironment::name)
+            .collect::<BTreeSet<_>>();
+        let valid = mount_targets.len() == mounts.len()
+            && environment_names.len() == environment.len()
+            && mounts.iter().all(|mount| {
+                mount.source_path().is_absolute()
+                    && mount.target_path().starts_with('/')
+                    && mount.target_path() != "/"
+            })
+            && environment.iter().all(|binding| {
+                !binding.name().is_empty()
+                    && binding.name().bytes().enumerate().all(|(index, byte)| {
+                        byte == b'_'
+                            || byte.is_ascii_alphabetic()
+                            || (index > 0 && byte.is_ascii_digit())
+                    })
+            });
+        if !valid {
+            return Err(HostControlError::invalid(
+                "projection bindings are not unique or structurally valid",
+            ));
+        }
+        self.projection_mounts = mounts;
+        self.projection_environment = environment;
+        Ok(self)
+    }
+
+    /// Authorize replacement of only the exact compute resource previously
+    /// recorded by the controller. The provider still re-observes and compares
+    /// every immutable ownership field before mutation.
+    #[must_use]
+    pub fn with_prior_replaceable_compute_ownership(mut self, ownership: OwnershipProof) -> Self {
+        self.prior_replaceable_compute_ownership = Some(ownership);
         self
     }
 
@@ -1201,6 +1257,48 @@ pub struct DockerDiscovery {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerProjectionMountRecord {
+    pub projection_id: Id,
+    pub target_claim_id_digest: Digest,
+    pub source_path_digest: Digest,
+    pub target_path: String,
+    pub writable: bool,
+}
+
+impl From<&ProjectionMount> for DockerProjectionMountRecord {
+    fn from(value: &ProjectionMount) -> Self {
+        Self {
+            projection_id: value.projection_id().clone(),
+            target_claim_id_digest: value.target_claim_id_digest().clone(),
+            source_path_digest: value.source_path_digest().clone(),
+            target_path: value.target_path().to_owned(),
+            writable: value.writable(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerProjectionEnvironmentRecord {
+    pub projection_id: Id,
+    pub target_claim_id_digest: Digest,
+    pub name: String,
+    pub value_digest: Digest,
+}
+
+impl From<&ProjectionEnvironment> for DockerProjectionEnvironmentRecord {
+    fn from(value: &ProjectionEnvironment) -> Self {
+        Self {
+            projection_id: value.projection_id().clone(),
+            target_claim_id_digest: value.target_claim_id_digest().clone(),
+            name: value.name().to_owned(),
+            value_digest: value.value_digest().clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DockerResourceSet {
     pub target_fingerprint: Digest,
     pub owner_id: Id,
@@ -1216,6 +1314,10 @@ pub struct DockerResourceSet {
     pub runtime_security: DockerRuntimeSecurityIntent,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpus: Vec<DockerGpuIntent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projection_mounts: Vec<DockerProjectionMountRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projection_environment: Vec<DockerProjectionEnvironmentRecord>,
     pub volume_name: String,
     pub codex_session_volume_name: String,
     pub container_name: String,

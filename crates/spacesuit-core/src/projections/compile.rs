@@ -10,7 +10,7 @@ use crate::host_control::Id;
 
 use super::{
     AuthenticationIntent, ProjectionDescriptor, ProjectionError, ProjectionManifest,
-    ProjectionSourceKind, ProjectionTargetMechanism,
+    ProjectionSourceKind, ProjectionTargetMechanism, contract::ProjectionDeclaration,
 };
 
 const OWNER_MODULE: &str = "projections";
@@ -18,6 +18,7 @@ const OWNER_MODULE: &str = "projections";
 struct DerivedConfiguration {
     descriptors: Vec<ProjectionDescriptor>,
     target_claims: Vec<TargetClaim>,
+    declarations: Vec<ProjectionDeclaration>,
     authentication: Option<AuthenticationDeclaration>,
 }
 
@@ -71,7 +72,9 @@ pub fn compile_projection_manifest(
         .transpose()?;
     Ok(ProjectionManifest {
         plan_fingerprint: plan.fingerprint().clone(),
+        runtime_user: runtime_user(configuration.resolved_value())?.to_owned(),
         descriptors: derived.descriptors,
+        declarations: derived.declarations,
         authentication,
     })
 }
@@ -81,6 +84,7 @@ fn derive(configuration: &ConfigurationDocument) -> Result<DerivedConfiguration,
     let mut derived = DerivedConfiguration {
         descriptors: Vec::new(),
         target_claims: Vec::new(),
+        declarations: Vec::new(),
         authentication: None,
     };
     if !enabled(value.pointer("/capabilities")) {
@@ -112,6 +116,14 @@ fn derive(configuration: &ConfigurationDocument) -> Result<DerivedConfiguration,
             TargetAccess::ReadOnly,
             &mut derived,
         )?;
+        derive_path_inputs(
+            value,
+            "/capabilities/hostInputs/liveReadWrite",
+            ProjectionSourceKind::HostPath,
+            ProjectionTargetMechanism::LiveReadWrite,
+            TargetAccess::ReadWrite,
+            &mut derived,
+        )?;
         derive_environment_inputs(value, &mut derived)?;
         derive_context_inputs(value, &mut derived)?;
     }
@@ -120,7 +132,127 @@ fn derive(configuration: &ConfigurationDocument) -> Result<DerivedConfiguration,
         derive_secret_inputs(value, &mut derived)?;
         derive_authentication_input(value, &mut derived)?;
     }
+    derive_codex_configuration(value, &mut derived)?;
+    collect_declarations(value, &mut derived)?;
     Ok(derived)
+}
+
+fn derive_codex_configuration(
+    value: &Value,
+    derived: &mut DerivedConfiguration,
+) -> Result<(), ProjectionError> {
+    let Some(configuration) = value.pointer("/codex/configuration") else {
+        return Ok(());
+    };
+    let id = "codex-configuration";
+    let target = format!("/home/{}/.codex/config.toml", runtime_user(value)?);
+    let claim_id = claim_id(ProjectionTargetMechanism::Context, id, None);
+    push_claim(
+        derived,
+        claim_id.clone(),
+        TargetKind::Path,
+        target,
+        TargetAccess::Create,
+    );
+    push_descriptor(
+        derived,
+        id,
+        ProjectionSourceKind::Generated,
+        ProjectionTargetMechanism::Context,
+        vec![claim_id],
+    );
+    derived
+        .declarations
+        .push(ProjectionDeclaration::CodexConfiguration(
+            configuration.clone(),
+        ));
+    Ok(())
+}
+
+fn collect_declarations(
+    value: &Value,
+    derived: &mut DerivedConfiguration,
+) -> Result<(), ProjectionError> {
+    if enabled(value.pointer("/capabilities/hostInputs")) {
+        for (pointer, kind) in [
+            (
+                "/capabilities/hostInputs/copied",
+                ProjectionDeclarationKind::Copied,
+            ),
+            (
+                "/capabilities/hostInputs/generated",
+                ProjectionDeclarationKind::Generated,
+            ),
+            (
+                "/capabilities/hostInputs/liveReadOnly",
+                ProjectionDeclarationKind::ReadOnlyMount,
+            ),
+            (
+                "/capabilities/hostInputs/liveReadWrite",
+                ProjectionDeclarationKind::ReadWriteMount,
+            ),
+            (
+                "/capabilities/hostInputs/environment",
+                ProjectionDeclarationKind::Environment,
+            ),
+            (
+                "/capabilities/hostInputs/contexts",
+                ProjectionDeclarationKind::Context,
+            ),
+        ] {
+            let Some(subtree) = value.pointer(pointer) else {
+                continue;
+            };
+            if !enabled(Some(subtree)) {
+                continue;
+            }
+            for item in items(subtree)? {
+                derived.declarations.push(match kind {
+                    ProjectionDeclarationKind::Copied => {
+                        ProjectionDeclaration::Copied(item.clone())
+                    }
+                    ProjectionDeclarationKind::Generated => {
+                        ProjectionDeclaration::Generated(item.clone())
+                    }
+                    ProjectionDeclarationKind::ReadOnlyMount => ProjectionDeclaration::Mount {
+                        value: item.clone(),
+                        writable: false,
+                    },
+                    ProjectionDeclarationKind::ReadWriteMount => ProjectionDeclaration::Mount {
+                        value: item.clone(),
+                        writable: true,
+                    },
+                    ProjectionDeclarationKind::Environment => {
+                        ProjectionDeclaration::Environment(item.clone())
+                    }
+                    ProjectionDeclarationKind::Context => {
+                        ProjectionDeclaration::Context(item.clone())
+                    }
+                });
+            }
+        }
+    }
+    if enabled(value.pointer("/capabilities/credentials"))
+        && let Some(subtree) = value.pointer("/capabilities/credentials/secrets")
+        && enabled(Some(subtree))
+    {
+        for item in items(subtree)? {
+            derived
+                .declarations
+                .push(ProjectionDeclaration::Secret(item.clone()));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum ProjectionDeclarationKind {
+    Copied,
+    Generated,
+    ReadOnlyMount,
+    ReadWriteMount,
+    Environment,
+    Context,
 }
 
 fn derive_path_inputs(
@@ -534,6 +666,7 @@ fn claim_id(mechanism: ProjectionTargetMechanism, id: &str, suffix: Option<&str>
         ProjectionTargetMechanism::Copy => "copy",
         ProjectionTargetMechanism::Generate => "generate",
         ProjectionTargetMechanism::LiveReadOnly => "live-read-only",
+        ProjectionTargetMechanism::LiveReadWrite => "live-read-write",
         ProjectionTargetMechanism::Environment => "environment",
         ProjectionTargetMechanism::Context => "context",
         ProjectionTargetMechanism::OpaqueSecret => "opaque-secret",

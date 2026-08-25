@@ -89,19 +89,71 @@ does not disable host-key verification. If another tool needs source-provider
 API access, give that tool its own secret projection and route rather than
 assuming Git authentication covers it.
 
+For an SSH workspace, the repository credential ID names one enabled `ssh`
+context. Its source directory contains exactly one selected private key and one
+`known_hosts` file; both are projected read-only:
+
+```yaml
+workspace:
+  mode: remote
+  repository:
+    remote:
+      kind: ssh
+      url: ssh://git@github.com/acme/api.git
+    credential:
+      kind: credential
+      id: workspace-ssh
+  ref:
+    kind: branch
+    value: main
+  submodules: true
+  lfs: false
+
+capabilities:
+  enabled: true
+  hostInputs:
+    enabled: true
+    contexts:
+      enabled: true
+      items:
+        - id: workspace-ssh
+          kind: ssh
+          source:
+            base: host-home
+            path: .config/spacesuit/workspace-ssh
+          target:
+            base: environment-home
+            path: .ssh
+          includes: [id_ed25519, known_hosts]
+          excludes: []
+          precedence: 10
+          permissions: "0400"
+          refresh: create
+```
+
+Acquisition copies those two values over stdin into a short-lived, read-only
+helper's tmpfs. The helper uses only that key, disables agent and interactive
+fallback, requires the selected host key, and is removed before the workspace
+is published. The context is also available at the declared environment path;
+it never grants another repository or host implicitly.
+
 Additional Git-backed instruction, skill, MCP, Codex-configuration, and file
 sources use the context projection described in
 [files, environment, and skills](files-environment-and-skills.md). Their URL is
 credential-free; optional fetch authentication is a separate host-only opaque
-reference.
+reference. For an SSH context URL, that reference must name one read-only
+`.ssh` context like the one above; an unauthenticated SSH context is rejected.
+The host fetch uses only the selected key and `known_hosts`, with agent and
+interactive fallback disabled, then removes its private temporary checkout.
 
 ## Runtime secrets
 
-Supported sources are a typed host file, named host environment variable,
-stdin binding, OS credential-store entry, configured-manager entry,
-owner-local command registration, or typed generator. Supported targets are a
-runtime secret file, runtime secret environment variable, runtime forward, or
-provider secret store.
+The current runtime resolves typed host files, named host environment
+variables, configured-manager entries, and typed generators. It realizes
+runtime secret files, runtime secret environment variables, and explicit
+runtime forwards. Schema variants for stdin bindings, OS credential-store
+entries, owner-local commands, and provider secret stores currently fail
+closed; Spacesuit does not substitute an ambient source or another channel.
 
 This example exposes a manager-backed value as a session environment binding:
 
@@ -134,43 +186,6 @@ capabilities:
 provider and entry must already be configured by the owner. Literal plaintext
 values are not a supported source.
 
-An owner may also register a command-backed source outside the project. The
-project refers only to that registration:
-
-```yaml
-# Schema 1 excerpt: $defs/SecretProjection
-id: short-lived-cloud-token
-source:
-  kind: command
-  ownerCommandId: cloud-token-read
-  executionBoundary: host-controller-only
-  commandAuthority: owner-configured-host-only
-  consent: required-at-plan-acceptance
-  timeoutMilliseconds: 5000
-  stdoutMaxBytes: 16384
-  stdoutPolicy: bounded-secret-value-only
-  stdoutTransform: none
-  stderrPolicy: discard-without-capture
-  exitPolicy: zero-only
-  invocationLifecycle: refreshable
-target:
-  channel: runtime-secret-file
-  path:
-    base: absolute
-    path: /run/secrets/cloud-token
-  permissions: "0400"
-lifetime: refreshable
-refresh: explicit
-```
-
-The accepted plan must capture explicit owner consent and the registered typed
-argv before the command can run. The host controller invokes that argv
-directly, never through a shell, enforces the timeout and stdout byte bound,
-accepts only exit code zero, and discards stderr without capture. It never logs
-argv or output. Repository content cannot define the command or provide
-consent. A `one-time` command source is instead restricted to
-`lifetime: operation` and `refresh: never`.
-
 ## Kubernetes identity
 
 Kubernetes context projection belongs to
@@ -185,17 +200,10 @@ the controller-created service account. See [external Kubernetes targets](kubern
 
 ## Refresh and revocation
 
-```console
-spacesuit auth status
-spacesuit auth refresh
-```
-
-`spacesuit auth status` is plan-free at global, project, or environment scope
-and reports safe source and publication facts without values. `spacesuit auth
-refresh` is environment-scoped, requires that environment's accepted plan
-fingerprint, and atomically replaces only eligible configured authentication
-projections. It cannot add a projection absent from that plan or change a
-source, target, consumer, or capability.
+At an eligible environment realization or refresh boundary, Spacesuit
+re-resolves only the authentication projections in the accepted plan and
+atomically replaces each complete target. Refresh cannot add a projection
+absent from that plan or change its source, target, consumer, or capability.
 
 Removing a grant closes new work and attachment until the old projection is
 withdrawn and the realized environment is inspected. Revoking the host source

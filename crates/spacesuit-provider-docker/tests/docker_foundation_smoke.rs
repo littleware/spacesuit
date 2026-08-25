@@ -580,6 +580,159 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
 }
 
 #[test]
+#[ignore = "requires a disposable SSH Git fixture, the WP-008 image, and a selected Docker context"]
+fn native_docker_acquires_an_ssh_workspace_with_a_pinned_host_key() {
+    let context = std::env::var("SPACESUIT_WP008_DOCKER_CONTEXT")
+        .expect("SPACESUIT_WP008_DOCKER_CONTEXT is required");
+    let image = ContainerImage::new(
+        std::env::var("SPACESUIT_WP008_DOCKER_IMAGE")
+            .expect("SPACESUIT_WP008_DOCKER_IMAGE is required"),
+    )
+    .unwrap();
+    let remote = std::env::var("SPACESUIT_WP008_SSH_REMOTE")
+        .expect("SPACESUIT_WP008_SSH_REMOTE is required");
+    let host =
+        std::env::var("SPACESUIT_WP008_SSH_HOST").expect("SPACESUIT_WP008_SSH_HOST is required");
+    let branch = std::env::var("SPACESUIT_WP008_SSH_BRANCH")
+        .expect("SPACESUIT_WP008_SSH_BRANCH is required");
+    let commit = std::env::var("SPACESUIT_WP008_SSH_COMMIT")
+        .expect("SPACESUIT_WP008_SSH_COMMIT is required");
+    let submodules =
+        std::env::var("SPACESUIT_WP008_SSH_SUBMODULES").map_or(true, |value| value == "true");
+    let lfs = std::env::var("SPACESUIT_WP008_SSH_LFS").is_ok_and(|value| value == "true");
+    let private_key = fs::read(
+        std::env::var("SPACESUIT_WP008_SSH_PRIVATE_KEY_FILE")
+            .expect("SPACESUIT_WP008_SSH_PRIVATE_KEY_FILE is required"),
+    )
+    .unwrap();
+    let known_hosts = fs::read(
+        std::env::var("SPACESUIT_WP008_SSH_KNOWN_HOSTS_FILE")
+            .expect("SPACESUIT_WP008_SSH_KNOWN_HOSTS_FILE is required"),
+    )
+    .unwrap();
+    let serial = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let owner = Id::new(format!("wp008-ssh-{serial}")).unwrap();
+    let nonce = Id::new("creation-1").unwrap();
+    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
+    let temporary = temporary_directory(serial);
+    fs::create_dir(&temporary).unwrap();
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let intent = RemoteWorkspaceIntent::new(
+        "workspace-ssh",
+        GitRemote::parse(GitRemoteKind::Ssh, &remote).unwrap(),
+        Some("wp008-ssh".to_owned()),
+        Some(WorkspaceRef::new(WorkspaceRefKind::Branch, &branch).unwrap()),
+        submodules,
+        lfs,
+    )
+    .unwrap();
+    let request = EnsureWorkspaceRequest::new(
+        owner,
+        Id::new("environment-1").unwrap(),
+        nonce,
+        image,
+        "developer",
+        PreparedWorkspace::Remote(intent),
+    )
+    .unwrap()
+    .with_unrestricted_network();
+    let mut provider = DockerFoundationProvider::new(target);
+    provider
+        .configure_workspace_ssh_credential(
+            Id::new("wp008-ssh").unwrap(),
+            host,
+            SecretBytes::new(private_key).unwrap(),
+            SecretBytes::new(known_hosts).unwrap(),
+        )
+        .unwrap();
+    let resources = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "ensure-wp008-ssh",
+        "ensure-wp008-ssh-workspace",
+        DockerFoundationRequest::EnsureWorkspace(request),
+    ));
+    cleanup.track(&resources);
+    let started = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "start-wp008-ssh",
+        "start-wp008-ssh-workspace",
+        DockerFoundationRequest::Start(resources),
+    ));
+    assert_eq!(
+        trim_exec(exec(
+            &mut provider,
+            &mut journal,
+            "wp008-ssh-origin",
+            started.clone(),
+            ["git", "remote", "get-url", "origin"],
+        )),
+        remote.as_bytes()
+    );
+    assert_eq!(
+        trim_exec(exec(
+            &mut provider,
+            &mut journal,
+            "wp008-ssh-head",
+            started.clone(),
+            ["git", "rev-parse", "HEAD"],
+        )),
+        commit.as_bytes()
+    );
+    if submodules {
+        assert_eq!(
+            exec(
+                &mut provider,
+                &mut journal,
+                "wp008-ssh-submodule",
+                started.clone(),
+                ["test", "-f", "/workspace/deps/submodule/submodule.txt"],
+            )
+            .exit_code,
+            Some(0)
+        );
+    }
+    if lfs {
+        let expected = fs::read(
+            std::env::var("SPACESUIT_WP008_LFS_EXPECTED_FILE")
+                .expect("SPACESUIT_WP008_LFS_EXPECTED_FILE is required"),
+        )
+        .unwrap();
+        assert_eq!(
+            exec(
+                &mut provider,
+                &mut journal,
+                "wp008-ssh-lfs-fsck",
+                started.clone(),
+                ["git", "lfs", "fsck"],
+            )
+            .exit_code,
+            Some(0)
+        );
+        assert_eq!(
+            exec(
+                &mut provider,
+                &mut journal,
+                "wp008-ssh-lfs-content",
+                started,
+                ["cat", "/workspace/lfs.bin"],
+            )
+            .stdout,
+            expected
+        );
+    }
+    drop(provider);
+    drop(journal);
+    cleanup.finish();
+    fs::remove_dir_all(temporary).unwrap();
+}
+
+#[test]
 #[ignore = "requires SPACESUIT_WP005_DOCKER_IMAGE and an explicitly selected local Docker context"]
 fn native_docker_realizes_and_inspects_exact_runtime_security() {
     let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT")

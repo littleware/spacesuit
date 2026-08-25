@@ -13,9 +13,10 @@ valid `spacesuit.yaml` plus only its declared project-local integration files.
 It never overwrites, merges, follows a symlink or reparse point, starts a
 runtime, or reads credentials.
 
-The Dev Container descriptor is an adapter, not an authority source. Its
-`initializeCommand` invokes `spacesuit start`, its selected service opens
-`/workspace`, and its shutdown behavior does not delete Spacesuit state.
+The Dev Container descriptor is an attach-only adapter, not an authority
+source or a second container definition. Its `initializeCommand` invokes
+`spacesuit start`, its standard discovery labels identify the existing managed
+primary container, and its shutdown behavior does not delete Spacesuit state.
 
 ## Open the project
 
@@ -32,19 +33,22 @@ The editor now sees the same:
 
 - repository files, branch, index, and uncommitted changes;
 - tools, language servers, shells, tasks, and debuggers;
-- project services, ports, health, and logs;
+- declared project services and reachable ports;
 - environment identity, user, resources, and durable state; and
 - effective outer authority.
 
-No file synchronization is needed. Native Codex can run at the same time; its
-matching app-server and runtime work on the same filesystem and processes.
+No checkout synchronization is needed: both interfaces use the managed
+`/workspace` volume. Reopening runs `spacesuit start` again and must select the
+same container rather than creating an editor-owned replacement.
 
-## What the descriptor may configure
+## Where project configuration lives
 
-The descriptor can select editor settings and extensions, the environment
-user, standard Dev Container features, lifecycle commands, and declared
-project services. Spacesuit resolves the complete Dev Container and Compose
-model before mutating a backend.
+`spacesuit.yaml` owns the environment image or project-specific Dockerfile,
+runtime user, tools, services, mounts, environment values, credentials,
+networking, and other authority. The checked-in Dev Container descriptor may
+contain editor settings and extensions, but it remains an attach-only adapter.
+It must not independently add a Compose service, feature, mount, port, device,
+secret, or alternate image.
 
 Any authority-bearing field must have an equivalent active grant in
 `spacesuit.yaml`. This includes:
@@ -56,21 +60,24 @@ Any authority-bearing field must have an equivalent active grant in
 - secrets, credentials, and identity; and
 - cache imports or service-network sharing.
 
-A descriptor cannot add or widen one of these grants. Unsupported or
-uninspectable consequences fail preflight. `/workspace` always comes from the
-owned managed workspace, never a host-checkout bind.
+A descriptor cannot add or widen one of these grants. `/workspace` always
+comes from the owned managed workspace, never a host-checkout bind. A project
+that needs a Dev Container feature expresses its actual packages and setup in
+the project image or declared lifecycle configuration so Codex, terminals, and
+VS Code all receive the same result.
 
 ## Files from the host
 
 Use copied or generated inputs when a snapshot is sufficient. Use a live
-read-only projection only when host-side changes must remain visible and the
-selected backend proves every governed workload origin cannot write it. V1 has
-no live writable host-input grant.
+read-only projection when host-side changes must remain visible without write
+back. A live read-write projection is an explicit, path-scoped expansion of
+the container's authority and must be declared as such; no read-only claim is
+made for that selected source.
 
-The generated host control files remain outside `/workspace`. If the acquired
-repository tracks files with the same names, the managed workspace contains
-the versions from that exact commit; later host edits do not synchronize into
-it.
+An independent remote workspace is cloned into its owned volume. Declared
+instruction, skill, copied, generated, and context projections are then
+published to their exact targets; live projections remain exact host mounts.
+No undeclared part of the host checkout or home directory is imported.
 
 ## Tools, tasks, tests, and debugging
 

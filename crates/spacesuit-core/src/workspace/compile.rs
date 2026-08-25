@@ -197,11 +197,7 @@ pub fn prepare_workspace(
             "workspace definition could not be decoded into the frozen contract",
         )
     })?;
-    let workspace_id = derived_workspace_id(
-        configuration.project_id(),
-        component.plan_digest(),
-        configuration.configuration_digest(),
-    )?;
+    let workspace_id = derived_workspace_id(configuration.project_id(), component.plan_digest())?;
 
     match raw {
         RawWorkspace::LocalOnly => Ok(PreparedWorkspace::Local(WorkspacePlan::new(
@@ -248,12 +244,10 @@ pub fn prepare_workspace(
 fn derived_workspace_id(
     project_id: &str,
     component_plan_digest: &Digest,
-    configuration_digest: &Digest,
 ) -> Result<String, WorkspaceError> {
     let digest = Digest::of_json(&serde_json::json!({
         "projectId": project_id,
         "componentPlanDigest": component_plan_digest,
-        "configurationDigest": configuration_digest,
         "runtimePath": "/workspace",
     }))
     .map_err(|_| {
@@ -333,6 +327,24 @@ mod tests {
             WorkspaceContract::from_json(unknown).unwrap_err().code,
             WorkspaceErrorCode::SourceInvalid
         );
+    }
+
+    #[test]
+    fn unrelated_configuration_changes_reuse_the_workspace_identity() {
+        let first_configuration = configuration(MINIMAL);
+        let first_resolved = compile_test_plan(&first_configuration);
+        let first = prepare_workspace(&first_configuration, &first_resolved).unwrap();
+
+        let changed = MINIMAL.replace("codex: {}", "codex:\n  version: 1.2.3");
+        let second_configuration = configuration(&changed);
+        let second_resolved = compile_test_plan(&second_configuration);
+        assert_ne!(
+            first_configuration.configuration_digest(),
+            second_configuration.configuration_digest()
+        );
+        let second = prepare_workspace(&second_configuration, &second_resolved).unwrap();
+
+        assert_eq!(first.workspace_id(), second.workspace_id());
     }
 
     #[test]

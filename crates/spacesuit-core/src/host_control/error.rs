@@ -145,6 +145,17 @@ impl HostControlError {
         )
     }
 
+    /// Preserve a provider-owned, bounded rejection diagnostic while keeping
+    /// the stable host-control error code and category.
+    pub fn backend_rejected(message: impl Into<String>) -> Self {
+        Self::new(
+            HostControlErrorCode::BackendFailure,
+            ErrorCategory::Backend,
+            message,
+            false,
+        )
+    }
+
     /// The selected provider cannot realize the exact configured authority.
     #[must_use]
     pub fn backend_unsupported() -> Self {

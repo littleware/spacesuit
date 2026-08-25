@@ -46,6 +46,7 @@ image makes a missed attach fail closed.
 | Stable file or directory snapshot | Copied input | Never |
 | Non-secret content built from settings | Generated input | Never |
 | Current host content | Live read-only input | Denied and verified |
+| Explicit host collaboration path | Live read-write input | Allowed only for that exact path |
 | Selected Git/file/environment context | Context input | Never |
 | Authentication or secret | Typed credential channel | Never through the input path |
 | Host service | Exact network route and port | Protocol-defined only |
@@ -53,15 +54,16 @@ image makes a missed attach fail closed.
 | Hardware | Exact device grant | Device-defined |
 | Host container engine | Exact allowed endpoint | Broad engine authority |
 
-V1 has no live writable host projection. Results leave through explicit,
-controller-owned export or result-delivery operations after path and ownership
-verification; they do not turn a host directory into a writable workload mount.
+A live read-write projection is optional expanded authority, not a containment
+claim. Use it only when the environment must intentionally modify one selected
+host path. Other results leave through explicit, controller-owned export or
+result-delivery operations after path and ownership verification.
 
 The current project directory is never mounted as `/workspace`. It is a host
 control location only. Files enter the managed environment through an exact
 remote commit, local-only repository creation, or a declared projection.
 
-## Copied, generated, and live read-only inputs
+## Copied, generated, and live inputs
 
 A copied input is captured into owned environment state with one source,
 target, required flag, refresh trigger, and lifetime. Later host changes do not

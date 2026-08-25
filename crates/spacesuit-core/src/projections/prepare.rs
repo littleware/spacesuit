@@ -1,0 +1,1926 @@
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    env, fs,
+    path::{Component, Path, PathBuf},
+};
+
+use base64::{Engine as _, engine::general_purpose};
+use serde_json::Value;
+use zeroize::Zeroizing;
+
+use super::{
+    AuthenticationWarning, BoundGitContext, ForwardedSecret, PreparedGitContext,
+    PreparedProjectionSet, ProjectionDescriptor, ProjectionEnvironment, ProjectionError,
+    ProjectionFile, ProjectionManifest, ProjectionMount, ProjectionTargetMechanism, SecretBytes,
+    SourceVersion,
+    contract::{PreparedGitContextFile, ProjectionDeclaration},
+    source::{read_stable, read_stable_allow_empty},
+};
+use crate::{
+    configuration::{ConfigurationDocument, Digest, GitContextResolution},
+    host_control::Id,
+};
+
+const MAX_CONTEXT_FILES: usize = 10_000;
+const MAX_CONTEXT_BYTES: usize = 256 * 1024 * 1024;
+const MAX_ENVIRONMENT_BYTES: usize = 1024 * 1024;
+const PROJECT_INSTRUCTIONS_PATH: &str = "/workspace/SPACESUIT_PROJECT.md";
+const ROOT_INSTRUCTIONS_PATH: &str = "/workspace/AGENTS.md";
+const PROJECT_INSTRUCTIONS_REFERENCE: &str = "Read and follow [SPACESUIT_PROJECT.md](SPACESUIT_PROJECT.md) before the remaining repository instructions.";
+
+/// Host-owned adapter for an explicitly configured secret manager. The
+/// projection layer supplies only opaque manager and entry identifiers.
+pub trait ConfiguredSecretManager {
+    fn resolve(&mut self, manager_id: &str, entry_id: &str)
+    -> Result<SecretBytes, ProjectionError>;
+}
+
+#[must_use]
+pub fn configured_git_context_declarations(configuration: &ConfigurationDocument) -> Vec<Value> {
+    let value = configuration.resolved_value();
+    if value
+        .pointer("/capabilities/hostInputs")
+        .and_then(|value| value.get("enabled"))
+        .and_then(Value::as_bool)
+        != Some(true)
+        || value
+            .pointer("/capabilities/hostInputs/contexts")
+            .and_then(|value| value.get("enabled"))
+            .and_then(Value::as_bool)
+            != Some(true)
+    {
+        return Vec::new();
+    }
+    value
+        .pointer("/capabilities/hostInputs/contexts/items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|value| {
+            value
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kind.starts_with("git-"))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Resolve one explicitly configured runtime-forward value for a host-only
+/// discovery consumer before the accepted plan can be compiled. No adjacent
+/// credential or ambient source is searched.
+pub fn resolve_declared_forward_secret(
+    configuration: &ConfigurationDocument,
+    projection_id: &str,
+    project_root: &Path,
+    manager: &mut dyn ConfiguredSecretManager,
+) -> Result<(String, SecretBytes), ProjectionError> {
+    let credentials = configuration
+        .resolved_value()
+        .pointer("/capabilities/credentials")
+        .filter(|value| value.get("enabled").and_then(Value::as_bool) == Some(true))
+        .ok_or_else(|| ProjectionError::source("the selected credential set is unavailable"))?;
+    let secrets = credentials
+        .get("secrets")
+        .filter(|value| value.get("enabled").and_then(Value::as_bool) == Some(true))
+        .and_then(|value| value.get("items"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| ProjectionError::source("the selected credential set is unavailable"))?;
+    let mut matches = secrets
+        .iter()
+        .filter(|value| value.get("id").and_then(Value::as_str) == Some(projection_id));
+    let declaration = matches
+        .next()
+        .ok_or_else(|| ProjectionError::source("the selected credential is unavailable"))?;
+    if matches.next().is_some() {
+        return Err(ProjectionError::contract(
+            "the selected credential identifier is ambiguous",
+        ));
+    }
+    let target = declaration
+        .get("target")
+        .ok_or_else(|| ProjectionError::contract("a secret target is absent"))?;
+    if text(target, "channel")? != "runtime-forward" {
+        return Err(ProjectionError::contract(
+            "a host discovery credential must use runtime-forward",
+        ));
+    }
+    let source = declaration
+        .get("source")
+        .ok_or_else(|| ProjectionError::contract("a secret source is absent"))?;
+    if text(source, "kind")? == "generated" {
+        return Err(ProjectionError::contract(
+            "a generated secret cannot authenticate host discovery",
+        ));
+    }
+    Ok((
+        text(target, "consumer")?.to_owned(),
+        resolve_secret_source(source, project_root, manager)?,
+    ))
+}
+
+/// Resolve one explicitly selected read-only SSH context for a host-side Git
+/// fetch. Only the named context and its selected key/known-hosts files are
+/// read; no ambient SSH configuration or agent is consulted.
+pub fn resolve_declared_ssh_material(
+    configuration: &ConfigurationDocument,
+    projection_id: &str,
+    project_root: &Path,
+) -> Result<(SecretBytes, SecretBytes), ProjectionError> {
+    let contexts = configuration
+        .resolved_value()
+        .pointer("/capabilities/hostInputs")
+        .filter(|value| value.get("enabled").and_then(Value::as_bool) == Some(true))
+        .and_then(|value| value.get("contexts"))
+        .filter(|value| value.get("enabled").and_then(Value::as_bool) == Some(true))
+        .and_then(|value| value.get("items"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| ProjectionError::source("the selected SSH context is unavailable"))?;
+    let mut matches = contexts
+        .iter()
+        .filter(|value| value.get("id").and_then(Value::as_str) == Some(projection_id));
+    let declaration = matches
+        .next()
+        .ok_or_else(|| ProjectionError::source("the selected SSH context is unavailable"))?;
+    if matches.next().is_some() {
+        return Err(ProjectionError::contract(
+            "the selected SSH context identifier is ambiguous",
+        ));
+    }
+    resolve_ssh_material_from_declaration(declaration, project_root)
+}
+
+fn resolve_ssh_material_from_declaration(
+    declaration: &Value,
+    project_root: &Path,
+) -> Result<(SecretBytes, SecretBytes), ProjectionError> {
+    if text(declaration, "kind")? != "ssh"
+        || declaration.pointer("/target/base").and_then(Value::as_str) != Some("environment-home")
+        || declaration.pointer("/target/path").and_then(Value::as_str) != Some(".ssh")
+        || permissions(declaration)? != 0o400
+    {
+        return Err(ProjectionError::contract(
+            "a Git SSH credential must name one read-only .ssh context",
+        ));
+    }
+    let source = resolve_host_path(
+        declaration
+            .get("source")
+            .ok_or_else(|| ProjectionError::contract("an SSH context source is absent"))?,
+        project_root,
+        true,
+    )?
+    .expect("a required SSH context source is present");
+    let mut selected = read_selected_context_tree(
+        &source,
+        &string_array(declaration, "includes")?,
+        &string_array(declaration, "excludes")?,
+        false,
+    )?;
+    let known_hosts = selected
+        .remove("known_hosts")
+        .ok_or_else(|| ProjectionError::context("the selected SSH context has no known_hosts"))?;
+    let private_key_names = selected
+        .keys()
+        .filter(|name| {
+            !name.contains('/')
+                && name.as_str() != "config"
+                && !name.ends_with(".pub")
+                && !name.starts_with("known_hosts")
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if private_key_names.len() != 1 {
+        return Err(ProjectionError::context(
+            "the selected SSH context must contain exactly one private key",
+        ));
+    }
+    let private_key = selected
+        .remove(&private_key_names[0])
+        .expect("the selected private key is present");
+    if private_key.is_empty() || known_hosts.is_empty() {
+        return Err(ProjectionError::source(
+            "the selected SSH context contains an empty required file",
+        ));
+    }
+    Ok((private_key, known_hosts))
+}
+
+struct UnavailableConfiguredSecretManager;
+
+impl ConfiguredSecretManager for UnavailableConfiguredSecretManager {
+    fn resolve(
+        &mut self,
+        _manager_id: &str,
+        _entry_id: &str,
+    ) -> Result<SecretBytes, ProjectionError> {
+        Err(ProjectionError::source(
+            "the selected configured secret manager is unavailable",
+        ))
+    }
+}
+
+/// Resolve the already accepted projection declarations against one explicit
+/// native project root. No ambient directory or environment enumeration is
+/// performed.
+pub fn prepare_projection_set(
+    manifest: ProjectionManifest,
+    project_root: &Path,
+) -> Result<PreparedProjectionSet, ProjectionError> {
+    prepare_projection_set_with_manager(
+        manifest,
+        project_root,
+        &mut UnavailableConfiguredSecretManager,
+    )
+}
+
+pub fn prepare_projection_set_with_manager(
+    manifest: ProjectionManifest,
+    project_root: &Path,
+    manager: &mut dyn ConfiguredSecretManager,
+) -> Result<PreparedProjectionSet, ProjectionError> {
+    prepare_projection_set_with_git_contexts_and_manager(
+        manifest,
+        project_root,
+        Vec::new(),
+        manager,
+    )
+}
+
+pub fn prepare_projection_set_with_git_contexts_and_manager(
+    manifest: ProjectionManifest,
+    project_root: &Path,
+    git_contexts: Vec<BoundGitContext>,
+    manager: &mut dyn ConfiguredSecretManager,
+) -> Result<PreparedProjectionSet, ProjectionError> {
+    let project_root = fs::canonicalize(project_root)
+        .map_err(|_| ProjectionError::source("the selected project root is unavailable"))?;
+    if !project_root.is_dir() {
+        return Err(ProjectionError::source(
+            "the selected project root is not a directory",
+        ));
+    }
+    let ProjectionManifest {
+        plan_fingerprint,
+        runtime_user,
+        descriptors,
+        declarations,
+        authentication,
+    } = manifest;
+    let mut bound_git_contexts = BTreeMap::new();
+    for context in git_contexts {
+        if context.plan_fingerprint != plan_fingerprint {
+            return Err(ProjectionError::contract(
+                "a prepared Git context is not bound to the accepted plan",
+            ));
+        }
+        let id = context.projection_id.as_str().to_owned();
+        if bound_git_contexts.insert(id, context).is_some() {
+            return Err(ProjectionError::contract(
+                "prepared Git context identifiers are not unique",
+            ));
+        }
+    }
+    let mut git_contexts = bound_git_contexts;
+    let mut mounts = Vec::new();
+    let mut environment = Vec::new();
+    let mut files = Vec::new();
+    let mut forwarded_secrets = Vec::new();
+    let mut substitution_values = BTreeMap::<String, Zeroizing<String>>::new();
+
+    // Values and opaque secrets are resolved first so a generated file can
+    // explicitly reference them without searching ambient state.
+    for declaration in &declarations {
+        match declaration {
+            ProjectionDeclaration::Environment(value) => prepare_environment_value(
+                value,
+                &descriptors,
+                &mut environment,
+                &mut substitution_values,
+            )?,
+            ProjectionDeclaration::Context(value)
+                if value.get("kind").and_then(Value::as_str) == Some("environment") =>
+            {
+                prepare_environment_context(
+                    value,
+                    &descriptors,
+                    &mut environment,
+                    &mut substitution_values,
+                )?;
+            }
+            ProjectionDeclaration::Secret(value) => prepare_secret(
+                value,
+                &project_root,
+                &runtime_user,
+                &descriptors,
+                &mut environment,
+                &mut files,
+                &mut forwarded_secrets,
+                &mut substitution_values,
+                manager,
+            )?,
+            _ => {}
+        }
+    }
+
+    for declaration in declarations {
+        match declaration {
+            ProjectionDeclaration::Copied(value) => prepare_copied(
+                &value,
+                &project_root,
+                &runtime_user,
+                &descriptors,
+                &mut files,
+            )?,
+            ProjectionDeclaration::Generated(value) => prepare_generated(
+                &value,
+                &runtime_user,
+                &descriptors,
+                &substitution_values,
+                &mut files,
+            )?,
+            ProjectionDeclaration::Mount { value, writable } => prepare_mount(
+                &value,
+                writable,
+                &project_root,
+                &runtime_user,
+                &descriptors,
+                &mut mounts,
+            )?,
+            ProjectionDeclaration::Context(value)
+                if value.get("kind").and_then(Value::as_str) != Some("environment") =>
+            {
+                prepare_file_context(
+                    &value,
+                    &project_root,
+                    &runtime_user,
+                    &descriptors,
+                    &mut git_contexts,
+                    &mut files,
+                )?;
+            }
+            ProjectionDeclaration::CodexConfiguration(value) => {
+                prepare_codex_configuration(&value, &runtime_user, &descriptors, &mut files)?
+            }
+            ProjectionDeclaration::Environment(_)
+            | ProjectionDeclaration::Context(_)
+            | ProjectionDeclaration::Secret(_) => {}
+        }
+    }
+
+    if !git_contexts.is_empty() {
+        return Err(ProjectionError::contract(
+            "a prepared Git context has no enabled declaration",
+        ));
+    }
+
+    compose_project_instructions(&mut files)?;
+    mounts.sort_by(|left, right| left.target_path.cmp(&right.target_path));
+    environment.sort_by(|left, right| left.name.cmp(&right.name));
+    files.sort_by(|left, right| left.target_path.cmp(&right.target_path));
+    Ok(PreparedProjectionSet {
+        mounts,
+        environment,
+        files,
+        forwarded_secrets,
+        authentication,
+    })
+}
+
+/// Select one exact controller-fetched Git checkout and its owner-declared
+/// local overlays. The result is immutable in memory and must later be bound
+/// to the plan compiled from its returned resolution.
+pub fn prepare_git_context_checkout(
+    declaration: &Value,
+    checkout: &Path,
+    project_root: &Path,
+    resolved_commit: &str,
+) -> Result<PreparedGitContext, ProjectionError> {
+    let id = text(declaration, "id")?;
+    if !text(declaration, "kind")?.starts_with("git-") {
+        return Err(ProjectionError::contract(
+            "a non-Git declaration cannot consume a Git checkout",
+        ));
+    }
+    let valid_commit = matches!(resolved_commit.len(), 40 | 64)
+        && resolved_commit
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if !valid_commit {
+        return Err(ProjectionError::context(
+            "the fetched Git context did not resolve to a canonical commit",
+        ));
+    }
+    let exact_ref = declaration
+        .get("exactRef")
+        .ok_or_else(|| ProjectionError::contract("a Git context exact ref is absent"))?;
+    let exact_ref_kind = text(exact_ref, "kind")?;
+    let exact_ref_value = text(exact_ref, "value")?;
+    if exact_ref_kind == "commit" && exact_ref_value != resolved_commit {
+        return Err(ProjectionError::context(
+            "the fetched Git context commit does not match its exact ref",
+        ));
+    }
+
+    let checkout = fs::canonicalize(checkout)
+        .map_err(|_| ProjectionError::source("the fetched Git context is unavailable"))?;
+    if !checkout.is_dir() || inspect_selected_path(&checkout).is_err() {
+        return Err(ProjectionError::context(
+            "the fetched Git context root is unsafe",
+        ));
+    }
+    let project_root = fs::canonicalize(project_root)
+        .map_err(|_| ProjectionError::source("the selected project root is unavailable"))?;
+    let includes = string_array(declaration, "includes")?;
+    let excludes = string_array(declaration, "excludes")?;
+    let mut selected = read_selected_context_tree(&checkout, &includes, &excludes, true)?;
+    let base_precedence = declaration
+        .get("precedence")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| ProjectionError::contract("a Git context precedence is absent"))?;
+    let mut overlays = declaration
+        .get("localOverlays")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ProjectionError::contract("Git context overlays are absent"))?
+        .iter()
+        .map(|overlay| {
+            let precedence = overlay
+                .get("precedence")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| ProjectionError::contract("overlay precedence is absent"))?;
+            Ok((precedence, text(overlay, "id")?.to_owned(), overlay))
+        })
+        .collect::<Result<Vec<_>, ProjectionError>>()?;
+    overlays.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
+    let mut seen_overlay_ids = BTreeSet::new();
+    let mut overlay_order = Vec::with_capacity(overlays.len());
+    for (precedence, overlay_id, overlay) in overlays {
+        if precedence <= base_precedence || !seen_overlay_ids.insert(overlay_id.clone()) {
+            return Err(ProjectionError::context(
+                "Git context overlay precedence or identity is invalid",
+            ));
+        }
+        let source = resolve_host_path(
+            overlay
+                .get("source")
+                .ok_or_else(|| ProjectionError::contract("an overlay source is absent"))?,
+            &project_root,
+            true,
+        )?
+        .expect("a required overlay source is present");
+        let overlay_files = read_selected_context_tree(
+            &source,
+            &string_array(overlay, "includes")?,
+            &string_array(overlay, "excludes")?,
+            false,
+        )?;
+        let mut explicit_overrides = string_array(overlay, "explicitOverrides")?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        for (relative_path, content) in overlay_files {
+            if selected.contains_key(&relative_path) && !explicit_overrides.remove(&relative_path) {
+                return Err(ProjectionError::context(
+                    "a local overlay attempted an undeclared replacement",
+                ));
+            }
+            selected.insert(relative_path, content);
+        }
+        if !explicit_overrides.is_empty() {
+            return Err(ProjectionError::context(
+                "a local overlay declared an unused replacement",
+            ));
+        }
+        overlay_order.push(overlay_id);
+    }
+    enforce_context_bounds(&selected)?;
+    let selected_content_digest = context_content_digest(&selected)?;
+    let resolution = GitContextResolution::new(
+        id,
+        text(declaration, "remoteUrl")?,
+        exact_ref_kind,
+        exact_ref_value,
+        resolved_commit,
+        selected_content_digest.clone(),
+        overlay_order,
+    )
+    .map_err(|_| ProjectionError::contract("the Git context resolution is invalid"))?;
+    let files = selected
+        .into_iter()
+        .map(|(relative_path, content)| PreparedGitContextFile {
+            relative_path,
+            content,
+        })
+        .collect();
+    Ok(PreparedGitContext {
+        projection_id: Id::new(id)
+            .map_err(|_| ProjectionError::contract("a projection identifier is invalid"))?,
+        declaration_digest: Digest::of_json(declaration)
+            .map_err(|_| ProjectionError::contract("a Git declaration is not canonical"))?,
+        selected_content_digest,
+        resolution,
+        files,
+    })
+}
+
+fn compose_project_instructions(files: &mut [ProjectionFile]) -> Result<(), ProjectionError> {
+    if !files
+        .iter()
+        .any(|file| file.target_path == PROJECT_INSTRUCTIONS_PATH)
+    {
+        return Ok(());
+    }
+    let root = files
+        .iter_mut()
+        .find(|file| file.target_path == ROOT_INSTRUCTIONS_PATH)
+        .ok_or_else(|| {
+            ProjectionError::target(
+                "project instructions require one declared root AGENTS.md projection",
+            )
+        })?;
+    let already_references_project = root.content.expose(|bytes| {
+        std::str::from_utf8(bytes).is_ok_and(|text| {
+            text.split_once("\n\n")
+                .map_or(text, |(first, _)| first)
+                .contains("[SPACESUIT_PROJECT.md](SPACESUIT_PROJECT.md)")
+        })
+    });
+    if already_references_project {
+        return Ok(());
+    }
+    let content = root.content.expose(|bytes| {
+        let mut composed =
+            Zeroizing::new(format!("{PROJECT_INSTRUCTIONS_REFERENCE}\n\n").into_bytes());
+        composed.extend_from_slice(bytes);
+        composed
+    });
+    root.content = SecretBytes::from_zeroizing(content);
+    root.source_version = SourceVersion::random()?;
+    root.integrity_digest = root.content.expose(Digest::of_bytes);
+    Ok(())
+}
+
+fn prepare_environment_value(
+    value: &Value,
+    descriptors: &[ProjectionDescriptor],
+    output: &mut Vec<ProjectionEnvironment>,
+    substitutions: &mut BTreeMap<String, Zeroizing<String>>,
+) -> Result<(), ProjectionError> {
+    let id = text(value, "id")?;
+    let required = value
+        .get("required")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let source = value
+        .get("source")
+        .ok_or_else(|| ProjectionError::contract("an environment source is absent"))?;
+    let resolved = match text(source, "kind")? {
+        "inline-non-secret" => Some(text(source, "value")?.to_owned()),
+        "host-environment" => match env::var(text(source, "name")?) {
+            Ok(value) => Some(value),
+            Err(env::VarError::NotPresent) if !required => None,
+            Err(_) => {
+                return Err(ProjectionError::source(
+                    "a selected host environment value is unavailable",
+                ));
+            }
+        },
+        _ => {
+            return Err(ProjectionError::contract(
+                "an environment source kind is unsupported",
+            ));
+        }
+    };
+    let Some(resolved) = resolved else {
+        return Ok(());
+    };
+    add_environment(
+        id,
+        text(value, "target")?,
+        resolved,
+        descriptor_claim(descriptors, id, ProjectionTargetMechanism::Environment, 0)?,
+        output,
+        substitutions,
+    )
+}
+
+fn prepare_environment_context(
+    value: &Value,
+    descriptors: &[ProjectionDescriptor],
+    output: &mut Vec<ProjectionEnvironment>,
+    substitutions: &mut BTreeMap<String, Zeroizing<String>>,
+) -> Result<(), ProjectionError> {
+    let id = text(value, "id")?;
+    let variables = value
+        .get("variables")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ProjectionError::contract("an environment context has no variables"))?;
+    for (index, variable) in variables.iter().enumerate() {
+        let resolved = env::var(text(variable, "source")?).map_err(|_| {
+            ProjectionError::source("a selected context environment value is unavailable")
+        })?;
+        let target = text(variable, "target")?;
+        add_environment(
+            &format!("{id}-{target}"),
+            target,
+            resolved,
+            descriptor_claim(descriptors, id, ProjectionTargetMechanism::Context, index)?,
+            output,
+            substitutions,
+        )?;
+    }
+    Ok(())
+}
+
+fn add_environment(
+    id: &str,
+    name: &str,
+    value: String,
+    target_claim_id_digest: Digest,
+    output: &mut Vec<ProjectionEnvironment>,
+    substitutions: &mut BTreeMap<String, Zeroizing<String>>,
+) -> Result<(), ProjectionError> {
+    if value.len() > MAX_ENVIRONMENT_BYTES || value.contains('\0') {
+        return Err(ProjectionError::source(
+            "a selected environment value is outside its bounded contract",
+        ));
+    }
+    let projection_id =
+        Id::new(id).map_err(|_| ProjectionError::contract("a projection identifier is invalid"))?;
+    let value_digest = Digest::of_bytes(value.as_bytes());
+    if substitutions
+        .insert(id.to_owned(), Zeroizing::new(value.clone()))
+        .is_some()
+    {
+        return Err(ProjectionError::target(
+            "projection substitution identifiers are not unique",
+        ));
+    }
+    output.push(ProjectionEnvironment {
+        projection_id,
+        target_claim_id_digest,
+        name: name.to_owned(),
+        value: Zeroizing::new(value),
+        value_digest,
+    });
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_secret(
+    value: &Value,
+    project_root: &Path,
+    runtime_user: &str,
+    descriptors: &[ProjectionDescriptor],
+    environment: &mut Vec<ProjectionEnvironment>,
+    files: &mut Vec<ProjectionFile>,
+    forwarded_secrets: &mut Vec<ForwardedSecret>,
+    substitutions: &mut BTreeMap<String, Zeroizing<String>>,
+    manager: &mut dyn ConfiguredSecretManager,
+) -> Result<(), ProjectionError> {
+    let id = text(value, "id")?;
+    let source = value
+        .get("source")
+        .ok_or_else(|| ProjectionError::contract("a secret source is absent"))?;
+    let secret = resolve_secret_source(source, project_root, manager)?;
+    let target = value
+        .get("target")
+        .ok_or_else(|| ProjectionError::contract("a secret target is absent"))?;
+    let claim = descriptor_claim(descriptors, id, ProjectionTargetMechanism::OpaqueSecret, 0)?;
+    match text(target, "channel")? {
+        "runtime-secret-file" => {
+            let text_value =
+                secret.expose(|bytes| std::str::from_utf8(bytes).ok().map(str::to_owned));
+            if let Some(text_value) = text_value {
+                substitutions.insert(id.to_owned(), Zeroizing::new(text_value));
+            }
+            push_file(
+                id,
+                claim,
+                normalize_environment_path(
+                    target.get("path").ok_or_else(|| {
+                        ProjectionError::contract("a secret target path is absent")
+                    })?,
+                    runtime_user,
+                )?,
+                permissions(target)?,
+                secret,
+                files,
+            )
+        }
+        "runtime-secret-environment" => {
+            let value = secret
+                .expose(|bytes| std::str::from_utf8(bytes).ok().map(str::to_owned))
+                .ok_or_else(|| {
+                    ProjectionError::source("a secret environment value is not valid text")
+                })?;
+            add_environment(
+                id,
+                text(target, "name")?,
+                value,
+                claim,
+                environment,
+                substitutions,
+            )
+        }
+        "runtime-forward" => {
+            forwarded_secrets.push(ForwardedSecret {
+                projection_id: Id::new(id)
+                    .map_err(|_| ProjectionError::contract("a projection identifier is invalid"))?,
+                target_claim_id_digest: claim,
+                consumer: text(target, "consumer")?.to_owned(),
+                value: secret,
+            });
+            Ok(())
+        }
+        "provider-secret-store" => Err(ProjectionError::contract(
+            "the selected provider secret store is not available",
+        )),
+        _ => Err(ProjectionError::contract(
+            "a secret target channel is unsupported",
+        )),
+    }
+}
+
+fn resolve_secret_source(
+    source: &Value,
+    project_root: &Path,
+    manager: &mut dyn ConfiguredSecretManager,
+) -> Result<SecretBytes, ProjectionError> {
+    match text(source, "kind")? {
+        "host-file" => {
+            let path = resolve_host_path(
+                source
+                    .get("path")
+                    .ok_or_else(|| ProjectionError::contract("a secret path is absent"))?,
+                project_root,
+                true,
+            )?
+            .expect("a required secret path is present");
+            read_stable(&path).map_err(map_source_warning)
+        }
+        "host-environment" => SecretBytes::new(
+            env::var(text(source, "name")?)
+                .map_err(|_| {
+                    ProjectionError::source("a selected secret environment value is unavailable")
+                })?
+                .into_bytes(),
+        ),
+        "generated" => generate_secret(
+            source
+                .get("generator")
+                .ok_or_else(|| ProjectionError::contract("a secret generator is absent"))?,
+        ),
+        "configured-manager" => {
+            manager.resolve(text(source, "managerId")?, text(source, "entryId")?)
+        }
+        "stdin" | "credential-store" | "command" => Err(ProjectionError::contract(
+            "the selected opaque secret resolver is not available",
+        )),
+        _ => Err(ProjectionError::contract(
+            "a secret source kind is unsupported",
+        )),
+    }
+}
+
+fn generate_secret(value: &Value) -> Result<SecretBytes, ProjectionError> {
+    let length = value
+        .get("length")
+        .and_then(Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or_else(|| ProjectionError::contract("a generated secret length is invalid"))?;
+    let mut random = Zeroizing::new(vec![0_u8; length]);
+    getrandom::getrandom(&mut random)
+        .map_err(|_| ProjectionError::source("secure random generation is unavailable"))?;
+    let encoded = match text(value, "kind")? {
+        "random-bytes" => match text(value, "encoding")? {
+            "base64" => general_purpose::STANDARD.encode(&random),
+            "hex" => encode_hex(&random),
+            _ => {
+                return Err(ProjectionError::contract(
+                    "a generated secret encoding is unsupported",
+                ));
+            }
+        },
+        "random-token" => {
+            let alphabet: &[u8] = match text(value, "alphabet")? {
+                "alphanumeric" => b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+                "base64url" => b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
+                _ => {
+                    return Err(ProjectionError::contract(
+                        "a generated secret alphabet is unsupported",
+                    ));
+                }
+            };
+            random
+                .iter()
+                .map(|byte| char::from(alphabet[usize::from(*byte) % alphabet.len()]))
+                .collect()
+        }
+        _ => {
+            return Err(ProjectionError::contract(
+                "a secret generator is unsupported",
+            ));
+        }
+    };
+    SecretBytes::new(encoded.into_bytes())
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut output, "{byte:02x}").expect("writing to String cannot fail");
+    }
+    output
+}
+
+fn prepare_copied(
+    value: &Value,
+    project_root: &Path,
+    runtime_user: &str,
+    descriptors: &[ProjectionDescriptor],
+    files: &mut Vec<ProjectionFile>,
+) -> Result<(), ProjectionError> {
+    let id = text(value, "id")?;
+    let source_value = value
+        .get("source")
+        .ok_or_else(|| ProjectionError::contract("a copied source is absent"))?;
+    let Some(source) = resolve_host_path(
+        source_value,
+        project_root,
+        value
+            .get("required")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+    )?
+    else {
+        return Ok(());
+    };
+    let target = if let Some(target) = value.get("target") {
+        normalize_environment_path(target, runtime_user)?
+    } else {
+        same_relative_target(source_value, runtime_user)?
+    };
+    prepare_file_tree(
+        id,
+        descriptor_claim(descriptors, id, ProjectionTargetMechanism::Copy, 0)?,
+        &source,
+        &target,
+        permissions(value)?,
+        &[],
+        &[],
+        files,
+    )
+}
+
+fn prepare_generated(
+    value: &Value,
+    runtime_user: &str,
+    descriptors: &[ProjectionDescriptor],
+    substitutions: &BTreeMap<String, Zeroizing<String>>,
+    files: &mut Vec<ProjectionFile>,
+) -> Result<(), ProjectionError> {
+    let id = text(value, "id")?;
+    let mut content = Zeroizing::new(text(value, "content")?.to_owned());
+    let entries = value
+        .get("substitutions")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ProjectionError::contract("generated substitutions are absent"))?;
+    for entry in entries {
+        let name = text(entry, "name")?;
+        let projection = text(entry, "projection")?;
+        let required = entry
+            .get("required")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let token = format!("{{{{{name}}}}}");
+        let replacement = substitutions.get(projection).map(|value| value.as_str());
+        if required && (replacement.is_none() || !content.contains(&token)) {
+            return Err(ProjectionError::source(
+                "a required generated-file substitution is unavailable",
+            ));
+        }
+        *content = content.replace(&token, replacement.unwrap_or_default());
+    }
+    push_file(
+        id,
+        descriptor_claim(descriptors, id, ProjectionTargetMechanism::Generate, 0)?,
+        normalize_environment_path(
+            value
+                .get("target")
+                .ok_or_else(|| ProjectionError::contract("a generated target is absent"))?,
+            runtime_user,
+        )?,
+        permissions(value)?,
+        SecretBytes::from_zeroizing(Zeroizing::new(content.as_bytes().to_vec())),
+        files,
+    )
+}
+
+fn prepare_mount(
+    value: &Value,
+    writable: bool,
+    project_root: &Path,
+    runtime_user: &str,
+    descriptors: &[ProjectionDescriptor],
+    mounts: &mut Vec<ProjectionMount>,
+) -> Result<(), ProjectionError> {
+    let id = text(value, "id")?;
+    let Some(source_path) = resolve_host_path(
+        value
+            .get("source")
+            .ok_or_else(|| ProjectionError::contract("a live source is absent"))?,
+        project_root,
+        value
+            .get("required")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+    )?
+    else {
+        return Ok(());
+    };
+    let source_text = host_path_identity_text(&source_path)?;
+    let mechanism = if writable {
+        ProjectionTargetMechanism::LiveReadWrite
+    } else {
+        ProjectionTargetMechanism::LiveReadOnly
+    };
+    mounts.push(ProjectionMount {
+        projection_id: Id::new(id)
+            .map_err(|_| ProjectionError::contract("a projection identifier is invalid"))?,
+        target_claim_id_digest: descriptor_claim(descriptors, id, mechanism, 0)?,
+        source_path_digest: Digest::of_text(&source_text),
+        source_path,
+        target_path: normalize_environment_path(
+            value
+                .get("target")
+                .ok_or_else(|| ProjectionError::contract("a live target is absent"))?,
+            runtime_user,
+        )?,
+        writable,
+    });
+    Ok(())
+}
+
+fn host_path_identity_text(path: &Path) -> Result<String, ProjectionError> {
+    let value = path
+        .to_str()
+        .ok_or_else(|| ProjectionError::source("a selected host path is not valid Unicode"))?;
+    #[cfg(windows)]
+    {
+        let value = value
+            .strip_prefix(r"\\?\UNC\")
+            .map(|suffix| format!(r"\\{suffix}"))
+            .or_else(|| value.strip_prefix(r"\\?\").map(str::to_owned))
+            .unwrap_or_else(|| value.to_owned());
+        let bytes = value.as_bytes();
+        if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+            return Ok(format!(
+                "{}{}",
+                char::from(bytes[0].to_ascii_lowercase()),
+                &value[1..]
+            ));
+        }
+        Ok(value)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(value.to_owned())
+    }
+}
+
+fn prepare_file_context(
+    value: &Value,
+    project_root: &Path,
+    runtime_user: &str,
+    descriptors: &[ProjectionDescriptor],
+    git_contexts: &mut BTreeMap<String, BoundGitContext>,
+    files: &mut Vec<ProjectionFile>,
+) -> Result<(), ProjectionError> {
+    let id = text(value, "id")?;
+    if text(value, "kind")?.starts_with("git-") {
+        let context = git_contexts.remove(id).ok_or_else(|| {
+            ProjectionError::source("a Git-backed context has no exact host resolution")
+        })?;
+        if context.declaration_digest
+            != Digest::of_json(value)
+                .map_err(|_| ProjectionError::contract("a Git declaration is not canonical"))?
+            || context.projection_id.as_str() != id
+        {
+            return Err(ProjectionError::context(
+                "a prepared Git context does not match its declaration",
+            ));
+        }
+        let mut selected = BTreeMap::new();
+        for file in context.files {
+            if selected.insert(file.relative_path, file.content).is_some() {
+                return Err(ProjectionError::context(
+                    "a prepared Git context contains duplicate paths",
+                ));
+            }
+        }
+        enforce_context_bounds(&selected)?;
+        if context_content_digest(&selected)? != context.selected_content_digest {
+            return Err(ProjectionError::context(
+                "a prepared Git context content digest changed before publication",
+            ));
+        }
+        let claim = descriptor_claim(descriptors, id, ProjectionTargetMechanism::Context, 0)?;
+        let target = normalize_environment_path(
+            value
+                .get("target")
+                .ok_or_else(|| ProjectionError::contract("a context target is absent"))?,
+            runtime_user,
+        )?;
+        let mode = 0o644;
+        for (relative_path, content) in selected {
+            push_file(
+                id,
+                claim.clone(),
+                join_environment_target(&target, &relative_path)?,
+                mode,
+                content,
+                files,
+            )?;
+        }
+        return Ok(());
+    }
+    let source = resolve_host_path(
+        value
+            .get("source")
+            .ok_or_else(|| ProjectionError::contract("a context source is absent"))?,
+        project_root,
+        true,
+    )?
+    .expect("a required context source is present");
+    prepare_file_tree(
+        id,
+        descriptor_claim(descriptors, id, ProjectionTargetMechanism::Context, 0)?,
+        &source,
+        &normalize_environment_path(
+            value
+                .get("target")
+                .ok_or_else(|| ProjectionError::contract("a context target is absent"))?,
+            runtime_user,
+        )?,
+        permissions(value)?,
+        &string_array(value, "includes")?,
+        &string_array(value, "excludes")?,
+        files,
+    )
+}
+
+fn prepare_codex_configuration(
+    value: &Value,
+    runtime_user: &str,
+    descriptors: &[ProjectionDescriptor],
+    files: &mut Vec<ProjectionFile>,
+) -> Result<(), ProjectionError> {
+    push_file(
+        "codex-configuration",
+        descriptor_claim(
+            descriptors,
+            "codex-configuration",
+            ProjectionTargetMechanism::Context,
+            0,
+        )?,
+        format!("/home/{runtime_user}/.codex/config.toml"),
+        0o600,
+        SecretBytes::from_zeroizing(Zeroizing::new(render_toml(value)?.into_bytes())),
+        files,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_file_tree(
+    id: &str,
+    claim: Digest,
+    source: &Path,
+    target: &str,
+    mode: u32,
+    includes: &[String],
+    excludes: &[String],
+    files: &mut Vec<ProjectionFile>,
+) -> Result<(), ProjectionError> {
+    let metadata = fs::symlink_metadata(source)
+        .map_err(|_| ProjectionError::source("a selected host file or directory is unavailable"))?;
+    if metadata.is_file() {
+        let content = read_stable_allow_empty(source).map_err(map_source_warning)?;
+        return push_file(id, claim, target.to_owned(), mode, content, files);
+    }
+    if !metadata.is_dir() {
+        return Err(ProjectionError::context(
+            "a selected context source is not a regular file or directory",
+        ));
+    }
+    let mut selected = Vec::new();
+    collect_selected_files(source, source, includes, excludes, &mut selected)?;
+    if selected.len() > MAX_CONTEXT_FILES {
+        return Err(ProjectionError::source(
+            "a selected context exceeds its bounded file count",
+        ));
+    }
+    let mut total = 0_usize;
+    for (relative, path) in selected {
+        let content = read_stable_allow_empty(&path).map_err(map_source_warning)?;
+        total = total
+            .checked_add(content.len())
+            .filter(|value| *value <= MAX_CONTEXT_BYTES)
+            .ok_or_else(|| {
+                ProjectionError::source("a selected context exceeds its bounded size")
+            })?;
+        push_file(
+            id,
+            claim.clone(),
+            join_environment_target(target, &relative)?,
+            mode,
+            content,
+            files,
+        )?;
+    }
+    Ok(())
+}
+
+fn collect_selected_files(
+    root: &Path,
+    directory: &Path,
+    includes: &[String],
+    excludes: &[String],
+    output: &mut Vec<(String, PathBuf)>,
+) -> Result<(), ProjectionError> {
+    collect_selected_files_with_options(root, directory, includes, excludes, false, output)
+}
+
+fn collect_selected_files_with_options(
+    root: &Path,
+    directory: &Path,
+    includes: &[String],
+    excludes: &[String],
+    skip_git_metadata: bool,
+    output: &mut Vec<(String, PathBuf)>,
+) -> Result<(), ProjectionError> {
+    for child in fs::read_dir(directory)
+        .map_err(|_| ProjectionError::source("a selected context directory is unreadable"))?
+    {
+        let path = child
+            .map_err(|_| ProjectionError::source("a selected context entry is unreadable"))?
+            .path();
+        if skip_git_metadata && path.file_name().is_some_and(|name| name == ".git") {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|_| ProjectionError::source("a selected context entry is unreadable"))?;
+        if is_link_or_reparse(&metadata) {
+            return Err(ProjectionError::context(
+                "a selected context contains a link or reparse point",
+            ));
+        }
+        if metadata.is_dir() {
+            collect_selected_files_with_options(
+                root,
+                &path,
+                includes,
+                excludes,
+                skip_git_metadata,
+                output,
+            )?;
+        } else if metadata.is_file() {
+            let relative = path
+                .strip_prefix(root)
+                .ok()
+                .and_then(Path::to_str)
+                .map(|value| value.replace('\\', "/"))
+                .ok_or_else(|| {
+                    ProjectionError::context("a selected context path is not portable text")
+                })?;
+            let included = includes.is_empty()
+                || includes
+                    .iter()
+                    .any(|pattern| wildcard_matches(pattern, &relative));
+            let excluded = excludes
+                .iter()
+                .any(|pattern| wildcard_matches(pattern, &relative));
+            if included && !excluded {
+                output.push((relative, path));
+                if output.len() > MAX_CONTEXT_FILES {
+                    return Err(ProjectionError::source(
+                        "a selected context exceeds its bounded file count",
+                    ));
+                }
+            }
+        } else {
+            return Err(ProjectionError::context(
+                "a selected context contains a non-file entry",
+            ));
+        }
+    }
+    output.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(())
+}
+
+fn read_selected_context_tree(
+    source: &Path,
+    includes: &[String],
+    excludes: &[String],
+    skip_git_metadata: bool,
+) -> Result<BTreeMap<String, SecretBytes>, ProjectionError> {
+    let metadata = fs::symlink_metadata(source)
+        .map_err(|_| ProjectionError::source("a selected context source is unavailable"))?;
+    let mut selected_paths = Vec::new();
+    if metadata.is_file() {
+        let relative = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+            .ok_or_else(|| ProjectionError::context("a selected context path is not portable"))?;
+        let included = includes.is_empty()
+            || includes
+                .iter()
+                .any(|pattern| wildcard_matches(pattern, &relative));
+        let excluded = excludes
+            .iter()
+            .any(|pattern| wildcard_matches(pattern, &relative));
+        if included && !excluded {
+            selected_paths.push((relative, source.to_path_buf()));
+        }
+    } else if metadata.is_dir() {
+        collect_selected_files_with_options(
+            source,
+            source,
+            includes,
+            excludes,
+            skip_git_metadata,
+            &mut selected_paths,
+        )?;
+    } else {
+        return Err(ProjectionError::context(
+            "a selected context source is not a regular file or directory",
+        ));
+    }
+    let mut selected = BTreeMap::new();
+    for (relative_path, path) in selected_paths {
+        let content = read_stable_allow_empty(&path).map_err(map_source_warning)?;
+        if selected.insert(relative_path, content).is_some() {
+            return Err(ProjectionError::context(
+                "a selected context contains duplicate paths",
+            ));
+        }
+    }
+    enforce_context_bounds(&selected)?;
+    Ok(selected)
+}
+
+fn enforce_context_bounds(selected: &BTreeMap<String, SecretBytes>) -> Result<(), ProjectionError> {
+    if selected.len() > MAX_CONTEXT_FILES {
+        return Err(ProjectionError::source(
+            "a selected context exceeds its bounded file count",
+        ));
+    }
+    let total = selected.values().try_fold(0_usize, |total, content| {
+        total
+            .checked_add(content.len())
+            .filter(|value| *value <= MAX_CONTEXT_BYTES)
+            .ok_or_else(|| ProjectionError::source("a selected context exceeds its bounded size"))
+    })?;
+    let _ = total;
+    Ok(())
+}
+
+fn context_content_digest(
+    selected: &BTreeMap<String, SecretBytes>,
+) -> Result<Digest, ProjectionError> {
+    let manifest = selected
+        .iter()
+        .map(|(relative_path, content)| {
+            serde_json::json!({
+                "path": relative_path,
+                "contentDigest": content.expose(Digest::of_bytes),
+            })
+        })
+        .collect::<Vec<_>>();
+    Digest::of_json(&serde_json::json!({ "files": manifest }))
+        .map_err(|_| ProjectionError::contract("a context manifest is not canonical"))
+}
+
+fn wildcard_matches(pattern: &str, value: &str) -> bool {
+    fn evaluate(
+        pattern: &[u8],
+        value: &[u8],
+        pi: usize,
+        vi: usize,
+        memo: &mut HashMap<(usize, usize), bool>,
+    ) -> bool {
+        if let Some(result) = memo.get(&(pi, vi)) {
+            return *result;
+        }
+        let result = if pi == pattern.len() {
+            vi == value.len()
+        } else if pattern[pi..].starts_with(b"**/") {
+            evaluate(pattern, value, pi + 3, vi, memo)
+                || (vi < value.len() && evaluate(pattern, value, pi, vi + 1, memo))
+        } else if pattern[pi..].starts_with(b"**") {
+            evaluate(pattern, value, pi + 2, vi, memo)
+                || (vi < value.len() && evaluate(pattern, value, pi, vi + 1, memo))
+        } else if pattern[pi] == b'*' {
+            evaluate(pattern, value, pi + 1, vi, memo)
+                || (vi < value.len()
+                    && value[vi] != b'/'
+                    && evaluate(pattern, value, pi, vi + 1, memo))
+        } else if pattern[pi] == b'?' {
+            vi < value.len() && value[vi] != b'/' && evaluate(pattern, value, pi + 1, vi + 1, memo)
+        } else {
+            vi < value.len()
+                && pattern[pi] == value[vi]
+                && evaluate(pattern, value, pi + 1, vi + 1, memo)
+        };
+        memo.insert((pi, vi), result);
+        result
+    }
+    evaluate(
+        pattern.as_bytes(),
+        value.as_bytes(),
+        0,
+        0,
+        &mut HashMap::new(),
+    )
+}
+
+fn push_file(
+    id: &str,
+    target_claim_id_digest: Digest,
+    target_path: String,
+    permissions: u32,
+    content: SecretBytes,
+    files: &mut Vec<ProjectionFile>,
+) -> Result<(), ProjectionError> {
+    if permissions > 0o777 || !target_path.starts_with('/') {
+        return Err(ProjectionError::contract(
+            "a file projection target or mode is invalid",
+        ));
+    }
+    let integrity_digest = content.expose(Digest::of_bytes);
+    files.push(ProjectionFile {
+        projection_id: Id::new(id)
+            .map_err(|_| ProjectionError::contract("a projection identifier is invalid"))?,
+        target_claim_id_digest,
+        target_path,
+        permissions,
+        source_version: SourceVersion::random()?,
+        integrity_digest,
+        content,
+    });
+    Ok(())
+}
+
+fn descriptor_claim(
+    descriptors: &[ProjectionDescriptor],
+    id: &str,
+    mechanism: ProjectionTargetMechanism,
+    index: usize,
+) -> Result<Digest, ProjectionError> {
+    descriptors
+        .iter()
+        .find(|descriptor| descriptor.id() == id && descriptor.mechanism() == mechanism)
+        .and_then(|descriptor| descriptor.target_claim_id_digests().get(index))
+        .cloned()
+        .ok_or_else(|| ProjectionError::target("an accepted projection claim is unavailable"))
+}
+
+fn resolve_host_path(
+    value: &Value,
+    project_root: &Path,
+    required: bool,
+) -> Result<Option<PathBuf>, ProjectionError> {
+    let path = text(value, "path")?;
+    let selected = match text(value, "base")? {
+        "project" => project_root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR)),
+        "host-home" => dirs::home_dir()
+            .ok_or_else(|| ProjectionError::source("the native host home is unavailable"))?
+            .join(path.replace('/', std::path::MAIN_SEPARATOR_STR)),
+        "absolute" => PathBuf::from(path),
+        _ => {
+            return Err(ProjectionError::contract(
+                "a host source base is unsupported",
+            ));
+        }
+    };
+    if !selected.is_absolute() {
+        return Err(ProjectionError::context(
+            "a selected host source is not absolute after resolution",
+        ));
+    }
+    let metadata = match inspect_selected_path(&selected) {
+        Ok(metadata) => metadata,
+        Err(SourcePathState::Missing) if !required => return Ok(None),
+        Err(SourcePathState::Missing | SourcePathState::Unreadable) => {
+            return Err(ProjectionError::source(
+                "a selected host source is unavailable",
+            ));
+        }
+        Err(SourcePathState::Unsafe) => {
+            return Err(ProjectionError::context(
+                "a selected host source contains a link or reparse point",
+            ));
+        }
+    };
+    if !metadata.is_file() && !metadata.is_dir() {
+        return Err(ProjectionError::context(
+            "a selected host source is not a regular file or directory",
+        ));
+    }
+    Ok(Some(selected))
+}
+
+enum SourcePathState {
+    Missing,
+    Unreadable,
+    Unsafe,
+}
+
+fn inspect_selected_path(path: &Path) -> Result<fs::Metadata, SourcePathState> {
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        current.push(component.as_os_str());
+        if matches!(component, Component::Prefix(_) | Component::RootDir) {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(&current).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                SourcePathState::Missing
+            } else {
+                SourcePathState::Unreadable
+            }
+        })?;
+        if is_link_or_reparse(&metadata) {
+            return Err(SourcePathState::Unsafe);
+        }
+    }
+    fs::symlink_metadata(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            SourcePathState::Missing
+        } else {
+            SourcePathState::Unreadable
+        }
+    })
+}
+
+#[cfg(windows)]
+fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
+fn normalize_environment_path(
+    value: &Value,
+    runtime_user: &str,
+) -> Result<String, ProjectionError> {
+    let path = text(value, "path")?.replace('\\', "/");
+    let base = match text(value, "base")? {
+        "workspace" => "/workspace".to_owned(),
+        "environment-home" => format!("/home/{runtime_user}"),
+        "absolute" if path.starts_with('/') => String::new(),
+        "absolute" => {
+            return Err(ProjectionError::contract(
+                "an environment target is not Linux absolute",
+            ));
+        }
+        _ => {
+            return Err(ProjectionError::contract(
+                "an environment target base is unsupported",
+            ));
+        }
+    };
+    join_environment_target(&base, &path)
+}
+
+fn same_relative_target(value: &Value, runtime_user: &str) -> Result<String, ProjectionError> {
+    let path = text(value, "path")?.replace('\\', "/");
+    match text(value, "base")? {
+        "project" => join_environment_target("/workspace", &path),
+        "host-home" => join_environment_target(&format!("/home/{runtime_user}"), &path),
+        "absolute" if path.starts_with('/') => join_environment_target("", &path),
+        _ => Err(ProjectionError::contract(
+            "same-relative-path cannot map the selected host source",
+        )),
+    }
+}
+
+fn join_environment_target(base: &str, path: &str) -> Result<String, ProjectionError> {
+    let mut components = Vec::new();
+    for component in path.split('/') {
+        match component {
+            "" | "." => {}
+            ".." => {
+                return Err(ProjectionError::context(
+                    "an environment target contains parent traversal",
+                ));
+            }
+            value if value.chars().any(char::is_control) => {
+                return Err(ProjectionError::context(
+                    "an environment target contains control characters",
+                ));
+            }
+            value => components.push(value),
+        }
+    }
+    let suffix = components.join("/");
+    let result = if base.is_empty() {
+        format!("/{suffix}")
+    } else if suffix.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{}/{suffix}", base.trim_end_matches('/'))
+    };
+    if result == "/" || !result.starts_with('/') {
+        Err(ProjectionError::context(
+            "an environment projection cannot own the filesystem root",
+        ))
+    } else {
+        Ok(result)
+    }
+}
+
+fn permissions(value: &Value) -> Result<u32, ProjectionError> {
+    let value = text(value, "permissions")?.trim_start_matches('0');
+    u32::from_str_radix(if value.is_empty() { "0" } else { value }, 8)
+        .map_err(|_| ProjectionError::contract("a projection permission mode is invalid"))
+}
+
+fn string_array(value: &Value, field: &str) -> Result<Vec<String>, ProjectionError> {
+    value
+        .get(field)
+        .and_then(Value::as_array)
+        .ok_or_else(|| ProjectionError::contract("a context selector list is absent"))?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| ProjectionError::contract("a context selector is invalid"))
+        })
+        .collect()
+}
+
+fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str, ProjectionError> {
+    value
+        .get(field)
+        .and_then(Value::as_str)
+        .ok_or_else(|| ProjectionError::contract("a validated projection field is absent"))
+}
+
+fn map_source_warning(warning: AuthenticationWarning) -> ProjectionError {
+    match warning {
+        AuthenticationWarning::UnsafeSource => {
+            ProjectionError::context("a selected source contains a link or reparse point")
+        }
+        AuthenticationWarning::Missing
+        | AuthenticationWarning::Empty
+        | AuthenticationWarning::Unreadable
+        | AuthenticationWarning::Unstable
+        | AuthenticationWarning::Oversized => {
+            ProjectionError::source("a selected source is unavailable or unstable")
+        }
+    }
+}
+
+fn render_toml(value: &Value) -> Result<String, ProjectionError> {
+    let root = value
+        .as_object()
+        .ok_or_else(|| ProjectionError::contract("Codex configuration is not an object"))?;
+    let mut output = String::new();
+    render_toml_table(&mut output, &[], root)?;
+    Ok(output)
+}
+
+fn render_toml_table(
+    output: &mut String,
+    path: &[String],
+    table: &serde_json::Map<String, Value>,
+) -> Result<(), ProjectionError> {
+    let mut names: Vec<_> = table.keys().collect();
+    names.sort_unstable();
+    for name in &names {
+        let value = &table[*name];
+        if !value.is_object() && !array_of_objects(value) {
+            output.push_str(&toml_key(name));
+            output.push_str(" = ");
+            output.push_str(&toml_value(value)?);
+            output.push('\n');
+        }
+    }
+    for name in names {
+        let value = &table[name];
+        if let Some(child) = value.as_object() {
+            if !output.is_empty() && !output.ends_with("\n\n") {
+                output.push('\n');
+            }
+            let mut child_path = path.to_vec();
+            child_path.push(name.clone());
+            output.push('[');
+            output.push_str(&toml_path(&child_path));
+            output.push_str("]\n");
+            render_toml_table(output, &child_path, child)?;
+        } else if let Some(items) = value.as_array().filter(|_| array_of_objects(value)) {
+            let mut child_path = path.to_vec();
+            child_path.push(name.clone());
+            for item in items {
+                if !output.is_empty() && !output.ends_with("\n\n") {
+                    output.push('\n');
+                }
+                output.push_str("[[");
+                output.push_str(&toml_path(&child_path));
+                output.push_str("]]\n");
+                render_toml_table(
+                    output,
+                    &child_path,
+                    item.as_object().expect("array kind was checked"),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn array_of_objects(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|items| !items.is_empty() && items.iter().all(Value::is_object))
+}
+
+fn toml_value(value: &Value) -> Result<String, ProjectionError> {
+    match value {
+        Value::String(value) => serde_json::to_string(value)
+            .map_err(|_| ProjectionError::contract("a Codex string cannot be encoded")),
+        Value::Bool(value) => Ok(value.to_string()),
+        Value::Number(value) => Ok(value.to_string()),
+        Value::Array(values) if !values.iter().any(Value::is_object) => values
+            .iter()
+            .map(toml_value)
+            .collect::<Result<Vec<_>, _>>()
+            .map(|values| format!("[{}]", values.join(", "))),
+        _ => Err(ProjectionError::contract(
+            "a Codex configuration value cannot be represented as TOML",
+        )),
+    }
+}
+
+fn toml_key(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        value.to_owned()
+    } else {
+        serde_json::to_string(value).expect("a Rust string always serializes")
+    }
+}
+
+fn toml_path(path: &[String]) -> String {
+    path.iter()
+        .map(|value| toml_key(value))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use serde_json::json;
+
+    use super::{
+        PROJECT_INSTRUCTIONS_PATH, PROJECT_INSTRUCTIONS_REFERENCE, ROOT_INSTRUCTIONS_PATH,
+        compose_project_instructions, prepare_git_context_checkout, push_file, render_toml,
+        resolve_ssh_material_from_declaration, wildcard_matches,
+    };
+    use crate::{
+        configuration::Digest, host_control::test_support::TestDirectory, projections::SecretBytes,
+    };
+
+    #[test]
+    fn context_wildcards_match_root_and_nested_paths() {
+        assert!(wildcard_matches("**/*", "SKILL.md"));
+        assert!(wildcard_matches("review/**", "review/references/a.md"));
+        assert!(!wildcard_matches("review/**", "other/a.md"));
+        assert!(wildcard_matches("*.md", "AGENTS.md"));
+        assert!(!wildcard_matches("*.md", "nested/AGENTS.md"));
+    }
+
+    #[test]
+    fn selected_ssh_material_reads_only_one_key_and_known_hosts() {
+        let root = TestDirectory::new();
+        let source = root.path().join("ssh");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("id_test"), b"private-key-canary").unwrap();
+        fs::write(source.join("id_test.pub"), b"public-key").unwrap();
+        fs::write(source.join("known_hosts"), b"known-host-canary").unwrap();
+        fs::write(source.join("config"), b"ambient-config-must-not-be-used").unwrap();
+        let mut declaration = json!({
+            "id": "context-ssh",
+            "kind": "ssh",
+            "source": {"base": "absolute", "path": source.to_string_lossy()},
+            "target": {"base": "environment-home", "path": ".ssh"},
+            "includes": ["id_test", "id_test.pub", "known_hosts", "config"],
+            "excludes": [],
+            "precedence": 10,
+            "permissions": "0400",
+            "refresh": "create"
+        });
+
+        let (private_key, known_hosts) =
+            resolve_ssh_material_from_declaration(&declaration, root.path()).unwrap();
+        private_key.expose(|value| assert_eq!(value, b"private-key-canary"));
+        known_hosts.expose(|value| assert_eq!(value, b"known-host-canary"));
+
+        fs::write(source.join("id_second"), b"second-private-key").unwrap();
+        declaration["includes"] = json!(["id_test", "id_second", "known_hosts"]);
+        assert!(resolve_ssh_material_from_declaration(&declaration, root.path()).is_err());
+    }
+
+    #[test]
+    fn git_context_selects_exact_files_and_applies_only_declared_overrides() {
+        let root = TestDirectory::new();
+        let checkout = root.path().join("checkout");
+        let overlay = root.path().join("overlay");
+        fs::create_dir_all(checkout.join(".git")).unwrap();
+        fs::create_dir_all(checkout.join("review")).unwrap();
+        fs::create_dir_all(&overlay).unwrap();
+        fs::write(checkout.join(".git/config"), b"must-not-project").unwrap();
+        fs::write(checkout.join("review/SKILL.md"), b"upstream").unwrap();
+        fs::write(checkout.join("review/reference.md"), b"reference").unwrap();
+        fs::write(checkout.join("excluded.md"), b"excluded").unwrap();
+        fs::write(overlay.join("SKILL.md"), b"owner override").unwrap();
+        fs::write(overlay.join("extra.md"), b"owner addition").unwrap();
+        let commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let declaration = json!({
+            "id": "team-skills",
+            "kind": "git-skills",
+            "remoteUrl": "https://example.test/team/skills.git",
+            "exactRef": {"kind": "commit", "value": commit},
+            "target": {"base": "environment-home", "path": ".codex/skills/team"},
+            "includes": ["review/**"],
+            "excludes": ["**/excluded.md"],
+            "precedence": 10,
+            "localOverlays": [{
+                "id": "owner-overrides",
+                "source": {"base": "absolute", "path": overlay.to_string_lossy()},
+                "includes": ["**/*"],
+                "excludes": [],
+                "explicitOverrides": ["review/SKILL.md"],
+                "precedence": 20,
+                "overrideMode": "explicit-paths-only",
+                "sourceAuthority": "host-owner-configuration-only"
+            }],
+            "authoritySource": "host-owner-configuration-only",
+            "cacheMode": "immutable-by-commit-and-content-digest",
+            "driftPolicy": "fail-closed",
+            "refresh": "explicit"
+        });
+
+        // The overlay source is rooted at `overlay`, so use matching relative
+        // names for its declared replacement and addition.
+        fs::create_dir_all(overlay.join("review")).unwrap();
+        fs::rename(overlay.join("SKILL.md"), overlay.join("review/SKILL.md")).unwrap();
+        fs::rename(overlay.join("extra.md"), overlay.join("review/extra.md")).unwrap();
+        let context =
+            prepare_git_context_checkout(&declaration, &checkout, root.path(), commit).unwrap();
+
+        let paths = context
+            .files
+            .iter()
+            .map(|file| file.relative_path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paths,
+            vec!["review/SKILL.md", "review/extra.md", "review/reference.md"]
+        );
+        let skill = context
+            .files
+            .iter()
+            .find(|file| file.relative_path == "review/SKILL.md")
+            .unwrap();
+        skill
+            .content
+            .expose(|content| assert_eq!(content, b"owner override"));
+        let debug = format!("{context:?}");
+        assert!(!debug.contains("example.test"));
+        assert!(!debug.contains(commit));
+        assert!(!debug.contains("owner override"));
+    }
+
+    #[test]
+    fn git_context_rejects_an_undeclared_overlay_collision() {
+        let root = TestDirectory::new();
+        let checkout = root.path().join("checkout");
+        let overlay = root.path().join("overlay");
+        fs::create_dir_all(&checkout).unwrap();
+        fs::create_dir_all(&overlay).unwrap();
+        fs::write(checkout.join("same.md"), b"upstream").unwrap();
+        fs::write(overlay.join("same.md"), b"replacement").unwrap();
+        let commit = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let declaration = json!({
+            "id": "team-files",
+            "kind": "git-files",
+            "remoteUrl": "https://example.test/team/files.git",
+            "exactRef": {"kind": "commit", "value": commit},
+            "target": {"base": "workspace", "path": ".team"},
+            "includes": ["**/*"],
+            "excludes": [],
+            "precedence": 10,
+            "localOverlays": [{
+                "id": "owner-overrides",
+                "source": {"base": "absolute", "path": overlay.to_string_lossy()},
+                "includes": ["**/*"],
+                "excludes": [],
+                "explicitOverrides": ["different.md"],
+                "precedence": 20,
+                "overrideMode": "explicit-paths-only",
+                "sourceAuthority": "host-owner-configuration-only"
+            }],
+            "authoritySource": "host-owner-configuration-only",
+            "cacheMode": "immutable-by-commit-and-content-digest",
+            "driftPolicy": "fail-closed",
+            "refresh": "explicit"
+        });
+
+        let error =
+            prepare_git_context_checkout(&declaration, &checkout, root.path(), commit).unwrap_err();
+        assert_eq!(error.code.as_str(), "PRJ_CONTEXT_UNSAFE");
+    }
+
+    #[test]
+    fn codex_configuration_renders_nested_toml() {
+        let rendered = render_toml(&json!({
+            "approval_policy": "never",
+            "sandbox_mode": "danger-full-access",
+            "features": {"multi_agent": true},
+            "mcp_servers": [{"name": "example", "command": "server"}]
+        }))
+        .unwrap();
+        assert!(rendered.contains("approval_policy = \"never\""));
+        assert!(rendered.contains("[features]"));
+        assert!(rendered.contains("multi_agent = true"));
+        assert!(rendered.contains("[[mcp_servers]]"));
+    }
+
+    #[test]
+    fn project_instructions_are_referenced_first_without_replacing_authored_content() {
+        let authored = b"# Repository rules\n\nKeep this content.\n";
+        let mut files = Vec::new();
+        push_file(
+            "root-instructions",
+            Digest::of_text("root-claim"),
+            ROOT_INSTRUCTIONS_PATH.to_owned(),
+            0o644,
+            SecretBytes::new(authored.to_vec()).unwrap(),
+            &mut files,
+        )
+        .unwrap();
+        push_file(
+            "project-instructions",
+            Digest::of_text("project-claim"),
+            PROJECT_INSTRUCTIONS_PATH.to_owned(),
+            0o644,
+            SecretBytes::new(b"# Project\n".to_vec()).unwrap(),
+            &mut files,
+        )
+        .unwrap();
+
+        compose_project_instructions(&mut files).unwrap();
+
+        let root = files
+            .iter()
+            .find(|file| file.target_path == ROOT_INSTRUCTIONS_PATH)
+            .unwrap();
+        root.content.expose(|bytes| {
+            let text = std::str::from_utf8(bytes).unwrap();
+            assert!(text.starts_with(PROJECT_INSTRUCTIONS_REFERENCE));
+            assert!(text.ends_with(std::str::from_utf8(authored).unwrap()));
+        });
+        let first_version = root.source_version.clone();
+        compose_project_instructions(&mut files).unwrap();
+        let root = files
+            .iter()
+            .find(|file| file.target_path == ROOT_INSTRUCTIONS_PATH)
+            .unwrap();
+        assert_eq!(root.source_version, first_version);
+        root.content.expose(|bytes| {
+            assert_eq!(
+                std::str::from_utf8(bytes)
+                    .unwrap()
+                    .matches(PROJECT_INSTRUCTIONS_REFERENCE)
+                    .count(),
+                1
+            );
+        });
+    }
+}

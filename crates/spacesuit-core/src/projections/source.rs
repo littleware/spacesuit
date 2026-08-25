@@ -49,18 +49,23 @@ pub fn capture_authentication(
 }
 
 pub(crate) fn read_stable(path: &Path) -> Result<SecretBytes, AuthenticationWarning> {
-    read_stable_with_hook(path, || {})
+    read_stable_with_hook(path, true, || {})
+}
+
+pub(crate) fn read_stable_allow_empty(path: &Path) -> Result<SecretBytes, AuthenticationWarning> {
+    read_stable_with_hook(path, false, || {})
 }
 
 fn read_stable_with_hook(
     path: &Path,
+    require_nonempty: bool,
     between_reads: impl FnOnce(),
 ) -> Result<SecretBytes, AuthenticationWarning> {
     let path_metadata = inspect_selected_path(path)?;
     if !path_metadata.is_file() {
         return Err(AuthenticationWarning::UnsafeSource);
     }
-    if path_metadata.len() == 0 {
+    if require_nonempty && path_metadata.len() == 0 {
         return Err(AuthenticationWarning::Empty);
     }
     if path_metadata.len() > MAX_AUTHENTICATION_BYTES as u64 {
@@ -73,14 +78,14 @@ fn read_stable_with_hook(
         .map_err(|_| AuthenticationWarning::Unreadable)?;
     if !opened_before.is_file()
         || identity(&path_metadata) != identity(&opened_before)
-        || opened_before.len() == 0
+        || (require_nonempty && opened_before.len() == 0)
     {
         return Err(AuthenticationWarning::Unstable);
     }
 
     let mut first = Zeroizing::new(Vec::new());
     read_pass(&mut file, &mut first)?;
-    if first.is_empty() {
+    if require_nonempty && first.is_empty() {
         return Err(AuthenticationWarning::Empty);
     }
     between_reads();
@@ -242,7 +247,7 @@ mod tests {
         let directory = source_test_directory();
         let source = directory.path().join("auth.json");
         fs::write(&source, b"opaque-canary").unwrap();
-        let secret = read_stable_with_hook(&source, || {}).unwrap();
+        let secret = read_stable_with_hook(&source, true, || {}).unwrap();
         assert_eq!(secret.len(), 13);
         assert_eq!(format!("{secret:?}"), "SecretBytes([REDACTED])");
     }
@@ -253,11 +258,11 @@ mod tests {
         let empty = directory.path().join("empty");
         fs::write(&empty, b"").unwrap();
         assert_eq!(
-            read_stable_with_hook(&empty, || {}).unwrap_err(),
+            read_stable_with_hook(&empty, true, || {}).unwrap_err(),
             AuthenticationWarning::Empty
         );
         assert_eq!(
-            read_stable_with_hook(&directory.path().join("missing"), || {}).unwrap_err(),
+            read_stable_with_hook(&directory.path().join("missing"), true, || {}).unwrap_err(),
             AuthenticationWarning::Missing
         );
 
@@ -265,7 +270,7 @@ mod tests {
         let file = fs::File::create(&oversized).unwrap();
         file.set_len((MAX_AUTHENTICATION_BYTES + 1) as u64).unwrap();
         assert_eq!(
-            read_stable_with_hook(&oversized, || {}).unwrap_err(),
+            read_stable_with_hook(&oversized, true, || {}).unwrap_err(),
             AuthenticationWarning::Oversized
         );
     }
@@ -276,8 +281,10 @@ mod tests {
         let source = directory.path().join("auth.json");
         fs::write(&source, b"first-complete").unwrap();
         assert_eq!(
-            read_stable_with_hook(&source, || fs::write(&source, b"second-complete").unwrap())
-                .unwrap_err(),
+            read_stable_with_hook(&source, true, || {
+                fs::write(&source, b"second-complete").unwrap()
+            })
+            .unwrap_err(),
             AuthenticationWarning::Unstable
         );
     }
@@ -299,7 +306,7 @@ mod tests {
         fs::write(&target, b"opaque").unwrap();
         symlink(&target, &source).unwrap();
         assert_eq!(
-            read_stable_with_hook(&source, || {}).unwrap_err(),
+            read_stable_with_hook(&source, true, || {}).unwrap_err(),
             AuthenticationWarning::UnsafeSource
         );
     }

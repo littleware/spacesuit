@@ -12,6 +12,8 @@ pub(crate) fn validate_configuration(value: &Value) -> Result<(), ConfigurationE
     validate_sharing(value)?;
     validate_context_precedence(value)?;
     validate_git_context_refs(value)?;
+    validate_git_context_authentication(value)?;
+    validate_ssh_workspace_context(value)?;
     validate_kubernetes_targets(value)?;
     Ok(())
 }
@@ -287,6 +289,89 @@ fn valid_git_ref_name(value: &str, branch: bool) -> bool {
     value
         .split('/')
         .all(|segment| !segment.starts_with('.') && !segment.ends_with(".lock"))
+}
+
+fn validate_git_context_authentication(value: &Value) -> Result<(), ConfigurationError> {
+    let Some(contexts) = value
+        .pointer("/capabilities/hostInputs/contexts/items")
+        .and_then(Value::as_array)
+    else {
+        return Ok(());
+    };
+    for (index, context) in contexts.iter().enumerate() {
+        let is_git_context = context
+            .get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind.starts_with("git-"));
+        let is_ssh_remote = context
+            .get("remoteUrl")
+            .and_then(Value::as_str)
+            .is_some_and(|remote| remote.starts_with("ssh://"));
+        if !is_git_context || !is_ssh_remote {
+            continue;
+        }
+        let handle = context
+            .pointer("/hostFetchAuthentication/credential/id")
+            .and_then(Value::as_str);
+        let selected = handle.and_then(|handle| {
+            contexts
+                .iter()
+                .find(|candidate| candidate.get("id").and_then(Value::as_str) == Some(handle))
+        });
+        let valid = selected.is_some_and(|selected| {
+            selected.get("kind").and_then(Value::as_str) == Some("ssh")
+                && selected.pointer("/target/base").and_then(Value::as_str)
+                    == Some("environment-home")
+                && selected.pointer("/target/path").and_then(Value::as_str) == Some(".ssh")
+                && selected.get("permissions").and_then(Value::as_str) == Some("0400")
+        });
+        if !valid {
+            return Err(ConfigurationError::capability(
+                format!("/capabilities/hostInputs/contexts/items/{index}/hostFetchAuthentication"),
+                "an SSH Git context must name one read-only .ssh context",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_ssh_workspace_context(value: &Value) -> Result<(), ConfigurationError> {
+    if value
+        .pointer("/workspace/repository/remote/kind")
+        .and_then(Value::as_str)
+        != Some("ssh")
+    {
+        return Ok(());
+    }
+    let Some(handle) = value
+        .pointer("/workspace/repository/credential/id")
+        .and_then(Value::as_str)
+    else {
+        // `spacesuit init` may render an SSH remote before the owner selects
+        // authentication. The provider still refuses acquisition until an
+        // exact credential is configured.
+        return Ok(());
+    };
+    let context = value
+        .pointer("/capabilities/hostInputs/contexts/items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|context| context.get("id").and_then(Value::as_str) == Some(handle));
+    let valid = context.is_some_and(|context| {
+        context.get("kind").and_then(Value::as_str) == Some("ssh")
+            && context.pointer("/target/base").and_then(Value::as_str) == Some("environment-home")
+            && context.pointer("/target/path").and_then(Value::as_str) == Some(".ssh")
+            && context.get("permissions").and_then(Value::as_str) == Some("0400")
+    });
+    if valid {
+        Ok(())
+    } else {
+        Err(ConfigurationError::capability(
+            "/workspace/repository/credential/id",
+            "the SSH workspace credential must name a read-only .ssh context",
+        ))
+    }
 }
 
 fn validate_kubernetes_targets(value: &Value) -> Result<(), ConfigurationError> {
@@ -598,7 +683,10 @@ fn validate_grant_reference(
 mod tests {
     use serde_json::json;
 
-    use super::{validate_git_context_refs, validate_kubernetes_targets, validate_sharing};
+    use super::{
+        validate_git_context_authentication, validate_git_context_refs,
+        validate_kubernetes_targets, validate_sharing, validate_ssh_workspace_context,
+    };
     use crate::configuration::ErrorCode;
 
     fn cache_reference(sharing_enabled: bool, caches_enabled: bool) -> serde_json::Value {
@@ -673,6 +761,77 @@ mod tests {
                 "{kind}:{reference}"
             );
         }
+    }
+
+    #[test]
+    fn ssh_git_context_names_one_read_only_ssh_context() {
+        let value = json!({
+            "capabilities": {"hostInputs": {"contexts": {"items": [
+                {
+                    "id": "owner-skills",
+                    "kind": "git-skills",
+                    "remoteUrl": "ssh://git@example.test/owner/skills.git",
+                    "hostFetchAuthentication": {
+                        "credential": {"kind": "credential", "id": "skills-ssh"},
+                        "scope": "host-fetch-only"
+                    }
+                },
+                {
+                    "id": "skills-ssh",
+                    "kind": "ssh",
+                    "target": {"base": "environment-home", "path": ".ssh"},
+                    "permissions": "0400"
+                }
+            ]}}}
+        });
+        validate_git_context_authentication(&value).unwrap();
+
+        let mut missing = value.clone();
+        missing["capabilities"]["hostInputs"]["contexts"]["items"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("hostFetchAuthentication");
+        assert!(validate_git_context_authentication(&missing).is_err());
+
+        let mut writable = value;
+        writable["capabilities"]["hostInputs"]["contexts"]["items"][1]["permissions"] =
+            json!("0600");
+        assert!(validate_git_context_authentication(&writable).is_err());
+    }
+
+    #[test]
+    fn ssh_workspace_credential_names_one_read_only_ssh_context() {
+        let value = json!({
+            "workspace": {
+                "repository": {
+                    "remote": {"kind": "ssh"},
+                    "credential": {"kind": "credential", "id": "workspace-ssh"}
+                }
+            },
+            "capabilities": {"hostInputs": {"contexts": {"items": [{
+                "id": "workspace-ssh",
+                "kind": "ssh",
+                "target": {"base": "environment-home", "path": ".ssh"},
+                "permissions": "0400"
+            }]}}}
+        });
+        validate_ssh_workspace_context(&value).unwrap();
+
+        let mut unbound = value.clone();
+        unbound["workspace"]["repository"]
+            .as_object_mut()
+            .unwrap()
+            .remove("credential");
+        validate_ssh_workspace_context(&unbound).unwrap();
+
+        let mut writable = value.clone();
+        writable["capabilities"]["hostInputs"]["contexts"]["items"][0]["permissions"] =
+            json!("0600");
+        assert!(validate_ssh_workspace_context(&writable).is_err());
+
+        let mut mismatched = value;
+        mismatched["workspace"]["repository"]["credential"]["id"] = json!("other");
+        assert!(validate_ssh_workspace_context(&mismatched).is_err());
     }
 
     fn kubernetes_configuration() -> serde_json::Value {
