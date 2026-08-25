@@ -21,6 +21,7 @@ use sha2::{Digest as _, Sha256};
 use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::Digest,
+    environment::ResourceLimits,
     host_control::{
         AdmissionEvidence, AdmissionGateState, AdmissionPermit, AdmissionSupervisor,
         CurrentAdmissionContext, Id, InstallerDisposition, Journal,
@@ -5882,6 +5883,9 @@ impl DockerFoundationProvider {
             ]));
             append_runtime_security_arguments(&mut arguments, &expected.runtime_security);
         }
+        if let Some(resources) = &expected.runtime_resources {
+            append_runtime_resource_arguments(&mut arguments, resources);
+        }
         if expected.engine_authority.host().access() == DockerHostEngineAccess::Raw {
             if expected.private_engine.is_none() {
                 arguments.extend(strings(["--env", HOST_ENGINE_ENVIRONMENT]));
@@ -6820,6 +6824,7 @@ struct ExpectedWorkspace {
     engine_authority: crate::DockerEngineAuthorityRequest,
     network_access: DockerNetworkAccess,
     runtime_security: DockerRuntimeSecurityIntent,
+    runtime_resources: Option<ResourceLimits>,
     gpus: Vec<DockerGpuIntent>,
     dev_container_attach: Option<DevContainerAttachIdentity>,
     projection_mounts: Vec<ProjectionMount>,
@@ -7061,6 +7066,7 @@ impl ExpectedWorkspace {
             engine_authority: request.engine_authority.clone(),
             network_access: request.network_access,
             runtime_security: request.runtime_security.clone(),
+            runtime_resources: request.runtime_resources.clone(),
             gpus: request.gpus.clone(),
             dev_container_attach,
             projection_mounts,
@@ -7149,6 +7155,9 @@ impl ExpectedWorkspace {
         observed.name.trim_start_matches('/') == self.container_name
             && observed.config.image == self.image.as_str()
             && network_matches
+            && observed
+                .host_config
+                .runtime_resources_match(self.runtime_resources.as_ref())
             && container_mounts_match(
                 &observed.mounts,
                 &self.volume_name,
@@ -7219,6 +7228,7 @@ impl ExpectedWorkspace {
             engine_authority: self.engine_authority.clone(),
             network_access: self.network_access,
             runtime_security: self.runtime_security.clone(),
+            runtime_resources: self.runtime_resources.clone(),
             gpus: self.gpus.clone(),
             projection_mounts: self
                 .projection_mounts
@@ -7736,6 +7746,24 @@ fn append_runtime_security_arguments(
     }
 }
 
+fn append_runtime_resource_arguments(arguments: &mut Vec<String>, resources: &ResourceLimits) {
+    let cpu = format!(
+        "{}.{:03}",
+        resources.cpu_milli / 1000,
+        resources.cpu_milli % 1000
+    );
+    arguments.extend([
+        "--cpus".to_owned(),
+        cpu,
+        "--memory".to_owned(),
+        resources.memory_bytes.to_string(),
+        "--pids-limit".to_owned(),
+        resources.process_limit.to_string(),
+        "--storage-opt".to_owned(),
+        format!("size={}", resources.storage_bytes),
+    ]);
+}
+
 fn labels_for(common: &BTreeMap<String, String>, resource_kind: &str) -> BTreeMap<String, String> {
     let mut labels = common.clone();
     labels.insert(LABEL_RESOURCE_KIND.to_owned(), resource_kind.to_owned());
@@ -8025,6 +8053,9 @@ fn recorded_matches_container(
     if observed.name.trim_start_matches('/') != recorded.container_name
         || observed.config.image != recorded.image.as_str()
         || !network_matches
+        || !observed
+            .host_config
+            .runtime_resources_match(recorded.runtime_resources.as_ref())
         || !recorded_container_mounts_match(
             &observed.mounts,
             &recorded.volume_name,
@@ -9143,6 +9174,14 @@ impl ContainerConfig {
 struct ContainerHostConfig {
     network_mode: String,
     #[serde(default)]
+    nano_cpus: i64,
+    #[serde(default)]
+    memory: i64,
+    #[serde(default)]
+    pids_limit: Option<i64>,
+    #[serde(default, deserialize_with = "null_default")]
+    storage_opt: BTreeMap<String, String>,
+    #[serde(default)]
     privileged: bool,
     #[serde(default)]
     readonly_rootfs: bool,
@@ -9191,6 +9230,23 @@ struct ContainerHostConfig {
 }
 
 impl ContainerHostConfig {
+    fn runtime_resources_match(&self, expected: Option<&ResourceLimits>) -> bool {
+        let Some(expected) = expected else {
+            return true;
+        };
+        let expected_nano_cpus = expected
+            .cpu_milli
+            .checked_mul(1_000_000)
+            .and_then(|value| i64::try_from(value).ok());
+        let expected_memory = i64::try_from(expected.memory_bytes).ok();
+        let expected_processes = i64::try_from(expected.process_limit).ok();
+        self.nano_cpus == expected_nano_cpus.unwrap_or(-1)
+            && self.memory == expected_memory.unwrap_or(-1)
+            && self.pids_limit == expected_processes
+            && self.storage_opt
+                == BTreeMap::from([("size".to_owned(), expected.storage_bytes.to_string())])
+    }
+
     fn is_restrictive_baseline(&self) -> bool {
         !self.privileged
             && self.cap_add.is_empty()
@@ -9531,6 +9587,7 @@ mod tests {
     use spacesuit_core::{
         backend::{Provider, ProviderRequest, ProviderStatus},
         configuration::Digest,
+        environment::ResourceLimits,
         host_control::Id,
         projections::{AuthenticationSnapshot, SecretBytes},
         workspace::{
@@ -10640,6 +10697,72 @@ mod tests {
         assert!(!super::runtime_security_is_supported(
             &implicit_privileged_widening
         ));
+    }
+
+    #[test]
+    fn runtime_resources_are_rendered_and_inspected_exactly() {
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let resources = ResourceLimits {
+            cpu_milli: 2250,
+            memory_bytes: 3_221_225_472,
+            process_limit: 768,
+            storage_bytes: 17_179_869_184,
+        };
+        let request = ensure_request(PreparedWorkspace::Local(local_plan.clone()))
+            .with_runtime_resources(resources.clone())
+            .unwrap();
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(RecordingRunner(Arc::clone(&calls))),
+        );
+        assert!(provider.create_primary_container(&expected).is_err());
+        let calls = calls.lock().unwrap();
+        let create = &calls[0];
+        for pair in [
+            ["--cpus", "2.250"],
+            ["--memory", "3221225472"],
+            ["--pids-limit", "768"],
+            ["--storage-opt", "size=17179869184"],
+        ] {
+            assert!(create.windows(2).any(|actual| actual == pair));
+        }
+
+        let mut observed = ContainerHostConfig {
+            nano_cpus: 2_250_000_000,
+            memory: 3_221_225_472,
+            pids_limit: Some(768),
+            storage_opt: BTreeMap::from([("size".to_owned(), "17179869184".to_owned())]),
+            ..ContainerHostConfig::default()
+        };
+        assert!(observed.runtime_resources_match(Some(&resources)));
+        observed.memory -= 1;
+        assert!(!observed.runtime_resources_match(Some(&resources)));
+
+        let unsupported = ResourceLimits {
+            memory_bytes: 1,
+            ..resources
+        };
+        assert!(
+            ensure_request(PreparedWorkspace::Local(local_plan))
+                .with_runtime_resources(unsupported)
+                .is_err()
+        );
     }
 
     #[test]

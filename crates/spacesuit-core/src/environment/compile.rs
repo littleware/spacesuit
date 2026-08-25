@@ -325,6 +325,11 @@ impl PreparedEnvironment {
     }
 
     #[must_use]
+    pub const fn resources(&self) -> &ResourceLimits {
+        &self.resources
+    }
+
+    #[must_use]
     pub fn image_build_plan(&self) -> Option<&ImageBuildPlan> {
         match &self.image {
             PreparedImage::Build(plan) => Some(plan),

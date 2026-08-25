@@ -1159,7 +1159,8 @@ pub(crate) fn activate_for_project(
         workspace,
     )?
     .with_dev_container_attach(DevContainerAttachIdentity::for_project_root(project_root)?)
-    .with_projections(projection_mounts, projection_environment)?;
+    .with_projections(projection_mounts, projection_environment)?
+    .with_runtime_resources(environment.resources().clone())?;
     if let Some(ownership) = prior_replaceable_compute {
         ensure = ensure.with_prior_replaceable_compute_ownership(ownership);
     }
