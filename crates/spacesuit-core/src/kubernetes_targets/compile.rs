@@ -460,6 +460,10 @@ mod tests {
                 "version": {"minimum": "1.30.0", "maximum": "1.32.9"},
                 "tools": [{"toolId": "kubectl", "kind": "kubectl", "operations": ["api", "apply"]}],
                 "boundary": {
+                    "probeImage": {
+                        "reference": "example.test/spacesuit-kubernetes-probe",
+                        "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                    },
                     "serviceAccountTokenTtlSeconds": 900,
                     "rules": [{
                         "apiGroup": "core", "resources": ["pods", "services", "configmaps"],

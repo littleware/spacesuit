@@ -30,6 +30,10 @@ use spacesuit_core::{
         HostControlError, Id, Journal, JournalEvent, OwnershipProof, ProviderDisposition,
         TerminalDisposition,
     },
+    kubernetes_targets::{
+        HostPathBase, HostPathSelection, KubernetesTargetDeclaration, compile_kubernetes_targets,
+        kubernetes_target_claims,
+    },
     operations::{
         BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
         DestructiveOperation, DestructivePreview, DurabilityDecision, DurabilityDisposition,
@@ -44,11 +48,14 @@ use spacesuit_core::{
     projections::{
         AuthenticationCapture, AuthenticationIntent, ConfiguredSecretManager, PreparedGitContext,
         PreparedProjectionSet, ProjectionError, SecretBytes, SourceVersion, capture_authentication,
-        compile_projection_manifest, configured_git_context_declarations,
+        capture_kubeconfig, compile_projection_manifest, configured_git_context_declarations,
         prepare_git_context_checkout, prepare_projection_set_with_git_contexts_and_manager,
         projection_target_claims, resolve_declared_forward_secret, resolve_declared_ssh_material,
     },
     workspace::{GitRemoteKind, prepare_workspace},
+};
+use spacesuit_kubernetes_targets::{
+    DockerEnvironmentCommandChannel, KubernetesTargetController, RealizedKubernetesTarget,
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CodexInstallReceipt, ContainerImage,
@@ -90,8 +97,17 @@ pub(crate) struct DockerOperationRecord {
     plan_fingerprint: Digest,
     target: DockerTarget,
     resources: DockerResourceSet,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kubernetes_targets: Vec<RecordedKubernetesTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     authentication_source_version: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RecordedKubernetesTarget {
+    pub(crate) declaration: KubernetesTargetDeclaration,
+    pub(crate) realized: RealizedKubernetesTarget,
 }
 
 impl DockerOperationRecord {
@@ -108,6 +124,7 @@ impl DockerOperationRecord {
             plan_fingerprint,
             target,
             resources,
+            kubernetes_targets: Vec::new(),
             authentication_source_version,
         };
         record.validate()?;
@@ -115,10 +132,33 @@ impl DockerOperationRecord {
     }
 
     fn validate(&self) -> Result<(), HostControlError> {
+        let unique_kubernetes_targets = self
+            .kubernetes_targets
+            .iter()
+            .map(|target| target.declaration.target_id.as_str())
+            .collect::<BTreeSet<_>>()
+            .len()
+            == self.kubernetes_targets.len();
         if self.contract_version != "1.0.0"
             || self.target.fingerprint() != &self.resources.target_fingerprint
             || self.resources.owner_id != self.resources.container_ownership.owner_id
             || self.resources.creation_nonce != self.resources.container_ownership.creation_nonce
+            || !unique_kubernetes_targets
+            || self.kubernetes_targets.iter().any(|target| {
+                target.declaration.plan_fingerprint != self.plan_fingerprint
+                    || target.declaration.source.base != HostPathBase::Absolute
+                    || target
+                        .declaration
+                        .allowed_referenced_roots
+                        .iter()
+                        .any(|root| root.base != HostPathBase::Absolute)
+                    || target.realized.target.target_id != target.declaration.target_id
+                    || target.realized.project_kubeconfig_path != target.declaration.target_path
+                    || target.realized.resources.iter().any(|resource| {
+                        resource.target_id != target.declaration.target_id
+                            || resource.plan_fingerprint != self.plan_fingerprint
+                    })
+            })
         {
             return Err(HostControlError::provider_contract_mismatch());
         }
@@ -137,6 +177,19 @@ impl DockerOperationRecord {
     #[must_use]
     pub(crate) fn resources(&self) -> &DockerResourceSet {
         &self.resources
+    }
+
+    #[must_use]
+    pub(crate) fn kubernetes_targets(&self) -> &[RecordedKubernetesTarget] {
+        &self.kubernetes_targets
+    }
+
+    pub(crate) fn replace_kubernetes_targets(
+        &mut self,
+        targets: Vec<RecordedKubernetesTarget>,
+    ) -> Result<(), HostControlError> {
+        self.kubernetes_targets = targets;
+        self.validate()
     }
 
     pub(crate) fn replace_resources(
@@ -1023,13 +1076,16 @@ pub(crate) fn activate_for_project(
     let observed_at = observed_at.to_string();
     let backend = backend_observations(&configuration, &discovery, &observed_at, &valid_until)?;
     let selector = OperationalSelector::policy_for_project(configuration.project_id())?;
-    let target_claims = projection_target_claims(&configuration)?;
+    let mut target_claims = projection_target_claims(&configuration)?;
+    target_claims.extend(kubernetes_target_claims(&configuration)?);
+    let kubernetes_backend =
+        kubernetes_backend_observations(&configuration, &observed_at, &valid_until)?;
     let plan = compile_resolved_plan(
         &configuration,
         &CompilationInputs {
             selector: &selector,
             backend: &backend,
-            kubernetes_targets_backend: None,
+            kubernetes_targets_backend: kubernetes_backend.as_ref(),
             target_claims: &target_claims,
             reserved_target_claims: &[],
             observed_now: &observed_at,
@@ -1039,6 +1095,8 @@ pub(crate) fn activate_for_project(
             owner_command_consents: &[],
         },
     )?;
+    let mut kubernetes_declarations = compile_kubernetes_targets(&configuration, &plan)?;
+    let host_home = bind_kubernetes_host_paths(&mut kubernetes_declarations, &local_project_root)?;
     let projection_manifest = compile_projection_manifest(&configuration, &plan)?;
     let bound_git_contexts = prepared_git_contexts
         .into_iter()
@@ -1120,6 +1178,17 @@ pub(crate) fn activate_for_project(
     let store = OperationsStore::for_current_user()?;
     let prior_state = store.read_environment(&owner_id, &environment_id)?;
     let prior_operation_record = prior_docker_operation_record(&store, prior_state.as_ref())?;
+    if let Some(prior) = prior_operation_record.as_ref()
+        && !prior.kubernetes_targets.is_empty()
+        && (prior.configuration_digest != *configuration.configuration_digest()
+            || prior.target != target
+            || !same_kubernetes_declarations(&kubernetes_declarations, &prior.kubernetes_targets))
+    {
+        return Err(HostControlError::invalid(
+            "stop the ready environment before changing its active Kubernetes target declaration",
+        )
+        .into());
+    }
     let prior_replaceable_compute = prior_replaceable_compute_ownership(
         prior_state.as_ref(),
         &owner_id,
@@ -1214,30 +1283,112 @@ pub(crate) fn activate_for_project(
             .map_err(provider_failure)?;
     }
 
-    let prior_authentication_source_version = prior_operation_record
+    let prior_kubernetes_targets = prior_operation_record
+        .as_ref()
         .filter(|record| {
             record.configuration_digest == *configuration.configuration_digest()
-                && record.plan_fingerprint == *plan.fingerprint()
+                && record.target == target
+                && same_kubernetes_declarations(
+                    &kubernetes_declarations,
+                    &record.kubernetes_targets,
+                )
+        })
+        .map(|record| record.kubernetes_targets.clone())
+        .unwrap_or_default();
+    let (kubernetes_targets, created_kubernetes_targets) = activate_kubernetes_targets(
+        &mut provider,
+        &resources,
+        &kubernetes_declarations,
+        &local_project_root,
+        host_home.as_deref().unwrap_or(&local_project_root),
+        &prior_kubernetes_targets,
+    )?;
+    let accepted_plan_fingerprint = prior_operation_record
+        .as_ref()
+        .filter(|record| {
+            !prior_kubernetes_targets.is_empty()
+                && kubernetes_targets == prior_kubernetes_targets
+                && record.configuration_digest == *configuration.configuration_digest()
                 && record.target == target
         })
-        .and_then(|record| record.authentication_source_version);
-    let operation_record = DockerOperationRecord::new(
+        .map_or_else(
+            || plan.fingerprint().clone(),
+            |record| record.plan_fingerprint.clone(),
+        );
+
+    let prior_authentication_source_version = prior_operation_record
+        .as_ref()
+        .filter(|record| {
+            record.configuration_digest == *configuration.configuration_digest()
+                && record.plan_fingerprint == accepted_plan_fingerprint
+                && record.target == target
+        })
+        .and_then(|record| record.authentication_source_version.clone());
+    let mut operation_record = DockerOperationRecord::new(
         configuration.configuration_digest().clone(),
-        plan.fingerprint().clone(),
+        accepted_plan_fingerprint.clone(),
         target,
         resources.clone(),
         prior_authentication_source_version,
     )?;
-    let resource_evidence = store_docker_operation_record(&store, &operation_record)?;
+    operation_record.replace_kubernetes_targets(kubernetes_targets)?;
+    let resource_evidence = match store_docker_operation_record(&store, &operation_record) {
+        Ok(evidence) => evidence,
+        Err(error) => {
+            let cleanup = remove_recorded_kubernetes_targets(
+                &mut provider,
+                &resources,
+                &created_kubernetes_targets,
+                &local_project_root,
+                host_home.as_deref().unwrap_or(&local_project_root),
+            );
+            return cleanup.map_or_else(Err, |()| Err(error));
+        }
+    };
 
-    let state = environment_state(
+    let state = match environment_state(
         &discovery,
         &resources,
-        plan.fingerprint().clone(),
-        resource_evidence,
+        accepted_plan_fingerprint,
+        resource_evidence.clone(),
         current_timestamp(),
-    )?;
-    store.write_environment(&state)?;
+    ) {
+        Ok(state) => state,
+        Err(error) => {
+            remove_recorded_kubernetes_targets(
+                &mut provider,
+                &resources,
+                &created_kubernetes_targets,
+                &local_project_root,
+                host_home.as_deref().unwrap_or(&local_project_root),
+            )?;
+            if prior_state
+                .as_ref()
+                .and_then(|state| state.image.as_ref())
+                .is_none_or(|image| image.evidence != resource_evidence)
+            {
+                store.remove_contract_record(&resource_evidence)?;
+            }
+            return Err(error);
+        }
+    };
+    if let Err(error) = store.write_environment(&state) {
+        remove_recorded_kubernetes_targets(
+            &mut provider,
+            &resources,
+            &created_kubernetes_targets,
+            &local_project_root,
+            host_home.as_deref().unwrap_or(&local_project_root),
+        )?;
+        if prior_state
+            .as_ref()
+            .and_then(|state| state.image.as_ref())
+            .is_none_or(|image| image.evidence != resource_evidence)
+        {
+            store.remove_contract_record(&resource_evidence)?;
+        }
+        return Err(error.into());
+    }
     remove_replaced_operation_record(&store, prior_state.as_ref(), &state)?;
 
     Ok(ActiveDockerEnvironment {
@@ -2001,6 +2152,198 @@ fn backend_observations(
     ReferenceProviderSnapshot::new(ProviderKind::Docker, observed_at, valid_until, facts)?
         .into_backend_input()
         .map_err(Into::into)
+}
+
+fn kubernetes_backend_observations(
+    configuration: &ConfigurationDocument,
+    observed_at: &str,
+    valid_until: &str,
+) -> Result<Option<spacesuit_core::configuration::BackendCapabilityInput>, CommandError> {
+    if !configuration.kubernetes_identity_enabled() {
+        return Ok(None);
+    }
+    let evidence = Digest::of_json(&json!({
+        "interface": "IFC-KUBERNETES-TARGETS-ACCESS-001",
+        "contractVersion": "1.0.0",
+        "adapter": env!("CARGO_PKG_VERSION"),
+    }))?;
+    let fact = ReferenceCapabilityFact::new(
+        configuration,
+        "capabilities.kubernetesIdentity",
+        ObservationSupport::Supported,
+        ObservationConsistency::Consistent,
+        ReferenceMechanism::KubernetesTarget,
+        evidence,
+    )?;
+    ReferenceProviderSnapshot::new(
+        ProviderKind::KubernetesTargets,
+        observed_at,
+        valid_until,
+        vec![fact],
+    )?
+    .into_backend_input()
+    .map(Some)
+    .map_err(Into::into)
+}
+
+fn bind_kubernetes_host_paths(
+    declarations: &mut [KubernetesTargetDeclaration],
+    project_root: &Path,
+) -> Result<Option<PathBuf>, CommandError> {
+    if declarations.is_empty() {
+        return Ok(None);
+    }
+    let host_home = dirs::home_dir()
+        .ok_or_else(|| HostControlError::invalid("native user home directory is unavailable"))?;
+    for declaration in declarations {
+        let source = declaration.source.resolve(project_root, &host_home)?;
+        declaration.source = HostPathSelection {
+            base: HostPathBase::Absolute,
+            path: source.to_string_lossy().into_owned(),
+        };
+        declaration.allowed_referenced_roots = declaration
+            .allowed_referenced_roots
+            .iter()
+            .map(|root| {
+                root.resolve(project_root, &host_home)
+                    .map(|path| HostPathSelection {
+                        base: HostPathBase::Absolute,
+                        path: path.to_string_lossy().into_owned(),
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+    }
+    Ok(Some(host_home))
+}
+
+fn same_kubernetes_declarations(
+    current: &[KubernetesTargetDeclaration],
+    recorded: &[RecordedKubernetesTarget],
+) -> bool {
+    current.len() == recorded.len()
+        && current.iter().all(|declaration| {
+            recorded.iter().any(|recorded| {
+                let mut rebound = declaration.clone();
+                rebound.plan_fingerprint = recorded.declaration.plan_fingerprint.clone();
+                rebound == recorded.declaration
+            })
+        })
+}
+
+fn activate_kubernetes_targets(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    declarations: &[KubernetesTargetDeclaration],
+    project_root: &Path,
+    host_home: &Path,
+    prior: &[RecordedKubernetesTarget],
+) -> Result<(Vec<RecordedKubernetesTarget>, Vec<RecordedKubernetesTarget>), CommandError> {
+    for recorded in prior {
+        inspect_recorded_kubernetes_target(provider, resources, recorded, project_root, host_home)?;
+    }
+
+    let mut result = Vec::with_capacity(declarations.len());
+    let mut created = Vec::new();
+    for declaration in declarations {
+        if let Some(recorded) = prior.iter().find(|recorded| {
+            let mut rebound = declaration.clone();
+            rebound.plan_fingerprint = recorded.declaration.plan_fingerprint.clone();
+            rebound == recorded.declaration
+        }) {
+            result.push(recorded.clone());
+            continue;
+        }
+        let recorded = match create_recorded_kubernetes_target(
+            provider,
+            resources,
+            declaration,
+            project_root,
+            host_home,
+        ) {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                return match remove_recorded_kubernetes_targets(
+                    provider,
+                    resources,
+                    &created,
+                    project_root,
+                    host_home,
+                ) {
+                    Ok(()) => Err(error),
+                    Err(cleanup_error) => Err(cleanup_error),
+                };
+            }
+        };
+        created.push(recorded.clone());
+        result.push(recorded);
+    }
+    if result.len() != declarations.len() {
+        remove_recorded_kubernetes_targets(provider, resources, &created, project_root, host_home)?;
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    Ok((result, created))
+}
+
+fn create_recorded_kubernetes_target(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    declaration: &KubernetesTargetDeclaration,
+    project_root: &Path,
+    host_home: &Path,
+) -> Result<RecordedKubernetesTarget, CommandError> {
+    let snapshot = capture_kubeconfig(declaration, project_root, host_home)?;
+    let channel = DockerEnvironmentCommandChannel::new(provider, resources.clone());
+    let mut controller = KubernetesTargetController::new(channel, declaration.clone());
+    let prepared = controller.prepare(snapshot)?;
+    let realized = controller.realize(prepared)?;
+    let recorded = RecordedKubernetesTarget {
+        declaration: declaration.clone(),
+        realized,
+    };
+    Ok(recorded)
+}
+
+fn inspect_recorded_kubernetes_target(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    recorded: &RecordedKubernetesTarget,
+    project_root: &Path,
+    host_home: &Path,
+) -> Result<(), CommandError> {
+    let snapshot = capture_kubeconfig(&recorded.declaration, project_root, host_home)?;
+    let channel = DockerEnvironmentCommandChannel::new(provider, resources.clone());
+    let mut controller = KubernetesTargetController::new(channel, recorded.declaration.clone());
+    let prepared = controller.prepare(snapshot)?;
+    let inspection =
+        controller.inspect(&recorded.realized, &prepared, Timestamp::now().to_string());
+    let discarded = controller.discard(prepared);
+    match (inspection, discarded) {
+        (Ok(_), Ok(())) => Ok(()),
+        (Err(error), Ok(())) => Err(error.into()),
+        _ => Err(
+            spacesuit_core::kubernetes_targets::KubernetesTargetError::partial(
+                "Kubernetes inspection left ambiguous staged controller credentials",
+            )
+            .into(),
+        ),
+    }
+}
+
+pub(crate) fn remove_recorded_kubernetes_targets(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    targets: &[RecordedKubernetesTarget],
+    project_root: &Path,
+    host_home: &Path,
+) -> Result<(), CommandError> {
+    for recorded in targets.iter().rev() {
+        let snapshot = capture_kubeconfig(&recorded.declaration, project_root, host_home)?;
+        let channel = DockerEnvironmentCommandChannel::new(provider, resources.clone());
+        let mut controller = KubernetesTargetController::new(channel, recorded.declaration.clone());
+        let prepared = controller.prepare(snapshot)?;
+        controller.remove(recorded.realized.clone(), prepared)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn invoke_foundation(

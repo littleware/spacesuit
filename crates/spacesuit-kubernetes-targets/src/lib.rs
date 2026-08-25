@@ -5,7 +5,7 @@ mod docker;
 
 use std::fmt;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use spacesuit_core::{
     configuration::Digest,
@@ -33,6 +33,12 @@ pub enum EnvironmentFileAuthority {
     Project,
 }
 
+#[derive(Clone, Copy)]
+enum RbacIdentity<'a> {
+    Project,
+    ServiceAccount(&'a str),
+}
+
 pub trait EnvironmentCommandChannel {
     fn publish_secret_file(
         &mut self,
@@ -56,6 +62,13 @@ pub trait EnvironmentCommandChannel {
     fn file_digest(&mut self, absolute_path: &str) -> Result<Digest, KubernetesTargetError>;
 
     fn execute(
+        &mut self,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+        maximum_output_bytes: usize,
+    ) -> Result<CommandOutput, KubernetesTargetError>;
+
+    fn execute_project(
         &mut self,
         argv: &[String],
         stdin: Option<&[u8]>,
@@ -163,19 +176,19 @@ pub struct PreparedKubernetesTarget {
     project_template: ProjectKubeconfigTemplate,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RealizedKubernetesTarget {
     pub target: ExternalKubernetesTarget,
     pub resources: Vec<KubernetesBoundaryResourceHandle>,
     pub project_kubeconfig_path: String,
-    #[serde(skip)]
     owned_resources: Vec<OwnedBoundaryResource>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct OwnedBoundaryResource {
-    resource: &'static str,
+    resource: String,
     api_version: String,
     kubernetes_kind: String,
     name: String,
@@ -199,10 +212,11 @@ pub struct KubernetesTargetController<C> {
 impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
     #[must_use]
     pub fn new(channel: C, declaration: KubernetesTargetDeclaration) -> Self {
+        let probe_image = Some(declaration.boundary.probe_image.immutable_reference());
         Self {
             channel,
             declaration,
-            probe_image: None,
+            probe_image,
         }
     }
 
@@ -384,7 +398,7 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
             .ok_or_else(|| KubernetesTargetError::tool("prepared kubectl identity is absent"))?
             .path
             .clone();
-        let version = self.server_version(&kubectl, &realized.project_kubeconfig_path)?;
+        let version = self.server_version(&kubectl, &realized.project_kubeconfig_path, true)?;
         if version != controller.observed_server_version {
             return Err(KubernetesTargetError::unresolved(
                 "Kubernetes target identity changed after credential publication",
@@ -494,7 +508,7 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
                 self.create_boundary_object(&kubectl, &prepared.staging_path, manifest)?;
             handles.push(observed.handle);
             created.push(OwnedBoundaryResource {
-                resource: observed.resource,
+                resource: observed.resource.to_owned(),
                 api_version: manifest
                     .value
                     .get("apiVersion")
@@ -594,7 +608,7 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
                     "prepared target has no kubectl tool authorized for API access",
                 )
             })?;
-        let observed_server_version = self.server_version(&kubectl.path, &staging_path)?;
+        let observed_server_version = self.server_version(&kubectl.path, &staging_path, false)?;
         if !self.declaration.version.contains(&observed_server_version) {
             return Err(KubernetesTargetError::unresolved(
                 "Kubernetes server version is outside the configured range",
@@ -698,7 +712,7 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
         kubectl: &str,
         project_kubeconfig: &str,
     ) -> Result<(), KubernetesTargetError> {
-        self.verify_rbac(kubectl, project_kubeconfig, None)
+        self.verify_rbac(kubectl, project_kubeconfig, RbacIdentity::Project)
     }
 
     fn verify_service_account_rbac(
@@ -711,14 +725,18 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
             "system:serviceaccount:{}:{service_account}",
             self.declaration.namespace
         );
-        self.verify_rbac(kubectl, controller_kubeconfig, Some(&impersonation))
+        self.verify_rbac(
+            kubectl,
+            controller_kubeconfig,
+            RbacIdentity::ServiceAccount(&impersonation),
+        )
     }
 
     fn verify_rbac(
         &mut self,
         kubectl: &str,
         kubeconfig: &str,
-        impersonation: Option<&str>,
+        identity: RbacIdentity<'_>,
     ) -> Result<(), KubernetesTargetError> {
         let rules = self.declaration.boundary.rules.clone();
         for rule in &rules {
@@ -735,7 +753,7 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
                         .ok_or_else(|| {
                             KubernetesTargetError::contract("boundary verb is not canonical")
                         })?;
-                    self.expect_can_i(kubectl, kubeconfig, &verb, &resource, true, impersonation)?;
+                    self.expect_can_i(kubectl, kubeconfig, &verb, &resource, true, identity)?;
                 }
             }
         }
@@ -746,7 +764,7 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
             ("create", "networkpolicies.networking.k8s.io"),
             ("get", "nodes"),
         ] {
-            self.expect_can_i(kubectl, kubeconfig, verb, resource, false, impersonation)?;
+            self.expect_can_i(kubectl, kubeconfig, verb, resource, false, identity)?;
         }
         Ok(())
     }
@@ -800,10 +818,10 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
         verb: &str,
         resource: &str,
         expected: bool,
-        impersonation: Option<&str>,
+        identity: RbacIdentity<'_>,
     ) -> Result<(), KubernetesTargetError> {
         let mut operation = Vec::with_capacity(5);
-        if let Some(identity) = impersonation {
+        if let RbacIdentity::ServiceAccount(identity) = identity {
             operation.push(format!("--as={identity}"));
         }
         operation.extend([
@@ -812,11 +830,17 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
             verb.to_owned(),
             resource.to_owned(),
         ]);
-        let output = self.channel.execute(
-            &self.kubectl_argv(kubectl, kubeconfig, operation),
-            None,
-            MAX_COMMAND_OUTPUT_BYTES,
-        )?;
+        let argv = self.kubectl_argv(kubectl, kubeconfig, operation);
+        let output = match identity {
+            RbacIdentity::Project => {
+                self.channel
+                    .execute_project(&argv, None, MAX_COMMAND_OUTPUT_BYTES)?
+            }
+            RbacIdentity::ServiceAccount(_) => {
+                self.channel
+                    .execute(&argv, None, MAX_COMMAND_OUTPUT_BYTES)?
+            }
+        };
         let observed = std::str::from_utf8(output.stdout()).ok().map(str::trim);
         let valid = match (expected, observed) {
             (true, Some("yes")) => output.exit_code() == 0,
@@ -852,7 +876,7 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
         for manifest in &probes {
             let observed = self.create_boundary_object(kubectl, controller_kubeconfig, manifest)?;
             created.push(OwnedBoundaryResource {
-                resource: observed.resource,
+                resource: observed.resource.to_owned(),
                 api_version: manifest
                     .value
                     .get("apiVersion")
@@ -909,7 +933,7 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
             kubectl,
             controller_kubeconfig,
             source,
-            ["/usr/bin/ping", "-c", "1", "-W", "3", &peer_ip],
+            ["ping", "-c", "1", "-W", "3", &peer_ip],
             same_namespace_expected,
         )?;
         self.expect_probe(
@@ -917,7 +941,7 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
             controller_kubeconfig,
             source,
             [
-                "/usr/bin/dig",
+                "dig",
                 "+time=3",
                 "+tries=1",
                 "kubernetes.default.svc.cluster.local",
@@ -936,7 +960,7 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
             controller_kubeconfig,
             source,
             [
-                "/usr/bin/curl",
+                "curl",
                 "--insecure",
                 "--silent",
                 "--show-error",
@@ -1260,12 +1284,16 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
         &mut self,
         kubectl: &str,
         staging_path: &str,
+        as_project: bool,
     ) -> Result<KubernetesVersion, KubernetesTargetError> {
-        let output = self.channel.execute(
-            &self.kubectl_argv(kubectl, staging_path, ["version", "--output=json"]),
-            None,
-            MAX_COMMAND_OUTPUT_BYTES,
-        )?;
+        let argv = self.kubectl_argv(kubectl, staging_path, ["version", "--output=json"]);
+        let output = if as_project {
+            self.channel
+                .execute_project(&argv, None, MAX_COMMAND_OUTPUT_BYTES)?
+        } else {
+            self.channel
+                .execute(&argv, None, MAX_COMMAND_OUTPUT_BYTES)?
+        };
         if output.exit_code() != 0 {
             return Err(KubernetesTargetError::unresolved(
                 "configured Kubernetes API target is unreachable",
@@ -1598,6 +1626,7 @@ mod tests {
     use super::{
         CommandOutput, EnvironmentCommandChannel, EnvironmentFileAuthority,
         KubernetesTargetController, KubernetesTargetError, KubernetesUidDelete,
+        RealizedKubernetesTarget,
     };
 
     #[derive(Default)]
@@ -1606,6 +1635,7 @@ mod tests {
         publications: Vec<(String, EnvironmentFileAuthority)>,
         objects: BTreeMap<(String, String), Value>,
         commands: Vec<Vec<String>>,
+        project_commands: Vec<Vec<String>>,
         uid_deletes: Vec<KubernetesUidDelete>,
         deny_rbac: bool,
         project_credential_visible_during_probe: bool,
@@ -1728,7 +1758,7 @@ mod tests {
             }
             if argv.iter().any(|argument| argument == "exec") {
                 return CommandOutput::new(
-                    if argv.iter().any(|argument| argument == "/usr/bin/curl") {
+                    if argv.iter().any(|argument| argument == "curl") {
                         1
                     } else {
                         0
@@ -1810,6 +1840,16 @@ mod tests {
                 .unwrap(),
                 Vec::new(),
             )
+        }
+
+        fn execute_project(
+            &mut self,
+            argv: &[String],
+            stdin: Option<&[u8]>,
+            maximum_output_bytes: usize,
+        ) -> Result<CommandOutput, KubernetesTargetError> {
+            self.project_commands.push(argv.to_vec());
+            self.execute(argv, stdin, maximum_output_bytes)
         }
 
         fn delete_uid_exact(
@@ -1934,6 +1974,10 @@ mod tests {
                 operations: vec![KubernetesToolOperation::Api],
             }],
             boundary: KubernetesBoundaryPlan {
+                probe_image: spacesuit_core::kubernetes_targets::KubernetesProbeImage {
+                    reference: "example.test/spacesuit-kubernetes-probe".to_owned(),
+                    digest: Digest::of_text("probe-image"),
+                },
                 service_account_token_ttl_seconds: 900,
                 rules: vec![KubernetesBoundaryRule {
                     api_group: "core".to_owned(),
@@ -2047,6 +2091,13 @@ mod tests {
             .unwrap();
         let prepared = controller.prepare(initial_snapshot).unwrap();
         let realized = controller.realize(prepared).unwrap();
+        let serialized = serde_json::to_vec(&realized).unwrap();
+        let restored: RealizedKubernetesTarget = serde_json::from_slice(&serialized).unwrap();
+        assert_eq!(restored, realized);
+        let declaration_serialized = serde_json::to_vec(&controller.declaration).unwrap();
+        let declaration_restored: KubernetesTargetDeclaration =
+            serde_json::from_slice(&declaration_serialized).unwrap();
+        assert_eq!(declaration_restored, controller.declaration);
         assert!(!controller.channel.project_credential_visible_during_probe);
         assert_eq!(
             controller.channel.publications[0].1,
@@ -2074,6 +2125,16 @@ mod tests {
             .unwrap();
         assert_eq!(inspection.resources.len(), 8);
         assert_eq!(inspection.probes.len(), 5);
+        assert!(controller.channel.project_commands.iter().any(|argv| {
+            argv.iter()
+                .any(|value| value == "--kubeconfig=/home/developer/.kube/config")
+                && argv.iter().any(|value| value == "version")
+        }));
+        assert!(controller.channel.project_commands.iter().any(|argv| {
+            argv.iter()
+                .any(|value| value == "--kubeconfig=/home/developer/.kube/config")
+                && argv.iter().any(|value| value == "can-i")
+        }));
         controller.remove(realized, cleanup).unwrap();
         let channel = controller.into_channel();
         assert!(channel.files.is_empty());

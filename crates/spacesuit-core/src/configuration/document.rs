@@ -247,6 +247,14 @@ impl ConfigurationDocument {
             && self.resolved_value["capabilities"]["network"]["enabled"].as_bool() == Some(true)
     }
 
+    /// Whether the external Kubernetes-target capability is explicitly enabled.
+    #[must_use]
+    pub fn kubernetes_identity_enabled(&self) -> bool {
+        self.resolved_value["capabilities"]["enabled"].as_bool() == Some(true)
+            && self.resolved_value["capabilities"]["kubernetesIdentity"]["enabled"].as_bool()
+                == Some(true)
+    }
+
     /// Immutable prebuilt environment image selected by this configuration.
     #[must_use]
     pub fn prebuilt_image(&self) -> Option<(&str, &str)> {

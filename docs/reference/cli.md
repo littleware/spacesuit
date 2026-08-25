@@ -123,10 +123,10 @@ uses independent top-level environments.
 
 ## External Kubernetes targets
 
-`spacesuit k8s-target` is the closed external-target operation family. Its
-actions are `preflight`, `status`, `reconcile`, `inspect`, and `remove`.
-Kubernetes is not an environment backend in v1. Each action is bound to the
-configured target and cannot select an ambient current context or grant route,
+External Kubernetes targets participate in the ordinary lifecycle. `start`
+preflights and realizes every declared target before readiness; `stop` removes
+their exact UID-bound resources before compute stops. Kubernetes is not an
+environment backend in v1, and no ambient current context can grant route,
 credential, RBAC, or cluster authority.
 
 ## Updates

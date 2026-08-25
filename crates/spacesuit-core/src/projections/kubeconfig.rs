@@ -636,10 +636,10 @@ mod tests {
             CredentialProvider, HostPathBase, HostPathSelection, KubernetesBoundaryLimits,
             KubernetesBoundaryNetwork, KubernetesBoundaryPlan, KubernetesBoundaryQuota,
             KubernetesBoundaryRule, KubernetesBoundaryVerb, KubernetesCredentialBinding,
-            KubernetesCredentialMechanism, KubernetesServerIdentity, KubernetesTargetDeclaration,
-            KubernetesTargetKind, KubernetesToolKind, KubernetesToolOperation,
-            KubernetesToolSelection, KubernetesVersion, KubernetesVersionRange,
-            OpaqueCredentialHandle,
+            KubernetesCredentialMechanism, KubernetesProbeImage, KubernetesServerIdentity,
+            KubernetesTargetDeclaration, KubernetesTargetKind, KubernetesToolKind,
+            KubernetesToolOperation, KubernetesToolSelection, KubernetesVersion,
+            KubernetesVersionRange, OpaqueCredentialHandle,
         },
     };
 
@@ -695,6 +695,10 @@ mod tests {
                 operations: vec![KubernetesToolOperation::Api],
             }],
             boundary: KubernetesBoundaryPlan {
+                probe_image: KubernetesProbeImage {
+                    reference: "example.test/spacesuit-kubernetes-probe".to_owned(),
+                    digest: Digest::of_text("probe-image"),
+                },
                 service_account_token_ttl_seconds: 900,
                 rules: vec![KubernetesBoundaryRule {
                     api_group: "core".to_owned(),

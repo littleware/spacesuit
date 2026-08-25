@@ -229,7 +229,7 @@ pub(crate) fn probe_manifests(
                         "name": "probe",
                         "image": image,
                         "imagePullPolicy": "IfNotPresent",
-                        "command": ["/usr/bin/sleep"],
+                        "command": ["sleep"],
                         "args": ["300"],
                         "securityContext": {
                             "allowPrivilegeEscalation": false,

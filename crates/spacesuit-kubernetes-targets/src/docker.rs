@@ -12,7 +12,7 @@ use crate::{
     CommandOutput, EnvironmentCommandChannel, EnvironmentFileAuthority, KubernetesUidDelete,
 };
 
-const PROXY_LIFETIME: &str = "15s";
+const PROXY_LIFETIME: &str = "30s";
 const PROXY_OUTPUT_BOUND: usize = 64 * 1024;
 
 pub struct DockerEnvironmentCommandChannel<'a> {
@@ -104,6 +104,27 @@ impl EnvironmentCommandChannel for DockerEnvironmentCommandChannel<'_> {
         CommandOutput::new(exit_code, result.stdout, result.stderr)
     }
 
+    fn execute_project(
+        &mut self,
+        argv: &[String],
+        stdin: Option<&[u8]>,
+        maximum_output_bytes: usize,
+    ) -> Result<CommandOutput, KubernetesTargetError> {
+        let result = self
+            .provider
+            .run_tty_free_exec(
+                &self.resources,
+                argv,
+                stdin.map(<[u8]>::to_vec),
+                maximum_output_bytes,
+            )
+            .map_err(|_| channel_error("Docker project command failed"))?;
+        let exit_code = result
+            .exit_code
+            .ok_or_else(|| channel_error("Docker project command had no exit status"))?;
+        CommandOutput::new(exit_code, result.stdout, result.stderr)
+    }
+
     fn delete_uid_exact(
         &mut self,
         kubectl: &str,
@@ -183,6 +204,7 @@ impl DockerEnvironmentCommandChannel<'_> {
                 "Docker Kubernetes proxy did not become ready within its bound",
             ));
         }
+        let mut deleted_urls = Vec::with_capacity(requests.len());
         for request in requests {
             let url = format!("http://localhost{}", request.api_path());
             let body = serde_json::to_vec(&json!({
@@ -228,13 +250,16 @@ impl DockerEnvironmentCommandChannel<'_> {
                     "UID-exact Kubernetes boundary cleanup was refused",
                 ));
             }
+            deleted_urls.push(url);
+        }
+        for url in deleted_urls {
             self.wait_until_absent(socket, &url)?;
         }
         Ok(())
     }
 
     fn wait_until_absent(&mut self, socket: &str, url: &str) -> Result<(), KubernetesTargetError> {
-        for _ in 0..30 {
+        for _ in 0..200 {
             let output = self.execute(
                 &curl_argv(
                     socket,
