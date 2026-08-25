@@ -7,7 +7,10 @@ use std::{
 };
 
 use clap::{Args, Subcommand};
-use spacesuit_core::configuration::{ConfigurationDocument, ConfiguredSecretValue};
+use spacesuit_core::{
+    configuration::{ConfigurationDocument, ConfiguredSecretValue, Digest},
+    host_control::HostControlErrorCode,
+};
 use spacesuit_provider_docker::{
     AppServerProcess, DockerFoundationProvider, DockerHostArchitecture,
 };
@@ -769,14 +772,53 @@ fn prepare_radio_runtime() -> Result<PreparedRadioRuntime, CommandError> {
         .into());
     }
     let installed = active.install_codex()?;
+    finish_radio_runtime(active, installed.release, installed.runtime_digest)
+}
+
+fn restore_radio_runtime(
+    accepted_target: &LocalBindingTarget,
+) -> Result<PreparedRadioRuntime, CommandError> {
+    let restored = runtime::restore_accepted_radio_environment(
+        accepted_target.project_id.as_str(),
+        accepted_target.environment_id.as_str(),
+        accepted_target.primary_container_id.as_str(),
+        &accepted_target.plan_fingerprint,
+    )
+    .map_err(map_radio_restore_error)?;
+    finish_radio_runtime(restored.0, restored.1.release, restored.1.runtime_digest)
+}
+
+fn map_radio_restore_error(error: CommandError) -> CommandError {
+    if let CommandError::HostControl(host) = &error
+        && host.code == HostControlErrorCode::BackendFailure
+    {
+        return RadioError::new(
+            RadioErrorCode::ProviderUnavailable,
+            host.retryable,
+            "the accepted Radio environment provider is unavailable",
+        )
+        .into();
+    }
+    RadioError::new(
+        RadioErrorCode::PlanDrift,
+        false,
+        "the accepted Radio environment or plan has changed",
+    )
+    .into()
+}
+
+fn finish_radio_runtime(
+    mut active: runtime::ActiveDockerEnvironment,
+    release: String,
+    runtime_digest: Digest,
+) -> Result<PreparedRadioRuntime, CommandError> {
     let architecture = match active.host_architecture() {
         DockerHostArchitecture::Amd64 => DriverArchitecture::LinuxAmd64,
         DockerHostArchitecture::Arm64 => DriverArchitecture::LinuxArm64,
     };
-    let compatibility =
-        accepted_g1r_compatibility(&installed.release, &installed.runtime_digest, architecture)?;
+    let compatibility = accepted_g1r_compatibility(&release, &runtime_digest, architecture)?;
     let compatibility_digest = compatibility.digest()?;
-    let process = active.start_app_server(installed.runtime_digest)?;
+    let process = active.start_app_server(runtime_digest)?;
     let target = LocalBindingTarget {
         project_id: RadioId::new(active.project_id().as_str())?,
         environment_id: RadioId::new(active.resources.environment_id.as_str())?,
@@ -807,12 +849,21 @@ fn run_bound_service(generation: u64, process_id: u32) -> Result<(), CommandErro
         )
     })?;
 
+    let controller_root = radio_root()?.join("controller");
+    let state_store = RadioStateStore::open(controller_root.join("state"))?;
+    let mut core = state_store.read()?.ok_or_else(|| {
+        RadioError::new(
+            RadioErrorCode::Binding,
+            false,
+            "Radio has not been locally bound to this project",
+        )
+    })?;
     let PreparedRadioRuntime {
         active,
         compatibility,
         process,
         target,
-    } = prepare_radio_runtime()?;
+    } = restore_radio_runtime(&core.binding().target)?;
 
     let mut initial_heartbeat = Instant::now()
         .checked_sub(Duration::from_secs(3))
@@ -830,15 +881,6 @@ fn run_bound_service(generation: u64, process_id: u32) -> Result<(), CommandErro
         .into());
     }
 
-    let controller_root = radio_root()?.join("controller");
-    let state_store = RadioStateStore::open(controller_root.join("state"))?;
-    let mut core = state_store.read()?.ok_or_else(|| {
-        RadioError::new(
-            RadioErrorCode::Binding,
-            false,
-            "Radio has not been locally bound to this project",
-        )
-    })?;
     let binding_id = core.binding().binding_id.clone();
     let content_key_store = OsContentKeyStore::new(&binding_id)?;
     let spool = EncryptedSpool::open(controller_root.join("spool"), &content_key_store, true)?;
@@ -1594,17 +1636,35 @@ mod tests {
     use std::{collections::VecDeque, time::Duration};
 
     use clap::Parser as _;
-    use spacesuit_core::configuration::ConfiguredSecretValue;
+    use spacesuit_core::{configuration::ConfiguredSecretValue, host_control::HostControlError};
     use spacesuit_radio::{
         ProviderHealthState, RadioError, RadioErrorCode, RadioHostConfiguration, RadioId,
         RadioTimestamp,
     };
 
     use super::{
-        ProviderRetryBackoff, provider_health_state, radio_service_lifecycle,
-        resolve_configured_secret, retry_provider_connect,
+        ProviderRetryBackoff, map_radio_restore_error, provider_health_state,
+        radio_service_lifecycle, resolve_configured_secret, retry_provider_connect,
     };
-    use crate::commands::{Cli, Command};
+    use crate::commands::{Cli, Command, CommandError};
+
+    #[test]
+    fn radio_restore_distinguishes_provider_outage_from_plan_drift() {
+        let unavailable = map_radio_restore_error(HostControlError::backend_failure(true).into());
+        let CommandError::Radio(unavailable) = unavailable else {
+            panic!("backend failure must map to a Radio error");
+        };
+        assert_eq!(unavailable.code, RadioErrorCode::ProviderUnavailable);
+        assert!(unavailable.retryable);
+
+        let drift =
+            map_radio_restore_error(HostControlError::invalid("changed accepted state").into());
+        let CommandError::Radio(drift) = drift else {
+            panic!("accepted-state mismatch must map to a Radio error");
+        };
+        assert_eq!(drift.code, RadioErrorCode::PlanDrift);
+        assert!(!drift.retryable);
+    }
 
     #[test]
     fn enable_requires_explicit_handles_and_disclosure() {
