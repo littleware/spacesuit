@@ -13,6 +13,7 @@ use spacesuit_core::{
     backend::{ProviderRequest, ProviderStatus, invoke},
     codex::{GithubReleaseSource, VersionSelector, resolve_official_pair},
     configuration::Digest,
+    environment::ResourceLimits,
     host_control::{AdmissionSupervisor, Id, Journal, WorkloadGate},
     network_control::{
         AddressFamily, AdmissionGatePlan, CanaryResult, CodexEgressRequirement, CodexPairKey,
@@ -915,6 +916,13 @@ fn native_docker_runs_one_exact_environment_private_engine() {
         storage_driver,
         snapshotter,
     )
+    .unwrap()
+    .with_runtime_resources(ResourceLimits {
+        cpu_milli: 750,
+        memory_bytes: 536_870_912,
+        process_limit: 222,
+        storage_bytes: 1_073_741_824,
+    })
     .unwrap();
     let host_engine = if raw_host {
         DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(&target))
@@ -929,6 +937,24 @@ fn native_docker_runs_one_exact_environment_private_engine() {
         "developer",
         PreparedWorkspace::Local(local_plan()),
     )
+    .unwrap()
+    .with_runtime_resources(ResourceLimits {
+        cpu_milli: 1_250,
+        memory_bytes: 805_306_368,
+        process_limit: 321,
+        storage_bytes: 2_147_483_648,
+    })
+    .unwrap()
+    .with_runtime_security(DockerRuntimeSecurityIntent {
+        privileged: true,
+        no_new_privileges: false,
+        capability_add: BTreeSet::new(),
+        capability_drop: BTreeSet::new(),
+        seccomp: DockerSeccompIntent::Unconfined { acknowledged: true },
+        user_namespace: DockerUserNamespaceIntent::RuntimeDefault,
+        host_namespaces: BTreeSet::new(),
+        sys_ptrace: false,
+    })
     .unwrap()
     .with_private_engine(
         &target,

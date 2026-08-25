@@ -5994,6 +5994,9 @@ impl DockerFoundationProvider {
                 "type=tmpfs,dst={PRIVATE_ENGINE_UNUSED_ROOTFUL_DIRECTORY},tmpfs-mode=0700,tmpfs-size=1048576"
             ),
         ]);
+        if let Some(resources) = &engine.plan.runtime_resources {
+            append_runtime_resource_arguments(&mut arguments, resources);
+        }
         append_labels(&mut arguments, &engine.container_labels);
         arguments.extend(strings([
             engine.plan.image.as_str(),
@@ -8174,6 +8177,9 @@ fn private_engine_container_contract_matches(
         && observed
             .host_config
             .is_exact_private_engine(primary_container_name)
+        && observed
+            .host_config
+            .runtime_resources_match(plan.runtime_resources.as_ref())
         && private_engine_mounts_match(&observed.mounts, state_volume_name, socket_volume_name)
 }
 
@@ -10898,6 +10904,13 @@ mod tests {
         .unwrap();
         let engine_plan =
             DockerPrivateEnginePlan::docker_desktop_rootless_dind(engine_image, "overlayfs", None)
+                .unwrap()
+                .with_runtime_resources(ResourceLimits {
+                    cpu_milli: 750,
+                    memory_bytes: 536_870_912,
+                    process_limit: 222,
+                    storage_bytes: 1_073_741_824,
+                })
                 .unwrap();
         let request = ensure_request(PreparedWorkspace::Local(local_plan.clone()))
             .with_private_engine(
@@ -10980,6 +10993,22 @@ mod tests {
             ]
         }));
         assert!(create.windows(2).any(|pair| pair == ["--pull", "never"]));
+        assert!(create.windows(2).any(|pair| pair == ["--cpus", "0.750"]));
+        assert!(
+            create
+                .windows(2)
+                .any(|pair| pair == ["--memory", "536870912"])
+        );
+        assert!(
+            create
+                .windows(2)
+                .any(|pair| pair == ["--pids-limit", "222"])
+        );
+        assert!(
+            create
+                .windows(2)
+                .any(|pair| pair == ["--storage-opt", "size=1073741824"])
+        );
         assert!(!create.iter().any(|argument| argument == "--publish"));
         assert!(
             create

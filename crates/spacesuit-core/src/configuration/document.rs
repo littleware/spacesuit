@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{ConfigurationError, Digest, canonical_json_bytes, schema, semantics, strict_yaml};
-use crate::configuration::error::ErrorCode;
+use crate::{configuration::error::ErrorCode, environment::ResourceLimits};
 
 const MAX_CONFIGURATION_BYTES: usize = 4 * 1024 * 1024;
 
@@ -305,6 +305,23 @@ impl ConfigurationDocument {
             .pointer("/capabilities/engines/private/durability")
             .and_then(Value::as_str)
             .unwrap_or("not-applicable")
+    }
+
+    /// Effective private-engine resource limits after hierarchical suppression.
+    #[must_use]
+    pub fn private_engine_resources(&self) -> Option<ResourceLimits> {
+        if self.private_engine_access() != "allow" {
+            return None;
+        }
+        Some(
+            serde_json::from_value(
+                self.resolved_value
+                    .pointer("/capabilities/engines/private/resources")
+                    .cloned()
+                    .expect("an allowed private engine has validated resources"),
+            )
+            .expect("schema validation guarantees the private-engine resource shape"),
+        )
     }
 
     /// Effective runtime security with the restrictive baseline materialized.
@@ -733,7 +750,21 @@ mod tests {
         let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
         assert_eq!(document.host_engine_access(), "deny");
         assert_eq!(document.private_engine_access(), "deny");
+        assert!(document.private_engine_resources().is_none());
         assert!(document.runtime_security().no_new_privileges);
+    }
+
+    #[test]
+    fn effective_private_engine_resources_are_typed() {
+        let schema: serde_json::Value = serde_json::from_str(super::super::PUBLIC_SCHEMA).unwrap();
+        let value = schema["$defs"]["ConfigurationDocument"]["examples"][1].clone();
+        let document =
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let resources = document.private_engine_resources().unwrap();
+        assert_eq!(resources.cpu_milli, 2_000);
+        assert_eq!(resources.memory_bytes, 2_147_483_648);
+        assert_eq!(resources.process_limit, 512);
+        assert_eq!(resources.storage_bytes, 21_474_836_480);
     }
 
     #[test]
