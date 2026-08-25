@@ -79,6 +79,48 @@ pub fn compile_projection_manifest(
     })
 }
 
+/// Resolve only the configured authentication source against an already
+/// accepted environment plan identity. This performs no source-byte read and
+/// grants nothing; callers must separately prove the configuration digest is
+/// the one recorded for that accepted plan before materialization.
+pub fn configured_authentication_intent(
+    configuration: &ConfigurationDocument,
+    plan_fingerprint: Digest,
+) -> Result<Option<AuthenticationIntent>, ProjectionError> {
+    derive(configuration)?
+        .authentication
+        .map(|declaration| resolve_authentication(declaration, plan_fingerprint))
+        .transpose()
+}
+
+/// Reconstruct the projection manifest for the exact configuration digest
+/// retained with an accepted environment record. This is intentionally
+/// narrower than plan compilation: it cannot accept configuration drift or
+/// introduce target claims that were not part of that unchanged document.
+pub fn compile_recorded_projection_manifest(
+    configuration: &ConfigurationDocument,
+    plan_fingerprint: Digest,
+    recorded_configuration_digest: &Digest,
+) -> Result<ProjectionManifest, ProjectionError> {
+    if configuration.configuration_digest() != recorded_configuration_digest {
+        return Err(ProjectionError::contract(
+            "the recorded plan does not bind the selected configuration",
+        ));
+    }
+    let derived = derive(configuration)?;
+    let authentication = derived
+        .authentication
+        .map(|declaration| resolve_authentication(declaration, plan_fingerprint.clone()))
+        .transpose()?;
+    Ok(ProjectionManifest {
+        plan_fingerprint,
+        runtime_user: runtime_user(configuration.resolved_value())?.to_owned(),
+        descriptors: derived.descriptors,
+        declarations: derived.declarations,
+        authentication,
+    })
+}
+
 fn derive(configuration: &ConfigurationDocument) -> Result<DerivedConfiguration, ProjectionError> {
     let value = configuration.resolved_value();
     let mut derived = DerivedConfiguration {

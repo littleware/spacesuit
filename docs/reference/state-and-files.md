@@ -49,6 +49,10 @@ storage, but the host journal records immutable receipts. Secret material and
 the Radio content-encryption key use the current user's OS-protected credential
 store and are not mixed with caches, project files, or ordinary logs.
 
+The host operations root retains bounded, digest-addressed typed provider
+records referenced by environment state. Lifecycle mutations reuse only those
+verified records; they never infer ownership from a resource name or label.
+
 ## Managed workspace boundary
 
 `/workspace` is either an independent clone of the configured HTTPS/SSH remote

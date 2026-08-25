@@ -1,0 +1,654 @@
+use std::path::PathBuf;
+
+use clap::{Args, Subcommand, ValueEnum};
+use jiff::Timestamp;
+use serde::Serialize;
+use serde_json::json;
+use spacesuit_core::{
+    backend::ProviderFailure,
+    configuration::{ConfigurationDocument, Digest},
+    host_control::{
+        HostControlError, Id, Journal, JournalEvent, ProviderDisposition, TerminalDisposition,
+    },
+    operations::{EnvironmentStateRecord, LifecycleState, OperationsStore},
+    projections::{
+        AuthenticationCapture, AuthenticationWarning, ProjectionFile, capture_authentication,
+        compile_recorded_projection_manifest, configured_authentication_intent,
+        inspect_authentication_source, prepare_generated_projection_files,
+    },
+};
+use spacesuit_provider_docker::{DockerFoundationProvider, DockerFoundationRequest};
+
+use crate::commands::{
+    CommandError,
+    runtime::{
+        DockerOperationRecord, invoke_foundation, load_docker_operation_record,
+        persist_docker_operation_state, provider_failure, workspace_response,
+    },
+};
+
+use super::selected_state;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+enum OperationFormat {
+    #[default]
+    Human,
+    Json,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct ListCommand {
+    /// Select one project from a configuration; omit all selectors for global scope.
+    #[arg(long, value_parser = crate::commands::native_path::parse, conflicts_with = "project")]
+    config: Option<PathBuf>,
+
+    /// Select one recorded project ID; omit all selectors for global scope.
+    #[arg(long, conflicts_with = "config")]
+    project: Option<String>,
+
+    #[arg(long, value_enum, default_value_t = OperationFormat::Human)]
+    format: OperationFormat,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedEnvironment {
+    environment_id: Id,
+    lifecycle: LifecycleState,
+    updated_at: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedProject {
+    project_id: Id,
+    environments: Vec<ListedEnvironment>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListReport {
+    schema: &'static str,
+    scope: &'static str,
+    projects: Vec<ListedProject>,
+}
+
+impl ListCommand {
+    pub fn run(self) -> Result<(), HostControlError> {
+        let store = OperationsStore::for_current_user()?;
+        let (scope, project_ids) = match (self.config, self.project) {
+            (None, None) => ("global", store.project_ids()?),
+            (Some(config), None) => (
+                "project",
+                vec![Id::new(
+                    ConfigurationDocument::from_path(config)
+                        .map_err(|_| {
+                            HostControlError::invalid(
+                                "list could not read a valid selected project configuration",
+                            )
+                        })?
+                        .project_id(),
+                )?],
+            ),
+            (None, Some(project)) => ("project", vec![Id::new(project)?]),
+            (Some(_), Some(_)) => unreachable!("clap rejects conflicting project selectors"),
+        };
+        let mut projects = Vec::new();
+        for project_id in project_ids {
+            let mut environments = Vec::new();
+            for environment_id in store.environment_ids(&project_id)? {
+                let state = store
+                    .read_environment(&project_id, &environment_id)?
+                    .ok_or_else(|| {
+                        HostControlError::invalid(
+                            "listed environment state disappeared during inspection",
+                        )
+                    })?;
+                environments.push(ListedEnvironment {
+                    environment_id,
+                    lifecycle: state.lifecycle,
+                    updated_at: state.updated_at,
+                });
+            }
+            projects.push(ListedProject {
+                project_id,
+                environments,
+            });
+        }
+        let report = ListReport {
+            schema: "spacesuit.list/v1",
+            scope,
+            projects,
+        };
+        match self.format {
+            OperationFormat::Json => print_json(&report),
+            OperationFormat::Human => {
+                if report.projects.is_empty() {
+                    println!("no recorded projects");
+                }
+                for project in report.projects {
+                    println!("project {}", project.project_id);
+                    for environment in project.environments {
+                        println!(
+                            "  environment {} lifecycle={:?} updated={}",
+                            environment.environment_id,
+                            environment.lifecycle,
+                            environment.updated_at
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Args)]
+struct EnvironmentSelection {
+    #[arg(
+        long,
+        default_value = "spacesuit.yaml",
+        value_parser = crate::commands::native_path::parse
+    )]
+    config: PathBuf,
+    #[arg(long)]
+    project: Option<String>,
+    #[arg(long)]
+    environment: Option<String>,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct StopCommand {
+    #[command(flatten)]
+    selection: EnvironmentSelection,
+    #[arg(long, value_enum, default_value_t = OperationFormat::Human)]
+    format: OperationFormat,
+}
+
+impl StopCommand {
+    pub fn run(self) -> Result<(), CommandError> {
+        let (store, mut state) = selected_environment(&self.selection)?;
+        if !matches!(
+            state.lifecycle,
+            LifecycleState::Ready | LifecycleState::Stopped
+        ) {
+            return Err(HostControlError::invalid(
+                "stop requires a ready or already stopped owned environment",
+            )
+            .into());
+        }
+        let mut record = load_docker_operation_record(&store, &state)?;
+        let mut provider = DockerFoundationProvider::new(record.target().clone());
+        let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+        let intent = Digest::of_json(&json!({
+            "kind": "stop-workspace",
+            "planFingerprint": record.plan_fingerprint(),
+            "resources": record.resources(),
+        }))?;
+        let resources = workspace_response(invoke_foundation(
+            &mut provider,
+            &mut journal,
+            "stop-workspace",
+            intent,
+            DockerFoundationRequest::Stop(record.resources().clone()),
+        )?)?;
+        if resources.running {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        record.replace_resources(resources)?;
+        persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Stopped)?;
+        match self.format {
+            OperationFormat::Human => println!(
+                "environment {} stopped; durable workspace and Codex session retained",
+                state.environment_id
+            ),
+            OperationFormat::Json => print_json(&json!({
+                "schema": "spacesuit.stop/v1",
+                "projectId": state.project_id,
+                "environmentId": state.environment_id,
+                "lifecycle": "stopped",
+            })),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct SyncCommand {
+    #[command(flatten)]
+    selection: EnvironmentSelection,
+    #[arg(long, value_enum, default_value_t = OperationFormat::Human)]
+    format: OperationFormat,
+}
+
+impl SyncCommand {
+    pub fn run(self) -> Result<(), CommandError> {
+        let (store, mut state) = selected_environment(&self.selection)?;
+        require_ready(&state)?;
+        let record = load_docker_operation_record(&store, &state)?;
+        let configuration = selected_configuration(&self.selection.config, &state, &record)?;
+        let manifest = compile_recorded_projection_manifest(
+            &configuration,
+            record.plan_fingerprint().clone(),
+            record.configuration_digest(),
+        )?;
+        let files = prepare_generated_projection_files(manifest)?;
+        let mut provider = DockerFoundationProvider::new(record.target().clone());
+        let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+        let mut receipts = Vec::with_capacity(files.len());
+        for file in files {
+            let intent = projection_publish_intent(&state, &file)?;
+            receipts.push(journaled_provider_mutation(
+                &mut journal,
+                "sync-generated",
+                intent,
+                || provider.publish_projection_file(record.resources(), file),
+            )?);
+        }
+        persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)?;
+        match self.format {
+            OperationFormat::Human => {
+                println!("synchronized {} generated projection(s)", receipts.len())
+            }
+            OperationFormat::Json => print_json(&json!({
+                "schema": "spacesuit.sync/v1",
+                "projectId": state.project_id,
+                "environmentId": state.environment_id,
+                "receipts": receipts,
+            })),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct AuthCommand {
+    #[command(subcommand)]
+    action: AuthAction,
+}
+
+#[derive(Clone, Debug, Subcommand)]
+enum AuthAction {
+    /// Inspect configured source availability without reading its bytes.
+    Status(AuthStatusCommand),
+    /// Atomically refresh the selected environment's configured auth projection.
+    Refresh(AuthRefreshCommand),
+}
+
+impl AuthCommand {
+    pub fn run(self) -> Result<(), CommandError> {
+        match self.action {
+            AuthAction::Status(command) => command.run(),
+            AuthAction::Refresh(command) => command.run(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Args)]
+struct AuthStatusCommand {
+    /// Inspect global scope without reading project configuration.
+    #[arg(long, conflicts_with_all = ["config", "project", "environment"])]
+    global: bool,
+    #[arg(
+        long,
+        default_value = "spacesuit.yaml",
+        value_parser = crate::commands::native_path::parse
+    )]
+    config: PathBuf,
+    #[arg(long)]
+    project: Option<String>,
+    #[arg(long)]
+    environment: Option<String>,
+    #[arg(long, value_enum, default_value_t = OperationFormat::Human)]
+    format: OperationFormat,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthStatusReport {
+    schema: &'static str,
+    scope: &'static str,
+    project_id: Option<Id>,
+    environment_id: Option<Id>,
+    configured: bool,
+    source_state: Option<&'static str>,
+    warning: Option<AuthenticationWarning>,
+}
+
+impl AuthStatusCommand {
+    fn run(self) -> Result<(), CommandError> {
+        let report = if self.global {
+            AuthStatusReport {
+                schema: "spacesuit.auth-status/v1",
+                scope: "global",
+                project_id: None,
+                environment_id: None,
+                configured: false,
+                source_state: None,
+                warning: None,
+            }
+        } else {
+            let configuration = ConfigurationDocument::from_path(&self.config)?;
+            let configured_project = Id::new(configuration.project_id())?;
+            if let Some(project) = &self.project
+                && Id::new(project.clone())? != configured_project
+            {
+                return Err(HostControlError::invalid(
+                    "authentication status project does not match its configuration",
+                )
+                .into());
+            }
+            let (scope, environment_id, plan_fingerprint) = if self.environment.is_some() {
+                let (_store, state) =
+                    selected_state(&self.config, &self.project, &self.environment)?;
+                (
+                    "environment",
+                    Some(state.environment_id),
+                    state
+                        .plan_fingerprint
+                        .unwrap_or_else(|| Digest::of_text("authentication-status-without-plan")),
+                )
+            } else {
+                (
+                    "project",
+                    None,
+                    Digest::of_text("authentication-status-without-plan"),
+                )
+            };
+            let intent = configured_authentication_intent(&configuration, plan_fingerprint)?;
+            let (configured, source_state, warning) = match intent {
+                None => (false, None, None),
+                Some(intent) => match inspect_authentication_source(&intent) {
+                    Ok(()) => (true, Some("available"), None),
+                    Err(warning) => (true, Some("unavailable"), Some(warning)),
+                },
+            };
+            AuthStatusReport {
+                schema: "spacesuit.auth-status/v1",
+                scope,
+                project_id: Some(configured_project),
+                environment_id,
+                configured,
+                source_state,
+                warning,
+            }
+        };
+        match self.format {
+            OperationFormat::Json => print_json(&report),
+            OperationFormat::Human => {
+                println!(
+                    "authentication scope={} configured={} source={} warning={:?}",
+                    report.scope,
+                    report.configured,
+                    report.source_state.unwrap_or("not-selected"),
+                    report.warning
+                )
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Args)]
+struct AuthRefreshCommand {
+    #[command(flatten)]
+    selection: EnvironmentSelection,
+    #[arg(long, value_enum, default_value_t = OperationFormat::Human)]
+    format: OperationFormat,
+}
+
+impl AuthRefreshCommand {
+    fn run(self) -> Result<(), CommandError> {
+        let (store, mut state) = selected_environment(&self.selection)?;
+        require_ready(&state)?;
+        let mut record = load_docker_operation_record(&store, &state)?;
+        let configuration = selected_configuration(&self.selection.config, &state, &record)?;
+        let intent =
+            configured_authentication_intent(&configuration, record.plan_fingerprint().clone())?
+                .ok_or_else(|| {
+                    HostControlError::invalid(
+                        "the accepted configuration has no authentication projection",
+                    )
+                })?;
+        let intent_digest = Digest::of_json(&json!({
+            "kind": "refresh-authentication",
+            "projectId": state.project_id,
+            "environmentId": state.environment_id,
+            "planFingerprint": record.plan_fingerprint(),
+            "projectionId": intent.projection_id(),
+            "targetClaimIdDigest": intent.target_claim_id_digest(),
+        }))?;
+        let prior = record.authentication_source_version()?;
+        match capture_authentication(intent, prior) {
+            AuthenticationCapture::Unavailable(decision) => {
+                match self.format {
+                    OperationFormat::Json => print_json(&json!({
+                        "schema": "spacesuit.auth-refresh/v1",
+                        "projectId": state.project_id,
+                        "environmentId": state.environment_id,
+                        "decision": decision,
+                    })),
+                    OperationFormat::Human => {
+                        println!("authentication source unavailable; no target was changed")
+                    }
+                }
+                Ok(())
+            }
+            AuthenticationCapture::Available(snapshot) => {
+                let source_version = snapshot.source_version().clone();
+                let mut provider = DockerFoundationProvider::new(record.target().clone());
+                let mut journal =
+                    store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+                let materialization = journaled_provider_mutation(
+                    &mut journal,
+                    "refresh-authentication",
+                    intent_digest,
+                    || provider.publish_codex_authentication(record.resources(), snapshot),
+                )?;
+                record.set_authentication_source_version(&source_version);
+                persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)?;
+                match self.format {
+                    OperationFormat::Json => print_json(&json!({
+                        "schema": "spacesuit.auth-refresh/v1",
+                        "projectId": state.project_id,
+                        "environmentId": state.environment_id,
+                        "materialization": materialization,
+                    })),
+                    OperationFormat::Human => {
+                        println!("authentication projection refreshed atomically")
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+fn selected_environment(
+    selection: &EnvironmentSelection,
+) -> Result<(OperationsStore, EnvironmentStateRecord), CommandError> {
+    if selection.environment.is_some() {
+        return selected_state(
+            &selection.config,
+            &selection.project,
+            &selection.environment,
+        )
+        .map_err(Into::into);
+    }
+    let configuration = ConfigurationDocument::from_path(&selection.config)?;
+    let project_id = Id::new(configuration.project_id())?;
+    if let Some(selected) = &selection.project
+        && Id::new(selected.clone())? != project_id
+    {
+        return Err(
+            HostControlError::invalid("selected project does not match its configuration").into(),
+        );
+    }
+    let store = OperationsStore::for_current_user()?;
+    let mut matches = Vec::new();
+    for environment_id in store.environment_ids(&project_id)? {
+        let Some(state) = store.read_environment(&project_id, &environment_id)? else {
+            continue;
+        };
+        if state
+            .image
+            .as_ref()
+            .is_none_or(|image| image.evidence.record_type.as_str() != "docker-operation-record")
+        {
+            continue;
+        }
+        let record = load_docker_operation_record(&store, &state)?;
+        if record.configuration_digest() == configuration.configuration_digest() {
+            matches.push(state);
+        }
+    }
+    match matches.as_slice() {
+        [only] => Ok((store, only.clone())),
+        [] => Err(HostControlError::invalid(
+            "no recorded environment matches the selected configuration; run start first or select --environment",
+        )
+        .into()),
+        _ => Err(HostControlError::invalid(
+            "more than one environment matches the selected configuration; select --environment",
+        )
+        .into()),
+    }
+}
+
+fn selected_configuration(
+    path: &PathBuf,
+    state: &EnvironmentStateRecord,
+    record: &DockerOperationRecord,
+) -> Result<ConfigurationDocument, CommandError> {
+    let configuration = ConfigurationDocument::from_path(path)?;
+    if configuration.project_id() != state.project_id.as_str()
+        || configuration.configuration_digest() != record.configuration_digest()
+    {
+        return Err(HostControlError::invalid(
+            "the selected configuration is not the environment's accepted configuration",
+        )
+        .into());
+    }
+    Ok(configuration)
+}
+
+fn require_ready(state: &EnvironmentStateRecord) -> Result<(), CommandError> {
+    if state.lifecycle != LifecycleState::Ready {
+        Err(HostControlError::invalid("operation requires a ready environment").into())
+    } else {
+        Ok(())
+    }
+}
+
+fn projection_publish_intent(
+    state: &EnvironmentStateRecord,
+    file: &ProjectionFile,
+) -> Result<Digest, CommandError> {
+    Digest::of_json(&json!({
+        "kind": "sync-generated-projection",
+        "projectId": state.project_id,
+        "environmentId": state.environment_id,
+        "planFingerprint": state.plan_fingerprint,
+        "projectionId": file.projection_id(),
+        "targetPath": file.target_path(),
+        "permissions": file.permissions(),
+        "integrityDigest": file.integrity_digest(),
+    }))
+    .map_err(Into::into)
+}
+
+fn journaled_provider_mutation<T: Serialize>(
+    journal: &mut Journal,
+    kind: &str,
+    intent_digest: Digest,
+    mutation: impl FnOnce() -> Result<T, ProviderFailure>,
+) -> Result<T, CommandError> {
+    let operation_id = Id::new(format!("{kind}-{}", journal.records().len()))?;
+    let idempotency_key = Id::new(format!("{operation_id}-key"))?;
+    journal.append(
+        Timestamp::now().to_string(),
+        JournalEvent::Intent {
+            operation_id: operation_id.clone(),
+            idempotency_key,
+            intent_digest,
+        },
+    )?;
+    match mutation() {
+        Ok(receipt) => {
+            let receipt_digest =
+                Digest::of_json(&serde_json::to_value(&receipt).map_err(|_| {
+                    HostControlError::invalid("provider receipt could not be serialized")
+                })?)?;
+            journal.append(
+                Timestamp::now().to_string(),
+                JournalEvent::ProviderObserved {
+                    operation_id: operation_id.clone(),
+                    disposition: ProviderDisposition::Succeeded,
+                    receipt_digest: Some(receipt_digest),
+                },
+            )?;
+            journal.append(
+                Timestamp::now().to_string(),
+                JournalEvent::Terminal {
+                    operation_id,
+                    disposition: TerminalDisposition::Succeeded,
+                },
+            )?;
+            Ok(receipt)
+        }
+        Err(failure) => {
+            let provider_disposition = if failure.may_have_mutated {
+                ProviderDisposition::Partial
+            } else {
+                ProviderDisposition::Failed
+            };
+            let terminal_disposition = if failure.may_have_mutated {
+                TerminalDisposition::Partial
+            } else {
+                TerminalDisposition::Failed
+            };
+            journal.append(
+                Timestamp::now().to_string(),
+                JournalEvent::ProviderObserved {
+                    operation_id: operation_id.clone(),
+                    disposition: provider_disposition,
+                    receipt_digest: None,
+                },
+            )?;
+            journal.append(
+                Timestamp::now().to_string(),
+                JournalEvent::Terminal {
+                    operation_id,
+                    disposition: terminal_disposition,
+                },
+            )?;
+            Err(provider_failure(failure))
+        }
+    }
+}
+
+fn print_json(value: &impl Serialize) {
+    println!(
+        "{}",
+        serde_json::to_string(value).expect("validated operation output always serializes")
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use crate::commands::Cli;
+
+    #[test]
+    fn ordinary_project_operations_are_registered_without_token_arguments() {
+        assert!(Cli::try_parse_from(["spacesuit", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["spacesuit", "stop"]).is_ok());
+        assert!(Cli::try_parse_from(["spacesuit", "sync"]).is_ok());
+        assert!(Cli::try_parse_from(["spacesuit", "auth", "status"]).is_ok());
+        assert!(Cli::try_parse_from(["spacesuit", "auth", "refresh"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["spacesuit", "auth", "refresh", "--token", "sentinel"]).is_err()
+        );
+    }
+}

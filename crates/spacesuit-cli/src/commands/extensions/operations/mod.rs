@@ -652,7 +652,7 @@ fn diagnostic_snapshot(
     Ok(snapshot)
 }
 
-fn selected_state(
+pub(super) fn selected_state(
     config: &PathBuf,
     project: &Option<String>,
     environment: &Option<String>,
@@ -809,3 +809,6 @@ mod tests {
         );
     }
 }
+mod project;
+
+pub use project::{AuthCommand, ListCommand, StopCommand, SyncCommand};

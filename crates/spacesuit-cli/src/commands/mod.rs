@@ -58,6 +58,14 @@ enum Command {
     Policy(extensions::policy::PolicyCommand),
     /// Report the selected environment's observed compatibility.
     Status(extensions::operations::StatusCommand),
+    /// List known project and environment records without starting a backend.
+    List(extensions::operations::ListCommand),
+    /// Stop selected compute while retaining declared durable state.
+    Stop(extensions::operations::StopCommand),
+    /// Refresh only eligible generated project projections.
+    Sync(extensions::operations::SyncCommand),
+    /// Inspect or refresh configured Codex authentication projections.
+    Auth(extensions::operations::AuthCommand),
     /// Inspect prerequisites or create an explicitly consented local diagnostic bundle.
     Doctor(extensions::operations::DoctorCommand),
     /// Read bounded metadata-only controller records.
@@ -96,6 +104,10 @@ impl Cli {
             Command::Exec(command) => command.run(),
             Command::Policy(command) => command.run(),
             Command::Status(command) => command.run().map_err(Into::into),
+            Command::List(command) => command.run().map_err(Into::into),
+            Command::Stop(command) => command.run(),
+            Command::Sync(command) => command.run(),
+            Command::Auth(command) => command.run(),
             Command::Doctor(command) => command.run().map_err(Into::into),
             Command::Logs(command) => command.run().map_err(Into::into),
             Command::Recover(command) => command.run().map_err(Into::into),
@@ -124,6 +136,10 @@ impl Cli {
             | Command::Exec(_)
             | Command::Policy(_)
             | Command::Status(_)
+            | Command::List(_)
+            | Command::Stop(_)
+            | Command::Sync(_)
+            | Command::Auth(_)
             | Command::Doctor(_)
             | Command::Logs(_)
             | Command::Recover(_)

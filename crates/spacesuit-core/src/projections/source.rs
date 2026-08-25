@@ -13,6 +13,31 @@ use super::{
 
 const MAX_AUTHENTICATION_BYTES: usize = 16 * 1024 * 1024;
 
+/// Inspect whether the selected authentication source is a bounded readable
+/// regular file without reading or returning any of its bytes.
+pub fn inspect_authentication_source(
+    intent: &AuthenticationIntent,
+) -> Result<(), AuthenticationWarning> {
+    let path_metadata = inspect_selected_path(&intent.source_path)?;
+    if !path_metadata.is_file() {
+        return Err(AuthenticationWarning::UnsafeSource);
+    }
+    if path_metadata.len() == 0 {
+        return Err(AuthenticationWarning::Empty);
+    }
+    if path_metadata.len() > MAX_AUTHENTICATION_BYTES as u64 {
+        return Err(AuthenticationWarning::Oversized);
+    }
+    let file = open_without_reparse(&intent.source_path)?;
+    let opened = file
+        .metadata()
+        .map_err(|_| AuthenticationWarning::Unreadable)?;
+    if !opened.is_file() || identity(&path_metadata) != identity(&opened) {
+        return Err(AuthenticationWarning::Unstable);
+    }
+    Ok(())
+}
+
 /// Capture one stable, bounded, opaque official Codex authentication file.
 /// Every source failure is represented by the prior-or-none decision and no
 /// partial or empty value is returned.
@@ -232,10 +257,11 @@ mod tests {
 
     use zeroize::Zeroizing;
 
-    use super::{MAX_AUTHENTICATION_BYTES, read_stable_with_hook};
+    use super::{MAX_AUTHENTICATION_BYTES, inspect_authentication_source, read_stable_with_hook};
     use crate::{
-        host_control::test_support::TestDirectory,
-        projections::{AuthenticationWarning, SecretBytes},
+        configuration::Digest,
+        host_control::{Id, test_support::TestDirectory},
+        projections::{AuthenticationIntent, AuthenticationWarning, SecretBytes},
     };
 
     fn source_test_directory() -> TestDirectory {
@@ -250,6 +276,26 @@ mod tests {
         let secret = read_stable_with_hook(&source, true, || {}).unwrap();
         assert_eq!(secret.len(), 13);
         assert_eq!(format!("{secret:?}"), "SecretBytes([REDACTED])");
+    }
+
+    #[test]
+    fn metadata_only_status_distinguishes_available_and_empty_sources() {
+        let directory = source_test_directory();
+        let source = directory.path().join("auth.json");
+        fs::write(&source, b"opaque-canary").unwrap();
+        let intent = AuthenticationIntent {
+            projection_id: Id::new("codex-owner").unwrap(),
+            plan_fingerprint: Digest::of_text("plan"),
+            target_claim_id_digest: Digest::of_text("claim"),
+            source_path: source.clone(),
+            target_path: "/home/developer/.codex/auth.json".to_owned(),
+        };
+        inspect_authentication_source(&intent).unwrap();
+        fs::write(source, b"").unwrap();
+        assert_eq!(
+            inspect_authentication_source(&intent).unwrap_err(),
+            AuthenticationWarning::Empty
+        );
     }
 
     #[test]

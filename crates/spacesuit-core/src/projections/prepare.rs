@@ -387,6 +387,58 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
     })
 }
 
+/// Prepare only generated project projections for an explicit sync. Copied
+/// inputs, mounts, context trees, credentials, and runtime environment
+/// bindings are deliberately not read or republished by this path.
+pub fn prepare_generated_projection_files(
+    manifest: ProjectionManifest,
+) -> Result<Vec<ProjectionFile>, ProjectionError> {
+    let ProjectionManifest {
+        plan_fingerprint: _,
+        runtime_user,
+        descriptors,
+        declarations,
+        authentication: _,
+    } = manifest;
+    let mut ignored_environment = Vec::new();
+    let mut substitutions = BTreeMap::<String, Zeroizing<String>>::new();
+    for declaration in &declarations {
+        match declaration {
+            ProjectionDeclaration::Environment(value) => prepare_environment_value(
+                value,
+                &descriptors,
+                &mut ignored_environment,
+                &mut substitutions,
+            )?,
+            ProjectionDeclaration::Context(value)
+                if value.get("kind").and_then(Value::as_str) == Some("environment") =>
+            {
+                prepare_environment_context(
+                    value,
+                    &descriptors,
+                    &mut ignored_environment,
+                    &mut substitutions,
+                )?;
+            }
+            _ => {}
+        }
+    }
+    let mut files = Vec::new();
+    for declaration in declarations {
+        if let ProjectionDeclaration::Generated(value) = declaration {
+            prepare_generated(
+                &value,
+                &runtime_user,
+                &descriptors,
+                &substitutions,
+                &mut files,
+            )?;
+        }
+    }
+    files.sort_by(|left, right| left.target_path.cmp(&right.target_path));
+    Ok(files)
+}
+
 /// Select one exact controller-fetched Git checkout and its owner-declared
 /// local overlays. The result is immutable in memory and must later be bound
 /// to the plan compiled from its returned resolution.
@@ -1698,12 +1750,18 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        PROJECT_INSTRUCTIONS_PATH, PROJECT_INSTRUCTIONS_REFERENCE, ROOT_INSTRUCTIONS_PATH,
-        compose_project_instructions, prepare_git_context_checkout, push_file, render_toml,
+        PROJECT_INSTRUCTIONS_PATH, PROJECT_INSTRUCTIONS_REFERENCE, ProjectionDeclaration,
+        ROOT_INSTRUCTIONS_PATH, compose_project_instructions, prepare_generated_projection_files,
+        prepare_git_context_checkout, push_file, render_toml,
         resolve_ssh_material_from_declaration, wildcard_matches,
     };
     use crate::{
-        configuration::Digest, host_control::test_support::TestDirectory, projections::SecretBytes,
+        configuration::Digest,
+        host_control::test_support::TestDirectory,
+        projections::{
+            ProjectionDescriptor, ProjectionManifest, ProjectionSourceKind,
+            ProjectionTargetMechanism, SecretBytes,
+        },
     };
 
     #[test]
@@ -1713,6 +1771,54 @@ mod tests {
         assert!(!wildcard_matches("review/**", "other/a.md"));
         assert!(wildcard_matches("*.md", "AGENTS.md"));
         assert!(!wildcard_matches("*.md", "nested/AGENTS.md"));
+    }
+
+    #[test]
+    fn explicit_sync_prepares_generated_files_without_reading_copied_sources() {
+        let generated_claim = Digest::of_text("generated-claim");
+        let copied_claim = Digest::of_text("copied-claim");
+        let manifest = ProjectionManifest {
+            plan_fingerprint: Digest::of_text("plan"),
+            runtime_user: "developer".to_owned(),
+            descriptors: vec![
+                ProjectionDescriptor {
+                    id: "generated-marker".to_owned(),
+                    source: ProjectionSourceKind::Generated,
+                    mechanism: ProjectionTargetMechanism::Generate,
+                    target_claim_id_digests: vec![generated_claim],
+                },
+                ProjectionDescriptor {
+                    id: "copied-marker".to_owned(),
+                    source: ProjectionSourceKind::HostPath,
+                    mechanism: ProjectionTargetMechanism::Copy,
+                    target_claim_id_digests: vec![copied_claim],
+                },
+            ],
+            declarations: vec![
+                ProjectionDeclaration::Copied(json!({
+                    "id": "copied-marker",
+                    "source": {"base": "absolute", "path": "/unavailable-source"},
+                    "target": {"base": "workspace", "path": "copied"},
+                    "permissions": "0644"
+                })),
+                ProjectionDeclaration::Generated(json!({
+                    "id": "generated-marker",
+                    "content": "generated-complete\n",
+                    "target": {"base": "workspace", "path": "generated"},
+                    "permissions": "0644",
+                    "substitutions": []
+                })),
+            ],
+            authentication: None,
+        };
+
+        let mut files = prepare_generated_projection_files(manifest).unwrap();
+        assert_eq!(files.len(), 1);
+        let file = files.pop().unwrap();
+        assert_eq!(file.target_path(), "/workspace/generated");
+        file.try_clone_content()
+            .unwrap()
+            .expose(|content| assert_eq!(content, b"generated-complete\n"));
     }
 
     #[test]
