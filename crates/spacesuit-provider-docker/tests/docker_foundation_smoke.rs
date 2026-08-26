@@ -1728,8 +1728,10 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
         DockerFoundationRequest::Start(resources),
     ));
 
-    let cache_root = temporary.join("codex-cache");
-    fs::create_dir(&cache_root).unwrap();
+    let cache_root = std::env::var_os("SPACESUIT_WP006_CODEX_CACHE_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| temporary.join("codex-cache"));
+    fs::create_dir_all(&cache_root).unwrap();
     let selector = VersionSelector::parse(&version).unwrap();
     let mut release_source = GithubReleaseSource::new(&cache_root).unwrap();
     let pair_started = Instant::now();

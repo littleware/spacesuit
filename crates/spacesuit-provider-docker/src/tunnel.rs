@@ -19,6 +19,7 @@ use spacesuit_core::{codex::ArgumentPassthrough, configuration::Digest, process:
 use tungstenite::{
     Error as WebSocketError, Message, accept_hdr_with_config,
     client::client_with_config,
+    error::ProtocolError,
     handshake::server::{ErrorResponse, Request, Response},
     http::StatusCode,
     protocol::WebSocketConfig,
@@ -316,16 +317,19 @@ fn bridge(
                     break;
                 }
                 Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
-                    websocket
-                        .flush()
-                        .map_err(|_| transport_error("Remote control frame failed"))?;
+                    if let Err(error) = websocket.flush() {
+                        if remote_client_disconnected(&error) {
+                            break;
+                        }
+                        return Err(transport_error("Remote control frame failed"));
+                    }
                 }
                 Err(WebSocketError::Io(error))
                     if matches!(
                         error.kind(),
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) => {}
-                Err(WebSocketError::ConnectionClosed | WebSocketError::AlreadyClosed) => break,
+                Err(error) if remote_client_disconnected(&error) => break,
                 Err(_) => return Err(transport_error("Remote WebSocket stream failed")),
             }
             if connection
@@ -361,15 +365,23 @@ fn forward_server_frames(
                 require_bounded_frame(text.len())?;
                 let message = normalize_server_metadata(text.as_str(), host_workspace)?
                     .map_or(Message::Text(text), |text| Message::Text(text.into()));
-                websocket
-                    .send(message)
-                    .map_err(|_| transport_error("Remote WebSocket send failed"))?;
+                if let Err(error) = websocket.send(message) {
+                    return if remote_client_disconnected(&error) {
+                        Ok(ForwardState::Closed)
+                    } else {
+                        Err(transport_error("Remote WebSocket send failed"))
+                    };
+                }
             }
             Ok(Message::Binary(value)) => {
                 require_bounded_frame(value.len())?;
-                websocket
-                    .send(Message::Binary(value))
-                    .map_err(|_| transport_error("Remote WebSocket send failed"))?;
+                if let Err(error) = websocket.send(Message::Binary(value)) {
+                    return if remote_client_disconnected(&error) {
+                        Ok(ForwardState::Closed)
+                    } else {
+                        Err(transport_error("Remote WebSocket send failed"))
+                    };
+                }
             }
             Ok(Message::Close(frame)) => {
                 let _ = websocket.close(frame);
@@ -687,6 +699,21 @@ fn websocket_config() -> WebSocketConfig {
         .max_frame_size(Some(MAX_FRAME_BYTES))
 }
 
+fn remote_client_disconnected(error: &WebSocketError) -> bool {
+    match error {
+        WebSocketError::ConnectionClosed | WebSocketError::AlreadyClosed => true,
+        WebSocketError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => true,
+        WebSocketError::Io(error) => matches!(
+            error.kind(),
+            io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::BrokenPipe
+                | io::ErrorKind::UnexpectedEof
+        ),
+        _ => false,
+    }
+}
+
 fn drain(mut input: impl Read) {
     let mut buffer = [0_u8; 8192];
     while input.read(&mut buffer).is_ok_and(|count| count != 0) {}
@@ -735,9 +762,11 @@ fn integrity_error(message: &'static str) -> CodexError {
 mod tests {
     use super::{
         constant_time_equal, generate_token, normalize_client_metadata, normalize_server_metadata,
+        remote_client_disconnected,
     };
     use spacesuit_core::codex::CodexErrorCode;
-    use std::path::Path;
+    use std::{io, path::Path};
+    use tungstenite::{Error as WebSocketError, error::ProtocolError};
 
     #[test]
     fn authentication_tokens_are_high_entropy_and_not_reused() {
@@ -748,6 +777,24 @@ mod tests {
         assert_ne!(first, second);
         assert!(constant_time_equal(first.as_bytes(), first.as_bytes()));
         assert!(!constant_time_equal(first.as_bytes(), second.as_bytes()));
+    }
+
+    #[test]
+    fn abrupt_remote_client_disconnects_remain_connection_local() {
+        for error in [
+            WebSocketError::ConnectionClosed,
+            WebSocketError::AlreadyClosed,
+            WebSocketError::Protocol(ProtocolError::ResetWithoutClosingHandshake),
+            WebSocketError::Io(io::Error::from(io::ErrorKind::ConnectionAborted)),
+            WebSocketError::Io(io::Error::from(io::ErrorKind::ConnectionReset)),
+            WebSocketError::Io(io::Error::from(io::ErrorKind::BrokenPipe)),
+            WebSocketError::Io(io::Error::from(io::ErrorKind::UnexpectedEof)),
+        ] {
+            assert!(remote_client_disconnected(&error));
+        }
+        assert!(!remote_client_disconnected(&WebSocketError::Io(
+            io::Error::from(io::ErrorKind::PermissionDenied),
+        )));
     }
 
     #[test]
