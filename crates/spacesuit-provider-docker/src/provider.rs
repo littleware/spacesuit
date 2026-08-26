@@ -3851,30 +3851,43 @@ impl DockerFoundationProvider {
         match processes.as_slice() {
             [] => {}
             [process] if process.socket_path == socket_path => {
-                self.container_exec(
+                let expected = process.clone();
+                let _signal = self.container_exec(
                     &resources,
-                    "root",
+                    resources.runtime_user.as_str(),
                     ["kill", "-TERM", process.pid.to_string().as_str()],
                     true,
-                )?;
-                let deadline = Instant::now() + Duration::from_secs(5);
-                while Instant::now() < deadline {
-                    if self.observe_codex_processes(&resources)?.is_empty() {
-                        break;
+                );
+                let remaining = self.wait_for_app_server_exit(&resources, &expected)?;
+                match remaining.as_slice() {
+                    [] => {}
+                    [remaining] if remaining == &expected => {
+                        let _signal = self.container_exec(
+                            &resources,
+                            resources.runtime_user.as_str(),
+                            ["kill", "-KILL", process.pid.to_string().as_str()],
+                            true,
+                        );
+                        match self
+                            .wait_for_app_server_exit(&resources, &expected)?
+                            .as_slice()
+                        {
+                            [] => {}
+                            [remaining] if remaining == &expected => return Err(uncertain()),
+                            _ => {
+                                return Ok(Handled::rejected(
+                                    FoundationRejectionCode::DkrProcessConflict,
+                                    "app-server stop observed a different or additional process",
+                                ));
+                            }
+                        }
                     }
-                    thread::sleep(Duration::from_millis(100));
-                }
-                let remaining = self.observe_codex_processes(&resources)?;
-                if !remaining.is_empty() {
-                    self.container_exec(
-                        &resources,
-                        "root",
-                        ["kill", "-KILL", process.pid.to_string().as_str()],
-                        true,
-                    )?;
-                }
-                if !self.observe_codex_processes(&resources)?.is_empty() {
-                    return Err(uncertain());
+                    _ => {
+                        return Ok(Handled::rejected(
+                            FoundationRejectionCode::DkrProcessConflict,
+                            "app-server stop observed a different or additional process",
+                        ));
+                    }
                 }
             }
             _ => {
@@ -3899,6 +3912,23 @@ impl DockerFoundationProvider {
             running: false,
             runtime_digest: request.runtime_digest,
         }))
+    }
+
+    fn wait_for_app_server_exit(
+        &mut self,
+        resources: &DockerResourceSet,
+        expected: &ObservedAppServer,
+    ) -> Result<Vec<ObservedAppServer>, ProviderFailure> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let observed = self.observe_codex_processes(resources)?;
+            if !matches!(observed.as_slice(), [remaining] if remaining == expected)
+                || Instant::now() >= deadline
+            {
+                return Ok(observed);
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
     }
 
     fn owned_running_resources(
