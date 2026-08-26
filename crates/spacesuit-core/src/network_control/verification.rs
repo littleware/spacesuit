@@ -15,10 +15,9 @@ use crate::{
 use super::{
     ContainmentDisqualifyingGrant, ContainmentEligibilityDisposition, DataPlaneFailureMode,
     DirectUpstreamRouting, EnforcementPlacement, GovernedOrigin, HostnameRouting,
-    LocalSingleContainerTopology, ManagedRouteSetCanaryReport, NetworkError, NetworkErrorCode,
-    NetworkId, NetworkPolicyPlan, NetworkProvider, OriginClass, OriginIdentityBinding,
-    PolicyServicePlanPlacement, RealizedPublication, RuntimeAdmission, Timestamp, TlsHandling,
-    UnmatchedTrafficDisposition,
+    LocalSingleContainerTopology, NetworkError, NetworkErrorCode, NetworkId, NetworkPolicyPlan,
+    NetworkProvider, OriginClass, OriginIdentityBinding, PolicyServicePlanPlacement,
+    RealizedPublication, Timestamp, TlsHandling, UnmatchedTrafficDisposition,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -529,7 +528,6 @@ pub struct NetworkVerificationInputs<'a> {
     pub receipt: &'a NetworkReceipt,
     pub health: &'a NetworkHealth,
     pub probes: Vec<OriginProbeResult>,
-    pub canary_report: &'a ManagedRouteSetCanaryReport,
     pub external_evidence_id: Id,
     pub verification_id: Id,
     pub completed_at: Timestamp,
@@ -629,18 +627,7 @@ pub fn verify_network_containment(
             blocking.insert(ContainmentBlockingReason::AlternateChannelUnverifiable);
         }
     }
-    let managed = policy.input.codex_egress.managed_value().ok_or_else(|| {
-        NetworkError::route_set(
-            "/codexEgress",
-            "network admission requires a managed Codex route-set",
-        )
-    })?;
-    if inputs
-        .canary_report
-        .validate_for(&policy.policy_id, &policy.input.plan_fingerprint, managed)
-        .is_err()
-        || inputs.canary_report.runtime_admission != RuntimeAdmission::Allowed
-    {
+    if policy.input.codex_egress.routes().is_empty() {
         blocking.insert(ContainmentBlockingReason::AllowProbeFailed);
     }
 
@@ -741,7 +728,6 @@ pub struct NetworkVerification {
     pub plan_fingerprint: Digest,
     pub probes: Vec<OriginProbeResult>,
     pub tls_end_to_end_verified: bool,
-    pub managed_route_set_canary_report_id: Id,
     pub containment: PolicyContainmentVerification,
     pub admission_decision: NetworkAdmissionDecision,
     pub verdict: NetworkVerificationVerdict,
@@ -753,19 +739,17 @@ impl NetworkVerification {
         policy: &NetworkPolicyPlan,
         receipt: &NetworkReceipt,
         probes: Vec<OriginProbeResult>,
-        canary_report: &ManagedRouteSetCanaryReport,
         containment: PolicyContainmentVerification,
         decided_at: Timestamp,
     ) -> Result<Self, NetworkError> {
         policy.validate()?;
         receipt.validate_for(policy)?;
-        let managed = policy.input.codex_egress.managed_value().ok_or_else(|| {
-            NetworkError::route_set(
+        if policy.input.codex_egress.routes().is_empty() {
+            return Err(NetworkError::active_endpoint(
                 "/codexEgress",
-                "verified admission requires the managed Codex route-set",
-            )
-        })?;
-        canary_report.validate_for(&policy.policy_id, &policy.input.plan_fingerprint, managed)?;
+                "verified admission requires exact active Codex routes",
+            ));
+        }
         let probe_verdict = verify_probe_suite(&policy.input.governed_origins, &probes)?;
         if !matches!(
             containment.disposition,
@@ -833,13 +817,12 @@ impl NetworkVerification {
             && probe_verdict.allow == VerificationCoverage::Passed
             && probe_verdict.deny == VerificationCoverage::Passed
             && probe_verdict.alternate_authority == VerificationCoverage::Passed
-            && canary_report.runtime_admission == RuntimeAdmission::Allowed
             && containment.completed_at.parsed() <= decided_at.parsed()
             && decided_at.parsed() < containment.valid_until.parsed();
         if !exact {
             return Err(NetworkError::unverifiable(
                 "/networkVerification",
-                "verification, receipt, probes, canaries, or admission epoch do not match",
+                "verification, receipt, probes, active routes, or admission epoch do not match",
             ));
         }
         let decision = NetworkAdmissionDecision {
@@ -869,7 +852,6 @@ impl NetworkVerification {
             plan_fingerprint: policy.input.plan_fingerprint.clone(),
             probes,
             tls_end_to_end_verified: true,
-            managed_route_set_canary_report_id: canary_report.report_id.clone().try_into()?,
             containment,
             admission_decision: decision,
             verdict: NetworkVerificationVerdict::Verified,

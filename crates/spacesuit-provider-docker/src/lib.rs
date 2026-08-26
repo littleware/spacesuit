@@ -21,7 +21,9 @@ pub use contract::{
     FoundationRejection, FoundationRejectionCode, InstallCodexRequest, NetworkAdmissionEvidence,
     RemoveWorkspaceRequest, UncredentialedNetworkProbe,
 };
-pub use environment_build::{DockerProjectImage, DockerProjectImageBuilder};
+pub use environment_build::{
+    DockerNetworkHelperImageBuilder, DockerProjectImage, DockerProjectImageBuilder,
+};
 pub use provider::{
     DockerFoundationProvider, DockerProxyConnection, DockerResultFile,
     local_interface_inventory_digest,

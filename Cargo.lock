@@ -1536,6 +1536,7 @@ dependencies = [
  "tar",
  "unicode-normalization",
  "ureq",
+ "url",
  "zeroize",
 ]
 

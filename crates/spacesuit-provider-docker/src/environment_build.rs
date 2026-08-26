@@ -17,6 +17,8 @@ use crate::{ContainerImage, DockerTarget};
 
 const BUILD_PLAN_LABEL: &str = "io.github.littleware.spacesuit.build-plan";
 const BUILD_ID_LABEL: &str = "io.github.littleware.spacesuit.build-id";
+const NETWORK_HELPER_LABEL: &str = "io.github.littleware.spacesuit.network-helper";
+const NETWORK_HELPER_DOCKERFILE: &str = include_str!("../../../images/network-helper/Dockerfile");
 const MAXIMUM_OUTPUT_BYTES: u64 = 1024 * 1024;
 const BUILD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
@@ -119,6 +121,137 @@ impl DockerProjectImage {
 pub struct DockerProjectImageBuilder {
     target: DockerTarget,
     runner: Box<dyn DockerBuildRunner>,
+}
+
+/// Builds or reuses the small immutable helper used only to install and
+/// inspect the primary container's network-namespace rules.
+pub struct DockerNetworkHelperImageBuilder {
+    target: DockerTarget,
+    runner: Box<dyn DockerBuildRunner>,
+}
+
+impl DockerNetworkHelperImageBuilder {
+    #[must_use]
+    pub fn new(target: DockerTarget) -> Self {
+        Self {
+            target,
+            runner: Box::new(NativeDockerBuildRunner),
+        }
+    }
+
+    pub fn build(&mut self, platform: Platform) -> Result<ContainerImage, EnvironmentError> {
+        let helper_digest = Digest::of_text(&format!(
+            "network-helper-v1\n{}\n{NETWORK_HELPER_DOCKERFILE}",
+            platform.as_str()
+        ));
+        let reference = format!(
+            "spacesuit-network-helper:{}",
+            helper_digest
+                .as_str()
+                .strip_prefix("sha256:")
+                .expect("a digest always has its algorithm prefix")
+        );
+        let current_directory = std::env::current_dir().map_err(|_| {
+            build_error(
+                "/network/helperImage",
+                "the native working directory is unavailable",
+            )
+        })?;
+        let inspected = self.inspect(&current_directory, &reference)?;
+        if inspected.exit_code == Some(0) {
+            let inspection = parse_single_inspection(&inspected.stdout)?;
+            return network_helper_image(&inspection, None, platform, &helper_digest);
+        }
+
+        let context = NetworkHelperBuildContext::create(NETWORK_HELPER_DOCKERFILE)?;
+        let arguments =
+            network_helper_build_arguments(&self.target, platform, &helper_digest, &reference);
+        let output = self.runner.run(&context.path, &arguments).map_err(|_| {
+            build_error(
+                "/network/helperImage",
+                "Docker BuildKit execution failed for the network helper",
+            )
+        })?;
+        if output.exit_code != Some(0) {
+            return Err(build_error(
+                "/network/helperImage",
+                "Docker BuildKit rejected the network helper image build",
+            ));
+        }
+        let image_id = parse_image_id(&output.stdout)?;
+        let inspected = self.inspect(&context.path, &reference)?;
+        if inspected.exit_code != Some(0) {
+            return Err(build_error(
+                "/network/helperImage",
+                "the built network helper image is unavailable",
+            ));
+        }
+        let inspection = parse_single_inspection(&inspected.stdout)?;
+        network_helper_image(&inspection, Some(&image_id), platform, &helper_digest)
+    }
+
+    fn inspect(
+        &mut self,
+        current_directory: &Path,
+        image: &str,
+    ) -> Result<CommandOutput, EnvironmentError> {
+        self.runner
+            .run(
+                current_directory,
+                &strings([
+                    "--context",
+                    self.target.context(),
+                    "image",
+                    "inspect",
+                    image,
+                ]),
+            )
+            .map_err(|_| {
+                build_error(
+                    "/network/helperImage",
+                    "network helper image inspection could not be executed",
+                )
+            })
+    }
+}
+
+struct NetworkHelperBuildContext {
+    path: std::path::PathBuf,
+}
+
+impl NetworkHelperBuildContext {
+    fn create(dockerfile: &str) -> Result<Self, EnvironmentError> {
+        let nonce = Digest::of_text(&format!(
+            "{}:{}",
+            std::process::id(),
+            jiff::Timestamp::now()
+        ));
+        let path = std::env::temp_dir().join(format!(
+            "spacesuit-network-helper-{}",
+            &nonce.as_str()[7..31]
+        ));
+        fs::create_dir(&path).map_err(|_| {
+            build_error(
+                "/network/helperImage",
+                "a temporary network helper build context could not be created",
+            )
+        })?;
+        if fs::write(path.join("Dockerfile"), dockerfile.as_bytes()).is_err() {
+            let _ = fs::remove_dir(&path);
+            return Err(build_error(
+                "/network/helperImage",
+                "the embedded network helper Dockerfile could not be materialized",
+            ));
+        }
+        Ok(Self { path })
+    }
+}
+
+impl Drop for NetworkHelperBuildContext {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.path.join("Dockerfile"));
+        let _ = fs::remove_dir(&self.path);
+    }
 }
 
 impl DockerProjectImageBuilder {
@@ -349,6 +482,36 @@ fn build_arguments(
     arguments
 }
 
+fn network_helper_build_arguments(
+    target: &DockerTarget,
+    platform: Platform,
+    helper_digest: &Digest,
+    reference: &str,
+) -> Vec<String> {
+    let mut arguments = strings([
+        "--context",
+        target.context(),
+        "buildx",
+        "build",
+        "--quiet",
+        "--load",
+        "--platform",
+        platform.as_str(),
+        "--file",
+        "Dockerfile",
+        "--provenance=mode=max",
+        "--sbom=true",
+        "--tag",
+        reference,
+    ]);
+    arguments.extend([
+        "--label".to_owned(),
+        format!("{NETWORK_HELPER_LABEL}={helper_digest}"),
+        ".".to_owned(),
+    ]);
+    arguments
+}
+
 fn local_build_reference(build_plan_digest: &Digest) -> String {
     format!(
         "spacesuit-project-build:{}",
@@ -398,6 +561,37 @@ fn inspection_matches(
                     .get(BUILD_ID_LABEL)
                     .is_some_and(|value| value == plan.build_id())
         })
+}
+
+fn network_helper_image(
+    inspection: &DockerImageInspection,
+    expected_image_id: Option<&str>,
+    platform: Platform,
+    helper_digest: &Digest,
+) -> Result<ContainerImage, EnvironmentError> {
+    let expected_architecture = match platform {
+        Platform::LinuxAmd64 => "amd64",
+        Platform::LinuxArm64 => "arm64",
+    };
+    let matches = expected_image_id.is_none_or(|expected| inspection.id == expected)
+        && Digest::try_from(inspection.id.clone()).is_ok()
+        && inspection.operating_system == "linux"
+        && inspection.architecture == expected_architecture
+        && inspection.config.labels.as_ref().is_some_and(|labels| {
+            labels.get(NETWORK_HELPER_LABEL) == Some(&helper_digest.to_string())
+        });
+    if !matches {
+        return Err(build_error(
+            "/network/helperImage",
+            "the network helper image does not match its embedded source and platform",
+        ));
+    }
+    ContainerImage::new(inspection.id.clone()).map_err(|_| {
+        build_error(
+            "/network/helperImage",
+            "the network helper image has an invalid immutable identity",
+        )
+    })
 }
 
 fn project_image(
@@ -491,7 +685,7 @@ mod tests {
 
     use super::{
         BUILD_ID_LABEL, BUILD_PLAN_LABEL, CommandOutput, DockerBuildRunner,
-        DockerProjectImageBuilder, local_build_reference,
+        DockerNetworkHelperImageBuilder, DockerProjectImageBuilder, local_build_reference,
     };
     use crate::{
         CapturedExecRequest, DockerCleanupScope, DockerFoundationProvider, DockerFoundationRequest,
@@ -567,6 +761,19 @@ mod tests {
 
     fn target() -> DockerTarget {
         DockerTarget::new(DockerProduct::DockerDesktop, "desktop-linux").unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires SPACESUIT_WP010_DOCKER_CONTEXT"]
+    fn native_network_helper_build_returns_an_immutable_local_image() {
+        let context = std::env::var("SPACESUIT_WP010_DOCKER_CONTEXT")
+            .expect("SPACESUIT_WP010_DOCKER_CONTEXT is required");
+        let target = DockerTarget::new(DockerProduct::DockerDesktop, context).unwrap();
+        let image = DockerNetworkHelperImageBuilder::new(target)
+            .build(Platform::LinuxAmd64)
+            .unwrap();
+        assert!(image.as_str().starts_with("sha256:"));
+        println!("network_helper_image={}", image.as_str());
     }
 
     #[test]

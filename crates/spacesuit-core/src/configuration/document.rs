@@ -247,6 +247,12 @@ impl ConfigurationDocument {
             && self.resolved_value["capabilities"]["network"]["enabled"].as_bool() == Some(true)
     }
 
+    /// Whether the primary workspace must be acquired from a remote repository.
+    #[must_use]
+    pub fn workspace_is_remote(&self) -> bool {
+        self.resolved_value["workspace"]["mode"].as_str() == Some("remote")
+    }
+
     /// Immutable prebuilt environment image selected by this configuration.
     #[must_use]
     pub fn prebuilt_image(&self) -> Option<(&str, &str)> {
@@ -337,17 +343,6 @@ impl ConfigurationDocument {
         };
         serde_json::from_value(value)
             .expect("schema validation guarantees the runtime-security shape")
-    }
-
-    /// Whether a deferred private-registry realization was effectively requested.
-    #[must_use]
-    pub fn private_registries_requested(&self) -> bool {
-        self.private_engine_access() == "allow"
-            && self
-                .resolved_value
-                .pointer("/capabilities/engines/private/registries/enabled")
-                .and_then(Value::as_bool)
-                == Some(true)
     }
 
     /// Whether a deferred GPU realization was effectively requested.
@@ -583,6 +578,7 @@ mod tests {
         assert_eq!(document.schema_version(), "1");
         assert_eq!(document.project_id(), "example-local");
         assert!(!document.network_control_enabled());
+        assert!(!document.workspace_is_remote());
     }
 
     #[test]

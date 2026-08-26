@@ -23,17 +23,17 @@ use spacesuit_core::{
     configuration::Digest,
     environment::ResourceLimits,
     host_control::{
-        AdmissionEvidence, AdmissionGateState, AdmissionPermit, AdmissionSupervisor,
-        CurrentAdmissionContext, Id, InstallerDisposition, Journal,
-        NetworkNamespaceAdmissionBinding, OwnershipProof, WorkloadNetworkAuthority,
-        require_exact_ownership,
+        AdmissionDisposition, AdmissionEvidence, AdmissionGateState, AdmissionPermit,
+        AdmissionSupervisor, CurrentAdmissionContext, Id, InstallerDisposition, Journal,
+        NamespaceChangeDisposition, NetworkAdmissionDecision, NetworkNamespaceAdmissionBinding,
+        OwnershipProof, WorkloadNetworkAuthority, require_exact_ownership,
     },
     network_control::{
-        ContainmentDisposition, DataPlaneFailureMode, Destination, DirectUpstreamRouting,
+        ContainmentDisposition, DataPlaneFailureMode, Destination, DirectUpstreamRouting, DnsName,
         EnforcementPlacement, GatewayTransport, HostPolicyServiceHealth, HostnameRouting,
-        IpAddress, NetworkId, NetworkProvider, NetworkReceipt, NetworkRoute, NetworkVerification,
-        NetworkVerificationVerdict, PolicyServicePlanPlacement, PublicationProtocol,
-        RealizedPublication, TlsHandling,
+        IpAddress, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkReceipt, NetworkRoute,
+        NetworkVerification, NetworkVerificationVerdict, PolicyServicePlanPlacement,
+        PublicationProtocol, RealizedPublication, TlsHandling,
     },
     process::{
         CancellationToken, NativeCommand, NativeProcessOutcome, NativeProcessTermination,
@@ -450,6 +450,21 @@ fn pending_timestamp(
     value.as_str().parse().map_err(|_| provider_contract())
 }
 
+fn declared_dns_destination(policy: &NetworkPolicyPlan, destination: &DnsName) -> bool {
+    policy.input.routes.iter().any(|route| {
+        matches!(
+            route,
+            NetworkRoute::Transport(route)
+                if matches!(&route.destination, Destination::DnsName { value } if value == destination)
+        )
+    }) || policy
+        .input
+        .codex_egress
+        .routes()
+        .iter()
+        .any(|route| &route.destination_dns_name == destination)
+}
+
 fn start_admission_heartbeat(
     target: &DockerTarget,
     container_name: &str,
@@ -692,6 +707,160 @@ impl DockerFoundationProvider {
             return Err(provider_contract());
         }
 
+        let observed = self.verify_pending_network_state(&pending, networked)?;
+        self.activate_network_admission(
+            operation_id,
+            networked,
+            observed,
+            verification.plan_fingerprint.clone(),
+            verification.verification_id.clone(),
+            verification.admission_decision.clone(),
+            now,
+            service_health,
+            supervisor,
+            journal,
+        )
+    }
+
+    /// Open the normal runtime gate from fresh provider observations and a
+    /// small live allow/deny screen. This deliberately makes no release-level
+    /// conformance claim; the exhaustive verification API remains separate.
+    pub fn open_operational_network_admission(
+        &mut self,
+        operation_id: Id,
+        networked: &DockerNetworkedWorkspace,
+        service_health: HostPolicyServiceHealth,
+        supervisor: &mut AdmissionSupervisor,
+        journal: &mut Journal,
+    ) -> Result<(), ProviderFailure> {
+        let Some(pending) = self
+            .pending_network_admissions
+            .get(&networked.resources.container_name)
+            .cloned()
+        else {
+            return Err(provider_contract());
+        };
+        if pending.workspace != *networked
+            || self
+                .active_network_admissions
+                .contains_key(&networked.resources.container_name)
+            || !service_health.is_healthy()
+        {
+            return Err(provider_contract());
+        }
+        pending
+            .request
+            .plans
+            .policy
+            .validate()
+            .map_err(|_| provider_contract())?;
+        networked
+            .receipt
+            .validate_for(&pending.request.plans.policy)
+            .map_err(|_| provider_contract())?;
+
+        let active_routes = pending.request.plans.policy.input.codex_egress.routes();
+        if active_routes.is_empty() {
+            return Err(provider_contract());
+        }
+        for route in active_routes {
+            let result = self.run_uncredentialed_network_probe(
+                networked,
+                UncredentialedNetworkProbe::ManagedTlsAt(
+                    route.destination_dns_name.clone(),
+                    route.port,
+                ),
+            )?;
+            if result.exit_code != Some(0) {
+                return Err(provider_contract());
+            }
+        }
+
+        let denied_name = [
+            "denied.spacesuit.invalid",
+            "blocked.spacesuit.invalid",
+            "unlisted.spacesuit.invalid",
+        ]
+        .into_iter()
+        .map(|value| spacesuit_core::network_control::DnsName::new(value).expect("static DNS name"))
+        .find(|candidate| !declared_dns_destination(&pending.request.plans.policy, candidate))
+        .ok_or_else(provider_contract)?;
+        let denied = self.run_uncredentialed_network_probe(
+            networked,
+            UncredentialedNetworkProbe::DeniedDns(denied_name),
+        )?;
+        if denied.exit_code == Some(0) {
+            return Err(provider_contract());
+        }
+        if !pending.request.plans.policy.input.routes.iter().any(|route| {
+            matches!(
+                route,
+                NetworkRoute::Transport(route)
+                    if matches!(route.destination, Destination::Ip { .. } | Destination::Cidr { .. })
+            )
+        }) {
+            let denied = self.run_uncredentialed_network_probe(
+                networked,
+                UncredentialedNetworkProbe::DeniedTlsAddress(
+                    IpAddress::parse("ipv4", "1.1.1.1").expect("static IP address"),
+                ),
+            )?;
+            if denied.exit_code == Some(0) {
+                return Err(provider_contract());
+            }
+        }
+        if !service_health.is_healthy() {
+            return Err(provider_contract());
+        }
+
+        let observed = self.verify_pending_network_state(&pending, networked)?;
+        let now = Timestamp::now();
+        let check_digest = digest_json(&json!({
+            "kind": "operational-network-admission",
+            "receipt": networked.receipt.receipt_id,
+            "binding": networked.receipt.admission_binding.binding_id,
+            "observedAt": now.to_string(),
+        }))?;
+        let verification_id = Id::new(format!(
+            "operational-check-{}",
+            &check_digest.as_str()[7..39]
+        ))
+        .map_err(|_| provider_contract())?;
+        let binding = &networked.receipt.admission_binding;
+        let decision = NetworkAdmissionDecision {
+            decision_id: Id::new(format!(
+                "operational-decision-{}",
+                &check_digest.as_str()[7..39]
+            ))
+            .map_err(|_| provider_contract())?,
+            receipt_id: networked.receipt.receipt_id.clone(),
+            binding_id: binding.binding_id.clone(),
+            network_namespace_identity_digest: binding.network_namespace_identity_digest.clone(),
+            admission_nonce_digest: binding.admission_nonce_digest.clone(),
+            verification_id: Some(verification_id.clone()),
+            disposition: AdmissionDisposition::Open,
+            namespace_change_disposition: NamespaceChangeDisposition::RevokeRegateReinstallReverify,
+            decided_at: now.to_string(),
+        };
+        self.activate_network_admission(
+            operation_id,
+            networked,
+            observed,
+            pending.request.plans.policy.input.plan_fingerprint.clone(),
+            verification_id,
+            decision,
+            now,
+            service_health,
+            supervisor,
+            journal,
+        )
+    }
+
+    fn verify_pending_network_state(
+        &mut self,
+        pending: &PendingNetworkAdmission,
+        networked: &DockerNetworkedWorkspace,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
         let observed =
             self.observe_expected(&pending.expected, false)
                 .map_err(|issue| match issue {
@@ -718,14 +887,31 @@ impl DockerFoundationProvider {
         {
             return Err(provider_contract());
         }
+        Ok(observed)
+    }
 
+    #[allow(clippy::too_many_arguments)]
+    fn activate_network_admission(
+        &mut self,
+        operation_id: Id,
+        networked: &DockerNetworkedWorkspace,
+        observed: DockerResourceSet,
+        plan_fingerprint: Digest,
+        verification_id: Id,
+        decision: NetworkAdmissionDecision,
+        now: Timestamp,
+        service_health: HostPolicyServiceHealth,
+        supervisor: &mut AdmissionSupervisor,
+        journal: &mut Journal,
+    ) -> Result<(), ProviderFailure> {
+        let binding = &networked.receipt.admission_binding;
         let primary_container_identity_digest = digest_json(&observed.container_ownership)?;
         let current = CurrentAdmissionContext {
-            plan_fingerprint: verification.plan_fingerprint.clone(),
+            plan_fingerprint: plan_fingerprint.clone(),
             primary_container_identity_digest: primary_container_identity_digest.clone(),
             network_receipt_id: networked.receipt.receipt_id.clone(),
             installer_receipt_id: binding.installer_receipt_id.clone(),
-            verification_id: verification.verification_id.clone(),
+            verification_id,
             network_namespace_identity_digest: binding.network_namespace_identity_digest.clone(),
             supervisor_identity_digest: binding.supervisor_identity_digest.clone(),
             topology_digest: binding.topology_digest.clone(),
@@ -734,10 +920,10 @@ impl DockerFoundationProvider {
             resolver_identity_digest: binding.resolver_identity_digest.clone(),
         };
         let evidence = AdmissionEvidence {
-            plan_fingerprint: verification.plan_fingerprint.clone(),
+            plan_fingerprint,
             primary_container_identity_digest,
             binding: binding.clone(),
-            decision: verification.admission_decision.clone(),
+            decision,
         };
         let permit = supervisor
             .open(operation_id, now.to_string(), &current, &evidence, journal)
@@ -811,14 +997,10 @@ impl DockerFoundationProvider {
         let policy = &pending.request.plans.policy;
         let (entrypoint, arguments) = match probe {
             UncredentialedNetworkProbe::ManagedTls(destination) => {
-                let allowed = policy
-                    .input
-                    .codex_egress
-                    .managed_value()
-                    .is_some_and(|managed| {
-                        managed.manifest.routes.iter().any(|route| {
-                            route.destination_dns_name == destination && route.port == 443
-                        })
+                let port = 443;
+                let allowed =
+                    policy.input.codex_egress.routes().iter().any(|route| {
+                        route.destination_dns_name == destination && route.port == port
                     });
                 if !allowed {
                     return Err(provider_contract());
@@ -836,6 +1018,27 @@ impl DockerFoundationProvider {
                     ]),
                 )
             }
+            UncredentialedNetworkProbe::ManagedTlsAt(destination, port) => {
+                let allowed =
+                    policy.input.codex_egress.routes().iter().any(|route| {
+                        route.destination_dns_name == destination && route.port == port
+                    });
+                if !allowed {
+                    return Err(provider_contract());
+                }
+                (
+                    "/usr/bin/curl".to_owned(),
+                    strings([
+                        "--max-time",
+                        "20",
+                        "--silent",
+                        "--show-error",
+                        "--output",
+                        "/dev/null",
+                        &format!("https://{}:{port}/", destination.as_str()),
+                    ]),
+                )
+            }
             UncredentialedNetworkProbe::DeniedDns(destination) => {
                 let declared = policy.input.routes.iter().any(|route| {
                     matches!(
@@ -846,14 +1049,9 @@ impl DockerFoundationProvider {
                 }) || policy
                     .input
                     .codex_egress
-                    .managed_value()
-                    .is_some_and(|managed| {
-                        managed
-                            .manifest
-                            .routes
-                            .iter()
-                            .any(|route| route.destination_dns_name == destination)
-                    });
+                    .routes()
+                    .iter()
+                    .any(|route| route.destination_dns_name == destination);
                 if declared {
                     return Err(provider_contract());
                 }

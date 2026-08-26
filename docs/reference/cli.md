@@ -103,7 +103,7 @@ containment.
 one optional ref, resolved to an exact commit when the workspace is acquired.
 
 `stop` is not `remove`. Durable workspace, Codex-session, service, engine,
-registry, controller-journal, and Radio state remain separate from replaceable
+controller-journal, and Radio state remain separate from replaceable
 compute and caches.
 
 ## Long-running work

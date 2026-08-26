@@ -78,8 +78,9 @@ Raw host-engine access is an explicit broad grant to one exact endpoint and is
 reported with its real residual authority. Private engines, devices, root
 behavior, Linux capabilities, seccomp, user namespaces, host namespaces, and
 `SYS_PTRACE` are separate choices. One does not imply another, and a backend
-cannot replace an unsupported mechanism silently. Mediated host-engine access,
-GPU assignment, and private registries are deferred and fail before mutation.
+cannot replace an unsupported mechanism silently. Mediated host-engine access
+and GPU assignment are deferred and fail before mutation. Spacesuit-managed
+registries are outside the base product.
 
 The generated initialization configuration explicitly selects raw access to
 the selected host container engine by default. Because engine control can

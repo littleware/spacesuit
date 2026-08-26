@@ -123,73 +123,6 @@ impl<'de> Deserialize<'de> for DnsName {
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(transparent)]
-pub struct ExactRelease(String);
-
-impl ExactRelease {
-    pub fn new(value: impl Into<String>) -> Result<Self, NetworkError> {
-        let value = value.into();
-        if !valid_semver(&value) {
-            return Err(NetworkError::route_set(
-                "/manifestVersion",
-                "release is not an exact semantic version",
-            ));
-        }
-        Ok(Self(value))
-    }
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl<'de> Deserialize<'de> for ExactRelease {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        Self::new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-    }
-}
-
-fn valid_semver(value: &str) -> bool {
-    let (without_build, build) = value
-        .split_once('+')
-        .map_or((value, None), |(left, right)| (left, Some(right)));
-    if build.is_some_and(|part| !valid_dot_identifiers(part, false)) {
-        return false;
-    }
-    let (core, pre) = without_build
-        .split_once('-')
-        .map_or((without_build, None), |(left, right)| (left, Some(right)));
-    if pre.is_some_and(|part| !valid_dot_identifiers(part, true)) {
-        return false;
-    }
-    let parts: Vec<_> = core.split('.').collect();
-    parts.len() == 3 && parts.into_iter().all(valid_numeric_identifier)
-}
-
-fn valid_numeric_identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && (value == "0" || !value.starts_with('0'))
-}
-
-fn valid_dot_identifiers(value: &str, reject_numeric_leading_zero: bool) -> bool {
-    !value.is_empty()
-        && value.split('.').all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-                && (!reject_numeric_leading_zero
-                    || !part.bytes().all(|byte| byte.is_ascii_digit())
-                    || valid_numeric_identifier(part))
-        })
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(tag = "family", rename_all = "lowercase", deny_unknown_fields)]
 pub enum IpAddress {
@@ -1216,18 +1149,9 @@ fn require_unique_by<'a, T: Ord + ?Sized + 'a>(
     Ok(())
 }
 
-pub(crate) fn canary_failed(field: &'static str, message: &'static str) -> NetworkError {
-    NetworkError::new(
-        NetworkErrorCode::ManagedRouteSetCanaryFailed,
-        field,
-        message,
-        true,
-    )
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{CidrNetwork, DnsName, ExactRelease, IpAddress, NetworkId};
+    use super::{CidrNetwork, DnsName, IpAddress, NetworkId};
 
     #[test]
     fn address_and_cidr_validation_is_semantic() {
@@ -1239,12 +1163,10 @@ mod tests {
     }
 
     #[test]
-    fn external_names_and_releases_are_closed() {
+    fn external_names_are_closed() {
         assert!(DnsName::new("api.openai.com").is_ok());
         assert!(DnsName::new("*.openai.com").is_err());
         assert!(DnsName::new("API.openai.com").is_err());
-        assert!(ExactRelease::new("1.2.3-beta.1+build.7").is_ok());
-        assert!(ExactRelease::new("latest").is_err());
         assert!(NetworkId::new("route model").is_ok());
         assert!(NetworkId::new("bad\nroute").is_err());
     }

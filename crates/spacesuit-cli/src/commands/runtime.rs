@@ -27,8 +27,13 @@ use spacesuit_core::{
     },
     environment::{Platform, bind_project_build_context, prepare_environment},
     host_control::{
-        HostControlError, Id, Journal, JournalEvent, OwnershipProof, ProviderDisposition,
-        TerminalDisposition,
+        AdmissionSupervisor, HostControlError, Id, Journal, JournalEvent, OwnershipProof,
+        ProviderDisposition, TerminalDisposition,
+    },
+    network_control::{
+        GovernedOrigin, HostPolicyServices, NetworkCompilationInputs, NetworkId, NetworkProvider,
+        OriginClass, RemoteAppServerTransport, Timestamp as NetworkTimestamp,
+        compile_network_control, resolve_active_codex_egress,
     },
     operations::{
         BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
@@ -42,7 +47,7 @@ use spacesuit_core::{
         SupervisionLimits,
     },
     projections::{
-        AuthenticationCapture, AuthenticationIntent, ConfiguredSecretManager, PreparedGitContext,
+        AuthenticationCapture, AuthenticationSnapshot, ConfiguredSecretManager, PreparedGitContext,
         PreparedProjectionSet, ProjectionError, SecretBytes, SourceVersion, capture_authentication,
         compile_projection_manifest, configured_git_context_declarations,
         prepare_git_context_checkout, prepare_projection_set_with_git_contexts_and_manager,
@@ -56,9 +61,11 @@ use spacesuit_provider_docker::{
     DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationProvider,
     DockerFoundationRequest, DockerFoundationResponse, DockerHostArchitecture,
     DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerHostNamespace,
-    DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct, DockerProjectImageBuilder,
-    DockerResourceSet, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
-    DockerUserNamespaceIntent, EnsureWorkspaceRequest, InstallCodexRequest, RemoveWorkspaceRequest,
+    DockerNetworkHelperImageBuilder, DockerPrivateEnginePlan, DockerPrivateEngineRequest,
+    DockerProduct, DockerProjectImageBuilder, DockerResourceSet, DockerRuntimeSecurityIntent,
+    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, InstallCodexRequest, NetworkAdmissionEvidence, RemoveWorkspaceRequest,
+    local_interface_inventory_digest,
 };
 use zeroize::Zeroizing;
 
@@ -69,6 +76,12 @@ const PRIVATE_ENGINE_IMAGE: &str = "docker.io/library/docker@sha256:5fd70e50e710
 const PRIVATE_ENGINE_STORAGE_DRIVER: &str = "overlayfs";
 const PRIVATE_ENGINE_SNAPSHOTTER: &str = "io.containerd.snapshotter.v1";
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ActivationLifetime {
+    InvocationBound,
+    Persistent,
+}
+
 pub(crate) struct ActiveDockerEnvironment {
     pub provider: DockerFoundationProvider,
     pub resources: DockerResourceSet,
@@ -78,7 +91,9 @@ pub(crate) struct ActiveDockerEnvironment {
     host_architecture: DockerHostArchitecture,
     radio_enabled: bool,
     codex_version: String,
-    authentication: Option<AuthenticationIntent>,
+    authentication: Option<AuthenticationSnapshot>,
+    _network_services: Option<HostPolicyServices>,
+    _network_admission: Option<AdmissionSupervisor>,
     operation_record: DockerOperationRecord,
 }
 
@@ -813,13 +828,7 @@ impl ActiveDockerEnvironment {
             _ => return Err(HostControlError::provider_contract_mismatch().into()),
         };
         let mut published_authentication_source_version = None;
-        if let Some(intent) = self.authentication.take() {
-            let snapshot = match capture_authentication(intent, None) {
-                AuthenticationCapture::Available(snapshot) => snapshot,
-                AuthenticationCapture::Unavailable(_) => {
-                    return Err(ProjectionError::authentication_unavailable().into());
-                }
-            };
+        if let Some(snapshot) = self.authentication.take() {
             published_authentication_source_version = Some(snapshot.source_version().clone());
             self.provider
                 .publish_codex_authentication(&self.resources, snapshot)
@@ -1000,13 +1009,45 @@ fn app_server_generation_from_operation_id(operation_id: &Id) -> Option<u64> {
 pub(crate) fn activate() -> Result<ActiveDockerEnvironment, CommandError> {
     let project_root = std::env::current_dir()
         .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
-    activate_for_project(&project_root)
+    activate_for_project_with_lifetime(&project_root, ActivationLifetime::InvocationBound)
 }
 
-pub(crate) fn activate_for_project(
+pub(crate) fn activate_persistent() -> Result<ActiveDockerEnvironment, CommandError> {
+    let project_root = std::env::current_dir()
+        .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
+    activate_for_project_with_lifetime(&project_root, ActivationLifetime::Persistent)
+}
+
+pub(crate) fn activate_persistent_for_project(
     project_root: &Path,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
+    activate_for_project_with_lifetime(project_root, ActivationLifetime::Persistent)
+}
+
+fn activate_for_project_with_lifetime(
+    project_root: &Path,
+    lifetime: ActivationLifetime,
+) -> Result<ActiveDockerEnvironment, CommandError> {
     let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
+    let strong_network_control = configuration.network_control_enabled();
+    if strong_network_control && lifetime == ActivationLifetime::Persistent {
+        return Err(HostControlError::invalid(
+            "strong network control currently requires an invocation-bound controller; persistent start, Dev Containers, and Radio are deferred",
+        )
+        .into());
+    }
+    if strong_network_control && configuration.workspace_is_remote() {
+        return Err(HostControlError::invalid(
+            "strong network control does not yet support remote workspace acquisition",
+        )
+        .into());
+    }
+    if strong_network_control && configuration.host_engine_access() == "raw" {
+        return Err(HostControlError::invalid(
+            "strong network control cannot coexist with an unmediated host engine endpoint; select host engine deny or the private engine",
+        )
+        .into());
+    }
     let target = selected_target(&configuration)?;
     let runtime_security = configured_runtime_security(&configuration, &target)?;
     let private_engine_plan = configured_private_engine_plan(&configuration)?;
@@ -1060,6 +1101,15 @@ pub(crate) fn activate_for_project(
         bound_git_contexts,
         &mut secret_manager,
     )?;
+    let authentication = match authentication {
+        Some(intent) => match capture_authentication(intent, None) {
+            AuthenticationCapture::Available(snapshot) => Some(snapshot),
+            AuthenticationCapture::Unavailable(_) => {
+                return Err(ProjectionError::authentication_unavailable().into());
+            }
+        },
+        None => None,
+    };
     let workspace = prepare_workspace(&configuration, &plan)?;
     if let Some(intent) = workspace.remote_intent() {
         match intent.repository().canonical_remote().kind() {
@@ -1136,6 +1186,10 @@ pub(crate) fn activate_for_project(
         workspace.workspace_id(),
         target.fingerprint(),
     )?;
+    let platform = match discovery.runtime.host_architecture {
+        DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
+        DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
+    };
     let image = if let Some((reference, digest)) = configuration.prebuilt_image() {
         ContainerImage::new(format!("{reference}@{digest}"))?
     } else {
@@ -1145,15 +1199,55 @@ pub(crate) fn activate_for_project(
         let build_plan = environment.image_build_plan().ok_or_else(|| {
             HostControlError::invalid("the custom image build has no compiled build plan")
         })?;
-        let platform = match discovery.runtime.host_architecture {
-            DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
-            DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
-        };
         DockerProjectImageBuilder::new(target.clone())
             .build(context, build_plan, platform)?
             .image()
             .clone()
     };
+    let private_engine_enabled = private_engine_plan.is_some();
+    let network_setup = if strong_network_control {
+        let authentication_mode = authentication
+            .as_ref()
+            .ok_or_else(ProjectionError::authentication_unavailable)?
+            .codex_authentication_mode()?;
+        let codex_egress = resolve_active_codex_egress(&configuration, authentication_mode)?;
+        let helper_image = DockerNetworkHelperImageBuilder::new(target.clone()).build(platform)?;
+        let policy_report = plan.policy_report(current_timestamp(), &[])?;
+        let mut governed_origins = vec![GovernedOrigin {
+            origin_id: NetworkId::new("primary-runtime")?,
+            class: OriginClass::PrimaryRuntime,
+            provider: NetworkProvider::Docker,
+            ownership_id: NetworkId::new(owner_id.as_str())?,
+            control_handle: NetworkId::new(environment_id.as_str())?,
+        }];
+        if private_engine_enabled {
+            governed_origins.push(GovernedOrigin {
+                origin_id: NetworkId::new("private-engine-workload")?,
+                class: OriginClass::PrivateEngineWorkload,
+                provider: NetworkProvider::Docker,
+                ownership_id: NetworkId::new(owner_id.as_str())?,
+                control_handle: NetworkId::new(environment_id.as_str())?,
+            });
+        }
+        let plans = compile_network_control(
+            &configuration,
+            &plan,
+            NetworkCompilationInputs {
+                policy_report: &policy_report,
+                governed_origins,
+                interface_inventory_digest: local_interface_inventory_digest(),
+                installer_image_digest: helper_image.digest(),
+                codex_egress,
+                remote_transport:
+                    RemoteAppServerTransport::AuthenticatedHostLoopbackRelayToInContainerLoopback,
+            },
+        )?;
+        let services = HostPolicyServices::start(&plans.policy)?;
+        Some((helper_image, plans, services))
+    } else {
+        None
+    };
+    let supervisor_identity = image.admission_supervisor_identity();
     let mut ensure = EnsureWorkspaceRequest::new(
         owner_id.clone(),
         environment_id.clone(),
@@ -1168,12 +1262,10 @@ pub(crate) fn activate_for_project(
     if let Some(ownership) = prior_replaceable_compute {
         ensure = ensure.with_prior_replaceable_compute_ownership(ownership);
     }
-    if configuration.network_control_enabled() {
-        return Err(HostControlError::backend_unsupported().into());
+    if !strong_network_control {
+        ensure = ensure.with_unrestricted_network();
     }
-    ensure = ensure
-        .with_unrestricted_network()
-        .with_runtime_security(runtime_security)?;
+    ensure = ensure.with_runtime_security(runtime_security)?;
     ensure = configure_engine_authority(ensure, &configuration, &target, private_engine_plan)?;
 
     let mut journal = store.open_or_create_journal(&owner_id, &environment_id)?;
@@ -1189,29 +1281,83 @@ pub(crate) fn activate_for_project(
                 .expect("the project activation always binds Dev Containers attach identity")
         ))?,
     }))?;
-    let response = invoke_foundation(
-        &mut provider,
-        &mut journal,
-        "ensure-workspace",
-        ensure_intent,
-        DockerFoundationRequest::EnsureWorkspace(ensure),
-    )?;
-    let resources = workspace_response(response)?;
-    let resources = if resources.running {
-        resources
-    } else {
-        let start_intent = Digest::of_json(&json!({
-            "kind": "start-workspace",
-            "resources": &resources,
-        }))?;
-        workspace_response(invoke_foundation(
-            &mut provider,
-            &mut journal,
-            "start-workspace",
-            start_intent,
-            DockerFoundationRequest::Start(resources),
-        )?)?
-    };
+    let (resources, network_services, network_admission) =
+        if let Some((helper_image, plans, services)) = network_setup {
+            let observed_at = NetworkTimestamp::new(Timestamp::now().to_string())?;
+            let admission_nonce_digest = Digest::of_json(&json!({
+                "kind": "network-admission-nonce",
+                "plan": plan.fingerprint(),
+                "observedAt": observed_at,
+            }))?;
+            let tls_evidence_digest = Digest::of_json(&json!({
+                "kind": "operational-tls-screen",
+                "plan": plan.fingerprint(),
+                "routes": plans.policy.input.codex_egress.routes(),
+                "observedAt": observed_at,
+            }))?;
+            let request = EnsureNetworkedWorkspaceRequest::new(
+                ensure,
+                plans,
+                services.binding().clone(),
+                helper_image,
+                NetworkAdmissionEvidence {
+                    admission_nonce_digest,
+                    supervisor_identity_digest: supervisor_identity,
+                    tls_evidence_id: Id::new(format!(
+                        "operational-tls-{}",
+                        &tls_evidence_digest.as_str()[7..39]
+                    ))?,
+                    observed_at,
+                },
+            )?;
+            let response = invoke_foundation(
+                &mut provider,
+                &mut journal,
+                "ensure-networked-workspace",
+                ensure_intent,
+                DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(request)),
+            )?;
+            let networked = networked_workspace_response(response)?;
+            let mut admission = AdmissionSupervisor::from_journal(journal.records());
+            provider
+                .open_operational_network_admission(
+                    Id::new(format!(
+                        "open-network-admission-{}",
+                        journal.records().len()
+                    ))?,
+                    &networked,
+                    services.health_handle(),
+                    &mut admission,
+                    &mut journal,
+                )
+                .map_err(provider_failure)?;
+            (networked.resources, Some(services), Some(admission))
+        } else {
+            let response = invoke_foundation(
+                &mut provider,
+                &mut journal,
+                "ensure-workspace",
+                ensure_intent,
+                DockerFoundationRequest::EnsureWorkspace(ensure),
+            )?;
+            let resources = workspace_response(response)?;
+            let resources = if resources.running {
+                resources
+            } else {
+                let start_intent = Digest::of_json(&json!({
+                    "kind": "start-workspace",
+                    "resources": &resources,
+                }))?;
+                workspace_response(invoke_foundation(
+                    &mut provider,
+                    &mut journal,
+                    "start-workspace",
+                    start_intent,
+                    DockerFoundationRequest::Start(resources),
+                )?)?
+            };
+            (resources, None, None)
+        };
     for file in projection_files {
         provider
             .publish_projection_file(&resources, file)
@@ -1254,6 +1400,8 @@ pub(crate) fn activate_for_project(
         radio_enabled,
         codex_version: configuration.codex_version().to_owned(),
         authentication,
+        _network_services: network_services,
+        _network_admission: network_admission,
         operation_record,
     })
 }
@@ -1270,6 +1418,12 @@ pub(crate) fn restore_accepted_radio_environment(
     let project_root = std::env::current_dir()
         .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
     let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
+    if configuration.network_control_enabled() {
+        return Err(HostControlError::invalid(
+            "strong network control currently requires an invocation-bound controller; persistent Radio restore is deferred",
+        )
+        .into());
+    }
     if !configuration.radio_enabled() {
         return Err(
             HostControlError::invalid("the accepted environment no longer enables Radio").into(),
@@ -1379,6 +1533,8 @@ pub(crate) fn restore_accepted_radio_environment(
         radio_enabled: true,
         codex_version: configuration.codex_version().to_owned(),
         authentication: None,
+        _network_services: None,
+        _network_admission: None,
         operation_record,
     };
     Ok((active, accepted_codex))
@@ -1725,16 +1881,7 @@ pub(crate) fn remove_docker_environment(
         return Err(HostControlError::destructive_refused().into());
     }
 
-    let mut docker_scopes = BTreeSet::new();
-    for scope in &current.selected_scopes {
-        docker_scopes.insert(match scope {
-            DurabilityScope::Compute => DockerCleanupScope::Compute,
-            DurabilityScope::Workspace => DockerCleanupScope::Workspace,
-            DurabilityScope::CodexSession => DockerCleanupScope::CodexSession,
-            DurabilityScope::Engine => DockerCleanupScope::Engine,
-            _ => return Err(HostControlError::backend_unsupported().into()),
-        });
-    }
+    let docker_scopes = docker_cleanup_scopes(&current)?;
     let request = RemoveWorkspaceRequest::new(
         record.resources().clone(),
         authorization.clone(),
@@ -1804,6 +1951,21 @@ pub(crate) fn remove_docker_environment(
     Ok(receipt)
 }
 
+fn docker_cleanup_scopes(
+    preview: &DestructivePreview,
+) -> Result<BTreeSet<DockerCleanupScope>, HostControlError> {
+    preview
+        .selected_candidates()
+        .map(|candidate| match candidate.durability.scope {
+            DurabilityScope::Compute => Ok(DockerCleanupScope::Compute),
+            DurabilityScope::Workspace => Ok(DockerCleanupScope::Workspace),
+            DurabilityScope::CodexSession => Ok(DockerCleanupScope::CodexSession),
+            DurabilityScope::Engine => Ok(DockerCleanupScope::Engine),
+            _ => Err(HostControlError::backend_unsupported()),
+        })
+        .collect()
+}
+
 fn remove_replaced_operation_record(
     store: &OperationsStore,
     previous: Option<&EnvironmentStateRecord>,
@@ -1850,7 +2012,6 @@ fn configured_runtime_security(
     target: &DockerTarget,
 ) -> Result<DockerRuntimeSecurityIntent, CommandError> {
     if configuration.host_engine_access() == "mediated"
-        || configuration.private_registries_requested()
         || configuration.gpus_requested()
         || (configuration.private_engine_access() == "allow"
             && target.product() != DockerProduct::DockerDesktop)
@@ -2075,6 +2236,9 @@ fn backend_observations(
         "capabilities.hostInputs.environment",
         "capabilities.hostInputs.contexts",
         "capabilities.credentials.secrets",
+        "capabilities.network.dns",
+        "capabilities.network.egress",
+        "capabilities.network.ingress",
     ] {
         facts.push(ReferenceCapabilityFact::new(
             configuration,
@@ -2184,6 +2348,15 @@ pub(crate) fn workspace_response(
     }
 }
 
+fn networked_workspace_response(
+    response: ProviderResponse<DockerFoundationResponse>,
+) -> Result<spacesuit_provider_docker::DockerNetworkedWorkspace, CommandError> {
+    match response.payload {
+        DockerFoundationResponse::NetworkedWorkspace(resources) => Ok(*resources),
+        _ => Err(HostControlError::provider_contract_mismatch().into()),
+    }
+}
+
 pub(crate) fn provider_failure(failure: ProviderFailure) -> CommandError {
     if failure.may_have_mutated {
         HostControlError::partial_state().into()
@@ -2198,14 +2371,52 @@ mod tests {
 
     use super::{
         HostGitAuthentication, JournalEvent, ProviderDisposition, TerminalDisposition,
-        app_server_generation_from_operation_id, creation_nonce, fetch_git_context,
-        prepare_git_context_checkout, resolve_git_context_commit, ssh_remote_authority_text,
+        app_server_generation_from_operation_id, backend_observations, creation_nonce,
+        docker_cleanup_scopes, fetch_git_context, prepare_git_context_checkout,
+        resolve_git_context_commit, ssh_remote_authority_text,
         successful_app_server_generation_from_events,
     };
     use serde_json::json;
-    use spacesuit_core::configuration::Digest;
-    use spacesuit_core::host_control::Id;
+    use spacesuit_core::configuration::{ConfigurationDocument, Digest};
+    use spacesuit_core::host_control::{Id, OwnershipProof};
+    use spacesuit_core::operations::{
+        DestructiveOperation, DestructivePreview, DurabilityDecision, DurabilityDisposition,
+        DurabilityScope, OperationScope, ResourceActivity, ResourceObservation,
+    };
     use spacesuit_core::projections::SecretBytes;
+    use spacesuit_provider_docker::{
+        DockerCleanupScope, DockerDaemonMode, DockerDiscovery, DockerEndpointKind,
+        DockerHostArchitecture, DockerHostOperatingSystem, DockerProduct, DockerRuntimeIdentity,
+        DockerTarget,
+    };
+
+    fn cleanup_observation(kind: &str, scope: DurabilityScope) -> ResourceObservation {
+        let ownership = OwnershipProof {
+            owner_id: Id::new("project-1").unwrap(),
+            resource_id: Id::new(format!("{kind}-1")).unwrap(),
+            provider_id: Id::new("docker-1").unwrap(),
+            creation_nonce: Id::new("nonce-1").unwrap(),
+            receipt_digest: Digest::of_text(kind),
+        };
+        ResourceObservation {
+            resource_kind: Id::new(kind).unwrap(),
+            recorded_ownership: ownership.clone(),
+            observed_ownership: Some(ownership),
+            durability: DurabilityDecision::new(
+                scope,
+                if scope == DurabilityScope::Credentials {
+                    DurabilityDisposition::Refreshable
+                } else {
+                    DurabilityDisposition::Replaceable
+                },
+                true,
+            )
+            .unwrap(),
+            activity: ResourceActivity::Inactive,
+            retained_dependency: false,
+            estimated_bytes: None,
+        }
+    }
 
     fn terminal(operation_id: &str, disposition: TerminalDisposition) -> JournalEvent {
         JournalEvent::Terminal {
@@ -2279,6 +2490,92 @@ mod tests {
             first,
             creation_nonce(&owner, &environment, "workspace-2", &target).unwrap()
         );
+    }
+
+    #[test]
+    fn docker_observations_cover_each_strong_network_terminal() {
+        let source = include_str!("../../../../tests/fixtures/configuration/valid/minimal.yaml");
+        let source = source.replace("\r\n", "\n").replace(
+            "  engines:\n    enabled: true\n    host:\n      access: raw\n      endpoint:\n        kind: selected-backend",
+            "  network:\n    enabled: true\n    dns:\n      enabled: true\n      servers:\n        - family: ipv4\n          address: 1.1.1.1\n    egress:\n      enabled: true\n      default: deny\n      routes: []\n    ingress:\n      enabled: true\n      publications: []\n  engines:\n    enabled: true\n    host:\n      access: deny",
+        );
+        let configuration = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+        let target = DockerTarget::new(DockerProduct::DockerDesktop, "desktop-linux").unwrap();
+        let discovery = DockerDiscovery {
+            target: target.clone(),
+            runtime: DockerRuntimeIdentity {
+                target_fingerprint: target.fingerprint().clone(),
+                product: DockerProduct::DockerDesktop,
+                version: "29.3.1".to_owned(),
+                host_os: DockerHostOperatingSystem::Windows,
+                host_architecture: DockerHostArchitecture::Amd64,
+                context_id: Id::new("desktop-linux").unwrap(),
+                engine_api: "1.52".to_owned(),
+                endpoint_kind: DockerEndpointKind::WindowsNamedPipe,
+                daemon_mode: DockerDaemonMode::Rootful,
+                storage_driver: "overlayfs".to_owned(),
+                snapshotter: Some("io.containerd.snapshotter.v1".to_owned()),
+            },
+        };
+        let backend = backend_observations(
+            &configuration,
+            &discovery,
+            "2026-08-26T00:00:00Z",
+            "2026-08-26T00:05:00Z",
+        )
+        .unwrap();
+
+        for capability in [
+            "capabilities.network.dns",
+            "capabilities.network.egress",
+            "capabilities.network.ingress",
+        ] {
+            assert!(
+                backend
+                    .observations
+                    .iter()
+                    .any(|observation| observation.capability == capability)
+            );
+        }
+    }
+
+    #[test]
+    fn docker_cleanup_ignores_selected_scopes_without_provider_resources() {
+        let preview = DestructivePreview::new(
+            DestructiveOperation::Remove,
+            OperationScope::Global,
+            None,
+            [
+                DurabilityScope::Compute,
+                DurabilityScope::Credentials,
+                DurabilityScope::ControllerJournal,
+            ]
+            .to_vec(),
+            &[cleanup_observation("compute", DurabilityScope::Compute)],
+        )
+        .unwrap();
+
+        assert_eq!(
+            docker_cleanup_scopes(&preview).unwrap(),
+            [DockerCleanupScope::Compute].into_iter().collect()
+        );
+    }
+
+    #[test]
+    fn docker_cleanup_rejects_an_actual_non_docker_candidate_before_mutation() {
+        let preview = DestructivePreview::new(
+            DestructiveOperation::Remove,
+            OperationScope::Global,
+            None,
+            [DurabilityScope::Compute, DurabilityScope::Credentials].to_vec(),
+            &[
+                cleanup_observation("compute", DurabilityScope::Compute),
+                cleanup_observation("credential", DurabilityScope::Credentials),
+            ],
+        )
+        .unwrap();
+
+        assert!(docker_cleanup_scopes(&preview).is_err());
     }
 
     #[test]

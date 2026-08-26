@@ -1084,6 +1084,7 @@ pub struct CapturedExecRequest {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UncredentialedNetworkProbe {
     ManagedTls(DnsName),
+    ManagedTlsAt(DnsName, u16),
     DeniedDns(DnsName),
     DeniedTlsAddress(IpAddress),
 }

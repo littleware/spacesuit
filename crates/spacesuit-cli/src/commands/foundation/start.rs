@@ -61,7 +61,7 @@ impl StartCommand {
         std::env::set_current_dir(project_root)
             .map_err(|_| HostControlError::invalid("project root cannot be selected"))?;
 
-        let active = runtime::activate_for_project(&attach_project_root)?;
+        let active = runtime::activate_persistent_for_project(&attach_project_root)?;
         let resource_digest = Digest::of_json(
             &serde_json::to_value(&active.resources)
                 .expect("the typed environment resources always serialize"),

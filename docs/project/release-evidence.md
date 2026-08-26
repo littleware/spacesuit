@@ -59,9 +59,9 @@ egress bypasses, metadata routes, sharing, cross-revision state, external
 target identity, RBAC, and cleanup ownership.
 
 Engine evidence distinguishes unrestricted raw access from denial. Raw access
-voids a verified policy-containment verdict. Mediated host-engine, GPU, and
-private-registry requests prove only typed rejection before mutation or
-credential release in this product cut.
+voids a verified policy-containment verdict. Mediated host-engine and GPU
+requests prove only typed rejection before mutation or credential release in
+this product cut. Managed registries are not a Spacesuit capability.
 
 Restricted local cells prove one persistent primary environment container and
 no persistent controller, firewall, DNS, gateway, or engine mediation sidecar

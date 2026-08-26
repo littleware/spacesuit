@@ -58,10 +58,10 @@ pub fn compile_network_control(
             "WP-010 local compilation accepts only Docker origins",
         ));
     }
-    if inputs.codex_egress.managed_value().is_none() {
-        return Err(NetworkError::route_set(
+    if inputs.codex_egress.routes().is_empty() {
+        return Err(NetworkError::active_endpoint(
             "/codexEgress",
-            "Codex model and authentication traffic requires an exact managed route-set",
+            "Codex model traffic requires an exact active endpoint route",
         ));
     }
 
@@ -477,9 +477,8 @@ mod tests {
     use super::{NetworkCompilationInputs, compile_network_control, compile_network_policy};
     use crate::configuration::Digest;
     use crate::network_control::{
-        CodexEgressRequirement, CodexPairKey, DnsName, ExactCodexPairBinding, ExactRelease,
-        GovernedOrigin, ManagedCodexRoute, ManagedRoutePurpose, ManagedRouteSetManifest, NetworkId,
-        NetworkProvider, OriginClass, RemoteAppServerTransport, Timestamp,
+        CodexEgressRequirement, DnsName, GovernedOrigin, ManagedCodexRoute, ManagedRoutePurpose,
+        NetworkId, NetworkProvider, OriginClass, RemoteAppServerTransport,
     };
 
     fn configuration() -> ConfigurationDocument {
@@ -492,34 +491,20 @@ mod tests {
         ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap()
     }
 
-    fn managed_egress() -> CodexEgressRequirement {
-        let pair = ExactCodexPairBinding::bind(
-            CodexPairKey::windows(ExactRelease::new("1.2.3").unwrap()),
-            &Digest::of_text("native"),
-            &Digest::of_text("linux"),
-        )
-        .unwrap();
-        let manifest = ManagedRouteSetManifest::new(
-            NetworkId::new("manifest-1").unwrap(),
-            ExactRelease::new("1.0.0").unwrap(),
-            NetworkId::new("release-1").unwrap(),
-            vec![pair.clone()],
-            vec![
-                ManagedCodexRoute::new(
-                    NetworkId::new("model").unwrap(),
-                    ManagedRoutePurpose::CodexModel,
-                    DnsName::new("api.openai.com").unwrap(),
-                ),
-                ManagedCodexRoute::new(
-                    NetworkId::new("auth").unwrap(),
-                    ManagedRoutePurpose::CodexAuthentication,
-                    DnsName::new("auth.openai.com").unwrap(),
-                ),
-            ],
-            Timestamp::new("2026-08-22T10:00:00Z").unwrap(),
-        )
-        .unwrap();
-        CodexEgressRequirement::managed(pair, manifest).unwrap()
+    fn active_egress() -> CodexEgressRequirement {
+        CodexEgressRequirement::active(vec![
+            ManagedCodexRoute::new(
+                NetworkId::new("model").unwrap(),
+                ManagedRoutePurpose::CodexModel,
+                DnsName::new("api.openai.com").unwrap(),
+            ),
+            ManagedCodexRoute::new(
+                NetworkId::new("auth").unwrap(),
+                ManagedRoutePurpose::CodexAuthentication,
+                DnsName::new("auth.openai.com").unwrap(),
+            ),
+        ])
+        .unwrap()
     }
 
     #[test]
@@ -542,7 +527,7 @@ mod tests {
                     }],
                     interface_inventory_digest: Digest::of_text("interfaces"),
                     installer_image_digest: Digest::of_text("helper-image"),
-                    codex_egress: managed_egress(),
+                    codex_egress: active_egress(),
                     remote_transport: RemoteAppServerTransport::Disabled,
                 },
             )
@@ -597,7 +582,7 @@ mod tests {
                 }],
                 interface_inventory_digest: Digest::of_text("interfaces"),
                 installer_image_digest: Digest::of_text("helper-image"),
-                codex_egress: managed_egress(),
+                codex_egress: active_egress(),
                 remote_transport: RemoteAppServerTransport::Disabled,
             },
         )

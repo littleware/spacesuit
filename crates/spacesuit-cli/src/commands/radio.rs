@@ -762,7 +762,7 @@ struct PreparedRadioRuntime {
 }
 
 fn prepare_radio_runtime() -> Result<PreparedRadioRuntime, CommandError> {
-    let mut active = runtime::activate()?;
+    let mut active = runtime::activate_persistent()?;
     if !active.radio_enabled() {
         return Err(RadioError::new(
             RadioErrorCode::Disabled,

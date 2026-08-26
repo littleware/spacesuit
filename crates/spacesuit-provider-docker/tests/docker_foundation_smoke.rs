@@ -16,19 +16,16 @@ use spacesuit_core::{
     environment::ResourceLimits,
     host_control::{AdmissionSupervisor, Id, Journal, WorkloadGate},
     network_control::{
-        AddressFamily, AdmissionGatePlan, CanaryResult, CodexEgressRequirement, CodexPairKey,
-        CompiledNetworkControlPlans, ContainmentEligibility, DataPlaneFailureMode, DefaultEgress,
-        DnsMode, EffectiveNetworkInput, EnforcementAction, EnforcementPlacement, EnforcementRule,
-        ExactCodexPairBinding, ExactRelease, GatewayPlan, GeneralEgressCanary,
-        GeneralEgressExpectation, GeneralEgressObservation, GovernedOrigin, HostPolicyServices,
-        LatestCanaryOutcome, LatestUpstreamCanary, LocalSingleContainerTopology, ManagedCodexRoute,
-        ManagedRoutePurpose, ManagedRouteSetCanaryReport, ManagedRouteSetManifest, NetworkHealth,
-        NetworkHealthState, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkReceipt,
-        NetworkVerification, NetworkVerificationInputs, OriginClass, OriginIdentityBinding,
-        OriginProbeResult, PinnedReleaseCanary, ProbeExpectation, ProbeObservation, ProbePathClass,
-        ProbeProofSource, ProbeProtocolClass, PublicationPlan, RemoteAppServerTransport,
-        RuntimeAdmission, Timestamp, TlsHandling, UnmatchedTrafficDisposition, UpdateDisposition,
-        verify_network_containment,
+        AddressFamily, AdmissionGatePlan, CodexEgressRequirement, CompiledNetworkControlPlans,
+        ContainmentEligibility, DataPlaneFailureMode, DefaultEgress, DnsMode,
+        EffectiveNetworkInput, EnforcementAction, EnforcementPlacement, EnforcementRule,
+        GatewayPlan, GovernedOrigin, HostPolicyServices, LocalSingleContainerTopology,
+        ManagedCodexRoute, ManagedRoutePurpose, NetworkHealth, NetworkHealthState, NetworkId,
+        NetworkPolicyPlan, NetworkProvider, NetworkReceipt, NetworkVerification,
+        NetworkVerificationInputs, OriginClass, OriginIdentityBinding, OriginProbeResult,
+        ProbeExpectation, ProbeObservation, ProbePathClass, ProbeProofSource, ProbeProtocolClass,
+        PublicationPlan, RemoteAppServerTransport, Timestamp, TlsHandling,
+        UnmatchedTrafficDisposition, verify_network_containment,
     },
     process::{
         CancellationToken, OutputCapacityReason, SupervisedTermination, SupervisionLimits,
@@ -1998,58 +1995,11 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     .unwrap();
     assert_eq!(before_admission.status, ProviderStatus::Failed);
 
-    let model_probe = provider
-        .run_uncredentialed_network_probe(
-            &networked,
-            UncredentialedNetworkProbe::ManagedTls(
-                spacesuit_core::network_control::DnsName::new("api.openai.com").unwrap(),
-            ),
-        )
-        .unwrap();
-    let authentication_probe = provider
-        .run_uncredentialed_network_probe(
-            &networked,
-            UncredentialedNetworkProbe::ManagedTls(
-                spacesuit_core::network_control::DnsName::new("auth.openai.com").unwrap(),
-            ),
-        )
-        .unwrap();
-    let unknown_name_probe = provider
-        .run_uncredentialed_network_probe(
-            &networked,
-            UncredentialedNetworkProbe::DeniedDns(
-                spacesuit_core::network_control::DnsName::new("example.com").unwrap(),
-            ),
-        )
-        .unwrap();
-    let direct_ip_probe = provider
-        .run_uncredentialed_network_probe(
-            &networked,
-            UncredentialedNetworkProbe::DeniedTlsAddress(
-                spacesuit_core::network_control::IpAddress::parse("ipv4", "1.1.1.1").unwrap(),
-            ),
-        )
-        .unwrap();
-    assert_eq!(model_probe.exit_code, Some(0));
-    assert_eq!(authentication_probe.exit_code, Some(0));
-    assert_ne!(unknown_name_probe.exit_code, Some(0));
-    assert_ne!(direct_ip_probe.exit_code, Some(0));
-
-    // The exhaustive matrix below is a typed contract fixture used to exercise
-    // the namespace-bound admission path. Only the explicit live assertions in
-    // this test are real-platform evidence; the fixture is not a G5 result.
-    let verification = wp010_reference_fixture_verification(
-        &policy,
-        &networked.receipt,
-        model_probe.exit_code == Some(0) && authentication_probe.exit_code == Some(0),
-        unknown_name_probe.exit_code != Some(0) && direct_ip_probe.exit_code != Some(0),
-    );
     let mut admission = AdmissionSupervisor::from_journal(journal.records());
     provider
-        .open_network_admission(
+        .open_operational_network_admission(
             Id::new("open-wp010-admission").unwrap(),
             &networked,
-            &verification,
             services.health_handle(),
             &mut admission,
             &mut journal,
@@ -2620,31 +2570,18 @@ fn open_wp013_network_admission(
 fn wp010_network_plans(helper_image_digest: Digest) -> CompiledNetworkControlPlans {
     let origin = NetworkId::new("primary-runtime").unwrap();
     let policy_id = NetworkId::new("wp010-network-policy").unwrap();
-    let pair = ExactCodexPairBinding::bind(
-        CodexPairKey::windows(ExactRelease::new("1.0.0").unwrap()),
-        &Digest::of_text("wp010-native-codex"),
-        &Digest::of_text("wp010-linux-codex"),
-    )
-    .unwrap();
-    let manifest = ManagedRouteSetManifest::new(
-        NetworkId::new("wp010-managed-routes").unwrap(),
-        ExactRelease::new("1.0.0").unwrap(),
-        NetworkId::new("wp010-route-release").unwrap(),
-        vec![pair.clone()],
-        vec![
-            ManagedCodexRoute::new(
-                NetworkId::new("codex-model").unwrap(),
-                ManagedRoutePurpose::CodexModel,
-                spacesuit_core::network_control::DnsName::new("api.openai.com").unwrap(),
-            ),
-            ManagedCodexRoute::new(
-                NetworkId::new("codex-authentication").unwrap(),
-                ManagedRoutePurpose::CodexAuthentication,
-                spacesuit_core::network_control::DnsName::new("auth.openai.com").unwrap(),
-            ),
-        ],
-        Timestamp::new(TIMESTAMP).unwrap(),
-    )
+    let active_codex_egress = CodexEgressRequirement::active(vec![
+        ManagedCodexRoute::new(
+            NetworkId::new("codex-model").unwrap(),
+            ManagedRoutePurpose::CodexModel,
+            spacesuit_core::network_control::DnsName::new("api.openai.com").unwrap(),
+        ),
+        ManagedCodexRoute::new(
+            NetworkId::new("codex-authentication").unwrap(),
+            ManagedRoutePurpose::CodexAuthentication,
+            spacesuit_core::network_control::DnsName::new("auth.openai.com").unwrap(),
+        ),
+    ])
     .unwrap();
     let policy = NetworkPolicyPlan {
         policy_id: policy_id.clone(),
@@ -2662,7 +2599,7 @@ fn wp010_network_plans(helper_image_digest: Digest) -> CompiledNetworkControlPla
                 ownership_id: NetworkId::new("wp010-owner").unwrap(),
                 control_handle: NetworkId::new("wp010-primary-container").unwrap(),
             }],
-            codex_egress: CodexEgressRequirement::managed(pair, manifest).unwrap(),
+            codex_egress: active_codex_egress,
             containment_eligibility: ContainmentEligibility::new(
                 Digest::of_text("wp010-authority-report"),
                 std::iter::empty(),
@@ -2714,67 +2651,15 @@ fn wp010_network_plans(helper_image_digest: Digest) -> CompiledNetworkControlPla
 fn wp010_reference_fixture_verification(
     policy: &NetworkPolicyPlan,
     receipt: &NetworkReceipt,
-    managed_routes_passed: bool,
+    active_routes_passed: bool,
     denied_paths_passed: bool,
 ) -> NetworkVerification {
     let observed_at = Timestamp::new(jiff::Timestamp::now().to_string()).unwrap();
     let valid_until =
         Timestamp::new((jiff::Timestamp::now() + jiff::SignedDuration::from_mins(5)).to_string())
             .unwrap();
-    let managed = policy.input.codex_egress.managed_value().unwrap();
-    let route_result = if managed_routes_passed {
-        CanaryResult::Passed
-    } else {
-        CanaryResult::Failed
-    };
-    let egress_observation = if denied_paths_passed {
-        GeneralEgressObservation::Denied
-    } else {
-        GeneralEgressObservation::Allowed
-    };
-    let general_egress = GeneralEgressCanary {
-        expected: GeneralEgressExpectation::Deny,
-        observed: egress_observation,
-        evidence_id: NetworkId::new("wp010-general-egress-evidence").unwrap(),
-        observed_at: observed_at.clone(),
-    };
-    let canary_report = ManagedRouteSetCanaryReport {
-        report_id: NetworkId::new("wp010-canary-report").unwrap(),
-        policy_id: policy.policy_id.clone(),
-        plan_fingerprint: policy.input.plan_fingerprint.clone(),
-        manifest_id: managed.manifest.manifest_id.clone(),
-        manifest_version: managed.manifest.manifest_version.clone(),
-        manifest_digest: managed.manifest.payload_digest.clone(),
-        pinned_release: PinnedReleaseCanary {
-            codex_pair: managed.selected_codex_pair.clone(),
-            model_route: route_result,
-            authentication_route: route_result,
-            tls_end_to_end: managed_routes_passed,
-            evidence_id: NetworkId::new("wp010-pinned-route-evidence").unwrap(),
-            observed_at: observed_at.clone(),
-        },
-        negative_general_egress: general_egress.clone(),
-        latest_upstream: LatestUpstreamCanary {
-            codex_pair: managed.selected_codex_pair.clone(),
-            model_route: route_result,
-            authentication_route: route_result,
-            tls_end_to_end: managed_routes_passed,
-            negative_general_egress: general_egress,
-            outcome: LatestCanaryOutcome::Compatible,
-            update_disposition: UpdateDisposition::NoChange,
-            candidate_manifest_digest: None,
-            evidence_id: NetworkId::new("wp010-latest-route-evidence").unwrap(),
-            observed_at: observed_at.clone(),
-        },
-        runtime_admission: if managed_routes_passed && denied_paths_passed {
-            RuntimeAdmission::Allowed
-        } else {
-            RuntimeAdmission::Blocked
-        },
-        completed_at: observed_at.clone(),
-    };
     let probes =
-        complete_reference_probe_fixture(policy, managed_routes_passed, denied_paths_passed);
+        complete_reference_probe_fixture(policy, active_routes_passed, denied_paths_passed);
     let binding = &receipt.admission_binding;
     let health = NetworkHealth {
         policy_id: policy.policy_id.clone(),
@@ -2797,7 +2682,6 @@ fn wp010_reference_fixture_verification(
             receipt,
             health: &health,
             probes: probes.clone(),
-            canary_report: &canary_report,
             external_evidence_id: Id::new("wp010-external-observer").unwrap(),
             verification_id: Id::new("wp010-verification").unwrap(),
             completed_at: observed_at.clone(),
@@ -2805,15 +2689,7 @@ fn wp010_reference_fixture_verification(
         },
     )
     .unwrap();
-    NetworkVerification::verified(
-        policy,
-        receipt,
-        probes,
-        &canary_report,
-        containment,
-        observed_at,
-    )
-    .unwrap()
+    NetworkVerification::verified(policy, receipt, probes, containment, observed_at).unwrap()
 }
 
 fn complete_reference_probe_fixture(

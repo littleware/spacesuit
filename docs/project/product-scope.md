@@ -140,7 +140,9 @@ turning Spacesuit into a replacement agent UI or hosted service.
   automatic backend substitution.
 - Host-checkout bind, copy, import, or live writable workspace modes.
 - Reusable worker pools, worker leases, reset-before-reuse, mediated
-  host-engine access, GPU assignment, and private registries.
+  host-engine access, and GPU assignment. Managed registries are not a base
+  Spacesuit capability; projects can use external registries or define their
+  own services.
 - VM-grade isolation, hostile multi-tenant containment, deterministic model
   behavior, or data-loss-prevention guarantees.
 

@@ -9,10 +9,8 @@ pub enum NetworkErrorCode {
     RuleUnsupported,
     #[serde(rename = "NET_TLS_INTERCEPTION_UNSUPPORTED")]
     TlsInterceptionUnsupported,
-    #[serde(rename = "NET_MANAGED_ROUTE_SET_INVALID")]
-    ManagedRouteSetInvalid,
-    #[serde(rename = "NET_MANAGED_ROUTE_SET_CANARY_FAILED")]
-    ManagedRouteSetCanaryFailed,
+    #[serde(rename = "NET_ACTIVE_ENDPOINT_INVALID")]
+    ActiveEndpointInvalid,
     #[serde(rename = "NET_REALIZATION_MISMATCH")]
     RealizationMismatch,
     #[serde(rename = "NET_SETUP_HELPER_UNVERIFIABLE")]
@@ -43,8 +41,7 @@ impl NetworkErrorCode {
         match self {
             Self::RuleUnsupported => "NET_RULE_UNSUPPORTED",
             Self::TlsInterceptionUnsupported => "NET_TLS_INTERCEPTION_UNSUPPORTED",
-            Self::ManagedRouteSetInvalid => "NET_MANAGED_ROUTE_SET_INVALID",
-            Self::ManagedRouteSetCanaryFailed => "NET_MANAGED_ROUTE_SET_CANARY_FAILED",
+            Self::ActiveEndpointInvalid => "NET_ACTIVE_ENDPOINT_INVALID",
             Self::RealizationMismatch => "NET_REALIZATION_MISMATCH",
             Self::SetupHelperUnverifiable => "NET_SETUP_HELPER_UNVERIFIABLE",
             Self::AdmissionBindingStale => "NET_ADMISSION_BINDING_STALE",
@@ -88,9 +85,9 @@ impl NetworkError {
         Self::new(NetworkErrorCode::RuleUnsupported, field, message, false)
     }
 
-    pub(crate) const fn route_set(field: &'static str, message: &'static str) -> Self {
+    pub(crate) const fn active_endpoint(field: &'static str, message: &'static str) -> Self {
         Self::new(
-            NetworkErrorCode::ManagedRouteSetInvalid,
+            NetworkErrorCode::ActiveEndpointInvalid,
             field,
             message,
             false,
