@@ -1439,6 +1439,7 @@ fn native_docker_keeps_two_owned_environments_independent() {
                 [
                     DockerCleanupScope::Compute,
                     DockerCleanupScope::Workspace,
+                    DockerCleanupScope::CodexSession,
                     DockerCleanupScope::Engine,
                 ],
             )
@@ -1493,6 +1494,7 @@ fn native_docker_keeps_two_owned_environments_independent() {
                 [
                     DockerCleanupScope::Compute,
                     DockerCleanupScope::Workspace,
+                    DockerCleanupScope::CodexSession,
                     DockerCleanupScope::Engine,
                 ],
             )
