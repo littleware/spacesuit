@@ -42,7 +42,6 @@
         "capabilities.engines",
         "capabilities.engines.host",
         "capabilities.engines.private",
-        "capabilities.engines.private.registries",
         "capabilities.privilege",
         "capabilities.privilege.runtime",
         "capabilities.privilege.runtime.privileged",
@@ -137,7 +136,6 @@
         "service-state",
         "controller-journal",
         "engine",
-        "registry",
         "network",
         "transport",
         "backend"
@@ -1970,34 +1968,6 @@
         { "access": "deny" }
       ]
     },
-    "PrivateRegistryConfiguration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "durability", "storageBytes", "trust"],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "durability": { "type": "string", "enum": ["durable", "replaceable", "ephemeral"] },
-        "storageBytes": { "type": "integer", "minimum": 1 },
-        "trust": { "type": "string", "enum": ["private-ca", "insecure-development"] },
-        "insecureAcknowledged": { "type": "boolean" }
-      },
-      "allOf": [
-        {
-          "if": { "properties": { "trust": { "const": "insecure-development" } } },
-          "then": { "required": ["insecureAcknowledged"], "properties": { "insecureAcknowledged": { "const": true } } },
-          "else": { "not": { "required": ["insecureAcknowledged"] } }
-        }
-      ]
-    },
-    "PrivateRegistriesCapability": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["enabled", "items"],
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "items": { "type": "array", "items": { "$ref": "#/$defs/PrivateRegistryConfiguration" }, "uniqueItems": true }
-      }
-    },
     "PrivateEngineDecision": {
       "type": "object",
       "additionalProperties": false,
@@ -2011,8 +1981,7 @@
           "type": "string",
           "enum": ["durable", "replaceable", "ephemeral", "not-applicable"]
         },
-        "resources": { "$ref": "#/$defs/ResourceLimits" },
-        "registries": { "$ref": "#/$defs/PrivateRegistriesCapability" }
+        "resources": { "$ref": "#/$defs/ResourceLimits" }
       },
       "allOf": [
         {

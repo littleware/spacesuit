@@ -1,6 +1,6 @@
 use std::{fmt, path::PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -744,6 +744,18 @@ pub struct AuthenticationSnapshot {
     pub(crate) secret: SecretBytes,
 }
 
+/// Authentication modes persisted by the pinned official Codex auth contract.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CodexAuthenticationMode {
+    ApiKey,
+    Chatgpt,
+    ChatgptAuthTokens,
+    Headers,
+    AgentIdentity,
+    PersonalAccessToken,
+    BedrockApiKey,
+}
+
 impl AuthenticationSnapshot {
     pub fn new(
         projection_id: impl Into<String>,
@@ -783,6 +795,50 @@ impl AuthenticationSnapshot {
     #[must_use]
     pub fn source_version(&self) -> &SourceVersion {
         &self.source_version
+    }
+
+    /// Read only the routing-relevant authentication discriminator. Secret
+    /// values are skipped by the deserializer and never returned or logged.
+    pub fn codex_authentication_mode(&self) -> Result<CodexAuthenticationMode, ProjectionError> {
+        #[derive(Deserialize)]
+        struct ModeProbe {
+            #[serde(default)]
+            auth_mode: Option<String>,
+            #[serde(rename = "OPENAI_API_KEY", default)]
+            openai_api_key: Option<serde::de::IgnoredAny>,
+            #[serde(default)]
+            personal_access_token: Option<serde::de::IgnoredAny>,
+            #[serde(default)]
+            bedrock_api_key: Option<serde::de::IgnoredAny>,
+        }
+
+        let probe: ModeProbe = self
+            .secret
+            .expose(|bytes| serde_json::from_slice(bytes))
+            .map_err(|_| {
+                ProjectionError::contract("the Codex authentication mode cannot be resolved")
+            })?;
+        let mode = match probe.auth_mode.as_deref() {
+            Some("apikey") => CodexAuthenticationMode::ApiKey,
+            Some("chatgpt") => CodexAuthenticationMode::Chatgpt,
+            Some("chatgptAuthTokens") => CodexAuthenticationMode::ChatgptAuthTokens,
+            Some("headers") => CodexAuthenticationMode::Headers,
+            Some("agentIdentity") => CodexAuthenticationMode::AgentIdentity,
+            Some("personalAccessToken") => CodexAuthenticationMode::PersonalAccessToken,
+            Some("bedrockApiKey") => CodexAuthenticationMode::BedrockApiKey,
+            Some(_) => {
+                return Err(ProjectionError::contract(
+                    "the Codex authentication mode is unsupported",
+                ));
+            }
+            None if probe.personal_access_token.is_some() => {
+                CodexAuthenticationMode::PersonalAccessToken
+            }
+            None if probe.bedrock_api_key.is_some() => CodexAuthenticationMode::BedrockApiKey,
+            None if probe.openai_api_key.is_some() => CodexAuthenticationMode::ApiKey,
+            None => CodexAuthenticationMode::Chatgpt,
+        };
+        Ok(mode)
     }
 
     pub fn into_parts(

@@ -14,7 +14,8 @@ use clap::{Parser, Subcommand};
 
 use spacesuit_core::{
     codex::CodexError, configuration::ConfigurationError, environment::EnvironmentError,
-    host_control::HostControlError, projections::ProjectionError, workspace::WorkspaceError,
+    host_control::HostControlError, network_control::NetworkError, projections::ProjectionError,
+    workspace::WorkspaceError,
 };
 
 #[derive(Debug, Parser)]
@@ -171,6 +172,7 @@ pub enum CommandError {
     HostControl(HostControlError),
     Codex(CodexError),
     Environment(EnvironmentError),
+    Network(NetworkError),
     Projection(ProjectionError),
     Workspace(WorkspaceError),
     Radio(spacesuit_radio::RadioError),
@@ -200,6 +202,12 @@ impl From<EnvironmentError> for CommandError {
     }
 }
 
+impl From<NetworkError> for CommandError {
+    fn from(value: NetworkError) -> Self {
+        Self::Network(value)
+    }
+}
+
 impl From<ProjectionError> for CommandError {
     fn from(value: ProjectionError) -> Self {
         Self::Projection(value)
@@ -225,6 +233,7 @@ impl fmt::Display for CommandError {
             Self::HostControl(error) => error.fmt(formatter),
             Self::Codex(error) => error.fmt(formatter),
             Self::Environment(error) => error.fmt(formatter),
+            Self::Network(error) => error.fmt(formatter),
             Self::Projection(error) => error.fmt(formatter),
             Self::Workspace(error) => error.fmt(formatter),
             Self::Radio(error) => error.fmt(formatter),

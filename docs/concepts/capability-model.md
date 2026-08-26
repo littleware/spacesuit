@@ -38,9 +38,10 @@ seccomp, user and host namespaces, dedicated `SYS_PTRACE`, and GPU selection
 remain independent leaves. Generic device or capability fields cannot stand
 in for them, and raw GPU device identities do not enter public output.
 
-Mediated host-engine access, GPU assignment, and environment-private
-registries are contract reservations only in this product cut. The current
-provider rejects their nonempty selection before mutation or credentials.
+Mediated host-engine access and GPU assignment are contract reservations only
+in this product cut. The current provider rejects their nonempty selection
+before mutation or credentials. Spacesuit does not own or operate registries;
+projects may use external registries or define project-local registry services.
 
 Raw host-engine access is intentionally reported as expanded
 host-administrative authority. Closed mediation must prove that raw transports

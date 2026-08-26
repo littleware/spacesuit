@@ -33,6 +33,7 @@ tar = "0.4.46"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 unicode-normalization = "0.1.24"
 ureq = { version = "3.4.0", default-features = false, features = ["json", "rustls"] }
+url = "2.5.8"
 zeroize = "1.9.0"
 
 [workspace.lints.rust]

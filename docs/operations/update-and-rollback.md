@@ -79,7 +79,7 @@ journals update intent, checkpoints required controller metadata, performs
 compatible migrations in declared order, and activates verified artifacts
 atomically where the host supports it.
 
-Durable workspace, Codex-session, service, engine, registry, controller-journal,
+Durable workspace, Codex-session, service, engine, controller-journal,
 and Radio state remain distinct from replaceable compute, images, caches, and
 staging. If recreation is required, preview identifies every affected scope
 and what remains retained.

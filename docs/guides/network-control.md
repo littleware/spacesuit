@@ -121,29 +121,29 @@ origins. Spacesuit applies and verifies their network controls before they can
 start. It does not start a workload and then attempt to contain it from inside
 that workload.
 
-Before credential delivery, Spacesuit tests both intended routes and common
-bypasses from each applicable origin. Probes cover direct IP access around DNS,
-alternate resolvers, resolver rebinding, DNS tunnels and encoded queries,
-proxies, redirects, IPv4/IPv6 substitution, UDP, multicast, host-gateway and
-bridge paths, LAN/private/link-local/metadata ranges, undeclared publications,
-target-specific enforcement bypasses, and the managed Codex negative
-general-egress canary. A negative probe proves only the exact origin, runtime,
-program, and plan represented by its evidence.
+The operational first cut checks every active Codex route plus representative
+undeclared DNS and direct-address paths before credential delivery. Final G9
+qualification adds the complete bypass matrix from every required origin:
+alternate resolvers, rebinding, DNS tunnels, proxies, redirects, IPv4/IPv6 and
+other protocol variants, multicast, host/provider gateways, private and
+metadata ranges, publications, and target-specific bypasses. A negative probe
+proves only the exact origin, runtime, program, and plan it observed.
 
 ## Managed Codex egress and TLS
 
-In an effective default-deny isolated posture, required Codex model and
-authentication routes come from a versioned, integrity-checked route set bound
-to the exact official Codex release pair. Admission requires exact lowercase
-DNS and SNI identities, TLS over TCP port 443, pinned model/authentication/TLS
-canaries, and a conclusively denied non-manifest general-egress canary.
+In an effective default-deny posture, Spacesuit derives required Codex model
+and authentication routes from the resolved active provider configuration and
+the opaque authentication-mode discriminator. Default API-key use selects
+`api.openai.com:443`; ChatGPT-backed use selects `chatgpt.com:443`; managed
+refreshable ChatGPT authentication also selects `auth.openai.com:443`; and a
+custom provider must supply one exact HTTPS `base_url` host and port.
 
-A generic `provider-endpoint`, wildcard, or general-egress route cannot satisfy
-that contract. A changed latest-upstream route set is an inactive candidate
-until its integrity, compatibility, and canaries pass. Spacesuit preserves
-end-to-end provider TLS: the selected outer enforcement path never terminates
-or intercepts TLS, injects a trust anchor, substitutes a certificate, or
-inspects plaintext.
+An endpoint that is dynamic, non-HTTPS, credential-bearing, IP-literal, or
+otherwise inexact fails before environment mutation. A generic
+`provider-endpoint`, wildcard, suffix, proxy, or general-egress route cannot
+substitute. Spacesuit preserves end-to-end provider TLS: the selected outer
+enforcement path never terminates or intercepts TLS, injects a trust anchor,
+substitutes a certificate, or inspects plaintext.
 
 ## Protected product transports
 

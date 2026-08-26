@@ -335,20 +335,21 @@ fn collect_hostname_routes(policy: &NetworkPolicyPlan) -> Result<Vec<RouteTarget
             }
         }
     }
-    let managed = policy.input.codex_egress.managed_value().ok_or_else(|| {
-        NetworkError::new(
-            NetworkErrorCode::ManagedRouteSetInvalid,
+    let active_routes = policy.input.codex_egress.routes();
+    if active_routes.is_empty() {
+        return Err(NetworkError::new(
+            NetworkErrorCode::ActiveEndpointInvalid,
             "/codexEgress",
-            "host policy services require the exact managed Codex route-set",
+            "host policy services require exact active Codex routes",
             false,
-        )
-    })?;
-    for route in &managed.manifest.routes {
+        ));
+    }
+    for route in active_routes {
         if route.protocol != ManagedRouteProtocol::TlsOverTcp {
             return Err(NetworkError::new(
                 NetworkErrorCode::TlsInterceptionUnsupported,
-                "/codexEgress/manifest/routes",
-                "managed Codex routes must use pass-through TLS over TCP",
+                "/codexEgress/routes",
+                "active Codex routes must use pass-through TLS over TCP",
                 false,
             ));
         }

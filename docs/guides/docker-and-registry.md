@@ -90,10 +90,10 @@ Inspection must match the requested intent. Unknown capabilities, custom
 seccomp, private user namespaces, or implicit privilege widening fail before
 Docker creates resources.
 
-Mediated host-engine access, GPU assignment, and private registries are not
-implemented by this provider cut. Mediated or nonempty GPU requests return an
-unsupported result before mutation or credentials; no registry service is
-created or claimed.
+Mediated host-engine access and GPU assignment are not implemented by this
+provider cut. Mediated or nonempty GPU requests return an unsupported result
+before mutation or credentials. Spacesuit does not own or operate registries;
+projects may use external registries or define a project-local registry service.
 
 ## Inspection and ordered cleanup
 

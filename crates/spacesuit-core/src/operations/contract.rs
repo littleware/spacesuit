@@ -705,7 +705,6 @@ pub enum DurabilityScope {
     ServiceState,
     ControllerJournal,
     Engine,
-    Registry,
     RadioState,
     RadioSpool,
     RadioStaging,
@@ -761,7 +760,7 @@ fn valid_durability_pair(scope: DurabilityScope, disposition: DurabilityDisposit
     use DurabilityDisposition::{Durable, Ephemeral, Refreshable, Replaceable};
     use DurabilityScope::{
         Caches, CodexSession, Compute, ControllerJournal, CopiedInput, Credentials, Engine,
-        RadioSpool, RadioStaging, RadioState, Registry, RuntimeOverlay, ServiceState, Workspace,
+        RadioSpool, RadioStaging, RadioState, RuntimeOverlay, ServiceState, Workspace,
     };
     matches!(
         (scope, disposition),
@@ -771,7 +770,6 @@ fn valid_durability_pair(scope: DurabilityScope, disposition: DurabilityDisposit
                 | ServiceState
                 | ControllerJournal
                 | Engine
-                | Registry
                 | RadioState
                 | RadioSpool,
             Durable
@@ -783,7 +781,6 @@ fn valid_durability_pair(scope: DurabilityScope, disposition: DurabilityDisposit
                     | RuntimeOverlay
                     | ServiceState
                     | Engine
-                    | Registry
                     | RadioStaging,
                 Replaceable
             )
@@ -795,7 +792,6 @@ fn valid_durability_pair(scope: DurabilityScope, disposition: DurabilityDisposit
                     | RuntimeOverlay
                     | ServiceState
                     | Engine
-                    | Registry
                     | RadioStaging,
                 Ephemeral
             )
