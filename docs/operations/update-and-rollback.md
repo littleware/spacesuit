@@ -30,7 +30,7 @@ Preview evaluates the selected verified release against:
   capabilities, optional Remote raw-tunnel and loopback-WebSocket capabilities,
   Slack app manifest, provider-contract versions, and active controller
   generation;
-- external Kubernetes target and enforcement compatibility;
+- kubeconfig seed and loopback-rewrite compatibility;
 - required migration order, interruption behavior, capacity, and locks; and
 - the supported rollback point and every irreversible effect.
 

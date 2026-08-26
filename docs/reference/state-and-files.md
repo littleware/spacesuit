@@ -28,8 +28,7 @@ durable in a dedicated environment. Retention is not deletion authority.
 require exact scope, ownership proof, preview, and the applicable authorization.
 
 The controller journal remains on the trusted host. It is never delegated to a
-Docker volume, external Kubernetes target, agent process, or provider
-destructive scope.
+Docker volume, agent process, or provider destructive scope.
 
 The pinned network setup helper is a short-lived provider object, not a
 persistent state scope or policy sidecar. Its immutable artifact identity,

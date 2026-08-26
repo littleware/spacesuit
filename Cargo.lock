@@ -1513,7 +1513,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "spacesuit-core",
- "spacesuit-kubernetes-targets",
  "spacesuit-provider-docker",
  "spacesuit-radio",
  "winreg",
@@ -1537,21 +1536,6 @@ dependencies = [
  "tar",
  "unicode-normalization",
  "ureq",
- "zeroize",
-]
-
-[[package]]
-name = "spacesuit-kubernetes-targets"
-version = "0.1.0"
-dependencies = [
- "base64",
- "getrandom 0.2.17",
- "jiff",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "spacesuit-core",
- "spacesuit-provider-docker",
  "zeroize",
 ]
 

@@ -77,13 +77,12 @@ snapshotter, network, and cleanup consequences. Several environments can
 build the same project without colliding when each uses its own private-engine
 resources. Private registries and mediated host-engine access are deferred.
 
-## Work against an external Kubernetes target
+## Work with Kubernetes
 
-Declare one exact k3d or AKS development target. Project its narrowed context
-and workload identity, allow only the required network path, constrain
-namespace and RBAC, and label every resource with Spacesuit ownership. The
-environment stays on the local runtime; the cluster is a governed target, not
-the Spacesuit backend.
+Optionally seed a kubeconfig into the environment, allow the required engine
+and network access, and instruct the agent to obtain and use `k3d`, `kubectl`,
+or other project tools. Cluster creation, resource operations, and cleanup are
+ordinary agent work; Kubernetes is not a Spacesuit backend or control plane.
 
 ## Leave the desk and continue through Radio
 

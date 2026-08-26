@@ -62,9 +62,9 @@ delivery, and the accepted official Codex app-server interface. Slack is
 trusted to deliver the provider service, not to enforce the Spacesuit
 environment policy.
 
-For a Kubernetes target, relevant API, admission, RBAC, identity, CNI, and
-route enforcement are also trusted. A compromise or defect in these components
-may invalidate the boundary.
+When an environment is granted Docker-engine or Kubernetes API access, those
+systems are outside Spacesuit's isolation boundary and carry the authority of
+the configured grant.
 
 The official Codex client/app-server pair is trusted for protocol compatibility
 and authentication handling, but its project-execution side remains inside the

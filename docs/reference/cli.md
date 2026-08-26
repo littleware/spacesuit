@@ -121,13 +121,11 @@ final results, and backpressure remain typed and bounded.
 Reusable worker pools and their command family are deferred. Concurrent work
 uses independent top-level environments.
 
-## External Kubernetes targets
+## Kubernetes development
 
-External Kubernetes targets participate in the ordinary lifecycle. `start`
-preflights and realizes every declared target before readiness; `stop` removes
-their exact UID-bound resources before compute stops. Kubernetes is not an
-environment backend in v1, and no ambient current context can grant route,
-credential, RBAC, or cluster authority.
+There is no Kubernetes-specific Spacesuit command family. Configure the
+optional top-level `kubeconfig` seed when a container needs host cluster access;
+the agent runs `k3d`, `kubectl`, and any other cluster commands directly.
 
 ## Updates
 

@@ -3,7 +3,6 @@ members = [
     "crates/spacesuit-core",
     "crates/spacesuit-cli",
     "crates/spacesuit-provider-docker",
-    "crates/spacesuit-kubernetes-targets",
     "crates/spacesuit-radio",
 ]
 resolver = "3"

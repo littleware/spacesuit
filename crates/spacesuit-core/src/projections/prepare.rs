@@ -14,6 +14,7 @@ use super::{
     ProjectionFile, ProjectionManifest, ProjectionMount, ProjectionTargetMechanism, SecretBytes,
     SourceVersion,
     contract::{PreparedGitContextFile, ProjectionDeclaration},
+    kubeconfig::{KUBECONFIG_PROJECTION_ID, transform as transform_kubeconfig},
     source::{read_stable, read_stable_allow_empty},
 };
 use crate::{
@@ -332,6 +333,17 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
                 &descriptors,
                 &mut files,
             )?,
+            ProjectionDeclaration::Kubeconfig {
+                configuration,
+                copied,
+            } => prepare_kubeconfig(
+                &configuration,
+                &copied,
+                &project_root,
+                &runtime_user,
+                &descriptors,
+                &mut files,
+            )?,
             ProjectionDeclaration::Generated(value) => prepare_generated(
                 &value,
                 &runtime_user,
@@ -385,6 +397,44 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
         forwarded_secrets,
         authentication,
     })
+}
+
+fn prepare_kubeconfig(
+    configuration: &Value,
+    copied: &Value,
+    project_root: &Path,
+    runtime_user: &str,
+    descriptors: &[ProjectionDescriptor],
+    files: &mut Vec<ProjectionFile>,
+) -> Result<(), ProjectionError> {
+    let first = files.len();
+    prepare_copied(copied, project_root, runtime_user, descriptors, files)?;
+    let target = normalize_environment_path(
+        copied
+            .get("target")
+            .ok_or_else(|| ProjectionError::contract("kubeconfig target is absent"))?,
+        runtime_user,
+    )?;
+    let directory = matches!(
+        configuration
+            .pointer("/seed/mode")
+            .and_then(Value::as_str)
+            .unwrap_or("config"),
+        "dir" | "directory"
+    );
+    let config_target = if directory {
+        join_environment_target(&target, "config")?
+    } else {
+        target
+    };
+    let file = files[first..]
+        .iter_mut()
+        .find(|file| {
+            file.projection_id.as_str() == KUBECONFIG_PROJECTION_ID
+                && file.target_path == config_target
+        })
+        .ok_or_else(|| ProjectionError::source("seeded kubeconfig file is unavailable"))?;
+    transform_kubeconfig(configuration, file)
 }
 
 /// Prepare only generated project projections for an explicit sync. Copied

@@ -124,7 +124,7 @@ or CIDR grants. If a restart or recreated namespace bypasses closed admission,
 or the selected provider cannot prove any required fact, keep work blocked and
 classify that provider cell as unsupported.
 
-## Engines and Kubernetes targets
+## Engines and kubeconfig access
 
 For host-engine access, compare the configured endpoint kind and target with
 the endpoint actually exposed. For a private engine, inspect the requested and
@@ -137,10 +137,9 @@ containment. Mediated access is deferred: the current provider must return an
 unsupported result before mutation or credentials rather than exposing any
 engine transport.
 
-For external Kubernetes targets, verify exact server/cluster identity,
-configured context, namespace, RBAC, route, CNI enforcement, and immutable
-ownership UIDs independently. An ambient current context or matching display
-name is not proof.
+For Kubernetes access, verify that the selected kubeconfig source was copied,
+the configured context exists, loopback rewriting produced a host-reachable API
+address, and the environment has the required engine and network grants.
 
 ## Radio and Slack
 

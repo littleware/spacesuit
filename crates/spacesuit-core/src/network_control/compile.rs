@@ -394,13 +394,6 @@ fn derive_containment_eligibility(
     {
         grants.insert(ContainmentDisqualifyingGrant::UnmediatedHostDevice);
     }
-    if value
-        .pointer("/capabilities/kubernetesIdentity/enabled")
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        grants.insert(ContainmentDisqualifyingGrant::BroadExternalTargetAuthority);
-    }
     ContainmentEligibility::new(authority_report_digest, grants)
 }
 

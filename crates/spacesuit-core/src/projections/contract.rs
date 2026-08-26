@@ -114,6 +114,7 @@ impl fmt::Debug for ProjectionManifest {
 
 pub(crate) enum ProjectionDeclaration {
     Copied(Value),
+    Kubeconfig { configuration: Value, copied: Value },
     Generated(Value),
     Mount { value: Value, writable: bool },
     Environment(Value),

@@ -111,22 +111,17 @@ handoff, pending app-server-request races, and independent recovery of either
 transport. Slack retention or deletion must not damage canonical app-server
 or local Radio state.
 
-## External Kubernetes targets
+## Agent-driven Kubernetes development
 
-External-target release qualification requires one complete external-k3d
-journey from the native Windows 10 Docker Desktop row. Live Azure Kubernetes
-Service qualification against Linux nodes is optional and is not a
-release-blocking cell.
+Release qualification requires one two-phase local-k3d journey from the native
+Windows 10 Docker Desktop row. One environment creates and operates the cluster;
+a fresh environment receives the exported kubeconfig through the production
+seed/rewrite path, reconnects, performs CRUD, and deletes the cluster. Physical
+macOS and live cloud-cluster qualification are deferred.
 
-Each target result records the exact target product/server version and
-identity, configured context and namespace, API version, credential mechanism,
-required RBAC, CNI/network enforcement, route behavior, ownership UIDs, and
-cleanup verification. An ambient current context never establishes support.
-
-Kubernetes remains an external development target. It is not the primary
-Spacesuit environment backend, a Spacesuit-managed internal cluster, or a
-substitute for laptop-host capabilities that cannot be represented and
-verified at the target.
+The result records the host runtime, k3d and API versions, selected context,
+rewritten endpoint, successful fresh-environment authentication and CRUD, and
+cluster cleanup. Spacesuit itself does not manage Kubernetes resources.
 
 ## Capability outcomes
 
@@ -158,7 +153,7 @@ Each release manifest binds:
 - configuration, state, journal, machine-output, and component contract
   versions;
 - Slack Socket Mode, Web API, app manifest, and native-client versions; and
-- external target, k3d and any optional AKS identity, and network-enforcement
+- k3d, Kubernetes API, kubeconfig rewrite, and applicable network-enforcement
   versions.
 
 `codex.version: latest` resolves once for a new session. During a transient

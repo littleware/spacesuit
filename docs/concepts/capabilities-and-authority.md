@@ -33,8 +33,6 @@ capabilities
 |-- devices
 |   |-- items
 |   `-- gpus
-|-- kubernetesIdentity
-|   `-- contexts
 |-- sharing
 |   |-- caches
 |   |-- buildCacheImports
@@ -75,7 +73,7 @@ Radio is also an explicit opt-in leaf. Enabling it permits the trusted host
 Radio controller's native Rust client to use the pinned environment
 app-server's closed accepted surface. It does not add a Slack route or token
 to the environment and does not grant policy, lifecycle, outer approval,
-secret, engine, or Kubernetes authority.
+secret or engine authority.
 
 ## From configuration to proof
 

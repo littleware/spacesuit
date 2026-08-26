@@ -55,7 +55,6 @@ impl CapabilityPath {
 #[serde(rename_all = "kebab-case")]
 pub enum ProviderKind {
     Docker,
-    KubernetesTargets,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -253,7 +252,6 @@ impl HostEngineMediation {
 pub struct CompilationInputs<'a> {
     pub selector: &'a OperationalSelector,
     pub backend: &'a BackendCapabilityInput,
-    pub kubernetes_targets_backend: Option<&'a BackendCapabilityInput>,
     pub target_claims: &'a [TargetClaim],
     pub reserved_target_claims: &'a [TargetClaim],
     pub observed_now: &'a str,
@@ -317,7 +315,6 @@ enum RecordComponent {
     Codex,
     Environment,
     Network,
-    KubernetesTargets,
     Backend,
     Radio,
 }
@@ -451,7 +448,6 @@ struct ComponentPlans {
     codex: ComponentPlan,
     environment: ComponentPlan,
     network: ComponentPlan,
-    kubernetes_targets: ComponentPlan,
     backend: ComponentPlan,
     radio: ComponentPlan,
 }
@@ -464,7 +460,6 @@ pub enum ComponentKind {
     Codex,
     Environment,
     Network,
-    KubernetesTargets,
     Backend,
     Radio,
 }
@@ -578,21 +573,19 @@ impl ResolvedPlan {
             ComponentKind::Codex => &self.component_plans.codex,
             ComponentKind::Environment => &self.component_plans.environment,
             ComponentKind::Network => &self.component_plans.network,
-            ComponentKind::KubernetesTargets => &self.component_plans.kubernetes_targets,
             ComponentKind::Backend => &self.component_plans.backend,
             ComponentKind::Radio => &self.component_plans.radio,
         }
     }
 
     #[must_use]
-    pub fn component_plans(&self) -> [&ComponentPlan; 8] {
+    pub fn component_plans(&self) -> [&ComponentPlan; 7] {
         [
             self.component_plan(ComponentKind::Workspace),
             self.component_plan(ComponentKind::Projections),
             self.component_plan(ComponentKind::Codex),
             self.component_plan(ComponentKind::Environment),
             self.component_plan(ComponentKind::Network),
-            self.component_plan(ComponentKind::KubernetesTargets),
             self.component_plan(ComponentKind::Backend),
             self.component_plan(ComponentKind::Radio),
         ]
@@ -888,7 +881,6 @@ enum ResidualAuthorityKind {
     PrivateEngine,
     Privilege,
     Device,
-    KubernetesIdentity,
     SharedCache,
     BuildCacheImport,
     ServiceNetwork,
@@ -903,7 +895,6 @@ enum ResidualPublicCode {
     ConfiguredNetworkRoute,
     ConfiguredPrivilege,
     ConfiguredDevice,
-    ConfiguredKubernetesIdentity,
     ConfiguredSharingGrant,
     ProviderRuntime,
 }
@@ -1195,12 +1186,6 @@ const DESCRIPTORS: &[CapabilityDescriptor] = &[
         RecordComponent::Backend,
     ),
     descriptor(
-        "capabilities.kubernetesIdentity",
-        Some("capabilities"),
-        "/capabilities/kubernetesIdentity",
-        RecordComponent::KubernetesTargets,
-    ),
-    descriptor(
         "capabilities.sharing",
         Some("capabilities"),
         "/capabilities/sharing",
@@ -1352,28 +1337,7 @@ fn compile_test_plan_at_with_claims(
                     RecordComponent::Configuration
                         | RecordComponent::Workspace
                         | RecordComponent::Codex
-                        | RecordComponent::KubernetesTargets
                 )
-        })
-        .map(|descriptor| CapabilityObservation {
-            observation_id: format!("obs-{}", descriptor.path.as_str().replace('.', "-")),
-            capability: descriptor.path.as_str().to_owned(),
-            parameter_digest: draft(&drafts, descriptor.path.as_str())
-                .parameter_digest
-                .clone(),
-            support: ObservationSupport::Supported,
-            consistency: ObservationConsistency::Consistent,
-            mechanism: "typed-test-fixture".to_owned(),
-            observed_at: observed_at.to_owned(),
-            valid_until: valid_until.to_owned(),
-            evidence_digest: Digest::of_text(descriptor.path.as_str()),
-        })
-        .collect();
-    let kubernetes_observations: Vec<_> = DESCRIPTORS
-        .iter()
-        .filter(|descriptor| {
-            descriptor.component == RecordComponent::KubernetesTargets
-                && draft(&drafts, descriptor.path.as_str()).configured != AuthorityDecision::Absent
         })
         .map(|descriptor| CapabilityObservation {
             observation_id: format!("obs-{}", descriptor.path.as_str().replace('.', "-")),
@@ -1399,24 +1363,11 @@ fn compile_test_plan_at_with_claims(
         observations,
     )
     .expect("test observations are valid");
-    let kubernetes_backend = (!kubernetes_observations.is_empty())
-        .then(|| {
-            BackendCapabilityInput::new(
-                ProviderKind::KubernetesTargets,
-                CONTRACT_VERSION,
-                observed_at,
-                valid_until,
-                kubernetes_observations,
-            )
-        })
-        .transpose()
-        .expect("test Kubernetes observations are valid");
     compile_resolved_plan(
         configuration,
         &CompilationInputs {
             selector: &selector,
             backend: &backend,
-            kubernetes_targets_backend: kubernetes_backend.as_ref(),
             target_claims,
             reserved_target_claims: &[],
             observed_now,
@@ -1462,20 +1413,9 @@ fn prepare_compilation(
             false,
         ));
     }
-    if let Some(kubernetes) = inputs.kubernetes_targets_backend {
-        validate_observations(kubernetes, inputs.observed_now)?;
-        if kubernetes.provider != ProviderKind::KubernetesTargets {
-            return Err(ConfigurationError::new(
-                ErrorCode::BackendUnsupported,
-                "/kubernetesTargetsBackend/provider",
-                "external Kubernetes targets require Kubernetes-target observations",
-                false,
-            ));
-        }
-    }
     let target_claims = compile_target_claims(inputs.target_claims, inputs.reserved_target_claims)?;
     let drafts = resolve_capabilities(configuration)?;
-    require_exact_backend_support(&drafts, inputs.backend, inputs.kubernetes_targets_backend)?;
+    require_exact_backend_support(&drafts, inputs.backend)?;
     let projection_bindings = prepare_projection_bindings(
         configuration,
         effective_grant(&drafts, "capabilities.hostInputs.contexts"),
@@ -1489,7 +1429,6 @@ fn prepare_compilation(
         &target_claims,
         &projection_bindings.binding_digest,
         inputs.backend,
-        inputs.kubernetes_targets_backend,
     )?;
     let component_digests = component_digest_map(configuration, &component_plans);
     let records = build_capability_records(drafts.clone(), &component_digests);
@@ -1826,26 +1765,12 @@ fn is_leaf(path: CapabilityPath) -> bool {
 fn require_exact_backend_support(
     drafts: &[DecisionDraft],
     docker: &BackendCapabilityInput,
-    kubernetes_targets: Option<&BackendCapabilityInput>,
 ) -> Result<(), ConfigurationError> {
     for draft in drafts
         .iter()
         .filter(|draft| needs_backend_observation(draft))
     {
-        let backend = if required_provider(draft.descriptor.path) == ProviderKind::Docker {
-            Some(docker)
-        } else {
-            kubernetes_targets
-        };
-        let Some(backend) = backend else {
-            return Err(ConfigurationError::new(
-                ErrorCode::ObservationInvalid,
-                draft.descriptor.path.as_str(),
-                "fresh observations from the selected provider are required",
-                true,
-            ));
-        };
-        let observations: BTreeMap<_, _> = backend
+        let observations: BTreeMap<_, _> = docker
             .observations
             .iter()
             .map(|observation| (observation.capability.as_str(), observation))
@@ -1887,7 +1812,6 @@ fn requires_backend_observation(descriptor: CapabilityDescriptor) -> bool {
             RecordComponent::Projections
                 | RecordComponent::Environment
                 | RecordComponent::Network
-                | RecordComponent::KubernetesTargets
                 | RecordComponent::Backend
         )
 }
@@ -1906,25 +1830,14 @@ fn needs_backend_observation(draft: &DecisionDraft) -> bool {
             .starts_with("capabilities.privilege.runtime.")
 }
 
-fn required_provider(capability: CapabilityPath) -> ProviderKind {
-    if capability.0.starts_with("capabilities.kubernetesIdentity") {
-        ProviderKind::KubernetesTargets
-    } else {
-        ProviderKind::Docker
-    }
-}
-
 fn build_component_plans(
     configuration: &ConfigurationDocument,
     drafts: &[DecisionDraft],
     claims: &[RedactedTargetClaim],
     projection_binding_digest: &Digest,
     docker: &BackendCapabilityInput,
-    kubernetes_targets: Option<&BackendCapabilityInput>,
 ) -> Result<ComponentPlans, ConfigurationError> {
-    let mut backends = vec![docker];
-    backends.extend(kubernetes_targets);
-    let backend_bindings = backend_component_binding_digests(drafts, &backends)?;
+    let backend_bindings = backend_component_binding_digests(drafts, &[docker])?;
     Ok(ComponentPlans {
         workspace: component_plan(
             "workspace",
@@ -1989,17 +1902,6 @@ fn build_component_plans(
             claims,
             None,
             backend_bindings.get(&RecordComponent::Network),
-        )?,
-        kubernetes_targets: component_plan(
-            "kubernetes-targets",
-            "IFC-KUBERNETES-TARGETS-ACCESS-001",
-            RecordComponent::KubernetesTargets,
-            &[PlanScope::Backend],
-            configuration,
-            drafts,
-            &[],
-            None,
-            backend_bindings.get(&RecordComponent::KubernetesTargets),
         )?,
         backend: component_plan(
             "backend",
@@ -2101,25 +2003,14 @@ fn backend_component_binding_digests(
     let active: BTreeMap<_, _> = drafts
         .iter()
         .filter(|draft| needs_backend_observation(draft))
-        .map(|draft| {
-            (
-                draft.descriptor.path.as_str(),
-                (
-                    draft.descriptor.component,
-                    required_provider(draft.descriptor.path),
-                ),
-            )
-        })
+        .map(|draft| (draft.descriptor.path.as_str(), draft.descriptor.component))
         .collect();
     let mut grouped: BTreeMap<RecordComponent, Vec<Value>> = BTreeMap::new();
     for backend in backends {
         for observation in &backend.observations {
-            let Some((component, provider)) = active.get(observation.capability.as_str()) else {
+            let Some(component) = active.get(observation.capability.as_str()) else {
                 continue;
             };
-            if *provider != backend.provider {
-                continue;
-            }
             grouped.entry(*component).or_default().push(json!({
                 "provider": backend.provider,
                 "providerContractVersion": backend.provider_contract_version,
@@ -2171,10 +2062,6 @@ fn component_configuration(configuration: &ConfigurationDocument, component: &st
         }),
         "network" => value
             .pointer("/capabilities/network")
-            .cloned()
-            .unwrap_or(Value::Null),
-        "kubernetes-targets" => value
-            .pointer("/capabilities/kubernetesIdentity")
             .cloned()
             .unwrap_or(Value::Null),
         "backend" => json!({
@@ -2246,10 +2133,6 @@ fn component_digest_map(
             plans.environment.plan_digest.clone(),
         ),
         (RecordComponent::Network, plans.network.plan_digest.clone()),
-        (
-            RecordComponent::KubernetesTargets,
-            plans.kubernetes_targets.plan_digest.clone(),
-        ),
         (RecordComponent::Backend, plans.backend.plan_digest.clone()),
         (RecordComponent::Radio, plans.radio.plan_digest.clone()),
     ])
@@ -2735,13 +2618,6 @@ fn component_pairs<'a>(
             PlanScope::Network,
         ),
         (
-            "kubernetesTargets",
-            &current.component_plans.kubernetes_targets,
-            &candidate.component_plans.kubernetes_targets,
-            ChangeAction::Recreate,
-            PlanScope::Backend,
-        ),
-        (
             "backend",
             &current.component_plans.backend,
             &candidate.component_plans.backend,
@@ -2763,7 +2639,6 @@ fn component_anchor(component: &str) -> CapabilityPath {
         "projections" => path("capabilities.hostInputs"),
         "codex" => path("capabilities.credentials.authentication"),
         "network" => path("capabilities.network"),
-        "kubernetesTargets" => path("capabilities.kubernetesIdentity"),
         "backend" => path("capabilities.engines"),
         "radio" => path("capabilities.radio"),
         _ => path("capabilities"),
@@ -2790,7 +2665,6 @@ fn scope_for_component(component: RecordComponent) -> PlanScope {
         RecordComponent::Codex => PlanScope::CodexSession,
         RecordComponent::Environment => PlanScope::Compute,
         RecordComponent::Network => PlanScope::Network,
-        RecordComponent::KubernetesTargets => PlanScope::Backend,
         RecordComponent::Backend => PlanScope::Backend,
         RecordComponent::Radio => PlanScope::Transport,
     }
@@ -3034,13 +2908,6 @@ fn residual_authority(
                 PlanScope::Network,
                 ResidualReason::ExplicitBroadGrant,
             ))
-        } else if capability.0 == "capabilities.kubernetesIdentity" {
-            Some((
-                ResidualAuthorityKind::KubernetesIdentity,
-                ResidualPublicCode::ConfiguredKubernetesIdentity,
-                PlanScope::Backend,
-                ResidualReason::ExplicitBroadGrant,
-            ))
         } else if capability.0.starts_with("capabilities.sharing") && is_leaf(capability) {
             Some((
                 sharing_kind(capability),
@@ -3176,7 +3043,6 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
-                kubernetes_targets_backend: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -3213,7 +3079,6 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
-                kubernetes_targets_backend: None,
                 target_claims: &claims,
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -3344,7 +3209,6 @@ mod tests {
             &CompilationInputs {
                 selector,
                 backend,
-                kubernetes_targets_backend: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -3365,7 +3229,6 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
-                kubernetes_targets_backend: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -3393,7 +3256,6 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
-                kubernetes_targets_backend: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -3426,7 +3288,6 @@ mod tests {
         let pending_inputs = CompilationInputs {
             selector: &selector,
             backend: &backend,
-            kubernetes_targets_backend: None,
             target_claims: &[],
             reserved_target_claims: &[],
             observed_now: "2026-08-22T00:30:00Z",
@@ -3500,7 +3361,6 @@ mod tests {
         let inputs = CompilationInputs {
             selector: &selector,
             backend: &backend,
-            kubernetes_targets_backend: None,
             target_claims: &[],
             reserved_target_claims: &[],
             observed_now: "2026-08-22T00:30:00Z",
@@ -3537,7 +3397,6 @@ mod tests {
                 "codex",
                 "environment",
                 "network",
-                "kubernetes-targets",
                 "backend",
                 "radio",
             ]
@@ -3818,115 +3677,6 @@ mod tests {
     }
 
     #[test]
-    fn primary_environment_rejects_provider_substitution() {
-        let configuration = fixture();
-        let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
-        let backend = BackendCapabilityInput::new(
-            ProviderKind::KubernetesTargets,
-            CONTRACT_VERSION,
-            "2026-08-22T00:00:00Z",
-            "2026-08-22T01:00:00Z",
-            observations(&configuration),
-        )
-        .unwrap();
-        let error = compile_with_backend(&configuration, &selector, &backend)
-            .expect_err("the primary Docker provider cannot be substituted");
-        assert_eq!(error.code, ErrorCode::BackendUnsupported);
-    }
-
-    #[test]
-    fn active_kubernetes_identity_requires_its_own_provider_observation() {
-        let mut value = fixture_value();
-        value["capabilities"]["kubernetesIdentity"] = json!({
-            "enabled": true,
-            "contexts": []
-        });
-        let configuration =
-            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
-        let (selector, docker) = plan_inputs(&configuration);
-        let missing = compile_with_backend(&configuration, &selector, &docker)
-            .expect_err("Docker observations cannot stand in for Kubernetes-target observations");
-        assert_eq!(missing.code, ErrorCode::ObservationInvalid);
-
-        let kubernetes = BackendCapabilityInput::new(
-            ProviderKind::KubernetesTargets,
-            CONTRACT_VERSION,
-            "2026-08-22T00:00:00Z",
-            "2026-08-22T01:00:00Z",
-            observations(&configuration),
-        )
-        .unwrap();
-        let first = compile_resolved_plan(
-            &configuration,
-            &CompilationInputs {
-                selector: &selector,
-                backend: &docker,
-                kubernetes_targets_backend: Some(&kubernetes),
-                target_claims: &[],
-                reserved_target_claims: &[],
-                observed_now: "2026-08-22T00:30:00Z",
-                host_engine_mediation: None,
-                git_context_resolutions: &[],
-                owner_command_bindings: &[],
-                owner_command_consents: &[],
-            },
-        )
-        .expect("the separately typed provider observation satisfies the active capability");
-
-        let record = first
-            .requested
-            .capability_records
-            .iter()
-            .find(|record| record.path.as_str() == "capabilities.kubernetesIdentity")
-            .unwrap();
-        assert_eq!(record.component, RecordComponent::KubernetesTargets);
-        assert_eq!(
-            record.component_plan_digest,
-            first.component_plans.kubernetes_targets.plan_digest
-        );
-
-        let mut changed_facts = observations(&configuration);
-        let identity = changed_facts
-            .iter_mut()
-            .find(|fact| fact.capability == "capabilities.kubernetesIdentity")
-            .unwrap();
-        identity.mechanism = "different-kubernetes-mechanism".to_owned();
-        identity.evidence_digest = Digest::of_text("different-kubernetes-mechanism");
-        let changed_kubernetes = BackendCapabilityInput::new(
-            ProviderKind::KubernetesTargets,
-            CONTRACT_VERSION,
-            "2026-08-22T00:00:00Z",
-            "2026-08-22T01:00:00Z",
-            changed_facts,
-        )
-        .unwrap();
-        let second = compile_resolved_plan(
-            &configuration,
-            &CompilationInputs {
-                selector: &selector,
-                backend: &docker,
-                kubernetes_targets_backend: Some(&changed_kubernetes),
-                target_claims: &[],
-                reserved_target_claims: &[],
-                observed_now: "2026-08-22T00:30:00Z",
-                host_engine_mediation: None,
-                git_context_resolutions: &[],
-                owner_command_bindings: &[],
-                owner_command_consents: &[],
-            },
-        )
-        .unwrap();
-        assert_ne!(
-            first.component_plans.kubernetes_targets.plan_digest,
-            second.component_plans.kubernetes_targets.plan_digest
-        );
-        assert_eq!(
-            first.component_plans.backend.plan_digest,
-            second.component_plans.backend.plan_digest
-        );
-    }
-
-    #[test]
     fn omitted_runtime_configuration_materializes_the_restrictive_baseline() {
         let mut value = fixture_value();
         value["capabilities"]["privilege"] = json!({
@@ -3992,7 +3742,6 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
-                kubernetes_targets_backend: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T02:00:00Z",
@@ -4140,7 +3889,6 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
-                kubernetes_targets_backend: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -4166,7 +3914,6 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
-                kubernetes_targets_backend: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
@@ -4203,7 +3950,6 @@ mod tests {
             &CompilationInputs {
                 selector: &selector,
                 backend: &backend,
-                kubernetes_targets_backend: None,
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
