@@ -79,14 +79,6 @@ environment:
       kind: infrastructure
       version: "2"
       check: [gh, --version]
-    - id: kubectl
-      kind: infrastructure
-      version: 1.36.4
-      check: [kubectl, version, --client]
-    - id: k3d
-      kind: infrastructure
-      version: 5.9.0
-      check: [k3d, version]
     - id: chromium
       kind: browser
       version: system
