@@ -186,17 +186,13 @@ capabilities:
 provider and entry must already be configured by the owner. Literal plaintext
 values are not a supported source.
 
-## Kubernetes identity
+## Kubeconfig files
 
-Kubernetes context projection belongs to
-`capabilities.kubernetesIdentity`, not the general credentials subtree. It
-declares the complete external target: one controller context, constrained
-referenced roots, credential mechanism, exact environment target, server and
-cluster identity, namespace, version range, selected environment tools,
-refresh behavior, a closed namespace Role/quota/limit/network boundary, and
-any AKS-specific access path. The source identity is never the project
-identity: after verification the project receives only a short-lived token for
-the controller-created service account. See [external Kubernetes targets](kubernetes-targets.md).
+The optional top-level `kubeconfig` block uses the normal copied-input path. It
+can copy one config file or the complete `.kube` directory, select an existing
+context, and rewrite only loopback API-server addresses for container-to-host
+access. Spacesuit does not interpret credentials or grant cluster authority.
+See [Kubernetes development from Spacesuit](kubernetes-targets.md).
 
 ## Refresh and revocation
 

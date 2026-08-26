@@ -1077,25 +1077,6 @@ impl DockerFoundationProvider {
         self.publish_secret_file_as(&resources, target_path, secret, &user)
     }
 
-    /// Publish a controller credential in a root-only runtime directory that
-    /// the project user cannot read. This is the only credential path used by
-    /// host-authorized environment-local target preparation.
-    pub fn publish_controller_secret_file(
-        &mut self,
-        recorded: &DockerResourceSet,
-        target_path: &str,
-        secret: SecretBytes,
-    ) -> Result<(), ProviderFailure> {
-        let resources = self.running_owned_resources(recorded)?;
-        if !controller_private_path(target_path)
-            || matches!(resources.runtime_user.as_str(), "root" | "0")
-            || secret.is_empty()
-        {
-            return Err(provider_contract());
-        }
-        self.publish_secret_file_as(&resources, target_path, secret, "0:0")
-    }
-
     fn publish_secret_file_as(
         &mut self,
         resources: &DockerResourceSet,
@@ -1182,20 +1163,6 @@ impl DockerFoundationProvider {
             ["rm", "--force", target_path],
             true,
         )?;
-        Ok(())
-    }
-
-    pub fn remove_controller_file(
-        &mut self,
-        recorded: &DockerResourceSet,
-        target_path: &str,
-    ) -> Result<(), ProviderFailure> {
-        let resources = self.running_owned_resources(recorded)?;
-        if !controller_private_path(target_path) {
-            return Err(provider_contract());
-        }
-        self.container_exec(&resources, "0:0", ["test", "!", "-L", target_path], false)?;
-        self.container_exec(&resources, "0:0", ["rm", "--force", target_path], true)?;
         Ok(())
     }
 
@@ -8716,12 +8683,6 @@ fn absolute_path_ancestors(path: &str) -> Option<Vec<String>> {
 fn runtime_home_path(resources: &DockerResourceSet, path: &str) -> bool {
     safe_absolute_container_path(path)
         && path.starts_with(&format!("/home/{}/", resources.runtime_user.as_str()))
-}
-
-fn controller_private_path(path: &str) -> bool {
-    safe_absolute_container_path(path)
-        && path.starts_with("/run/spacesuit/controller/kubernetes/")
-        && !path.ends_with('/')
 }
 
 fn radio_attachment_path(path: &str) -> bool {

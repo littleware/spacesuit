@@ -247,14 +247,6 @@ impl ConfigurationDocument {
             && self.resolved_value["capabilities"]["network"]["enabled"].as_bool() == Some(true)
     }
 
-    /// Whether the external Kubernetes-target capability is explicitly enabled.
-    #[must_use]
-    pub fn kubernetes_identity_enabled(&self) -> bool {
-        self.resolved_value["capabilities"]["enabled"].as_bool() == Some(true)
-            && self.resolved_value["capabilities"]["kubernetesIdentity"]["enabled"].as_bool()
-                == Some(true)
-    }
-
     /// Immutable prebuilt environment image selected by this configuration.
     #[must_use]
     pub fn prebuilt_image(&self) -> Option<(&str, &str)> {
@@ -839,6 +831,32 @@ mod tests {
                 .and_then(serde_json::Value::as_bool),
             Some(true)
         );
+    }
+
+    #[test]
+    fn kubeconfig_configuration_accepts_the_narrow_shape_and_rejects_unsafe_values() {
+        let mut value = minimal_json();
+        value["kubeconfig"] = json!({
+            "context": "local-development",
+            "seed": {"enabled": true, "mode": "dir"},
+            "rewriteLoopback": {
+                "enabled": true,
+                "host": "host.docker.internal",
+                "tlsServerName": "127.0.0.1"
+            }
+        });
+        ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
+
+        value["kubeconfig"]["rewriteLoopback"]["host"] = json!("host.docker.internal/unsafe");
+        let error = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap())
+            .expect_err("a rewrite host must be only a host literal or name");
+        assert_eq!(error.code, ErrorCode::SchemaInvalid);
+
+        value["kubeconfig"]["rewriteLoopback"]["host"] = json!("host.docker.internal");
+        value["kubeconfig"]["seed"]["mode"] = json!("tree");
+        let error = ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap())
+            .expect_err("an unknown kubeconfig seed mode must fail");
+        assert_eq!(error.code, ErrorCode::SchemaInvalid);
     }
 
     #[test]

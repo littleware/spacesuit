@@ -40,7 +40,7 @@ losing work or widening access silently.
 - [Host integration](guides/host-integration.md)
 - [Network control](guides/network-control.md)
 - [Docker authority and private engines](guides/docker-and-registry.md)
-- [External Kubernetes targets](guides/kubernetes-targets.md)
+- [Kubernetes development from Spacesuit](guides/kubernetes-targets.md)
 - [Headless work and independent environments](guides/headless-and-pools.md)
 - [Radio and Slack](guides/radio-and-slack.md)
 

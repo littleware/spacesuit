@@ -18,7 +18,7 @@ A developer can open a project from native macOS or Windows and receive:
 - one strictly validated configuration tree compiled into a typed, redacted,
   backend-specific authority plan;
 - explicit host inputs, credentials, network paths, engines, devices,
-  privilege, sharing, and external Kubernetes identity;
+  privilege, sharing, and optional kubeconfig seeding;
 - managed lifecycle, diagnostics, recovery, checkpoint, export, update,
   rollback, and ownership-safe cleanup;
 - bounded headless work and independent environments for concurrent
@@ -65,7 +65,7 @@ turning Spacesuit into a replacement agent UI or hosted service.
 - Typed credential and authentication delivery with explicit consumer and
   lifetime.
 - Independent DNS, egress, ingress, host-service, engine, device, privilege,
-  Kubernetes identity, cache, and service-network decisions.
+  cache, and service-network decisions.
 - Active allow and denial evidence from every workload origin for which an
   enforcement claim is made.
 - Firewall, DNS, engine mediation, credential, ingress, and external-target
@@ -88,9 +88,9 @@ turning Spacesuit into a replacement agent UI or hosted service.
 - Raw engine access reported as expanded authority that voids verified policy
   containment. Explicit denial is containment-eligible only when its outer
   controls and negative probes prove the narrower result.
-- External Kubernetes development targets, release-qualified against local
-  k3d with exact route, identity, namespace, RBAC, ownership, and cleanup.
-  Live AKS qualification is optional.
+- Agent-driven Kubernetes development, release-qualified against local k3d by
+  creating a cluster and reconnecting from a fresh environment through the
+  kubeconfig seed/rewrite path. Live AKS qualification is deferred.
 - The Spacesuit environment itself remains on the selected local runtime.
 
 ### Radio

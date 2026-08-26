@@ -10,7 +10,9 @@ use crate::host_control::Id;
 
 use super::{
     AuthenticationIntent, ProjectionDescriptor, ProjectionError, ProjectionManifest,
-    ProjectionSourceKind, ProjectionTargetMechanism, contract::ProjectionDeclaration,
+    ProjectionSourceKind, ProjectionTargetMechanism,
+    contract::ProjectionDeclaration,
+    kubeconfig::{KUBECONFIG_PROJECTION_ID, copied_declaration},
 };
 
 const OWNER_MODULE: &str = "projections";
@@ -174,9 +176,54 @@ fn derive(configuration: &ConfigurationDocument) -> Result<DerivedConfiguration,
         derive_secret_inputs(value, &mut derived)?;
         derive_authentication_input(value, &mut derived)?;
     }
+    derive_kubeconfig(value, &mut derived)?;
     derive_codex_configuration(value, &mut derived)?;
     collect_declarations(value, &mut derived)?;
     Ok(derived)
+}
+
+fn derive_kubeconfig(
+    value: &Value,
+    derived: &mut DerivedConfiguration,
+) -> Result<(), ProjectionError> {
+    let Some(configuration) = value.get("kubeconfig") else {
+        return Ok(());
+    };
+    let Some(copied) = copied_declaration(configuration)? else {
+        return Ok(());
+    };
+    let target = normalize_environment_path(
+        copied
+            .get("target")
+            .ok_or_else(|| ProjectionError::contract("kubeconfig target is absent"))?,
+        runtime_user(value)?,
+    )?;
+    let claim_id = claim_id(
+        ProjectionTargetMechanism::Copy,
+        KUBECONFIG_PROJECTION_ID,
+        None,
+    );
+    push_claim(
+        derived,
+        claim_id.clone(),
+        TargetKind::Path,
+        target,
+        TargetAccess::Create,
+    );
+    push_descriptor(
+        derived,
+        KUBECONFIG_PROJECTION_ID,
+        ProjectionSourceKind::HostPath,
+        ProjectionTargetMechanism::Copy,
+        vec![claim_id],
+    );
+    derived
+        .declarations
+        .push(ProjectionDeclaration::Kubeconfig {
+            configuration: configuration.clone(),
+            copied,
+        });
+    Ok(())
 }
 
 fn derive_codex_configuration(
@@ -769,7 +816,7 @@ mod tests {
         host_control::test_support::TestDirectory,
         projections::{
             AuthenticationCapture, ProjectionErrorCode, ProjectionTargetMechanism, RefreshDecision,
-            capture_authentication,
+            capture_authentication, prepare_projection_set,
         },
     };
 
@@ -828,6 +875,121 @@ mod tests {
         let plan = compile_test_plan(&configuration);
         let manifest = compile_projection_manifest(&configuration, &plan).unwrap();
         assert!(manifest.descriptors().is_empty());
+    }
+
+    #[test]
+    fn kubeconfig_is_seeded_and_rewritten_through_the_normal_projection_path() {
+        let directory = source_test_directory();
+        let source = directory.path().join("kubeconfig");
+        fs::write(
+            &source,
+            b"apiVersion: v1\nkind: Config\ncurrent-context: old\ncontexts:\n  - name: old\n    context: {cluster: local, user: developer}\n  - name: selected\n    context: {cluster: local, user: developer}\nclusters:\n  - name: local\n    cluster:\n      server: https://127.0.0.1:6443\n  - name: remote\n    cluster:\n      server: https://cluster.example.test:6443\nusers:\n  - name: developer\n    user:\n      token: opaque-test-token\n",
+        )
+        .unwrap();
+        let mut value = base_value();
+        value["kubeconfig"] = json!({
+            "context": "selected",
+            "seed": {
+                "enabled": true,
+                "mode": "config",
+                "source": {"base": "absolute", "path": source.to_string_lossy()},
+                "target": {"base": "environment-home", "path": ".kube/config"}
+            },
+            "rewriteLoopback": {
+                "enabled": true,
+                "host": "host.docker.internal",
+                "tlsServerName": "127.0.0.1"
+            }
+        });
+        let configuration = document(&value);
+        let claims = projection_target_claims(&configuration).unwrap();
+        assert_eq!(claims.len(), 1);
+        let plan = compile_test_plan_with_claims(&configuration, &claims);
+        let manifest = compile_projection_manifest(&configuration, &plan).unwrap();
+        assert_eq!(manifest.descriptors().len(), 1);
+        let prepared = prepare_projection_set(manifest, directory.path()).unwrap();
+        assert_eq!(prepared.files.len(), 1);
+        let file = &prepared.files[0];
+        assert_eq!(file.target_path(), "/home/developer/.kube/config");
+        assert_eq!(file.permissions(), 0o600);
+        file.try_clone_content().unwrap().expose(|bytes| {
+            let rendered = std::str::from_utf8(bytes).unwrap();
+            assert!(rendered.contains("current-context: selected"));
+            assert!(rendered.contains("https://host.docker.internal:6443"));
+            assert!(rendered.contains("tls-server-name: 127.0.0.1"));
+            assert!(rendered.contains("https://cluster.example.test:6443"));
+            assert!(rendered.contains("opaque-test-token"));
+        });
+    }
+
+    #[test]
+    fn kubeconfig_directory_preserves_companion_files_and_transforms_only_config() {
+        let directory = source_test_directory();
+        let source = directory.path().join("kube");
+        fs::create_dir(&source).unwrap();
+        fs::write(
+            source.join("config"),
+            b"apiVersion: v1\nkind: Config\ncurrent-context: old\ncontexts:\n  - name: old\n    context: {cluster: local, user: developer}\n  - name: selected\n    context: {cluster: local, user: developer}\nclusters:\n  - name: local\n    cluster:\n      server: https://localhost:7443\n      certificate-authority: ca.crt\nusers:\n  - name: developer\n    user:\n      client-certificate: client.crt\n      client-key: client.key\n",
+        )
+        .unwrap();
+        fs::write(source.join("ca.crt"), b"opaque-ca-bytes").unwrap();
+        fs::write(source.join("client.crt"), b"opaque-client-certificate").unwrap();
+        fs::write(source.join("client.key"), b"opaque-client-key").unwrap();
+
+        let mut value = base_value();
+        value["kubeconfig"] = json!({
+            "context": "selected",
+            "seed": {
+                "enabled": true,
+                "mode": "dir",
+                "source": {"base": "absolute", "path": source.to_string_lossy()},
+                "target": {"base": "environment-home", "path": ".kube"}
+            },
+            "rewriteLoopback": {
+                "enabled": true,
+                "host": "host.docker.internal"
+            }
+        });
+        let configuration = document(&value);
+        let claims = projection_target_claims(&configuration).unwrap();
+        let plan = compile_test_plan_with_claims(&configuration, &claims);
+        let manifest = compile_projection_manifest(&configuration, &plan).unwrap();
+        let prepared = prepare_projection_set(manifest, directory.path()).unwrap();
+
+        assert_eq!(prepared.files.len(), 4);
+        assert!(
+            prepared
+                .files
+                .iter()
+                .all(|file| file.permissions() == 0o600)
+        );
+        let config = prepared
+            .files
+            .iter()
+            .find(|file| file.target_path() == "/home/developer/.kube/config")
+            .unwrap();
+        config.try_clone_content().unwrap().expose(|bytes| {
+            let rendered = std::str::from_utf8(bytes).unwrap();
+            assert!(rendered.contains("current-context: selected"));
+            assert!(rendered.contains("https://host.docker.internal:7443"));
+            assert!(rendered.contains("certificate-authority: ca.crt"));
+            assert!(rendered.contains("client-certificate: client.crt"));
+            assert!(rendered.contains("client-key: client.key"));
+        });
+        for (name, expected) in [
+            ("ca.crt", b"opaque-ca-bytes".as_slice()),
+            ("client.crt", b"opaque-client-certificate".as_slice()),
+            ("client.key", b"opaque-client-key".as_slice()),
+        ] {
+            let file = prepared
+                .files
+                .iter()
+                .find(|file| file.target_path() == format!("/home/developer/.kube/{name}"))
+                .unwrap();
+            file.try_clone_content()
+                .unwrap()
+                .expose(|bytes| assert_eq!(bytes, expected));
+        }
     }
 
     #[test]

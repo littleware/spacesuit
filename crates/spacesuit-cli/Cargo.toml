@@ -21,7 +21,6 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 spacesuit-core = { path = "../spacesuit-core" }
-spacesuit-kubernetes-targets = { path = "../spacesuit-kubernetes-targets" }
 spacesuit-provider-docker = { path = "../spacesuit-provider-docker" }
 spacesuit-radio = { path = "../spacesuit-radio" }
 zeroize.workspace = true

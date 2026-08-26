@@ -173,7 +173,6 @@ pub enum CommandError {
     Environment(EnvironmentError),
     Projection(ProjectionError),
     Workspace(WorkspaceError),
-    Kubernetes(spacesuit_core::kubernetes_targets::KubernetesTargetError),
     Radio(spacesuit_radio::RadioError),
 }
 
@@ -213,12 +212,6 @@ impl From<WorkspaceError> for CommandError {
     }
 }
 
-impl From<spacesuit_core::kubernetes_targets::KubernetesTargetError> for CommandError {
-    fn from(value: spacesuit_core::kubernetes_targets::KubernetesTargetError) -> Self {
-        Self::Kubernetes(value)
-    }
-}
-
 impl From<spacesuit_radio::RadioError> for CommandError {
     fn from(value: spacesuit_radio::RadioError) -> Self {
         Self::Radio(value)
@@ -234,7 +227,6 @@ impl fmt::Display for CommandError {
             Self::Environment(error) => error.fmt(formatter),
             Self::Projection(error) => error.fmt(formatter),
             Self::Workspace(error) => error.fmt(formatter),
-            Self::Kubernetes(error) => error.fmt(formatter),
             Self::Radio(error) => error.fmt(formatter),
         }
     }

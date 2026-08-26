@@ -437,7 +437,6 @@ impl NetworkRoute {
 #[serde(rename_all = "kebab-case")]
 pub enum NetworkProvider {
     Docker,
-    KubernetesTargets,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]

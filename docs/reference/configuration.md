@@ -43,11 +43,10 @@ backend:
     context: desktop-linux
 ```
 
-`product` is `docker-desktop` or `orbstack`. An ambient current context is not
-a substitute for the configured context. External Kubernetes systems are
-development targets, not environment backends. Each
-`capabilities.kubernetesIdentity.contexts[]` item is one complete typed target
-declaration; there is no ambient or second target registry.
+`product` is `docker-desktop` or `orbstack`. Kubernetes is not an environment
+backend. The optional top-level `kubeconfig` block seeds a file or directory,
+selects an existing context, and optionally rewrites loopback server addresses;
+cluster operations remain ordinary agent work.
 
 ## Workspace
 
@@ -165,7 +164,8 @@ The closed v1 families are:
 - `privilege`: workload privilege plus the closed runtime-security context;
 - `devices`; GPU assignment is deferred and rejected by the current Docker
   provider;
-- `kubernetesIdentity`: narrowed external-target identity projections;
+- `kubeconfig`: optional copied kubeconfig seed, context selection, and
+  loopback server rewrite;
 - `sharing`: named runtime-cache, build-cache-import, and service-network
   grants; and
 - `radio`: the sole authored Radio enablement.

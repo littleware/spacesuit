@@ -19,7 +19,6 @@ pub use contract::{
     ProjectionTargetMechanism, RefreshAction, RefreshDecision, RefreshWarning, SecretBytes,
     SourceState, SourceVersion,
 };
-pub use kubeconfig::{KubeconfigSnapshot, ProjectKubeconfigTemplate, capture_kubeconfig};
 pub use prepare::{
     ConfiguredSecretManager, configured_git_context_declarations,
     prepare_generated_projection_files, prepare_git_context_checkout, prepare_projection_set,

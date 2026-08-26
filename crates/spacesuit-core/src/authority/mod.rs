@@ -175,13 +175,11 @@ pub enum ReferenceMechanism {
     DockerRuntime(RuntimeControl),
     DockerGpu(GpuSelectionKind),
     DockerNative,
-    KubernetesTarget,
 }
 
 impl ReferenceMechanism {
     const fn provider(&self) -> ProviderKind {
         match self {
-            Self::KubernetesTarget => ProviderKind::KubernetesTargets,
             Self::DockerHostEngine(_)
             | Self::DockerPrivateEngine(_)
             | Self::DockerRuntime(_)
@@ -197,7 +195,6 @@ impl ReferenceMechanism {
             Self::DockerRuntime(_) => "docker-runtime-security-v1",
             Self::DockerGpu(_) => "docker-gpu-v1",
             Self::DockerNative => "docker-native-v1",
-            Self::KubernetesTarget => "kubernetes-target-v1",
         }
     }
 }
@@ -370,9 +367,7 @@ fn validate_mechanism(
                 && name != "capabilities.engines.private"
                 && !name.starts_with("capabilities.privilege.runtime")
                 && name != "capabilities.devices.gpus"
-                && name != "capabilities.kubernetesIdentity"
         }
-        ReferenceMechanism::KubernetesTarget => name == "capabilities.kubernetesIdentity",
     };
     if valid {
         return Ok(());
@@ -617,28 +612,6 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::BackendUnsupported);
-    }
-
-    #[test]
-    fn wrong_provider_cannot_substitute_for_the_selected_capability() {
-        let configuration = fixture();
-        let fact = ReferenceCapabilityFact::new(
-            &configuration,
-            "capabilities.engines.host",
-            ObservationSupport::Supported,
-            ObservationConsistency::Consistent,
-            ReferenceMechanism::DockerHostEngine(HostEngineAccess::Raw),
-            Digest::of_text("provider-inspection"),
-        )
-        .unwrap();
-        let error = ReferenceProviderSnapshot::new(
-            ProviderKind::KubernetesTargets,
-            "2026-08-22T00:00:00Z",
-            "2026-08-22T01:00:00Z",
-            vec![fact],
-        )
-        .unwrap_err();
-        assert_eq!(error.code, ErrorCode::ObservationInvalid);
     }
 
     #[test]

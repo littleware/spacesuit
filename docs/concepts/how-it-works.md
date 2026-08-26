@@ -180,7 +180,7 @@ affecting official Codex Remote use.
 
 Spacesuit does not implement the Codex TUI, a private Codex protocol, or the
 model API; provide a general remote shell; run a Spacesuit environment in
-Kubernetes; create a product-managed internal cluster; recursively manage
+Kubernetes; create or manage a Kubernetes cluster; recursively manage
 Spacesuit from inside Spacesuit; or operate a cloud account, endpoint, relay,
 or mobile client.
 

@@ -38,8 +38,7 @@ Doctor reports:
 - filesystem, drive, UNC, symlink, junction/reparse, case, permission, and
   capacity constraints;
 - projection-source availability without reading or displaying secret values;
-- external Kubernetes server identity, context, RBAC, CNI, route, and
-  ownership prerequisites; and
+- configured kubeconfig source availability and loopback-rewrite inputs; and
 - update, state, journal, and migration compatibility.
 
 For engine authority, Doctor distinguishes explicit denial, an unrestricted
