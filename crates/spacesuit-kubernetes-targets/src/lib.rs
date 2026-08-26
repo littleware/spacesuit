@@ -1163,7 +1163,7 @@ impl<C: EnvironmentCommandChannel> KubernetesTargetController<C> {
                 [
                     "api-resources",
                     "--namespaced=true",
-                    "--verbs=list",
+                    "--verbs=list,get,delete",
                     "--output=name",
                 ],
             ),
@@ -1638,6 +1638,7 @@ mod tests {
         project_commands: Vec<Vec<String>>,
         uid_deletes: Vec<KubernetesUidDelete>,
         deny_rbac: bool,
+        fail_dns_probe: bool,
         project_credential_visible_during_probe: bool,
     }
 
@@ -1714,15 +1715,20 @@ mod tests {
                 );
             }
             if argv.iter().any(|argument| argument == "api-resources") {
-                return CommandOutput::new(
-                    0,
-                    if argv.iter().any(|argument| argument == "--namespaced=true") {
-                        b"configmaps\nlimitranges\nnetworkpolicies.networking.k8s.io\npods\nresourcequotas\nrolebindings.rbac.authorization.k8s.io\nroles.rbac.authorization.k8s.io\nserviceaccounts\n".to_vec()
-                    } else {
-                        b"nodes\nnamespaces\n".to_vec()
-                    },
-                    Vec::new(),
-                );
+                let namespaced = argv.iter().any(|argument| argument == "--namespaced=true");
+                let mut resources = if namespaced {
+                    b"configmaps\nlimitranges\nnetworkpolicies.networking.k8s.io\npods\nresourcequotas\nrolebindings.rbac.authorization.k8s.io\nroles.rbac.authorization.k8s.io\nserviceaccounts\n".to_vec()
+                } else {
+                    b"nodes\nnamespaces\n".to_vec()
+                };
+                if namespaced
+                    && !argv
+                        .iter()
+                        .any(|argument| argument == "--verbs=list,get,delete")
+                {
+                    resources.extend_from_slice(b"pods.metrics.k8s.io\n");
+                }
+                return CommandOutput::new(0, resources, Vec::new());
             }
             if argv.windows(2).any(|values| values == ["create", "token"]) {
                 return CommandOutput::new(0, b"project-token\n".to_vec(), Vec::new());
@@ -1757,15 +1763,9 @@ mod tests {
                 );
             }
             if argv.iter().any(|argument| argument == "exec") {
-                return CommandOutput::new(
-                    if argv.iter().any(|argument| argument == "curl") {
-                        1
-                    } else {
-                        0
-                    },
-                    Vec::new(),
-                    Vec::new(),
-                );
+                let failed = argv.iter().any(|argument| argument == "curl")
+                    || (self.fail_dns_probe && argv.iter().any(|argument| argument == "dig"));
+                return CommandOutput::new(if failed { 1 } else { 0 }, Vec::new(), Vec::new());
             }
             if argv.iter().any(|argument| argument == "wait")
                 || argv.iter().any(|argument| argument == "delete")
@@ -1781,16 +1781,26 @@ mod tests {
                     .get(index + 2)
                     .is_some_and(|value| value.starts_with("--"))
                 {
+                    let virtual_metrics = argv[index + 1]
+                        .split(',')
+                        .any(|value| value == "pods.metrics.k8s.io");
                     let resources = argv[index + 1]
                         .split(',')
                         .map(|value| value.split('.').next().unwrap_or_default())
                         .collect::<std::collections::BTreeSet<_>>();
-                    let items = self
+                    let mut items = self
                         .objects
                         .iter()
                         .filter(|((resource, _), _)| resources.contains(resource.as_str()))
                         .map(|(_, value)| value.clone())
                         .collect::<Vec<_>>();
+                    if virtual_metrics {
+                        items.push(json!({
+                            "apiVersion": "metrics.k8s.io/v1beta1",
+                            "kind": "PodMetrics",
+                            "metadata": {"name": "probe-without-a-uid"},
+                        }));
+                    }
                     return CommandOutput::new(
                         0,
                         serde_json::to_vec(
@@ -2078,6 +2088,27 @@ mod tests {
         let mut controller = KubernetesTargetController::new(channel, declaration);
         assert!(controller.prepare(snapshot).is_err());
         assert!(controller.into_channel().files.is_empty());
+    }
+
+    #[test]
+    fn virtual_api_resources_do_not_make_failed_probe_cleanup_ambiguous() {
+        let directory = TempDirectory::new();
+        let declaration = declaration(&directory.path().join("config"));
+        let initial_snapshot = snapshot(&directory, &declaration);
+        let image = format!("example.test/spacesuit@sha256:{}", "a".repeat(64));
+        let channel = FakeChannel {
+            fail_dns_probe: true,
+            ..FakeChannel::default()
+        };
+        let mut controller = KubernetesTargetController::new(channel, declaration)
+            .with_probe_image(image)
+            .unwrap();
+        let prepared = controller.prepare(initial_snapshot).unwrap();
+        let error = controller.realize(prepared).unwrap_err();
+        assert_eq!(error.code, KubernetesTargetErrorCode::K8sCniUnverified);
+        let channel = controller.into_channel();
+        assert!(channel.files.is_empty());
+        assert!(channel.objects.is_empty());
     }
 
     #[test]
