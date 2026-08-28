@@ -12,16 +12,10 @@ workspace:
 environment:
   image:
     kind: image
-    image:
-      reference: registry.example.test/spacesuit/tools
-      digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    reference: registry.example.test/spacesuit/tools:stable
     platforms:
       - linux/amd64
       - linux/arm64
-    verification:
-      sbom: true
-      provenance: true
-      vulnerabilityScan: true
   runtime:
     user: developer
     init:

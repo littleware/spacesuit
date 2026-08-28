@@ -43,6 +43,8 @@ pub struct RemoteWorkspaceIntent {
     workspace_id: String,
     repository: RepositoryIdentity,
     requested_ref: Option<WorkspaceRef>,
+    shallow: bool,
+    depth: u32,
     submodules: bool,
     lfs: bool,
 }
@@ -65,9 +67,23 @@ impl RemoteWorkspaceIntent {
             workspace_id,
             repository: RepositoryIdentity::new(remote, credential_handle)?,
             requested_ref,
+            shallow: false,
+            depth: 1,
             submodules,
             lfs,
         })
+    }
+
+    pub fn with_clone_depth(mut self, shallow: bool, depth: u32) -> Result<Self, WorkspaceError> {
+        if depth == 0 {
+            return Err(WorkspaceError::source(
+                "/workspace/depth",
+                "clone depth must be at least one",
+            ));
+        }
+        self.shallow = shallow;
+        self.depth = depth;
+        Ok(self)
     }
 
     #[must_use]
@@ -83,6 +99,16 @@ impl RemoteWorkspaceIntent {
     #[must_use]
     pub fn requested_ref(&self) -> Option<&WorkspaceRef> {
         self.requested_ref.as_ref()
+    }
+
+    #[must_use]
+    pub const fn shallow(&self) -> bool {
+        self.shallow
+    }
+
+    #[must_use]
+    pub const fn depth(&self) -> u32 {
+        self.depth
     }
 
     #[must_use]
@@ -209,6 +235,8 @@ pub fn prepare_workspace(
         RawWorkspace::Remote {
             repository,
             reference,
+            shallow,
+            depth,
             submodules,
             lfs,
         } => {
@@ -229,14 +257,17 @@ pub fn prepare_workspace(
             if let Some(handle) = &credential_handle {
                 validate_id(handle, "/workspace/repository/credential/id")?;
             }
-            Ok(PreparedWorkspace::Remote(RemoteWorkspaceIntent::new(
-                workspace_id,
-                repository.remote,
-                credential_handle,
-                reference,
-                submodules,
-                lfs,
-            )?))
+            Ok(PreparedWorkspace::Remote(
+                RemoteWorkspaceIntent::new(
+                    workspace_id,
+                    repository.remote,
+                    credential_handle,
+                    reference,
+                    submodules,
+                    lfs,
+                )?
+                .with_clone_depth(shallow, depth)?,
+            ))
         }
     }
 }
@@ -268,10 +299,18 @@ enum RawWorkspace {
         #[serde(rename = "ref")]
         reference: Option<WorkspaceRef>,
         #[serde(default)]
+        shallow: bool,
+        #[serde(default = "default_clone_depth")]
+        depth: u32,
+        #[serde(default)]
         submodules: bool,
         #[serde(default)]
         lfs: bool,
     },
+}
+
+const fn default_clone_depth() -> u32 {
+    1
 }
 
 #[derive(Deserialize)]
@@ -335,7 +374,10 @@ mod tests {
         let first_resolved = compile_test_plan(&first_configuration);
         let first = prepare_workspace(&first_configuration, &first_resolved).unwrap();
 
-        let changed = MINIMAL.replace("codex: {}", "codex:\n  version: 1.2.3");
+        let changed = MINIMAL.replace(
+            "codex: {}",
+            "codex:\n  configuration:\n    model_reasoning_effort: high",
+        );
         let second_configuration = configuration(&changed);
         let second_resolved = compile_test_plan(&second_configuration);
         assert_ne!(

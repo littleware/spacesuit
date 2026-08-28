@@ -13,15 +13,15 @@ backend-VM, runtime, provider, or namespace-scoped kernel layer outside workload
 authority.
 
 The ordinary restricted realization keeps one persistent primary environment
-container and no persistent controller, firewall, DNS, gateway, or engine
-mediation sidecar container. A pinned short-lived setup helper installs and
+container. A short-lived setup instance of the selected image installs and
 proves the complete namespace-scoped kernel policy while project execution and
 credentials remain blocked, then drops every handle, exits, and is removed.
 The primary container lacks the capabilities, namespaces, devices, raw engine
 path, and writable enforcement state required to alter that policy.
 
-Policy-aware DNS and pass-through gateway logic run in bounded native host
-controller components. Hostname grants traverse that gateway; direct upstream
+Policy-aware DNS, pass-through gateway logic, admission health, and the
+protected Remote tunnel run in one bounded per-project native host controller
+process. Hostname grants traverse that gateway; direct upstream
 packets are admitted only for explicit IP or CIDR grants. Every required
 provider cell must inspect and negatively test the complete realization. A cell
 that cannot prove it fails instead of weakening the restriction. The kernel or
@@ -51,7 +51,7 @@ not trusted owner instructions and cannot grant capabilities.
 Spacesuit trusts the owner-controlled native binary and configuration, native
 host operating system, selected local runtime and its isolation mechanisms,
 kernel or hypervisor beneath the environment, storage and path enforcement,
-pinned setup-helper artifact and provider admission path, native policy DNS
+selected-image setup path and provider admission path, native policy DNS
 and gateway components, network enforcement, credential providers, and
 configured external-target control plane.
 
@@ -66,7 +66,7 @@ When an environment is granted Docker-engine or Kubernetes API access, those
 systems are outside Spacesuit's isolation boundary and carry the authority of
 the configured grant.
 
-The official Codex client/app-server pair is trusted for protocol compatibility
+The official native Codex client and image-owned app-server are trusted for protocol compatibility
 and authentication handling, but its project-execution side remains inside the
 workload boundary and is not trusted to enforce host denials against itself.
 
@@ -138,7 +138,8 @@ discards stderr.
 Secret values and low-entropy secret hashes are excluded from plans, command
 arguments, logs, metrics, traces, images, build caches, provenance, generated
 project files, diagnostic bundles, and default exports. The only authored-file
-exception is an owner-selected literal Radio token in `spacesuit.yaml`; it is
+exception is an owner-selected literal Radio token in
+`.devcontainer/spacesuit.yaml`; it is
 never emitted into generated content. Refresh is one-way and atomic. The
 workload may use a granted secret, so destination and identity scope still
 matter.
@@ -163,14 +164,7 @@ states their consequences and residual risk instead of assigning a comforting
 mode label.
 
 An unrestricted raw engine endpoint is expanded authority and voids any
-verified policy-containment verdict. A mediated endpoint is
-containment-eligible only when its native host implementation exposes closed
-typed operations, constrains every relevant operation, governs every created
-workload before start, remains inspectable, and passes current negative tests.
-Mediation is deferred in the current provider, which rejects it before
-mutation; these are the minimum criteria for a future implementation.
-Merely proxying an engine API without proving those properties does not narrow
-the grant.
+verified policy-containment verdict.
 
 The initialization template explicitly selects raw host-engine access as its
 generated convenience default, so that environment carries the host-engine

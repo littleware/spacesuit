@@ -764,11 +764,6 @@ impl InboundAction {
     }
 
     #[must_use]
-    pub const fn requires_driver_command(&self) -> bool {
-        !matches!(self, Self::Status | Self::Cancel { .. })
-    }
-
-    #[must_use]
     pub const fn kind(&self) -> ActionKind {
         match self {
             Self::Message { .. } => ActionKind::Message,

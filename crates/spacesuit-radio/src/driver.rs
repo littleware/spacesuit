@@ -2125,11 +2125,9 @@ mod tests {
 
     fn compatibility() -> AcceptedDriverCompatibility {
         AcceptedDriverCompatibility::new(
-            "0.149.0",
+            "0.150.0",
             digest("runtime"),
-            digest("schema"),
             DriverArchitecture::LinuxAmd64,
-            digest("corpus"),
             RequestUserInputCapability::UnsupportedFailVisible,
             RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
         )
@@ -2233,7 +2231,7 @@ mod tests {
         let inbound = vec![json!({
             "id":"spacesuit-radio-1",
             "result": {
-                "userAgent": "codex_cli_rs/0.149.0",
+                "userAgent": "codex_cli_rs/0.150.0",
                 "codexHome": "/workspace/.codex",
                 "platformFamily": "unix",
                 "platformOs": "linux"

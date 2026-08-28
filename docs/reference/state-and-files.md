@@ -30,11 +30,12 @@ require exact scope, ownership proof, preview, and the applicable authorization.
 The controller journal remains on the trusted host. It is never delegated to a
 Docker volume, agent process, or provider destructive scope.
 
-The pinned network setup helper is a short-lived provider object, not a
-persistent state scope or policy sidecar. Its immutable artifact identity,
+The network setup instance reuses the selected project image and is a
+short-lived provider object, not a persistent state scope or policy sidecar. Its immutable artifact identity,
 installed-policy digest, inspection result, dropped-handle proof, exit, and
-removal receipts live in the controller journal. Native host policy DNS and
-gateway processes retain only bounded controller-owned operational state.
+removal receipts live in the controller journal. The per-project native host
+controller record contains only bounded lifecycle metadata and the user-private
+loopback transport credentials needed while that controller is alive.
 
 ## Host-owned data
 
@@ -43,7 +44,7 @@ conventions. Literal host paths are not a portable public contract; use typed
 `status`, `policy`, recovery, and machine-output records to identify the
 current installation's owned scopes and safe references.
 
-`spacesuit.yaml` holds project intent. Provider-owned state may live in runtime
+`.devcontainer/spacesuit.yaml` holds project intent. Provider-owned state may live in runtime
 storage, but the host journal records immutable receipts. Secret material and
 the Radio content-encryption key use the current user's OS-protected credential
 store and are not mixed with caches, project files, or ordinary logs.
@@ -69,16 +70,15 @@ Host content crosses the boundary only through typed projections:
 
 - copied inputs create owned snapshots;
 - generated inputs create owned files;
-- live inputs are read-only views;
+- live mounts are explicit read-only or read-write views;
 - environment inputs map explicitly named values;
 - file, environment, and Git-backed contexts select exact content and
   precedence; and
 - secrets and official Codex authentication use opaque one-way channels.
 
-Schema 1 has no live writable host-input grant. If a requested read-only view
-cannot be enforced and verified, Spacesuit fails instead of substituting a
-writable mount or copy. Projection targets are collision-checked against
-reserved paths and every other normalized claim.
+If a requested read-only view cannot be enforced and verified, Spacesuit fails
+instead of substituting a writable mount or copy. Projection targets are
+collision-checked against reserved paths and every other normalized claim.
 
 Git-backed instructions, skills, MCP configuration, Codex configuration, and
 files resolve on the host from a credential-free URL and exact ref. The
@@ -135,13 +135,11 @@ State records identify scope, disposition, exact owner, provider receipt,
 dependencies, and storage attribution. Unknown or ambiguous ownership prevents
 mutation even when an object appears stale.
 
-## Checkpoint, export, reset, and removal
+## Export, reset, and removal
 
-A checkpoint records acknowledged durable state without changing ownership.
-An export copies selected non-secret durable scopes to an owner-selected
-destination and produces a manifest of included and excluded content. A failed
-export retains the last ready state and writes any retry through new owned
-staging.
+An export streams the proven-owned workspace to a new owner-selected local
+archive and returns its digest receipt. A failed export retains the last ready
+state and writes any retry through new owned staging.
 
 `reset` removes only selected resettable scopes and retains the environment
 identity. `remove` removes the selected environment and only its explicitly

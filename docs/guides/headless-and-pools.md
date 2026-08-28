@@ -25,11 +25,11 @@ through the official `codex exec -` stdin sentinel so it is not repeated in
 the downstream Docker/Codex process arguments.
 
 The supervised interface accepts exactly one supported input mode: argument,
-prompt file, or stdin. It provides a stable run ID, positive timeout, explicit
-cancellation, ordered native events, identifiable final output, and the exact
-upstream exit or signal result. JSON emits one versioned result; JSONL emits
-contiguously sequenced versioned events. Machine stdout is payload-only and
-diagnostics remain on stderr.
+prompt file, or stdin. It provides a stable result correlation ID, positive
+timeout, bounded process supervision, ordered native events, identifiable
+final output, and the exact upstream exit or signal result. JSON emits one
+versioned result; JSONL emits contiguously sequenced versioned events. Machine
+stdout is payload-only and diagnostics remain on stderr.
 
 Output queues and retained streams are bounded before launch. A caller that
 stops reading receives a classified backpressure outcome with buffer and
@@ -37,10 +37,10 @@ retained-byte accounting; Spacesuit does not consume unlimited host memory.
 Cancellation, timeout, upstream failure, operating-system signal, and
 backpressure remain distinct terminal dispositions.
 
-`spacesuit follow`, `spacesuit wait`, and `spacesuit cancel` operate on the
-exact operation, session, or run identity returned by the initiating
-operation. Repeating cancellation is idempotent. Starting again creates a new
-run and never appends events to the previous sequence.
+`spacesuit codex` remains attached to the invoking process and returns its
+terminal result directly. V1 does not retain a durable asynchronous run
+registry or expose separate `follow`, `wait`, and `cancel` commands. Starting
+again creates an independent foreground run.
 
 Radio uses the same accepted Codex session and driver contract. A bound private
 Slack thread may start or resume work, steer or interrupt the active turn, or

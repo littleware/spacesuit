@@ -57,8 +57,9 @@ of a separate agent workspace.
 
 ## How Spacesuit works
 
-1. **Describe the project.** `spacesuit.yaml` defines the workspace, tools,
-   services, saved state, and the resources the project may use.
+1. **Describe the project.** `.devcontainer/spacesuit.yaml` defines the
+   workspace and outside authority; the project Dockerfile and Dev Containers
+   files define its tools and editor environment.
 2. **Let Spacesuit build it.** Spacesuit creates the environment, checks that
    it matches the project settings, and keeps credentials and access within
    the limits you chose.
@@ -102,7 +103,7 @@ spacesuit
 
 `spacesuit init` writes the project settings without starting an environment.
 `spacesuit policy` shows exactly what the environment can access without
-exposing secrets. Bare `spacesuit` is equivalent to `spacesuit open` and
+exposing secrets. Bare `spacesuit` is equivalent to `spacesuit connect` and
 launches the official Codex interface against the selected environment.
 
 Continue with [your first project](docs/getting-started/first-project.md) and

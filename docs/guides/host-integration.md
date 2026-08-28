@@ -30,12 +30,12 @@ external verification identities agree. Restart, restore, namespace change,
 provider transition, or late attachment closes every gate and requires a new
 admission epoch.
 
-`spacesuit init` publishes exactly `spacesuit.yaml` and
-`.devcontainer/devcontainer.json` without merging or overwriting an existing
-path. Its image reference and digest can come only from the installed build's
-verified compatibility record; there is no command-line or environment
-variable override for that trust decision. The descriptor invokes
-`spacesuit start --project-root ${localWorkspaceFolder}` so VS Code realizes
+`spacesuit init` publishes exactly `.devcontainer/spacesuit.yaml` and
+`.devcontainer/devcontainer.json` without overwriting either destination. It
+preserves unrelated files in an existing real `.devcontainer` directory. The
+generated configuration omits image selection and therefore uses the
+documented stable default. The descriptor invokes
+`spacesuit launch --project-root ${localWorkspaceFolder}` so VS Code realizes
 the selected managed environment without launching Codex; its invalid fallback
 image makes a missed attach fail closed.
 
@@ -114,14 +114,16 @@ capability add/drop, seccomp, user namespace, host namespaces, and a dedicated
 `SYS_PTRACE` choice.
 
 One grant never implies another. A device does not imply privileged mode;
-privileged mode does not select a host namespace. GPU assignment is deferred;
-a nonempty GPU request fails before provider mutation. When runtime realization
-is broader than requested, the authority report states that fact and the
-request fails if it violates the contract.
+privileged mode does not select a host namespace. GPU assignment requires its
+own explicit project grant. The Windows Docker Desktop provider currently
+supports NVIDIA and passes only the selected devices and functions; other
+vendors, runtimes, and platforms fail before project mutation. When runtime
+realization is broader than requested, the authority report states that fact
+and the request fails if it violates the contract.
 
 ## Container-engine access
 
-Host-engine access is an explicit `deny`, `mediated`, or `raw` decision. Raw is bound to one endpoint. It is
+Host-engine access is an explicit `deny` or `raw` decision. Raw is bound to one endpoint. It is
 never inferred from a socket, named pipe, environment variable, Docker context,
 or installed client. Engine access can provide host-level container control;
 the plan reports that real residual authority.
@@ -130,9 +132,6 @@ The generated initialization file explicitly selects raw access to the selected 
 endpoint. For the strict boundary, author `host.access: deny`, provide no host
 endpoint, and require current negative probes from every applicable workload
 origin before opening the environment.
-
-Mediated access is deferred. The current provider rejects it before mutation
-or credential release and never substitutes a raw Docker transport.
 
 An environment-private engine is a separate capability with its own resources,
 durability, storage, snapshotter, rootless or privileged mechanism, and

@@ -24,7 +24,6 @@ pub enum DockerDaemonMode {
 #[serde(rename_all = "kebab-case")]
 pub enum HostEngineAccess {
     Deny,
-    Mediated,
     Raw,
 }
 
@@ -341,7 +340,6 @@ fn validate_mechanism(
                 && configuration.host_engine_access()
                     == match access {
                         HostEngineAccess::Deny => "deny",
-                        HostEngineAccess::Mediated => "mediated",
                         HostEngineAccess::Raw => "raw",
                     }
         }

@@ -1,22 +1,84 @@
+mod connect;
+mod controller;
 mod init;
-mod open;
-mod start;
+mod launch;
 
+use std::path::{Path, PathBuf};
+
+use clap::Args;
+use spacesuit_core::configuration::ProjectConfigurationOverrides;
+
+pub use connect::ConnectCommand;
+pub(crate) use controller::NetworkControllerCommand;
 pub use init::InitCommand;
-pub use open::OpenCommand;
-pub use start::StartCommand;
+pub use launch::LaunchCommand;
+pub(crate) use launch::{
+    LaunchedProject, PreparedProject, activate_prepared_project, prepare_project,
+};
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
+pub(crate) struct ProjectOverrideArguments {
+    /// Override the configured repository URL for this invocation.
+    #[arg(long, value_name = "URL")]
+    repo: Option<String>,
+
+    /// Override the exact repository ref as KIND:VALUE.
+    #[arg(long = "ref", value_name = "KIND:VALUE", conflicts_with = "branch")]
+    repository_ref: Option<String>,
+
+    /// Convenience override equivalent to --ref branch:NAME.
+    #[arg(long, value_name = "NAME")]
+    branch: Option<String>,
+
+    /// Merge one partial YAML project overlay for this invocation.
+    #[arg(long = "config-overlay", value_name = "PATH", value_parser = super::native_path::parse)]
+    overlay_path: Option<PathBuf>,
+
+    /// Override any public setting with a dot-path YAML value; repeatable.
+    #[arg(long = "set", value_name = "PATH=VALUE")]
+    assignments: Vec<String>,
+}
+
+impl ProjectOverrideArguments {
+    pub(crate) fn resolve(&self, project_root: &Path) -> ProjectConfigurationOverrides {
+        let overlay_path = self.overlay_path.as_ref().map(|path| {
+            if path.is_absolute() {
+                path.clone()
+            } else {
+                let root = if project_root.is_absolute() {
+                    project_root.to_path_buf()
+                } else {
+                    std::env::current_dir()
+                        .unwrap_or_else(|_| PathBuf::from("."))
+                        .join(project_root)
+                };
+                root.join(path)
+            }
+        });
+        ProjectConfigurationOverrides {
+            overlay_path,
+            assignments: self.assignments.clone(),
+            repository: self.repo.clone(),
+            repository_ref: self.repository_ref.clone().or_else(|| {
+                self.branch
+                    .as_ref()
+                    .map(|branch| format!("branch:{branch}"))
+            }),
+        }
+    }
+}
 
 #[cfg(test)]
-pub use open::OpenRequest;
+pub use connect::ConnectRequest;
 #[cfg(test)]
-pub use start::StartRequest;
+pub use launch::LaunchRequest;
 
 #[cfg(test)]
 mod tests {
     use std::{fs, path::PathBuf};
 
     use clap::Parser;
-    use spacesuit_core::host_control::{InitSource, VerifiedImage};
+    use spacesuit_core::host_control::{InitBackend, InitBackendProduct, InitSource};
 
     use super::{super::Cli, init::apply_resolved};
 
@@ -43,32 +105,50 @@ mod tests {
     }
 
     #[test]
-    fn bare_and_explicit_open_normalize_identically() {
+    fn bare_and_explicit_connect_normalize_identically() {
         let bare = Cli::try_parse_from(["spacesuit"])
             .unwrap()
-            .into_open_request()
+            .into_connect_request()
             .unwrap();
-        let explicit = Cli::try_parse_from(["spacesuit", "open"])
+        let explicit = Cli::try_parse_from(["spacesuit", "connect"])
             .unwrap()
-            .into_open_request()
+            .into_connect_request()
             .unwrap();
         assert_eq!(bare, explicit);
+
+        let bare_override = Cli::try_parse_from(["spacesuit", "--branch", "feature/work"])
+            .unwrap()
+            .into_connect_request()
+            .unwrap();
+        let explicit_override =
+            Cli::try_parse_from(["spacesuit", "connect", "--branch", "feature/work"])
+                .unwrap()
+                .into_connect_request()
+                .unwrap();
+        assert_eq!(bare_override, explicit_override);
     }
 
     #[test]
     fn resolved_init_uses_the_core_preview_and_atomic_apply_path() {
         let directory = TestDirectory::new();
-        let image = VerifiedImage::new(
-            "ghcr.io/example/spacesuit",
-            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            true,
-        )
-        .unwrap();
-        let result = apply_resolved(directory.path(), InitSource::LocalOnly, image).unwrap();
+        let backend = InitBackend::new(InitBackendProduct::DockerDesktop, "desktop-linux").unwrap();
+        let result = apply_resolved(directory.path(), InitSource::LocalOnly, backend).unwrap();
         assert!(result.applied);
-        assert!(directory.path().join("spacesuit.yaml").is_file());
+        assert!(
+            directory
+                .path()
+                .join(".devcontainer")
+                .join("spacesuit.yaml")
+                .is_file()
+        );
         assert_eq!(
-            fs::read_to_string(directory.path().join("spacesuit.yaml")).unwrap(),
+            fs::read_to_string(
+                directory
+                    .path()
+                    .join(".devcontainer")
+                    .join("spacesuit.yaml")
+            )
+            .unwrap(),
             result.manifest.files[0].content
         );
         assert_eq!(
@@ -84,26 +164,67 @@ mod tests {
     }
 
     #[test]
-    fn start_normalizes_the_exact_project_root_from_the_adapter() {
+    fn launch_normalizes_the_exact_project_root_from_the_adapter() {
         let root = PathBuf::from(r"D:\projects\example project");
         let request = Cli::try_parse_from([
             "spacesuit",
-            "start",
+            "launch",
             "--project-root",
             root.to_str().unwrap(),
         ])
         .unwrap()
-        .into_start_request()
+        .into_launch_request()
         .unwrap();
 
         assert_eq!(request.project_root, root);
         assert_eq!(
-            Cli::try_parse_from(["spacesuit", "start"])
+            Cli::try_parse_from(["spacesuit", "launch"])
                 .unwrap()
-                .into_start_request()
+                .into_launch_request()
                 .unwrap()
                 .project_root,
             PathBuf::from(".")
         );
+    }
+
+    #[test]
+    fn launch_and_connect_share_typed_project_overrides() {
+        let launch = Cli::try_parse_from([
+            "spacesuit",
+            "launch",
+            "--repo",
+            "https://github.com/example/project.git",
+            "--branch",
+            "feature/work",
+            "--set",
+            "network.mode=default-deny",
+        ])
+        .unwrap()
+        .into_launch_request()
+        .unwrap();
+        let connect = Cli::try_parse_from([
+            "spacesuit",
+            "connect",
+            "--repo",
+            "https://github.com/example/project.git",
+            "--branch",
+            "feature/work",
+            "--set",
+            "network.mode=default-deny",
+        ])
+        .unwrap()
+        .into_connect_request()
+        .unwrap();
+
+        assert_eq!(launch.overrides, connect.overrides);
+        assert_eq!(
+            launch.overrides.repository.as_deref(),
+            Some("https://github.com/example/project.git")
+        );
+        assert_eq!(
+            launch.overrides.repository_ref.as_deref(),
+            Some("branch:feature/work")
+        );
+        assert_eq!(launch.overrides.assignments, ["network.mode=default-deny"]);
     }
 }

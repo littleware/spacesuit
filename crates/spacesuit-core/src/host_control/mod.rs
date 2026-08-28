@@ -17,9 +17,9 @@ pub use error::{ErrorCategory, HostControlError, HostControlErrorCode};
 pub use identity::Id;
 pub use init::{
     GitRemote, GitRemoteKind, INIT_TEMPLATE_ID, INIT_TEMPLATE_OPERATION_VALUE,
-    INIT_TEMPLATE_VERSION, InitInput, InitSource, InitializationFileManifest,
-    InitializationManifest, InitializationOperationResult, InitializationPreview,
-    InitializationResultKind, VerifiedImage, WorkspaceRef, WorkspaceRefKind,
+    INIT_TEMPLATE_VERSION, InitBackend, InitBackendProduct, InitInput, InitSource,
+    InitializationFileManifest, InitializationManifest, InitializationOperationResult,
+    InitializationPreview, InitializationResultKind, WorkspaceRef, WorkspaceRefKind,
     apply as apply_initialization, preview as preview_initialization,
 };
 pub use journal::{Journal, JournalEvent, JournalRecord, ProviderDisposition, TerminalDisposition};

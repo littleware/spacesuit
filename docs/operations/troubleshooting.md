@@ -2,8 +2,8 @@
 
 Start with the narrowest read-only evidence:
 
-1. `spacesuit doctor inspect` for native host, runtime, architecture, path,
-   Codex, projection, and external-target prerequisites.
+1. `spacesuit doctor inspect` for local store health and selected recorded
+   compatibility.
 2. `spacesuit status` for the selected environment and exact compatibility
    verdict.
 3. `spacesuit policy` for requested, effective, realized, verified, suppressed,
@@ -23,22 +23,23 @@ host-engine decisions, contradictory declarations, suppressed dependencies,
 stale observations, and unavailable enforcement fail before mutation. The
 typed error identifies a safe structural or capability path and closed reason.
 
-Fix `spacesuit.yaml` or select a backend that can realize it exactly. A CLI
+Fix `.devcontainer/spacesuit.yaml` or select a backend that can realize it
+exactly. A CLI
 flag, runtime default, provider fragment, Slack message, or agent output cannot
 temporarily grant a mount, credential, route, privilege, device, engine, Radio,
 or external target.
 
-## Codex pair or transport
+## Codex compatibility or transport
 
-A missing official artifact, integrity failure, mismatched native/app-server
-architecture, incompatible exact release, or unavailable compatibility
-evidence prevents launch. Spacesuit never starts the app-server on the host or
-uses a private-protocol fallback.
+A missing installed native client, invalid image runtime metadata, integrity
+failure, incompatible architecture, or failed required operation prevents
+connection. Spacesuit never starts the app-server on the host or uses a
+private-protocol fallback.
 
-For `codex.version: latest`, a transient discovery outage may use only the last
-previously verified exact pair when no newer release is known, with a prominent
-stale warning. A known newer incompatible or unverified release blocks
-`latest`; it is not silently replaced by an older cache entry.
+Ordinary launch and connect do not require release discovery. Check that the
+official native client is available on `PATH`, the selected image has valid
+Codex metadata, and initialization plus required operations succeed. A version
+difference alone is not a failure and never selects path translation.
 
 For an interrupted TUI, distinguish native client exit, optional authenticated
 loopback-WebSocket loss, app-server exit, environment stop, and enforcement
@@ -71,9 +72,9 @@ rootless/rootful private-engine facts, a source outside runtime sharing, a
 Windows drive/UNC ambiguity, symlink or junction escape, insufficient storage,
 port collision, or an unhealthy required service.
 
-Use the exact typed projection and target path. Schema 1 has no live writable
-host input, and Spacesuit will not turn an unenforceable read-only view into a
-writable mount or copy.
+Use the exact typed projection and target path. Read-only and read-write mounts
+are distinct grants, and Spacesuit never turns an unenforceable read-only view
+into a writable mount or copy.
 
 ## Authentication, contexts, and secrets
 
@@ -102,16 +103,15 @@ probe.
 
 Do not add unrestricted egress, disable TLS verification, or suppress a probe
 to make the environment ready. Repair the exact runtime control, correct the
-destination, or deliberately change `spacesuit.yaml` and review the resulting
+destination, or deliberately change `.devcontainer/spacesuit.yaml` and review the resulting
 authority expansion.
 
 The governing control must remain outside workload authority. An
 environment-local firewall, resolver, proxy setting, or process that Codex can
 replace cannot repair a missing outer guarantee.
 
-For a restricted local environment, verify one persistent primary container
-and no persistent controller, firewall, DNS, gateway, or engine mediation
-sidecar container. Confirm that the pinned setup helper installed and inspected
+For a restricted local environment, verify one persistent primary container.
+Confirm that the pinned setup instance installed and inspected
 the complete namespace-scoped kernel policy while admission was closed, then
 dropped every handle, exited, and was removed before workload or credential
 release. Confirm the environment lacks policy-administration capabilities,
@@ -133,9 +133,7 @@ network, durability, and every governed workload origin. Spacesuit does not
 substitute another engine mode or security context.
 
 An unrestricted raw endpoint is expanded authority and voids verified policy
-containment. Mediated access is deferred: the current provider must return an
-unsupported result before mutation or credentials rather than exposing any
-engine transport.
+containment.
 
 For Kubernetes access, verify that the selected kubeconfig source was copied,
 the configured context exists, loopback rewriting produced a host-reachable API
@@ -145,7 +143,7 @@ address, and the environment has the required engine and network grants.
 
 Start with `spacesuit radio status`. Check, in order:
 
-- `capabilities.radio.enabled` in the unchanged accepted environment plan;
+- `radio.enabled` in the unchanged project configuration and accepted plan;
 - user-service state and outbound DNS/TCP 443 access to Slack Socket Mode and
   Web API endpoints;
 - host-only app/bot credential availability and exact Slack scope equality;

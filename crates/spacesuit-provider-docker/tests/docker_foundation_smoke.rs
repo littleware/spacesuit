@@ -11,7 +11,6 @@ use std::{
 use serde_json::json;
 use spacesuit_core::{
     backend::{ProviderRequest, ProviderStatus, invoke},
-    codex::{GithubReleaseSource, VersionSelector, resolve_official_pair},
     configuration::Digest,
     environment::ResourceLimits,
     host_control::{AdmissionSupervisor, Id, Journal, WorkloadGate},
@@ -44,8 +43,8 @@ use spacesuit_provider_docker::{
     DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerHostNamespace,
     DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct, DockerResourceSet,
     DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
-    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, InstallCodexRequest,
-    NetworkAdmissionEvidence, RemoteTunnel, RemoveWorkspaceRequest, UncredentialedNetworkProbe,
+    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, NetworkAdmissionEvidence,
+    RemoteTunnel, RemoveWorkspaceRequest, UncredentialedNetworkProbe,
     local_interface_inventory_digest,
 };
 use tungstenite::{
@@ -1210,18 +1209,13 @@ fn native_docker_runs_one_exact_environment_private_engine() {
 }
 
 #[test]
-#[ignore = "requires the WP-005, WP-010, and WP-011 image digests and an explicitly selected Docker Desktop context"]
+#[ignore = "requires one network-capable project image, the WP-011 private-engine image, and an explicitly selected Docker Desktop context"]
 fn native_docker_keeps_two_owned_environments_independent() {
     let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT")
         .expect("SPACESUIT_WP005_DOCKER_CONTEXT is required");
     let image = ContainerImage::new(
         std::env::var("SPACESUIT_WP005_DOCKER_IMAGE")
             .expect("SPACESUIT_WP005_DOCKER_IMAGE is required"),
-    )
-    .unwrap();
-    let helper_image = ContainerImage::new(
-        std::env::var("SPACESUIT_WP010_NETWORK_HELPER_IMAGE")
-            .expect("SPACESUIT_WP010_NETWORK_HELPER_IMAGE is required"),
     )
     .unwrap();
     let private_engine = DockerPrivateEnginePlan::docker_desktop_rootless_dind(
@@ -1246,8 +1240,8 @@ fn native_docker_keeps_two_owned_environments_independent() {
     let nonce_a = Id::new("creation-a").unwrap();
     let nonce_b = Id::new("creation-b").unwrap();
     let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
-    let plans_a = wp013_network_plans(helper_image.digest(), "a");
-    let plans_b = wp013_network_plans(helper_image.digest(), "b");
+    let plans_a = wp013_network_plans(image.digest(), "a");
+    let plans_b = wp013_network_plans(image.digest(), "b");
     let services_a = HostPolicyServices::start(&plans_a.policy).unwrap();
     let services_b = HostPolicyServices::start(&plans_b.policy).unwrap();
     let request_a = wp013_environment_request(
@@ -1258,7 +1252,6 @@ fn native_docker_keeps_two_owned_environments_independent() {
         "workspace-a",
         image.clone(),
         private_engine.clone(),
-        helper_image.clone(),
         plans_a.clone(),
         &services_a,
         "a",
@@ -1271,7 +1264,6 @@ fn native_docker_keeps_two_owned_environments_independent() {
         "workspace-b",
         image,
         private_engine,
-        helper_image,
         plans_b.clone(),
         &services_b,
         "b",
@@ -1685,8 +1677,6 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
             .expect("SPACESUIT_WP006_DOCKER_IMAGE is required"),
     )
     .unwrap();
-    let version =
-        std::env::var("SPACESUIT_WP006_CODEX_VERSION").unwrap_or_else(|_| "0.149.0".to_owned());
     let serial = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -1727,46 +1717,25 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
         DockerFoundationRequest::Start(resources),
     ));
 
-    let cache_root = std::env::var_os("SPACESUIT_WP006_CODEX_CACHE_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| temporary.join("codex-cache"));
-    fs::create_dir_all(&cache_root).unwrap();
-    let selector = VersionSelector::parse(&version).unwrap();
-    let mut release_source = GithubReleaseSource::new(&cache_root).unwrap();
-    let pair_started = Instant::now();
-    let resolved = resolve_official_pair(&mut release_source, &selector, TIMESTAMP).unwrap();
-    let pair_elapsed = pair_started.elapsed();
-    let package_digest = resolved.pair.environment_runtime().digest().clone();
-    let runtime_digest = resolved.linux_runtime_digest.clone();
-    let release = resolved.pair.pair_key().release().as_str().to_owned();
-    let installed = invoke_operation(
+    let identity_started = Instant::now();
+    let inspected_runtime = invoke_operation(
         &mut provider,
         &mut journal,
-        "install-codex",
-        "install-verified-codex",
-        DockerFoundationRequest::InstallCodex(
-            InstallCodexRequest::new(
-                resources.clone(),
-                cache_root,
-                resolved.linux_package_archive_path,
-                package_digest,
-                resolved.linux_package_files,
-                runtime_digest.clone(),
-                release,
-                resolved.linux_target,
-            )
-            .unwrap(),
-        ),
+        "inspect-image-codex",
+        "inspect-verified-image-codex",
+        DockerFoundationRequest::InspectCodex(resources.clone()),
     );
-    let installation = match installed.payload {
-        DockerFoundationResponse::CodexInstall(receipt) => receipt,
-        _ => panic!("provider did not return the Codex installation receipt"),
+    let runtime = match inspected_runtime.payload {
+        DockerFoundationResponse::CodexRuntime(runtime) => runtime,
+        _ => panic!("provider did not return the image Codex identity"),
     };
+    let identity_elapsed = identity_started.elapsed();
+    let runtime_digest = runtime.runtime_digest.clone();
     let headless_help = supervise_child(
         provider
             .spawn_headless_codex(
                 &resources,
-                &installation,
+                &runtime,
                 &["exec".to_owned(), "--json".to_owned(), "--help".to_owned()],
             )
             .unwrap(),
@@ -1840,8 +1809,8 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     cleanup.finish();
     fs::remove_dir_all(temporary).unwrap();
     println!(
-        "wp006 timing_ms pair={} app_server={} first_connect={} reconnect={} total={}",
-        pair_elapsed.as_millis(),
+        "wp006 timing_ms identity={} app_server={} first_connect={} reconnect={} total={}",
+        identity_elapsed.as_millis(),
         app_server_elapsed.as_millis(),
         first_connect_elapsed.as_millis(),
         reconnect_elapsed.as_millis(),
@@ -1850,18 +1819,13 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
 }
 
 #[test]
-#[ignore = "requires the two WP-010 image digests and an explicitly selected local Docker context"]
+#[ignore = "requires one network-capable project image and an explicitly selected local Docker context"]
 fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     let context = std::env::var("SPACESUIT_WP010_DOCKER_CONTEXT")
         .expect("SPACESUIT_WP010_DOCKER_CONTEXT is required");
     let image = ContainerImage::new(
         std::env::var("SPACESUIT_WP010_DOCKER_IMAGE")
             .expect("SPACESUIT_WP010_DOCKER_IMAGE is required"),
-    )
-    .unwrap();
-    let helper_image = ContainerImage::new(
-        std::env::var("SPACESUIT_WP010_NETWORK_HELPER_IMAGE")
-            .expect("SPACESUIT_WP010_NETWORK_HELPER_IMAGE is required"),
     )
     .unwrap();
     let supervisor_identity = image.admission_supervisor_identity();
@@ -1884,7 +1848,7 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
     let mut provider = DockerFoundationProvider::new(target.clone());
 
-    let plans = wp010_network_plans(helper_image.digest());
+    let plans = wp010_network_plans(image.digest());
     let policy = plans.policy.clone();
     let services = HostPolicyServices::start(&policy).unwrap();
     assert!(services.is_healthy());
@@ -1921,7 +1885,6 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         workspace_request,
         plans,
         services.binding().clone(),
-        helper_image,
         NetworkAdmissionEvidence {
             admission_nonce_digest: Digest::of_text("wp010-admission-nonce"),
             supervisor_identity_digest: supervisor_identity,
@@ -2441,8 +2404,8 @@ fn trim_exec(result: spacesuit_provider_docker::CapturedExecResult) -> Vec<u8> {
     result.stdout[start..end].to_vec()
 }
 
-fn wp013_network_plans(helper_image_digest: Digest, label: &str) -> CompiledNetworkControlPlans {
-    let mut plans = wp010_network_plans(helper_image_digest);
+fn wp013_network_plans(selected_image_digest: Digest, label: &str) -> CompiledNetworkControlPlans {
+    let mut plans = wp010_network_plans(selected_image_digest);
     let policy_id = NetworkId::new(format!("wp013-{label}-network-policy")).unwrap();
     let origin_id = NetworkId::new(format!("wp013-{label}-primary-runtime")).unwrap();
     plans.policy.policy_id = policy_id.clone();
@@ -2471,7 +2434,6 @@ fn wp013_environment_request(
     workspace_id: &str,
     image: ContainerImage,
     private_engine: DockerPrivateEnginePlan,
-    helper_image: ContainerImage,
     plans: CompiledNetworkControlPlans,
     services: &HostPolicyServices,
     label: &str,
@@ -2497,7 +2459,6 @@ fn wp013_environment_request(
         workspace,
         plans,
         services.binding().clone(),
-        helper_image,
         NetworkAdmissionEvidence {
             admission_nonce_digest: Digest::of_text(&format!("wp013-{label}-admission-nonce")),
             supervisor_identity_digest: supervisor_identity,
@@ -2567,7 +2528,7 @@ fn open_wp013_network_admission(
         .unwrap();
 }
 
-fn wp010_network_plans(helper_image_digest: Digest) -> CompiledNetworkControlPlans {
+fn wp010_network_plans(selected_image_digest: Digest) -> CompiledNetworkControlPlans {
     let origin = NetworkId::new("primary-runtime").unwrap();
     let policy_id = NetworkId::new("wp010-network-policy").unwrap();
     let active_codex_egress = CodexEgressRequirement::active(vec![
@@ -2616,7 +2577,7 @@ fn wp010_network_plans(helper_image_digest: Digest) -> CompiledNetworkControlPla
         probe_plan: vec![NetworkId::new("wp010-deny-probes").unwrap()],
         interface_inventory_digest: local_interface_inventory_digest(),
         topology: LocalSingleContainerTopology::new(
-            helper_image_digest,
+            selected_image_digest,
             RemoteAppServerTransport::Disabled,
         ),
         admission_gate: AdmissionGatePlan::default(),

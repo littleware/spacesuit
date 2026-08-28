@@ -50,9 +50,8 @@ recreated under a familiar name has a different immutable identity.
 ## Offered actions
 
 Depending on evidence, recovery may offer an exact reconcile, continuation of
-an idempotent controller step, a declared hook retry or compensation,
-checkpoint, export, recreation of replaceable state, scope-exact reset/removal,
-or manual review.
+an idempotent controller step, a declared hook retry or compensation, export,
+recreation of replaceable state, scope-exact reset/removal, or manual review.
 
 The operation does not assume package publication, schema migration, cloud
 provisioning, Git push, project hook, or another external effect is idempotent.
@@ -72,7 +71,7 @@ Recovery keeps every gate closed while it proves:
 
 1. the recreated primary container or network namespace is again behind closed
    provider admission;
-2. a pinned short-lived setup helper installed and inspected the complete
+2. a pinned short-lived setup instance installed and inspected the complete
    namespace-scoped kernel policy, then dropped every handle, exited, and was
    removed;
 3. the native host policy DNS and pass-through gateway are healthy;

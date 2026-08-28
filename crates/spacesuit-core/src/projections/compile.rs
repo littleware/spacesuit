@@ -625,7 +625,7 @@ fn resolve_authentication(
     })
 }
 
-/// Mirrors pinned Codex v0.149.0: a nonempty Unicode CODEX_HOME must exist,
+/// Mirrors pinned Codex v0.150.0: a nonempty Unicode CODEX_HOME must exist,
 /// be a directory, and canonicalize; otherwise the native home plus `.codex`
 /// is used without enumerating that directory.
 fn official_codex_home() -> Result<PathBuf, ProjectionError> {

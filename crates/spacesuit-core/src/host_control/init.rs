@@ -13,73 +13,28 @@ use crate::configuration::{ConfigurationDocument, Digest};
 use super::{ErrorCategory, HostControlError, HostControlErrorCode, Id, derived_project_id};
 
 pub const INIT_TEMPLATE_ID: &str = "spacesuit-default";
-pub const INIT_TEMPLATE_VERSION: &str = "2";
-pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/2";
+pub const INIT_TEMPLATE_VERSION: &str = "5";
+pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/5";
 
-const CONFIGURATION_TEMPLATE: &str = r#"schemaVersion: "1"
+const CONFIGURATION_TEMPLATE: &str = r#"schema_version: "1"
 project:
-  id: "{{PROJECT_ID}}"
+  name: "{{PROJECT_ID}}"
 backend:
-  kind: docker
-  target:
-    product: docker-desktop
-    context: desktop-linux
-codex:
-  configuration:
-    approval_policy: never
-    sandbox_mode: danger-full-access
+  product: "{{BACKEND_PRODUCT}}"
+  context: "{{BACKEND_CONTEXT}}"
 {{WORKSPACE}}
-environment:
-  image:
-    kind: image
-    image:
-      reference: "{{IMAGE_REFERENCE}}"
-      digest: "{{IMAGE_DIGEST}}"
-    platforms:
-      - linux/amd64
-      - linux/arm64
-    verification:
-      sbom: true
-      provenance: true
-      vulnerabilityScan: true
-  runtime:
-    user: developer
-    init:
-      - /sbin/tini
-      - --
-    resources:
-      cpuMilli: 2000
-      memoryBytes: 4294967296
-      processLimit: 1024
-      storageBytes: 21474836480
-  tools: []
-  hooks:
-    hooks: []
-    edges: []
-  caches: []
-  services: []
-capabilities:
-  enabled: true
-  engines:
-    enabled: true
-    host:
-      access: raw
-      endpoint:
-        kind: selected-backend
-lifecycle:
-  compute: replaceable
-  workspace: durable
-  codexSession: durable
-  credentials: refreshable
-  caches: replaceable
-  copiedInputs: replaceable
-  runtimeOverlay: replaceable
-  controllerJournal: durable
-concurrency:
-  enabled: false
-  maximumEnvironments: 1
-  maximumSessions: 1
-  maximumRuns: 1
+container:
+  image: ghcr.io/littleware/spacesuit:latest
+  user: developer
+agents:
+  codex:
+    configuration:
+      approval_policy: never
+      sandbox_mode: danger-full-access
+network:
+  mode: default-allow
+engine:
+  host: raw
 "#;
 
 const DEVCONTAINER_TEMPLATE: &str = r#"{
@@ -87,7 +42,7 @@ const DEVCONTAINER_TEMPLATE: &str = r#"{
   "image": "spacesuit.invalid/managed-environment:attach-only",
   "initializeCommand": [
     "spacesuit",
-    "start",
+    "launch",
     "--project-root",
     "${localWorkspaceFolder}"
   ],
@@ -101,14 +56,10 @@ const DEVCONTAINER_TEMPLATE: &str = r#"{
 const REMOTE_WORKSPACE_TEMPLATE: &str = r#"workspace:
   mode: remote
   repository:
-    remote:
-      kind: "{{REMOTE_KIND}}"
-      url: "{{REMOTE_URL}}"
-  ref:
-    kind: "{{REF_KIND}}"
-    value: "{{REF_VALUE}}"
-  submodules: false
-  lfs: false"#;
+    url: "{{REMOTE_URL}}"
+    ref: "{{REF_KIND}}:{{REF_VALUE}}"
+    submodules: false
+    lfs: false"#;
 
 const LOCAL_WORKSPACE_TEMPLATE: &str = "workspace:\n  mode: local-only";
 
@@ -235,27 +186,42 @@ pub enum InitSource {
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VerifiedImage {
-    reference: String,
-    digest: Digest,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InitBackendProduct {
+    DockerDesktop,
+    OrbStack,
 }
 
-impl VerifiedImage {
-    pub fn new(
-        reference: impl Into<String>,
-        digest: impl Into<String>,
-        compatibility_manifest_verified: bool,
-    ) -> Result<Self, HostControlError> {
-        let reference = reference.into();
-        if !compatibility_manifest_verified
-            || reference.is_empty()
-            || reference.chars().any(char::is_whitespace)
-        {
-            return Err(init_image_unverified());
+impl InitBackendProduct {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::DockerDesktop => "docker-desktop",
+            Self::OrbStack => "orbstack",
         }
-        let digest = Digest::try_from(digest.into()).map_err(|_| init_image_unverified())?;
-        Ok(Self { reference, digest })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InitBackend {
+    product: InitBackendProduct,
+    context: String,
+}
+
+impl InitBackend {
+    pub fn new(
+        product: InitBackendProduct,
+        context: impl Into<String>,
+    ) -> Result<Self, HostControlError> {
+        let context = context.into();
+        if context.is_empty()
+            || context.len() > 256
+            || context
+                .chars()
+                .any(|character| character.is_control() || character.is_whitespace())
+        {
+            return Err(init_source_invalid());
+        }
+        Ok(Self { product, context })
     }
 }
 
@@ -263,7 +229,7 @@ impl VerifiedImage {
 pub struct InitInput {
     pub project_root: PathBuf,
     pub source: InitSource,
-    pub image: VerifiedImage,
+    pub backend: InitBackend,
 }
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
@@ -317,14 +283,6 @@ pub fn preview(input: &InitInput) -> Result<InitializationPreview, HostControlEr
             let mut workspace = REMOTE_WORKSPACE_TEMPLATE.to_owned();
             replace_once(
                 &mut workspace,
-                "{{REMOTE_KIND}}",
-                match remote.kind {
-                    GitRemoteKind::Https => "https",
-                    GitRemoteKind::Ssh => "ssh",
-                },
-            )?;
-            replace_once(
-                &mut workspace,
                 "{{REMOTE_URL}}",
                 &escape_yaml_string(&remote.url)?,
             )?;
@@ -340,17 +298,17 @@ pub fn preview(input: &InitInput) -> Result<InitializationPreview, HostControlEr
 
     let mut configuration = CONFIGURATION_TEMPLATE.to_owned();
     replace_once(&mut configuration, "{{PROJECT_ID}}", project_id.as_str())?;
+    replace_once(
+        &mut configuration,
+        "{{BACKEND_PRODUCT}}",
+        input.backend.product.as_str(),
+    )?;
+    replace_once(
+        &mut configuration,
+        "{{BACKEND_CONTEXT}}",
+        &escape_yaml_string(&input.backend.context)?,
+    )?;
     replace_once(&mut configuration, "{{WORKSPACE}}", &workspace)?;
-    replace_once(
-        &mut configuration,
-        "{{IMAGE_REFERENCE}}",
-        &escape_yaml_string(&input.image.reference)?,
-    )?;
-    replace_once(
-        &mut configuration,
-        "{{IMAGE_DIGEST}}",
-        input.image.digest.as_str(),
-    )?;
     validate_rendered_text(&configuration)?;
     let document = ConfigurationDocument::from_yaml_bytes(configuration.as_bytes())
         .map_err(|_| init_template_mismatch())?;
@@ -365,7 +323,7 @@ pub fn preview(input: &InitInput) -> Result<InitializationPreview, HostControlEr
         .map_err(|_| init_template_mismatch())?;
 
     let files = [
-        file_manifest("spacesuit.yaml", configuration)?,
+        file_manifest(".devcontainer/spacesuit.yaml", configuration)?,
         file_manifest(".devcontainer/devcontainer.json", devcontainer)?,
     ];
     let manifest_digest = manifest_digest(&files)?;
@@ -404,8 +362,22 @@ pub fn apply(
     }
 
     let devcontainer_directory = root.join(".devcontainer");
-    require_absent(&root.join("spacesuit.yaml"))?;
-    require_absent(&devcontainer_directory)?;
+    let directory_exists = match fs::symlink_metadata(&devcontainer_directory) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(init_conflict());
+        }
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(HostControlError::io(
+                "initialization destination inspection",
+                &error,
+            ));
+        }
+    };
+    for file in &result.manifest.files {
+        require_absent(&root.join(&file.path))?;
+    }
 
     let suffix = &result.manifest.manifest_digest.as_str()[7..23];
     let mut staged = StagedPaths::default();
@@ -426,14 +398,16 @@ pub fn apply(
         write_and_sync(stage_file, file.content.as_bytes())?;
     }
 
-    fs::create_dir(&devcontainer_directory).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists {
-            init_conflict()
-        } else {
-            HostControlError::io("initialization directory creation", &error)
-        }
-    })?;
-    let mut published = PublishedPaths::new(devcontainer_directory.clone());
+    if !directory_exists {
+        fs::create_dir(&devcontainer_directory).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                init_conflict()
+            } else {
+                HostControlError::io("initialization directory creation", &error)
+            }
+        })?;
+    }
+    let mut published = PublishedPaths::new(devcontainer_directory.clone(), !directory_exists);
     for (file, stage) in result.manifest.files.iter().zip(&staged.0) {
         let destination = root.join(&file.path);
         fs::hard_link(stage, &destination).map_err(|error| {
@@ -469,7 +443,7 @@ fn validate_preview(preview: &InitializationOperationResult) -> Result<(), HostC
         && !preview.applied
         && preview.manifest.template_id == INIT_TEMPLATE_ID
         && preview.manifest.template_version == INIT_TEMPLATE_VERSION
-        && configuration.path == "spacesuit.yaml"
+        && configuration.path == ".devcontainer/spacesuit.yaml"
         && devcontainer.path == ".devcontainer/devcontainer.json"
         && preview.manifest.files.iter().all(|file| {
             file.content_encoding == "utf-8"
@@ -553,8 +527,8 @@ fn input_fingerprint(
         "template": INIT_TEMPLATE_OPERATION_VALUE,
         "projectRootIdentity": project_root_identity,
         "source": source,
-        "imageReference": input.image.reference.as_str(),
-        "imageDigest": &input.image.digest,
+        "backendProduct": input.backend.product.as_str(),
+        "backendContext": input.backend.context.as_str(),
     }))
     .map_err(|_| init_template_mismatch())
 }
@@ -643,14 +617,16 @@ impl Drop for StagedPaths {
 struct PublishedPaths {
     files: Vec<PathBuf>,
     directory: PathBuf,
+    remove_directory: bool,
     committed: bool,
 }
 
 impl PublishedPaths {
-    fn new(directory: PathBuf) -> Self {
+    fn new(directory: PathBuf, remove_directory: bool) -> Self {
         Self {
             files: Vec::new(),
             directory,
+            remove_directory,
             committed: false,
         }
     }
@@ -668,7 +644,9 @@ impl Drop for PublishedPaths {
         for path in self.files.iter().rev() {
             let _ = fs::remove_file(path);
         }
-        let _ = fs::remove_dir(&self.directory);
+        if self.remove_directory {
+            let _ = fs::remove_dir(&self.directory);
+        }
     }
 }
 
@@ -677,15 +655,6 @@ fn init_source_invalid() -> HostControlError {
         HostControlErrorCode::InitSourceInvalid,
         ErrorCategory::Prerequisite,
         "initialization source is missing, ambiguous, or invalid",
-        false,
-    )
-}
-
-fn init_image_unverified() -> HostControlError {
-    HostControlError::new(
-        HostControlErrorCode::InitImageUnverified,
-        ErrorCategory::Prerequisite,
-        "installed environment image identity is absent or unverified",
         false,
     )
 }
@@ -718,24 +687,19 @@ mod tests {
     };
 
     use super::{
-        CONFIGURATION_TEMPLATE, DEVCONTAINER_TEMPLATE, GitRemote, InitInput, InitSource,
-        LOCAL_WORKSPACE_TEMPLATE, REMOTE_WORKSPACE_TEMPLATE, VerifiedImage, WorkspaceRef,
+        CONFIGURATION_TEMPLATE, DEVCONTAINER_TEMPLATE, GitRemote, InitBackend, InitBackendProduct,
+        InitInput, InitSource, LOCAL_WORKSPACE_TEMPLATE, REMOTE_WORKSPACE_TEMPLATE, WorkspaceRef,
         WorkspaceRefKind, apply, preview,
     };
 
-    fn image() -> VerifiedImage {
-        VerifiedImage::new(
-            "ghcr.io/example/spacesuit",
-            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            true,
-        )
-        .unwrap()
+    fn backend() -> InitBackend {
+        InitBackend::new(InitBackendProduct::DockerDesktop, "desktop-linux").unwrap()
     }
 
     #[test]
     fn embedded_templates_match_the_canonical_contract_when_present() {
         let contract = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../spec/system/interfaces/host-control/init-template-v2.yaml");
+            .join("../../../spec/system/interfaces/host-control/init-template-v4.yaml");
         if !contract.is_file() {
             return;
         }
@@ -765,14 +729,17 @@ mod tests {
         let input = InitInput {
             project_root: directory.path().to_owned(),
             source: InitSource::LocalOnly,
-            image: image(),
+            backend: backend(),
         };
         let left = preview(&input).unwrap();
         let right = preview(&input).unwrap();
         assert!(left == right);
         assert!(!left.result.applied);
         assert_eq!(left.result.manifest.files.len(), 2);
-        assert_eq!(left.result.manifest.files[0].path, "spacesuit.yaml");
+        assert_eq!(
+            left.result.manifest.files[0].path,
+            ".devcontainer/spacesuit.yaml"
+        );
         assert_eq!(
             left.result.manifest.files[1].path,
             ".devcontainer/devcontainer.json"
@@ -805,7 +772,7 @@ mod tests {
         let result = preview(&InitInput {
             project_root: directory.path().to_owned(),
             source: InitSource::Remote { remote, reference },
-            image: image(),
+            backend: backend(),
         })
         .unwrap();
         let document = ConfigurationDocument::from_yaml_bytes(
@@ -826,7 +793,7 @@ mod tests {
         let input = InitInput {
             project_root: directory.path().to_owned(),
             source: InitSource::LocalOnly,
-            image: image(),
+            backend: backend(),
         };
         let expected = preview(&input).unwrap();
         let expected_configuration = expected.result.manifest.files[0].content.clone();
@@ -834,7 +801,13 @@ mod tests {
         let result = apply(&input, expected).unwrap();
         assert!(result.applied);
         assert_eq!(
-            fs::read_to_string(directory.path().join("spacesuit.yaml")).unwrap(),
+            fs::read_to_string(
+                directory
+                    .path()
+                    .join(".devcontainer")
+                    .join("spacesuit.yaml")
+            )
+            .unwrap(),
             expected_configuration
         );
         assert_eq!(
@@ -854,33 +827,44 @@ mod tests {
         };
         assert_eq!(error.code, HostControlErrorCode::Conflict);
         assert_eq!(
-            fs::read_to_string(directory.path().join("spacesuit.yaml")).unwrap(),
+            fs::read_to_string(
+                directory
+                    .path()
+                    .join(".devcontainer")
+                    .join("spacesuit.yaml")
+            )
+            .unwrap(),
             expected_configuration
         );
     }
 
     #[test]
-    fn existing_devcontainer_conflicts_before_any_write() {
+    fn existing_devcontainer_is_extended_without_overwriting_existing_files() {
         let directory = TestDirectory::new();
         fs::create_dir(directory.path().join(".devcontainer")).unwrap();
+        fs::write(
+            directory.path().join(".devcontainer").join("Dockerfile"),
+            "FROM scratch\n",
+        )
+        .unwrap();
         let input = InitInput {
             project_root: directory.path().to_owned(),
             source: InitSource::LocalOnly,
-            image: image(),
+            backend: backend(),
         };
 
-        let error = match apply(&input, preview(&input).unwrap()) {
-            Ok(_) => panic!("existing Dev Containers path was accepted"),
-            Err(error) => error,
-        };
-
-        assert_eq!(error.code, HostControlErrorCode::Conflict);
-        assert!(!directory.path().join("spacesuit.yaml").exists());
+        let result = apply(&input, preview(&input).unwrap()).unwrap();
+        assert!(result.applied);
+        assert!(
+            directory
+                .path()
+                .join(".devcontainer")
+                .join("spacesuit.yaml")
+                .is_file()
+        );
         assert_eq!(
-            fs::read_dir(directory.path().join(".devcontainer"))
-                .unwrap()
-                .count(),
-            0
+            fs::read_to_string(directory.path().join(".devcontainer").join("Dockerfile")).unwrap(),
+            "FROM scratch\n"
         );
     }
 
@@ -896,12 +880,12 @@ mod tests {
                 remote: remote.clone(),
                 reference: reference.clone(),
             },
-            image: image(),
+            backend: backend(),
         };
         let second_input = InitInput {
             project_root: second.path().to_owned(),
             source: InitSource::Remote { remote, reference },
-            image: image(),
+            backend: backend(),
         };
         let candidate = preview(&first_input).unwrap();
         assert!(apply(&second_input, candidate).is_err());
@@ -909,17 +893,10 @@ mod tests {
     }
 
     #[test]
-    fn invalid_or_unverified_sources_fail_before_any_write() {
+    fn invalid_sources_and_backend_contexts_fail_before_any_write() {
         let directory = TestDirectory::new();
         assert!(GitRemote::parse("https://token@example.test/repo.git").is_err());
-        assert!(
-            VerifiedImage::new(
-                "ghcr.io/example/image",
-                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                false,
-            )
-            .is_err()
-        );
+        assert!(InitBackend::new(InitBackendProduct::DockerDesktop, "invalid context").is_err());
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 }

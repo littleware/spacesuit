@@ -24,7 +24,7 @@ model gateway, or hosted control plane.
 <div align="center">
   <picture>
     <source media="(max-width: 800px)" srcset="../assets/spacesuit-architecture-vertical.svg">
-    <img src="../assets/spacesuit-architecture.svg" width="1280" alt="Spacesuit architecture: Codex Remote uses an authenticated host-loopback tunnel and Slack Radio uses standard input and output to reach the same official app-server in one primary environment; the native Rust controller compiles spacesuit.yaml into an enforced plan with explicit authority gates">
+    <img src="../assets/spacesuit-architecture.svg" width="1280" alt="Spacesuit architecture: Codex Remote uses an authenticated host-loopback tunnel and Slack Radio uses standard input and output to reach the same official app-server in one primary environment; the native Rust controller compiles the project configuration into an enforced plan with explicit authority gates">
   </picture>
 </div>
 
@@ -39,8 +39,7 @@ container port publication or general forwarding path. Neither mode gives the
 environment a Slack credential or an outer policy decision.
 
 The ordinary restricted realization has one persistent primary environment
-container and no persistent controller, firewall, DNS, gateway, or engine
-mediation sidecar container. A pinned short-lived setup helper installs and
+container. A pinned short-lived setup instance installs and
 proves the namespace-scoped kernel policy before Codex, project code, or
 credentials are admitted, then drops every handle, exits, and is removed.
 The environment receives none of the capabilities, namespaces, devices,
@@ -84,20 +83,21 @@ design fails instead of adding a control-plane sidecar or weakening policy.
 
 ## Opening a project
 
-Bare `spacesuit` and `spacesuit open` follow the same path:
+Bare `spacesuit` and `spacesuit connect` follow the same path:
 
-1. Resolve the project and read one stable `spacesuit.yaml` snapshot.
+1. Resolve the project and read one stable
+   `.devcontainer/spacesuit.yaml` snapshot.
 2. Reject duplicate keys, unknown fields, invalid types, ambiguous selectors,
    and authority-bearing command-line overrides.
 3. Compile the requested capability tree and its effective descendants.
-4. Discover the host, selected runtime, Codex pair, and declared external
-   targets without changing them.
+4. Discover the host, selected runtime, image-owned Codex identity, installed
+   native client, and declared external targets without changing them.
 5. Refuse any requested behavior that cannot be represented, enforced,
    inspected, and verified exactly.
 6. Lock the minimum owned scope and journal the operation intent.
 7. Create or reconcile the managed workspace, storage, and primary container
    with project execution still blocked.
-8. Run the pinned setup helper, install and inspect the namespace-scoped kernel
+8. Run the pinned setup instance, install and inspect the namespace-scoped kernel
    policy, prove the helper has exited and its handles are gone, then remove it.
 9. Run required allow and denial probes from every governed workload origin.
 10. Admit optional governed workloads only after their own controls pass.
@@ -111,14 +111,14 @@ inspectable journal and owned receipts; it is never reported as success.
 
 ## Several surfaces, one environment
 
-- **Official native Codex Remote** optionally connects to the exact matching
+- **Official native Codex Remote** optionally connects to the compatible
   official app-server inside the environment. Its terminal behavior remains
   upstream, and its WebSocket is authenticated and bound only to host loopback.
 - **VS Code** uses the standard Dev Containers workflow to attach its
   environment-side server and extensions to `/workspace`.
-- **Headless Codex** performs bounded asynchronous work through the accepted
-  official machine interface, with structured output, cancellation, and the
-  same policy.
+- **Headless Codex** performs bounded foreground work through the accepted
+  official machine interface, with structured output, timeout and process
+  supervision, and the same policy.
 - **Radio** starts or resumes the bound app-server thread directly. It does not
   require Codex Remote or a WebSocket listener. Ordinary messages are turns;
   exact controls provide status, steer, interrupt, and named-job cancellation.
@@ -138,10 +138,10 @@ changes the active control surface, not the Codex conversation or workspace.
 
 ## Policy and proof
 
-`spacesuit.yaml` is the sole grant source. Environment variables, CLI flags,
-Dev Container metadata, Compose files, repository content, Slack messages, and
-model output can select work only within the already accepted plan; they cannot
-broaden it.
+`.devcontainer/spacesuit.yaml` and explicit typed invocation overrides are the
+owner grant sources. Referenced environment values can supply configured
+inputs. Dev Container metadata, Compose files, repository content, Slack
+messages, and model output cannot broaden the accepted plan.
 
 The resolved plan reports:
 
@@ -159,7 +159,7 @@ falls back to host execution or a weaker approximation.
 
 An unrestricted raw host-engine endpoint is expanded authority and voids a
 verified policy-containment verdict. In the current product cut only explicit
-denial can retain a narrower containment claim; mediated access is deferred.
+denial can retain a narrower containment claim.
 Every optional workload
 created through an allowed engine must enter the governed-origin inventory and
 pass the applicable controls before it starts.
@@ -169,7 +169,7 @@ pass the applicable controls before it starts.
 Compute, workspace, Codex session state, credentials, caches, copied inputs,
 runtime overlay, and controller journal have separate declared durability.
 Stopping compute does not imply deleting durable work. Reset, recreate,
-checkpoint, export, recovery, garbage collection, and removal act only on the
+export, recovery, garbage collection, and removal act only on the
 selected scopes and only when Spacesuit can prove ownership.
 
 Radio has its own opt-in lifecycle and bounded private spool. Disabling it

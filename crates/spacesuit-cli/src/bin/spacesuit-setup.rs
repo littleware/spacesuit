@@ -36,8 +36,13 @@ mod setup {
 
     #[cfg(windows)]
     const MANIFEST_SCHEMA: &str = "spacesuit.windows-installation/v1";
+    #[cfg(windows)]
+    const INSTALL_SUCCESS: &str =
+        "Spacesuit installation is verified; open a new terminal to run spacesuit";
     #[cfg(target_os = "macos")]
     const MANIFEST_SCHEMA: &str = "spacesuit.macos-installation/v1";
+    #[cfg(target_os = "macos")]
+    const INSTALL_SUCCESS: &str = "Spacesuit installation is verified";
     const MANIFEST_NAME: &str = "install-manifest.json";
     const TRANSACTION_SCHEMA: &str = "spacesuit.setup-transaction/v1";
     const TRANSACTION_NAME: &str = "install-transaction.json";
@@ -117,6 +122,8 @@ mod setup {
         product_version: String,
         canonical_root: PathBuf,
         files: Vec<OwnedFile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user_path_entry: Option<String>,
     }
 
     #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -176,7 +183,7 @@ mod setup {
         match Cli::parse().action {
             Action::Install { root } => {
                 install(&package_root, &resolve_root(root)?)?;
-                Ok("Spacesuit installation is verified")
+                Ok(INSTALL_SUCCESS)
             }
             Action::Uninstall { root } => {
                 uninstall(&resolve_root(root)?)?;
@@ -210,11 +217,289 @@ mod setup {
             .map(|root| root.join("Spacesuit"))
     }
 
+    trait UserPath {
+        fn contains(&mut self, entry: &str) -> Result<bool, SetupError>;
+        fn add(&mut self, entry: &str) -> Result<(), SetupError>;
+        fn remove(&mut self, entry: &str) -> Result<(), SetupError>;
+    }
+
+    struct SystemUserPath;
+
+    #[cfg(windows)]
+    impl UserPath for SystemUserPath {
+        fn contains(&mut self, entry: &str) -> Result<bool, SetupError> {
+            Ok(read_user_path_value()?.is_some_and(|(value, _)| user_path_contains(&value, entry)))
+        }
+
+        fn add(&mut self, entry: &str) -> Result<(), SetupError> {
+            use winreg::enums::REG_EXPAND_SZ;
+
+            let current = read_user_path_value()?;
+            let current_value = current.as_ref().map_or("", |(value, _)| value.as_str());
+            let next = add_user_path_entry(current_value, entry)?;
+            if next == current_value {
+                return Ok(());
+            }
+            let value_type = current.map_or(REG_EXPAND_SZ, |(_, value_type)| value_type);
+            write_user_path_value(&next, value_type)
+        }
+
+        fn remove(&mut self, entry: &str) -> Result<(), SetupError> {
+            let Some((current, value_type)) = read_user_path_value()? else {
+                return Ok(());
+            };
+            let next = remove_user_path_entry_value(&current, entry);
+            if next == current {
+                return Ok(());
+            }
+            write_user_path_value(&next, value_type)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    impl UserPath for SystemUserPath {
+        fn contains(&mut self, _entry: &str) -> Result<bool, SetupError> {
+            Ok(false)
+        }
+
+        fn add(&mut self, _entry: &str) -> Result<(), SetupError> {
+            Ok(())
+        }
+
+        fn remove(&mut self, _entry: &str) -> Result<(), SetupError> {
+            Ok(())
+        }
+    }
+
+    #[cfg(windows)]
+    fn expected_user_path_entry(canonical_root: &Path) -> Result<Option<String>, SetupError> {
+        let value = canonical_root
+            .join("bin")
+            .to_str()
+            .ok_or(SetupError("installation bin path is not valid Unicode"))?
+            .to_owned();
+        let value = if let Some(path) = value.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{path}")
+        } else if let Some(path) = value.strip_prefix(r"\\?\") {
+            path.to_owned()
+        } else {
+            value
+        };
+        validate_user_path_entry(&value)?;
+        Ok(Some(value))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn expected_user_path_entry(_canonical_root: &Path) -> Result<Option<String>, SetupError> {
+        Ok(None)
+    }
+
+    fn valid_manifest_user_path_entry(
+        manifest: &InstallationManifest,
+        canonical_root: &Path,
+    ) -> Result<Option<String>, SetupError> {
+        if manifest.user_path_entry.is_some() {
+            expected_user_path_entry(canonical_root)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn plan_user_path_entry(
+        canonical_root: &Path,
+        prior: Option<&InstallationManifest>,
+        user_path: &mut impl UserPath,
+    ) -> Result<Option<String>, SetupError> {
+        let Some(entry) = expected_user_path_entry(canonical_root)? else {
+            return Ok(None);
+        };
+        if prior
+            .and_then(|manifest| manifest.user_path_entry.as_ref())
+            .is_some()
+            || !user_path.contains(&entry)?
+        {
+            Ok(Some(entry))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn install_user_path_entry(
+        manifest: &InstallationManifest,
+        user_path: &mut impl UserPath,
+    ) -> Result<(), SetupError> {
+        if let Some(entry) = &manifest.user_path_entry
+            && !user_path.contains(entry)?
+        {
+            user_path.add(entry)?;
+        }
+        Ok(())
+    }
+
+    fn remove_user_path_entry(
+        manifest: &InstallationManifest,
+        user_path: &mut impl UserPath,
+    ) -> Result<(), SetupError> {
+        if let Some(entry) = &manifest.user_path_entry {
+            user_path.remove(entry)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn read_user_path_value() -> Result<Option<(String, winreg::enums::RegType)>, SetupError> {
+        use std::io::ErrorKind;
+        use winreg::{
+            RegKey,
+            enums::{HKEY_CURRENT_USER, KEY_READ, REG_EXPAND_SZ, REG_SZ},
+        };
+
+        let current_user = RegKey::predef(HKEY_CURRENT_USER);
+        let key = match current_user.open_subkey_with_flags("Environment", KEY_READ) {
+            Ok(key) => key,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(SetupError("current-user PATH could not be inspected")),
+        };
+        let raw = match key.get_raw_value("Path") {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(SetupError("current-user PATH could not be inspected")),
+        };
+        if raw.vtype != REG_SZ && raw.vtype != REG_EXPAND_SZ {
+            return Err(SetupError("current-user PATH registry type is invalid"));
+        }
+        let value = decode_registry_string(&raw.bytes)?;
+        Ok(Some((value, raw.vtype)))
+    }
+
+    #[cfg(windows)]
+    fn write_user_path_value(
+        value: &str,
+        value_type: winreg::enums::RegType,
+    ) -> Result<(), SetupError> {
+        use winreg::{RegKey, RegValue, enums::HKEY_CURRENT_USER};
+
+        let current_user = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = current_user
+            .create_subkey("Environment")
+            .map_err(|_| SetupError("current-user PATH registry key could not be opened"))?;
+        key.set_raw_value(
+            "Path",
+            &RegValue {
+                bytes: encode_registry_string(value),
+                vtype: value_type,
+            },
+        )
+        .map_err(|_| SetupError("current-user PATH could not be updated"))
+    }
+
+    #[cfg(windows)]
+    fn decode_registry_string(bytes: &[u8]) -> Result<String, SetupError> {
+        if !bytes.len().is_multiple_of(2) {
+            return Err(SetupError("current-user PATH registry value is invalid"));
+        }
+        let mut units = bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect::<Vec<_>>();
+        while units.last() == Some(&0) {
+            units.pop();
+        }
+        if units.contains(&0) {
+            return Err(SetupError("current-user PATH registry value is invalid"));
+        }
+        String::from_utf16(&units)
+            .map_err(|_| SetupError("current-user PATH registry value is invalid"))
+    }
+
+    #[cfg(windows)]
+    fn encode_registry_string(value: &str) -> Vec<u8> {
+        value
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
+
+    #[cfg(windows)]
+    fn validate_user_path_entry(entry: &str) -> Result<(), SetupError> {
+        if entry.is_empty() || entry.contains([';', '\0']) {
+            return Err(SetupError("installation bin path is invalid for PATH"));
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn user_path_contains(value: &str, entry: &str) -> bool {
+        let expected = normalized_user_path_entry(entry);
+        value
+            .split(';')
+            .any(|candidate| normalized_user_path_entry(candidate) == expected)
+    }
+
+    #[cfg(windows)]
+    fn add_user_path_entry(value: &str, entry: &str) -> Result<String, SetupError> {
+        validate_user_path_entry(entry)?;
+        if user_path_contains(value, entry) {
+            return Ok(value.to_owned());
+        }
+        let next = if value.is_empty() {
+            entry.to_owned()
+        } else if value.ends_with(';') {
+            format!("{value}{entry}")
+        } else {
+            format!("{value};{entry}")
+        };
+        if next.encode_utf16().count() >= 32_767 {
+            return Err(SetupError("current-user PATH is too long to update safely"));
+        }
+        Ok(next)
+    }
+
+    #[cfg(windows)]
+    fn remove_user_path_entry_value(value: &str, entry: &str) -> String {
+        let expected = normalized_user_path_entry(entry);
+        let mut entries = value.split(';').collect::<Vec<_>>();
+        if let Some(index) = entries
+            .iter()
+            .rposition(|candidate| normalized_user_path_entry(candidate) == expected)
+        {
+            entries.remove(index);
+        }
+        entries.join(";")
+    }
+
+    #[cfg(windows)]
+    fn normalized_user_path_entry(value: &str) -> String {
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+            .unwrap_or(value);
+        let value = value.replace('/', r"\");
+        let value = if let Some(path) = value.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{path}")
+        } else if let Some(path) = value.strip_prefix(r"\\?\") {
+            path.to_owned()
+        } else {
+            value
+        };
+        value.trim_end_matches('\\').to_lowercase()
+    }
+
     fn install(package_root: &Path, root: &Path) -> Result<(), SetupError> {
+        install_with_user_path(package_root, root, &mut SystemUserPath)
+    }
+
+    fn install_with_user_path(
+        package_root: &Path,
+        root: &Path,
+        user_path: &mut impl UserPath,
+    ) -> Result<(), SetupError> {
         ensure_directory(root)?;
         let canonical_root = fs::canonicalize(root)
             .map_err(|_| SetupError("installation root cannot be resolved"))?;
-        recover_transaction(root, &canonical_root)?;
+        recover_transaction(root, &canonical_root, user_path)?;
         let package_files = inspect_package(package_root)?;
         let prior = read_manifest(root)?;
         if let Some(prior) = &prior {
@@ -233,6 +518,7 @@ mod setup {
             product_version: env!("CARGO_PKG_VERSION").to_owned(),
             canonical_root: canonical_root.clone(),
             files: package_files,
+            user_path_entry: plan_user_path_entry(&canonical_root, prior.as_ref(), user_path)?,
         };
         preflight_install_transients(root)?;
         write_transaction(
@@ -297,15 +583,22 @@ mod setup {
             rollback_files(&prepared, activated);
             return Err(error);
         }
-        recover_transaction(root, &canonical_root)?;
+        recover_transaction(root, &canonical_root, user_path)?;
         Ok(())
     }
 
     fn uninstall(root: &Path) -> Result<(), SetupError> {
+        uninstall_with_user_path(root, &mut SystemUserPath)
+    }
+
+    fn uninstall_with_user_path(
+        root: &Path,
+        user_path: &mut impl UserPath,
+    ) -> Result<(), SetupError> {
         let canonical_root = fs::canonicalize(root)
             .map_err(|_| SetupError("installation root cannot be resolved"))?;
         let recovering = path_present(&root.join(TRANSACTION_NAME))?;
-        recover_transaction(root, &canonical_root)?;
+        recover_transaction(root, &canonical_root, user_path)?;
         let Some(manifest) = read_manifest(root)? else {
             if recovering {
                 for directory in [root.join("completions"), root.join("bin"), root.to_owned()] {
@@ -327,7 +620,7 @@ mod setup {
                 next: None,
             },
         )?;
-        recover_transaction(root, &canonical_root)?;
+        recover_transaction(root, &canonical_root, user_path)?;
         for directory in [root.join("completions"), root.join("bin"), root.to_owned()] {
             let _ = fs::remove_dir(directory);
         }
@@ -373,7 +666,11 @@ mod setup {
         Ok(())
     }
 
-    fn recover_transaction(root: &Path, canonical_root: &Path) -> Result<(), SetupError> {
+    fn recover_transaction(
+        root: &Path,
+        canonical_root: &Path,
+        user_path: &mut impl UserPath,
+    ) -> Result<(), SetupError> {
         let transaction_path = root.join(TRANSACTION_NAME);
         let transaction_stage = root.join(TRANSACTION_STAGE_NAME);
         let transaction_present = path_present(&transaction_path)?;
@@ -394,8 +691,8 @@ mod setup {
         )?;
         validate_transaction(&transaction, canonical_root)?;
         match transaction.operation {
-            SetupOperation::Install => recover_install(root, &transaction)?,
-            SetupOperation::Uninstall => complete_uninstall(root, &transaction)?,
+            SetupOperation::Install => recover_install(root, &transaction, user_path)?,
+            SetupOperation::Uninstall => complete_uninstall(root, &transaction, user_path)?,
         }
         Ok(())
     }
@@ -464,7 +761,11 @@ mod setup {
         Ok(())
     }
 
-    fn recover_install(root: &Path, transaction: &SetupTransaction) -> Result<(), SetupError> {
+    fn recover_install(
+        root: &Path,
+        transaction: &SetupTransaction,
+        user_path: &mut impl UserPath,
+    ) -> Result<(), SetupError> {
         let next = transaction
             .next
             .as_ref()
@@ -473,6 +774,7 @@ mod setup {
         if current.as_ref() == Some(next) {
             verify_owned_files(root, next)?;
             cleanup_committed_install(root, transaction)?;
+            install_user_path_entry(next, user_path)?;
         } else {
             rollback_interrupted_install(root, transaction, current.as_ref())?;
         }
@@ -680,7 +982,11 @@ mod setup {
         reject_existing(&root.join("install-manifest.json.previous"))
     }
 
-    fn complete_uninstall(root: &Path, transaction: &SetupTransaction) -> Result<(), SetupError> {
+    fn complete_uninstall(
+        root: &Path,
+        transaction: &SetupTransaction,
+        user_path: &mut impl UserPath,
+    ) -> Result<(), SetupError> {
         let prior = transaction
             .prior
             .as_ref()
@@ -737,6 +1043,7 @@ mod setup {
             fs::remove_file(&removing)
                 .map_err(|_| SetupError("installation manifest could not be removed"))?;
         }
+        remove_user_path_entry(prior, user_path)?;
         remove_transaction(root)
     }
 
@@ -779,6 +1086,8 @@ mod setup {
         if manifest.schema != MANIFEST_SCHEMA
             || manifest.canonical_root != canonical_root
             || actual != expected
+            || manifest.user_path_entry.as_deref()
+                != valid_manifest_user_path_entry(manifest, canonical_root)?.as_deref()
             || manifest
                 .files
                 .iter()
@@ -1063,9 +1372,49 @@ mod setup {
 
         use super::{
             MANIFEST_SCHEMA, OWNED_FILES, REMOVING_SUFFIX, SetupOperation, SetupTransaction,
-            TRANSACTION_SCHEMA, inspect_package, install, read_manifest, sibling, uninstall,
-            write_transaction,
+            TRANSACTION_SCHEMA, UserPath, inspect_package, install_with_user_path, read_manifest,
+            sibling, uninstall_with_user_path, write_transaction,
         };
+
+        #[derive(Default)]
+        struct TestUserPath {
+            #[cfg(windows)]
+            value: String,
+        }
+
+        impl UserPath for TestUserPath {
+            fn contains(&mut self, entry: &str) -> Result<bool, super::SetupError> {
+                #[cfg(windows)]
+                {
+                    Ok(super::user_path_contains(&self.value, entry))
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = entry;
+                    Ok(false)
+                }
+            }
+
+            fn add(&mut self, entry: &str) -> Result<(), super::SetupError> {
+                #[cfg(windows)]
+                {
+                    self.value = super::add_user_path_entry(&self.value, entry)?;
+                }
+                #[cfg(target_os = "macos")]
+                let _ = entry;
+                Ok(())
+            }
+
+            fn remove(&mut self, entry: &str) -> Result<(), super::SetupError> {
+                #[cfg(windows)]
+                {
+                    self.value = super::remove_user_path_entry_value(&self.value, entry);
+                }
+                #[cfg(target_os = "macos")]
+                let _ = entry;
+                Ok(())
+            }
+        }
 
         struct TestDirectory(PathBuf);
 
@@ -1128,7 +1477,21 @@ mod setup {
             let directory = TestDirectory::new("lifecycle");
             let package = package(&directory, b"binary-one", b"completion-one");
             let root = directory.0.join("installed");
-            install(&package, &root).unwrap();
+            let mut user_path = TestUserPath::default();
+            #[cfg(windows)]
+            {
+                user_path.value = r"C:\Tools;C:\Other".to_owned();
+            }
+            install_with_user_path(&package, &root, &mut user_path).unwrap();
+            #[cfg(windows)]
+            {
+                let entry = read_manifest(&root)
+                    .unwrap()
+                    .unwrap()
+                    .user_path_entry
+                    .unwrap();
+                assert_eq!(user_path.value, format!(r"C:\Tools;C:\Other;{entry}"));
+            }
             #[cfg(target_os = "macos")]
             {
                 use std::os::unix::fs::PermissionsExt as _;
@@ -1146,9 +1509,13 @@ mod setup {
             }
             fs::write(root.join("foreign.txt"), b"preserve").unwrap();
             fs::write(package.join(binary().source), b"binary-two").unwrap();
-            install(&package, &root).unwrap();
+            install_with_user_path(&package, &root, &mut user_path).unwrap();
+            #[cfg(windows)]
+            assert_eq!(user_path.value.split(';').count(), 3);
             assert_eq!(fs::read(root.join(binary().target)).unwrap(), b"binary-two");
-            uninstall(&root).unwrap();
+            uninstall_with_user_path(&root, &mut user_path).unwrap();
+            #[cfg(windows)]
+            assert_eq!(user_path.value, r"C:\Tools;C:\Other");
             assert_eq!(fs::read(root.join("foreign.txt")).unwrap(), b"preserve");
             for file in OWNED_FILES {
                 assert!(!root.join(file.target).exists());
@@ -1156,15 +1523,60 @@ mod setup {
             assert!(!root.join("install-manifest.json").exists());
         }
 
+        #[cfg(windows)]
+        #[test]
+        fn preexisting_user_path_entry_is_preserved_and_not_claimed() {
+            let directory = TestDirectory::new("preexisting-user-path");
+            let package = package(&directory, b"binary", b"completion");
+            let root = directory.0.join("installed");
+            fs::create_dir(&root).unwrap();
+            let entry = super::expected_user_path_entry(&fs::canonicalize(&root).unwrap())
+                .unwrap()
+                .unwrap();
+            let original = format!("C:\\Tools;\"{entry}\";C:\\Other");
+            let mut user_path = TestUserPath {
+                value: original.clone(),
+            };
+
+            install_with_user_path(&package, &root, &mut user_path).unwrap();
+            assert_eq!(read_manifest(&root).unwrap().unwrap().user_path_entry, None);
+            uninstall_with_user_path(&root, &mut user_path).unwrap();
+            assert_eq!(user_path.value, original);
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn user_path_editing_is_idempotent_and_removes_only_the_owned_entry() {
+            let entry = r"C:\Users\developer\AppData\Local\Programs\Spacesuit\bin";
+            let original = r"C:\One;;C:\Two";
+            let installed = super::add_user_path_entry(original, entry).unwrap();
+            assert_eq!(installed, format!("{original};{entry}"));
+            assert_eq!(
+                super::add_user_path_entry(&installed, &entry.to_uppercase()).unwrap(),
+                installed
+            );
+            assert_eq!(
+                super::remove_user_path_entry_value(&installed, entry),
+                original
+            );
+
+            let duplicate = format!("{entry};C:\\Other;{entry}");
+            assert_eq!(
+                super::remove_user_path_entry_value(&duplicate, entry),
+                format!("{entry};C:\\Other")
+            );
+        }
+
         #[test]
         fn modified_owned_file_blocks_update_and_uninstall() {
             let directory = TestDirectory::new("modified");
             let package = package(&directory, b"binary", b"completion");
             let root = directory.0.join("installed");
-            install(&package, &root).unwrap();
+            let mut user_path = TestUserPath::default();
+            install_with_user_path(&package, &root, &mut user_path).unwrap();
             fs::write(root.join(binary().target), b"foreign-change").unwrap();
-            assert!(install(&package, &root).is_err());
-            assert!(uninstall(&root).is_err());
+            assert!(install_with_user_path(&package, &root, &mut user_path).is_err());
+            assert!(uninstall_with_user_path(&root, &mut user_path).is_err());
             assert_eq!(
                 fs::read(root.join(binary().target)).unwrap(),
                 b"foreign-change"
@@ -1178,7 +1590,8 @@ mod setup {
             let directory = TestDirectory::new("rollback");
             let package = package(&directory, b"binary-one", b"completion-one");
             let root = directory.0.join("installed");
-            install(&package, &root).unwrap();
+            let mut user_path = TestUserPath::default();
+            install_with_user_path(&package, &root, &mut user_path).unwrap();
             let prior_manifest = fs::read(root.join("install-manifest.json")).unwrap();
             for file in OWNED_FILES {
                 fs::write(
@@ -1193,7 +1606,7 @@ mod setup {
             }
             fs::write(root.join("install-manifest.json.new"), b"foreign").unwrap();
 
-            assert!(install(&package, &root).is_err());
+            assert!(install_with_user_path(&package, &root, &mut user_path).is_err());
             assert_eq!(fs::read(root.join(binary().target)).unwrap(), b"binary-one");
             for file in OWNED_FILES
                 .into_iter()
@@ -1210,7 +1623,7 @@ mod setup {
                 b"foreign"
             );
             assert!(!root.join(super::TRANSACTION_NAME).exists());
-            assert!(install(&package, &root).is_err());
+            assert!(install_with_user_path(&package, &root, &mut user_path).is_err());
             assert_eq!(
                 fs::read(root.join("install-manifest.json.new")).unwrap(),
                 b"foreign"
@@ -1222,7 +1635,8 @@ mod setup {
             let directory = TestDirectory::new("interrupted-update");
             let package = package(&directory, b"binary-one", b"completion-one");
             let root = directory.0.join("installed");
-            install(&package, &root).unwrap();
+            let mut user_path = TestUserPath::default();
+            install_with_user_path(&package, &root, &mut user_path).unwrap();
             let prior = read_manifest(&root).unwrap().unwrap();
 
             fs::write(package.join(binary().source), b"binary-two").unwrap();
@@ -1231,6 +1645,7 @@ mod setup {
                 product_version: env!("CARGO_PKG_VERSION").to_owned(),
                 canonical_root: fs::canonicalize(&root).unwrap(),
                 files: inspect_package(&package).unwrap(),
+                user_path_entry: prior.user_path_entry.clone(),
             };
             write_transaction(
                 &root,
@@ -1246,7 +1661,7 @@ mod setup {
             let target = root.join(binary().target);
             fs::rename(&target, sibling(&target, "spacesuit-previous").unwrap()).unwrap();
 
-            install(&package, &root).unwrap();
+            install_with_user_path(&package, &root, &mut user_path).unwrap();
             assert_eq!(fs::read(root.join(binary().target)).unwrap(), b"binary-two");
             assert!(!root.join(super::TRANSACTION_NAME).exists());
         }
@@ -1256,7 +1671,8 @@ mod setup {
             let directory = TestDirectory::new("interrupted-uninstall");
             let package = package(&directory, b"binary", b"completion");
             let root = directory.0.join("installed");
-            install(&package, &root).unwrap();
+            let mut user_path = TestUserPath::default();
+            install_with_user_path(&package, &root, &mut user_path).unwrap();
             fs::write(root.join("foreign.txt"), b"preserve").unwrap();
             let prior = read_manifest(&root).unwrap().unwrap();
             write_transaction(
@@ -1275,7 +1691,7 @@ mod setup {
             fs::rename(&target, &removing).unwrap();
             fs::remove_file(removing).unwrap();
 
-            uninstall(&root).unwrap();
+            uninstall_with_user_path(&root, &mut user_path).unwrap();
             assert_eq!(fs::read(root.join("foreign.txt")).unwrap(), b"preserve");
             assert!(!root.join("install-manifest.json").exists());
             assert!(!root.join(super::TRANSACTION_NAME).exists());
@@ -1294,7 +1710,8 @@ mod setup {
             let target = root.join(binary().target);
             symlink(root.join("missing"), &target).unwrap();
 
-            assert!(install(&package, &root).is_err());
+            let mut user_path = TestUserPath::default();
+            assert!(install_with_user_path(&package, &root, &mut user_path).is_err());
             assert!(
                 fs::symlink_metadata(&target)
                     .unwrap()

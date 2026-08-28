@@ -9,8 +9,6 @@ pub enum HostControlErrorCode {
     InvalidRequest,
     #[serde(rename = "OPS_INIT_SOURCE_INVALID")]
     InitSourceInvalid,
-    #[serde(rename = "OPS_INIT_IMAGE_UNVERIFIED")]
-    InitImageUnverified,
     #[serde(rename = "OPS_INIT_TEMPLATE_MISMATCH")]
     InitTemplateMismatch,
     #[serde(rename = "OPS_BACKEND_FAILURE")]
@@ -39,7 +37,6 @@ impl HostControlErrorCode {
         match self {
             Self::InvalidRequest => "OPS_INVALID_REQUEST",
             Self::InitSourceInvalid => "OPS_INIT_SOURCE_INVALID",
-            Self::InitImageUnverified => "OPS_INIT_IMAGE_UNVERIFIED",
             Self::InitTemplateMismatch => "OPS_INIT_TEMPLATE_MISMATCH",
             Self::BackendFailure => "OPS_BACKEND_FAILURE",
             Self::PartialState => "OPS_PARTIAL_STATE",
@@ -207,28 +204,6 @@ impl HostControlError {
         )
     }
 
-    #[must_use]
-    pub fn process_launch_failed() -> Self {
-        Self::new(
-            HostControlErrorCode::BackendFailure,
-            ErrorCategory::Backend,
-            "the environment process could not be launched",
-            false,
-        )
-    }
-
-    /// Initialization cannot proceed without the installed build's verified
-    /// image compatibility record.
-    #[must_use]
-    pub fn installed_image_unverified() -> Self {
-        Self::new(
-            HostControlErrorCode::InitImageUnverified,
-            ErrorCategory::Prerequisite,
-            "installed environment image identity is absent or unverified",
-            false,
-        )
-    }
-
     /// Initialization could not derive the explicitly selected local-only or
     /// exact Git source facts.
     #[must_use]
@@ -237,17 +212,6 @@ impl HostControlError {
             HostControlErrorCode::InitSourceInvalid,
             ErrorCategory::Prerequisite,
             "initialization source is missing, ambiguous, or invalid",
-            false,
-        )
-    }
-
-    /// No signed release compatibility record has been selected yet.
-    #[must_use]
-    pub fn verified_update_unavailable() -> Self {
-        Self::new(
-            HostControlErrorCode::BackendFailure,
-            ErrorCategory::Prerequisite,
-            "no verified compatible Spacesuit release metadata is available",
             false,
         )
     }

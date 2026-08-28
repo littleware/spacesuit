@@ -1,0 +1,257 @@
+# Spacesuit project configuration example
+#
+# Copy this file to .devcontainer/spacesuit.yaml and keep only the settings the
+# project needs. All paths are interpreted on the native host unless a target
+# path is explicitly described as being inside the managed environment.
+
+# Required configuration contract version.
+schema_version: "1"
+
+# Required stable name for this project. It distinguishes this project's
+# containers, sessions, state, and caches from every other configured project.
+project:
+  name: spacesuit
+
+# Native container engine. Docker Desktop is supported on Windows and macOS;
+# OrbStack is supported on macOS. Context defaults to desktop-linux for Docker
+# Desktop and orbstack for OrbStack.
+backend:
+  product: docker-desktop # docker-desktop | orbstack
+  context: desktop-linux
+
+# Required project source. Remote mode clones the selected repository into the
+# durable /workspace volume. Local-only mode uses the current project without a
+# remote acquisition step and must omit repository.
+workspace:
+  mode: remote # remote | local-only
+  repository:
+    url: git@github.com:littleware/spacesuit.git # HTTPS, ssh://, or scp-style SSH
+    # Exact starting ref. Prefix with branch, tag, commit, remote-ref, or
+    # pull-request. Invocation flags may override this for one launch.
+    ref: branch:main
+    shallow: false
+    # depth: 1
+    submodules: false
+    lfs: false
+
+# Required project image selection. Select exactly one of image or build. A
+# digest-qualified image reference is supported but is not required; Spacesuit
+# resolves any selected tag to an immutable local image ID before creating the
+# environment. `spacesuit init` writes the stable image channel explicitly so
+# the project can keep or replace it without hidden runtime behavior.
+container:
+  # Use a project Dockerfile. Context and Dockerfile are project-relative.
+  # The Dockerfile owns its FROM line and should extend the official Spacesuit
+  # project image (or another image implementing the documented image contract).
+  # build:
+  #   context: .devcontainer
+  #   dockerfile: Dockerfile
+  #   # Optional named final stage in a multi-stage Dockerfile.
+  #   target: development
+  # Or select a prebuilt project image instead of build.
+  image: ghcr.io/littleware/spacesuit-development:latest
+  user: developer
+  # Optional resource limits. Omit the entire block for the engine's ordinary
+  # defaults; no resource setting is required to use Spacesuit.
+  # resources:
+  #   cpu_milli: 2000
+  #   memory_bytes: 4294967296
+  #   process_limit: 1024
+  #   storage_bytes: 21474836480
+
+# Optional agent defaults. Schema version 1 supports Codex; future agent types
+# will use sibling keys under agents. The selected image owns the installed
+# Codex release; Spacesuit never mutates that release inside a running container.
+agents:
+  # When true, Spacesuit may perform a bounded cached refresh of a mutable image
+  # tag. It never performs an unconditional version lookup on every launch.
+  auto_update: false
+  codex:
+    # Typed conveniences for common upstream Codex settings.
+    # model: gpt-5.6-codex
+    # reasoning_effort: high
+    # reasoning_summary: concise
+    # service_tier: priority
+    # A string sets Codex commit attribution, false disables it, and null leaves
+    # Codex's native behavior unchanged.
+    # commit_attribution: "Codex <noreply@example.com>"
+    # multi_agent: false
+    # statusline:
+    #   enabled: true
+    #   items: [model-with-reasoning, current-dir, git-branch, context-used, session-id]
+
+    # Complete upstream config.toml-shaped configuration. This open object is
+    # the compatibility surface for every current and future Codex option; the
+    # typed conveniences above override the corresponding raw keys.
+    configuration:
+      approval_policy: never
+      sandbox_mode: danger-full-access
+      # model_provider: openai
+      # personality: pragmatic
+      # notify: ["/workspace/scripts/codex-notify"]
+      # features:
+      #   multi_agent: false
+      # tui:
+      #   status_line: [model-with-reasoning, current-dir, git-branch]
+
+# Optional project instruction files projected into the environment.
+instructions:
+  files:
+    - source: .devcontainer/SPACESUIT_PROJECT.md
+      target: SPACESUIT_PROJECT.md
+      precedence: 0
+    # Declare the project's authored AGENTS.md as well. Spacesuit preserves
+    # its content and places the SPACESUIT_PROJECT.md reference first.
+    - source: AGENTS.md
+      target: AGENTS.md
+      precedence: 1
+
+# Optional skills. Project folders come from this repository, host overlays
+# come from the developer machine, and Git sources require an exact ref.
+skills:
+  project_folders:
+    - .skills
+  # host_overlay_folders:
+  #   - ~/.codex/skills
+  # sources:
+  #   - url: https://github.com/owner/project-skills.git
+  #     ref: tag:v1.2.3
+  #     collections: [rust]
+  #     include: [rust/**]
+  #     authentication_host: github.com
+
+# Optional authentication projected only to declared consumers. Token values
+# may be literal, env://NAME, ${NAME}, or op:// references. Interpolation is a
+# whole-value operation; Spacesuit never writes resolved values to config,
+# plans, logs, diagnostics, or generated project files.
+authentication:
+  # Copy refreshable host Codex authentication, or use {file: <host path>}.
+  codex: host
+  hosts:
+    github.com:
+      # token: ${GIT_TOKEN}
+      private_key_file: ~/.ssh/id_ed25519
+      known_hosts_file: ~/.ssh/known_hosts
+      github_token: ${GH_TOKEN}
+
+# Optional environment variables. Scalar values are literal unless the entire
+# string is ${NAME}; json values are serialized as compact JSON. include reads
+# dotenv files, contents sets a variable to the contents of one host file, and
+# inherit controls ambient host-variable inheritance.
+environment:
+  values:
+    RUST_BACKTRACE: "1"
+    # API_TOKEN: ${API_TOKEN}
+  # json:
+  #   APP_SETTINGS:
+  #     feature: true
+  #     retries: 3
+  # include:
+  #   - .env
+  #   - .env.local
+  # contents:
+  #   - source: ~/.config/example/credential
+  #     variable: EXAMPLE_CREDENTIAL
+  # inherit:
+  #   enabled: true
+  #   exclude: [CI, DEBUG]
+
+# Optional live mounts. Read-only and read-write access are separate explicit
+# grants. Source is a host path; target is an environment path.
+# mounts:
+#   read_only:
+#     - source: ~/reference-data
+#       target: /reference-data
+#       required: true
+#   read_write:
+#     - source: ~/project-output
+#       target: /project-output
+#       required: true
+
+# Optional copied or generated files. path preserves the same relative path;
+# source/target remaps it. environment exports the resolved target path in the
+# named variable. Generated content is non-secret project configuration.
+# seed:
+#   files:
+#     - path: .config/tool/settings.json
+#       required: true
+#       permissions: "0600"
+#     - source: ~/.config/tool/license
+#       target: ~/.config/tool/license
+#       environment: TOOL_LICENSE_FILE
+#       required: true
+#       permissions: "0600"
+#   generate:
+#     - target: ~/.config/example/profile
+#       content: "development\n"
+#       permissions: "0644"
+
+# Optional Git identity used inside the environment.
+# git:
+#   user:
+#     name: Example Developer
+#     email: developer@example.com
+#     signing_key: ~/.ssh/id_ed25519.pub
+
+# Optional host-local Kubernetes access. This seeds host kubeconfig material,
+# can select one context, and can rewrite loopback API endpoints so a container
+# reaches a cluster in the host engine. Spacesuit does not create Kubernetes.
+kubeconfig:
+  # context: k3d-development
+  seed:
+    enabled: true
+    mode: config # config copies ~/.kube/config; dir copies ~/.kube/
+    # source: ~/.kube/config
+    # target: ~/.kube/config
+  rewrite_loopback:
+    enabled: true
+    host: host.docker.internal # host.containers.internal for Podman
+    tls_server_name: 127.0.0.1
+
+# Network control defaults to ordinary usable connectivity. default-deny turns
+# on strong control: only required model/Radio routes plus the exact routes and
+# publications below are allowed. Destinations accept DNS names, IP/CIDR values,
+# and host-service:<name>. The active model route is derived automatically.
+network:
+  mode: default-allow # default-allow | default-deny
+  # dns_servers: [1.1.1.1]
+  # egress:
+  #   - destination: api.example.com
+  #     protocols: [tcp]
+  #     ports: [443]
+  # ingress:
+  #   - container_port: 3000
+  #     host_port: 3000
+  #     host_address: 127.0.0.1
+  #     protocol: tcp
+  #     public: false
+
+# Host engine access defaults to raw, which makes the selected host engine
+# available to the agent. deny removes it. An optional private sibling engine
+# can be durable, replaceable, or ephemeral and has independent limits.
+engine:
+  host: raw # raw | deny
+  # private:
+  #   enabled: false
+  #   durability: replaceable
+  #   resources:
+  #     cpu_milli: 2000
+  #     memory_bytes: 4294967296
+  #     process_limit: 1024
+  #     storage_bytes: 21474836480
+
+# GPU passthrough is independent of network and engine access. Ordinary mode
+# may allow it; a strong profile requires this explicit grant.
+# gpu:
+#   access: allow # allow | deny
+#   vendor: nvidia # nvidia | amd | intel
+#   devices: all # or a list of provider device identifiers
+#   functions: [compute, utility] # compute, utility, graphics, video, display
+
+# Optional Slack Radio. Tokens support literal, env://NAME, ${NAME}, and op://
+# values. ENV or 1Password references are recommended over literals.
+radio:
+  enabled: false
+  # slack:
+  #   app_token: ${SPACESUIT_SLACK_APP_TOKEN}
+  #   bot_token: op://Private/Spacesuit Slack/bot-token

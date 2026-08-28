@@ -1,0 +1,595 @@
+use std::{
+    ffi::OsString,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream},
+    path::{Path, PathBuf},
+    process::{Command as ProcessCommand, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use clap::Args;
+use getrandom::getrandom;
+use serde::{Deserialize, Serialize};
+use spacesuit_core::{
+    configuration::{Digest, ProjectConfigurationOverrides},
+    host_control::HostControlError,
+};
+use spacesuit_provider_docker::{
+    AppServerProcess, CodexRuntimeIdentity, DockerResourceSet, RemoteTunnel,
+};
+
+use crate::commands::CommandError;
+
+use super::{
+    PreparedProject, ProjectOverrideArguments, activate_prepared_project, prepare_project,
+};
+
+const CONTROLLER_CONTRACT_VERSION: &str = "1.0.0";
+const MAX_RECORD_BYTES: u64 = 64 * 1024;
+const MAX_REQUEST_BYTES: usize = 4 * 1024;
+const CONTROLLER_START_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Debug, Eq, PartialEq, Args)]
+pub(crate) struct NetworkControllerCommand {
+    #[arg(long, value_parser = super::super::native_path::parse)]
+    project_root: PathBuf,
+
+    #[command(flatten)]
+    overrides: ProjectOverrideArguments,
+}
+
+impl NetworkControllerCommand {
+    pub(crate) fn run(self) -> Result<(), CommandError> {
+        let overrides = self.overrides.resolve(&self.project_root);
+        let prepared = prepare_project(&self.project_root, &overrides)?;
+        if !prepared.configuration.network_control_enabled() {
+            return Err(HostControlError::invalid(
+                "the private network controller requires default-deny network control",
+            )
+            .into());
+        }
+        run_controller(prepared)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ControllerRecord {
+    contract_version: String,
+    controller_release: String,
+    project_root: PathBuf,
+    configuration_digest: Digest,
+    process_id: u32,
+    control_endpoint: String,
+    control_token: String,
+    remote_endpoint: String,
+    remote_token: String,
+    resources: DockerResourceSet,
+    runtime: CodexRuntimeIdentity,
+    app_server: AppServerProcess,
+}
+
+pub(crate) struct ControllerHandle {
+    record: ControllerRecord,
+}
+
+impl ControllerHandle {
+    pub(crate) fn resources(&self) -> &DockerResourceSet {
+        &self.record.resources
+    }
+
+    pub(crate) fn runtime(&self) -> &CodexRuntimeIdentity {
+        &self.record.runtime
+    }
+
+    pub(crate) fn process(&self) -> &AppServerProcess {
+        &self.record.app_server
+    }
+
+    pub(crate) fn remote_endpoint(&self) -> &str {
+        &self.record.remote_endpoint
+    }
+
+    pub(crate) fn remote_token(&self) -> &str {
+        &self.record.remote_token
+    }
+
+    pub(crate) fn record_native_client(&self, release: &str) -> Result<(), CommandError> {
+        send_control(
+            &self.record,
+            ControlRequest {
+                token: self.record.control_token.clone(),
+                action: ControlAction::RecordNativeClient {
+                    release: release.to_owned(),
+                },
+            },
+        )
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ControlRequest {
+    token: String,
+    action: ControlAction,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum ControlAction {
+    Health,
+    Shutdown,
+    RecordNativeClient { release: String },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ControlResponse {
+    ok: bool,
+}
+
+struct ControllerPaths {
+    root: PathBuf,
+    record: PathBuf,
+    lock: PathBuf,
+}
+
+pub(crate) fn ensure(
+    prepared: &PreparedProject,
+    overrides: &ProjectConfigurationOverrides,
+) -> Result<ControllerHandle, CommandError> {
+    let paths = controller_paths(&prepared.canonical_root)?;
+    ensure_private_directory(&paths.root)?;
+    let _lock = acquire_lock(&paths.lock)?;
+
+    if let Some(record) = read_record(&paths.record)? {
+        if record_matches(&record, prepared)
+            && send_control(
+                &record,
+                ControlRequest {
+                    token: record.control_token.clone(),
+                    action: ControlAction::Health,
+                },
+            )
+            .is_ok()
+        {
+            return Ok(ControllerHandle { record });
+        }
+        let _ = send_control(
+            &record,
+            ControlRequest {
+                token: record.control_token.clone(),
+                action: ControlAction::Shutdown,
+            },
+        );
+        wait_for_record_removal(&paths.record, Duration::from_secs(5));
+        remove_regular_file_if_present(&paths.record)?;
+    }
+
+    spawn_controller(&prepared.canonical_root, overrides)?;
+    let deadline = Instant::now() + CONTROLLER_START_TIMEOUT;
+    while Instant::now() < deadline {
+        if let Some(record) = read_record(&paths.record)?
+            && record_matches(&record, prepared)
+            && send_control(
+                &record,
+                ControlRequest {
+                    token: record.control_token.clone(),
+                    action: ControlAction::Health,
+                },
+            )
+            .is_ok()
+        {
+            return Ok(ControllerHandle { record });
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err(HostControlError::backend_failure(true).into())
+}
+
+fn run_controller(prepared: PreparedProject) -> Result<(), CommandError> {
+    let paths = controller_paths(&prepared.canonical_root)?;
+    ensure_private_directory(&paths.root)?;
+    let configuration_digest = prepared.configuration.configuration_digest().clone();
+    let canonical_root = prepared.canonical_root.clone();
+    let mut launched = activate_prepared_project(prepared)?;
+    let tunnel = RemoteTunnel::start(
+        launched.active.take_session_provider(),
+        launched.active.resources.clone(),
+        launched.process.clone(),
+        canonical_root.clone(),
+    )?;
+    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+        .map_err(|_| HostControlError::backend_failure(true))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|_| HostControlError::backend_failure(true))?;
+    let control_endpoint = listener
+        .local_addr()
+        .map_err(|_| HostControlError::backend_failure(true))?
+        .to_string();
+    let control_token = generate_token()?;
+    let record = ControllerRecord {
+        contract_version: CONTROLLER_CONTRACT_VERSION.to_owned(),
+        controller_release: env!("CARGO_PKG_VERSION").to_owned(),
+        project_root: canonical_root,
+        configuration_digest,
+        process_id: std::process::id(),
+        control_endpoint,
+        control_token,
+        remote_endpoint: tunnel.endpoint().to_owned(),
+        remote_token: tunnel.auth_token().to_owned(),
+        resources: launched.active.resources.clone(),
+        runtime: launched.runtime.clone(),
+        app_server: launched.process.clone(),
+    };
+    write_record(&paths.record, &record)?;
+
+    let outcome = controller_loop(&listener, &record, &mut launched, &tunnel);
+    remove_owned_record(&paths.record, &record);
+    outcome
+}
+
+fn controller_loop(
+    listener: &TcpListener,
+    record: &ControllerRecord,
+    launched: &mut super::LaunchedProject,
+    tunnel: &RemoteTunnel,
+) -> Result<(), CommandError> {
+    loop {
+        if !launched.active.controller_is_healthy() || tunnel.check_health().is_err() {
+            return Err(HostControlError::backend_failure(true).into());
+        }
+        match listener.accept() {
+            Ok((mut stream, peer)) if peer.ip().is_loopback() => {
+                stream
+                    .set_read_timeout(Some(CONTROL_TIMEOUT))
+                    .map_err(|_| HostControlError::backend_failure(true))?;
+                stream
+                    .set_write_timeout(Some(CONTROL_TIMEOUT))
+                    .map_err(|_| HostControlError::backend_failure(true))?;
+                let request = read_control_request(&mut stream)?;
+                if !constant_time_equal(request.token.as_bytes(), record.control_token.as_bytes()) {
+                    continue;
+                }
+                let shutdown = matches!(request.action, ControlAction::Shutdown);
+                if let ControlAction::RecordNativeClient { release } = request.action {
+                    validate_release(&release)?;
+                    launched
+                        .active
+                        .record_native_client_compatibility(&release, &launched.runtime)?;
+                }
+                write_control_response(&mut stream)?;
+                if shutdown {
+                    return Ok(());
+                }
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => return Err(HostControlError::backend_failure(true).into()),
+        }
+    }
+}
+
+fn send_control(record: &ControllerRecord, request: ControlRequest) -> Result<(), CommandError> {
+    let endpoint = record
+        .control_endpoint
+        .parse::<SocketAddr>()
+        .ok()
+        .filter(|endpoint| endpoint.ip().is_loopback() && endpoint.port() != 0)
+        .ok_or_else(|| HostControlError::invalid("the private controller endpoint is invalid"))?;
+    let mut stream = TcpStream::connect_timeout(&endpoint, CONTROL_TIMEOUT)
+        .map_err(|_| HostControlError::backend_failure(true))?;
+    stream
+        .set_read_timeout(Some(CONTROL_TIMEOUT))
+        .and_then(|()| stream.set_write_timeout(Some(CONTROL_TIMEOUT)))
+        .map_err(|_| HostControlError::backend_failure(true))?;
+    let bytes = serde_json::to_vec(&request)
+        .map_err(|_| HostControlError::invalid("the private controller request is invalid"))?;
+    if bytes.len() > MAX_REQUEST_BYTES {
+        return Err(
+            HostControlError::invalid("the private controller request is too large").into(),
+        );
+    }
+    stream
+        .write_all(&bytes)
+        .and_then(|()| stream.shutdown(std::net::Shutdown::Write))
+        .map_err(|_| HostControlError::backend_failure(true))?;
+    let mut response = Vec::new();
+    stream
+        .take((MAX_REQUEST_BYTES + 1) as u64)
+        .read_to_end(&mut response)
+        .map_err(|_| HostControlError::backend_failure(true))?;
+    if response.len() > MAX_REQUEST_BYTES {
+        return Err(
+            HostControlError::invalid("the private controller response is too large").into(),
+        );
+    }
+    let response: ControlResponse =
+        serde_json::from_slice(&response).map_err(|_| HostControlError::backend_failure(true))?;
+    if response.ok {
+        Ok(())
+    } else {
+        Err(HostControlError::backend_failure(false).into())
+    }
+}
+
+fn read_control_request(stream: &mut TcpStream) -> Result<ControlRequest, CommandError> {
+    let mut bytes = Vec::new();
+    stream
+        .take((MAX_REQUEST_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| HostControlError::backend_failure(true))?;
+    if bytes.len() > MAX_REQUEST_BYTES {
+        return Err(
+            HostControlError::invalid("the private controller request is too large").into(),
+        );
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|_| HostControlError::invalid("the private controller request is invalid").into())
+}
+
+fn write_control_response(stream: &mut TcpStream) -> Result<(), CommandError> {
+    let bytes = serde_json::to_vec(&ControlResponse { ok: true })
+        .expect("the static private controller response always serializes");
+    stream
+        .write_all(&bytes)
+        .map_err(|_| HostControlError::backend_failure(true).into())
+}
+
+fn record_matches(record: &ControllerRecord, prepared: &PreparedProject) -> bool {
+    record.contract_version == CONTROLLER_CONTRACT_VERSION
+        && record.controller_release == env!("CARGO_PKG_VERSION")
+        && record.project_root == prepared.canonical_root
+        && record.configuration_digest == *prepared.configuration.configuration_digest()
+        && record.process_id != 0
+        && record.resources.running
+        && record.app_server.running
+}
+
+fn spawn_controller(
+    project_root: &Path,
+    overrides: &ProjectConfigurationOverrides,
+) -> Result<u32, CommandError> {
+    let executable = std::env::current_exe()
+        .map_err(|_| HostControlError::invalid("the Spacesuit executable is unavailable"))?;
+    let mut arguments = vec![
+        OsString::from("__network-controller"),
+        OsString::from("--project-root"),
+        project_root.as_os_str().to_owned(),
+    ];
+    if let Some(path) = &overrides.overlay_path {
+        arguments.push(OsString::from("--config-overlay"));
+        arguments.push(path.as_os_str().to_owned());
+    }
+    for assignment in &overrides.assignments {
+        arguments.push(OsString::from("--set"));
+        arguments.push(OsString::from(assignment));
+    }
+    if let Some(repository) = &overrides.repository {
+        arguments.push(OsString::from("--repo"));
+        arguments.push(OsString::from(repository));
+    }
+    if let Some(repository_ref) = &overrides.repository_ref {
+        arguments.push(OsString::from("--ref"));
+        arguments.push(OsString::from(repository_ref));
+    }
+
+    let mut command = ProcessCommand::new(executable);
+    command
+        .args(arguments)
+        .current_dir(project_root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    command
+        .spawn()
+        .map(|child| child.id())
+        .map_err(|_| HostControlError::backend_failure(true).into())
+}
+
+fn controller_paths(project_root: &Path) -> Result<ControllerPaths, CommandError> {
+    let root = dirs::data_local_dir()
+        .ok_or_else(|| HostControlError::invalid("the per-user data directory is unavailable"))?
+        .join("spacesuit")
+        .join("controllers");
+    let digest = Digest::of_text(&project_root.to_string_lossy());
+    let key = digest.as_str().trim_start_matches("sha256:");
+    Ok(ControllerPaths {
+        record: root.join(format!("{key}.json")),
+        lock: root.join(format!("{key}.lock")),
+        root,
+    })
+}
+
+fn ensure_private_directory(path: &Path) -> Result<(), CommandError> {
+    fs::create_dir_all(path).map_err(|_| HostControlError::backend_failure(true))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            .map_err(|_| HostControlError::backend_failure(true))?;
+    }
+    Ok(())
+}
+
+fn acquire_lock(path: &Path) -> Result<File, CommandError> {
+    reject_link_or_non_file(path)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|_| HostControlError::backend_failure(true))?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => return Err(HostControlError::backend_failure(true).into()),
+        }
+    }
+}
+
+fn read_record(path: &Path) -> Result<Option<ControllerRecord>, CommandError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata)
+            if metadata.file_type().is_symlink()
+                || !metadata.is_file()
+                || metadata.len() > MAX_RECORD_BYTES =>
+        {
+            return Err(HostControlError::invalid(
+                "the private controller record is not a bounded regular file",
+            )
+            .into());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(HostControlError::backend_failure(true).into()),
+    }
+    let bytes = fs::read(path).map_err(|_| HostControlError::backend_failure(true))?;
+    let record = serde_json::from_slice(&bytes)
+        .map_err(|_| HostControlError::invalid("the private controller record is invalid"))?;
+    Ok(Some(record))
+}
+
+fn write_record(path: &Path, record: &ControllerRecord) -> Result<(), CommandError> {
+    reject_link_or_non_file(path)?;
+    let bytes = serde_json::to_vec(record)
+        .map_err(|_| HostControlError::invalid("the private controller record is invalid"))?;
+    if bytes.len() as u64 > MAX_RECORD_BYTES {
+        return Err(HostControlError::invalid("the private controller record is too large").into());
+    }
+    let stage = path.with_extension(format!("{}.new", std::process::id()));
+    remove_regular_file_if_present(&stage)?;
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&stage)
+        .map_err(|_| HostControlError::backend_failure(true))?;
+    file.write_all(&bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|_| HostControlError::backend_failure(true))?;
+    drop(file);
+    remove_regular_file_if_present(path)?;
+    fs::rename(&stage, path).map_err(|_| HostControlError::backend_failure(true).into())
+}
+
+fn remove_owned_record(path: &Path, owner: &ControllerRecord) {
+    if let Ok(Some(current)) = read_record(path)
+        && current.process_id == owner.process_id
+        && constant_time_equal(
+            current.control_token.as_bytes(),
+            owner.control_token.as_bytes(),
+        )
+    {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn wait_for_record_removal(path: &Path, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while path.exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn remove_regular_file_if_present(path: &Path) -> Result<(), CommandError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Err(
+            HostControlError::invalid("the private controller path is not a regular file").into(),
+        ),
+        Ok(_) => fs::remove_file(path).map_err(|_| HostControlError::backend_failure(true).into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(HostControlError::backend_failure(true).into()),
+    }
+}
+
+fn reject_link_or_non_file(path: &Path) -> Result<(), CommandError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Err(
+            HostControlError::invalid("the private controller path is not a regular file").into(),
+        ),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(HostControlError::backend_failure(true).into()),
+    }
+}
+
+fn generate_token() -> Result<String, CommandError> {
+    let mut bytes = [0_u8; 32];
+    getrandom(&mut bytes).map_err(|_| HostControlError::backend_failure(true))?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn validate_release(release: &str) -> Result<(), CommandError> {
+    let valid = !release.is_empty()
+        && release.len() <= 64
+        && release
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'));
+    if valid {
+        Ok(())
+    } else {
+        Err(HostControlError::invalid("the native agent release is invalid").into())
+    }
+}
+
+fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter()
+        .zip(right)
+        .fold(0_u8, |difference, (left, right)| {
+            difference | (left ^ right)
+        })
+        == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{constant_time_equal, generate_token};
+
+    #[test]
+    fn controller_tokens_are_random_and_url_safe() {
+        let first = generate_token().unwrap();
+        let second = generate_token().unwrap();
+        assert_eq!(first.len(), 43);
+        assert_ne!(first, second);
+        assert!(
+            first
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        );
+        assert!(constant_time_equal(first.as_bytes(), first.as_bytes()));
+        assert!(!constant_time_equal(first.as_bytes(), second.as_bytes()));
+    }
+}

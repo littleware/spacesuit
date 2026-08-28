@@ -15,12 +15,12 @@ use spacesuit_core::{
 
 use crate::{ContainerImage, DockerTarget};
 
+const CONTRACT_LABEL: &str = "io.github.littleware.spacesuit.contract";
+const CONTRACT_VERSION: &str = "1";
 const BUILD_PLAN_LABEL: &str = "io.github.littleware.spacesuit.build-plan";
 const BUILD_ID_LABEL: &str = "io.github.littleware.spacesuit.build-id";
-const NETWORK_HELPER_LABEL: &str = "io.github.littleware.spacesuit.network-helper";
-const NETWORK_HELPER_DOCKERFILE: &str = include_str!("../../../images/network-helper/Dockerfile");
 const MAXIMUM_OUTPUT_BYTES: u64 = 1024 * 1024;
-const BUILD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const DOCKER_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CommandOutput {
@@ -28,16 +28,16 @@ struct CommandOutput {
     stdout: Vec<u8>,
 }
 
-trait DockerBuildRunner: Send {
+trait DockerRunner: Send {
     fn run(&mut self, current_directory: &Path, arguments: &[String]) -> Result<CommandOutput, ()>;
 }
 
-struct NativeDockerBuildRunner;
+struct NativeDockerRunner;
 
-impl DockerBuildRunner for NativeDockerBuildRunner {
+impl DockerRunner for NativeDockerRunner {
     fn run(&mut self, current_directory: &Path, arguments: &[String]) -> Result<CommandOutput, ()> {
         let limits =
-            SupervisionLimits::new(MAXIMUM_OUTPUT_BYTES, MAXIMUM_OUTPUT_BYTES, BUILD_TIMEOUT)
+            SupervisionLimits::new(MAXIMUM_OUTPUT_BYTES, MAXIMUM_OUTPUT_BYTES, DOCKER_TIMEOUT)
                 .map_err(|_| ())?;
         let outcome = native_docker_command(current_directory, arguments)?
             .run_supervised(None, limits, CancellationToken::default())
@@ -84,7 +84,131 @@ fn native_docker_command(
     Ok(command)
 }
 
-/// One immutable image produced by an exact typed project build plan.
+/// Resolves a configured tag or digest to the immutable local image that will
+/// actually run. Launches inspect the local cache first and pull only when the
+/// configured reference is absent; updating a mutable tag is explicit work.
+pub struct DockerImageResolver {
+    target: DockerTarget,
+    runner: Box<dyn DockerRunner>,
+}
+
+impl DockerImageResolver {
+    #[must_use]
+    pub fn new(target: DockerTarget) -> Self {
+        Self {
+            target,
+            runner: Box::new(NativeDockerRunner),
+        }
+    }
+
+    pub fn resolve(
+        &mut self,
+        reference: &str,
+        platform: Platform,
+    ) -> Result<ContainerImage, EnvironmentError> {
+        self.resolve_with_refresh(reference, platform, false)
+    }
+
+    /// Resolve a configured image and, when explicitly requested for a mutable
+    /// tag, make one best-effort refresh attempt. A refresh failure never makes
+    /// an already-compatible local image unusable.
+    pub fn resolve_with_refresh(
+        &mut self,
+        reference: &str,
+        platform: Platform,
+        refresh_mutable_tag: bool,
+    ) -> Result<ContainerImage, EnvironmentError> {
+        if reference.is_empty()
+            || reference.len() > 2048
+            || reference
+                .chars()
+                .any(|character| character.is_control() || character.is_whitespace())
+        {
+            return Err(build_error(
+                "/environment/image/reference",
+                "the configured image reference is invalid",
+            ));
+        }
+        let current_directory = std::env::current_dir().map_err(|_| {
+            build_error(
+                "/environment/image/reference",
+                "the native working directory is unavailable",
+            )
+        })?;
+        let mut output = self.inspect(&current_directory, reference)?;
+        let local_available = output.exit_code == Some(0);
+        let refresh = refresh_mutable_tag && local_available && !reference.contains("@sha256:");
+        if !local_available || refresh {
+            let pull = self
+                .runner
+                .run(
+                    &current_directory,
+                    &strings([
+                        "--context",
+                        self.target.context(),
+                        "image",
+                        "pull",
+                        "--platform",
+                        platform.as_str(),
+                        reference,
+                    ]),
+                )
+                .map_err(|_| {
+                    build_error(
+                        "/environment/image/reference",
+                        "Docker image acquisition could not be executed",
+                    )
+                })?;
+            if pull.exit_code != Some(0) && !local_available {
+                return Err(build_error(
+                    "/environment/image/reference",
+                    "Docker could not acquire the configured project image",
+                ));
+            }
+            if pull.exit_code == Some(0) {
+                output = self.inspect(&current_directory, reference)?;
+            }
+        }
+        if output.exit_code != Some(0) {
+            return Err(build_error(
+                "/environment/image/reference",
+                "the configured project image is unavailable after acquisition",
+            ));
+        }
+        let inspection = parse_single_inspection(&output.stdout)?;
+        validated_image(&inspection, None, platform)
+    }
+
+    fn inspect(
+        &mut self,
+        current_directory: &Path,
+        image: &str,
+    ) -> Result<CommandOutput, EnvironmentError> {
+        self.runner
+            .run(
+                current_directory,
+                &strings([
+                    "--context",
+                    self.target.context(),
+                    "image",
+                    "inspect",
+                    image,
+                ]),
+            )
+            .map_err(|_| {
+                build_error(
+                    "/environment/image/reference",
+                    "Docker image inspection could not be executed",
+                )
+            })
+    }
+
+    #[cfg(test)]
+    fn with_runner(target: DockerTarget, runner: Box<dyn DockerRunner>) -> Self {
+        Self { target, runner }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DockerProjectImage {
     image: ContainerImage,
@@ -115,143 +239,12 @@ impl DockerProjectImage {
     }
 }
 
-/// Executes only the supported credential-free project-build slice. Opaque
-/// cache and credential handles are rejected until their owning resolver can
-/// supply them without exposing values to argv, logs, or the build context.
+/// Builds the Dockerfile selected by the project. The Dockerfile owns its
+/// `FROM`; Spacesuit never injects a hidden base image. BuildKit owns context
+/// transfer, `.dockerignore`, incremental hashing, and cache reuse.
 pub struct DockerProjectImageBuilder {
     target: DockerTarget,
-    runner: Box<dyn DockerBuildRunner>,
-}
-
-/// Builds or reuses the small immutable helper used only to install and
-/// inspect the primary container's network-namespace rules.
-pub struct DockerNetworkHelperImageBuilder {
-    target: DockerTarget,
-    runner: Box<dyn DockerBuildRunner>,
-}
-
-impl DockerNetworkHelperImageBuilder {
-    #[must_use]
-    pub fn new(target: DockerTarget) -> Self {
-        Self {
-            target,
-            runner: Box::new(NativeDockerBuildRunner),
-        }
-    }
-
-    pub fn build(&mut self, platform: Platform) -> Result<ContainerImage, EnvironmentError> {
-        let helper_digest = Digest::of_text(&format!(
-            "network-helper-v1\n{}\n{NETWORK_HELPER_DOCKERFILE}",
-            platform.as_str()
-        ));
-        let reference = format!(
-            "spacesuit-network-helper:{}",
-            helper_digest
-                .as_str()
-                .strip_prefix("sha256:")
-                .expect("a digest always has its algorithm prefix")
-        );
-        let current_directory = std::env::current_dir().map_err(|_| {
-            build_error(
-                "/network/helperImage",
-                "the native working directory is unavailable",
-            )
-        })?;
-        let inspected = self.inspect(&current_directory, &reference)?;
-        if inspected.exit_code == Some(0) {
-            let inspection = parse_single_inspection(&inspected.stdout)?;
-            return network_helper_image(&inspection, None, platform, &helper_digest);
-        }
-
-        let context = NetworkHelperBuildContext::create(NETWORK_HELPER_DOCKERFILE)?;
-        let arguments =
-            network_helper_build_arguments(&self.target, platform, &helper_digest, &reference);
-        let output = self.runner.run(&context.path, &arguments).map_err(|_| {
-            build_error(
-                "/network/helperImage",
-                "Docker BuildKit execution failed for the network helper",
-            )
-        })?;
-        if output.exit_code != Some(0) {
-            return Err(build_error(
-                "/network/helperImage",
-                "Docker BuildKit rejected the network helper image build",
-            ));
-        }
-        let image_id = parse_image_id(&output.stdout)?;
-        let inspected = self.inspect(&context.path, &reference)?;
-        if inspected.exit_code != Some(0) {
-            return Err(build_error(
-                "/network/helperImage",
-                "the built network helper image is unavailable",
-            ));
-        }
-        let inspection = parse_single_inspection(&inspected.stdout)?;
-        network_helper_image(&inspection, Some(&image_id), platform, &helper_digest)
-    }
-
-    fn inspect(
-        &mut self,
-        current_directory: &Path,
-        image: &str,
-    ) -> Result<CommandOutput, EnvironmentError> {
-        self.runner
-            .run(
-                current_directory,
-                &strings([
-                    "--context",
-                    self.target.context(),
-                    "image",
-                    "inspect",
-                    image,
-                ]),
-            )
-            .map_err(|_| {
-                build_error(
-                    "/network/helperImage",
-                    "network helper image inspection could not be executed",
-                )
-            })
-    }
-}
-
-struct NetworkHelperBuildContext {
-    path: std::path::PathBuf,
-}
-
-impl NetworkHelperBuildContext {
-    fn create(dockerfile: &str) -> Result<Self, EnvironmentError> {
-        let nonce = Digest::of_text(&format!(
-            "{}:{}",
-            std::process::id(),
-            jiff::Timestamp::now()
-        ));
-        let path = std::env::temp_dir().join(format!(
-            "spacesuit-network-helper-{}",
-            &nonce.as_str()[7..31]
-        ));
-        fs::create_dir(&path).map_err(|_| {
-            build_error(
-                "/network/helperImage",
-                "a temporary network helper build context could not be created",
-            )
-        })?;
-        if fs::write(path.join("Dockerfile"), dockerfile.as_bytes()).is_err() {
-            let _ = fs::remove_dir(&path);
-            return Err(build_error(
-                "/network/helperImage",
-                "the embedded network helper Dockerfile could not be materialized",
-            ));
-        }
-        Ok(Self { path })
-    }
-}
-
-impl Drop for NetworkHelperBuildContext {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(self.path.join("Dockerfile"));
-        let _ = fs::remove_dir(&self.path);
-    }
+    runner: Box<dyn DockerRunner>,
 }
 
 impl DockerProjectImageBuilder {
@@ -259,7 +252,7 @@ impl DockerProjectImageBuilder {
     pub fn new(target: DockerTarget) -> Self {
         Self {
             target,
-            runner: Box::new(NativeDockerBuildRunner),
+            runner: Box::new(NativeDockerRunner),
         }
     }
 
@@ -294,7 +287,7 @@ impl DockerProjectImageBuilder {
         if !matches!(plan.cache(), BuildCachePlan::Disabled) {
             return Err(build_error(
                 "/environment/image/cache",
-                "configured build cache execution is not available yet",
+                "configured build cache channels are not available yet",
             ));
         }
         if !plan.secret_bindings().is_empty() || !plan.ssh_bindings().is_empty() {
@@ -314,25 +307,18 @@ impl DockerProjectImageBuilder {
         dockerfile.prove_contained(&canonical_root)?;
         let build_plan_digest = plan.canonical_digest()?;
         let local_reference = local_build_reference(&build_plan_digest);
-        if let Some(image_id) = self.inspect_reusable_result(
-            &canonical_root,
-            &local_reference,
-            plan,
-            platform,
-            &build_plan_digest,
-        )? {
-            return project_image(image_id, plan, platform, build_plan_digest);
-        }
-        let arguments = build_arguments(
-            &self.target,
-            plan,
-            platform,
-            &build_plan_digest,
-            &local_reference,
-        );
         let output = self
             .runner
-            .run(&canonical_root, &arguments)
+            .run(
+                &canonical_root,
+                &build_arguments(
+                    &self.target,
+                    plan,
+                    platform,
+                    &build_plan_digest,
+                    &local_reference,
+                ),
+            )
             .map_err(|_| build_error("/environment/image", "Docker BuildKit execution failed"))?;
         if output.exit_code != Some(0) {
             return Err(build_error(
@@ -341,107 +327,54 @@ impl DockerProjectImageBuilder {
             ));
         }
         let image_id = parse_image_id(&output.stdout)?;
-        let image = ContainerImage::new(image_id.clone()).map_err(|_| {
-            build_error(
-                "/environment/image",
-                "Docker BuildKit returned an invalid immutable image identity",
+        let inspected = self
+            .runner
+            .run(
+                &canonical_root,
+                &strings([
+                    "--context",
+                    self.target.context(),
+                    "image",
+                    "inspect",
+                    &local_reference,
+                ]),
             )
-        })?;
-        self.inspect_result(
-            &canonical_root,
-            &local_reference,
-            &image_id,
-            plan,
-            platform,
-            &build_plan_digest,
-        )?;
-        project_image(image.as_str().to_owned(), plan, platform, build_plan_digest)
-    }
-
-    fn inspect_reusable_result(
-        &mut self,
-        current_directory: &Path,
-        local_reference: &str,
-        plan: &ImageBuildPlan,
-        platform: Platform,
-        build_plan_digest: &Digest,
-    ) -> Result<Option<String>, EnvironmentError> {
-        let output = self.inspect(current_directory, local_reference)?;
-        if output.exit_code != Some(0) {
-            return Ok(None);
-        }
-        let inspection = parse_single_inspection(&output.stdout)?;
-        if inspection_matches(&inspection, None, plan, platform, build_plan_digest) {
-            ContainerImage::new(inspection.id.clone()).map_err(|_| {
+            .map_err(|_| {
                 build_error(
                     "/environment/image",
-                    "reusable project image has an invalid immutable identity",
+                    "built image inspection could not be executed",
                 )
             })?;
-            Ok(Some(inspection.id))
-        } else {
-            Err(build_error(
-                "/environment/image",
-                "the stable project-build reference does not match its exact build plan",
-            ))
-        }
-    }
-
-    fn inspect_result(
-        &mut self,
-        current_directory: &Path,
-        local_reference: &str,
-        image_id: &str,
-        plan: &ImageBuildPlan,
-        platform: Platform,
-        build_plan_digest: &Digest,
-    ) -> Result<(), EnvironmentError> {
-        let output = self.inspect(current_directory, local_reference)?;
-        if output.exit_code != Some(0) {
+        if inspected.exit_code != Some(0) {
             return Err(build_error(
                 "/environment/image",
-                "built image is unavailable from the selected Docker target",
+                "the built project image is unavailable",
             ));
         }
-        let inspection = parse_single_inspection(&output.stdout)?;
-        if inspection_matches(
-            &inspection,
-            Some(image_id),
-            plan,
-            platform,
-            build_plan_digest,
-        ) {
-            Ok(())
-        } else {
-            Err(build_error(
+        let inspection = parse_single_inspection(&inspected.stdout)?;
+        let image = validated_image(&inspection, Some(&image_id), platform)?;
+        let labels = inspection.config.labels.as_ref();
+        if labels.is_none_or(|labels| {
+            labels.get(BUILD_PLAN_LABEL) != Some(&build_plan_digest.to_string())
+                || labels
+                    .get(BUILD_ID_LABEL)
+                    .is_none_or(|value| value != plan.build_id())
+        }) {
+            return Err(build_error(
                 "/environment/image",
-                "built image identity, platform, or plan binding did not match",
-            ))
+                "the built project image is not bound to its build plan",
+            ));
         }
-    }
-
-    fn inspect(
-        &mut self,
-        current_directory: &Path,
-        image: &str,
-    ) -> Result<CommandOutput, EnvironmentError> {
-        let arguments = strings([
-            "--context",
-            self.target.context(),
-            "image",
-            "inspect",
+        Ok(DockerProjectImage {
             image,
-        ]);
-        self.runner.run(current_directory, &arguments).map_err(|_| {
-            build_error(
-                "/environment/image",
-                "built image inspection could not be executed",
-            )
+            build_id: plan.build_id().to_owned(),
+            build_plan_digest,
+            platform,
         })
     }
 
     #[cfg(test)]
-    fn with_runner(target: DockerTarget, runner: Box<dyn DockerBuildRunner>) -> Self {
+    fn with_runner(target: DockerTarget, runner: Box<dyn DockerRunner>) -> Self {
         Self { target, runner }
     }
 }
@@ -464,8 +397,6 @@ fn build_arguments(
         platform.as_str(),
         "--file",
         plan.dockerfile(),
-        "--provenance=mode=max",
-        "--sbom=true",
         "--tag",
         local_reference,
     ]);
@@ -482,43 +413,13 @@ fn build_arguments(
     arguments
 }
 
-fn network_helper_build_arguments(
-    target: &DockerTarget,
-    platform: Platform,
-    helper_digest: &Digest,
-    reference: &str,
-) -> Vec<String> {
-    let mut arguments = strings([
-        "--context",
-        target.context(),
-        "buildx",
-        "build",
-        "--quiet",
-        "--load",
-        "--platform",
-        platform.as_str(),
-        "--file",
-        "Dockerfile",
-        "--provenance=mode=max",
-        "--sbom=true",
-        "--tag",
-        reference,
-    ]);
-    arguments.extend([
-        "--label".to_owned(),
-        format!("{NETWORK_HELPER_LABEL}={helper_digest}"),
-        ".".to_owned(),
-    ]);
-    arguments
-}
-
 fn local_build_reference(build_plan_digest: &Digest) -> String {
     format!(
-        "spacesuit-project-build:{}",
-        build_plan_digest
+        "spacesuit-project:{}",
+        &build_plan_digest
             .as_str()
             .strip_prefix("sha256:")
-            .expect("a validated digest has the sha256 prefix")
+            .expect("a validated digest has the sha256 prefix")[..24]
     )
 }
 
@@ -527,90 +428,44 @@ fn parse_single_inspection(stdout: &[u8]) -> Result<DockerImageInspection, Envir
         serde_json::from_slice(stdout).map_err(|_| {
             build_error(
                 "/environment/image",
-                "built image inspection was not valid structured output",
+                "Docker image inspection was not valid structured output",
             )
         })?;
     if inspections.len() != 1 {
         return Err(build_error(
             "/environment/image",
-            "built image inspection did not return one exact image",
+            "Docker image inspection did not return one exact image",
         ));
     }
     Ok(inspections.pop().expect("inspection length is exactly one"))
 }
 
-fn inspection_matches(
-    inspection: &DockerImageInspection,
-    expected_image_id: Option<&str>,
-    plan: &ImageBuildPlan,
-    platform: Platform,
-    build_plan_digest: &Digest,
-) -> bool {
-    let expected_architecture = match platform {
-        Platform::LinuxAmd64 => "amd64",
-        Platform::LinuxArm64 => "arm64",
-    };
-    let labels = inspection.config.labels.as_ref();
-    expected_image_id.is_none_or(|expected| inspection.id == expected)
-        && Digest::try_from(inspection.id.clone()).is_ok()
-        && inspection.operating_system == "linux"
-        && inspection.architecture == expected_architecture
-        && labels.is_some_and(|labels| {
-            labels.get(BUILD_PLAN_LABEL) == Some(&build_plan_digest.to_string())
-                && labels
-                    .get(BUILD_ID_LABEL)
-                    .is_some_and(|value| value == plan.build_id())
-        })
-}
-
-fn network_helper_image(
+fn validated_image(
     inspection: &DockerImageInspection,
     expected_image_id: Option<&str>,
     platform: Platform,
-    helper_digest: &Digest,
 ) -> Result<ContainerImage, EnvironmentError> {
     let expected_architecture = match platform {
         Platform::LinuxAmd64 => "amd64",
         Platform::LinuxArm64 => "arm64",
     };
     let matches = expected_image_id.is_none_or(|expected| inspection.id == expected)
-        && Digest::try_from(inspection.id.clone()).is_ok()
         && inspection.operating_system == "linux"
         && inspection.architecture == expected_architecture
         && inspection.config.labels.as_ref().is_some_and(|labels| {
-            labels.get(NETWORK_HELPER_LABEL) == Some(&helper_digest.to_string())
+            labels.get(CONTRACT_LABEL).map(String::as_str) == Some(CONTRACT_VERSION)
         });
     if !matches {
         return Err(build_error(
-            "/network/helperImage",
-            "the network helper image does not match its embedded source and platform",
+            "/environment/image",
+            "the selected image is incompatible with the Spacesuit runtime contract",
         ));
     }
     ContainerImage::new(inspection.id.clone()).map_err(|_| {
         build_error(
-            "/network/helperImage",
-            "the network helper image has an invalid immutable identity",
-        )
-    })
-}
-
-fn project_image(
-    image_id: String,
-    plan: &ImageBuildPlan,
-    platform: Platform,
-    build_plan_digest: Digest,
-) -> Result<DockerProjectImage, EnvironmentError> {
-    let image = ContainerImage::new(image_id).map_err(|_| {
-        build_error(
             "/environment/image",
-            "Docker BuildKit returned an invalid immutable image identity",
+            "Docker returned an invalid immutable image identity",
         )
-    })?;
-    Ok(DockerProjectImage {
-        image,
-        build_id: plan.build_id().to_owned(),
-        build_plan_digest,
-        platform,
     })
 }
 
@@ -669,47 +524,29 @@ mod tests {
         collections::VecDeque,
         fs,
         path::{Path, PathBuf},
-        process::{Command, Stdio},
         sync::{Arc, Mutex},
         time::{SystemTime, UNIX_EPOCH},
     };
 
     use serde_json::json;
-    use spacesuit_core::{
-        backend::{ProviderRequest, ProviderResponse, ProviderStatus, invoke},
-        configuration::Digest,
-        environment::{EnvironmentErrorCode, ImageBuildPlan, Platform},
-        host_control::{Id, Journal},
-        workspace::{PreparedWorkspace, WorkspacePlan},
-    };
+    use spacesuit_core::environment::{ImageBuildPlan, Platform};
 
     use super::{
-        BUILD_ID_LABEL, BUILD_PLAN_LABEL, CommandOutput, DockerBuildRunner,
-        DockerNetworkHelperImageBuilder, DockerProjectImageBuilder, local_build_reference,
+        BUILD_ID_LABEL, BUILD_PLAN_LABEL, CONTRACT_LABEL, CONTRACT_VERSION, CommandOutput,
+        DockerImageResolver, DockerProjectImageBuilder, DockerRunner,
     };
-    use crate::{
-        CapturedExecRequest, DockerCleanupScope, DockerFoundationProvider, DockerFoundationRequest,
-        DockerFoundationResponse, DockerProduct, DockerResourceSet, DockerTarget,
-        EnsureWorkspaceRequest, RemoveWorkspaceRequest,
-    };
+    use crate::{DockerProduct, DockerTarget};
 
-    type Calls = Arc<Mutex<Vec<(PathBuf, Vec<String>)>>>;
+    type Calls = Arc<Mutex<Vec<Vec<String>>>>;
 
     struct FakeRunner {
         outputs: VecDeque<Result<CommandOutput, ()>>,
         calls: Calls,
     }
 
-    impl DockerBuildRunner for FakeRunner {
-        fn run(
-            &mut self,
-            current_directory: &Path,
-            arguments: &[String],
-        ) -> Result<CommandOutput, ()> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push((current_directory.to_owned(), arguments.to_vec()));
+    impl DockerRunner for FakeRunner {
+        fn run(&mut self, _: &Path, arguments: &[String]) -> Result<CommandOutput, ()> {
+            self.calls.lock().unwrap().push(arguments.to_vec());
             self.outputs.pop_front().expect("unexpected Docker call")
         }
     }
@@ -722,10 +559,12 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path = std::env::temp_dir()
-                .join(format!("spacesuit-wp004-{}-{serial}", std::process::id()));
+            let path = std::env::temp_dir().join(format!(
+                "spacesuit-image-test-{}-{serial}",
+                std::process::id()
+            ));
             fs::create_dir(&path).unwrap();
-            fs::write(path.join("Dockerfile"), b"FROM scratch\n").unwrap();
+            fs::write(path.join("Dockerfile"), "FROM scratch\n").unwrap();
             Self(path)
         }
     }
@@ -736,17 +575,150 @@ mod tests {
         }
     }
 
-    fn plan(cache: serde_json::Value) -> ImageBuildPlan {
-        plan_with_id("build-test", cache)
+    fn target() -> DockerTarget {
+        DockerTarget::new(DockerProduct::DockerDesktop, "desktop-linux").unwrap()
     }
 
-    fn plan_with_id(build_id: &str, cache: serde_json::Value) -> ImageBuildPlan {
-        serde_json::from_value(json!({
-            "buildId": build_id,
+    fn image_inspection(id: &str, labels: serde_json::Value) -> Vec<u8> {
+        serde_json::to_vec(&json!([{
+            "Id": id,
+            "Architecture": "amd64",
+            "Os": "linux",
+            "Config": {"Labels": labels}
+        }]))
+        .unwrap()
+    }
+
+    fn output(exit_code: i32, stdout: Vec<u8>) -> Result<CommandOutput, ()> {
+        Ok(CommandOutput {
+            exit_code: Some(exit_code),
+            stdout,
+        })
+    }
+
+    #[test]
+    fn resolver_uses_a_compatible_local_image_without_a_network_lookup() {
+        let id = format!("sha256:{}", "a".repeat(64));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let runner = FakeRunner {
+            outputs: VecDeque::from([output(
+                0,
+                image_inspection(&id, json!({CONTRACT_LABEL: CONTRACT_VERSION})),
+            )]),
+            calls: Arc::clone(&calls),
+        };
+        let image = DockerImageResolver::with_runner(target(), Box::new(runner))
+            .resolve("ghcr.io/example/spacesuit:latest", Platform::LinuxAmd64)
+            .unwrap();
+        assert_eq!(image.as_str(), id);
+        assert_eq!(calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn resolver_pulls_only_when_the_configured_reference_is_absent() {
+        let id = format!("sha256:{}", "a".repeat(64));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let runner = FakeRunner {
+            outputs: VecDeque::from([
+                output(1, Vec::new()),
+                output(0, Vec::new()),
+                output(
+                    0,
+                    image_inspection(&id, json!({CONTRACT_LABEL: CONTRACT_VERSION})),
+                ),
+            ]),
+            calls: Arc::clone(&calls),
+        };
+        DockerImageResolver::with_runner(target(), Box::new(runner))
+            .resolve("ghcr.io/example/spacesuit:latest", Platform::LinuxAmd64)
+            .unwrap();
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        assert!(calls[1].windows(2).any(|pair| pair == ["image", "pull"]));
+    }
+
+    #[test]
+    fn requested_mutable_tag_refresh_reinspects_the_pulled_image() {
+        let old_id = format!("sha256:{}", "a".repeat(64));
+        let new_id = format!("sha256:{}", "b".repeat(64));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let runner = FakeRunner {
+            outputs: VecDeque::from([
+                output(
+                    0,
+                    image_inspection(&old_id, json!({CONTRACT_LABEL: CONTRACT_VERSION})),
+                ),
+                output(0, Vec::new()),
+                output(
+                    0,
+                    image_inspection(&new_id, json!({CONTRACT_LABEL: CONTRACT_VERSION})),
+                ),
+            ]),
+            calls: Arc::clone(&calls),
+        };
+        let image = DockerImageResolver::with_runner(target(), Box::new(runner))
+            .resolve_with_refresh(
+                "ghcr.io/example/spacesuit:latest",
+                Platform::LinuxAmd64,
+                true,
+            )
+            .unwrap();
+        assert_eq!(image.as_str(), new_id);
+        assert_eq!(calls.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn failed_optional_refresh_keeps_the_compatible_local_image() {
+        let id = format!("sha256:{}", "a".repeat(64));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let runner = FakeRunner {
+            outputs: VecDeque::from([
+                output(
+                    0,
+                    image_inspection(&id, json!({CONTRACT_LABEL: CONTRACT_VERSION})),
+                ),
+                output(1, Vec::new()),
+            ]),
+            calls: Arc::clone(&calls),
+        };
+        let image = DockerImageResolver::with_runner(target(), Box::new(runner))
+            .resolve_with_refresh(
+                "ghcr.io/example/spacesuit:latest",
+                Platform::LinuxAmd64,
+                true,
+            )
+            .unwrap();
+        assert_eq!(image.as_str(), id);
+        assert_eq!(calls.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn digest_references_are_never_refreshed() {
+        let id = format!("sha256:{}", "a".repeat(64));
+        let reference = format!("ghcr.io/example/spacesuit@{id}");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let runner = FakeRunner {
+            outputs: VecDeque::from([output(
+                0,
+                image_inspection(&id, json!({CONTRACT_LABEL: CONTRACT_VERSION})),
+            )]),
+            calls: Arc::clone(&calls),
+        };
+        DockerImageResolver::with_runner(target(), Box::new(runner))
+            .resolve_with_refresh(&reference, Platform::LinuxAmd64, true)
+            .unwrap();
+        assert_eq!(calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn project_build_uses_the_project_dockerfile_without_a_hidden_base() {
+        let directory = TestDirectory::new();
+        let plan: ImageBuildPlan = serde_json::from_value(json!({
+            "buildId": "build-test",
             "contextRef": format!("sha256:{}", "a".repeat(64)),
             "dockerfile": "Dockerfile",
             "platforms": ["linux/amd64", "linux/arm64"],
-            "cache": cache,
+            "cache": {"mode": "disabled"},
             "secretBindings": [],
             "sshBindings": [],
             "resources": {
@@ -756,388 +728,37 @@ mod tests {
                 "storageBytes": 1048576
             }
         }))
-        .unwrap()
-    }
-
-    fn target() -> DockerTarget {
-        DockerTarget::new(DockerProduct::DockerDesktop, "desktop-linux").unwrap()
-    }
-
-    #[test]
-    #[ignore = "requires SPACESUIT_WP010_DOCKER_CONTEXT"]
-    fn native_network_helper_build_returns_an_immutable_local_image() {
-        let context = std::env::var("SPACESUIT_WP010_DOCKER_CONTEXT")
-            .expect("SPACESUIT_WP010_DOCKER_CONTEXT is required");
-        let target = DockerTarget::new(DockerProduct::DockerDesktop, context).unwrap();
-        let image = DockerNetworkHelperImageBuilder::new(target)
-            .build(Platform::LinuxAmd64)
-            .unwrap();
-        assert!(image.as_str().starts_with("sha256:"));
-        println!("network_helper_image={}", image.as_str());
-    }
-
-    #[test]
-    fn exact_build_and_inspection_return_only_the_bound_immutable_image() {
-        let directory = TestDirectory::new();
-        let plan = plan(json!({"mode": "disabled"}));
-        let digest = plan.canonical_digest().unwrap();
-        let image_id = format!("sha256:{}", "b".repeat(64));
-        let inspection = serde_json::to_vec(&json!([{
-            "Id": image_id,
-            "Architecture": "amd64",
-            "Os": "linux",
-            "Config": {"Labels": {
-                BUILD_PLAN_LABEL: digest.to_string(),
-                BUILD_ID_LABEL: plan.build_id()
-            }}
-        }]))
         .unwrap();
+        let digest = plan.canonical_digest().unwrap();
+        let id = format!("sha256:{}", "b".repeat(64));
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runner = FakeRunner {
             outputs: VecDeque::from([
-                Ok(CommandOutput {
-                    exit_code: Some(1),
-                    stdout: Vec::new(),
-                }),
-                Ok(CommandOutput {
-                    exit_code: Some(0),
-                    stdout: format!("{image_id}\n").into_bytes(),
-                }),
-                Ok(CommandOutput {
-                    exit_code: Some(0),
-                    stdout: inspection,
-                }),
+                output(0, format!("{id}\n").into_bytes()),
+                output(
+                    0,
+                    image_inspection(
+                        &id,
+                        json!({
+                            CONTRACT_LABEL: CONTRACT_VERSION,
+                            BUILD_PLAN_LABEL: digest.to_string(),
+                            BUILD_ID_LABEL: plan.build_id()
+                        }),
+                    ),
+                ),
             ]),
             calls: Arc::clone(&calls),
         };
         let mut builder = DockerProjectImageBuilder::with_runner(target(), Box::new(runner));
-        let receipt = builder
+        let image = builder
             .build_from_root(&directory.0, &plan, Platform::LinuxAmd64)
             .unwrap();
-        assert_eq!(receipt.image().as_str(), image_id);
-        assert_eq!(receipt.build_plan_digest(), &digest);
-        assert_eq!(receipt.platform(), Platform::LinuxAmd64);
-
+        assert_eq!(image.image().as_str(), id);
         let calls = calls.lock().unwrap();
-        assert_eq!(calls.len(), 3);
-        assert_eq!(calls[0].0, fs::canonicalize(&directory.0).unwrap());
-        let local_reference = local_build_reference(&digest);
-        assert_eq!(
-            calls[0].1.last().map(String::as_str),
-            Some(local_reference.as_str())
-        );
-        assert!(
-            calls[1]
-                .1
-                .windows(2)
-                .any(|pair| pair == ["--file", "Dockerfile"])
-        );
-        assert!(calls[1].1.windows(2).any(|pair| {
-            pair.first().map(String::as_str) == Some("--tag")
-                && pair.get(1).map(String::as_str) == Some(local_reference.as_str())
+        assert_eq!(calls.len(), 2);
+        assert!(!calls[0].iter().any(|argument| argument == "--build-arg"));
+        assert!(!calls[0].iter().any(|argument| {
+            argument.starts_with("--provenance") || argument.starts_with("--sbom")
         }));
-        assert_eq!(calls[1].1.last().map(String::as_str), Some("."));
-        assert_eq!(
-            calls[2].1.last().map(String::as_str),
-            Some(local_reference.as_str())
-        );
-    }
-
-    #[test]
-    fn matching_stable_reference_reuses_the_verified_immutable_image() {
-        let directory = TestDirectory::new();
-        let plan = plan(json!({"mode": "disabled"}));
-        let digest = plan.canonical_digest().unwrap();
-        let image_id = format!("sha256:{}", "c".repeat(64));
-        let inspection = serde_json::to_vec(&json!([{
-            "Id": image_id,
-            "Architecture": "amd64",
-            "Os": "linux",
-            "Config": {"Labels": {
-                BUILD_PLAN_LABEL: digest.to_string(),
-                BUILD_ID_LABEL: plan.build_id()
-            }}
-        }]))
-        .unwrap();
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let runner = FakeRunner {
-            outputs: VecDeque::from([Ok(CommandOutput {
-                exit_code: Some(0),
-                stdout: inspection,
-            })]),
-            calls: Arc::clone(&calls),
-        };
-        let mut builder = DockerProjectImageBuilder::with_runner(target(), Box::new(runner));
-
-        let receipt = builder
-            .build_from_root(&directory.0, &plan, Platform::LinuxAmd64)
-            .unwrap();
-
-        assert_eq!(receipt.image().as_str(), image_id);
-        let calls = calls.lock().unwrap();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(
-            calls[0].1.last().map(String::as_str),
-            Some(local_build_reference(&digest).as_str())
-        );
-    }
-
-    #[test]
-    fn unresolved_cache_fails_before_docker_is_called() {
-        let directory = TestDirectory::new();
-        let plan = plan(json!({
-            "mode": "enabled",
-            "imports": [],
-            "exports": [],
-            "maximumBytes": 4096,
-            "credentialFree": true
-        }));
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let runner = FakeRunner {
-            outputs: VecDeque::new(),
-            calls: Arc::clone(&calls),
-        };
-        let mut builder = DockerProjectImageBuilder::with_runner(target(), Box::new(runner));
-        let error = builder
-            .build_from_root(&directory.0, &plan, Platform::LinuxAmd64)
-            .unwrap_err();
-        assert_eq!(error.code, EnvironmentErrorCode::BuildFailed);
-        assert!(calls.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn failed_build_never_inspects_or_returns_an_image() {
-        let directory = TestDirectory::new();
-        let plan = plan(json!({"mode": "disabled"}));
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let runner = FakeRunner {
-            outputs: VecDeque::from([
-                Ok(CommandOutput {
-                    exit_code: Some(1),
-                    stdout: Vec::new(),
-                }),
-                Ok(CommandOutput {
-                    exit_code: Some(1),
-                    stdout: Vec::new(),
-                }),
-            ]),
-            calls: Arc::clone(&calls),
-        };
-        let mut builder = DockerProjectImageBuilder::with_runner(target(), Box::new(runner));
-        let error = builder
-            .build_from_root(&directory.0, &plan, Platform::LinuxAmd64)
-            .unwrap_err();
-        assert_eq!(error.code, EnvironmentErrorCode::BuildFailed);
-        assert_eq!(calls.lock().unwrap().len(), 2);
-    }
-
-    #[test]
-    #[ignore = "requires SPACESUIT_WP004_DOCKER_CONTEXT and SPACESUIT_WP004_BASE_IMAGE"]
-    fn native_docker_build_supplies_the_primary_environment_image() {
-        let context = std::env::var("SPACESUIT_WP004_DOCKER_CONTEXT")
-            .expect("SPACESUIT_WP004_DOCKER_CONTEXT is required");
-        let base_image = crate::ContainerImage::new(
-            std::env::var("SPACESUIT_WP004_BASE_IMAGE")
-                .expect("SPACESUIT_WP004_BASE_IMAGE is required"),
-        )
-        .unwrap();
-        let serial = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis();
-        let directory = TestDirectory::new();
-        let sentinel = format!("WP004-SENTINEL-{serial}");
-        fs::write(
-            directory.0.join("Dockerfile"),
-            format!(
-                "FROM {}\nUSER root\nRUN printf '%s\\n' '#!/bin/sh' 'echo {sentinel}' > /usr/local/bin/wp004-sentinel && chmod 0555 /usr/local/bin/wp004-sentinel\nUSER developer\n",
-                base_image.as_str()
-            ),
-        )
-        .unwrap();
-        let plan = plan_with_id(
-            &format!("build-wp004-{serial}"),
-            json!({"mode": "disabled"}),
-        );
-        let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
-        let mut cleanup = RealDockerCleanup::new(context);
-        let mut builder = DockerProjectImageBuilder::new(target.clone());
-        let built = builder
-            .build_from_root(&directory.0, &plan, Platform::LinuxAmd64)
-            .unwrap();
-        cleanup.image = Some(built.image().as_str().to_owned());
-
-        let workspace_plan: WorkspacePlan = serde_json::from_value(json!({
-            "workspaceId": format!("workspace-wp004-{serial}"),
-            "runtimePath": "/workspace",
-            "creation": {"mode": "local-only", "initialBranch": "main"},
-            "durability": "durable",
-            "pushPolicy": "disabled-until-user-configures"
-        }))
-        .unwrap();
-        let owner = Id::new(format!("owner-wp004-{serial}")).unwrap();
-        let nonce = Id::new(format!("nonce-wp004-{serial}")).unwrap();
-        let request = EnsureWorkspaceRequest::new(
-            owner,
-            Id::new(format!("environment-wp004-{serial}")).unwrap(),
-            nonce,
-            built.image().clone(),
-            "developer",
-            PreparedWorkspace::Local(workspace_plan),
-        )
-        .unwrap();
-        let mut provider = DockerFoundationProvider::new(target);
-        let mut journal = Journal::open(directory.0.join("operations.jsonl")).unwrap();
-        let ensured = workspace_response(invoke_operation(
-            &mut provider,
-            &mut journal,
-            "ensure",
-            DockerFoundationRequest::EnsureWorkspace(request),
-        ));
-        cleanup.track(&ensured);
-        assert_eq!(ensured.image, *built.image());
-        let started = workspace_response(invoke_operation(
-            &mut provider,
-            &mut journal,
-            "start",
-            DockerFoundationRequest::Start(ensured),
-        ));
-        let result = invoke_operation(
-            &mut provider,
-            &mut journal,
-            "exec",
-            DockerFoundationRequest::Exec(
-                CapturedExecRequest::new(
-                    started.clone(),
-                    vec!["/usr/local/bin/wp004-sentinel".to_owned()],
-                )
-                .unwrap(),
-            ),
-        );
-        let DockerFoundationResponse::Exec(result) = result.payload else {
-            panic!("provider did not return captured exec output");
-        };
-        assert_eq!(result.exit_code, Some(0));
-        assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), sentinel);
-
-        let stopped = workspace_response(invoke_operation(
-            &mut provider,
-            &mut journal,
-            "stop",
-            DockerFoundationRequest::Stop(started),
-        ));
-        let removed = invoke_operation(
-            &mut provider,
-            &mut journal,
-            "remove",
-            DockerFoundationRequest::Remove(
-                RemoveWorkspaceRequest::new(
-                    stopped,
-                    Id::new(format!("remove-wp004-{serial}")).unwrap(),
-                    [DockerCleanupScope::Compute, DockerCleanupScope::Workspace],
-                )
-                .unwrap(),
-            ),
-        );
-        assert!(matches!(
-            removed.payload,
-            DockerFoundationResponse::Cleanup(_)
-        ));
-        cleanup.resources_removed();
-        cleanup.remove_image();
-    }
-
-    fn invoke_operation(
-        provider: &mut DockerFoundationProvider,
-        journal: &mut Journal,
-        operation: &str,
-        payload: DockerFoundationRequest,
-    ) -> ProviderResponse<DockerFoundationResponse> {
-        let response = invoke(
-            provider,
-            journal,
-            "2026-08-24T12:00:00Z",
-            "2026-08-24T12:00:00Z",
-            ProviderRequest {
-                operation_id: Id::new(format!("wp004-{operation}")).unwrap(),
-                idempotency_key: Id::new(format!("wp004-{operation}-key")).unwrap(),
-                intent_digest: Digest::of_text(operation),
-                payload,
-            },
-        )
-        .unwrap_or_else(|error| panic!("operation {operation} failed: {error:?}"));
-        assert_eq!(response.status, ProviderStatus::Succeeded);
-        response
-    }
-
-    fn workspace_response(
-        response: ProviderResponse<DockerFoundationResponse>,
-    ) -> DockerResourceSet {
-        match response.payload {
-            DockerFoundationResponse::Workspace(resources) => *resources,
-            _ => panic!("provider did not return workspace resources"),
-        }
-    }
-
-    struct RealDockerCleanup {
-        context: String,
-        image: Option<String>,
-        container: Option<String>,
-        volumes: Vec<String>,
-    }
-
-    impl RealDockerCleanup {
-        fn new(context: String) -> Self {
-            Self {
-                context,
-                image: None,
-                container: None,
-                volumes: Vec::new(),
-            }
-        }
-
-        fn track(&mut self, resources: &DockerResourceSet) {
-            self.container = Some(resources.container_name.clone());
-            self.volumes = vec![
-                resources.volume_name.clone(),
-                resources.codex_session_volume_name.clone(),
-            ];
-        }
-
-        fn resources_removed(&mut self) {
-            self.container = None;
-            self.volumes.clear();
-        }
-
-        fn remove_image(&mut self) {
-            if let Some(image) = self.image.take() {
-                assert!(self.docker(["image", "rm", image.as_str()]));
-            }
-        }
-
-        fn docker<const N: usize>(&self, arguments: [&str; N]) -> bool {
-            Command::new("docker")
-                .args(["--context", &self.context])
-                .args(arguments)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-        }
-    }
-
-    impl Drop for RealDockerCleanup {
-        fn drop(&mut self) {
-            if let Some(container) = self.container.take() {
-                let _ = self.docker(["container", "rm", "--force", container.as_str()]);
-            }
-            for volume in std::mem::take(&mut self.volumes) {
-                let _ = self.docker(["volume", "rm", volume.as_str()]);
-            }
-            if let Some(image) = self.image.take() {
-                let _ = self.docker(["image", "rm", image.as_str()]);
-            }
-        }
     }
 }

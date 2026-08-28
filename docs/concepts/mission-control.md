@@ -22,7 +22,7 @@ The owner chooses:
   external identities that may cross the environment boundary;
 - the interface used for a task: official native Codex, VS Code, headless
   execution, or Radio;
-- when to follow up, steer, interrupt, stop, checkpoint, export, reset, or
+- when to follow up, steer, interrupt, stop, export, reset, or
   remove an owned scope.
 
 Spacesuit compiles those choices into one typed, redacted plan and compares the
@@ -54,7 +54,7 @@ Containers flow. The Spacesuit CLI owns environment selection, policy,
 lifecycle, diagnostics, recovery, and other outer operations.
 
 Spacesuit does not replace the Codex UI or implement a private Codex protocol.
-When selected, official Codex Remote connects to the exact matching official
+When selected, official Codex Remote connects to a behavior-compatible official
 app-server inside the environment through a controller-owned authenticated raw
 tunnel whose WebSocket endpoint exists only on host loopback. It creates no
 container port publication or general forwarding path. Remote is optional, and
@@ -78,7 +78,7 @@ disconnects before Radio becomes controller. Slack remains a provider
 projection rather than conversation storage.
 
 Radio deliberately has less outer authority than the local CLI. It cannot
-change `spacesuit.yaml`, grant capabilities, approve escalation, select or
+change `.devcontainer/spacesuit.yaml`, grant capabilities, approve escalation, select or
 mutate environments, manage secrets, or run arbitrary host commands. Those
 limits keep a compromised Slack account from becoming a remote host-control
 credential.

@@ -22,7 +22,7 @@ use spacesuit_core::{
 #[command(
     name = "spacesuit",
     disable_version_flag = true,
-    about = "Owner-controlled development environments for Codex",
+    about = "Owner-controlled development environments for coding agents",
     arg_required_else_help = false,
     args_conflicts_with_subcommands = true
 )]
@@ -35,18 +35,23 @@ pub struct Cli {
     #[arg(long = "format", value_enum, requires = "version")]
     version_format: Option<extensions::operations::VersionFormat>,
 
+    #[command(flatten)]
+    default_connect: foundation::ConnectCommand,
+
     #[command(subcommand)]
     command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    #[command(hide = true, name = "__network-controller")]
+    NetworkController(foundation::NetworkControllerCommand),
     /// Create the minimal Spacesuit configuration and Dev Containers adapter.
     Init(foundation::InitCommand),
-    /// Resolve or reuse the environment without launching Codex.
-    Start(foundation::StartCommand),
-    /// Resolve or reuse the environment and open the official Codex client.
-    Open(foundation::OpenCommand),
+    /// Launch or reuse the project environment, Codex app-server, and durable thread.
+    Launch(foundation::LaunchCommand),
+    /// Launch when needed and connect a behavior-compatible official native Codex client.
+    Connect(foundation::ConnectCommand),
     /// Inspect the frozen Spacesuit configuration contract.
     Config(config::ConfigCommand),
     /// Generate native command completion from this exact command registry.
@@ -73,7 +78,7 @@ enum Command {
     Logs(extensions::operations::LogsCommand),
     /// Inspect or finalize an interrupted journaled operation.
     Recover(extensions::operations::RecoverCommand),
-    /// Export the selected owned workspace to an opaque configured destination.
+    /// Export the selected owned workspace to a new local archive.
     Export(extensions::operations::ExportCommand),
     /// Remove only explicitly selected, authorized, proven-owned scopes.
     Remove(extensions::operations::RemoveCommand),
@@ -83,8 +88,6 @@ enum Command {
     Recreate(extensions::operations::RecreateCommand),
     /// Preview or apply ownership-proven garbage collection.
     Gc(extensions::operations::GarbageCollectionCommand),
-    /// Preview, apply, or roll back a verified compatible release.
-    Update(extensions::operations::UpdateCommand),
     /// Configure and operate the optional outbound-only Slack Radio controller.
     Radio(radio::RadioCommand),
 }
@@ -95,10 +98,14 @@ impl Cli {
             return extensions::operations::render_version(self.version_format.unwrap_or_default())
                 .map_err(Into::into);
         }
-        match self.command.unwrap_or(Command::Open(Default::default())) {
+        match self
+            .command
+            .unwrap_or(Command::Connect(self.default_connect))
+        {
+            Command::NetworkController(command) => command.run(),
             Command::Init(command) => command.run().map_err(Into::into),
-            Command::Start(command) => command.run(),
-            Command::Open(command) => command.run(),
+            Command::Launch(command) => command.run(),
+            Command::Connect(command) => command.run(),
             Command::Config(command) => command.run().map_err(Into::into),
             Command::Completion(command) => command.run().map_err(Into::into),
             Command::Codex(command) => command.run(),
@@ -112,25 +119,28 @@ impl Cli {
             Command::Doctor(command) => command.run().map_err(Into::into),
             Command::Logs(command) => command.run().map_err(Into::into),
             Command::Recover(command) => command.run().map_err(Into::into),
-            Command::Export(command) => command.run().map_err(Into::into),
+            Command::Export(command) => command.run(),
             Command::Remove(command) => command.run(),
             Command::Reset(command) => command.run(),
             Command::Recreate(command) => command.run(),
-            Command::Gc(command) => command.run().map_err(Into::into),
-            Command::Update(command) => command.run().map_err(Into::into),
+            Command::Gc(command) => command.run(),
             Command::Radio(command) => command.run(),
         }
     }
 
     #[cfg(test)]
-    fn into_open_request(self) -> Option<foundation::OpenRequest> {
+    fn into_connect_request(self) -> Option<foundation::ConnectRequest> {
         if self.version {
             return None;
         }
-        match self.command.unwrap_or(Command::Open(Default::default())) {
-            Command::Open(command) => Some(command.normalize()),
-            Command::Init(_)
-            | Command::Start(_)
+        match self
+            .command
+            .unwrap_or(Command::Connect(self.default_connect))
+        {
+            Command::Connect(command) => Some(command.normalize()),
+            Command::NetworkController(_)
+            | Command::Init(_)
+            | Command::Launch(_)
             | Command::Config(_)
             | Command::Completion(_)
             | Command::Codex(_)
@@ -148,19 +158,18 @@ impl Cli {
             | Command::Remove(_)
             | Command::Reset(_)
             | Command::Recreate(_)
-            | Command::Gc(_)
-            | Command::Update(_) => None,
+            | Command::Gc(_) => None,
             Command::Radio(_) => None,
         }
     }
 
     #[cfg(test)]
-    fn into_start_request(self) -> Option<foundation::StartRequest> {
+    fn into_launch_request(self) -> Option<foundation::LaunchRequest> {
         if self.version {
             return None;
         }
         match self.command? {
-            Command::Start(command) => Some(command.normalize()),
+            Command::Launch(command) => Some(command.normalize()),
             _ => None,
         }
     }

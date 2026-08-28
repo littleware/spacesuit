@@ -3,6 +3,7 @@ mod canonical;
 mod document;
 mod error;
 mod plan;
+mod project;
 mod schema;
 mod semantics;
 mod strict_yaml;
@@ -14,17 +15,19 @@ pub use bindings::{
 };
 pub use canonical::{Digest, canonical_json_bytes};
 pub use document::{
-    ConfigurationDocument, ConfiguredSecretValue, LinuxCapabilityConfiguration,
-    RadioSlackCredentialConfiguration, RuntimeDebuggingConfiguration, RuntimeHostNamespace,
-    RuntimeSeccompConfiguration, RuntimeSecurityConfiguration, RuntimeUserNamespaceConfiguration,
+    ConfigurationDocument, ConfiguredSecretValue, GpuFunctionConfiguration, GpuGrantConfiguration,
+    GpuSelectionConfiguration, GpuVendorConfiguration, LinuxCapabilityConfiguration,
+    ProjectConfigurationOverrides, RadioSlackCredentialConfiguration,
+    RuntimeDebuggingConfiguration, RuntimeHostNamespace, RuntimeSeccompConfiguration,
+    RuntimeSecurityConfiguration, RuntimeUserNamespaceConfiguration,
 };
 pub use error::{ConfigurationError, ErrorCode};
 pub use plan::{
     BackendCapabilityInput, CapabilityObservation, CapabilityPath, CapabilityRealization,
-    CompilationInputs, ComponentKind, ComponentPlan, HostEngineMediation, ObservationConsistency,
-    ObservationSupport, OperationalSelector, PlanDiff, PlanScope, PolicyReport, ProviderKind,
-    RealizedState, RequiredEvidence, ResolvedPlan, StaleGrantRemoval, VerificationKind,
-    VerificationRequirement, VerifiedState, compile_resolved_plan, prepare_plan_acceptance,
+    CompilationInputs, ComponentKind, ComponentPlan, ObservationConsistency, ObservationSupport,
+    OperationalSelector, PlanDiff, PlanScope, PolicyReport, ProviderKind, RealizedState,
+    RequiredEvidence, ResolvedPlan, StaleGrantRemoval, VerificationKind, VerificationRequirement,
+    VerifiedState, compile_resolved_plan, prepare_plan_acceptance,
 };
 pub use targets::{
     CaseMode, RedactedTargetClaim, TargetAccess, TargetClaim, TargetCollision,
@@ -34,5 +37,8 @@ pub use targets::{
 #[cfg(test)]
 pub(crate) use plan::{compile_test_plan, compile_test_plan_at, compile_test_plan_with_claims};
 
-/// The public configuration schema embedded in every Spacesuit binary.
-pub const PUBLIC_SCHEMA: &str = include_str!("../../../../schemas/spacesuit.schema.json");
+/// The project-facing configuration schema embedded in every Spacesuit binary.
+pub const PUBLIC_SCHEMA: &str = include_str!("../../../../schemas/spacesuit.project.schema.json");
+
+/// Internal compiler and policy-plan bundle. This is not a project file schema.
+pub(crate) const PLAN_SCHEMA: &str = include_str!("../../../../schemas/spacesuit.schema.json");

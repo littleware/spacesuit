@@ -18,8 +18,8 @@ between them.
 ## Host control files and managed content
 
 The host project directory is a control and launch location. Its
-`spacesuit.yaml` and generated `.devcontainer/` files are read by the native
-controller and editor before attachment. They are not copied into
+`.devcontainer/spacesuit.yaml`, Dockerfile, and Dev Containers descriptor are
+read by the native controller and editor before attachment. They are not copied into
 `/workspace`, and unrelated tracked, dirty, ignored, or untracked host files
 are not workspace input.
 
@@ -31,8 +31,8 @@ Content reaches `/workspace` only from:
 - work performed inside the admitted environment by a person, agent, hook, or
   project service.
 
-If the acquired remote commit itself tracks `spacesuit.yaml`,
-`.devcontainer/`, or another path also present in the host control directory,
+If the acquired remote commit itself tracks `.devcontainer/` or another path
+also present in the host control directory,
 the managed clone receives the version from that commit. The host version does
 not overwrite or synchronize it. Project-control identity and acquired
 workspace identity remain separately visible so a difference cannot be
@@ -69,7 +69,7 @@ explicit remote ref moves during acquisition, verification fails instead of
 publishing a mixed workspace.
 
 For a dedicated environment, acquisition happens when the workspace is first
-created. Later `start`, `open`, attach, resume, host restart, or compute
+created. Later `launch`, `connect`, attach, resume, host restart, or compute
 replacement reuses that managed Git state. None of those operations fetches,
 fast-forwards, rebases, resets, or changes the acquired commit merely because a
 remote branch or pull request moved.
@@ -144,7 +144,7 @@ An explicit reset, recreate, remove, or other operation that could replace or
 rewrite workspace bytes fails safe when such work exists. It never
 silently stashes, cleans, resets, rebases, discards, or force-pushes it. The
 owner must first publish the result to an explicitly configured remote or
-checkpoint/export it to a reviewed destination, then request any remaining
+export it to a reviewed destination, then request any remaining
 destructive effect through its exact preview and authorization flow.
 
 Concurrent work uses separate durable workspaces owned by separate top-level
@@ -155,12 +155,11 @@ A recreate, reset, or remove operation previews the exact state scopes and
 requires destructive authorization bound to the operation, environment, and
 accepted plan. Ambiguous storage ownership blocks mutation.
 
-## Checkpoint and export
+## Export
 
-A checkpoint records workspace and selected state under a stable owned
-identity so recovery can distinguish acknowledged user data from replaceable
-runtime state. An export copies explicitly selected scopes to a new
-user-chosen destination.
+An export copies the proven-owned workspace to a new user-chosen local archive
+and returns its digest. Spacesuit does not create a second internal checkpoint
+store; the durable workspace remains the source of record.
 
 Secrets are excluded by default. Including credentials requires a separate
 explicit export choice and a destination that satisfies the credential policy.
@@ -179,7 +178,7 @@ host-workspace mounts are not inferred from convenience or current directory.
 cleanliness, durability, storage attribution, and active operations without
 exposing file contents. `spacesuit policy` shows the redacted source selection
 and accepted authority. `spacesuit recover inspect` reconciles an interrupted
-clone, checkpoint, export, or mutation without assuming an external Git action
+clone, export, or mutation without assuming an external Git action
 is safe to repeat.
 
 See [authentication and Git](auth-and-git.md),

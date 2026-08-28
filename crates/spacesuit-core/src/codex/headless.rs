@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    host_control::{HostControlErrorCode, Id},
+    host_control::Id,
     process::{
         NativeProcessTermination, OutputCapacityReason, SupervisedProcessOutcome,
         SupervisedTermination, SupervisionLimits,
@@ -339,13 +339,6 @@ impl HeadlessTermination {
             }),
         }
     }
-
-    #[must_use]
-    pub fn launch_failed() -> Self {
-        Self::LaunchFailed {
-            error_code: HostControlErrorCode::BackendFailure.as_str().to_owned(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -503,11 +496,6 @@ impl HeadlessEventCollector {
     #[must_use]
     pub fn events(&self) -> &[CodexEventEnvelope] {
         &self.events
-    }
-
-    #[must_use]
-    pub fn into_events(self) -> Vec<CodexEventEnvelope> {
-        self.events
     }
 
     pub fn render(&self, mode: HeadlessOutputMode) -> Result<Vec<u8>, CodexError> {

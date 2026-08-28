@@ -15,8 +15,7 @@ use crate::{
 };
 
 use super::{
-    DestructivePreview, DoctorInspection, EnvironmentCompatibilityReport, LogSummary,
-    RecoveryInspection, SchemaSupport, VersionReport,
+    DoctorInspection, EnvironmentCompatibilityReport, LogSummary, SchemaSupport, VersionReport,
 };
 
 pub const DIAGNOSTIC_PREVIEW_SCHEMA: &str = "spacesuit.diagnostic-preview/v1";
@@ -41,8 +40,6 @@ pub enum DiagnosticRecordKind {
     Version,
     EnvironmentCompatibility,
     OwnershipReceipt,
-    DestructivePreview,
-    RecoveryInspection,
     DoctorInspection,
     LogSummary,
 }
@@ -103,34 +100,6 @@ impl DiagnosticSnapshot {
         self.insert(
             Id::new(format!("ownership:{}", value.resource_id))?,
             DiagnosticRecordKind::OwnershipReceipt,
-            value,
-        )
-    }
-
-    pub fn add_destructive_preview(
-        &mut self,
-        value: &DestructivePreview,
-    ) -> Result<(), HostControlError> {
-        self.insert(
-            Id::new(format!(
-                "destructive:{}",
-                &value.preview_digest.as_str()[7..39]
-            ))?,
-            DiagnosticRecordKind::DestructivePreview,
-            value,
-        )
-    }
-
-    pub fn add_recovery_inspection(
-        &mut self,
-        value: &RecoveryInspection,
-    ) -> Result<(), HostControlError> {
-        self.insert(
-            Id::new(format!(
-                "recovery:{}",
-                &value.inspection_digest.as_str()[7..39]
-            ))?,
-            DiagnosticRecordKind::RecoveryInspection,
             value,
         )
     }

@@ -19,7 +19,6 @@ serde_yaml_ng.workspace = true
 sha2.workspace = true
 tar.workspace = true
 unicode-normalization.workspace = true
-ureq.workspace = true
 url.workspace = true
 zeroize.workspace = true
 

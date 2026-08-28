@@ -45,9 +45,9 @@ You need:
 - a Slack workspace in which you can create and install an app;
 - one private channel that is not shared through Slack Connect;
 - a supported Spacesuit host that can remain awake and reach Slack;
-- a selected Spacesuit project and environment with `capabilities.radio.enabled`
-  set to `true`; and
-- Slack app-level and bot token settings in `spacesuit.yaml`, preferably as
+- a selected Spacesuit project with `radio.enabled` set to `true`; and
+- Slack app-level and bot token settings in
+  `.devcontainer/spacesuit.yaml`, preferably as
   environment or 1Password references, plus host-local OS credential handles.
 
 Official Codex Remote is not a prerequisite.
@@ -76,19 +76,18 @@ explains reusable manifests in its [app manifest documentation](https://docs.sla
 ## Store credentials and enable Radio
 
 Configure both tokens under the enabled Radio capability. Literal tokens are
-supported, but remain plaintext in `spacesuit.yaml`; do not commit that form.
+supported, but remain plaintext in `.devcontainer/spacesuit.yaml`; do not
+commit that form.
 Prefer an `env://NAME` reference or a 1Password `op://vault/item/field` secret
 reference. References must occupy the complete value—Spacesuit does not run a
 general string-template language.
 
 ```yaml
-capabilities:
+radio:
   enabled: true
-  radio:
-    enabled: true
-    slack:
-      appToken: env://SPACESUIT_SLACK_APP_TOKEN
-      botToken: op://Private/Spacesuit%20Slack/bot-token
+  slack:
+    app_token: env://SPACESUIT_SLACK_APP_TOKEN
+    bot_token: op://Private/Spacesuit%20Slack/bot-token
 ```
 
 `env://` reads exactly the named host environment variable. `op://` invokes

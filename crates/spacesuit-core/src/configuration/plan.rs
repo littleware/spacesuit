@@ -217,45 +217,12 @@ impl OperationalSelector {
     }
 }
 
-/// Closed evidence required only when host-engine access is mediated.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HostEngineMediation {
-    contract_version: &'static str,
-    provider_id_digest: Digest,
-    policy_digest: Digest,
-    raw_transports_reachable: bool,
-    docker_compatible_api: bool,
-    child_admission: &'static str,
-    verification_evidence_digest: Digest,
-}
-
-impl HostEngineMediation {
-    #[must_use]
-    pub fn verified(
-        provider_id: impl Into<String>,
-        policy_digest: Digest,
-        verification_evidence_id: impl Into<String>,
-    ) -> Self {
-        Self {
-            contract_version: "spacesuit.host-engine-mediation/v1",
-            provider_id_digest: Digest::of_text(&provider_id.into()),
-            policy_digest,
-            raw_transports_reachable: false,
-            docker_compatible_api: false,
-            child_admission: "validate-enroll-then-start",
-            verification_evidence_digest: Digest::of_text(&verification_evidence_id.into()),
-        }
-    }
-}
-
 pub struct CompilationInputs<'a> {
     pub selector: &'a OperationalSelector,
     pub backend: &'a BackendCapabilityInput,
     pub target_claims: &'a [TargetClaim],
     pub reserved_target_claims: &'a [TargetClaim],
     pub observed_now: &'a str,
-    pub host_engine_mediation: Option<&'a HostEngineMediation>,
     pub git_context_resolutions: &'a [GitContextResolution],
     pub owner_command_bindings: &'a [OwnerCommandBinding],
     pub owner_command_consents: &'a [OwnerCommandConsent],
@@ -369,8 +336,6 @@ struct ResolvedHostEngineDecision {
     requested_endpoint: Option<ResolvedHostEngineEndpointIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     effective_endpoint: Option<ResolvedHostEngineEndpointIdentity>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    mediation: Option<HostEngineMediation>,
     source_provenance: Vec<RedactedProvenance>,
     suppressing_ancestor_digest: Option<Digest>,
 }
@@ -1364,7 +1329,6 @@ fn compile_test_plan_at_with_claims(
             target_claims,
             reserved_target_claims: &[],
             observed_now,
-            host_engine_mediation: None,
             git_context_resolutions: &[],
             owner_command_bindings: &[],
             owner_command_consents: &[],
@@ -1425,8 +1389,7 @@ fn prepare_compilation(
     )?;
     let component_digests = component_digest_map(configuration, &component_plans);
     let records = build_capability_records(drafts.clone(), &component_digests);
-    let engine_authority =
-        build_engine_authority(configuration, &drafts, inputs.host_engine_mediation)?;
+    let engine_authority = build_engine_authority(configuration, &drafts)?;
     let requested = RedactedRequestedAuthority {
         configuration_digest: configuration.configuration_digest().clone(),
         selector: inputs.selector.redacted(),
@@ -1656,7 +1619,7 @@ fn configured_decision(path: CapabilityPath, value: Option<&Value>) -> Authority
                 .and_then(|value| value.get("access"))
                 .and_then(Value::as_str)
             {
-                Some("raw" | "mediated" | "allow") => AuthorityDecision::Allow,
+                Some("raw" | "allow") => AuthorityDecision::Allow,
                 Some("deny") => AuthorityDecision::Deny,
                 _ => AuthorityDecision::Absent,
             }
@@ -2179,7 +2142,6 @@ fn redaction_class(path: CapabilityPath) -> RedactionClass {
 fn build_engine_authority(
     configuration: &ConfigurationDocument,
     drafts: &[DecisionDraft],
-    mediation: Option<&HostEngineMediation>,
 ) -> Result<ResolvedEngineAuthority, ConfigurationError> {
     let host_draft = draft(drafts, "capabilities.engines.host");
     let private_draft = draft(drafts, "capabilities.engines.private");
@@ -2199,39 +2161,6 @@ fn build_engine_authority(
     } else {
         requested_endpoint.clone()
     };
-    let mediation = match (effective_access, mediation) {
-        ("mediated", Some(value)) => {
-            let provider_id = host
-                .pointer("/endpoint/provider/id")
-                .and_then(Value::as_str)
-                .expect("mediated endpoint has a validated provider identity");
-            if value.provider_id_digest != Digest::of_text(provider_id) {
-                return Err(ConfigurationError::new(
-                    ErrorCode::ObservationInvalid,
-                    "capabilities.engines.host",
-                    "mediation evidence is bound to a different provider identity",
-                    false,
-                ));
-            }
-            Some(value.clone())
-        }
-        ("mediated", None) => {
-            return Err(ConfigurationError::new(
-                ErrorCode::BackendUnsupported,
-                "capabilities.engines.host",
-                "mediated access requires verified closed mediation evidence",
-                false,
-            ));
-        }
-        (_, Some(_)) => {
-            return Err(ConfigurationError::capability(
-                "capabilities.engines.host",
-                "mediation evidence is invalid for non-mediated access",
-            ));
-        }
-        (_, None) => None,
-    };
-
     let private = configuration
         .value()
         .pointer("/capabilities/engines/private");
@@ -2251,7 +2180,6 @@ fn build_engine_authority(
             effective_access: effective_access.to_owned(),
             requested_endpoint,
             effective_endpoint,
-            mediation,
             source_provenance: vec![host_draft.source.clone()],
             suppressing_ancestor_digest: host_draft
                 .suppressing
@@ -3039,7 +2967,6 @@ mod tests {
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
-                host_engine_mediation: None,
                 git_context_resolutions: &[],
                 owner_command_bindings: &[],
                 owner_command_consents: &[],
@@ -3075,7 +3002,6 @@ mod tests {
                 target_claims: &claims,
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
-                host_engine_mediation: None,
                 git_context_resolutions: &[],
                 owner_command_bindings: &[],
                 owner_command_consents: &[],
@@ -3104,18 +3030,6 @@ mod tests {
                 }]
             },
             "ingress": {"enabled": false, "publications": []}
-        });
-        ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap()
-    }
-
-    fn configuration_with_mediated_engine() -> ConfigurationDocument {
-        let mut value = fixture_value();
-        value["capabilities"]["engines"]["host"] = json!({
-            "access": "mediated",
-            "endpoint": {
-                "kind": "managed-proxy",
-                "provider": {"kind": "provider", "id": "spacesuit-engine-mediator"}
-            }
         });
         ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap()
     }
@@ -3205,7 +3119,6 @@ mod tests {
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
-                host_engine_mediation: None,
                 git_context_resolutions: &[],
                 owner_command_bindings: &[],
                 owner_command_consents: &[],
@@ -3225,7 +3138,6 @@ mod tests {
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
-                host_engine_mediation: None,
                 git_context_resolutions: &[],
                 owner_command_bindings: &[],
                 owner_command_consents: &[],
@@ -3252,7 +3164,6 @@ mod tests {
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
-                host_engine_mediation: None,
                 git_context_resolutions: std::slice::from_ref(&resolution),
                 owner_command_bindings: &[],
                 owner_command_consents: &[],
@@ -3284,7 +3195,6 @@ mod tests {
             target_claims: &[],
             reserved_target_claims: &[],
             observed_now: "2026-08-22T00:30:00Z",
-            host_engine_mediation: None,
             git_context_resolutions: &[],
             owner_command_bindings: std::slice::from_ref(&binding),
             owner_command_consents: &[],
@@ -3357,7 +3267,6 @@ mod tests {
             target_claims: &[],
             reserved_target_claims: &[],
             observed_now: "2026-08-22T00:30:00Z",
-            host_engine_mediation: None,
             git_context_resolutions: &[],
             owner_command_bindings: &[],
             owner_command_consents: &[],
@@ -3452,8 +3361,7 @@ mod tests {
                 "memoryBytes": 4294967296_u64,
                 "processLimit": 1024,
                 "storageBytes": 21474836480_u64
-            },
-            "verification": {"sbom": true, "provenance": true, "vulnerabilityScan": true}
+            }
         });
         environment_value["environment"]["tools"] = json!([{
             "id": "rust",
@@ -3738,7 +3646,6 @@ mod tests {
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T02:00:00Z",
-                host_engine_mediation: None,
                 git_context_resolutions: &[],
                 owner_command_bindings: &[],
                 owner_command_consents: &[],
@@ -3868,59 +3775,6 @@ mod tests {
     }
 
     #[test]
-    fn mediated_engine_binds_and_redacts_exact_evidence_identity() {
-        let configuration = configuration_with_mediated_engine();
-        let (selector, backend) = plan_inputs(&configuration);
-        let evidence_sentinel = "C:\\owner-private\\mediation-evidence.json";
-        let mediation = HostEngineMediation::verified(
-            "spacesuit-engine-mediator",
-            Digest::of_text("closed-mediation-policy"),
-            evidence_sentinel,
-        );
-        let plan = compile_resolved_plan(
-            &configuration,
-            &CompilationInputs {
-                selector: &selector,
-                backend: &backend,
-                target_claims: &[],
-                reserved_target_claims: &[],
-                observed_now: "2026-08-22T00:30:00Z",
-                host_engine_mediation: Some(&mediation),
-                git_context_resolutions: &[],
-                owner_command_bindings: &[],
-                owner_command_consents: &[],
-            },
-        )
-        .unwrap();
-        let serialized = String::from_utf8(plan.canonical_bytes().unwrap()).unwrap();
-        assert!(!serialized.contains(evidence_sentinel));
-        assert!(!serialized.contains("spacesuit-engine-mediator"));
-        assert!(serialized.contains(Digest::of_text(evidence_sentinel).as_str()));
-
-        let wrong_provider = HostEngineMediation::verified(
-            "another-provider",
-            Digest::of_text("closed-mediation-policy"),
-            "evidence",
-        );
-        let error = compile_resolved_plan(
-            &configuration,
-            &CompilationInputs {
-                selector: &selector,
-                backend: &backend,
-                target_claims: &[],
-                reserved_target_claims: &[],
-                observed_now: "2026-08-22T00:30:00Z",
-                host_engine_mediation: Some(&wrong_provider),
-                git_context_resolutions: &[],
-                owner_command_bindings: &[],
-                owner_command_consents: &[],
-            },
-        )
-        .expect_err("mediation evidence from another provider must fail");
-        assert_eq!(error.code, ErrorCode::ObservationInvalid);
-    }
-
-    #[test]
     fn unsupported_provider_decision_fails_closed() {
         let configuration = fixture();
         let selector = OperationalSelector::policy_for_project(configuration.project_id()).unwrap();
@@ -3946,7 +3800,6 @@ mod tests {
                 target_claims: &[],
                 reserved_target_claims: &[],
                 observed_now: "2026-08-22T00:30:00Z",
-                host_engine_mediation: None,
                 git_context_resolutions: &[],
                 owner_command_bindings: &[],
                 owner_command_consents: &[],

@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream},
     path::{Path, PathBuf},
@@ -15,7 +16,7 @@ use std::{
 use getrandom::getrandom;
 use serde_json::Value;
 use spacesuit_core::codex::{CodexError, CodexErrorCode};
-use spacesuit_core::{codex::ArgumentPassthrough, configuration::Digest, process::NativeCommand};
+use spacesuit_core::{codex::ArgumentPassthrough, process::NativeCommand};
 use tungstenite::{
     Error as WebSocketError, Message, accept_hdr_with_config,
     client::client_with_config,
@@ -47,7 +48,7 @@ pub struct RemoteTunnel {
     worker: Option<JoinHandle<()>>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RemoteClientExit {
     pub exit_code: Option<i32>,
 }
@@ -133,60 +134,87 @@ impl RemoteTunnel {
 
     pub fn run_native_client(
         &self,
-        cache_root: &Path,
         native_client: &Path,
-        expected_digest: &Digest,
         arguments: &ArgumentPassthrough,
     ) -> Result<RemoteClientExit, CodexError> {
-        let cache_root = cache_root
-            .canonicalize()
-            .map_err(|_| integrity_error("native Codex cache root is unavailable"))?;
-        let native_client = native_client
-            .canonicalize()
-            .map_err(|_| integrity_error("native Codex client is unavailable"))?;
-        if !native_client.starts_with(cache_root)
-            || !native_client.is_file()
-            || super::provider::digest_file(&native_client).as_ref() != Ok(expected_digest)
-        {
-            return Err(integrity_error(
-                "native Codex client no longer matches its verified cache identity",
-            ));
-        }
         self.check_health()?;
-        let mut command = NativeCommand::new(native_client.as_os_str())
-            .map_err(|_| transport_error("native Codex client command is invalid"))?
-            .args([
-                "--remote",
-                self.endpoint(),
-                "--remote-auth-token-env",
-                REMOTE_AUTH_TOKEN_ENV,
-                "--dangerously-bypass-approvals-and-sandbox",
-                "-C",
-                "/workspace",
-            ])
-            .args(arguments.arguments())
-            .env(REMOTE_AUTH_TOKEN_ENV, self.auth_token());
-        for name in [
-            "PATH",
-            "PATHEXT",
-            "SystemRoot",
-            "USERPROFILE",
-            "HOME",
-            "TERM",
-            "COLORTERM",
-            "WT_SESSION",
-            "TEMP",
-            "TMP",
-        ] {
-            if let Some(value) = std::env::var_os(name) {
-                command = command.env(name, value);
-            }
-        }
-        let exit_code = command
-            .run_inherited()
-            .map_err(|_| transport_error("native Codex Remote client failed to run"))?;
+        let exit =
+            run_native_remote_client(native_client, self.endpoint(), self.auth_token(), arguments)?;
         self.check_health()?;
-        Ok(RemoteClientExit { exit_code })
+        Ok(exit)
+    }
+}
+
+/// Run the official native Codex client against an already-owned host-loopback
+/// tunnel. Persistent network-controlled launches keep that tunnel in the
+/// per-project controller process; the bearer token never appears in argv.
+pub fn run_native_remote_client(
+    native_client: &Path,
+    endpoint: &str,
+    auth_token: &str,
+    arguments: &ArgumentPassthrough,
+) -> Result<RemoteClientExit, CodexError> {
+    let native_client = native_client
+        .canonicalize()
+        .map_err(|_| integrity_error("native Codex client is unavailable"))?;
+    if !native_client.is_file() {
+        return Err(integrity_error("native Codex client is not a regular file"));
+    }
+    validate_remote_endpoint(endpoint)?;
+    if auth_token.len() < 32
+        || auth_token.len() > 256
+        || !auth_token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(integrity_error("Remote bearer token is invalid"));
+    }
+    let mut command = NativeCommand::new(native_client.as_os_str())
+        .map_err(|_| transport_error("native Codex client command is invalid"))?
+        .args([
+            "--remote",
+            endpoint,
+            "--remote-auth-token-env",
+            REMOTE_AUTH_TOKEN_ENV,
+            "--dangerously-bypass-approvals-and-sandbox",
+            "-C",
+            "/workspace",
+        ])
+        .args(arguments.arguments())
+        .env(REMOTE_AUTH_TOKEN_ENV, auth_token);
+    for name in [
+        "PATH",
+        "PATHEXT",
+        "SystemRoot",
+        "USERPROFILE",
+        "HOME",
+        "TERM",
+        "COLORTERM",
+        "WT_SESSION",
+        "TEMP",
+        "TMP",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            command = command.env(name, value);
+        }
+    }
+    let exit_code = command
+        .run_inherited()
+        .map_err(|_| transport_error("native Codex Remote client failed to run"))?;
+    Ok(RemoteClientExit { exit_code })
+}
+
+fn validate_remote_endpoint(endpoint: &str) -> Result<(), CodexError> {
+    let address = endpoint
+        .strip_prefix("ws://")
+        .and_then(|value| value.parse::<std::net::SocketAddr>().ok())
+        .filter(|address| address.ip().is_loopback() && address.port() != 0);
+    if address.is_some() {
+        Ok(())
+    } else {
+        Err(integrity_error(
+            "Remote endpoint is not an exact host-loopback WebSocket address",
+        ))
     }
 }
 
@@ -277,6 +305,7 @@ fn bridge(
     let (sender, receiver) = mpsc::sync_channel(8);
     let stdout_worker = thread::spawn(move || read_chunks(stdout, sender));
     let stderr_worker = thread::spawn(move || drain(stderr));
+    let mut metadata_normalizer = PathMetadataNormalizer::new(host_workspace);
 
     let proxy_stream = ProxyStream::new(stdin, receiver);
     let inner = client_with_config(
@@ -293,14 +322,15 @@ fn bridge(
             if shutdown.load(Ordering::Acquire) {
                 break;
             }
-            match forward_server_frames(&mut websocket, &mut inner, host_workspace)? {
+            match forward_server_frames(&mut websocket, &mut inner, &mut metadata_normalizer)? {
                 ForwardState::Open => {}
                 ForwardState::Closed => break,
             }
             match websocket.read() {
                 Ok(Message::Text(value)) => {
                     require_bounded_frame(value.len())?;
-                    let message = normalize_client_metadata(value.as_str())?
+                    let message = metadata_normalizer
+                        .normalize_client_metadata(value.as_str())?
                         .map_or(Message::Text(value), |value| Message::Text(value.into()));
                     inner
                         .send(message)
@@ -357,13 +387,14 @@ enum ForwardState {
 fn forward_server_frames(
     websocket: &mut tungstenite::WebSocket<TcpStream>,
     inner: &mut tungstenite::WebSocket<ProxyStream>,
-    host_workspace: &Path,
+    metadata_normalizer: &mut PathMetadataNormalizer,
 ) -> Result<ForwardState, CodexError> {
     loop {
         match inner.read() {
             Ok(Message::Text(text)) => {
                 require_bounded_frame(text.len())?;
-                let message = normalize_server_metadata(text.as_str(), host_workspace)?
+                let message = metadata_normalizer
+                    .normalize_server_metadata(text.as_str())?
                     .map_or(Message::Text(text), |text| Message::Text(text.into()));
                 if let Err(error) = websocket.send(message) {
                     return if remote_client_disconnected(&error) {
@@ -415,182 +446,613 @@ fn require_bounded_frame(length: usize) -> Result<(), CodexError> {
     Ok(())
 }
 
-const PATH_METADATA_METHODS: &[&str] =
-    &["thread/start", "thread/resume", "thread/fork", "turn/start"];
+const MAX_PENDING_METADATA_REQUESTS: usize = 256;
+const MAX_REQUEST_ID_BYTES: usize = 256;
+const VIRTUAL_LINUX_ROOT_COMPONENT: &str = ".spacesuit-remote-linux-root";
 
-fn normalize_client_metadata(input: &str) -> Result<Option<String>, CodexError> {
-    let Ok(mut message) = serde_json::from_str::<Value>(input) else {
-        return Ok(None);
-    };
-    let Some(method) = message
-        .get("method")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
-        return Ok(None);
-    };
-    let Some(params) = message.get_mut("params").and_then(Value::as_object_mut) else {
-        return Ok(None);
-    };
+type PathPattern = &'static [&'static str];
 
-    let cwd_needs_translation = params
-        .get("cwd")
-        .and_then(Value::as_str)
-        .is_some_and(is_windows_absolute_path);
-    let roots_need_translation = match params.get("runtimeWorkspaceRoots") {
-        None | Some(Value::Null) => false,
-        Some(Value::Array(roots)) => roots
-            .iter()
-            .any(|root| root.as_str().is_some_and(is_windows_absolute_path)),
-        Some(_) => {
-            return Err(incompatible_path_metadata());
-        }
-    };
-    if !cwd_needs_translation && !roots_need_translation {
-        return Ok(None);
-    }
-    if !PATH_METADATA_METHODS.contains(&method.as_str()) {
-        return Err(incompatible_path_metadata());
-    }
-
-    if cwd_needs_translation {
-        params.insert("cwd".to_owned(), Value::String("/workspace".to_owned()));
-    }
-    if roots_need_translation {
-        let roots = params
-            .get("runtimeWorkspaceRoots")
-            .and_then(Value::as_array)
-            .ok_or_else(incompatible_path_metadata)?;
-        if roots.iter().any(|root| {
-            root.as_str()
-                .is_none_or(|root| !is_windows_absolute_path(root) && !is_workspace_path(root))
-        }) {
-            return Err(incompatible_path_metadata());
-        }
-        params.insert(
-            "runtimeWorkspaceRoots".to_owned(),
-            Value::Array(vec![Value::String("/workspace".to_owned())]),
-        );
-    }
-
-    serde_json::to_string(&message)
-        .map(Some)
-        .map_err(|_| incompatible_path_metadata())
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PathTranslationMode {
+    Unknown,
+    PassThrough,
+    WindowsToLinux,
 }
 
-fn normalize_server_metadata(
-    input: &str,
-    host_workspace: &Path,
-) -> Result<Option<String>, CodexError> {
-    let host_workspace = host_workspace.to_string_lossy();
-    if !is_windows_absolute_path(&host_workspace) {
-        return Ok(None);
-    }
-    let Ok(mut message) = serde_json::from_str::<Value>(input) else {
-        return Ok(None);
-    };
-    let mut changed = false;
-    for envelope in ["result", "params"] {
-        let Some(value) = message.get_mut(envelope).and_then(Value::as_object_mut) else {
-            continue;
+struct PathMetadataNormalizer {
+    host_workspace: String,
+    virtual_linux_root: String,
+    windows_client: bool,
+    mode: PathTranslationMode,
+    pending_requests: HashMap<String, String>,
+}
+
+impl PathMetadataNormalizer {
+    fn new(host_workspace: &Path) -> Self {
+        let host_workspace = host_workspace
+            .to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_owned();
+        let windows_client = is_windows_absolute_path(&host_workspace);
+        let virtual_linux_root = if windows_client {
+            format!("{host_workspace}\\{VIRTUAL_LINUX_ROOT_COMPONENT}")
+        } else {
+            String::new()
         };
-        changed |= normalize_thread_response(value, &host_workspace)?;
+        Self {
+            host_workspace,
+            virtual_linux_root,
+            windows_client,
+            mode: PathTranslationMode::Unknown,
+            pending_requests: HashMap::new(),
+        }
     }
-    if !changed {
-        return Ok(None);
-    }
-    serde_json::to_string(&message)
-        .map(Some)
-        .map_err(|_| incompatible_path_metadata())
-}
 
-fn normalize_thread_response(
-    value: &mut serde_json::Map<String, Value>,
-    host_workspace: &str,
-) -> Result<bool, CodexError> {
-    let mut changed = normalize_workspace_path_field(value, "cwd", host_workspace)?;
-    changed |= normalize_workspace_roots(value, host_workspace)?;
-    if let Some(thread) = value.get_mut("thread").and_then(Value::as_object_mut) {
-        changed |= normalize_workspace_path_field(thread, "cwd", host_workspace)?;
+    fn normalize_client_metadata(&mut self, input: &str) -> Result<Option<String>, CodexError> {
+        let Ok(mut message) = serde_json::from_str::<Value>(input) else {
+            return Ok(None);
+        };
+        let Some(method) = message
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return Ok(None);
+        };
+        let request_id = message.get("id").map(request_id_key).transpose()?;
+        let patterns = client_request_path_patterns(&method);
+        let mut changed = false;
+        if let Some(params) = message.get_mut("params") {
+            changed =
+                translate_path_patterns(params, patterns, |path| self.translate_client_path(path))?;
+            if patterns.is_empty()
+                && contains_common_cross_platform_path(params, |path| {
+                    self.client_path_requires_translation(path)
+                })?
+            {
+                return Err(incompatible_path_metadata());
+            }
+        }
+        let output = if changed {
+            Some(serde_json::to_string(&message).map_err(|_| incompatible_path_metadata())?)
+        } else {
+            None
+        };
+        if let Some(request_id) = request_id {
+            self.record_pending_request(request_id, method)?;
+        }
+        Ok(output)
     }
-    if let Some(threads) = value.get_mut("threads").and_then(Value::as_array_mut) {
-        for thread in threads {
-            if let Some(thread) = thread.as_object_mut() {
-                changed |= normalize_workspace_path_field(thread, "cwd", host_workspace)?;
+
+    fn normalize_server_metadata(&mut self, input: &str) -> Result<Option<String>, CodexError> {
+        let Ok(mut message) = serde_json::from_str::<Value>(input) else {
+            return Ok(None);
+        };
+        let method = message
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let (patterns, envelope) = if let Some(method) = method.as_deref() {
+            (server_message_path_patterns(method), "params")
+        } else {
+            let Some(request_id) = message.get("id").map(request_id_key).transpose()? else {
+                return Ok(None);
+            };
+            let Some(method) = self.pending_requests.remove(&request_id) else {
+                return Ok(None);
+            };
+            if message.get("error").is_some() {
+                return Ok(None);
+            }
+            if method == "initialize" {
+                let result = message
+                    .get("result")
+                    .ok_or_else(incompatible_path_metadata)?;
+                self.observe_initialize(result)?;
+            }
+            let patterns = server_response_path_patterns(&method);
+            (patterns, "result")
+        };
+
+        let Some(value) = message.get_mut(envelope) else {
+            return Ok(None);
+        };
+        let changed =
+            translate_path_patterns(value, patterns, |path| self.translate_server_path(path))?;
+        if patterns.is_empty()
+            && contains_common_cross_platform_path(value, |path| {
+                self.server_path_requires_translation(path)
+            })?
+        {
+            return Err(incompatible_path_metadata());
+        }
+        if !changed {
+            return Ok(None);
+        }
+        serde_json::to_string(&message)
+            .map(Some)
+            .map_err(|_| incompatible_path_metadata())
+    }
+
+    fn observe_initialize(&mut self, result: &Value) -> Result<(), CodexError> {
+        let result = result.as_object().ok_or_else(incompatible_path_metadata)?;
+        let platform_family = result
+            .get("platformFamily")
+            .and_then(Value::as_str)
+            .ok_or_else(incompatible_path_metadata)?;
+        let platform_os = result
+            .get("platformOs")
+            .and_then(Value::as_str)
+            .ok_or_else(incompatible_path_metadata)?;
+        let observed = if !self.windows_client {
+            PathTranslationMode::PassThrough
+        } else {
+            match (platform_family, platform_os) {
+                ("unix", "linux") => PathTranslationMode::WindowsToLinux,
+                ("windows", "windows") => PathTranslationMode::PassThrough,
+                _ => return Err(incompatible_path_metadata()),
+            }
+        };
+        if self.mode != PathTranslationMode::Unknown && self.mode != observed {
+            return Err(incompatible_path_metadata());
+        }
+        self.mode = observed;
+        Ok(())
+    }
+
+    fn record_pending_request(
+        &mut self,
+        request_id: String,
+        method: String,
+    ) -> Result<(), CodexError> {
+        if self.pending_requests.len() >= MAX_PENDING_METADATA_REQUESTS
+            || self.pending_requests.contains_key(&request_id)
+        {
+            return Err(incompatible_path_metadata());
+        }
+        self.pending_requests.insert(request_id, method);
+        Ok(())
+    }
+
+    fn translate_client_path(&self, value: &str) -> Result<Option<String>, CodexError> {
+        match self.mode {
+            PathTranslationMode::PassThrough => Ok(None),
+            PathTranslationMode::Unknown => {
+                if self.windows_client && is_windows_absolute_path(value) {
+                    Err(incompatible_path_metadata())
+                } else {
+                    Ok(None)
+                }
+            }
+            PathTranslationMode::WindowsToLinux => {
+                if let Some(suffix) = windows_path_suffix(value, &self.virtual_linux_root) {
+                    return map_virtual_suffix_to_linux(&suffix).map(Some);
+                }
+                if let Some(suffix) = windows_path_suffix(value, &self.host_workspace) {
+                    return map_workspace_suffix_to_linux(&suffix).map(Some);
+                }
+                if is_windows_absolute_path(value) {
+                    return Err(incompatible_path_metadata());
+                }
+                if is_normalized_posix_absolute_path(value) {
+                    return Ok(None);
+                }
+                Err(incompatible_path_metadata())
             }
         }
     }
-    Ok(changed)
-}
 
-fn normalize_workspace_path_field(
-    value: &mut serde_json::Map<String, Value>,
-    field: &str,
-    host_workspace: &str,
-) -> Result<bool, CodexError> {
-    let Some(path) = value.get_mut(field) else {
-        return Ok(false);
-    };
-    let Some(path_value) = path.as_str() else {
-        return Err(incompatible_path_metadata());
-    };
-    let Some(mapped) = map_workspace_path(path_value, host_workspace) else {
-        return Ok(false);
-    };
-    *path = Value::String(mapped);
-    Ok(true)
-}
-
-fn normalize_workspace_roots(
-    value: &mut serde_json::Map<String, Value>,
-    host_workspace: &str,
-) -> Result<bool, CodexError> {
-    let Some(roots) = value.get_mut("runtimeWorkspaceRoots") else {
-        return Ok(false);
-    };
-    let Some(roots) = roots.as_array_mut() else {
-        return Err(incompatible_path_metadata());
-    };
-    let mut changed = false;
-    for root in roots {
-        let Some(root_value) = root.as_str() else {
-            return Err(incompatible_path_metadata());
-        };
-        if let Some(mapped) = map_workspace_path(root_value, host_workspace) {
-            *root = Value::String(mapped);
-            changed = true;
+    fn translate_server_path(&self, value: &str) -> Result<Option<String>, CodexError> {
+        match self.mode {
+            PathTranslationMode::PassThrough => Ok(None),
+            PathTranslationMode::Unknown => {
+                if self.windows_client && is_normalized_posix_absolute_path(value) {
+                    Err(incompatible_path_metadata())
+                } else {
+                    Ok(None)
+                }
+            }
+            PathTranslationMode::WindowsToLinux => {
+                if is_windows_absolute_path(value) {
+                    return Ok(None);
+                }
+                if !is_normalized_posix_absolute_path(value) {
+                    return Err(incompatible_path_metadata());
+                }
+                if let Some(suffix) = value.strip_prefix("/workspace")
+                    && (suffix.is_empty() || suffix.starts_with('/'))
+                {
+                    return Ok(Some(join_windows_path(&self.host_workspace, suffix)));
+                }
+                Ok(Some(join_windows_path(&self.virtual_linux_root, value)))
+            }
         }
     }
+
+    fn client_path_requires_translation(&self, value: &str) -> bool {
+        self.windows_client
+            && self.mode != PathTranslationMode::PassThrough
+            && is_windows_absolute_path(value)
+    }
+
+    fn server_path_requires_translation(&self, value: &str) -> bool {
+        self.mode == PathTranslationMode::WindowsToLinux && is_normalized_posix_absolute_path(value)
+    }
+}
+
+fn request_id_key(value: &Value) -> Result<String, CodexError> {
+    match value {
+        Value::String(value) if value.len() <= MAX_REQUEST_ID_BYTES => Ok(format!("s:{value}")),
+        Value::Number(value) => Ok(format!("n:{value}")),
+        _ => Err(incompatible_path_metadata()),
+    }
+}
+
+fn translate_path_patterns(
+    value: &mut Value,
+    patterns: &[PathPattern],
+    translate: impl Fn(&str) -> Result<Option<String>, CodexError> + Copy,
+) -> Result<bool, CodexError> {
+    let mut changed = false;
+    for pattern in patterns {
+        changed |= translate_path_pattern(value, pattern, translate)?;
+    }
     Ok(changed)
 }
 
-fn map_workspace_path(value: &str, host_workspace: &str) -> Option<String> {
-    let suffix = value.strip_prefix("/workspace")?;
-    if !suffix.is_empty() && !suffix.starts_with('/') {
+fn translate_path_pattern(
+    value: &mut Value,
+    pattern: &[&str],
+    translate: impl Fn(&str) -> Result<Option<String>, CodexError> + Copy,
+) -> Result<bool, CodexError> {
+    if pattern.is_empty() {
+        return match value {
+            Value::Null => Ok(false),
+            Value::String(path) => {
+                let Some(mapped) = translate(path)? else {
+                    return Ok(false);
+                };
+                *path = mapped;
+                Ok(true)
+            }
+            _ => Err(incompatible_path_metadata()),
+        };
+    }
+    if value.is_null() {
+        return Ok(false);
+    }
+    let (segment, remaining) = pattern.split_first().expect("pattern is not empty");
+    if *segment == "*" {
+        let mut changed = false;
+        match value {
+            Value::Array(values) => {
+                for value in values {
+                    changed |= translate_path_pattern(value, remaining, translate)?;
+                }
+            }
+            Value::Object(values) => {
+                for value in values.values_mut() {
+                    changed |= translate_path_pattern(value, remaining, translate)?;
+                }
+            }
+            _ => return Err(incompatible_path_metadata()),
+        }
+        return Ok(changed);
+    }
+    let object = value
+        .as_object_mut()
+        .ok_or_else(incompatible_path_metadata)?;
+    let Some(value) = object.get_mut(*segment) else {
+        return Ok(false);
+    };
+    translate_path_pattern(value, remaining, translate)
+}
+
+fn contains_common_cross_platform_path(
+    value: &Value,
+    requires_translation: impl Fn(&str) -> bool,
+) -> Result<bool, CodexError> {
+    let Some(object) = value.as_object() else {
+        return Ok(false);
+    };
+    if object
+        .get("cwd")
+        .and_then(Value::as_str)
+        .is_some_and(&requires_translation)
+    {
+        return Ok(true);
+    }
+    let Some(roots) = object.get("runtimeWorkspaceRoots") else {
+        return Ok(false);
+    };
+    let roots = roots.as_array().ok_or_else(incompatible_path_metadata)?;
+    Ok(roots
+        .iter()
+        .filter_map(Value::as_str)
+        .any(requires_translation))
+}
+
+fn client_request_path_patterns(method: &str) -> &'static [PathPattern] {
+    match method {
+        "thread/start" | "turn/start" => &[
+            &["cwd"],
+            &["environments", "*", "cwd"],
+            &["environments", "*", "runtimeWorkspaceRoots", "*"],
+            &["runtimeWorkspaceRoots", "*"],
+            &["sandboxPolicy", "writableRoots", "*"],
+        ],
+        "thread/resume" | "thread/fork" => &[&["cwd"], &["runtimeWorkspaceRoots", "*"]],
+        "thread/settings/update" | "command/exec" => {
+            &[&["cwd"], &["sandboxPolicy", "writableRoots", "*"]]
+        }
+        "thread/list"
+        | "permissionProfile/list"
+        | "windowsSandbox/setupStart"
+        | "process/spawn"
+        | "config/read" => &[&["cwd"]],
+        "skills/list"
+        | "hooks/list"
+        | "plugin/list"
+        | "plugin/search"
+        | "plugin/installed"
+        | "externalAgentConfig/detect" => &[&["cwds", "*"]],
+        "project/create" | "project/import" | "project/update" => &[&["roots", "*", "path"]],
+        "skills/extraRoots/set" => &[&["extraRoots", "*"]],
+        "plugin/read" | "plugin/install" => &[&["marketplacePath"]],
+        "plugin/share/save" => &[&["pluginPath"]],
+        "fs/readFile"
+        | "fs/writeFile"
+        | "fs/createDirectory"
+        | "fs/getMetadata"
+        | "fs/readDirectory"
+        | "fs/remove"
+        | "fs/watch"
+        | "skills/config/write" => &[&["path"]],
+        "fs/copy" => &[&["sourcePath"], &["destinationPath"]],
+        _ => &[],
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn server_response_path_patterns(method: &str) -> &'static [PathPattern] {
+    match method {
+        "initialize" => &[&["codexHome"]],
+        "thread/start" | "thread/fork" => &[
+            &["cwd"],
+            &["runtimeWorkspaceRoots", "*"],
+            &["sandbox", "writableRoots", "*"],
+            &["thread", "cwd"],
+            &["thread", "turns", "*", "items", "*", "savedPath"],
+        ],
+        "thread/resume" => &[
+            &["cwd"],
+            &["initialTurnsPage", "data", "*", "items", "*", "savedPath"],
+            &["runtimeWorkspaceRoots", "*"],
+            &["sandbox", "writableRoots", "*"],
+            &["thread", "cwd"],
+            &["thread", "turns", "*", "items", "*", "savedPath"],
+        ],
+        "thread/metadata/update"
+        | "thread/unarchive"
+        | "thread/rollback"
+        | "thread/revert"
+        | "thread/read" => &[
+            &["thread", "cwd"],
+            &["thread", "turns", "*", "items", "*", "savedPath"],
+        ],
+        "thread/list" => &[
+            &["data", "*", "cwd"],
+            &["data", "*", "turns", "*", "items", "*", "savedPath"],
+        ],
+        "thread/search" => &[
+            &["data", "*", "thread", "cwd"],
+            &[
+                "data",
+                "*",
+                "thread",
+                "turns",
+                "*",
+                "items",
+                "*",
+                "savedPath",
+            ],
+        ],
+        "thread/turns/list" => &[&["data", "*", "items", "*", "savedPath"]],
+        "thread/items/list" | "thread/timeline/list" => &[&["data", "*", "item", "savedPath"]],
+        "thread/queue/start" | "turn/start" | "review/start" => {
+            &[&["turn", "items", "*", "savedPath"]]
+        }
+        "skills/list" => &[
+            &["data", "*", "cwd"],
+            &["data", "*", "skills", "*", "path"],
+            &["data", "*", "skills", "*", "interface", "iconSmall"],
+            &["data", "*", "skills", "*", "interface", "iconLarge"],
+        ],
+        "hooks/list" => &[&["data", "*", "hooks", "*", "sourcePath"]],
+        "project/list" => &[&["data", "*", "roots", "*", "path"]],
+        "project/read" | "project/create" | "project/import" | "project/update" => {
+            &[&["project", "roots", "*", "path"]]
+        }
+        "marketplace/add" | "marketplace/remove" => &[&["installedRoot"]],
+        "marketplace/upgrade" => &[&["upgradedRoots", "*"]],
+        "plugin/list" | "plugin/installed" => &[
+            &["marketplaceLoadErrors", "*", "marketplacePath"],
+            &["marketplaces", "*", "path"],
+            &["marketplaces", "*", "plugins", "*", "source", "path"],
+            &[
+                "marketplaces",
+                "*",
+                "plugins",
+                "*",
+                "interface",
+                "composerIcon",
+            ],
+            &["marketplaces", "*", "plugins", "*", "interface", "logo"],
+            &["marketplaces", "*", "plugins", "*", "interface", "logoDark"],
+            &[
+                "marketplaces",
+                "*",
+                "plugins",
+                "*",
+                "interface",
+                "screenshots",
+                "*",
+            ],
+        ],
+        "plugin/search" => &[
+            &["data", "*", "marketplacePath"],
+            &["data", "*", "plugin", "source", "path"],
+            &["data", "*", "plugin", "interface", "composerIcon"],
+            &["data", "*", "plugin", "interface", "logo"],
+            &["data", "*", "plugin", "interface", "logoDark"],
+            &["data", "*", "plugin", "interface", "screenshots", "*"],
+        ],
+        "plugin/read" => &[
+            &["plugin", "marketplacePath"],
+            &["plugin", "skills", "*", "path"],
+            &["plugin", "skills", "*", "interface", "iconSmall"],
+            &["plugin", "skills", "*", "interface", "iconLarge"],
+            &["plugin", "summary", "source", "path"],
+            &["plugin", "summary", "interface", "composerIcon"],
+            &["plugin", "summary", "interface", "logo"],
+            &["plugin", "summary", "interface", "logoDark"],
+            &["plugin", "summary", "interface", "screenshots", "*"],
+        ],
+        "plugin/share/list" => &[
+            &["data", "*", "localPluginPath"],
+            &["data", "*", "plugin", "source", "path"],
+            &["data", "*", "plugin", "interface", "composerIcon"],
+            &["data", "*", "plugin", "interface", "logo"],
+            &["data", "*", "plugin", "interface", "logoDark"],
+            &["data", "*", "plugin", "interface", "screenshots", "*"],
+        ],
+        "plugin/share/checkout" => &[&["marketplacePath"], &["pluginPath"]],
+        "fs/watch" => &[&["path"]],
+        "config/read" => &[
+            &["layers", "*", "name", "dotCodexFolder"],
+            &["layers", "*", "name", "file"],
+            &["origins", "*", "name", "dotCodexFolder"],
+            &["origins", "*", "name", "file"],
+        ],
+        "config/value/write" | "config/batchWrite" => &[
+            &["filePath"],
+            &[
+                "overriddenMetadata",
+                "overridingLayer",
+                "name",
+                "dotCodexFolder",
+            ],
+            &["overriddenMetadata", "overridingLayer", "name", "file"],
+        ],
+        _ => &[],
+    }
+}
+
+fn server_message_path_patterns(method: &str) -> &'static [PathPattern] {
+    match method {
+        "thread/started" => &[
+            &["thread", "cwd"],
+            &["thread", "turns", "*", "items", "*", "savedPath"],
+        ],
+        "thread/settings/updated" => &[
+            &["threadSettings", "cwd"],
+            &["threadSettings", "sandboxPolicy", "writableRoots", "*"],
+        ],
+        "turn/started" | "turn/completed" => &[&["turn", "items", "*", "savedPath"]],
+        "hook/started" | "hook/completed" => &[&["run", "sourcePath"]],
+        "item/started" | "item/completed" => &[&["item", "savedPath"]],
+        "item/autoApprovalReview/started" | "item/autoApprovalReview/completed" => {
+            &[&["action", "cwd"], &["action", "files", "*"]]
+        }
+        "fs/changed" => &[&["changedPaths", "*"]],
+        "item/permissions/requestApproval" => &[&["cwd"]],
+        _ => &[],
+    }
+}
+
+fn windows_path_suffix(value: &str, prefix: &str) -> Option<String> {
+    let value = normalize_windows_path(value);
+    let prefix = normalize_windows_path(prefix);
+    if value.eq_ignore_ascii_case(&prefix) {
+        return Some(String::new());
+    }
+    let prefix_length = prefix.len();
+    if value.len() <= prefix_length
+        || !value[..prefix_length].eq_ignore_ascii_case(&prefix)
+        || value.as_bytes().get(prefix_length) != Some(&b'\\')
+    {
         return None;
     }
-    let suffix = suffix.trim_start_matches('/');
-    if suffix.is_empty() {
-        return Some(host_workspace.to_owned());
+    Some(value[prefix_length + 1..].to_owned())
+}
+
+fn normalize_windows_path(value: &str) -> String {
+    let value = value.replace('/', "\\");
+    if value.len() >= 8 && value[..8].eq_ignore_ascii_case(r"\\?\UNC\") {
+        return format!(r"\\{}", &value[8..]);
     }
-    Some(format!(
-        "{}\\{}",
-        host_workspace.trim_end_matches(['\\', '/']),
-        suffix.replace('/', "\\")
-    ))
+    if value.len() >= 4
+        && (value[..4].eq_ignore_ascii_case(r"\\?\") || value[..4].eq_ignore_ascii_case(r"\??\"))
+    {
+        return value[4..].to_owned();
+    }
+    value
+}
+
+fn map_virtual_suffix_to_linux(suffix: &str) -> Result<String, CodexError> {
+    if suffix.is_empty() {
+        return Ok("/".to_owned());
+    }
+    validate_windows_suffix(suffix)?;
+    Ok(format!("/{}", suffix.replace('\\', "/")))
+}
+
+fn map_workspace_suffix_to_linux(suffix: &str) -> Result<String, CodexError> {
+    if suffix.is_empty() {
+        return Ok("/workspace".to_owned());
+    }
+    validate_windows_suffix(suffix)?;
+    Ok(format!("/workspace/{}", suffix.replace('\\', "/")))
+}
+
+fn validate_windows_suffix(suffix: &str) -> Result<(), CodexError> {
+    if suffix.split('\\').any(|segment| {
+        segment.is_empty() || matches!(segment, "." | "..") || segment.chars().any(char::is_control)
+    }) {
+        return Err(incompatible_path_metadata());
+    }
+    Ok(())
+}
+
+fn join_windows_path(prefix: &str, posix_suffix: &str) -> String {
+    let suffix = posix_suffix.trim_start_matches('/');
+    if suffix.is_empty() {
+        return prefix.to_owned();
+    }
+    format!("{prefix}\\{}", suffix.replace('/', "\\"))
+}
+
+fn is_normalized_posix_absolute_path(value: &str) -> bool {
+    if value == "/" {
+        return true;
+    }
+    value.starts_with('/')
+        && !value.contains('\\')
+        && value[1..].split('/').all(|segment| {
+            !segment.is_empty()
+                && !matches!(segment, "." | "..")
+                && !segment.chars().any(char::is_control)
+        })
 }
 
 fn is_windows_absolute_path(value: &str) -> bool {
+    let value = normalize_windows_path(value);
     let bytes = value.as_bytes();
     (bytes.len() >= 3
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
         && matches!(bytes[2], b'\\' | b'/'))
         || value.starts_with(r"\\")
-}
-
-fn is_workspace_path(value: &str) -> bool {
-    value == "/workspace" || value.starts_with("/workspace/")
 }
 
 fn incompatible_path_metadata() -> CodexError {
@@ -761,12 +1223,35 @@ fn integrity_error(message: &'static str) -> CodexError {
 #[cfg(test)]
 mod tests {
     use super::{
-        constant_time_equal, generate_token, normalize_client_metadata, normalize_server_metadata,
-        remote_client_disconnected,
+        PathMetadataNormalizer, constant_time_equal, generate_token, remote_client_disconnected,
     };
     use spacesuit_core::codex::CodexErrorCode;
     use std::{io, path::Path};
     use tungstenite::{Error as WebSocketError, error::ProtocolError};
+
+    fn windows_linux_normalizer() -> PathMetadataNormalizer {
+        let mut normalizer = PathMetadataNormalizer::new(Path::new(r"C:\project"));
+        assert_eq!(
+            normalizer
+                .normalize_client_metadata(
+                    r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-cli","version":"0.150.0"}}}"#,
+                )
+                .unwrap(),
+            None
+        );
+        let output = normalizer
+            .normalize_server_metadata(
+                r#"{"id":1,"result":{"userAgent":"codex_cli_rs/0.150.0","platformFamily":"unix","platformOs":"linux","codexHome":"/home/developer/.codex"}}"#,
+            )
+            .unwrap()
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(
+            value["result"]["codexHome"],
+            r"C:\project\.spacesuit-remote-linux-root\home\developer\.codex"
+        );
+        normalizer
+    }
 
     #[test]
     fn authentication_tokens_are_high_entropy_and_not_reused() {
@@ -799,8 +1284,12 @@ mod tests {
 
     #[test]
     fn cross_platform_workspace_metadata_is_normalized_without_touching_input() {
+        let mut normalizer = windows_linux_normalizer();
         let input = r#"{"id":2,"method":"thread/start","params":{"cwd":"C:\\project","runtimeWorkspaceRoots":["C:\\project"],"developerInstructions":"keep C:\\literal unchanged"}}"#;
-        let output = normalize_client_metadata(input).unwrap().unwrap();
+        let output = normalizer
+            .normalize_client_metadata(input)
+            .unwrap()
+            .unwrap();
         let value: serde_json::Value = serde_json::from_str(&output).unwrap();
         assert_eq!(value["params"]["cwd"], "/workspace");
         assert_eq!(
@@ -814,28 +1303,54 @@ mod tests {
     }
 
     #[test]
+    fn extended_windows_paths_from_upstream_canonicalization_map_to_workspace() {
+        let mut normalizer = windows_linux_normalizer();
+        let output = normalizer
+            .normalize_client_metadata(
+                r#"{"id":"hooks","method":"hooks/list","params":{"cwds":["\\\\?\\C:\\project"]}}"#,
+            )
+            .unwrap()
+            .unwrap();
+        let output: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(output["params"]["cwds"], serde_json::json!(["/workspace"]));
+    }
+
+    #[test]
     fn compatible_or_content_only_messages_remain_byte_opaque() {
+        let mut normalizer = windows_linux_normalizer();
         for input in [
             r#"{"id":2,"method":"thread/start","params":{"cwd":"/workspace","runtimeWorkspaceRoots":["/workspace"]}}"#,
             r#"{"id":3,"method":"turn/steer","params":{"input":[{"type":"text","text":"C:\\prompt"}]}}"#,
         ] {
-            assert_eq!(normalize_client_metadata(input).unwrap(), None);
+            assert_eq!(normalizer.normalize_client_metadata(input).unwrap(), None);
         }
     }
 
     #[test]
     fn unknown_cross_platform_path_surface_fails_closed() {
-        let error = normalize_client_metadata(
-            r#"{"id":9,"method":"future/start","params":{"runtimeWorkspaceRoots":["C:\\project"]}}"#,
-        )
-        .unwrap_err();
+        let mut normalizer = windows_linux_normalizer();
+        let error = normalizer
+            .normalize_client_metadata(
+                r#"{"id":9,"method":"future/start","params":{"runtimeWorkspaceRoots":["C:\\project"]}}"#,
+            )
+            .unwrap_err();
         assert_eq!(error.code, CodexErrorCode::Incompatible);
     }
 
     #[test]
     fn linux_thread_paths_are_virtualized_for_a_windows_client() {
+        let mut normalizer = windows_linux_normalizer();
+        assert_eq!(
+            normalizer
+                .normalize_client_metadata(
+                    r#"{"id":2,"method":"thread/start","params":{"cwd":"/workspace"}}"#
+                )
+                .unwrap(),
+            None
+        );
         let input = r#"{"id":2,"result":{"cwd":"/workspace","runtimeWorkspaceRoots":["/workspace","/workspace/sub"],"thread":{"id":"thread-1","cwd":"/workspace/sub","preview":"leave /workspace in content"}}}"#;
-        let output = normalize_server_metadata(input, Path::new(r"C:\project"))
+        let output = normalizer
+            .normalize_server_metadata(input)
             .unwrap()
             .unwrap();
         let value: serde_json::Value = serde_json::from_str(&output).unwrap();
@@ -852,10 +1367,167 @@ mod tests {
     }
 
     #[test]
-    fn server_paths_remain_opaque_for_a_posix_client() {
-        let input = r#"{"id":2,"result":{"cwd":"/workspace"}}"#;
+    fn skills_paths_are_method_selected_and_round_trip_without_touching_content() {
+        let mut normalizer = windows_linux_normalizer();
+        let request = normalizer
+            .normalize_client_metadata(
+                r#"{"id":"skills","method":"skills/list","params":{"cwds":["C:\\project"]}}"#,
+            )
+            .unwrap()
+            .unwrap();
+        let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+        assert_eq!(request["params"]["cwds"], serde_json::json!(["/workspace"]));
+
+        let response = normalizer
+            .normalize_server_metadata(
+                r#"{"id":"skills","result":{"data":[{"cwd":"/workspace","skills":[{"name":"sample","description":"leave /home/developer/.codex and C:\\prompt unchanged","path":"/home/developer/.codex/skills/sample/SKILL.md","interface":{"iconSmall":"/home/developer/.codex/skills/sample/icon.png","iconLarge":null}}],"errors":[]}]}}"#,
+            )
+            .unwrap()
+            .unwrap();
+        let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+        let skill = &response["result"]["data"][0]["skills"][0];
+        assert_eq!(response["result"]["data"][0]["cwd"], r"C:\project");
         assert_eq!(
-            normalize_server_metadata(input, Path::new("/host/project")).unwrap(),
+            skill["path"],
+            r"C:\project\.spacesuit-remote-linux-root\home\developer\.codex\skills\sample\SKILL.md"
+        );
+        assert_eq!(
+            skill["interface"]["iconSmall"],
+            r"C:\project\.spacesuit-remote-linux-root\home\developer\.codex\skills\sample\icon.png"
+        );
+        assert_eq!(
+            skill["description"],
+            r"leave /home/developer/.codex and C:\prompt unchanged"
+        );
+
+        let write = normalizer
+            .normalize_client_metadata(
+                r#"{"id":3,"method":"skills/config/write","params":{"path":"C:\\project\\.spacesuit-remote-linux-root\\home\\developer\\.codex\\skills\\sample\\SKILL.md","enabled":false}}"#,
+            )
+            .unwrap()
+            .unwrap();
+        let write: serde_json::Value = serde_json::from_str(&write).unwrap();
+        assert_eq!(
+            write["params"]["path"],
+            "/home/developer/.codex/skills/sample/SKILL.md"
+        );
+    }
+
+    #[test]
+    fn response_correlation_prevents_shape_based_rewriting() {
+        let mut normalizer = windows_linux_normalizer();
+        assert_eq!(
+            normalizer
+                .normalize_client_metadata(
+                    r#"{"id":7,"method":"model/list","params":{"includeHidden":false}}"#
+                )
+                .unwrap(),
+            None
+        );
+        let response = r#"{"id":7,"result":{"data":[{"skills":[{"path":"/home/developer/.codex/skills/sample/SKILL.md"}]}]}}"#;
+        assert_eq!(
+            normalizer.normalize_server_metadata(response).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn config_paths_are_translated_without_rewriting_config_values_or_keys() {
+        let mut normalizer = windows_linux_normalizer();
+        assert_eq!(
+            normalizer
+                .normalize_client_metadata(
+                    r#"{"id":"config","method":"config/read","params":{"cwd":"/workspace","includeLayers":true}}"#
+                )
+                .unwrap(),
+            None
+        );
+        let response = normalizer
+            .normalize_server_metadata(
+                r#"{"id":"config","result":{"config":{"developer_instructions":"leave /home/developer/.codex unchanged","projects":{"/workspace":{"trust_level":"trusted"}}},"layers":[{"name":{"type":"sessionFlags"},"version":"1","config":{}},{"name":{"type":"user","file":"/home/developer/.codex/config.toml"},"version":"2","config":{}}],"origins":{"approval_policy":{"name":{"type":"project","dotCodexFolder":"/workspace/.codex"},"version":"3"}}}}"#,
+            )
+            .unwrap()
+            .unwrap();
+        let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(
+            response["result"]["layers"][1]["name"]["file"],
+            r"C:\project\.spacesuit-remote-linux-root\home\developer\.codex\config.toml"
+        );
+        assert_eq!(
+            response["result"]["origins"]["approval_policy"]["name"]["dotCodexFolder"],
+            r"C:\project\.codex"
+        );
+        assert_eq!(
+            response["result"]["config"]["developer_instructions"],
+            "leave /home/developer/.codex unchanged"
+        );
+        assert_eq!(
+            response["result"]["config"]["projects"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            vec!["/workspace"]
+        );
+    }
+
+    #[test]
+    fn unknown_correlated_path_surface_fails_closed() {
+        let mut normalizer = windows_linux_normalizer();
+        assert_eq!(
+            normalizer
+                .normalize_client_metadata(r#"{"id":8,"method":"future/list","params":{}}"#)
+                .unwrap(),
+            None
+        );
+        let error = normalizer
+            .normalize_server_metadata(r#"{"id":8,"result":{"cwd":"/workspace"}}"#)
+            .unwrap_err();
+        assert_eq!(error.code, CodexErrorCode::Incompatible);
+    }
+
+    #[test]
+    fn cross_platform_paths_require_the_initialize_handshake() {
+        let mut normalizer = PathMetadataNormalizer::new(Path::new(r"C:\project"));
+        let error = normalizer
+            .normalize_client_metadata(
+                r#"{"id":2,"method":"thread/start","params":{"cwd":"C:\\project"}}"#,
+            )
+            .unwrap_err();
+        assert_eq!(error.code, CodexErrorCode::Incompatible);
+    }
+
+    #[test]
+    fn server_paths_remain_opaque_for_a_posix_client() {
+        let mut normalizer = PathMetadataNormalizer::new(Path::new("/host/project"));
+        assert_eq!(
+            normalizer
+                .normalize_client_metadata(
+                    r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-cli","version":"0.150.0"}}}"#,
+                )
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            normalizer
+                .normalize_server_metadata(
+                    r#"{"id":1,"result":{"userAgent":"codex_cli_rs/0.150.0","platformFamily":"unix","platformOs":"linux","codexHome":"/home/developer/.codex"}}"#,
+                )
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            normalizer
+                .normalize_client_metadata(
+                    r#"{"id":2,"method":"thread/start","params":{"cwd":"/workspace"}}"#
+                )
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            normalizer
+                .normalize_server_metadata(r#"{"id":2,"result":{"cwd":"/workspace"}}"#)
+                .unwrap(),
             None
         );
     }

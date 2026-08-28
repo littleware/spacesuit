@@ -10,20 +10,20 @@ From an initialized project, run either form:
 
 ```console
 spacesuit
-spacesuit open
+spacesuit connect
 ```
 
 They are equivalent. Spacesuit creates or reuses the selected environment,
-verifies the exact official Codex native-client/app-server pair and accepted plan, then
-launches the unmodified native Codex TUI. Every model-launched tool runs inside
-the environment.
+verifies its image-owned app-server and accepted plan, checks required behavior
+with the installed official native client, then launches the unmodified native
+Codex TUI. Every model-launched tool runs inside the environment.
 
 ## VS Code beside Codex
 
 Start the environment and open the project’s Dev Container entry point:
 
 ```console
-spacesuit start
+spacesuit launch
 code .
 ```
 
@@ -34,8 +34,9 @@ visible in the other because there is no synchronization layer between them.
 
 ## VS Code without an agent session
 
-The editor workflow does not require Codex to be running. `spacesuit start`
-prepares the same environment and standard Dev Containers attachment path;
+The editor workflow does not require a native Codex client to be attached.
+`spacesuit launch` prepares the same environment, starts its app-server, and
+provides the standard Dev Containers attachment path;
 the editor server, extensions, terminals, tasks, and debugger operate inside
 the managed boundary.
 
@@ -75,8 +76,8 @@ Grant either raw access to the selected host engine or an
 environment-private engine. The plan reports the authority, storage,
 snapshotter, network, and cleanup consequences. Several environments can
 build the same project without colliding when each uses its own private-engine
-resources. Mediated host-engine access is deferred; project-defined or external
-registries remain ordinary project infrastructure.
+resources. Project-defined or external registries remain ordinary project
+infrastructure.
 
 ## Work with Kubernetes
 

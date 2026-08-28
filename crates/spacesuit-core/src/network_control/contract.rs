@@ -514,8 +514,8 @@ pub enum ContainmentDisqualifyingGrant {
     EnforcementAdminCapability,
     UnconfinedOrUnverifiableRuntimeControl,
     WritableEnforcementSurface,
-    UnmediatedHostDevice,
-    UnmediatedControlChannel,
+    UncontrolledHostDevice,
+    UncontrolledControlChannel,
     UngovernedNetworkAttachment,
     BroadExternalTargetAuthority,
 }
@@ -591,6 +591,7 @@ pub struct EffectiveNetworkInput {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DefaultEgress {
+    Allow,
     Deny,
 }
 
@@ -782,7 +783,7 @@ impl LocalSingleContainerTopology {
             Err(NetworkError::new(
                 NetworkErrorCode::SetupHelperUnverifiable,
                 "/topology",
-                "local topology or setup-helper authority is broader than allowed",
+                "local topology or network-setup authority is broader than allowed",
                 true,
             ))
         }

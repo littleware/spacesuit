@@ -12,8 +12,11 @@ use spacesuit_core::{
         ResolvedSchemaVersions, VersionReport, current_timestamp,
     },
 };
+use spacesuit_provider_docker::{
+    DockerFoundationProvider, DockerFoundationRequest, DockerWorkspaceExporter,
+};
 
-use crate::commands::{CommandError, runtime};
+use crate::commands::{CommandError, foundation::ProjectOverrideArguments, runtime};
 
 macro_rules! print_json {
     ($value:expr) => {
@@ -67,7 +70,7 @@ pub struct StatusCommand {
     /// Project configuration used only to select its stable project ID.
     #[arg(
         long,
-        default_value = "spacesuit.yaml",
+        default_value = ".devcontainer/spacesuit.yaml",
         value_parser = super::super::native_path::parse
     )]
     config: PathBuf,
@@ -120,6 +123,8 @@ enum DoctorAction {
     Inspect {
         #[arg(long, value_enum, default_value_t = StatusFormat::Human)]
         format: StatusFormat,
+        #[command(flatten)]
+        selection: OptionalSelection,
     },
     /// Preview the exact typed records in a local diagnostic archive.
     BundlePreview {
@@ -142,8 +147,8 @@ enum DoctorAction {
 impl DoctorCommand {
     pub fn run(self) -> Result<(), HostControlError> {
         match self.action {
-            DoctorAction::Inspect { format } => {
-                let report = doctor_inspection()?;
+            DoctorAction::Inspect { format, selection } => {
+                let report = doctor_inspection(&selection)?;
                 match format {
                     StatusFormat::Human => {
                         println!("doctor verdict={:?}", report.verdict);
@@ -185,7 +190,7 @@ impl DoctorCommand {
 struct OptionalSelection {
     #[arg(
         long,
-        default_value = "spacesuit.yaml",
+        default_value = ".devcontainer/spacesuit.yaml",
         value_parser = super::super::native_path::parse
     )]
     config: PathBuf,
@@ -346,7 +351,7 @@ impl RecoverCommand {
 struct RequiredSelection {
     #[arg(
         long,
-        default_value = "spacesuit.yaml",
+        default_value = ".devcontainer/spacesuit.yaml",
         value_parser = super::super::native_path::parse
     )]
     config: PathBuf,
@@ -360,31 +365,74 @@ struct RequiredSelection {
 pub struct ExportCommand {
     #[command(flatten)]
     selection: RequiredSelection,
-    /// Opaque owner-selected destination resolved by the installed provider.
-    #[arg(long)]
-    destination_handle: String,
+    /// New local archive path; existing files are never overwritten.
+    #[arg(long, value_parser = super::super::native_path::parse)]
+    destination: PathBuf,
 }
 
 impl ExportCommand {
-    pub fn run(self) -> Result<(), HostControlError> {
-        let (_store, state) = selected_state(
+    pub fn run(self) -> Result<(), CommandError> {
+        let (store, mut state) = selected_state(
             &self.selection.config,
             &self.selection.project,
             &self.selection.environment,
         )?;
+        if !matches!(
+            state.lifecycle,
+            LifecycleState::Ready | LifecycleState::Stopped
+        ) {
+            return Err(HostControlError::invalid(
+                "export requires a ready or stopped environment",
+            )
+            .into());
+        }
+        let mut record = runtime::load_docker_operation_record(&store, &state)?;
+        let mut provider = DockerFoundationProvider::new(record.target().clone());
+        let mut inspection_journal =
+            store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+        let inspection = runtime::workspace_response(runtime::invoke_foundation(
+            &mut provider,
+            &mut inspection_journal,
+            "inspect-workspace-export",
+            spacesuit_core::configuration::Digest::of_text("inspect-workspace-export"),
+            DockerFoundationRequest::Inspect(record.resources().clone()),
+        )?)?;
+        let lifecycle = if inspection.running {
+            LifecycleState::Ready
+        } else {
+            LifecycleState::Stopped
+        };
+        record.replace_resources(inspection)?;
+        runtime::persist_docker_operation_state(&store, &mut state, &record, lifecycle)?;
         let plan = state.plan_fingerprint.clone().ok_or_else(|| {
             HostControlError::invalid("export requires the selected environment's accepted plan")
         })?;
-        let _preview = ExportPreview::create(
+        let destination = absolute_path(self.destination)?;
+        let destination_handle = Id::new(format!(
+            "destination-{}",
+            &spacesuit_core::configuration::Digest::of_text(&destination.to_string_lossy())
+                .as_str()[7..39]
+        ))?;
+        let preview = ExportPreview::create(
             OperationScope::Environment {
-                project_id: state.project_id,
-                environment_id: state.environment_id,
+                project_id: state.project_id.clone(),
+                environment_id: state.environment_id.clone(),
             },
             plan,
-            Id::new(self.destination_handle)?,
+            destination_handle,
             &state.resources,
         )?;
-        Err(HostControlError::provider_unavailable())
+        let mut exporter = DockerWorkspaceExporter::new(
+            record.target().clone(),
+            record.resources().clone(),
+            destination,
+        )?;
+        let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+        let receipt = preview
+            .execution(&state.resources, &mut journal)
+            .apply(&mut exporter)?;
+        print_json!(receipt);
+        Ok(())
     }
 }
 
@@ -442,6 +490,7 @@ struct DestructiveArguments {
 fn run_destructive(
     operation: DestructiveOperation,
     arguments: DestructiveArguments,
+    recreate_overrides: Option<ProjectOverrideArguments>,
 ) -> Result<(), CommandError> {
     let (store, mut state) = selected_state(
         &arguments.target.config,
@@ -480,18 +529,61 @@ fn run_destructive(
     if preview.destructive_authorization_id != Id::new(authorization)? {
         return Err(HostControlError::destructive_refused().into());
     }
-    if operation == DestructiveOperation::Remove {
-        let receipt = runtime::remove_docker_environment(
-            &store,
-            &mut state,
-            &preview,
-            &preview.destructive_authorization_id,
-        )?;
-        print_json!(receipt);
-        Ok(())
+    let recreate = if let Some(overrides) = recreate_overrides {
+        let config = absolute_path(arguments.target.config)?;
+        let devcontainer = config.parent().ok_or_else(|| {
+            HostControlError::invalid("recreate configuration has no project directory")
+        })?;
+        if config.file_name().and_then(|name| name.to_str()) != Some("spacesuit.yaml")
+            || devcontainer.file_name().and_then(|name| name.to_str()) != Some(".devcontainer")
+        {
+            return Err(HostControlError::invalid(
+                "recreate requires <project>/.devcontainer/spacesuit.yaml",
+            )
+            .into());
+        }
+        let project_root = devcontainer.parent().ok_or_else(|| {
+            HostControlError::invalid("recreate configuration has no project root")
+        })?;
+        let overrides = overrides.resolve(project_root);
+        let configuration = ConfigurationDocument::from_path_with_overrides(&config, &overrides)?;
+        let record = runtime::load_docker_operation_record(&store, &state)?;
+        if configuration.project_id() != state.project_id.as_str()
+            || configuration.configuration_digest() != record.configuration_digest()
+        {
+            return Err(HostControlError::invalid(
+                "recreate configuration and overrides do not match the selected environment",
+            )
+            .into());
+        }
+        Some((project_root.to_path_buf(), configuration))
     } else {
-        Err(HostControlError::provider_unavailable().into())
+        None
+    };
+    let receipt = runtime::apply_docker_cleanup(
+        &store,
+        &mut state,
+        &preview,
+        &preview.destructive_authorization_id,
+    )?;
+    if let Some((project_root, configuration)) = recreate {
+        let mut active = runtime::activate_persistent_for_project_with_configuration(
+            &project_root,
+            configuration,
+        )?;
+        let codex = active.activate_codex_runtime()?;
+        let app_server = active.start_app_server(codex.runtime_digest.clone())?;
+        print_json!(serde_json::json!({
+            "schema": "spacesuit.recreate/v1",
+            "cleanup": receipt,
+            "environmentId": active.resources.environment_id,
+            "appServerInstanceId": app_server.app_server_instance_id,
+            "codexRelease": codex.release,
+        }));
+    } else {
+        print_json!(receipt);
     }
+    Ok(())
 }
 
 macro_rules! destructive_command {
@@ -504,7 +596,7 @@ macro_rules! destructive_command {
 
         impl $name {
             pub fn run(self) -> Result<(), CommandError> {
-                run_destructive($operation, self.arguments)
+                run_destructive($operation, self.arguments, None)
             }
         }
     };
@@ -512,7 +604,24 @@ macro_rules! destructive_command {
 
 destructive_command!(RemoveCommand, DestructiveOperation::Remove);
 destructive_command!(ResetCommand, DestructiveOperation::Reset);
-destructive_command!(RecreateCommand, DestructiveOperation::Recreate);
+
+#[derive(Clone, Debug, Args)]
+pub struct RecreateCommand {
+    #[command(flatten)]
+    arguments: DestructiveArguments,
+    #[command(flatten)]
+    overrides: ProjectOverrideArguments,
+}
+
+impl RecreateCommand {
+    pub fn run(self) -> Result<(), CommandError> {
+        run_destructive(
+            DestructiveOperation::Recreate,
+            self.arguments,
+            Some(self.overrides),
+        )
+    }
+}
 
 #[derive(Clone, Debug, Args)]
 pub struct GarbageCollectionCommand {
@@ -540,7 +649,7 @@ struct GarbageSelection {
 }
 
 impl GarbageCollectionCommand {
-    pub fn run(self) -> Result<(), HostControlError> {
+    pub fn run(self) -> Result<(), CommandError> {
         let (selection, authorization) = match self.action {
             GarbageAction::Preview(selection) => (selection, None),
             GarbageAction::Apply {
@@ -548,7 +657,7 @@ impl GarbageCollectionCommand {
                 authorization,
             } => (selection, Some(authorization)),
         };
-        let (_store, state) = selected_state(
+        let (store, mut state) = selected_state(
             &selection.target.config,
             &selection.target.project,
             &selection.target.environment,
@@ -565,41 +674,34 @@ impl GarbageCollectionCommand {
         )?;
         if let Some(authorization) = authorization {
             if preview.destructive_authorization_id != Id::new(authorization)? {
-                return Err(HostControlError::destructive_refused());
+                return Err(HostControlError::destructive_refused().into());
             }
-            return Err(HostControlError::provider_unavailable());
+            let receipt = runtime::apply_docker_cleanup(
+                &store,
+                &mut state,
+                &preview,
+                &preview.destructive_authorization_id,
+            )?;
+            print_json!(receipt);
+            return Ok(());
         }
         print_json!(preview);
         Ok(())
     }
 }
 
-#[derive(Clone, Debug, Args)]
-pub struct UpdateCommand {
-    #[command(subcommand)]
-    action: UpdateCliAction,
-}
-
-#[derive(Clone, Debug, Subcommand)]
-enum UpdateCliAction {
-    Preview { release: Option<String> },
-    Apply { release: Option<String> },
-    Rollback { release: Option<String> },
-}
-
-impl UpdateCommand {
-    pub fn run(self) -> Result<(), HostControlError> {
-        let _release = match self.action {
-            UpdateCliAction::Preview { release }
-            | UpdateCliAction::Apply { release }
-            | UpdateCliAction::Rollback { release } => release,
-        };
-        Err(HostControlError::verified_update_unavailable())
-    }
-}
-
-fn doctor_inspection() -> Result<DoctorInspection, HostControlError> {
+fn doctor_inspection(selection: &OptionalSelection) -> Result<DoctorInspection, HostControlError> {
     let version = VersionReport::current()?;
+    let selected = selected_doctor_state(selection)?;
+    let environment = selected
+        .as_ref()
+        .map(|state| {
+            EnvironmentCompatibilityReport::from_state(&version, state, current_timestamp())
+        })
+        .transpose()?;
+    let selected_backend = selected.as_ref().and_then(|state| state.backend.as_ref());
+    let selected_image = selected.as_ref().and_then(|state| state.image.as_ref());
+    let selected_codex = selected.as_ref().and_then(|state| state.codex.as_ref());
     DoctorInspection::new(
         version.product,
         vec![
@@ -627,15 +729,109 @@ fn doctor_inspection() -> Result<DoctorInspection, HostControlError> {
                 CompatibilityVerdict::Compatible,
                 None,
             )?,
-            DoctorCheck::new("selected-backend", CompatibilityVerdict::Unverified, None)?,
+            DoctorCheck::new(
+                "selected-backend",
+                selected_backend
+                    .map(|value| value.verdict)
+                    .unwrap_or(CompatibilityVerdict::Unverified),
+                selected_backend.map(|value| value.evidence.clone()),
+            )?,
+            DoctorCheck::new(
+                "selected-environment",
+                environment
+                    .as_ref()
+                    .map(|value| value.verdict)
+                    .unwrap_or(CompatibilityVerdict::Unverified),
+                None,
+            )?,
+            DoctorCheck::new(
+                "selected-image",
+                selected_image
+                    .map(|value| value.verdict)
+                    .unwrap_or(CompatibilityVerdict::Unverified),
+                selected_image.map(|value| value.evidence.clone()),
+            )?,
             DoctorCheck::new(
                 "selected-codex-pair",
-                CompatibilityVerdict::Unverified,
-                None,
+                selected_codex
+                    .map(|value| value.verdict)
+                    .unwrap_or(CompatibilityVerdict::Unverified),
+                selected_codex.map(|value| value.evidence.clone()),
             )?,
         ],
         current_timestamp(),
     )
+}
+
+fn selected_doctor_state(
+    selection: &OptionalSelection,
+) -> Result<Option<EnvironmentStateRecord>, HostControlError> {
+    if selection.environment.is_some() {
+        return selected_state(
+            &selection.config,
+            &selection.project,
+            &selection.environment,
+        )
+        .map(|(_, state)| Some(state));
+    }
+    if selection.config.is_file() {
+        let (_, matches) = states_matching_configuration(&selection.config, &selection.project)?;
+        return match matches.as_slice() {
+            [only] => Ok(Some(only.clone())),
+            [] => Ok(None),
+            _ => Err(HostControlError::invalid(
+                "more than one environment matches the selected configuration; select --environment",
+            )),
+        };
+    }
+    let Some(project) = &selection.project else {
+        return Ok(None);
+    };
+    let project_id = Id::new(project)?;
+    let store = OperationsStore::for_current_user()?;
+    match store.environment_ids(&project_id)?.as_slice() {
+        [only] => store.read_environment(&project_id, only),
+        [] => Ok(None),
+        _ => Err(HostControlError::invalid(
+            "doctor requires --environment when more than one environment is recorded",
+        )),
+    }
+}
+
+pub(super) fn states_matching_configuration(
+    config: &PathBuf,
+    project: &Option<String>,
+) -> Result<(OperationsStore, Vec<EnvironmentStateRecord>), HostControlError> {
+    let configuration = ConfigurationDocument::from_path(config).map_err(|_| {
+        HostControlError::invalid("operation could not read a valid selected project configuration")
+    })?;
+    let project_id = Id::new(configuration.project_id())?;
+    if let Some(selected) = project
+        && Id::new(selected)? != project_id
+    {
+        return Err(HostControlError::invalid(
+            "selected project does not match its configuration",
+        ));
+    }
+    let store = OperationsStore::for_current_user()?;
+    let mut matches = Vec::new();
+    for environment_id in store.environment_ids(&project_id)? {
+        let Some(state) = store.read_environment(&project_id, &environment_id)? else {
+            continue;
+        };
+        if state
+            .image
+            .as_ref()
+            .is_none_or(|image| image.evidence.record_type.as_str() != "docker-operation-record")
+        {
+            continue;
+        }
+        let record = runtime::load_docker_operation_record(&store, &state)?;
+        if record.configuration_digest() == configuration.configuration_digest() {
+            matches.push(state);
+        }
+    }
+    Ok((store, matches))
 }
 
 fn diagnostic_snapshot(
@@ -644,13 +840,8 @@ fn diagnostic_snapshot(
     let version = VersionReport::current()?;
     let mut snapshot = DiagnosticSnapshot::new();
     snapshot.add_version(&version)?;
-    snapshot.add_doctor(&doctor_inspection()?)?;
-    if selection.project.is_some() || selection.environment.is_some() {
-        let (_store, state) = selected_state(
-            &selection.config,
-            &selection.project,
-            &selection.environment,
-        )?;
+    snapshot.add_doctor(&doctor_inspection(selection)?)?;
+    if let Some(state) = selected_doctor_state(selection)? {
         let report =
             EnvironmentCompatibilityReport::from_state(&version, &state, current_timestamp())?;
         snapshot.add_environment(&report)?;
@@ -762,7 +953,25 @@ mod tests {
     }
 
     #[test]
-    fn export_requires_an_explicit_opaque_destination_handle() {
+    fn doctor_accepts_project_and_environment_selection() {
+        assert!(
+            Cli::try_parse_from([
+                "spacesuit",
+                "doctor",
+                "inspect",
+                "--project",
+                "project-1",
+                "--environment",
+                "environment-1",
+                "--format",
+                "json",
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn export_requires_an_explicit_destination() {
         assert!(
             Cli::try_parse_from([
                 "spacesuit",
@@ -771,8 +980,8 @@ mod tests {
                 "project-1",
                 "--environment",
                 "environment-1",
-                "--destination-handle",
-                "owner-destination-1",
+                "--destination",
+                "workspace.tar",
             ])
             .is_ok()
         );

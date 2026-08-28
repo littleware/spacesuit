@@ -10,8 +10,8 @@ healthier.
 | Command | Scope | Answers |
 | --- | --- | --- |
 | `spacesuit --version` | Global | What product/build and contract-schema versions does this binary support? |
-| `spacesuit doctor inspect` | Global, project, or environment | Can this native host, runtime, architecture, path setup, Codex pair, and target support the request? |
-| `spacesuit status` | Environment | What exact product/backend/image/Codex/session compatibility is observed now? |
+| `spacesuit doctor inspect` | Global, project, or environment | Are the local operations stores usable, and what compatibility facts are recorded for the selected environment? |
+| `spacesuit status` | Environment | What product/backend/image/Codex/session compatibility is recorded for this environment? |
 | `spacesuit policy` | Project or environment | What authority was requested, effective, realized, verified, suppressed, or left as residual risk? |
 | `spacesuit radio status` | Global | Is the opt-in connector, pairing, binding, queue, spool, app-server transport, controller lease, and reconciliation path healthy? |
 
@@ -21,37 +21,25 @@ null or unverified rather than guessed.
 
 ## Doctor inspection
 
+With no selectors, Doctor uses `.devcontainer/spacesuit.yaml` when it exists
+and selects the recorded environment whose accepted configuration digest
+matches that file. Use `--project` and `--environment` to inspect another
+record explicitly. If no matching environment exists, environment-specific
+facts remain `unverified`; Doctor does not create or alter one.
+
 Doctor reports:
 
-- native host OS/build/architecture and supported release-manifest window;
-- selected Docker product, exact context, engine API, rootless/rootful facts,
-  storage driver, snapshotter, file sharing, sockets or named pipes;
-- one-primary-container topology, closed provider admission, pinned setup-helper
-  compatibility, departed-helper and dropped-handle proof, namespace-scoped
-  kernel-policy inspection, and workload denial of policy administration;
-- native host policy DNS and pass-through gateway health, with hostname versus
-  explicit IP/CIDR route realization;
-- required Linux image architecture, digest, SBOM, provenance, and scan facts;
-- official native Codex client/Linux app-server, public app-server contract,
-  Radio backend exec/attach standard-input/output, and optional Remote raw
-  tunnel and WebSocket compatibility;
-- filesystem, drive, UNC, symlink, junction/reparse, case, permission, and
-  capacity constraints;
-- projection-source availability without reading or displaying secret values;
-- configured kubeconfig source availability and loopback-rewrite inputs; and
-- update, state, journal, and migration compatibility.
+- the running Spacesuit product build and native target;
+- access to the local operations-state and bounded-log stores;
+- the local-only diagnostic-bundle invariant; and
+- recorded backend, image, Codex-pair, and aggregate compatibility for the
+  selected environment, including available typed evidence references.
 
-For engine authority, Doctor distinguishes explicit denial, an unrestricted
-raw endpoint, and a deferred mediated request. The current provider reports
-mediated as unsupported; it never reports it containment-eligible. A raw
-endpoint is expanded authority and voids verified policy containment.
-
-Failures are specific: an unreachable Docker Desktop Linux context, mismatched
-engine endpoint, unavailable image platform, stale provider observation, or
-unverifiable denial is not collapsed into a generic runtime warning. Doctor
-does not start an engine, switch a context, install software, access a
-credential, or contact Slack unless the selected Radio status operation owns
-that provider check.
+Doctor does not contact Docker, Codex, a credential provider, Kubernetes, or
+Slack to turn missing facts into success. Use `spacesuit policy` for a fresh
+read-only Docker authority inspection, `spacesuit status` for the selected
+record, and the owning launch/connect/Radio operation for its live preflight.
+Unavailable facts remain `unverified` rather than being guessed.
 
 ## Environment compatibility
 
@@ -68,17 +56,6 @@ Any incompatible required component wins. Otherwise, a missing or unverified
 required plan/backend/image/Codex fact makes the aggregate `unverified`. Only
 complete matching compatible required facts yield `compatible`. A null session
 means no active session and does not by itself change the aggregate.
-
-Human status may additionally summarize environment lifecycle, services,
-locks, leases, current work, enforcement state, and external-target receipts,
-but it is rendered from the same typed records. Stale receipts never become
-current success.
-
-For a restricted local environment, status also proves exactly one persistent
-primary environment container, zero persistent policy-control sidecars, the
-departed setup helper, immutable kernel-policy identity, native host DNS and
-gateway health, and closed admission after any namespace recreation. An
-unprovable required provider cell is `incompatible`, not a warning.
 
 ## Policy view
 
@@ -112,9 +89,9 @@ whose key is not included in the bundle.
 
 ## Logs
 
-`spacesuit logs` reads bounded controller and lifecycle records. Streaming uses
-the separate `follow` operation and remains bounded; dropped-record counters
-stay visible when a consumer cannot keep up.
+`spacesuit logs` reads a bounded snapshot of controller and lifecycle records;
+v1 does not retain a separate streaming follow service. Dropped-record
+counters stay visible when writers cannot retain another eligible record.
 
 Logs exclude prompts, app-server payloads, model output, Slack content,
 credential values, user files, and raw host-private paths. Active segments

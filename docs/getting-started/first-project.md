@@ -14,10 +14,10 @@ local runtime.
 spacesuit doctor inspect
 ```
 
-Doctor reports the native platform, runtime and context, filesystem behavior,
-Codex compatibility facts, credential prerequisites, available target
-adapters, and any blocking condition. It does not create resources or read
-secret values.
+Doctor reports the native Spacesuit build, local state/log-store health, and
+any compatibility facts already recorded for this project. Before the first
+launch, environment-specific facts are expected to be `unverified`. It does
+not create resources or read secret values.
 
 See [macOS](macos.md), [Windows](windows.md), and the [platform
 matrix](../reference/platform-matrix.md).
@@ -30,28 +30,27 @@ From the project’s host control directory:
 spacesuit init
 ```
 
-Initialization previews its complete file manifest, then atomically writes one
-minimal, strictly valid `spacesuit.yaml` and no extension or integration file.
-It refuses every existing or conflicting destination, including symlink and
-reparse-point targets. It does not inspect a backend, create an environment,
-resolve credentials, or start Codex.
+Initialization previews its complete file manifest, then atomically writes
+exactly `.devcontainer/spacesuit.yaml` and
+`.devcontainer/devcontainer.json`. It refuses every existing or conflicting
+destination, including symlink and reparse-point targets. It does not inspect a
+backend, create an environment, resolve credentials, or start Codex.
 
 Existing files are never silently replaced, and no secret value is written to
 a generated project file.
 
 The generated contract visibly selects raw access to the selected host container
 engine. This provides the convenient default for projects that need ordinary
-Docker tooling, but it is a broad grant. Before opening the environment,
-review that decision in the preview and in `spacesuit policy`. To use the
-strict boundary instead, set `capabilities.engines.enabled: false`, set
-`capabilities.engines.host.access: deny`, and remove the host endpoint.
+Docker tooling, but it is a broad grant. Before launching the environment,
+review that decision in the preview and in `spacesuit policy`. To remove host
+engine access, set `engine.host: deny`. Strong network control is separately
+enabled with `network.mode: default-deny`.
 
 ## 3. Choose the managed workspace
 
 A local-only workspace starts as an empty managed Git repository:
 
 ```yaml
-# Schema 1 excerpt: $defs/WorkspaceConfiguration
 workspace:
   mode: local-only
 ```
@@ -59,18 +58,15 @@ workspace:
 A remote workspace names one exact remote and optional ref:
 
 ```yaml
-# Schema 1 excerpt: $defs/WorkspaceConfiguration
 workspace:
   mode: remote
   repository:
-    remote:
-      kind: ssh
-      url: git@github.com:acme/api.git
-  ref:
-    kind: branch
-    value: main
-  submodules: false
-  lfs: false
+    url: git@github.com:acme/api.git
+    ref: branch:main
+    shallow: true
+    depth: 1
+    submodules: false
+    lfs: false
 ```
 
 Supported ref kinds are `branch`, `tag`, `commit`, `remote-ref`, and
@@ -87,18 +83,19 @@ environments when several revisions must exist at once.
 ## 4. Define the workstation
 
 The project contract selects the backend, exact image or reproducible build,
-supported Linux platforms, runtime user and init, resource limits, tools,
-hooks, caches, services, capabilities, durability, and concurrency.
+runtime user, resource limits, project inputs, network posture, engine access,
+GPU access, and optional Radio configuration. Project tools and editor
+customization remain in the ordinary Dockerfile and Dev Containers files.
 
-The checked [minimal configuration](../examples/spacesuit.minimal.yaml) is a
-complete schema-valid starting point. Replace its example image reference and
-digest with an artifact that contains the official matching Codex app-server
-and your project tools. On macOS with OrbStack, select `product: orbstack` and
-the explicit OrbStack context instead of Docker Desktop.
+The generated `.devcontainer/spacesuit.yaml` is the project configuration. The
+checked [commented example](../../.devcontainer/spacesuit.example.yaml) is the
+complete option reference. Select either a verified prebuilt Spacesuit image or
+a project Dockerfile derived from it; the selected image already contains the
+official Codex app-server. On macOS with OrbStack, select `product: orbstack`
+and the explicit OrbStack context instead of Docker Desktop.
 
-The image contract verifies its digest, platform set, SBOM, provenance, and
-vulnerability evidence before use. Runtime resources use exact milli-CPU and
-byte values rather than unit-bearing strings.
+Release images are verified before use. Runtime resources use exact milli-CPU
+and byte values rather than unit-bearing strings.
 
 See [custom environments](../guides/custom-environment.md) and [configuration
 reference](../reference/configuration.md).
@@ -116,17 +113,12 @@ Start with no more authority than the project needs:
 - deliver credentials through typed file, environment, standard input,
   forwarding, credential-manager, generated, or approved command-backed
   channels with explicit consumer and lifetime;
-- list exact DNS, egress, ingress, host-service, engine, device, privilege,
-  and external-target grants; and
-- name any cache import or service-network sharing explicitly.
+- list exact DNS, egress, ingress, host-service, engine, and GPU grants.
 
 Credentials do not create routes. Routes do not create credentials. Dev
-Container or Compose metadata cannot add either. Host-engine access remains an
-explicit `raw`, `mediated`, or `deny` decision whenever the engine subtree is
-active. The initialization template authors `raw` for the selected backend;
-strict projects author `deny`. Spacesuit never turns backend availability alone
-into an engine grant. `mediated` is reserved but rejected by the current
-provider before mutation or credential release.
+Container or Compose metadata cannot add either. Host-engine access is an
+explicit `raw` or `deny` decision. The initialization template authors `raw`
+for the selected backend; strict projects author `deny`.
 
 ## 6. Review the effective policy
 
@@ -137,20 +129,19 @@ spacesuit policy
 Policy resolution is read-only. Review:
 
 - project, workspace source, exact ref and commit, environment, and backend;
-- image/build identity and Linux platforms;
+- image/build identity;
 - configured, effective, suppressed, denied, unsupported, and unverified
   capability values;
 - exact inputs, credential consumers, routes, ports, engines, devices,
   privilege, and external targets;
-- durability, sharing, ownership, and collision decisions;
+- durability, ownership, and collision decisions;
 - required allow and denial probes; and
 - the final redacted plan fingerprint.
 
 Secret values and private file contents never appear in the plan.
 
 For a restricted plan, the preview identifies one persistent primary project
-environment container and no persistent controller, firewall, DNS, gateway, or
-engine mediation sidecar container. At start, a pinned short-lived setup helper
+environment container. At start, a pinned short-lived setup instance
 installs and proves namespace-scoped kernel policy while project execution and
 credentials remain blocked, then drops every handle, exits, and is removed.
 Policy DNS and hostname pass-through routing remain native host-controller
@@ -158,7 +149,7 @@ components. A required provider cell that cannot prove this sequence fails.
 
 An explicit raw host-engine grant changes the result to expanded authority and
 voids verified policy containment. Use denial when that containment verdict
-matters in the current product cut; mediated access is deferred.
+matters.
 
 ## 7. Open Codex
 
@@ -166,9 +157,9 @@ matters in the current product cut; mediated access is deferred.
 spacesuit
 ```
 
-Bare `spacesuit` and `spacesuit open` are identical. Spacesuit creates or
-reuses the environment, verifies realized state and the exact official Codex
-client/app-server pair, then launches the unmodified native Codex Remote TUI.
+Bare `spacesuit` and `spacesuit connect` are identical. Spacesuit creates or
+reuses the environment and app-server, verifies realized state and its
+image-owned Codex runtime, then launches the unmodified native Codex client.
 The app-server and every model-launched process run inside the environment;
 there is no host fallback. Only while Remote is enabled, an authenticated
 controller-owned backend raw tunnel exposes the app-server WebSocket on host
@@ -186,7 +177,7 @@ Start or reuse the environment, open the host control directory, and choose
 **Dev Containers: Reopen in Container**:
 
 ```console
-spacesuit start
+spacesuit launch
 code .
 ```
 
@@ -198,7 +189,7 @@ the accepted plan.
 
 ## 9. Add Radio
 
-Set `capabilities.radio.enabled: true`, create the workspace-local Slack app,
+Set `radio.enabled: true`, create the workspace-local Slack app,
 and complete the local enable, start, pairing, and binding sequence in [Radio
 and Slack](../guides/radio-and-slack.md).
 
@@ -222,7 +213,7 @@ Useful operations include:
 spacesuit status --format json
 spacesuit logs
 spacesuit stop
-spacesuit checkpoint
+spacesuit export --destination workspace-backup.tar
 spacesuit recover inspect
 ```
 

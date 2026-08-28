@@ -11,9 +11,7 @@ use spacesuit_core::{
     configuration::{ConfigurationDocument, ConfiguredSecretValue, Digest},
     host_control::HostControlErrorCode,
 };
-use spacesuit_provider_docker::{
-    AppServerProcess, DockerFoundationProvider, DockerHostArchitecture,
-};
+use spacesuit_provider_docker::{AppServerProcess, DockerHostArchitecture};
 use spacesuit_radio::{
     AcceptedDriverCompatibility, ContentKeyStore, ControllerLease, ControllerRole,
     DriverArchitecture, EncryptedSpool, LocalBindingTarget, MappedAttachmentResolver,
@@ -21,7 +19,7 @@ use spacesuit_radio::{
     RadioBinding, RadioController, RadioCore, RadioError, RadioErrorCode, RadioHostConfiguration,
     RadioId, RadioService, RadioServiceStep, RadioSetupStore, RadioStateStore, RadioTimestamp,
     RadioUninstallInventory, RadioUninstallScope, SlackConnection, SlackCredentialStore,
-    SlackCredentials, SlackPairingPoll, SlackTransport, accepted_g1r_compatibility,
+    SlackCredentials, SlackPairingPoll, SlackTransport, accepted_driver_compatibility,
 };
 
 use super::{CommandError, radio_autostart, runtime};
@@ -442,12 +440,13 @@ fn pair_begin() -> Result<(), RadioError> {
 
 impl EnableCommand {
     fn run(self) -> Result<(), CommandError> {
-        let configuration = ConfigurationDocument::from_path(Path::new("spacesuit.yaml"))?;
+        let configuration =
+            ConfigurationDocument::from_path(Path::new(".devcontainer/spacesuit.yaml"))?;
         if !configuration.radio_enabled() {
             return Err(RadioError::new(
                 RadioErrorCode::Disabled,
                 false,
-                "capabilities.radio.enabled is not true in spacesuit.yaml",
+                "capabilities.radio.enabled is not true in .devcontainer/spacesuit.yaml",
             )
             .into());
         }
@@ -455,7 +454,7 @@ impl EnableCommand {
             RadioError::new(
                 RadioErrorCode::InvalidState,
                 false,
-                "capabilities.radio.slack credentials are absent from spacesuit.yaml",
+                "capabilities.radio.slack credentials are absent from .devcontainer/spacesuit.yaml",
             )
         })?;
         let credentials = SlackCredentials::new(
@@ -767,12 +766,12 @@ fn prepare_radio_runtime() -> Result<PreparedRadioRuntime, CommandError> {
         return Err(RadioError::new(
             RadioErrorCode::Disabled,
             false,
-            "capabilities.radio.enabled is not true in spacesuit.yaml",
+            "capabilities.radio.enabled is not true in .devcontainer/spacesuit.yaml",
         )
         .into());
     }
-    let installed = active.install_codex()?;
-    finish_radio_runtime(active, installed.release, installed.runtime_digest)
+    let runtime = active.activate_codex_runtime()?;
+    finish_radio_runtime(active, runtime.release, runtime.runtime_digest)
 }
 
 fn restore_radio_runtime(
@@ -816,7 +815,7 @@ fn finish_radio_runtime(
         DockerHostArchitecture::Amd64 => DriverArchitecture::LinuxAmd64,
         DockerHostArchitecture::Arm64 => DriverArchitecture::LinuxArm64,
     };
-    let compatibility = accepted_g1r_compatibility(&release, &runtime_digest, architecture)?;
+    let compatibility = accepted_driver_compatibility(&release, &runtime_digest, architecture)?;
     let compatibility_digest = compatibility.digest()?;
     let process = active.start_app_server(runtime_digest)?;
     let target = LocalBindingTarget {
@@ -859,7 +858,7 @@ fn run_bound_service(generation: u64, process_id: u32) -> Result<(), CommandErro
         )
     })?;
     let PreparedRadioRuntime {
-        active,
+        mut active,
         compatibility,
         process,
         target,
@@ -884,9 +883,8 @@ fn run_bound_service(generation: u64, process_id: u32) -> Result<(), CommandErro
     let binding_id = core.binding().binding_id.clone();
     let content_key_store = OsContentKeyStore::new(&binding_id)?;
     let spool = EncryptedSpool::open(controller_root.join("spool"), &content_key_store, true)?;
-    let driver_provider = DockerFoundationProvider::new(active.provider.target().clone());
     let driver = NativeCodexDriver::connect_docker(
-        driver_provider,
+        active.take_session_provider(),
         active.resources.clone(),
         process,
         compatibility,

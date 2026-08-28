@@ -1,14 +1,13 @@
 # Capability model
 
-`spacesuit.yaml` is the only input that can grant authority. A command-line
-selector chooses an operation or environment; it cannot add a filesystem,
-credential, network, engine, privilege, device, identity, sharing, or Radio
-grant. Provider defaults cannot add one either.
+`.devcontainer/spacesuit.yaml` and its explicit typed invocation overrides
+are the only owner inputs that can grant authority. Environment values grant
+only when that configuration names them. Images, Dev Containers metadata,
+provider defaults, Slack messages, and model output cannot add authority.
 
-Capabilities form one closed hierarchy. Disabling an ancestor suppresses all
-of its descendants, even when a descendant remains visibly configured. The
-compiler preserves that authored intent and its suppressing ancestor in the
-redacted plan, but emits no provider effect for the dormant descendant.
+The simple project sections compile into one closed internal capability plan.
+The internal hierarchy is not another user configuration surface. Disabled or
+omitted project choices produce no provider effect.
 
 ## From request to observed reality
 
@@ -31,22 +30,21 @@ resource mutation or credential delivery. A requested denial alone is never
 reported as an enforced denial.
 
 Sensitive provider facts use typed forms. Host engine access remains exactly
-`deny`, closed native `mediated`, or `raw`; a private engine separately records
+`deny` or `raw`; a private engine separately records
 daemon mode, storage driver, active-or-null snapshotter, and exact privilege
 requirements. Privileged mode, no-new-privileges, Linux capabilities,
 seccomp, user and host namespaces, dedicated `SYS_PTRACE`, and GPU selection
 remain independent leaves. Generic device or capability fields cannot stand
 in for them, and raw GPU device identities do not enter public output.
 
-Mediated host-engine access and GPU assignment are contract reservations only
-in this product cut. The current provider rejects their nonempty selection
-before mutation or credentials. Spacesuit does not own or operate registries;
-projects may use external registries or define project-local registry services.
+The current provider realizes explicit NVIDIA GPU grants on Docker Desktop for
+Windows and verifies the resulting device request exactly. Other GPU vendors,
+runtimes, and platforms remain unsupported and fail before project mutation or
+credential release. Spacesuit does not own or operate registries; projects may
+use external registries or define project-local registry services.
 
 Raw host-engine access is intentionally reported as expanded
-host-administrative authority. Closed mediation must prove that raw transports
-and Docker-compatible APIs are unreachable and that each child is validated
-and enrolled before it starts. Denial carries no endpoint and never falls back
+host-administrative authority. Denial carries no endpoint and never falls back
 to a private engine or alternate control channel.
 
 ## Safe changes

@@ -1,36 +1,28 @@
 # Codex boundary
 
-Spacesuit uses the official Codex client and environment-side app-server as a
-matched pair. It supplies the execution boundary around them without becoming
-a replacement client, authentication service, model gateway, or private
-protocol implementation.
+Spacesuit uses an official native Codex client with the official app-server
+baked into the selected environment image. It supplies the execution boundary
+around them without becoming a replacement client, authentication service,
+model gateway, or private protocol implementation.
 
-## Exact release pairs
+## Image-owned runtime and compatible clients
 
-`codex.version` accepts `latest` or one exact semantic version. A range,
-partial version, channel alias, or `v`-prefixed value is rejected before
-discovery.
+Verified immutable image metadata is the sole authority for the Linux Codex
+release, digest, architecture, and protocol/schema identity. Selecting a
+different project image selects a different environment Codex release.
 
-For each start or open, Spacesuit resolves exactly once:
+`spacesuit connect` discovers the official native Codex client already
+installed through the user's normal Windows or macOS channel. Spacesuit records
+the independently observed client and server identities, but equal version
+strings are neither required nor sufficient. Upstream initialization and the
+required Spacesuit operation set determine whether the combination is
+compatible.
 
-- the official native client for the host operating system and architecture;
-- the official Linux Codex app-server for the environment architecture;
-- verified artifact identities and digests; and
-- compatibility evidence for that exact pair and scenario corpus.
-
-The client and app-server must report the same release and compatible
-architecture. Evidence for another release, platform, architecture, or test
-corpus cannot be attached to the session.
-
-With an exact pin, a verified private cache can survive a metadata outage.
-`latest` is an explicit rolling-version policy: Spacesuit resolves the current
-official latest release on every new session and acquires the matching native
-and Linux artifacts when needed. During a transient discovery outage it may
-use only the most recent exact pair that previously passed integrity,
-equality, compatibility, and the accepted scenario corpus, with a prominent
-stale-discovery warning and the concrete version. If discovery succeeds and a
-newer release is known but incompatible or unverifiable, `latest` fails rather
-than silently choosing the older cache.
+Ordinary launch and connection perform no Codex release lookup, runtime
+installation, native-client download, native-client hashing, or second
+native-client cache. Environment Codex updates arrive only through a verified
+image update; native clients stay current through their normal platform update
+channel. Neither can hot-swap a running thread.
 
 ## Transport
 
@@ -77,19 +69,20 @@ Official Codex Remote owns the full-fidelity terminal experience. Spacesuit
 preserves new and resumed threads, forks, reconnect, interruption, concurrent
 sessions, approvals, questions, attachments, slash commands, status lines,
 MCP, skills, hooks, Git, search, and subagents to the extent the accepted exact
-release exposes them through its supported Remote and app-server surfaces.
+client/runtime combination exposes them through its supported Remote and
+app-server surfaces.
 
 Clipboard images, dragged files, and path attachments use the official native
 client behavior. When the client transfers attachment bytes through the
 official connection, Spacesuit treats those bytes as private session data; it
 does not create a general host mount or copy them into controller logs. The
 complete attachment and terminal-resize corpus is qualified for every supported
-native-client/Linux-app-server pair. A release whose attachment behavior requires
+native-client/Linux-runtime combination. A combination whose attachment behavior requires
 an unconfigured host path or a host-side tool is incompatible rather than
 quietly reduced.
 
 Unknown Codex arguments pass through byte-for-byte unless they conflict with a
-protected endpoint/version/cwd field or a documented compatibility rule.
+protected endpoint/cwd field or a documented compatibility rule.
 Spacesuit does not grow a second parser for the Codex command surface.
 
 ## Headless interaction
@@ -111,7 +104,7 @@ app-server inside the selected environment. It starts or resumes the bound
 thread, streams bounded progress and final output, and invokes accepted
 steering and interruption methods. Native inner approval is a required G1R
 capability and stays inside the frozen outer plan. Experimental
-`requestUserInput` questions are represented only when the exact pinned release
+`requestUserInput` questions are represented only when the image-owned app-server
 advertises the operation and its G1R fixtures pass. With Remote disabled, this
 uses the app-server standard-input/output transport and opens no listener.
 
@@ -138,8 +131,9 @@ the Remote TUI disconnects before Radio becomes controller.
 ## Failure behavior
 
 - A corrupt or unverifiable artifact is discarded and never executed.
-- A compatibility mismatch does not retry another version silently.
-- Ordinary transport loss may reconnect the same exact pair and thread.
+- A compatibility mismatch does not download or retry another client or
+  runtime silently.
+- Ordinary transport loss may reconnect the same app-server and thread.
 - Radio-only recovery never creates a Remote listener, and Remote loss does not
   destroy the canonical app-server thread.
 - Enforcement loss disconnects immediately and blocks reconnect until the

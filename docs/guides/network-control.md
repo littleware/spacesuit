@@ -17,20 +17,20 @@ its required positive and negative probes pass.
 ## Ordinary local topology
 
 The ordinary restricted local realization has one persistent primary project
-environment container. It has no persistent controller, firewall, DNS,
-gateway, or engine mediation sidecar container.
+environment container.
 
-The runtime creates the primary container behind closed admission. A pinned
-short-lived setup helper joins its network namespace with only the authority
+The runtime creates the primary container behind closed admission. A
+short-lived setup instance of the selected project image joins its network namespace with only the authority
 needed to install the complete IPv4, IPv6, DNS, ingress, egress, and anti-spoof
 kernel program. It verifies the realized policy, drops every handle, exits,
 and is removed before Codex, project code, or credentials are admitted. The
 environment receives no `NET_ADMIN`, `NET_RAW`, BPF, `SYS_ADMIN`,
 namespace-entry authority, TUN/TAP device, raw host-engine endpoint, writable
-enforcement state, or inherited helper handle.
+enforcement state, or inherited setup handle.
 
-Policy-aware DNS and any pass-through gateway are bounded native host
-controller components or provider-plane facilities. They are not containers
+Policy-aware DNS, any pass-through gateway, admission health, and the protected
+Remote tunnel are owned by one bounded per-project native controller process.
+They are not containers
 in the project environment. A restart or recreated network namespace returns
 to closed admission and repeats the setup and proof transaction. A required
 provider cell that cannot realize and independently prove this design fails;
@@ -47,59 +47,32 @@ family mismatches, invalid prefixes, and CIDRs with host bits are rejected
 before provider or credential I/O.
 
 ```yaml
-# Schema 1 excerpt: $defs/CapabilitiesTree
-capabilities:
-  enabled: true
-  network:
-    enabled: true
-    dns:
-      enabled: true
-      servers:
-        - family: ipv4
-          address: 1.1.1.1
-    egress:
-      enabled: true
-      default: deny
-      routes:
-        - id: npm-registry
-          destination:
-            kind: dns-name
-            value: registry.npmjs.org
-          protocols: [tcp]
-          ports: [443]
-        - id: development-api
-          destination:
-            kind: cidr
-            network:
-              family: ipv4
-              address: 203.0.113.0
-              prefixLength: 24
-          protocols: [tcp]
-          ports: [443]
-    ingress:
-      enabled: true
-      publications:
-        - id: web-loopback
-          service: web
-          protocol: tcp
-          environmentPort: 3000
-          hostAddress:
-            family: ipv4
-            address: 127.0.0.1
-          bindScope: loopback
-  engines:
-    enabled: false
-    host:
-      access: deny
+network:
+  mode: default-deny
+  dns_servers: [1.1.1.1]
+  egress:
+    - destination: registry.npmjs.org
+      protocols: [tcp]
+      ports: [443]
+    - destination: 203.0.113.0/24
+      protocols: [tcp]
+      ports: [443]
+  ingress:
+    - container_port: 3000
+      host_address: 127.0.0.1
+      protocol: tcp
+      public: false
+
+engine:
+  host: deny
 ```
 
-The egress routes allow TCP port 443 to the named DNS destination through the
-native policy gateway and directly to the explicit CIDR; DNS is limited to the
-native policy resolver and its configured upstream. The `web` service is
-published only on host loopback. Because `hostPort` is omitted, Spacesuit
+The egress routes allow TCP port 443 to the named DNS destination and explicit
+CIDR; DNS is limited to the configured upstream. The container port is
+published only on host loopback. Because `host_port` is omitted, Spacesuit
 allocates a collision-safe port and reports it in status. A non-loopback
-publication must set `bindScope: non-loopback` and `publicAcknowledged: true`;
-Dev Container or Compose port metadata cannot substitute for that grant.
+publication must set `public: true`; Dev Container or Compose port metadata
+cannot substitute for that grant.
 
 Every hostname grant traverses the native pass-through policy gateway so
 shared addresses, rebinding, expiry, and controller loss cannot turn a stale
@@ -194,11 +167,10 @@ proven paused or stopped, `stopped` only when all are proven stopped, and
 keeps gates closed until the same plan fingerprint has stabilized enforcement,
 fresh realized-state inspection, and the complete required probe suite.
 
-Use `spacesuit policy` to find the exact requested and effective rule,
-`spacesuit status --format json` for enforcement and origin facts, and
-`spacesuit doctor inspect` for backend prerequisites. A denied connection is
-not repaired by silently adding general egress, disabling TLS verification, or
-turning off enforcement.
+Use `spacesuit policy` to inspect exact requested, effective, realized, and
+verified authority, and `spacesuit status --format json` for recorded
+environment compatibility. A denied connection is not repaired by silently
+adding general egress, disabling TLS verification, or turning off enforcement.
 
 See [capabilities and authority](../concepts/capabilities-and-authority.md),
 [host integration](host-integration.md), and

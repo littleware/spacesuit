@@ -22,15 +22,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-manifest="$scratch/image-compatibility-manifest.json"
-cat >"$manifest" <<'JSON'
-{"contractVersion":"spacesuit.image-compatibility/v1","imageReference":"ghcr.io/example/spacesuit","imageDigest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","platforms":["linux/amd64","linux/arm64"],"verificationEvidenceDigest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","authenticityBinding":"signed-installed-binary"}
-JSON
-
 if bash "$repository/packaging/macos/package.sh" \
-  --output-directory "$scratch/rejected" \
-  --image-compatibility-manifest "$manifest" \
-  --codex-version 0.149.0 >/dev/null 2>&1; then
+  --output-directory "$scratch/rejected" >/dev/null 2>&1; then
   fail 'packaging without release trust or explicit precheck mode was accepted'
 fi
 [[ ! -e $scratch/rejected ]] || fail 'rejected packaging mutated the output path'
@@ -38,8 +31,6 @@ fi
 touch "$dirty_probe"
 if bash "$repository/packaging/macos/package.sh" \
   --output-directory "$scratch/rejected-dirty" \
-  --image-compatibility-manifest "$manifest" \
-  --codex-version 0.149.0 \
   --unsigned-precheck >/dev/null 2>&1; then
   fail 'packaging from a dirty source tree was accepted'
 fi
@@ -48,8 +39,6 @@ rm -f "$dirty_probe"
 
 package_json=$(bash "$repository/packaging/macos/package.sh" \
   --output-directory "$scratch/dist" \
-  --image-compatibility-manifest "$manifest" \
-  --codex-version 0.149.0 \
   --unsigned-precheck)
 
 read_json() {

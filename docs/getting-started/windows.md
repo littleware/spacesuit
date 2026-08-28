@@ -11,8 +11,8 @@ boundary and is not treated as native Windows behavior.
 - A supported Windows 10 x64 release.
 - Docker Desktop configured for Linux containers and an explicit context.
 - Supported virtualization, file sharing, networking, and storage settings.
-- For the native Codex path, the official Codex client or permission for
-  Spacesuit to acquire the selected verified release.
+- For the native Codex path, the official Codex client installed and available
+  on `PATH`.
 - For the editor path, VS Code and the Dev Containers extension.
 - Access to configured Git remotes, registries, package sources, and external
   targets.
@@ -43,20 +43,23 @@ a host path.
 
 1. Verify the release ZIP against its `.sha256` file and release signature,
    extract it, and run `spacesuit-setup.exe install`.
-2. Add the installed `bin` directory to your user PATH by your normal PATH
-   management and explicitly import `completions/spacesuit.ps1` from your
-   PowerShell profile if completion is wanted. Setup never edits either one.
+2. Open a new terminal. Setup adds the installed `bin` directory to the
+   current-user PATH without elevation, preserves unrelated entries, and never
+   edits the machine PATH. Explicitly import `completions/spacesuit.ps1` from
+   your PowerShell profile if completion is wanted; setup does not edit the
+   profile.
 3. In the project directory, run `spacesuit init` and review the generated
-   `spacesuit.yaml`, including the Docker context, exact Codex release, host
+   `.devcontainer/spacesuit.yaml`, including the Docker context, image, host
    engine authority, and every requested projection.
 4. Configure the one-way official Codex authentication projection described in
    [authentication and Git](../guides/auth-and-git.md) when this environment
    should use the host's existing Codex login.
-5. Run `spacesuit open`. Spacesuit creates or reuses the Linux environment,
-   verifies and installs the selected official Codex package inside it, starts
-   that package's app-server, and launches the matching native Windows Codex
-   client through an authenticated host-loopback tunnel.
-6. Use `spacesuit status` for the recorded plan, backend, image, and Codex-pair
+5. Run `spacesuit connect` (or bare `spacesuit`). Spacesuit creates or reuses
+   the Linux environment, verifies and starts the image-baked app-server, and
+   launches the installed official native Windows Codex client through an
+   authenticated host-loopback tunnel. Version equality is not required;
+   initialization and the required operations establish compatibility.
+6. Use `spacesuit status` for the recorded plan, backend, image, and Codex
    compatibility. Use `spacesuit codex` for bounded noninteractive work and
    `spacesuit exec -- <program> ...` for one literal environment command.
 

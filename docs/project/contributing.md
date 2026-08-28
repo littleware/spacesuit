@@ -16,7 +16,7 @@ logical product change per branch and review.
 
 ## Configuration and interfaces
 
-`spacesuit.yaml`, resolved plans, component bindings, machine envelopes,
+`.devcontainer/spacesuit.yaml`, resolved plans, component bindings, machine envelopes,
 operation requests and results, journal records, receipts, and compatibility
 manifests are strict versioned interfaces. New fields need validation,
 semantics, redaction, compatibility, plan-diff, negative, and unknown-field
