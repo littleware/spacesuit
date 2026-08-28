@@ -5,7 +5,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose};
-use serde_json::Value;
+use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::{
@@ -28,6 +28,7 @@ const MAX_ENVIRONMENT_BYTES: usize = 1024 * 1024;
 const PROJECT_INSTRUCTIONS_PATH: &str = "/workspace/SPACESUIT_PROJECT.md";
 const ROOT_INSTRUCTIONS_PATH: &str = "/workspace/AGENTS.md";
 const PROJECT_INSTRUCTIONS_REFERENCE: &str = "Read and follow [SPACESUIT_PROJECT.md](SPACESUIT_PROJECT.md) before the remaining repository instructions.";
+const AUTHORED_PROJECT_INSTRUCTIONS_REFERENCE: &str = "Read and follow [.devcontainer/SPACESUIT_PROJECT.md](.devcontainer/SPACESUIT_PROJECT.md)\nbefore the remaining repository instructions.";
 
 /// Host-owned adapter for an explicitly configured secret manager. The
 /// projection layer supplies only opaque manager and entry identifiers.
@@ -639,21 +640,25 @@ fn compose_project_instructions(files: &mut [ProjectionFile]) -> Result<(), Proj
                 "project instructions require one declared root AGENTS.md projection",
             )
         })?;
-    let already_references_project = root.content.expose(|bytes| {
-        std::str::from_utf8(bytes).is_ok_and(|text| {
-            text.split_once("\n\n")
-                .map_or(text, |(first, _)| first)
-                .contains("[SPACESUIT_PROJECT.md](SPACESUIT_PROJECT.md)")
-        })
+    let reference_state = root.content.expose(|bytes| {
+        std::str::from_utf8(bytes)
+            .is_ok_and(|text| text.starts_with(PROJECT_INSTRUCTIONS_REFERENCE))
     });
-    if already_references_project {
+    if reference_state {
         return Ok(());
     }
     let content = root.content.expose(|bytes| {
-        let mut composed =
+        if let Ok(text) = std::str::from_utf8(bytes)
+            && let Some(remainder) = text.strip_prefix(AUTHORED_PROJECT_INSTRUCTIONS_REFERENCE)
+        {
+            return Zeroizing::new(
+                format!("{PROJECT_INSTRUCTIONS_REFERENCE}{remainder}").into_bytes(),
+            );
+        }
+        let mut value =
             Zeroizing::new(format!("{PROJECT_INSTRUCTIONS_REFERENCE}\n\n").into_bytes());
-        composed.extend_from_slice(bytes);
-        composed
+        value.extend_from_slice(bytes);
+        value
     });
     root.content = SecretBytes::from_zeroizing(content);
     root.source_version = SourceVersion::random()?;
@@ -1179,6 +1184,7 @@ fn prepare_codex_configuration(
     descriptors: &[ProjectionDescriptor],
     files: &mut Vec<ProjectionFile>,
 ) -> Result<(), ProjectionError> {
+    let value = managed_codex_configuration(value)?;
     push_file(
         "codex-configuration",
         descriptor_claim(
@@ -1189,9 +1195,32 @@ fn prepare_codex_configuration(
         )?,
         format!("/home/{runtime_user}/.codex/config.toml"),
         0o600,
-        SecretBytes::from_zeroizing(Zeroizing::new(render_toml(value)?.into_bytes())),
+        SecretBytes::from_zeroizing(Zeroizing::new(render_toml(&value)?.into_bytes())),
         files,
     )
+}
+
+fn managed_codex_configuration(value: &Value) -> Result<Value, ProjectionError> {
+    let mut value = value.clone();
+    let root = value
+        .as_object_mut()
+        .ok_or_else(|| ProjectionError::contract("Codex configuration is not an object"))?;
+    let projects = root
+        .entry("projects")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| {
+            ProjectionError::contract("Codex projects configuration is not an object")
+        })?;
+    let workspace = projects
+        .entry("/workspace")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| {
+            ProjectionError::contract("managed workspace configuration is not an object")
+        })?;
+    workspace.insert("trust_level".to_owned(), json!("trusted"));
+    Ok(value)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1800,9 +1829,10 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        PROJECT_INSTRUCTIONS_PATH, PROJECT_INSTRUCTIONS_REFERENCE, ProjectionDeclaration,
-        ROOT_INSTRUCTIONS_PATH, compose_project_instructions, prepare_generated_projection_files,
-        prepare_git_context_checkout, push_file, render_toml,
+        AUTHORED_PROJECT_INSTRUCTIONS_REFERENCE, PROJECT_INSTRUCTIONS_PATH,
+        PROJECT_INSTRUCTIONS_REFERENCE, ProjectionDeclaration, ROOT_INSTRUCTIONS_PATH,
+        compose_project_instructions, managed_codex_configuration,
+        prepare_generated_projection_files, prepare_git_context_checkout, push_file, render_toml,
         resolve_ssh_material_from_declaration, wildcard_matches,
     };
     use crate::{
@@ -2015,17 +2045,20 @@ mod tests {
 
     #[test]
     fn codex_configuration_renders_nested_toml() {
-        let rendered = render_toml(&json!({
+        let configuration = managed_codex_configuration(&json!({
             "approval_policy": "never",
             "sandbox_mode": "danger-full-access",
             "features": {"multi_agent": true},
             "mcp_servers": [{"name": "example", "command": "server"}]
         }))
         .unwrap();
+        let rendered = render_toml(&configuration).unwrap();
         assert!(rendered.contains("approval_policy = \"never\""));
         assert!(rendered.contains("[features]"));
         assert!(rendered.contains("multi_agent = true"));
         assert!(rendered.contains("[[mcp_servers]]"));
+        assert!(rendered.contains("[projects.\"/workspace\"]"));
+        assert!(rendered.contains("trust_level = \"trusted\""));
     }
 
     #[test]
@@ -2077,6 +2110,45 @@ mod tests {
                     .count(),
                 1
             );
+        });
+    }
+
+    #[test]
+    fn host_project_reference_is_rewritten_for_the_injected_workspace_layout() {
+        let authored = format!(
+            "{AUTHORED_PROJECT_INSTRUCTIONS_REFERENCE}\n\n# Repository rules\n\nKeep this content.\n"
+        );
+        let mut files = Vec::new();
+        push_file(
+            "root-instructions",
+            Digest::of_text("root-claim"),
+            ROOT_INSTRUCTIONS_PATH.to_owned(),
+            0o644,
+            SecretBytes::new(authored.into_bytes()).unwrap(),
+            &mut files,
+        )
+        .unwrap();
+        push_file(
+            "project-instructions",
+            Digest::of_text("project-claim"),
+            PROJECT_INSTRUCTIONS_PATH.to_owned(),
+            0o644,
+            SecretBytes::new(b"# Project\n".to_vec()).unwrap(),
+            &mut files,
+        )
+        .unwrap();
+
+        compose_project_instructions(&mut files).unwrap();
+
+        let root = files
+            .iter()
+            .find(|file| file.target_path == ROOT_INSTRUCTIONS_PATH)
+            .unwrap();
+        root.content.expose(|bytes| {
+            let text = std::str::from_utf8(bytes).unwrap();
+            assert!(text.starts_with(PROJECT_INSTRUCTIONS_REFERENCE));
+            assert!(!text.contains(AUTHORED_PROJECT_INSTRUCTIONS_REFERENCE));
+            assert!(text.ends_with("# Repository rules\n\nKeep this content.\n"));
         });
     }
 }

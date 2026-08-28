@@ -16,11 +16,13 @@ to accept the DMG:
 ```bash
 bash packaging/macos/package.sh \
   --output-directory dist/macos-arm64 \
-  --image-compatibility-manifest release/image-compatibility-manifest.json \
-  --codex-version 0.149.0 \
   --signing-identity 'Developer ID Application: Example (TEAMID)' \
   --notary-profile spacesuit-release
 ```
+
+The native package and project image are independently versioned. The CLI does
+not embed an image name, tag, digest, or Codex version; each project selects an
+image in `.devcontainer/spacesuit.yaml`, or uses the documented stable default.
 
 The explicitly named `--unsigned-precheck` mode exists only for bounded CI
 checks on GitHub-hosted Macs. Its artifact name and manifest say
@@ -32,6 +34,10 @@ After verifying a release DMG and its `.sha256` file, open the DMG and run:
 ```bash
 ./spacesuit-setup install
 ```
+
+Running `install` from a newer verified package updates the existing
+installation; running it from an older verified package rolls it back. Both
+paths use the same durable transaction and ownership checks.
 
 The default destination is the current user's Application Support directory.
 Setup never requests elevation and does not edit shell startup files or PATH.

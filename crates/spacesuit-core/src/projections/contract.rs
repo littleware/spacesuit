@@ -276,6 +276,11 @@ impl ProjectionFile {
         &self.integrity_digest
     }
 
+    #[must_use]
+    pub fn content_len(&self) -> usize {
+        self.content.len()
+    }
+
     pub fn try_clone_content(&self) -> Result<SecretBytes, ProjectionError> {
         self.content.try_clone()
     }
@@ -553,6 +558,15 @@ impl SecretBytes {
 
     pub(crate) fn from_zeroizing(bytes: Zeroizing<Vec<u8>>) -> Self {
         Self(bytes)
+    }
+
+    pub fn new_zeroizing(bytes: Zeroizing<Vec<u8>>) -> Result<Self, ProjectionError> {
+        if bytes.is_empty() || bytes.len() > MAX_SECRET_BYTES {
+            return Err(ProjectionError::source(
+                "secret input is empty or outside its bounded contract",
+            ));
+        }
+        Ok(Self(bytes))
     }
 
     #[must_use]

@@ -6,7 +6,8 @@ required verification is current.
 
 ## The only grant source
 
-One strictly validated `spacesuit.yaml` tree is the sole source of outer
+One strictly validated `.devcontainer/spacesuit.yaml` document plus explicit
+typed invocation overrides is the source of outer
 authority. A CLI option, environment variable, repository file, instruction,
 hook, image default, Dev Container or Compose field, discovered context, Slack
 message, model response, or provider event cannot create or broaden a grant.
@@ -39,7 +40,7 @@ environment container. No persistent controller, firewall, DNS, gateway, or
 engine mediation sidecar container is part of that control plane.
 
 On a required local backend, the primary container is created with project
-execution blocked. A pinned short-lived setup helper joins its network
+execution blocked. A short-lived setup instance of the selected project image joins its network
 namespace, installs and verifies the complete namespace-scoped kernel policy,
 drops every handle, exits, and is removed before Codex, project code, or
 credentials are admitted. The environment has no `NET_ADMIN`, `NET_RAW`, BPF,
@@ -47,8 +48,9 @@ credentials are admitted. The environment has no `NET_ADMIN`, `NET_RAW`, BPF,
 writable enforcement state, or inherited helper handle that could alter the
 result.
 
-Policy-aware DNS and any pass-through gateway run as bounded native host
-controller components or provider-plane facilities. Hostname routes traverse
+Policy-aware DNS, any pass-through gateway, admission health, and the protected
+Remote tunnel run in one bounded per-project native host controller process or
+provider-plane facilities. Hostname routes traverse
 that policy gateway. Direct upstream packets are allowed only for explicit IP
 or CIDR grants. Every restart or recreated namespace returns to closed
 admission and repeats the setup and proof transaction. A required provider
@@ -59,18 +61,20 @@ removes connectivity.
 ## Workspace and host separation
 
 `/workspace` is Spacesuit-owned managed state. It is never the host checkout,
-a host bind, a copied checkout, or a live writable projection. V1 host inputs
-are copied, generated, context-derived, environment-derived, or verified live
-read-only. Results leave through explicit owned export or result-delivery
-operations.
+a host bind, a copied checkout, or a live writable projection. Other exact host
+paths may be explicitly mounted read-only or read-write. Copied, generated,
+context-derived, and environment-derived inputs remain one-way. Results also
+leave through explicit owned export or result-delivery operations.
 
 ## Credentials and network
 
 Every credential has an exact source, consumer, delivery channel, and lifetime.
 Every route has an exact destination and applicable origins. A credential does
-not create a route, and a route does not select a credential. Secret values are
-excluded from configuration, plans, arguments, logs, diagnostics, evidence,
-images, layers, build caches, and default exports.
+not create a route, and a route does not select a credential. Literal token
+settings are allowed where the schema names them, though interpolated
+references are recommended. Resolved secret values are excluded from canonical
+configuration, plans, arguments, logs, diagnostics, evidence, images, layers,
+build caches, and default exports.
 
 ## Engines, devices, and privilege
 
@@ -79,8 +83,11 @@ reported with its real residual authority. Private engines, devices, root
 behavior, Linux capabilities, seccomp, user namespaces, host namespaces, and
 `SYS_PTRACE` are separate choices. One does not imply another, and a backend
 cannot replace an unsupported mechanism silently. Mediated host-engine access
-and GPU assignment are deferred and fail before mutation. Spacesuit-managed
-registries are outside the base product.
+remains deferred. GPU assignment requires an explicit grant, supports only a
+discovered Windows Docker Desktop NVIDIA runtime, and is inspected against the
+exact requested vendor, device selection, and functions. Unsupported GPU
+vendors and runtimes fail before project mutation. Spacesuit-managed registries
+are outside the base product.
 
 The generated initialization configuration explicitly selects raw access to
 the selected host container engine by default. Because engine control can
@@ -111,8 +118,8 @@ can prove; ambiguous or changed candidates remain untouched.
 
 ## Codex boundary
 
-The official native Codex Remote client owns the terminal experience, and its
-exact matching official app-server executes inside the selected environment.
+The official native Codex Remote client owns the terminal experience, and a
+behavior-compatible official app-server executes inside the selected environment.
 Radio and other controller operations use the accepted public app-server
 contract directly from native Rust. Spacesuit does not implement a replacement
 TUI, private Codex protocol, or model API and never falls back to a host-side

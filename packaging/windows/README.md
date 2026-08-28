@@ -7,20 +7,12 @@ x64 ZIP plus its SHA-256 file and release manifest.
 Run it from native PowerShell with a new output directory:
 
 ```powershell
-./packaging/windows/package.ps1 `
-  -OutputDirectory ./dist/windows `
-  -ImageCompatibilityManifest ./release/image-compatibility-manifest.json `
-  -CodexVersion 0.149.0
+./packaging/windows/package.ps1 -OutputDirectory ./dist/windows
 ```
 
-The required compatibility manifest is the release pipeline's closed,
-verified binding for the pinned multi-architecture environment image. The
-script embeds that exact canonical JSON in `spacesuit.exe` and publishes the
-same file and digest beside the package manifest; invalid or incomplete input
-fails before compilation.
-`CodexVersion` is one exact upstream SemVer and becomes the generated
-configuration default for that Spacesuit release; `latest` is never embedded
-in a release package.
+The native package and project image are independently versioned. The CLI does
+not embed an image name, tag, digest, or Codex version; each project selects an
+image in `.devcontainer/spacesuit.yaml`, or uses the documented stable default.
 
 After verifying the archive digest and release signature, extract it and run:
 
@@ -28,12 +20,20 @@ After verifying the archive digest and release signature, extract it and run:
 ./spacesuit-setup.exe install
 ```
 
-The default installation is under the current user's LocalAppData. Setup does
-not edit the PowerShell profile or machine PATH. Import the installed
+Running `install` from a newer verified package updates the existing
+installation transactionally. Running it from an older verified package is
+the rollback path. If an update is interrupted, the next setup invocation
+restores or completes the exact package-owned files before proceeding.
+
+The default installation is under the current user's LocalAppData. Setup adds
+the installed `bin` directory to the current-user PATH without elevation; open
+a new terminal after installation. It preserves unrelated entries, never edits
+the machine PATH, and removes the entry on uninstall only when setup added it.
+Setup does not edit the PowerShell profile. Import the installed
 `completions/spacesuit.ps1` explicitly from the user's preferred profile
-management. To remove only manifest-proven application files while preserving
-unrelated files and Spacesuit state, run the setup executable from the
-verified package again:
+management. To remove only manifest-proven application files and the owned
+PATH entry while preserving unrelated files and Spacesuit state, run the setup
+executable from the verified package again:
 
 ```powershell
 ./spacesuit-setup.exe uninstall

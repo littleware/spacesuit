@@ -15,7 +15,7 @@ Spacesuit-hosted cloud service.
 </div>
 
 The owner creates a workspace-local Slack app from the supplied manifest and
-configures its two tokens in `spacesuit.yaml` as literals or recommended
+configures its two tokens in `.devcontainer/spacesuit.yaml` as literals or recommended
 `env://`/`op://` references. Local `radio enable` resolves them without a token
 prompt, redacts them before plan construction, and stores them in the
 operating-system credential store. The host controller maintains the outbound

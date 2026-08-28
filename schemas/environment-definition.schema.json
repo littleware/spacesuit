@@ -3,10 +3,8 @@
   "$id": "urn:spacesuit:interface:environment-definition:1.0.0",
   "title": "Spacesuit environment image, hooks, caches, and services bundle",
   "oneOf": [
-    { "$ref": "#/$defs/EnvironmentPlan" },
     { "$ref": "#/$defs/ImageBuildPlan" },
     { "$ref": "#/$defs/BuildCachePlan" },
-    { "$ref": "#/$defs/ImageArtifact" },
     { "$ref": "#/$defs/HookGraph" },
     { "$ref": "#/$defs/CachePlan" },
     { "$ref": "#/$defs/ServiceGraph" }
@@ -117,19 +115,6 @@
         "secretBindings": { "type": "array", "items": { "$ref": "#/$defs/BuildChannelBinding" }, "uniqueItems": true },
         "sshBindings": { "type": "array", "items": { "$ref": "#/$defs/BuildChannelBinding" }, "uniqueItems": true },
         "resources": { "$ref": "#/$defs/ServiceResourceLimits" }
-      }
-    },
-    "ImageArtifact": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["imageId", "digest", "platform", "sbomRef", "provenanceRef", "verified"],
-      "properties": {
-        "imageId": { "$ref": "#/$defs/Id" },
-        "digest": { "$ref": "#/$defs/Digest" },
-        "platform": { "type": "string", "enum": ["linux/amd64", "linux/arm64"] },
-        "sbomRef": { "$ref": "#/$defs/Id" },
-        "provenanceRef": { "$ref": "#/$defs/Id" },
-        "verified": { "const": true }
       }
     },
     "EnvironmentBinding": {
@@ -411,24 +396,6 @@
         },
         "version": { "$ref": "#/$defs/Id" },
         "checkArgv": { "$ref": "#/$defs/Command" }
-      }
-    },
-    "EnvironmentPlan": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["environmentId", "image", "runtimeUser", "init", "tools", "elevation", "resources", "hooks", "caches", "services", "codexArtifactRef"],
-      "properties": {
-        "environmentId": { "$ref": "#/$defs/Id" },
-        "image": { "$ref": "#/$defs/ImageArtifact" },
-        "runtimeUser": { "$ref": "#/$defs/Id" },
-        "init": { "$ref": "#/$defs/Command" },
-        "tools": { "type": "array", "items": { "$ref": "#/$defs/ToolRequirement" }, "uniqueItems": true },
-        "elevation": { "type": "string", "enum": ["none", "direct-root", "passwordless"] },
-        "resources": { "$ref": "#/$defs/ServiceResourceLimits" },
-        "hooks": { "$ref": "#/$defs/HookGraph" },
-        "caches": { "type": "array", "items": { "$ref": "#/$defs/CachePlan" }, "uniqueItems": true },
-        "services": { "$ref": "#/$defs/ServiceGraph" },
-        "codexArtifactRef": { "$ref": "#/$defs/Id" }
       }
     }
   }

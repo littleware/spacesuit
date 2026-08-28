@@ -1,9 +1,15 @@
-use std::{fmt, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt, fs,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{ConfigurationError, Digest, canonical_json_bytes, schema, semantics, strict_yaml};
+use super::{
+    ConfigurationError, Digest, canonical_json_bytes, project, schema, semantics, strict_yaml,
+};
 use crate::{configuration::error::ErrorCode, environment::ResourceLimits};
 
 const MAX_CONFIGURATION_BYTES: usize = 4 * 1024 * 1024;
@@ -14,11 +20,22 @@ const MAX_CONFIGURATION_BYTES: usize = 4 * 1024 * 1024;
 /// this type without passing the frozen public contract.
 #[derive(Clone)]
 pub struct ConfigurationDocument {
+    authored_value: Value,
     value: Value,
     resolved_value: Value,
     radio_slack_credentials: Option<RadioSlackCredentialConfiguration>,
+    configured_secrets: BTreeMap<String, ConfiguredSecretValue>,
     source_bytes_digest: Digest,
     configuration_digest: Digest,
+}
+
+/// Ephemeral project-configuration overrides for one invocation.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ProjectConfigurationOverrides {
+    pub overlay_path: Option<PathBuf>,
+    pub assignments: Vec<String>,
+    pub repository: Option<String>,
+    pub repository_ref: Option<String>,
 }
 
 /// One owner-authored secret value used only by the trusted host controller.
@@ -113,8 +130,54 @@ pub struct RuntimeDebuggingConfiguration {
     pub sys_ptrace: bool,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GpuVendorConfiguration {
+    Nvidia,
+    Amd,
+    Intel,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(
+    tag = "mode",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum GpuSelectionConfiguration {
+    All,
+    Specific { device_ids: BTreeSet<String> },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GpuFunctionConfiguration {
+    Compute,
+    Utility,
+    Graphics,
+    Video,
+    Display,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GpuGrantConfiguration {
+    pub id: String,
+    pub vendor: GpuVendorConfiguration,
+    pub selection: GpuSelectionConfiguration,
+    pub functions: BTreeSet<GpuFunctionConfiguration>,
+}
+
 impl ConfigurationDocument {
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self, ConfigurationError> {
+        Self::from_path_with_overrides(path, &ProjectConfigurationOverrides::default())
+    }
+
+    pub fn from_path_with_overrides(
+        path: impl AsRef<Path>,
+        overrides: &ProjectConfigurationOverrides,
+    ) -> Result<Self, ConfigurationError> {
         let path = path.as_ref();
         let bytes = fs::read(path).map_err(|_| {
             ConfigurationError::new(
@@ -124,49 +187,102 @@ impl ConfigurationDocument {
                 true,
             )
         })?;
-        Self::from_yaml_bytes(&bytes)
+        let mut value = parse_yaml_value(&bytes)?;
+        if overrides != &ProjectConfigurationOverrides::default() {
+            if value.get("schema_version").is_none() {
+                return Err(ConfigurationError::schema(
+                    "/",
+                    "invocation overrides require a project configuration document",
+                ));
+            }
+            if let Some(overlay_path) = &overrides.overlay_path {
+                let overlay_bytes = fs::read(overlay_path).map_err(|_| {
+                    ConfigurationError::new(
+                        ErrorCode::DiscoveryUnavailable,
+                        "/configurationOverlay",
+                        "configuration overlay could not be read",
+                        true,
+                    )
+                })?;
+                let overlay = parse_yaml_value(&overlay_bytes)?;
+                if !overlay.is_object() {
+                    return Err(ConfigurationError::schema(
+                        "/configurationOverlay",
+                        "configuration overlay must be an object",
+                    ));
+                }
+                merge_value(&mut value, overlay);
+            }
+            for assignment in &overrides.assignments {
+                apply_assignment(&mut value, assignment)?;
+            }
+            apply_direct_overrides(
+                &mut value,
+                overrides.repository.as_deref(),
+                overrides.repository_ref.as_deref(),
+            )?;
+        }
+        let source_digest = Digest::of_bytes(&canonical_json_bytes(&value)?);
+        let project_root = project_root_from_configuration_path(path);
+        Self::from_value(value, source_digest, Some(&project_root))
     }
 
     pub fn from_yaml_bytes(bytes: &[u8]) -> Result<Self, ConfigurationError> {
-        if bytes.is_empty() || bytes.len() > MAX_CONFIGURATION_BYTES {
-            return Err(ConfigurationError::schema(
-                "/",
-                "configuration size is outside the supported range",
-            ));
-        }
-        let source = std::str::from_utf8(bytes)
-            .map_err(|_| ConfigurationError::schema("/", "configuration is not UTF-8"))?;
-        if source.starts_with('\u{feff}') {
-            return Err(ConfigurationError::schema(
-                "/",
-                "configuration must not contain a byte-order mark",
-            ));
-        }
+        let value = parse_yaml_value(bytes)?;
+        Self::from_value(value, Digest::of_bytes(bytes), None)
+    }
 
-        let mut value: Value = strict_yaml::parse(source).map_err(|error| {
-            let path = error.location().map_or_else(
-                || "/".to_owned(),
-                |location| format!("line {}, column {}", location.line(), location.column()),
-            );
-            ConfigurationError::schema(path, "configuration is not valid YAML")
-        })?;
+    fn from_value(
+        value: Value,
+        source_bytes_digest: Digest,
+        project_root: Option<&Path>,
+    ) -> Result<Self, ConfigurationError> {
+        // Keep project YAML compact, then expand it once into the existing
+        // typed compiler contract. Runtime-plan machinery is not user config.
+        let mut configured_secrets = collect_configuration_secrets(&value)?;
+        let (mut authored_value, mut value, radio_slack_credentials) =
+            if value.get("schema_version").is_some() {
+                schema::validate_configuration(&value)?;
+                let credentials = parse_radio_slack_credentials(&value)?;
+                let mut expanded = project::expand_project_configuration(&value)?;
+                apply_dotenv_inputs(&value, project_root, &mut expanded, &mut configured_secrets)?;
+                (value, expanded, credentials)
+            } else {
+                #[cfg(not(test))]
+                return Err(ConfigurationError::schema(
+                    "/schema_version",
+                    "configuration must use the public project document contract",
+                ));
 
-        schema::validate_configuration(&value)?;
-        semantics::validate_configuration(&value)?;
+                // Core unit tests still exercise the expanded compiler contract
+                // directly. That internal fixture shape is not accepted by a
+                // production build.
+                #[cfg(test)]
+                {
+                    schema::validate_internal_configuration(&value)?;
+                    let credentials = parse_radio_slack_credentials(&value)?;
+                    (value.clone(), value, credentials)
+                }
+            };
+
+        redact_configured_secrets(&mut authored_value);
+        redact_configured_secrets(&mut value);
+        normalize_declaration_order(&mut authored_value);
         normalize_declaration_order(&mut value);
+        schema::validate_internal_configuration(&value)?;
+        semantics::validate_configuration(&value)?;
 
-        let radio_slack_credentials = parse_radio_slack_credentials(&value)?;
-        redact_radio_slack_credentials(&mut value);
-
-        let configuration_digest = Digest::of_bytes(&canonical_json_bytes(&value)?);
+        let configuration_digest = Digest::of_bytes(&canonical_json_bytes(&authored_value)?);
         let mut resolved_value = value.clone();
         apply_safe_defaults(&mut resolved_value);
-        schema::validate_configuration(&resolved_value)?;
+        schema::validate_internal_configuration(&resolved_value)?;
         Ok(Self {
+            authored_value,
             value,
             resolved_value,
             radio_slack_credentials,
-            source_bytes_digest: Digest::of_bytes(bytes),
+            configured_secrets,
+            source_bytes_digest,
             configuration_digest,
         })
     }
@@ -183,16 +299,20 @@ impl ConfigurationDocument {
 
     #[must_use]
     pub fn schema_version(&self) -> &str {
-        self.value["schemaVersion"]
-            .as_str()
-            .expect("validated configuration has schemaVersion")
+        self.authored_value
+            .get("schema_version")
+            .or_else(|| self.authored_value.get("schemaVersion"))
+            .and_then(Value::as_str)
+            .expect("validated configuration has a schema version")
     }
 
     #[must_use]
     pub fn project_id(&self) -> &str {
-        self.value["project"]["id"]
-            .as_str()
-            .expect("validated configuration has project.id")
+        self.authored_value["project"]
+            .get("name")
+            .or_else(|| self.authored_value["project"].get("id"))
+            .and_then(Value::as_str)
+            .expect("validated configuration has a project name")
     }
 
     /// Product selected for the validated primary Docker target.
@@ -211,20 +331,23 @@ impl ConfigurationDocument {
             .expect("validated Docker configuration has backend.target.context")
     }
 
-    /// Exact or latest official Codex release selector after safe defaults.
-    #[must_use]
-    pub fn codex_version(&self) -> &str {
-        self.resolved_value["codex"]["version"]
-            .as_str()
-            .expect("validated configuration has resolved codex.version")
-    }
-
     /// Exact upstream `config.toml`-shaped settings selected for Codex.
     #[must_use]
     pub fn codex_configuration(&self) -> Option<&serde_json::Map<String, Value>> {
         self.resolved_value
             .pointer("/codex/configuration")
             .and_then(Value::as_object)
+    }
+
+    /// Whether the owner permits a bounded cached refresh of a mutable image
+    /// channel before environment acquisition. This never updates Codex inside
+    /// an existing image or running container.
+    #[must_use]
+    pub fn agent_auto_update_enabled(&self) -> bool {
+        self.resolved_value
+            .pointer("/codex/autoUpdate")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
     }
 
     /// Whether the sole authored Radio capability is explicitly enabled.
@@ -240,33 +363,31 @@ impl ConfigurationDocument {
         self.radio_slack_credentials.as_ref()
     }
 
+    /// Resolve one literal kept only in the trusted parsed configuration.
+    #[must_use]
+    pub fn configured_secret(&self, entry_id: &str) -> Option<&ConfiguredSecretValue> {
+        self.configured_secrets.get(entry_id)
+    }
+
     /// Whether the owner explicitly enabled verified network control.
     #[must_use]
     pub fn network_control_enabled(&self) -> bool {
-        self.resolved_value["capabilities"]["enabled"].as_bool() == Some(true)
-            && self.resolved_value["capabilities"]["network"]["enabled"].as_bool() == Some(true)
+        if self.resolved_value["capabilities"]["enabled"].as_bool() != Some(true)
+            || self.resolved_value["capabilities"]["network"]["enabled"].as_bool() != Some(true)
+        {
+            return false;
+        }
+        match self.resolved_value["capabilities"]["network"]["mode"].as_str() {
+            Some("default-allow") => false,
+            Some("default-deny") | None => true,
+            Some(_) => false,
+        }
     }
 
     /// Whether the primary workspace must be acquired from a remote repository.
     #[must_use]
     pub fn workspace_is_remote(&self) -> bool {
         self.resolved_value["workspace"]["mode"].as_str() == Some("remote")
-    }
-
-    /// Immutable prebuilt environment image selected by this configuration.
-    #[must_use]
-    pub fn prebuilt_image(&self) -> Option<(&str, &str)> {
-        (self.resolved_value["environment"]["image"]["kind"].as_str() == Some("image")).then(|| {
-            let image = &self.resolved_value["environment"]["image"]["image"];
-            (
-                image["reference"]
-                    .as_str()
-                    .expect("validated prebuilt image has a reference"),
-                image["digest"]
-                    .as_str()
-                    .expect("validated prebuilt image has a digest"),
-            )
-        })
     }
 
     /// Portable Linux account used for project commands in the environment.
@@ -356,6 +477,21 @@ impl ConfigurationDocument {
                 == Some(true)
     }
 
+    /// Effective GPU grants after hierarchical suppression.
+    #[must_use]
+    pub fn gpu_grants(&self) -> Vec<GpuGrantConfiguration> {
+        if !self.gpus_requested() {
+            return Vec::new();
+        }
+        serde_json::from_value(
+            self.resolved_value
+                .pointer("/capabilities/devices/gpus/grants")
+                .cloned()
+                .expect("enabled validated GPU configuration has grants"),
+        )
+        .expect("schema validation guarantees the GPU grant shape")
+    }
+
     fn capability_tree_enabled(&self, tree: &str) -> bool {
         self.resolved_value
             .pointer("/capabilities/enabled")
@@ -369,7 +505,7 @@ impl ConfigurationDocument {
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, ConfigurationError> {
-        canonical_json_bytes(&self.value)
+        canonical_json_bytes(&self.authored_value)
     }
 
     pub(crate) fn value(&self) -> &Value {
@@ -379,6 +515,449 @@ impl ConfigurationDocument {
     pub(crate) fn resolved_value(&self) -> &Value {
         &self.resolved_value
     }
+}
+
+fn project_root_from_configuration_path(path: &Path) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    if parent.file_name().and_then(|name| name.to_str()) == Some(".devcontainer") {
+        parent.parent().unwrap_or(parent).to_path_buf()
+    } else {
+        parent.to_path_buf()
+    }
+}
+
+fn apply_dotenv_inputs(
+    authored: &Value,
+    project_root: Option<&Path>,
+    expanded: &mut Value,
+    configured_secrets: &mut BTreeMap<String, ConfiguredSecretValue>,
+) -> Result<(), ConfigurationError> {
+    let Some(includes) = authored
+        .pointer("/environment/include")
+        .and_then(Value::as_array)
+    else {
+        return Ok(());
+    };
+    if includes.is_empty() {
+        return Ok(());
+    }
+    let project_root = project_root.ok_or_else(|| {
+        ConfigurationError::schema(
+            "/environment/include",
+            "dotenv includes require a project configuration file path",
+        )
+    })?;
+    let mut values = BTreeMap::<String, String>::new();
+    for (index, include) in includes.iter().enumerate() {
+        let include = include.as_str().ok_or_else(|| {
+            ConfigurationError::schema(
+                format!("/environment/include/{index}"),
+                "dotenv include path must be text",
+            )
+        })?;
+        let path = resolve_project_host_path(project_root, include)?;
+        let bytes = fs::read(&path).map_err(|_| {
+            ConfigurationError::new(
+                ErrorCode::DiscoveryUnavailable,
+                format!("/environment/include/{index}"),
+                "dotenv include could not be read",
+                true,
+            )
+        })?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(ConfigurationError::schema(
+                format!("/environment/include/{index}"),
+                "dotenv include exceeds one MiB",
+            ));
+        }
+        let text = std::str::from_utf8(&bytes).map_err(|_| {
+            ConfigurationError::schema(
+                format!("/environment/include/{index}"),
+                "dotenv include must be UTF-8",
+            )
+        })?;
+        for (name, value) in parse_dotenv(text, index)? {
+            values.insert(name, value);
+        }
+    }
+
+    let explicit = explicit_environment_names(authored);
+    values.retain(|name, _| !explicit.contains_key(&name.to_ascii_uppercase()));
+    suppress_inherited_environment(expanded, values.keys());
+    for (name, value) in values {
+        let entry_id = Digest::of_bytes(value.as_bytes()).as_str().to_owned();
+        configured_secrets
+            .entry(entry_id.clone())
+            .or_insert_with(|| ConfiguredSecretValue::Literal(value));
+        let id = format!(
+            "dotenv-{}-{}",
+            configuration_identifier(&name),
+            &entry_id[7..15]
+        );
+        push_internal_secret(
+            expanded,
+            json!({
+                "id": id,
+                "source": {"kind": "configured-manager", "managerId": "spacesuit-configuration", "entryId": entry_id},
+                "target": {"channel": "runtime-secret-environment", "name": name},
+                "lifetime": "environment",
+                "refresh": "recreate"
+            }),
+        );
+    }
+    Ok(())
+}
+
+fn resolve_project_host_path(
+    project_root: &Path,
+    configured: &str,
+) -> Result<PathBuf, ConfigurationError> {
+    if let Some(relative) = configured
+        .strip_prefix("~/")
+        .or_else(|| configured.strip_prefix("~\\"))
+    {
+        let home = std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                ConfigurationError::new(
+                    ErrorCode::DiscoveryUnavailable,
+                    "/environment/include",
+                    "host home directory is unavailable",
+                    true,
+                )
+            })?;
+        return Ok(home.join(relative));
+    }
+    let path = PathBuf::from(configured);
+    Ok(if path.is_absolute() {
+        path
+    } else {
+        project_root.join(path)
+    })
+}
+
+fn parse_dotenv(
+    text: &str,
+    include_index: usize,
+) -> Result<Vec<(String, String)>, ConfigurationError> {
+    let mut result = Vec::new();
+    for (line_index, raw) in text.lines().enumerate() {
+        let mut line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("export ") {
+            line = rest.trim_start();
+        }
+        let (name, raw_value) = line.split_once('=').ok_or_else(|| {
+            ConfigurationError::schema(
+                format!(
+                    "/environment/include/{include_index}/line/{}",
+                    line_index + 1
+                ),
+                "dotenv entry must be NAME=VALUE",
+            )
+        })?;
+        let name = name.trim();
+        if !valid_environment_name(name) {
+            return Err(ConfigurationError::schema(
+                format!(
+                    "/environment/include/{include_index}/line/{}",
+                    line_index + 1
+                ),
+                "dotenv name is invalid",
+            ));
+        }
+        let value = parse_dotenv_value(raw_value.trim()).ok_or_else(|| {
+            ConfigurationError::schema(
+                format!(
+                    "/environment/include/{include_index}/line/{}",
+                    line_index + 1
+                ),
+                "dotenv value has invalid quoting",
+            )
+        })?;
+        if value.len() > 64 * 1024 || value.contains('\0') {
+            return Err(ConfigurationError::schema(
+                format!(
+                    "/environment/include/{include_index}/line/{}",
+                    line_index + 1
+                ),
+                "dotenv value exceeds its bounded contract",
+            ));
+        }
+        result.push((name.to_owned(), value));
+    }
+    Ok(result)
+}
+
+fn parse_dotenv_value(value: &str) -> Option<String> {
+    if let Some(value) = value.strip_prefix('\'') {
+        return value.strip_suffix('\'').map(str::to_owned);
+    }
+    if let Some(value) = value.strip_prefix('"') {
+        let value = value.strip_suffix('"')?;
+        let mut result = String::new();
+        let mut escaped = false;
+        for character in value.chars() {
+            if escaped {
+                result.push(match character {
+                    'n' => '\n',
+                    'r' => '\r',
+                    't' => '\t',
+                    other => other,
+                });
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else {
+                result.push(character);
+            }
+        }
+        return (!escaped).then_some(result);
+    }
+    let value = value
+        .find(" #")
+        .map_or(value, |index| &value[..index])
+        .trim_end();
+    Some(value.to_owned())
+}
+
+fn explicit_environment_names(value: &Value) -> BTreeMap<String, ()> {
+    let mut names = BTreeMap::new();
+    for pointer in ["/environment/values", "/environment/json"] {
+        if let Some(values) = value.pointer(pointer).and_then(Value::as_object) {
+            names.extend(values.keys().map(|name| (name.to_ascii_uppercase(), ())));
+        }
+    }
+    for item in value
+        .pointer("/environment/contents")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(name) = item.get("variable").and_then(Value::as_str) {
+            names.insert(name.to_ascii_uppercase(), ());
+        }
+    }
+    names
+}
+
+fn suppress_inherited_environment<'a>(
+    expanded: &mut Value,
+    names: impl Iterator<Item = &'a String>,
+) {
+    let names = names
+        .map(|name| name.to_ascii_uppercase())
+        .collect::<BTreeSet<_>>();
+    let Some(items) = expanded
+        .pointer_mut("/capabilities/hostInputs/contexts/items")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    if let Some(context) = items
+        .iter_mut()
+        .find(|item| item.get("id").and_then(Value::as_str) == Some("inherited-environment"))
+        && let Some(variables) = context.get_mut("variables").and_then(Value::as_array_mut)
+    {
+        variables.retain(|variable| {
+            variable
+                .get("target")
+                .and_then(Value::as_str)
+                .is_none_or(|name| !names.contains(&name.to_ascii_uppercase()))
+        });
+    }
+    items.retain(|item| {
+        item.get("id").and_then(Value::as_str) != Some("inherited-environment")
+            || item
+                .get("variables")
+                .and_then(Value::as_array)
+                .is_some_and(|variables| !variables.is_empty())
+    });
+}
+
+fn push_internal_secret(expanded: &mut Value, secret: Value) {
+    let credentials = &mut expanded["capabilities"]["credentials"];
+    if credentials.is_null() {
+        *credentials = json!({"enabled": true});
+    }
+    let secrets = &mut credentials["secrets"];
+    if secrets.is_null() {
+        *secrets = json!({"enabled": true, "items": []});
+    }
+    secrets["items"]
+        .as_array_mut()
+        .expect("the private credential tree has a typed items array")
+        .push(secret);
+}
+
+fn configuration_identifier(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+fn parse_yaml_value(bytes: &[u8]) -> Result<Value, ConfigurationError> {
+    if bytes.is_empty() || bytes.len() > MAX_CONFIGURATION_BYTES {
+        return Err(ConfigurationError::schema(
+            "/",
+            "configuration size is outside the supported range",
+        ));
+    }
+    let source = std::str::from_utf8(bytes)
+        .map_err(|_| ConfigurationError::schema("/", "configuration is not UTF-8"))?;
+    if source.starts_with('\u{feff}') {
+        return Err(ConfigurationError::schema(
+            "/",
+            "configuration must not contain a byte-order mark",
+        ));
+    }
+    strict_yaml::parse(source).map_err(|error| {
+        let path = error.location().map_or_else(
+            || "/".to_owned(),
+            |location| format!("line {}, column {}", location.line(), location.column()),
+        );
+        ConfigurationError::schema(path, "configuration is not valid YAML")
+    })
+}
+
+fn merge_value(base: &mut Value, overlay: Value) {
+    match (base, overlay) {
+        (Value::Object(base), Value::Object(overlay)) => {
+            for (name, value) in overlay {
+                if value.is_null() {
+                    base.remove(&name);
+                } else if let Some(current) = base.get_mut(&name) {
+                    merge_value(current, value);
+                } else {
+                    base.insert(name, value);
+                }
+            }
+        }
+        (base, overlay) => *base = overlay,
+    }
+}
+
+fn apply_assignment(value: &mut Value, assignment: &str) -> Result<(), ConfigurationError> {
+    let (path, configured) = assignment.split_once('=').ok_or_else(|| {
+        ConfigurationError::schema(
+            "/configurationOverride",
+            "override assignment must be PATH=VALUE",
+        )
+    })?;
+    let segments = path.split('.').collect::<Vec<_>>();
+    if segments.is_empty()
+        || segments.iter().any(|segment| {
+            segment.is_empty()
+                || !segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+    {
+        return Err(ConfigurationError::schema(
+            "/configurationOverride",
+            "override path must contain dot-separated field names",
+        ));
+    }
+    let configured = if configured.is_empty() {
+        Value::String(String::new())
+    } else {
+        strict_yaml::parse(configured).map_err(|_| {
+            ConfigurationError::schema(
+                "/configurationOverride",
+                "override value is not valid YAML or JSON",
+            )
+        })?
+    };
+    set_field_path(value, &segments, configured)
+}
+
+fn set_field_path(
+    value: &mut Value,
+    segments: &[&str],
+    configured: Value,
+) -> Result<(), ConfigurationError> {
+    let mut current = value.as_object_mut().ok_or_else(|| {
+        ConfigurationError::schema(
+            "/configurationOverride",
+            "project configuration is not an object",
+        )
+    })?;
+    for segment in &segments[..segments.len() - 1] {
+        let child = current
+            .entry((*segment).to_owned())
+            .or_insert_with(|| json!({}));
+        current = child.as_object_mut().ok_or_else(|| {
+            ConfigurationError::schema(
+                format!("/configurationOverride/{segment}"),
+                "override path crosses a non-object setting",
+            )
+        })?;
+    }
+    let field = segments[segments.len() - 1];
+    if configured.is_null() {
+        current.remove(field);
+    } else {
+        current.insert(field.to_owned(), configured);
+    }
+    Ok(())
+}
+
+fn apply_direct_overrides(
+    value: &mut Value,
+    repository: Option<&str>,
+    repository_ref: Option<&str>,
+) -> Result<(), ConfigurationError> {
+    if repository.is_none() && repository_ref.is_none() {
+        return Ok(());
+    }
+    let root = value
+        .as_object_mut()
+        .ok_or_else(|| ConfigurationError::schema("/", "project configuration is not an object"))?;
+    let workspace = root
+        .entry("workspace")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or_else(|| ConfigurationError::schema("/workspace", "workspace must be an object"))?;
+    if let Some(repository) = repository {
+        workspace.insert("mode".to_owned(), json!("remote"));
+        let repository_settings = workspace
+            .entry("repository")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(|| {
+                ConfigurationError::schema("/workspace/repository", "repository must be an object")
+            })?;
+        repository_settings.insert("url".to_owned(), json!(repository));
+    }
+    if let Some(repository_ref) = repository_ref {
+        if workspace.get("mode").and_then(Value::as_str) != Some("remote") {
+            return Err(ConfigurationError::schema(
+                "/workspace/repository/ref",
+                "--ref requires a remote workspace or --repo",
+            ));
+        }
+        let repository_settings = workspace
+            .get_mut("repository")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| {
+                ConfigurationError::schema(
+                    "/workspace/repository/ref",
+                    "--ref requires a configured repository or --repo",
+                )
+            })?;
+        repository_settings.insert("ref".to_owned(), json!(repository_ref));
+    }
+    Ok(())
 }
 
 fn restrictive_runtime_security() -> Value {
@@ -396,30 +975,35 @@ fn restrictive_runtime_security() -> Value {
 fn parse_radio_slack_credentials(
     value: &Value,
 ) -> Result<Option<RadioSlackCredentialConfiguration>, ConfigurationError> {
-    let Some(slack) = value.pointer("/capabilities/radio/slack") else {
-        return Ok(None);
-    };
+    let (slack, app_field, bot_field, base_path) =
+        if let Some(slack) = value.pointer("/radio/slack") {
+            (slack, "app_token", "bot_token", "/radio/slack")
+        } else if let Some(slack) = value.pointer("/capabilities/radio/slack") {
+            (slack, "appToken", "botToken", "/capabilities/radio/slack")
+        } else {
+            return Ok(None);
+        };
     let app_token = slack
-        .get("appToken")
+        .get(app_field)
         .and_then(Value::as_str)
         .ok_or_else(|| {
             ConfigurationError::schema(
-                "/capabilities/radio/slack/appToken",
+                format!("{base_path}/{app_field}"),
                 "Slack app token configuration is invalid",
             )
         })?;
     let bot_token = slack
-        .get("botToken")
+        .get(bot_field)
         .and_then(Value::as_str)
         .ok_or_else(|| {
             ConfigurationError::schema(
-                "/capabilities/radio/slack/botToken",
+                format!("{base_path}/{bot_field}"),
                 "Slack bot token configuration is invalid",
             )
         })?;
     Ok(Some(RadioSlackCredentialConfiguration {
-        app_token: parse_secret_value(app_token, "xapp-", "/capabilities/radio/slack/appToken")?,
-        bot_token: parse_secret_value(bot_token, "xoxb-", "/capabilities/radio/slack/botToken")?,
+        app_token: parse_secret_value(app_token, "xapp-", &format!("{base_path}/{app_field}"))?,
+        bot_token: parse_secret_value(bot_token, "xoxb-", &format!("{base_path}/{bot_field}"))?,
     }))
 }
 
@@ -454,13 +1038,70 @@ fn valid_environment_name(value: &str) -> bool {
         && bytes.all(|byte| matches!(byte, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_'))
 }
 
-fn redact_radio_slack_credentials(value: &mut Value) {
+fn collect_configuration_secrets(
+    value: &Value,
+) -> Result<BTreeMap<String, ConfiguredSecretValue>, ConfigurationError> {
+    let mut result = BTreeMap::new();
+    let Some(hosts) = value
+        .pointer("/authentication/hosts")
+        .and_then(Value::as_object)
+    else {
+        return Ok(result);
+    };
+    for (host, settings) in hosts {
+        for field in ["token", "github_token"] {
+            let Some(secret) = settings.get(field).and_then(Value::as_str) else {
+                continue;
+            };
+            if secret.starts_with("env://")
+                || secret.starts_with("op://")
+                || interpolation_name(secret).is_some()
+            {
+                continue;
+            }
+            if secret.is_empty() || secret.len() > 4096 || secret.contains('\0') {
+                return Err(ConfigurationError::schema(
+                    format!("/authentication/hosts/{host}/{field}"),
+                    "literal token is outside the supported bounds",
+                ));
+            }
+            result.insert(
+                Digest::of_bytes(secret.as_bytes()).as_str().to_owned(),
+                ConfiguredSecretValue::Literal(secret.to_owned()),
+            );
+        }
+    }
+    Ok(result)
+}
+
+fn interpolation_name(value: &str) -> Option<&str> {
+    value
+        .strip_prefix("${")
+        .and_then(|value| value.strip_suffix('}'))
+        .filter(|value| valid_environment_name(value))
+}
+
+fn redact_configured_secrets(value: &mut Value) {
     for path in [
+        "/radio/slack/app_token",
+        "/radio/slack/bot_token",
         "/capabilities/radio/slack/appToken",
         "/capabilities/radio/slack/botToken",
     ] {
         if let Some(token) = value.pointer_mut(path) {
             *token = Value::String("[redacted]".to_owned());
+        }
+    }
+    if let Some(hosts) = value
+        .pointer_mut("/authentication/hosts")
+        .and_then(Value::as_object_mut)
+    {
+        for settings in hosts.values_mut().filter_map(Value::as_object_mut) {
+            for field in ["token", "github_token"] {
+                if let Some(secret) = settings.get_mut(field) {
+                    *secret = Value::String("[redacted]".to_owned());
+                }
+            }
         }
     }
 }
@@ -507,11 +1148,6 @@ fn normalize_declaration_order(value: &mut Value) {
 }
 
 fn apply_safe_defaults(value: &mut Value) {
-    if let Some(codex) = value.get_mut("codex").and_then(Value::as_object_mut) {
-        codex
-            .entry("version")
-            .or_insert_with(|| Value::String("latest".to_owned()));
-    }
     if let Some(workspace) = value.get_mut("workspace").and_then(Value::as_object_mut)
         && workspace.get("mode").and_then(Value::as_str) == Some("remote")
     {
@@ -699,7 +1335,7 @@ mod tests {
     }
 
     fn minimal_json() -> serde_json::Value {
-        let schema: serde_json::Value = serde_json::from_str(super::super::PUBLIC_SCHEMA).unwrap();
+        let schema: serde_json::Value = serde_json::from_str(super::super::PLAN_SCHEMA).unwrap();
         schema["$defs"]["ConfigurationDocument"]["examples"][0].clone()
     }
 
@@ -712,14 +1348,6 @@ mod tests {
             .remove("workspace");
         let bytes = serde_json::to_vec(&value).unwrap();
         let document = ConfigurationDocument::from_yaml_bytes(&bytes).unwrap();
-        assert!(document.value().pointer("/codex/version").is_none());
-        assert_eq!(
-            document
-                .resolved_value()
-                .pointer("/codex/version")
-                .and_then(serde_json::Value::as_str),
-            Some("latest")
-        );
         assert_eq!(
             document
                 .resolved_value()
@@ -752,7 +1380,7 @@ mod tests {
 
     #[test]
     fn effective_private_engine_resources_are_typed() {
-        let schema: serde_json::Value = serde_json::from_str(super::super::PUBLIC_SCHEMA).unwrap();
+        let schema: serde_json::Value = serde_json::from_str(super::super::PLAN_SCHEMA).unwrap();
         let value = schema["$defs"]["ConfigurationDocument"]["examples"][1].clone();
         let document =
             ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
@@ -942,14 +1570,6 @@ mod tests {
         );
         let error = ConfigurationDocument::from_yaml_bytes(unknown.as_bytes())
             .expect_err("closed object must reject unknown fields");
-        assert_eq!(error.code, ErrorCode::SchemaInvalid);
-    }
-
-    #[test]
-    fn deferred_worker_pools_are_not_a_configuration_interface() {
-        let with_pool = MINIMAL.replace("  maximumRuns: 1", "  maximumRuns: 1\n  pools: []");
-        let error = ConfigurationDocument::from_yaml_bytes(with_pool.as_bytes())
-            .expect_err("deferred worker pools must remain absent from schema 1");
         assert_eq!(error.code, ErrorCode::SchemaInvalid);
     }
 

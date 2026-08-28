@@ -47,7 +47,7 @@ Controller, runtime, or host restart does not turn a dirty workspace into a
 fresh clone. Reconciliation inspects journal intent, provider receipts, and
 actual state before deciding whether to continue, repair, or stop for review.
 An operation that could replace workspace bytes refuses dirty, unfinished, or
-unpublished Git state until it is published, checkpointed, or exported through
+unpublished Git state until it is published or exported through
 an explicit reviewed path.
 
 Ordinary start, open, attach, resume, and compute replacement never fetch,
@@ -63,13 +63,12 @@ resources remain untouched.
 The controller journal is always host-owned. It is never represented as a
 runtime volume, target resource, or selectable provider cleanup scope.
 
-## Checkpoints and exports
+## Exports
 
-Before destructive workspace recreation or reset, Spacesuit can create a
-recoverable checkpoint and keeps it until the replacement is durably ready.
-Exports name their included scopes and produce an explicit Git patch, bundle,
-archive, or remote result. Secrets are excluded unless separately and
-deliberately selected through a secret-aware export channel.
+Before destructive workspace removal or reset, the owner can export the
+proven-owned workspace to a new local archive. The archive has an explicit
+digest receipt and never overwrites an existing destination. Secrets and
+credential projections are not part of the workspace archive.
 
 ## Independent environments
 

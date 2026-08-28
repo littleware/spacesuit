@@ -82,7 +82,7 @@ mod tests {
             .lines()
             .rfind(|line| line.starts_with("FROM "))
             .unwrap();
-        assert!(final_stage.starts_with("FROM ubuntu:24.04@sha256:"));
+        assert!(final_stage.starts_with("FROM debian:13-slim@sha256:"));
         assert!(source.lines().any(|line| {
             line.starts_with("FROM rust:1.94.0-slim-bookworm@sha256:")
                 && line.ends_with(" AS supervisor-builder")

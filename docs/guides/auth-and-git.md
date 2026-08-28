@@ -1,216 +1,147 @@
 # Authentication, secrets, and Git
 
-Spacesuit admits only the identity material named by `spacesuit.yaml`. It does
-not copy the host home directory, inherit the host environment, or expose an
-ambient credential store. Authentication and reachability are separate:
-projecting a credential never creates the network route needed to use it.
+Spacesuit admits only identity material named in
+`.devcontainer/spacesuit.yaml`. It does not copy the host home directory,
+inherit the complete host environment, or expose an ambient credential store.
+Authentication and reachability are separate: a credential never creates its
+network route.
 
-Secret bytes stay outside authored configuration and the resolved plan. The
-configuration names a typed source and a typed delivery target; the host
-controller resolves the value only when the accepted plan permits delivery.
+Token settings accept a literal, `env://NAME`, `${NAME}`, or `op://`
+whole-value reference. Environment or 1Password references are recommended.
+Resolved values never enter canonical configuration, plans, command output,
+logs, diagnostics, or generated project files.
 
 ## Codex authentication
 
-Codex authentication is a one-way projection for the official Codex app-server/runtime.
-Use the official per-user Codex home, or name one explicit host auth file. The
-target shape is fixed so the projection cannot be redirected to another
-consumer.
-
-For the pinned Codex `0.149.0` runtime, the upstream default credential-store
-mode is `file`: `auth.json` under `CODEX_HOME`, or under the native user home's
-`.codex` directory when `CODEX_HOME` is unset. Spacesuit follows that source
-resolution and does not scrape an OS keyring. If the owner explicitly selects
-Codex's `keyring`, `auto`, or `ephemeral` store and no official auth file
-exists, the file projection is unavailable; select Codex's file store or name
-an explicit official Codex auth file when this projection is required.
+Use the official host Codex authentication file:
 
 ```yaml
-# Schema 1 excerpt: $defs/CapabilitiesTree
-capabilities:
-  enabled: true
-  credentials:
-    enabled: true
-    authentication:
-      enabled: true
-      items:
-        - id: codex-owner
-          source:
-            kind: official-codex-home
-          target:
-            kind: codex-authentication-file
-            consumer: official-codex
-            permissions: "0600"
-            direction: host-to-environment
-  engines:
-    enabled: false
-    host:
-      access: deny
+authentication:
+  codex: host
 ```
 
-Spacesuit snapshots a stable, non-empty source and sends its opaque bytes only
-over the stdin pipe of a non-TTY exec into the proven primary environment. It
-publishes the file atomically as `/home/<runtime-user>/.codex/auth.json` with
-mode `0600`; the auth directory is mode `0700`. The source path and bytes never
-appear in command arguments or receipts. Spacesuit does not interpret, merge,
-refresh, or log the upstream credential. It only re-snapshots the configured
-host source at its declared synchronization points. A missing or failed
-replacement retains the previous complete projection when one exists;
-environment changes never flow back to the host.
+Or select one explicit host file:
+
+```yaml
+authentication:
+  codex:
+    file: ~/.codex/auth.json
+```
+
+Spacesuit snapshots a stable, non-empty source and publishes it atomically as
+`/home/<runtime-user>/.codex/auth.json` with private permissions. Bytes cross
+only the controller's non-TTY stdin channel. The host path and content never
+appear in Docker arguments or receipts, and changes inside the container never
+flow back to the host.
+
+Codex keyring-only or ephemeral authentication has no file to project. Select
+the upstream file store or name an explicit official auth file when this
+projection is required.
 
 ## Git workspace authentication
 
-A remote workspace names one HTTPS or SSH URL and may reference one opaque
-credential ID. The ID selects owner-configured host state; it is not a token,
-private key, or credential-manager command.
-
-```yaml
-# Schema 1 excerpt: $defs/RemoteWorkspaceConfiguration
-workspace:
-  mode: remote
-  repository:
-    remote:
-      kind: https
-      url: https://github.com/acme/api.git
-    credential:
-      kind: credential
-      id: github-acme-read
-  ref:
-    kind: branch
-    value: main
-  submodules: false
-  lfs: false
-```
-
-Spacesuit resolves the selected ref to one exact commit before publishing the
-managed workspace. Credentials are delivered only through the configured Git
-adapter and never embedded in a URL, argv, generated repository file, or log.
-An HTTPS credential does not become SSH-agent access, and an SSH credential
-does not disable host-key verification. If another tool needs source-provider
-API access, give that tool its own secret projection and route rather than
-assuming Git authentication covers it.
-
-For an SSH workspace, the repository credential ID names one enabled `ssh`
-context. Its source directory contains exactly one selected private key and one
-`known_hosts` file; both are projected read-only:
+A remote workspace names its credential-free URL and starting ref directly:
 
 ```yaml
 workspace:
   mode: remote
   repository:
-    remote:
-      kind: ssh
-      url: ssh://git@github.com/acme/api.git
-    credential:
-      kind: credential
-      id: workspace-ssh
-  ref:
-    kind: branch
-    value: main
-  submodules: true
-  lfs: false
+    url: https://github.com/example/api.git
+    ref: branch:main
+    shallow: true
+    depth: 1
+    submodules: false
+    lfs: false
 
-capabilities:
-  enabled: true
-  hostInputs:
-    enabled: true
-    contexts:
-      enabled: true
-      items:
-        - id: workspace-ssh
-          kind: ssh
-          source:
-            base: host-home
-            path: .config/spacesuit/workspace-ssh
-          target:
-            base: environment-home
-            path: .ssh
-          includes: [id_ed25519, known_hosts]
-          excludes: []
-          precedence: 10
-          permissions: "0400"
-          refresh: create
+authentication:
+  hosts:
+    github.com:
+      token: ${GIT_TOKEN}
+      github_token: ${GH_TOKEN}
 ```
 
-Acquisition copies those two values over stdin into a short-lived, read-only
-helper's tmpfs. The helper uses only that key, disables agent and interactive
-fallback, requires the selected host key, and is removed before the workspace
-is published. The context is also available at the declared environment path;
-it never grants another repository or host implicitly.
+The host name selects the matching credential. Spacesuit resolves the ref to
+one exact commit before publishing the managed workspace. HTTPS credentials
+are delivered through the Git credential channel rather than embedded in a
+URL, argv, repository file, or log. `github_token` also supplies `GH_TOKEN`
+inside the environment for the GitHub CLI.
 
-Additional Git-backed instruction, skill, MCP, Codex-configuration, and file
-sources use the context projection described in
-[files, environment, and skills](files-environment-and-skills.md). Their URL is
-credential-free; optional fetch authentication is a separate host-only opaque
-reference. For an SSH context URL, that reference must name one read-only
-`.ssh` context like the one above; an unauthenticated SSH context is rejected.
-The host fetch uses only the selected key and `known_hosts`, with agent and
-interactive fallback disabled, then removes its private temporary checkout.
-
-## Runtime secrets
-
-The current runtime resolves typed host files, named host environment
-variables, configured-manager entries, and typed generators. It realizes
-runtime secret files, runtime secret environment variables, and explicit
-runtime forwards. Schema variants for stdin bindings, OS credential-store
-entries, owner-local commands, and provider secret stores currently fail
-closed; Spacesuit does not substitute an ambient source or another channel.
-
-This example exposes a manager-backed value as a session environment binding:
+For SSH, name one private key and its matching `known_hosts` file:
 
 ```yaml
-# Schema 1 excerpt: $defs/CapabilitiesTree
-capabilities:
-  enabled: true
-  credentials:
-    enabled: true
-    secrets:
-      enabled: true
-      items:
-        - id: package-token
-          source:
-            kind: configured-manager
-            managerId: team-1password
-            entryId: acme-package-read
-          target:
-            channel: runtime-secret-environment
-            name: NPM_TOKEN
-          lifetime: session
-          refresh: session-start
-  engines:
-    enabled: false
-    host:
-      access: deny
+workspace:
+  mode: remote
+  repository:
+    url: git@github.com:example/api.git
+    ref: branch:main
+
+authentication:
+  hosts:
+    github.com:
+      private_key_file: ~/.ssh/id_ed25519
+      known_hosts_file: ~/.ssh/known_hosts
 ```
 
-`configured-manager` is the generic adapter for systems such as 1Password; the
-provider and entry must already be configured by the owner. Literal plaintext
-values are not a supported source.
+The two files must share one directory and the host-key file must be named
+`known_hosts`. Acquisition uses only that key, disables agent and interactive
+fallback, requires host-key verification, and removes its private temporary
+material. The selected pair is also projected read-only to the environment;
+it does not grant another host or repository.
 
-## Kubeconfig files
+Exact-ref Git skill sources use `authentication_host` to select the same host
+record:
 
-The optional top-level `kubeconfig` block uses the normal copied-input path. It
-can copy one config file or the complete `.kube` directory, select an existing
-context, and rewrite only loopback API-server addresses for container-to-host
-access. Spacesuit does not interpret credentials or grant cluster authority.
-See [Kubernetes development from Spacesuit](kubernetes-targets.md).
+```yaml
+skills:
+  sources:
+    - url: https://github.com/example/team-skills.git
+      ref: tag:v1.2.3
+      authentication_host: github.com
+```
+
+## Runtime environment secrets
+
+Use an interpolated value when the target program expects an environment
+variable:
+
+```yaml
+environment:
+  values:
+    API_TOKEN: ${API_TOKEN}
+  contents:
+    - source: ~/.config/example/license
+      variable: EXAMPLE_LICENSE
+```
+
+`values` accepts literal scalars or whole-value references. `contents` reads
+one explicit host file and exports its contents under the named variable.
+`environment.include` reads explicit dotenv files; `environment.inherit`
+controls bounded ambient inheritance and exclusions.
+
+Use `seed.files` when a tool requires a file rather than an environment
+variable. Seed targets and permissions are explicit, collision-checked, and
+one-way.
+
+## Kubeconfig
+
+The optional top-level `kubeconfig` block can copy one config file or the
+complete `.kube` directory, select an existing context, and rewrite only
+loopback API-server addresses for container-to-host access. Spacesuit does not
+create Kubernetes or invent cluster credentials. See [Kubernetes development
+from Spacesuit](kubernetes-targets.md).
 
 ## Refresh and revocation
 
-At an eligible environment realization or refresh boundary, Spacesuit
-re-resolves only the authentication projections in the accepted plan and
-atomically replaces each complete target. Refresh cannot add a projection
-absent from that plan or change its source, target, consumer, or capability.
+Launch and explicit synchronization re-resolve only the inputs already named
+by the accepted project configuration and replace complete targets atomically.
+A refresh cannot add a source, target, consumer, route, or capability.
 
-Removing a grant closes new work and attachment until the old projection is
-withdrawn and the realized environment is inspected. Revoking the host source
-does not necessarily revoke tokens already issued by an external service, so
-use that service's revocation controls as well.
+Removing a credential closes new work until the old projection is withdrawn
+and realized state is inspected. Revoke already-issued external tokens through
+their issuing service as well.
 
-Radio's Slack app credentials are different: `spacesuit.yaml` contains the two
-token settings as literals or recommended `env://`/`op://` references;
-`spacesuit radio enable` resolves them without prompting and stores the values
-under native OS credential handles. They are redacted before plan compilation,
-and Slack pairing data remains host-local. See
+Radio's Slack tokens use the same literal or interpolated setting forms but are
+stored under native OS credential handles by `spacesuit radio enable`. See
 [Radio and Slack](radio-and-slack.md).
 
 See [network control](network-control.md),

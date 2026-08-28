@@ -104,7 +104,7 @@ facilities as well.
 
 Spacesuit cannot protect against physical device loss, host filesystem
 corruption, exhausted hardware, destructive administrator action, or loss of
-all copies of durable data. Checkpoints and exports reduce recovery risk but
+all copies of durable data. Reviewed Git publication and exports reduce recovery risk but
 are not a backup service unless the user stores and tests them appropriately.
 
 Default-deny networking, credential gating, and containment may intentionally

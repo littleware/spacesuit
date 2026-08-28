@@ -19,8 +19,8 @@ and uninstall, not merely environment creation.
 
 End-to-end journeys cover initialization, planning, interactive open, detach,
 resume, headless work, arbitrary commands, independent concurrent revisions,
-workspace preservation, services, engines, external targets,
-checkpoint, export, recovery, reset, removal, and garbage collection.
+workspace preservation, services, engines, external targets, export, recovery,
+reset, removal, and garbage collection.
 
 Radio journeys cover workspace-local Slack app setup, exact scope validation,
 local pairing, binding, ordinary turns, queued follow-ups, status, steer,
@@ -59,9 +59,11 @@ egress bypasses, metadata routes, sharing, cross-revision state, external
 target identity, RBAC, and cleanup ownership.
 
 Engine evidence distinguishes unrestricted raw access from denial. Raw access
-voids a verified policy-containment verdict. Mediated host-engine and GPU
-requests prove only typed rejection before mutation or credential release in
-this product cut. Managed registries are not a Spacesuit capability.
+voids a verified policy-containment verdict. Mediated host-engine requests prove
+only typed rejection before mutation or credential release in this product cut.
+GPU evidence distinguishes an unsupported runtime from an exact Windows Docker
+Desktop NVIDIA request and verifies the observed Docker device request. Managed
+registries are not a Spacesuit capability.
 
 Restricted local cells prove one persistent primary environment container and
 no persistent controller, firewall, DNS, gateway, or engine mediation sidecar

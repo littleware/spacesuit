@@ -9,19 +9,20 @@ the accepted environment and opens `/workspace`.
 
 `spacesuit init` previews the complete selected template and writes it only
 after every destination is absent and safe. The template contains one minimal
-valid `spacesuit.yaml` plus only its declared project-local integration files.
+valid `.devcontainer/spacesuit.yaml` plus its Dev Containers descriptor.
 It never overwrites, merges, follows a symlink or reparse point, starts a
 runtime, or reads credentials.
 
 The Dev Container descriptor is an attach-only adapter, not an authority
 source or a second container definition. Its `initializeCommand` invokes
-`spacesuit start`, its standard discovery labels identify the existing managed
+`spacesuit launch --project-root ${localWorkspaceFolder}`, its standard
+discovery labels identify the existing managed
 primary container, and its shutdown behavior does not delete Spacesuit state.
 
 ## Open the project
 
 ```console
-spacesuit start
+spacesuit launch
 code .
 ```
 
@@ -38,27 +39,28 @@ The editor now sees the same:
 - effective outer authority.
 
 No checkout synchronization is needed: both interfaces use the managed
-`/workspace` volume. Reopening runs `spacesuit start` again and must select the
+`/workspace` volume. Reopening runs `spacesuit launch` again and must select the
 same container rather than creating an editor-owned replacement.
 
 ## Where project configuration lives
 
-`spacesuit.yaml` owns the environment image or project-specific Dockerfile,
-runtime user, tools, services, mounts, environment values, credentials,
-networking, and other authority. The checked-in Dev Container descriptor may
-contain editor settings and extensions, but it remains an attach-only adapter.
+`.devcontainer/spacesuit.yaml` selects the environment image or
+project-specific Dockerfile, runtime user, mounts, environment values,
+credentials, networking, and other outside authority. The Dockerfile owns
+project tools. The checked-in Dev Container descriptor may contain editor
+settings and extensions, but it remains an attach-only adapter.
 It must not independently add a Compose service, feature, mount, port, device,
 secret, or alternate image.
 
 Any authority-bearing field must have an equivalent active grant in
-`spacesuit.yaml`. This includes:
+`.devcontainer/spacesuit.yaml`. This includes:
 
 - host mounts or workspace mounts;
 - engine sockets and named pipes;
 - published ports and host services;
 - external networks, devices, and privilege;
 - secrets, credentials, and identity; and
-- cache imports or service-network sharing.
+- GPU access.
 
 A descriptor cannot add or widen one of these grants. `/workspace` always
 comes from the owned managed workspace, never a host-checkout bind. A project
@@ -82,8 +84,8 @@ No undeclared part of the host checkout or home directory is imported.
 ## Tools, tasks, tests, and debugging
 
 Editor tools run inside the environment and inherit its admitted capabilities.
-A task can use a project service, browser, debugger, private engine, or external
-target only when that resource is declared and healthy. VS Code port discovery
+A task can use a browser, debugger, private engine, or external target only
+when the required image tool and authority are present. VS Code port discovery
 does not publish a port by itself; the exact ingress or host-service grant must
 already exist.
 
@@ -100,7 +102,7 @@ project revalidates the current plan and realized environment before attaching.
 
 If VS Code observes an unhealthy or partially created environment, use
 `spacesuit status --format json`, `spacesuit logs`, and `spacesuit recover
-inspect`. Do not bypass a failed Spacesuit start with an editor-side container
+inspect`. Do not bypass a failed Spacesuit launch with an editor-side container
 creation path.
 
 See [your first project](../getting-started/first-project.md), [custom

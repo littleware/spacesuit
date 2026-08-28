@@ -6,12 +6,13 @@ RUN rustc --edition=2024 -C opt-level=s -C strip=symbols -C panic=abort \
         /src/admission-supervisor.rs \
         -o /spacesuit-admission-supervisor
 
-FROM ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517
+FROM debian:13-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132
 
 ARG TARGETARCH
 
 LABEL org.opencontainers.image.source="https://github.com/littleware/spacesuit"
-LABEL org.opencontainers.image.title="Spacesuit base environment"
+LABEL org.opencontainers.image.title="Spacesuit project environment"
+LABEL io.github.littleware.spacesuit.contract="1"
 
 RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
     && export DEBIAN_FRONTEND=noninteractive \
@@ -22,22 +23,83 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         curl \
         dnsutils \
         git \
+        gzip \
         iproute2 \
         iputils-ping \
         jq \
         less \
+        libstdc++6 \
         locales \
+        nftables \
         openssh-client \
         openssh-server \
+        passwd \
         procps \
         sudo \
+        tar \
         tini \
     && rm -rf /var/lib/apt/lists/* \
-    && groupmod --new-name developer ubuntu \
-    && usermod --login developer --home /home/developer --move-home --shell /bin/bash ubuntu \
+    && groupadd --gid 1000 developer \
+    && useradd --uid 1000 --gid developer --create-home --shell /bin/bash developer \
     && printf '%s\n' 'developer ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/developer \
     && chmod 0440 /etc/sudoers.d/developer \
     && install -d -o developer -g developer /workspace
+
+COPY codex-release.json /tmp/spacesuit-codex-release.json
+
+RUN set -eux; \
+    codex_version="$(jq -er '.release | strings | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+([+-][0-9A-Za-z.-]+)?$"))' /tmp/spacesuit-codex-release.json)"; \
+    package_target="$(jq -r --arg architecture "$TARGETARCH" '.packages[$architecture].target' /tmp/spacesuit-codex-release.json)"; \
+    package_url="$(jq -r --arg architecture "$TARGETARCH" '.packages[$architecture].url' /tmp/spacesuit-codex-release.json)"; \
+    package_sha256="$(jq -r --arg architecture "$TARGETARCH" '.packages[$architecture].sha256' /tmp/spacesuit-codex-release.json)"; \
+    case "$TARGETARCH:$package_target" in \
+        amd64:x86_64-unknown-linux-musl|arm64:aarch64-unknown-linux-musl) ;; \
+        *) exit 1 ;; \
+    esac; \
+    curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
+        --output /tmp/codex-package.tar.gz "$package_url"; \
+    echo "$package_sha256  /tmp/codex-package.tar.gz" | sha256sum --check --strict; \
+    test "$(tar --list --gzip --file /tmp/codex-package.tar.gz)" = "$(printf '%s\n' \
+        'bin/' \
+        'bin/codex' \
+        'bin/codex-code-mode-host' \
+        'codex-package.json' \
+        'codex-path/' \
+        'codex-path/rg' \
+        'codex-resources/' \
+        'codex-resources/bwrap' \
+        'codex-resources/zsh/' \
+        'codex-resources/zsh/bin/' \
+        'codex-resources/zsh/bin/zsh')"; \
+    install -d -o root -g root -m 0555 /opt/spacesuit/codex-package; \
+    tar --extract --gzip --file /tmp/codex-package.tar.gz \
+        --directory /opt/spacesuit/codex-package \
+        --no-same-owner --no-same-permissions; \
+    jq -e \
+        --arg version "$codex_version" \
+        --arg target "$package_target" \
+        '.layoutVersion == 1 and .version == $version and .target == $target and .variant == "codex" and .entrypoint == "bin/codex" and .resourcesDir == "codex-resources" and .pathDir == "codex-path"' \
+        /opt/spacesuit/codex-package/codex-package.json >/dev/null; \
+    test "$(/opt/spacesuit/codex-package/bin/codex --version)" = "codex-cli $codex_version"; \
+    jq -n \
+        --arg release "$codex_version" \
+        --arg architecture "$TARGETARCH" \
+        '{kind: "spacesuit-image-contract", contractVersion: 1, release: $release, environmentPlatform: "linux", architecture: $architecture, features: ["app-server", "network-control", "ssh"]}' \
+        > /opt/spacesuit/image-contract.json; \
+    chown -R root:root /opt/spacesuit; \
+    find /opt/spacesuit/codex-package -type d -exec chmod 0555 '{}' +; \
+    find /opt/spacesuit/codex-package -type f -exec chmod 0444 '{}' +; \
+    chmod 0555 \
+        /opt/spacesuit/codex-package/bin/codex \
+        /opt/spacesuit/codex-package/bin/codex-code-mode-host \
+        /opt/spacesuit/codex-package/codex-path/rg \
+        /opt/spacesuit/codex-package/codex-resources/bwrap \
+        /opt/spacesuit/codex-package/codex-resources/zsh/bin/zsh; \
+    chmod 0444 \
+        /opt/spacesuit/image-contract.json; \
+    rm -rf \
+        /tmp/codex-package.tar.gz \
+        /tmp/spacesuit-codex-release.json
 
 COPY --from=supervisor-builder --chmod=0555 /spacesuit-admission-supervisor /usr/local/bin/spacesuit-admission-supervisor
 

@@ -14,7 +14,10 @@ pub struct Digest(String);
 impl Digest {
     #[must_use]
     pub fn of_bytes(bytes: &[u8]) -> Self {
-        let bytes = Sha256::digest(bytes);
+        Self::from_sha256(Sha256::digest(bytes))
+    }
+
+    fn from_sha256(bytes: impl IntoIterator<Item = u8>) -> Self {
         let mut encoded = String::with_capacity(71);
         encoded.push_str("sha256:");
         for byte in bytes {

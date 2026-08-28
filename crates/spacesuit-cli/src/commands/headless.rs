@@ -144,7 +144,7 @@ impl CodexCommand {
         };
         let request = self.normalize(stdin)?;
         let mut active = runtime::activate()?;
-        let installed = active.install_codex()?;
+        let runtime = active.activate_codex_runtime()?;
         let started_at = jiff::Timestamp::now().to_string();
         let run_digest = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
             "environment": active.resources.environment_id,
@@ -154,11 +154,7 @@ impl CodexCommand {
         let run_id = Id::new(format!("run-{}", &run_digest.as_str()[7..31]))?;
         let child = active
             .provider
-            .spawn_headless_codex(
-                &active.resources,
-                &installed.receipt,
-                request.invocation.arguments(),
-            )
+            .spawn_headless_codex(&active.resources, &runtime, request.invocation.arguments())
             .map_err(runtime::provider_failure)?;
         let outcome = supervise_child(
             child,

@@ -27,7 +27,7 @@ use crate::commands::{
     },
 };
 
-use super::selected_state;
+use super::{selected_state, states_matching_configuration};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 enum OperationFormat {
@@ -147,7 +147,7 @@ impl ListCommand {
 struct EnvironmentSelection {
     #[arg(
         long,
-        default_value = "spacesuit.yaml",
+        default_value = ".devcontainer/spacesuit.yaml",
         value_parser = crate::commands::native_path::parse
     )]
     config: PathBuf,
@@ -291,7 +291,7 @@ struct AuthStatusCommand {
     global: bool,
     #[arg(
         long,
-        default_value = "spacesuit.yaml",
+        default_value = ".devcontainer/spacesuit.yaml",
         value_parser = crate::commands::native_path::parse
     )]
     config: PathBuf,
@@ -475,33 +475,7 @@ fn selected_environment(
         )
         .map_err(Into::into);
     }
-    let configuration = ConfigurationDocument::from_path(&selection.config)?;
-    let project_id = Id::new(configuration.project_id())?;
-    if let Some(selected) = &selection.project
-        && Id::new(selected.clone())? != project_id
-    {
-        return Err(
-            HostControlError::invalid("selected project does not match its configuration").into(),
-        );
-    }
-    let store = OperationsStore::for_current_user()?;
-    let mut matches = Vec::new();
-    for environment_id in store.environment_ids(&project_id)? {
-        let Some(state) = store.read_environment(&project_id, &environment_id)? else {
-            continue;
-        };
-        if state
-            .image
-            .as_ref()
-            .is_none_or(|image| image.evidence.record_type.as_str() != "docker-operation-record")
-        {
-            continue;
-        }
-        let record = load_docker_operation_record(&store, &state)?;
-        if record.configuration_digest() == configuration.configuration_digest() {
-            matches.push(state);
-        }
-    }
+    let (store, matches) = states_matching_configuration(&selection.config, &selection.project)?;
     match matches.as_slice() {
         [only] => Ok((store, only.clone())),
         [] => Err(HostControlError::invalid(

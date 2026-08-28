@@ -64,6 +64,12 @@ pub fn compile_network_control(
             "Codex model traffic requires an exact active endpoint route",
         ));
     }
+    if !configuration.network_control_enabled() {
+        return Err(NetworkError::invalid(
+            "/capabilities/network/mode",
+            "strong network compilation requires default-deny mode",
+        ));
+    }
 
     let raw = decode_network(configuration.resolved_value())?;
     let enabled = configuration
@@ -73,6 +79,16 @@ pub fn compile_network_control(
         == Some(true)
         && raw.as_ref().is_some_and(|network| network.enabled);
     let routes = if enabled {
+        if raw
+            .as_ref()
+            .and_then(|network| network.egress.as_ref())
+            .is_some_and(|egress| egress.default != DefaultEgress::Deny)
+        {
+            return Err(NetworkError::invalid(
+                "/capabilities/network/egress/default",
+                "strong network compilation requires default-deny egress",
+            ));
+        }
         compile_routes(raw.as_ref().and_then(|network| network.egress.as_ref()))?
     } else {
         Vec::new()
@@ -401,6 +417,8 @@ fn derive_containment_eligibility(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RawNetworkCapability {
     enabled: bool,
+    #[serde(default)]
+    _mode: Option<RawNetworkMode>,
     dns: Option<RawDnsCapability>,
     egress: Option<RawEgressCapability>,
     ingress: Option<RawIngressCapability>,
@@ -418,8 +436,15 @@ struct RawDnsCapability {
 struct RawEgressCapability {
     enabled: bool,
     #[serde(rename = "default")]
-    _default: DefaultEgress,
+    default: DefaultEgress,
     routes: Vec<RawNetworkRoute>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum RawNetworkMode {
+    DefaultAllow,
+    DefaultDeny,
 }
 
 #[derive(Deserialize)]
@@ -526,7 +551,7 @@ mod tests {
                         control_handle: NetworkId::new("container").unwrap(),
                     }],
                     interface_inventory_digest: Digest::of_text("interfaces"),
-                    installer_image_digest: Digest::of_text("helper-image"),
+                    installer_image_digest: Digest::of_text("selected-project-image"),
                     codex_egress: active_egress(),
                     remote_transport: RemoteAppServerTransport::Disabled,
                 },
@@ -558,12 +583,12 @@ mod tests {
     }
 
     #[test]
-    fn legacy_provider_endpoint_is_rejected_before_compilation() {
+    fn generic_provider_endpoint_cannot_replace_the_derived_active_route() {
         let source = include_str!("../../../../tests/fixtures/configuration/valid/minimal.yaml")
             .replace("\r\n", "\n")
             .replace(
                 "lifecycle:\n",
-                "  network:\n    enabled: true\n    egress:\n      enabled: true\n      default: deny\n      routes:\n        - id: legacy\n          destination: {kind: provider-endpoint, value: model}\n          protocols: [tcp]\n          ports: [443]\nlifecycle:\n",
+                "  network:\n    enabled: true\n    egress:\n      enabled: true\n      default: deny\n      routes:\n        - id: generic\n          destination: {kind: provider-endpoint, value: model}\n          protocols: [tcp]\n          ports: [443]\nlifecycle:\n",
             );
         let configuration = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
         let plan = compile_test_plan(&configuration);
@@ -581,7 +606,7 @@ mod tests {
                     control_handle: NetworkId::new("container").unwrap(),
                 }],
                 interface_inventory_digest: Digest::of_text("interfaces"),
-                installer_image_digest: Digest::of_text("helper-image"),
+                installer_image_digest: Digest::of_text("selected-project-image"),
                 codex_egress: active_egress(),
                 remote_transport: RemoteAppServerTransport::Disabled,
             },

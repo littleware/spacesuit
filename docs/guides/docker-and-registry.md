@@ -22,21 +22,16 @@ environment is contained. Select host deny for the restricted boundary.
 This example denies the host engine and requests a replaceable private engine:
 
 ```yaml
-# Schema 1 excerpt: $defs/CapabilitiesTree
-capabilities:
-  enabled: true
-  engines:
+engine:
+  host: deny
+  private:
     enabled: true
-    host:
-      access: deny
-    private:
-      access: allow
-      durability: replaceable
-      resources:
-        cpuMilli: 2000
-        memoryBytes: 3221225472
-        processLimit: 1024
-        storageBytes: 32212254720
+    durability: replaceable
+    resources:
+      cpu_milli: 2000
+      memory_bytes: 3221225472
+      process_limit: 1024
+      storage_bytes: 32212254720
 ```
 
 The Docker provider binds the private engine to an immutable image and exact
@@ -58,18 +53,10 @@ host policy-service lease stops both the primary and private-engine containers.
 Raw access names the exact selected backend endpoint:
 
 ```yaml
-# Schema 1 excerpt: $defs/CapabilitiesTree
-capabilities:
-  enabled: true
-  engines:
-    enabled: true
-    host:
-      access: raw
-      endpoint:
-        kind: selected-backend
-    private:
-      access: deny
-      durability: not-applicable
+engine:
+  host: raw
+  private:
+    enabled: false
 ```
 
 A process controlling that host engine may create containers, mount host paths
@@ -82,18 +69,19 @@ independent facts.
 
 ## Runtime security
 
-The provider realizes its supported typed runtime-security values exactly:
-privileged mode, no-new-privileges, Linux capability add/drop, runtime-default
-or explicitly acknowledged unconfined seccomp, runtime-default or host user
-namespace, selected host namespaces, and the dedicated `SYS_PTRACE` switch.
-Inspection must match the requested intent. Unknown capabilities, custom
-seccomp, private user namespaces, or implicit privilege widening fail before
-Docker creates resources.
+The provider derives and inspects the runtime-security posture required by the
+selected network, engine, and GPU settings. Unsupported privilege widening,
+custom seccomp, private user namespaces, or unknown Linux capabilities fail
+before Docker creates resources; they are not general project configuration.
 
-Mediated host-engine access and GPU assignment are not implemented by this
-provider cut. Mediated or nonempty GPU requests return an unsupported result
-before mutation or credentials. Spacesuit does not own or operate registries;
-projects may use external registries or define a project-local registry service.
+Mediated host-engine access is not implemented by this provider cut. NVIDIA GPU
+assignment is available on Docker Desktop for Windows when its NVIDIA runtime is
+present. Spacesuit passes the exact device selection and requested functions to
+Docker and rejects an inspection mismatch. AMD, Intel, macOS, and unavailable
+GPU runtimes return unsupported before project mutation or credential release.
+The host can still reject container start when no usable adapter exists.
+Spacesuit does not own or operate registries; projects may use external
+registries or define a project-local registry service.
 
 ## Inspection and ordered cleanup
 

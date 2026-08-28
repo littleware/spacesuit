@@ -396,7 +396,6 @@ pub struct ImageCompatibility {
 pub struct CodexCompatibility {
     pub native_client_version: String,
     pub environment_runtime_version: String,
-    pub native_client_digest: Digest,
     pub environment_runtime_digest: Digest,
     pub evidence: ContractRecordReference,
     pub verdict: CompatibilityVerdict,

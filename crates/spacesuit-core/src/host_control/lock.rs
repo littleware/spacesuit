@@ -18,7 +18,6 @@ pub enum LockScope {
     Project,
     Environment,
     Resource,
-    GlobalUpdate,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

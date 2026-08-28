@@ -49,7 +49,7 @@ pub use driver_contract::{
     DriverTerminalErrorCode, DriverTerminalOutcome, DriverThreadBinding,
     ExistingDriverThreadBinding, InnerApprovalCapability, InteractiveQuestion,
     NewDriverThreadBinding, QuestionResponseMode, RequestUserInputCapability, TurnTarget,
-    accepted_g1r_compatibility,
+    accepted_driver_compatibility,
 };
 pub use error::{RadioError, RadioErrorCode};
 pub use lifecycle::{RadioUninstallInventory, RadioUninstallPreview, RadioUninstallScope};

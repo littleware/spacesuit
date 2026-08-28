@@ -1,0 +1,162 @@
+use std::path::PathBuf;
+
+use clap::Args;
+use serde::Serialize;
+use spacesuit_core::{
+    configuration::{Digest, ProjectConfigurationOverrides},
+    host_control::{HostControlError, Id},
+    operations::{ContractRecordReference, LifecycleState},
+};
+use spacesuit_provider_docker::{AppServerProcess, CodexRuntimeIdentity};
+
+use crate::commands::{CommandError, runtime};
+
+use super::{ProjectOverrideArguments, controller};
+
+#[derive(Clone, Debug, Eq, PartialEq, Args)]
+pub struct LaunchCommand {
+    /// Root of the initialized project to realize.
+    #[arg(
+        long,
+        default_value = ".",
+        value_parser = super::super::native_path::parse
+    )]
+    project_root: PathBuf,
+
+    #[command(flatten)]
+    overrides: ProjectOverrideArguments,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LaunchRequest {
+    pub project_root: PathBuf,
+    pub overrides: ProjectConfigurationOverrides,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchResult {
+    kind: LaunchResultKind,
+    environment_id: Id,
+    state: LifecycleState,
+    app_server_instance_id: Id,
+    app_server_generation: u64,
+    codex_release: String,
+    records: Vec<ContractRecordReference>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum LaunchResultKind {
+    Launch,
+}
+
+pub(crate) struct LaunchedProject {
+    pub active: runtime::ActiveDockerEnvironment,
+    pub runtime: CodexRuntimeIdentity,
+    pub process: AppServerProcess,
+}
+
+pub(crate) struct PreparedProject {
+    pub canonical_root: PathBuf,
+    pub configuration: spacesuit_core::configuration::ConfigurationDocument,
+}
+
+impl LaunchCommand {
+    #[must_use]
+    pub fn normalize(self) -> LaunchRequest {
+        let overrides = self.overrides.resolve(&self.project_root);
+        LaunchRequest {
+            project_root: self.project_root,
+            overrides,
+        }
+    }
+
+    pub fn run(self) -> Result<(), CommandError> {
+        let request = self.normalize();
+        let prepared = prepare_project(&request.project_root, &request.overrides)?;
+        if prepared.configuration.network_control_enabled() {
+            let controller = controller::ensure(&prepared, &request.overrides)?;
+            return render_launch_result(
+                controller.resources(),
+                controller.runtime(),
+                controller.process(),
+            );
+        }
+        let launched = activate_prepared_project(prepared)?;
+        render_launch_result(
+            &launched.active.resources,
+            &launched.runtime,
+            &launched.process,
+        )
+    }
+}
+
+fn render_launch_result(
+    resources: &spacesuit_provider_docker::DockerResourceSet,
+    runtime: &CodexRuntimeIdentity,
+    process: &AppServerProcess,
+) -> Result<(), CommandError> {
+    let resource_digest = Digest::of_json(
+        &serde_json::to_value(resources).expect("the typed environment resources always serialize"),
+    )?;
+    let resource_record = ContractRecordReference::new(
+        "IFC-BACKEND-DOCKER-PROVIDER-001",
+        "1.0.0",
+        "docker-resource-set",
+        resources.container_ownership.resource_id.as_str(),
+        resource_digest,
+    )?;
+    let result = LaunchResult {
+        kind: LaunchResultKind::Launch,
+        environment_id: resources.environment_id.clone(),
+        state: LifecycleState::Ready,
+        app_server_instance_id: process.app_server_instance_id.clone(),
+        app_server_generation: process.process_generation,
+        codex_release: runtime.release.clone(),
+        records: vec![resource_record],
+    };
+    println!(
+        "{}",
+        serde_json::to_string(&result).expect("the typed launch result always serializes")
+    );
+    Ok(())
+}
+
+pub(crate) fn prepare_project(
+    project_root: &std::path::Path,
+    overrides: &ProjectConfigurationOverrides,
+) -> Result<PreparedProject, CommandError> {
+    let canonical_project_root = std::fs::canonicalize(project_root)
+        .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
+    if !canonical_project_root.is_dir() {
+        return Err(HostControlError::invalid("project root is not a directory").into());
+    }
+    let configuration =
+        spacesuit_core::configuration::ConfigurationDocument::from_path_with_overrides(
+            canonical_project_root.join(".devcontainer/spacesuit.yaml"),
+            overrides,
+        )?;
+    Ok(PreparedProject {
+        canonical_root: canonical_project_root,
+        configuration,
+    })
+}
+
+pub(crate) fn activate_prepared_project(
+    prepared: PreparedProject,
+) -> Result<LaunchedProject, CommandError> {
+    std::env::set_current_dir(&prepared.canonical_root)
+        .map_err(|_| HostControlError::invalid("project root cannot be selected"))?;
+    let mut active = runtime::activate_persistent_for_project_with_configuration(
+        &prepared.canonical_root,
+        prepared.configuration,
+    )?;
+    let runtime = active.activate_codex_runtime()?;
+    let process = active.start_app_server(runtime.runtime_digest.clone())?;
+    Ok(LaunchedProject {
+        active,
+        runtime,
+        process,
+    })
+}

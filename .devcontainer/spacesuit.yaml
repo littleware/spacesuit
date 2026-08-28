@@ -1,0 +1,71 @@
+schema_version: "1"
+
+project:
+  name: spacesuit
+
+backend:
+  product: docker-desktop
+  context: desktop-linux
+
+workspace:
+  mode: remote
+  repository:
+    url: git@github.com:littleware/spacesuit.git
+    ref: branch:main
+    shallow: false
+    submodules: false
+    lfs: false
+
+container:
+  image: ghcr.io/littleware/spacesuit-development:latest
+  user: developer
+
+agents:
+  auto_update: false
+  codex:
+    configuration:
+      approval_policy: never
+      sandbox_mode: danger-full-access
+
+instructions:
+  files:
+    - source: .devcontainer/SPACESUIT_PROJECT.md
+      target: SPACESUIT_PROJECT.md
+      precedence: 0
+    - source: AGENTS.md
+      target: AGENTS.md
+      precedence: 1
+
+skills:
+  project_folders:
+    - .skills
+
+authentication:
+  codex: host
+  hosts:
+    github.com:
+      private_key_file: ~/.ssh/id_ed25519
+      known_hosts_file: ~/.ssh/known_hosts
+      github_token: ${GH_TOKEN}
+
+environment:
+  values:
+    RUST_BACKTRACE: "1"
+
+kubeconfig:
+  seed:
+    enabled: true
+    mode: config
+  rewrite_loopback:
+    enabled: true
+    host: host.docker.internal
+    tls_server_name: 127.0.0.1
+
+network:
+  mode: default-allow
+
+engine:
+  host: raw
+
+radio:
+  enabled: false

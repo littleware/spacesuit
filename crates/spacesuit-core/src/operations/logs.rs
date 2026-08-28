@@ -243,22 +243,6 @@ impl BoundedLogStore {
         })
     }
 
-    pub fn seal_environment(
-        &self,
-        environment_id: &Id,
-        now_epoch_seconds: u64,
-    ) -> Result<(), HostControlError> {
-        if !self.root.exists() {
-            return Ok(());
-        }
-        let lock = global_lock(&self.root)?;
-        let segments = self.scan_segments()?;
-        if let Some(active) = active_for(&segments, environment_id)? {
-            self.seal_path(&active, now_epoch_seconds)?;
-        }
-        unlock(lock)
-    }
-
     pub fn summary(&self, environment_id: &Id) -> Result<LogSummary, HostControlError> {
         if !self.root.exists() {
             return Ok(LogSummary {

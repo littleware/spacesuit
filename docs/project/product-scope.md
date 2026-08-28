@@ -10,7 +10,7 @@ workstation and every connection beyond it.
 A developer can open a project from native macOS or Windows and receive:
 
 - the unmodified official native Codex Remote TUI, when selected, connected to
-  its exact matching official app-server inside one primary managed Linux
+  its behavior-compatible official app-server inside one primary managed Linux
   environment container;
 - a complete project-defined workstation with source, tools, builds, tests,
   services, debuggers, browsers, caches, and durable state;
@@ -19,8 +19,8 @@ A developer can open a project from native macOS or Windows and receive:
   backend-specific authority plan;
 - explicit host inputs, credentials, network paths, engines, devices,
   privilege, sharing, and optional kubeconfig seeding;
-- managed lifecycle, diagnostics, recovery, checkpoint, export, update,
-  rollback, and ownership-safe cleanup;
+- managed lifecycle, diagnostics, recovery, export,
+  package-channel update and rollback, and ownership-safe cleanup;
 - bounded headless work and independent environments for concurrent
   revisions; and
 - optional Slack-first Radio for remote threaded turns, attachments,
@@ -60,7 +60,7 @@ turning Spacesuit into a replacement agent UI or hosted service.
 
 ### Authority
 
-- One hierarchical `spacesuit.yaml` grant model; no named security profiles.
+- One project `.devcontainer/spacesuit.yaml` grant model; no named security profiles.
 - Host files only through copied, generated, or explicit live read-only inputs.
 - Typed credential and authentication delivery with explicit consumer and
   lifetime.
@@ -139,8 +139,8 @@ turning Spacesuit into a replacement agent UI or hosted service.
 - Podman, remote Docker, Windows ARM64, Windows Server, general microVMs, and
   automatic backend substitution.
 - Host-checkout bind, copy, import, or live writable workspace modes.
-- Reusable worker pools, worker leases, reset-before-reuse, mediated
-  host-engine access, and GPU assignment. Managed registries are not a base
+- Reusable worker pools, worker leases, reset-before-reuse, and mediated
+  host-engine access. Managed registries are not a base
   Spacesuit capability; projects can use external registries or define their
   own services.
 - VM-grade isolation, hostile multi-tenant containment, deterministic model

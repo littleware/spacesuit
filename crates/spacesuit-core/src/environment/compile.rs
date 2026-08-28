@@ -1,31 +1,25 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
-    fs::{self, File},
-    io::Read,
+    fs,
     path::{Path, PathBuf},
 };
 
+use crate::configuration::{ConfigurationDocument, Digest, ResolvedPlan};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
-
-use crate::configuration::{ConfigurationDocument, Digest, ResolvedPlan};
 
 use super::{
     BuildCacheImportReference, BuildCachePlan, BuildChannelBinding, CachePlan, CacheRetention,
-    CacheScope, ContextRelativePath, ElevationMode, EnvironmentBinding, EnvironmentError,
-    EnvironmentPlan, Hook, HookCancellationPolicy, HookEdge, HookFailureDisposition, HookGraph,
-    HookLoggingPolicy, HookPhase, HookRetryPolicy, ImageBuildPlan, Platform,
-    PrivateBuildCacheReference, PrivateScope, ResourceLimits, Service, ServiceGraph, ServiceHealth,
-    ServiceRetention, ServiceRetryPolicy, SharedBuildCacheImportReference, SharedScope, ToolKind,
-    ToolRequirement, VerifiedImageSet, build_source_digest, image_source_digest,
+    CacheScope, ContextRelativePath, ElevationMode, EnvironmentBinding, EnvironmentError, Hook,
+    HookCancellationPolicy, HookEdge, HookFailureDisposition, HookGraph, HookLoggingPolicy,
+    HookPhase, HookRetryPolicy, ImageBuildPlan, Platform, PrivateBuildCacheReference, PrivateScope,
+    ResourceLimits, Service, ServiceGraph, ServiceHealth, ServiceRetention, ServiceRetryPolicy,
+    SharedBuildCacheImportReference, SharedScope, ToolKind, ToolRequirement,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BuildContext {
     root: PathBuf,
-    source_content_identity: Digest,
     configuration_digest: Digest,
     context_ref: Digest,
 }
@@ -34,7 +28,6 @@ impl BuildContext {
     pub fn bind(
         configuration: &ConfigurationDocument,
         root: impl Into<PathBuf>,
-        source_content_identity: Digest,
     ) -> Result<Self, EnvironmentError> {
         if configuration
             .resolved_value()
@@ -77,11 +70,10 @@ impl BuildContext {
         })?;
         let context_ref = build_context_ref(
             &configured_context.normalized(runtime_user)?,
-            &source_content_identity,
+            configuration.configuration_digest(),
         )?;
         Ok(Self {
             root: root.into(),
-            source_content_identity,
             configuration_digest: configuration.configuration_digest().clone(),
             context_ref,
         })
@@ -97,9 +89,6 @@ impl BuildContext {
         plan.context_ref == self.context_ref.to_string()
     }
 }
-
-const MAX_BUILD_CONTEXT_ENTRIES: usize = 100_000;
-const MAX_BUILD_CONTEXT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// Bind the configured project build context to the exact local project tree.
 ///
@@ -165,112 +154,68 @@ pub fn bind_project_build_context(
             "the configured build context escapes the selected project",
         ));
     }
-    let source_content_identity = digest_build_context(&canonical_context)?;
-    BuildContext::bind(configuration, canonical_context, source_content_identity).map(Some)
+    protect_project_configuration_from_build_context(
+        configuration,
+        &canonical_project,
+        &canonical_context,
+    )?;
+    BuildContext::bind(configuration, canonical_context).map(Some)
 }
 
-fn digest_build_context(root: &Path) -> Result<Digest, EnvironmentError> {
-    let mut entries = Vec::new();
-    collect_build_context_entries(root, root, &mut entries)?;
-    entries.sort_by(|left, right| left.0.cmp(&right.0));
-    if entries.len() > MAX_BUILD_CONTEXT_ENTRIES {
-        return Err(build_context_unavailable());
-    }
-
-    let mut total_bytes = 0_u64;
-    let mut hasher = Sha256::new();
-    for (relative, path, is_directory, length) in entries {
-        hasher.update(if is_directory {
-            b"directory\0".as_slice()
-        } else {
-            b"file\0".as_slice()
-        });
-        hasher.update((relative.len() as u64).to_le_bytes());
-        hasher.update(relative.as_bytes());
-        hasher.update(length.to_le_bytes());
-        if is_directory {
-            continue;
-        }
-        total_bytes = total_bytes
-            .checked_add(length)
-            .filter(|bytes| *bytes <= MAX_BUILD_CONTEXT_BYTES)
-            .ok_or_else(build_context_unavailable)?;
-        let mut file = File::open(path).map_err(|_| build_context_unavailable())?;
-        let mut buffer = [0_u8; 64 * 1024];
-        loop {
-            let count = file
-                .read(&mut buffer)
-                .map_err(|_| build_context_unavailable())?;
-            if count == 0 {
-                break;
-            }
-            hasher.update(&buffer[..count]);
-        }
-    }
-    let mut value = String::with_capacity(71);
-    value.push_str("sha256:");
-    for byte in hasher.finalize() {
-        write!(&mut value, "{byte:02x}").expect("writing to String cannot fail");
-    }
-    Ok(Digest::try_from(value).expect("SHA-256 formatting is canonical"))
-}
-
-fn collect_build_context_entries(
-    root: &Path,
-    directory: &Path,
-    entries: &mut Vec<(String, PathBuf, bool, u64)>,
+fn protect_project_configuration_from_build_context(
+    configuration: &ConfigurationDocument,
+    project_root: &Path,
+    context_root: &Path,
 ) -> Result<(), EnvironmentError> {
-    let children = fs::read_dir(directory).map_err(|_| build_context_unavailable())?;
-    for child in children {
-        let child = child.map_err(|_| build_context_unavailable())?;
-        let path = child.path();
-        let metadata = fs::symlink_metadata(&path).map_err(|_| build_context_unavailable())?;
-        if unsafe_build_context_entry(&metadata) {
-            return Err(EnvironmentError::build(
+    let configuration_path = project_root.join(".devcontainer/spacesuit.yaml");
+    let Ok(relative_configuration) = configuration_path.strip_prefix(context_root) else {
+        return Ok(());
+    };
+    let relative_configuration = relative_configuration
+        .to_str()
+        .map(|value| value.replace('\\', "/"))
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            EnvironmentError::build(
                 "/environment/image/context",
-                "the build context contains a link or reparse point",
-            ));
-        }
-        let relative = path
-            .strip_prefix(root)
-            .ok()
-            .and_then(Path::to_str)
-            .map(|value| value.replace('\\', "/"))
-            .filter(|value| !value.is_empty())
-            .ok_or_else(build_context_unavailable)?;
-        let is_directory = metadata.is_dir();
-        if !is_directory && !metadata.is_file() {
-            return Err(build_context_unavailable());
-        }
-        entries.push((relative, path.clone(), is_directory, metadata.len()));
-        if entries.len() > MAX_BUILD_CONTEXT_ENTRIES {
-            return Err(build_context_unavailable());
-        }
-        if is_directory {
-            collect_build_context_entries(root, &path, entries)?;
-        }
+                "the project configuration path cannot be represented safely",
+            )
+        })?;
+    let dockerfile = configuration
+        .resolved_value()
+        .pointer("/environment/image/dockerfile")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            EnvironmentError::build(
+                "/environment/image/dockerfile",
+                "custom image build requires a Dockerfile",
+            )
+        })?;
+    let dockerfile_ignore = context_root.join(format!("{dockerfile}.dockerignore"));
+    let ignore_path = if dockerfile_ignore.is_file() {
+        dockerfile_ignore
+    } else {
+        context_root.join(".dockerignore")
+    };
+    let ignore = fs::read_to_string(ignore_path).map_err(|_| {
+        EnvironmentError::build(
+            "/environment/image/context",
+            "a build context containing .devcontainer/spacesuit.yaml requires an effective Docker ignore file",
+        )
+    })?;
+    let required = format!("/{relative_configuration}");
+    let last_rule = ignore
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty() && !line.starts_with('#'));
+    if last_rule == Some(required.as_str()) {
+        Ok(())
+    } else {
+        Err(EnvironmentError::build(
+            "/environment/image/context",
+            "the effective Docker ignore file must end with the exact project-configuration exclusion",
+        ))
     }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn unsafe_build_context_entry(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn unsafe_build_context_entry(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_symlink()
-}
-
-const fn build_context_unavailable() -> EnvironmentError {
-    EnvironmentError::build(
-        "/environment/image/context",
-        "the build context is unreadable or outside its bounded contract",
-    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -289,11 +234,8 @@ pub struct SuppressedResource {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum PreparedImage {
-    Prebuilt {
-        reference: String,
-        manifest_digest: Digest,
-    },
-    Build(ImageBuildPlan),
+    Prebuilt { reference: String },
+    Build(Box<ImageBuildPlan>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -306,7 +248,7 @@ pub struct PreparedEnvironment {
     init: Vec<String>,
     tools: Vec<ToolRequirement>,
     elevation: ElevationMode,
-    resources: ResourceLimits,
+    resources: Option<ResourceLimits>,
     hooks: HookGraph,
     caches: Vec<CachePlan>,
     services: ServiceGraph,
@@ -325,8 +267,8 @@ impl PreparedEnvironment {
     }
 
     #[must_use]
-    pub const fn resources(&self) -> &ResourceLimits {
-        &self.resources
+    pub const fn resources(&self) -> Option<&ResourceLimits> {
+        self.resources.as_ref()
     }
 
     #[must_use]
@@ -334,6 +276,14 @@ impl PreparedEnvironment {
         match &self.image {
             PreparedImage::Build(plan) => Some(plan),
             PreparedImage::Prebuilt { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub fn image_reference(&self) -> Option<&str> {
+        match &self.image {
+            PreparedImage::Prebuilt { reference } => Some(reference),
+            PreparedImage::Build(_) => None,
         }
     }
 
@@ -350,56 +300,6 @@ impl PreparedEnvironment {
     #[must_use]
     pub fn component_plan_digest(&self) -> &Digest {
         &self.component_plan_digest
-    }
-
-    pub fn activate(
-        &self,
-        images: &VerifiedImageSet,
-        platform: Platform,
-        codex_artifact_ref: impl Into<String>,
-    ) -> Result<EnvironmentPlan, EnvironmentError> {
-        let expected_source = match &self.image {
-            PreparedImage::Prebuilt {
-                reference,
-                manifest_digest,
-            } => {
-                if images.manifest_digest() != manifest_digest {
-                    return Err(EnvironmentError::image(
-                        "/environment/image/digest",
-                        "verified image manifest does not match the resolved image",
-                    ));
-                }
-                image_source_digest(reference, manifest_digest)?
-            }
-            PreparedImage::Build(plan) => build_source_digest(plan)?,
-        };
-        if images.source_digest() != &expected_source {
-            return Err(EnvironmentError::image(
-                "/environment/image",
-                "verified image evidence is bound to a different source plan",
-            ));
-        }
-        let codex_artifact_ref = codex_artifact_ref.into();
-        require_id(
-            &codex_artifact_ref,
-            "/environment/codexArtifactRef",
-            "Codex artifact reference",
-        )?;
-        let plan = EnvironmentPlan {
-            environment_id: self.environment_id.clone(),
-            image: images.artifact(platform).clone(),
-            runtime_user: self.runtime_user.clone(),
-            init: self.init.clone(),
-            tools: self.tools.clone(),
-            elevation: self.elevation,
-            resources: self.resources.clone(),
-            hooks: self.hooks.clone(),
-            caches: self.caches.clone(),
-            services: self.services.clone(),
-            codex_artifact_ref,
-        };
-        plan.validate()?;
-        Ok(plan)
     }
 }
 
@@ -516,21 +416,16 @@ fn compile_image(
 ) -> Result<PreparedImage, EnvironmentError> {
     match raw {
         RawImage::Image {
-            image,
+            reference,
             platforms,
-            verification,
         } => {
             require_platforms(platforms)?;
-            verification.require_complete()?;
             require_id(
-                &image.reference,
-                "/environment/image/image/reference",
+                &reference,
+                "/environment/image/reference",
                 "image reference",
             )?;
-            Ok(PreparedImage::Prebuilt {
-                reference: image.reference,
-                manifest_digest: image.digest,
-            })
+            Ok(PreparedImage::Prebuilt { reference })
         }
         RawImage::Build {
             context,
@@ -541,10 +436,8 @@ fn compile_image(
             secrets,
             ssh,
             resources,
-            verification,
         } => {
             require_platforms(platforms)?;
-            verification.require_complete()?;
             let build_context = build_context.ok_or_else(|| {
                 EnvironmentError::build(
                     "/environment/image/context",
@@ -555,7 +448,7 @@ fn compile_image(
             dockerfile.prove_contained(build_context.root())?;
             let context_ref = build_context_ref(
                 &context.normalized(runtime_user)?,
-                &build_context.source_content_identity,
+                &build_context.configuration_digest,
             )?;
             if context_ref != build_context.context_ref {
                 return Err(EnvironmentError::build(
@@ -571,7 +464,8 @@ fn compile_image(
                 &json!({
                     // Equivalent fresh provider observations must not force a
                     // new project image. The stable environment component and
-                    // exact context content own the build identity.
+                    // configured context own the build identity. BuildKit owns
+                    // context content and cache detection.
                     "component": component_plan_digest,
                     "context": &context_ref,
                     "dockerfile": dockerfile.as_str(),
@@ -590,18 +484,18 @@ fn compile_image(
                 resources,
             };
             plan.validate()?;
-            Ok(PreparedImage::Build(plan))
+            Ok(PreparedImage::Build(Box::new(plan)))
         }
     }
 }
 
 fn build_context_ref(
     configured_path: &str,
-    source_content_identity: &Digest,
+    configuration_digest: &Digest,
 ) -> Result<Digest, EnvironmentError> {
     Digest::of_json(&json!({
         "configuredPath": configured_path,
-        "sourceContentIdentity": source_content_identity,
+        "configurationDigest": configuration_digest,
     }))
     .map_err(|_| {
         EnvironmentError::build(
@@ -1156,9 +1050,8 @@ struct RawEnvironment {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum RawImage {
     Image {
-        image: RawImageReference,
+        reference: String,
         platforms: [Platform; 2],
-        verification: RawVerification,
     },
     Build {
         context: RawEnvironmentPath,
@@ -1169,36 +1062,7 @@ enum RawImage {
         secrets: Vec<RawBuildChannel>,
         ssh: Vec<RawBuildChannel>,
         resources: ResourceLimits,
-        verification: RawVerification,
     },
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RawImageReference {
-    reference: String,
-    digest: Digest,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RawVerification {
-    sbom: bool,
-    provenance: bool,
-    vulnerability_scan: bool,
-}
-
-impl RawVerification {
-    fn require_complete(&self) -> Result<(), EnvironmentError> {
-        if self.sbom && self.provenance && self.vulnerability_scan {
-            Ok(())
-        } else {
-            Err(EnvironmentError::image(
-                "/environment/image/verification",
-                "SBOM, provenance, and vulnerability verification are mandatory",
-            ))
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -1259,7 +1123,7 @@ struct RawBuildChannel {
 struct RawRuntime {
     user: String,
     init: Vec<String>,
-    resources: ResourceLimits,
+    resources: Option<ResourceLimits>,
 }
 
 #[derive(Deserialize)]
@@ -1341,6 +1205,13 @@ struct RawService {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawImageReference {
+    reference: String,
+    digest: Digest,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "base", rename_all = "kebab-case", deny_unknown_fields)]
 enum RawEnvironmentPath {
     Workspace { path: String },
@@ -1403,14 +1274,14 @@ mod tests {
     use super::{BuildContext, bind_project_build_context, prepare_environment};
     use crate::{
         configuration::{
-            ConfigurationDocument, Digest, PUBLIC_SCHEMA, compile_test_plan, compile_test_plan_at,
+            ConfigurationDocument, PLAN_SCHEMA, compile_test_plan, compile_test_plan_at,
         },
-        environment::{EnvironmentErrorCode, ImageArtifact, Platform, VerifiedImageSet},
+        environment::{EnvironmentErrorCode, Platform},
         host_control::test_support::TestDirectory,
     };
 
     fn example_value() -> Value {
-        let schema: Value = serde_json::from_str(PUBLIC_SCHEMA).unwrap();
+        let schema: Value = serde_json::from_str(PLAN_SCHEMA).unwrap();
         schema["$defs"]["ConfigurationDocument"]["examples"][0].clone()
     }
 
@@ -1418,64 +1289,19 @@ mod tests {
         ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(value).unwrap()).unwrap()
     }
 
-    fn verified_images(manifest_digest: Digest) -> VerifiedImageSet {
-        let reference = "registry.example.test/spacesuit/tools";
-        let artifact = |platform, byte: char| ImageArtifact {
-            image_id: reference.to_owned(),
-            digest: Digest::try_from(format!("sha256:{}", byte.to_string().repeat(64))).unwrap(),
-            platform,
-            sbom_ref: format!("sbom-{byte}"),
-            provenance_ref: format!("provenance-{byte}"),
-            verified: true,
-        };
-        VerifiedImageSet::for_prebuilt(
-            reference,
-            manifest_digest,
-            [
-                artifact(Platform::LinuxArm64, 'c'),
-                artifact(Platform::LinuxAmd64, 'b'),
-            ],
-            Digest::of_text("verification-evidence"),
-            true,
-        )
-        .unwrap()
-    }
-
     #[test]
-    fn minimal_prebuilt_definition_activates_only_matching_verified_artifact() {
+    fn minimal_prebuilt_definition_prepares_the_configured_reference() {
         let configuration = document(&example_value());
         let resolved = compile_test_plan(&configuration);
         let prepared = prepare_environment(&configuration, &resolved, None).unwrap();
         assert!(prepared.image_build_plan().is_none());
+        assert_eq!(
+            prepared.image_reference(),
+            Some("registry.example.test/spacesuit/tools:stable")
+        );
+        assert_eq!(prepared.runtime_user(), "developer");
         assert!(prepared.suppressed_resources().is_empty());
-
-        let manifest_digest = Digest::try_from(
-            example_value()["environment"]["image"]["image"]["digest"]
-                .as_str()
-                .unwrap()
-                .to_owned(),
-        )
-        .unwrap();
-        let plan = prepared
-            .activate(
-                &verified_images(manifest_digest),
-                Platform::LinuxAmd64,
-                "codex-artifact-1",
-            )
-            .unwrap();
-        assert_eq!(plan.image.platform, Platform::LinuxAmd64);
-        assert_eq!(plan.runtime_user, "developer");
-        assert_eq!(plan.services.services.len(), 0);
-
-        let mut serialized = serde_json::to_value(&plan).unwrap();
-        let decoded = crate::environment::EnvironmentContract::from_json(serialized.clone())
-            .expect("canonical plan round-trips");
-        assert!(matches!(
-            decoded,
-            crate::environment::EnvironmentContract::EnvironmentPlan(_)
-        ));
-        serialized["unknown"] = json!(true);
-        assert!(crate::environment::EnvironmentContract::from_json(serialized).is_err());
+        assert!(prepared.services.services.is_empty());
     }
 
     #[test]
@@ -1567,21 +1393,7 @@ mod tests {
         let resolved = compile_test_plan(&configuration);
         let prepared = prepare_environment(&configuration, &resolved, None).unwrap();
         assert_eq!(prepared.suppressed_resources().len(), 1);
-        let manifest_digest = Digest::try_from(
-            value["environment"]["image"]["image"]["digest"]
-                .as_str()
-                .unwrap()
-                .to_owned(),
-        )
-        .unwrap();
-        let plan = prepared
-            .activate(
-                &verified_images(manifest_digest),
-                Platform::LinuxAmd64,
-                "codex-artifact-1",
-            )
-            .unwrap();
-        assert!(plan.caches.is_empty());
+        assert!(prepared.caches.is_empty());
     }
 
     #[test]
@@ -1629,25 +1441,11 @@ mod tests {
         let configuration = document(&value);
         let resolved = compile_test_plan(&configuration);
         let prepared = prepare_environment(&configuration, &resolved, None).unwrap();
-        let manifest_digest = Digest::try_from(
-            value["environment"]["image"]["image"]["digest"]
-                .as_str()
-                .unwrap()
-                .to_owned(),
-        )
-        .unwrap();
-        let plan = prepared
-            .activate(
-                &verified_images(manifest_digest),
-                Platform::LinuxAmd64,
-                "codex-artifact-1",
-            )
-            .unwrap();
-        assert_eq!(plan.tools.len(), 1);
-        assert_eq!(plan.hooks.hooks.len(), 1);
-        assert_eq!(plan.caches.len(), 1);
-        assert_eq!(plan.services.services.len(), 1);
-        assert_eq!(plan.caches[0].target_path, "/home/developer/.cargo");
+        assert_eq!(prepared.tools.len(), 1);
+        assert_eq!(prepared.hooks.hooks.len(), 1);
+        assert_eq!(prepared.caches.len(), 1);
+        assert_eq!(prepared.services.services.len(), 1);
+        assert_eq!(prepared.caches[0].target_path, "/home/developer/.cargo");
     }
 
     #[test]
@@ -1736,28 +1534,15 @@ mod tests {
                 "id": "source-key", "credential": {"kind": "credential", "id": "ssh-handle"},
                 "mountId": "git", "steps": ["fetch"]
             }],
-            "resources": {"cpuMilli": 1000, "memoryBytes": 1048576, "processLimit": 64, "storageBytes": 1048576},
-            "verification": {"sbom": true, "provenance": true, "vulnerabilityScan": true}
+            "resources": {"cpuMilli": 1000, "memoryBytes": 1048576, "processLimit": 64, "storageBytes": 1048576}
         });
         let configuration = document(&value);
         let resolved = compile_test_plan(&configuration);
-        let build_context = BuildContext::bind(
-            &configuration,
-            context.path(),
-            Digest::of_text("source-content"),
-        )
-        .unwrap();
+        let build_context = BuildContext::bind(&configuration, context.path()).unwrap();
         let prepared =
             prepare_environment(&configuration, &resolved, Some(&build_context)).unwrap();
         let build = prepared.image_build_plan().unwrap();
         assert!(build_context.binds(build));
-        let wrong_context = BuildContext::bind(
-            &configuration,
-            context.path(),
-            Digest::of_text("different-source-content"),
-        )
-        .unwrap();
-        assert!(!wrong_context.binds(build));
         let serialized = serde_json::to_string(build).unwrap();
         assert_eq!(
             build.platforms,
@@ -1771,11 +1556,12 @@ mod tests {
     }
 
     #[test]
-    fn project_build_context_is_content_bound_and_project_contained() {
+    fn project_build_context_is_project_contained_and_buildkit_owns_content_changes() {
         let project = TestDirectory::new();
         let context = project.path().join(".devcontainer");
         fs::create_dir(&context).unwrap();
         fs::write(context.join("Dockerfile"), b"FROM scratch\n").unwrap();
+        fs::write(context.join(".dockerignore"), b"/spacesuit.yaml\n").unwrap();
         let mut value = example_value();
         value["environment"]["image"] = json!({
             "kind": "build",
@@ -1785,8 +1571,7 @@ mod tests {
             "cache": {"mode": "disabled"},
             "secrets": [],
             "ssh": [],
-            "resources": {"cpuMilli": 1000, "memoryBytes": 1048576, "processLimit": 64, "storageBytes": 1048576},
-            "verification": {"sbom": true, "provenance": true, "vulnerabilityScan": true}
+            "resources": {"cpuMilli": 1000, "memoryBytes": 1048576, "processLimit": 64, "storageBytes": 1048576}
         });
         let configuration = document(&value);
         let resolved = compile_test_plan(&configuration);
@@ -1801,7 +1586,7 @@ mod tests {
         let second = bind_project_build_context(&configuration, project.path())
             .unwrap()
             .unwrap();
-        assert!(!second.binds(first_environment.image_build_plan().unwrap()));
+        assert!(second.binds(first_environment.image_build_plan().unwrap()));
     }
 
     #[test]
@@ -1816,33 +1601,10 @@ mod tests {
             "cache": {"mode": "disabled"},
             "secrets": [],
             "ssh": [],
-            "resources": {"cpuMilli": 1000, "memoryBytes": 1048576, "processLimit": 64, "storageBytes": 1048576},
-            "verification": {"sbom": true, "provenance": true, "vulnerabilityScan": true}
+            "resources": {"cpuMilli": 1000, "memoryBytes": 1048576, "processLimit": 64, "storageBytes": 1048576}
         });
         let configuration = document(&value);
         let error = bind_project_build_context(&configuration, project.path()).unwrap_err();
         assert_eq!(error.code, EnvironmentErrorCode::BuildFailed);
-    }
-
-    #[test]
-    fn incomplete_or_duplicate_platform_verification_is_rejected() {
-        let artifact = ImageArtifact::from_verified_evidence(
-            "registry.example.test/spacesuit/tools",
-            Digest::of_text("artifact"),
-            Platform::LinuxAmd64,
-            "sbom",
-            "provenance",
-            true,
-        )
-        .unwrap();
-        let error = VerifiedImageSet::for_prebuilt(
-            "registry.example.test/spacesuit/tools",
-            Digest::of_text("manifest"),
-            [artifact.clone(), artifact],
-            Digest::of_text("evidence"),
-            true,
-        )
-        .unwrap_err();
-        assert_eq!(error.code, EnvironmentErrorCode::ImageUnverified);
     }
 }

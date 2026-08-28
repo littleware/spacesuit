@@ -3,13 +3,21 @@ use std::sync::LazyLock;
 use jsonschema::Validator;
 use serde_json::{Value, json};
 
-use super::{ConfigurationError, PUBLIC_SCHEMA};
+use super::{ConfigurationError, PLAN_SCHEMA, PUBLIC_SCHEMA};
 
 static BUNDLE: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(PUBLIC_SCHEMA).expect("the embedded configuration schema must be JSON")
+    serde_json::from_str(PLAN_SCHEMA).expect("the embedded plan schema must be JSON")
 });
 
-static CONFIGURATION: LazyLock<Validator> =
+static PROJECT_SCHEMA: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(PUBLIC_SCHEMA).expect("the embedded project schema must be JSON")
+});
+
+static PROJECT_CONFIGURATION: LazyLock<Validator> = LazyLock::new(|| {
+    jsonschema::validator_for(&PROJECT_SCHEMA)
+        .expect("the embedded project configuration schema must compile")
+});
+static INTERNAL_CONFIGURATION: LazyLock<Validator> =
     LazyLock::new(|| validator_for_definition("ConfigurationDocument"));
 static OPERATIONAL_SELECTOR: LazyLock<Validator> =
     LazyLock::new(|| validator_for_definition("OperationalSelector"));
@@ -61,7 +69,11 @@ fn validate(validator: &Validator, value: &Value) -> Result<(), ConfigurationErr
 }
 
 pub(crate) fn validate_configuration(value: &Value) -> Result<(), ConfigurationError> {
-    validate(&CONFIGURATION, value)
+    validate(&PROJECT_CONFIGURATION, value)
+}
+
+pub(crate) fn validate_internal_configuration(value: &Value) -> Result<(), ConfigurationError> {
+    validate(&INTERNAL_CONFIGURATION, value)
 }
 
 pub(crate) fn validate_operational_selector(value: &Value) -> Result<(), ConfigurationError> {

@@ -1,18 +1,17 @@
-name: Release candidate (Windows-first)
+name: Release and candidate qualification
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       ref:
         description: Branch or commit to qualify
         required: false
         default: ""
-      codex_version:
-        description: Exact pinned Codex release
-        required: true
-        default: "0.149.0"
       publish_image:
-        description: Push a provenance-bearing candidate image and build the unsigned Windows package precheck
+        description: Publish the candidate image and build the unsigned Windows package precheck
         required: true
         type: boolean
         default: false
@@ -21,16 +20,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-candidate-${{ inputs.ref || github.sha }}
+  group: release-${{ inputs.ref || github.ref }}
   cancel-in-progress: false
 
 jobs:
   source:
-    name: Freeze source revision
+    name: Freeze and validate source revision
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      revision: ${{ steps.revision.outputs.value }}
+      revision: ${{ steps.identity.outputs.revision }}
+      short_revision: ${{ steps.identity.outputs.short_revision }}
+      version: ${{ steps.identity.outputs.version }}
     steps:
       - name: Check out the requested revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -38,10 +39,22 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
-      - name: Record the immutable revision
-        id: revision
+      - name: Record the immutable source identity
+        id: identity
         shell: bash
-        run: echo "value=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          revision="$(git rev-parse HEAD)"
+          short_revision="$(git rev-parse --short=12 HEAD)"
+          version="$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "spacesuit-cli") | .version')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "release tag $GITHUB_REF_NAME does not match package version $version" >&2
+            exit 1
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "short_revision=$short_revision" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   windows-checks:
     name: Hosted Windows checks (not native Windows 10 qualification)
@@ -70,7 +83,7 @@ jobs:
           cargo test --locked --workspace --all-features
 
   image:
-    name: Multi-architecture candidate image
+    name: Build and qualify the multi-architecture runtime and development images
     needs: source
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -80,7 +93,8 @@ jobs:
     outputs:
       image_digest: ${{ steps.build.outputs.digest }}
       image_reference: ${{ steps.identity.outputs.reference }}
-      verification_evidence_digest: ${{ steps.manifest.outputs.verification_digest }}
+      development_image_digest: ${{ steps.development-build.outputs.digest }}
+      development_image_reference: ${{ steps.identity.outputs.development_reference }}
     steps:
       - name: Check out the frozen revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -88,15 +102,43 @@ jobs:
           ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
 
-      - name: Derive the candidate image identity
+      - name: Derive ordinary image tags
         id: identity
         shell: bash
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+          SHORT_REVISION: ${{ needs.source.outputs.short_revision }}
         run: |
           set -euo pipefail
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          reference="ghcr.io/${owner}/spacesuit-base"
-          echo "reference=${reference}" >> "$GITHUB_OUTPUT"
-          echo "tag=${reference}:candidate-${{ needs.source.outputs.revision }}" >> "$GITHUB_OUTPUT"
+          reference="ghcr.io/${owner}/spacesuit"
+          development_reference="ghcr.io/${owner}/spacesuit-development"
+          echo "reference=$reference" >> "$GITHUB_OUTPUT"
+          echo "development_reference=$development_reference" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            major="${VERSION%%.*}"
+            remainder="${VERSION#*.}"
+            minor="${remainder%%.*}"
+            {
+              echo "tags<<EOF"
+              echo "$reference:$VERSION"
+              echo "$reference:$major.$minor"
+              echo "$reference:$major"
+              echo "$reference:latest"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "development_tags<<EOF"
+              echo "$development_reference:$VERSION"
+              echo "$development_reference:$major.$minor"
+              echo "$development_reference:$major"
+              echo "$development_reference:latest"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=$reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
+            echo "development_tags=$development_reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
@@ -104,15 +146,15 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
 
-      - name: Authenticate to GHCR for an explicit candidate push
-        if: ${{ inputs.publish_image }}
+      - name: Authenticate to GHCR when publishing
+        if: ${{ github.event_name == 'push' || inputs.publish_image }}
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build the pinned multi-architecture image
+      - name: Build the pinned Debian 13 slim image
         id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
@@ -121,57 +163,105 @@ jobs:
           platforms: linux/amd64,linux/arm64
           provenance: mode=max
           pull: true
-          push: ${{ inputs.publish_image }}
+          push: ${{ github.event_name == 'push' || inputs.publish_image }}
           sbom: true
-          tags: ${{ steps.identity.outputs.tag }}
+          tags: ${{ steps.identity.outputs.tags }}
 
-      - name: Create the candidate image compatibility material
-        id: manifest
-        if: ${{ inputs.publish_image }}
+      - name: Resolve published platform digests
+        id: platforms
+        if: ${{ github.event_name == 'push' || inputs.publish_image }}
         shell: bash
         env:
-          BUILD_METADATA: ${{ steps.build.outputs.metadata }}
+          IMAGE_REFERENCE: ${{ steps.identity.outputs.reference }}
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
-          IMAGE_REFERENCE: ${{ steps.identity.outputs.tag }}
         run: |
           set -euo pipefail
           [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          mkdir -p release
-          printf '%s' "$BUILD_METADATA" | jq -S . > release/image-build-metadata.json
-          test "$(jq -r '."containerimage.digest"' release/image-build-metadata.json)" = "$IMAGE_DIGEST"
-          jq -e '
-            has("buildx.build.provenance/linux/amd64") and
-            has("buildx.build.provenance/linux/arm64")
-          ' release/image-build-metadata.json >/dev/null
-          verification="sha256:$(sha256sum release/image-build-metadata.json | awk '{print $1}')"
-          jq -n \
-            --arg imageReference "$IMAGE_REFERENCE" \
-            --arg imageDigest "$IMAGE_DIGEST" \
-            --arg verificationEvidenceDigest "$verification" \
-            '{
-              contractVersion: "spacesuit.image-compatibility/v1",
-              imageReference: $imageReference,
-              imageDigest: $imageDigest,
-              platforms: ["linux/amd64", "linux/arm64"],
-              verificationEvidenceDigest: $verificationEvidenceDigest,
-              authenticityBinding: "signed-installed-binary"
-            }' > release/image-compatibility-manifest.json
-          echo "verification_digest=${verification}" >> "$GITHUB_OUTPUT"
+          manifest="$(docker buildx imagetools inspect --raw "$IMAGE_REFERENCE@$IMAGE_DIGEST")"
+          amd64="$(jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' <<<"$manifest")"
+          arm64="$(jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest' <<<"$manifest")"
+          echo "amd64=$amd64" >> "$GITHUB_OUTPUT"
+          echo "arm64=$arm64" >> "$GITHUB_OUTPUT"
 
-      - name: Upload the image compatibility manifest
-        if: ${{ inputs.publish_image }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - name: Scan the Linux amd64 image
+        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          name: image-compatibility-${{ needs.source.outputs.revision }}
-          path: |
-            release/image-build-metadata.json
-            release/image-compatibility-manifest.json
-          if-no-files-found: error
-          retention-days: 14
+          image-ref: ${{ steps.identity.outputs.reference }}@${{ steps.platforms.outputs.amd64 }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Scan the Linux arm64 image
+        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.identity.outputs.reference }}@${{ steps.platforms.outputs.arm64 }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Build the pre-baked development image from the published runtime digest
+        id: development-build
+        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: images/development
+          file: images/development/Dockerfile
+          build-args: |
+            SPACESUIT_IMAGE=${{ steps.identity.outputs.reference }}@${{ steps.build.outputs.digest }}
+          platforms: linux/amd64,linux/arm64
+          provenance: mode=max
+          pull: true
+          push: true
+          sbom: true
+          tags: ${{ steps.identity.outputs.development_tags }}
+
+      - name: Resolve published development-image platform digests
+        id: development-platforms
+        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+        shell: bash
+        env:
+          IMAGE_REFERENCE: ${{ steps.identity.outputs.development_reference }}
+          IMAGE_DIGEST: ${{ steps.development-build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          manifest="$(docker buildx imagetools inspect --raw "$IMAGE_REFERENCE@$IMAGE_DIGEST")"
+          amd64="$(jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' <<<"$manifest")"
+          arm64="$(jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest' <<<"$manifest")"
+          echo "amd64=$amd64" >> "$GITHUB_OUTPUT"
+          echo "arm64=$arm64" >> "$GITHUB_OUTPUT"
+
+      - name: Scan the Linux amd64 development image
+        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.identity.outputs.development_reference }}@${{ steps.development-platforms.outputs.amd64 }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Scan the Linux arm64 development image
+        if: ${{ github.event_name == 'push' || inputs.publish_image }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.identity.outputs.development_reference }}@${{ steps.development-platforms.outputs.arm64 }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
 
   windows-package:
     name: Build and verify the unsigned Windows package precheck
-    if: ${{ inputs.publish_image }}
+    if: ${{ github.event_name == 'push' || inputs.publish_image }}
     needs:
       - source
       - windows-checks
@@ -185,12 +275,6 @@ jobs:
           ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
 
-      - name: Download the image compatibility manifest
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: image-compatibility-${{ needs.source.outputs.revision }}
-          path: release
-
       - name: Select the pinned Rust toolchain
         shell: pwsh
         run: |
@@ -198,20 +282,13 @@ jobs:
           rustup default 1.94.0
           rustc --version --verbose
 
-      - name: Build the existing Windows package contract
+      - name: Build the Windows package
         shell: pwsh
-        env:
-          CODEX_VERSION: ${{ inputs.codex_version }}
-        run: |
-          ./packaging/windows/package.ps1 `
-            -OutputDirectory ./dist/windows `
-            -ImageCompatibilityManifest ./release/image-compatibility-manifest.json `
-            -CodexVersion $env:CODEX_VERSION
+        run: ./packaging/windows/package.ps1 -OutputDirectory ./dist/windows
 
-      - name: Verify the archive and embedded release manifest
+      - name: Verify the archive and release manifest
         shell: pwsh
         env:
-          CODEX_VERSION: ${{ inputs.codex_version }}
           SOURCE_REVISION: ${{ needs.source.outputs.revision }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -231,10 +308,9 @@ jobs:
           }
           $manifest = Get-Content -LiteralPath (Join-Path $expanded 'release-manifest.json') -Raw |
             ConvertFrom-Json -Depth 20
-          if ($manifest.schema -ne 'spacesuit.release-package/v1' -or
+          if ($manifest.schema -ne 'spacesuit.release-package/v2' -or
               $manifest.sourceRevision -ne $env:SOURCE_REVISION -or
-              $manifest.target -ne 'x86_64-pc-windows-msvc' -or
-              $manifest.codexVersion -ne $env:CODEX_VERSION) {
+              $manifest.target -ne 'x86_64-pc-windows-msvc') {
             throw 'Embedded release manifest identity mismatch.'
           }
           foreach ($file in $manifest.files) {
@@ -246,7 +322,7 @@ jobs:
       - name: Upload the unsigned Windows package precheck
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: spacesuit-windows-unsigned-${{ needs.source.outputs.revision }}
+          name: spacesuit-windows-unsigned-${{ needs.source.outputs.short_revision }}
           path: |
             dist/windows/*.zip
             dist/windows/*.zip.sha256

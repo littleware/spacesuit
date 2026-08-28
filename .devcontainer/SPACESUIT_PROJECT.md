@@ -1,9 +1,9 @@
 # Spacesuit project instructions
 
-Spacesuit is a local-first development environment for Codex. Keep the product
-boundary small: the native host controller owns policy and lifecycle, while
-the official Codex app-server and every model-generated tool run inside the
-selected managed environment.
+Spacesuit is a local-first development environment for coding agents. Codex is
+the first supported agent. Keep the product boundary small: the native host
+controller owns policy and lifecycle, while the selected agent runtime and
+every model-generated tool run inside the managed environment.
 
 Implement the accepted work packages in dependency order. Prefer direct,
 idiomatic Rust and the smallest design that is correct, reliable, secure, and

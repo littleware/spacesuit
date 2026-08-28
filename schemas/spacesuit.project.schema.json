@@ -1,0 +1,565 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:project-configuration:1.0.0",
+  "title": "Spacesuit project configuration",
+  "description": "User-authored settings for one project. Runtime plans, provider records, verification state, and derived identifiers are not part of this document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project", "workspace"],
+  "properties": {
+    "schema_version": { "const": "1" },
+    "project": { "$ref": "#/$defs/project" },
+    "backend": { "$ref": "#/$defs/backend" },
+    "workspace": { "$ref": "#/$defs/workspace" },
+    "container": { "$ref": "#/$defs/container" },
+    "agents": { "$ref": "#/$defs/agents" },
+    "instructions": { "$ref": "#/$defs/instructions" },
+    "skills": { "$ref": "#/$defs/skills" },
+    "authentication": { "$ref": "#/$defs/authentication" },
+    "environment": { "$ref": "#/$defs/environment" },
+    "mounts": { "$ref": "#/$defs/mounts" },
+    "seed": { "$ref": "#/$defs/seed" },
+    "git": { "$ref": "#/$defs/git" },
+    "kubeconfig": { "$ref": "#/$defs/kubeconfig" },
+    "network": { "$ref": "#/$defs/network" },
+    "engine": { "$ref": "#/$defs/engine" },
+    "gpu": { "$ref": "#/$defs/gpu" },
+    "radio": { "$ref": "#/$defs/radio" }
+  },
+  "$defs": {
+    "non_empty": { "type": "string", "minLength": 1 },
+    "environment_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "relative_path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?![/\\\\])(?![A-Za-z]:[/\\\\])(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+        }
+      }
+    },
+    "backend": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product": {
+          "type": "string",
+          "enum": ["docker-desktop", "orbstack"],
+          "default": "docker-desktop"
+        },
+        "context": { "$ref": "#/$defs/non_empty" }
+      }
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {
+        "url": { "$ref": "#/$defs/non_empty" },
+        "ref": {
+          "type": "string",
+          "pattern": "^(?:branch|tag|commit|remote-ref|pull-request):.+$"
+        },
+        "shallow": { "type": "boolean", "default": true },
+        "depth": { "type": "integer", "minimum": 1, "default": 1 },
+        "submodules": { "type": "boolean", "default": false },
+        "lfs": { "type": "boolean", "default": false }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "shallow": { "const": false } }, "required": ["shallow"] },
+          "then": { "not": { "required": ["depth"] } }
+        }
+      ]
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["remote", "local-only"] },
+        "repository": { "$ref": "#/$defs/repository" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "mode": { "const": "remote" } }, "required": ["mode"] },
+          "then": { "required": ["repository"] },
+          "else": { "not": { "required": ["repository"] } }
+        }
+      ]
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu_milli": { "type": "integer", "minimum": 1 },
+        "memory_bytes": { "type": "integer", "minimum": 1 },
+        "process_limit": { "type": "integer", "minimum": 1 },
+        "storage_bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dockerfile"],
+      "properties": {
+        "context": { "$ref": "#/$defs/relative_path" },
+        "dockerfile": { "$ref": "#/$defs/relative_path" },
+        "target": { "$ref": "#/$defs/non_empty" }
+      }
+    },
+    "image": { "$ref": "#/$defs/non_empty" },
+    "container": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": { "$ref": "#/$defs/image" },
+        "build": { "$ref": "#/$defs/build" },
+        "user": { "$ref": "#/$defs/non_empty" },
+        "resources": { "$ref": "#/$defs/resources" }
+      },
+      "not": { "required": ["image", "build"] }
+    },
+    "commit_attribution": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!\\s*$)(?!.*[\\u0000-\\u001f\\u007f]).+$"
+        },
+        { "const": false },
+        { "type": "null" }
+      ]
+    },
+    "codex_statusline": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "codex_agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": { "$ref": "#/$defs/non_empty" },
+        "reasoning_effort": { "$ref": "#/$defs/non_empty" },
+        "reasoning_summary": { "$ref": "#/$defs/non_empty" },
+        "service_tier": { "$ref": "#/$defs/non_empty" },
+        "commit_attribution": { "$ref": "#/$defs/commit_attribution" },
+        "multi_agent": { "type": "boolean", "default": false },
+        "statusline": { "$ref": "#/$defs/codex_statusline" },
+        "configuration": {
+          "type": "object",
+          "description": "Any upstream Codex config.toml-shaped settings not covered by the typed conveniences above.",
+          "additionalProperties": true
+        }
+      }
+    },
+    "agents": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auto_update": {
+          "type": "boolean",
+          "default": false,
+          "description": "Permit a bounded cached refresh of the selected mutable environment-image channel; never mutates an agent inside a running container."
+        },
+        "codex": { "$ref": "#/$defs/codex_agent" }
+      }
+    },
+    "instruction_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": { "$ref": "#/$defs/relative_path" },
+        "target": { "$ref": "#/$defs/relative_path" },
+        "precedence": { "type": "integer" }
+      }
+    },
+    "instructions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/instruction_file" }
+        }
+      }
+    },
+    "skill_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "ref"],
+      "properties": {
+        "url": { "$ref": "#/$defs/non_empty" },
+        "ref": {
+          "type": "string",
+          "pattern": "^(?:branch|tag|commit):.+$"
+        },
+        "collections": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty" },
+          "uniqueItems": true
+        },
+        "include": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty" },
+          "uniqueItems": true
+        },
+        "authentication_host": { "$ref": "#/$defs/non_empty" }
+      }
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project_folders": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/relative_path" },
+          "uniqueItems": true
+        },
+        "host_overlay_folders": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty" },
+          "uniqueItems": true
+        },
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/skill_source" }
+        }
+      }
+    },
+    "host_authentication": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "token": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "private_key_file": { "$ref": "#/$defs/non_empty" },
+        "known_hosts_file": { "$ref": "#/$defs/non_empty" },
+        "github_token": { "type": "string", "minLength": 1, "maxLength": 4096 }
+      },
+      "dependentRequired": {
+        "private_key_file": ["known_hosts_file"],
+        "known_hosts_file": ["private_key_file"]
+      }
+    },
+    "authentication": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "codex": {
+          "oneOf": [
+            { "const": "host" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["file"],
+              "properties": { "file": { "$ref": "#/$defs/non_empty" } }
+            }
+          ]
+        },
+        "hosts": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[^\\s/]+$" },
+          "additionalProperties": { "$ref": "#/$defs/host_authentication" }
+        }
+      }
+    },
+    "inheritance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "exclude": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "environment_content": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "variable"],
+      "properties": {
+        "source": { "$ref": "#/$defs/non_empty" },
+        "variable": { "$ref": "#/$defs/environment_name" }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "values": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/environment_name" },
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
+        },
+        "json": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/environment_name" }
+        },
+        "include": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty" },
+          "uniqueItems": true
+        },
+        "contents": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/environment_content" }
+        },
+        "inherit": { "$ref": "#/$defs/inheritance" }
+      }
+    },
+    "mount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "target"],
+      "properties": {
+        "source": { "$ref": "#/$defs/non_empty" },
+        "target": { "$ref": "#/$defs/non_empty" },
+        "required": { "type": "boolean", "default": true }
+      }
+    },
+    "mounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "read_only": { "type": "array", "items": { "$ref": "#/$defs/mount" } },
+        "read_write": { "type": "array", "items": { "$ref": "#/$defs/mount" } }
+      }
+    },
+    "seed_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "$ref": "#/$defs/non_empty" },
+        "source": { "$ref": "#/$defs/non_empty" },
+        "target": { "$ref": "#/$defs/non_empty" },
+        "environment": { "$ref": "#/$defs/environment_name" },
+        "required": { "type": "boolean", "default": true },
+        "permissions": { "type": "string", "pattern": "^0[0-7]{3}$" }
+      },
+      "oneOf": [
+        { "required": ["path"], "not": { "anyOf": [{ "required": ["source"] }, { "required": ["target"] }] } },
+        { "required": ["source", "target"], "not": { "required": ["path"] } }
+      ]
+    },
+    "generated_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "content"],
+      "properties": {
+        "target": { "$ref": "#/$defs/non_empty" },
+        "content": { "type": "string" },
+        "permissions": { "type": "string", "pattern": "^0[0-7]{3}$" }
+      }
+    },
+    "seed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "files": { "type": "array", "items": { "$ref": "#/$defs/seed_file" } },
+        "generate": { "type": "array", "items": { "$ref": "#/$defs/generated_file" } }
+      }
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "user": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": { "type": "string" },
+            "email": { "type": "string", "format": "email" },
+            "signing_key": { "type": "string" }
+          }
+        }
+      }
+    },
+    "kubeconfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "context": { "$ref": "#/$defs/non_empty" },
+        "seed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "mode": { "type": "string", "enum": ["config", "dir"] },
+            "source": { "$ref": "#/$defs/non_empty" },
+            "target": { "$ref": "#/$defs/non_empty" }
+          }
+        },
+        "rewrite_loopback": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "host": { "$ref": "#/$defs/non_empty" },
+            "tls_server_name": { "$ref": "#/$defs/non_empty" }
+          }
+        }
+      }
+    },
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["destination", "ports"],
+      "properties": {
+        "destination": { "$ref": "#/$defs/non_empty" },
+        "protocols": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["tcp", "udp"] },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "ports": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "publication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["container_port"],
+      "properties": {
+        "container_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "host_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "host_address": { "type": "string" },
+        "protocol": { "type": "string", "enum": ["tcp", "udp"] },
+        "public": { "type": "boolean", "default": false }
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "type": "string", "enum": ["default-allow", "default-deny"], "default": "default-allow" },
+        "dns_servers": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "egress": { "type": "array", "items": { "$ref": "#/$defs/route" } },
+        "ingress": { "type": "array", "items": { "$ref": "#/$defs/publication" } }
+      },
+      "allOf": [
+        {
+          "if": {
+            "anyOf": [
+              { "required": ["dns_servers"] },
+              { "required": ["egress"] },
+              { "required": ["ingress"] }
+            ]
+          },
+          "then": { "properties": { "mode": { "const": "default-deny" } }, "required": ["mode"] }
+        }
+      ]
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": { "type": "string", "enum": ["raw", "deny"], "default": "raw" },
+        "private": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "durability": { "type": "string", "enum": ["durable", "replaceable", "ephemeral"] },
+            "resources": { "$ref": "#/$defs/resources" }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "enabled": { "const": false } }, "required": ["enabled"] },
+              "then": {
+                "not": { "anyOf": [{ "required": ["durability"] }, { "required": ["resources"] }] }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "gpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "access": { "type": "string", "enum": ["allow", "deny"], "default": "allow" },
+        "vendor": { "type": "string", "enum": ["nvidia", "amd", "intel"] },
+        "devices": {
+          "oneOf": [
+            { "const": "all" },
+            { "type": "array", "items": { "$ref": "#/$defs/non_empty" }, "minItems": 1, "uniqueItems": true }
+          ]
+        },
+        "functions": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["compute", "utility", "graphics", "video", "display"] },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "access": { "const": "deny" } }, "required": ["access"] },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["vendor"] },
+                { "required": ["devices"] },
+                { "required": ["functions"] }
+              ]
+            }
+          },
+          "else": { "required": ["vendor", "devices"] }
+        }
+      ]
+    },
+    "radio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "slack": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["app_token", "bot_token"],
+          "properties": {
+            "app_token": { "type": "string", "minLength": 7 },
+            "bot_token": { "type": "string", "minLength": 7 }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+          "then": { "required": ["slack"] },
+          "else": { "not": { "required": ["slack"] } }
+        }
+      ]
+    }
+  }
+}

@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeSet, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -187,7 +184,7 @@ pub enum DockerGpuVendor {
 )]
 pub enum DockerGpuSelection {
     All,
-    Specific { device_handles: BTreeSet<Id> },
+    Specific { device_handles: BTreeSet<String> },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -216,6 +213,11 @@ impl DockerGpuIntent {
                 &self.selection,
                 DockerGpuSelection::Specific { device_handles } if device_handles.is_empty()
             )
+            || matches!(
+                &self.selection,
+                DockerGpuSelection::Specific { device_handles }
+                    if device_handles.iter().any(|handle| !valid_gpu_device_handle(handle))
+            )
         {
             Err(HostControlError::invalid(
                 "GPU intent requires functions and a nonempty specific selection",
@@ -224,6 +226,17 @@ impl DockerGpuIntent {
             Ok(())
         }
     }
+}
+
+fn valid_gpu_device_handle(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    bytes
+        .next()
+        .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && value.len() <= 256
+        && bytes.all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'/' | b'@' | b'-')
+        })
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -876,7 +889,6 @@ pub struct EnsureNetworkedWorkspaceRequest {
     pub workspace: EnsureWorkspaceRequest,
     pub plans: CompiledNetworkControlPlans,
     pub services: HostPolicyServiceBinding,
-    pub helper_image: ContainerImage,
     pub admission: NetworkAdmissionEvidence,
 }
 
@@ -885,26 +897,24 @@ impl EnsureNetworkedWorkspaceRequest {
         workspace: EnsureWorkspaceRequest,
         plans: CompiledNetworkControlPlans,
         services: HostPolicyServiceBinding,
-        helper_image: ContainerImage,
         admission: NetworkAdmissionEvidence,
     ) -> Result<Self, HostControlError> {
         if plans.policy.policy_id != services.policy_id
             || plans.policy.policy_id != plans.gateway.policy_id
             || plans.policy.policy_id != plans.publications.policy_id
-            || plans.policy.topology.installer.image_digest != helper_image.digest()
+            || plans.policy.topology.installer.image_digest != workspace.image.digest()
             || admission.supervisor_identity_digest
                 != workspace.image.admission_supervisor_identity()
             || workspace.network_access != DockerNetworkAccess::Isolated
         {
             return Err(HostControlError::invalid(
-                "network plans, host services, and helper image are not exactly bound",
+                "network plans, host services, and the selected project image are not exactly bound",
             ));
         }
         Ok(Self {
             workspace,
             plans,
             services,
-            helper_image,
             admission,
         })
     }
@@ -1090,89 +1100,6 @@ pub enum UncredentialedNetworkProbe {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct InstallCodexRequest {
-    pub resources: DockerResourceSet,
-    pub cache_root: PathBuf,
-    pub package_archive_path: PathBuf,
-    pub package_digest: Digest,
-    pub package_files: BTreeMap<String, Digest>,
-    pub runtime_digest: Digest,
-    pub version: String,
-    pub target: String,
-}
-
-impl InstallCodexRequest {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        resources: DockerResourceSet,
-        cache_root: PathBuf,
-        package_archive_path: PathBuf,
-        package_digest: Digest,
-        package_files: BTreeMap<String, Digest>,
-        runtime_digest: Digest,
-        version: impl Into<String>,
-        target: impl Into<String>,
-    ) -> Result<Self, HostControlError> {
-        if !cache_root.is_absolute() || !package_archive_path.is_absolute() {
-            return Err(HostControlError::invalid(
-                "Codex cache and artifact paths must be absolute",
-            ));
-        }
-        let version = version.into();
-        let target = target.into();
-        let valid_version = !version.is_empty()
-            && version.len() <= 64
-            && version
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'));
-        let valid_target = matches!(
-            target.as_str(),
-            "x86_64-unknown-linux-musl" | "aarch64-unknown-linux-musl"
-        );
-        let required_files = [
-            "bin/codex",
-            "bin/codex-code-mode-host",
-            "codex-package.json",
-            "codex-path/rg",
-            "codex-resources/bwrap",
-        ];
-        let valid_files = !package_files.is_empty()
-            && package_files.len() <= 128
-            && package_files.keys().all(|path| valid_package_path(path))
-            && required_files
-                .iter()
-                .all(|path| package_files.contains_key(*path))
-            && package_files.get("bin/codex") == Some(&runtime_digest);
-        if !valid_version || !valid_target || !valid_files {
-            return Err(HostControlError::invalid(
-                "Codex package identity or file set is outside its bounded contract",
-            ));
-        }
-        Ok(Self {
-            resources,
-            cache_root,
-            package_archive_path,
-            package_digest,
-            package_files,
-            runtime_digest,
-            version,
-            target,
-        })
-    }
-}
-
-fn valid_package_path(path: &str) -> bool {
-    !path.is_empty()
-        && path.len() <= 512
-        && !path.starts_with('/')
-        && !path.ends_with('/')
-        && !path.contains(['\\', '\0'])
-        && path
-            .split('/')
-            .all(|component| !component.is_empty() && component != "." && component != "..")
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppServerRequest {
     pub resources: DockerResourceSet,
     pub instance_id: Id,
@@ -1274,7 +1201,7 @@ pub enum DockerFoundationRequest {
     Stop(DockerResourceSet),
     Remove(RemoveWorkspaceRequest),
     Exec(CapturedExecRequest),
-    InstallCodex(InstallCodexRequest),
+    InspectCodex(DockerResourceSet),
     StartAppServer(AppServerRequest),
     InspectAppServer(AppServerRequest),
     StopAppServer(AppServerRequest),
@@ -1294,6 +1221,7 @@ pub struct DockerRuntimeIdentity {
     pub daemon_mode: DockerDaemonMode,
     pub storage_driver: String,
     pub snapshotter: Option<String>,
+    pub nvidia_gpu_support: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1429,10 +1357,14 @@ pub struct CapturedExecResult {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CodexInstallReceipt {
+pub struct CodexRuntimeIdentity {
     pub primary_container_id: Id,
     pub installed_path: String,
-    pub digest: Digest,
+    pub release: String,
+    pub architecture: DockerHostArchitecture,
+    /// Immutable identity of the selected project image. This is deliberately
+    /// not a checksum of the Codex executable or its schemas.
+    pub runtime_digest: Digest,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1470,7 +1402,7 @@ pub enum DockerFoundationResponse {
     Workspace(Box<DockerResourceSet>),
     NetworkedWorkspace(Box<DockerNetworkedWorkspace>),
     Exec(CapturedExecResult),
-    CodexInstall(CodexInstallReceipt),
+    CodexRuntime(CodexRuntimeIdentity),
     AppServer(AppServerProcess),
     Cleanup(DockerCleanupReceipt),
     Rejected(FoundationRejection),
@@ -1643,7 +1575,7 @@ mod tests {
             grant_id: Id::new("gpu-grant-1").unwrap(),
             vendor: DockerGpuVendor::Nvidia,
             selection: DockerGpuSelection::Specific {
-                device_handles: BTreeSet::from([Id::new("opaque-device-1").unwrap()]),
+                device_handles: BTreeSet::from(["opaque-device-1".to_owned()]),
             },
             functions: BTreeSet::from([DockerGpuFunction::Compute, DockerGpuFunction::Utility]),
         };

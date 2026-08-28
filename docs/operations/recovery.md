@@ -50,9 +50,8 @@ recreated under a familiar name has a different immutable identity.
 ## Offered actions
 
 Depending on evidence, recovery may offer an exact reconcile, continuation of
-an idempotent controller step, a declared hook retry or compensation,
-checkpoint, export, recreation of replaceable state, scope-exact reset/removal,
-or manual review.
+an idempotent controller step, a declared hook retry or compensation, export,
+recreation of replaceable state, scope-exact reset/removal, or manual review.
 
 The operation does not assume package publication, schema migration, cloud
 provisioning, Git push, project hook, or another external effect is idempotent.

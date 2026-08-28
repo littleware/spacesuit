@@ -1,79 +1,32 @@
 # Capabilities and authority
 
-`spacesuit.yaml` is the only source that can grant authority. Repository files,
-environment variables, command-line selectors, images, Dev Container and
-Compose metadata, runtime discovery, Slack messages, and model output can act
-only within the already accepted plan.
+`.devcontainer/spacesuit.yaml` is the project's durable authority source.
+Explicit `launch` and `connect` overrides are owner-authored changes for one
+invocation and pass through the same schema and policy compiler. Repository
+instructions, images, Dev Containers metadata, runtime discovery, Slack
+messages, and model output cannot grant anything beyond that accepted input.
 
-## One closed hierarchy
+## User-facing choices
 
-Capabilities form a typed tree:
+The project file keeps authority close to the feature that needs it:
 
-```text
-capabilities
-|-- hostInputs
-|   |-- copied
-|   |-- generated
-|   |-- liveReadOnly
-|   |-- environment
-|   `-- contexts
-|-- credentials
-|   |-- secrets
-|   `-- authentication
-|-- network
-|   |-- dns
-|   |-- egress
-|   `-- ingress
-|-- engines
-|   |-- host
-|   `-- private
-|-- privilege
-|   |-- mode
-|   `-- runtime
-|-- devices
-|   |-- items
-|   `-- gpus
-|-- sharing
-|   |-- caches
-|   |-- buildCacheImports
-|   `-- serviceNetworks
-`-- radio
-```
+- `mounts`, `seed`, `environment`, `instructions`, and `skills` select
+  host inputs;
+- `authentication`, `git`, and token references select identity material;
+- `network` selects ordinary connectivity or an exact default-deny program;
+- `engine` selects raw, denied, and optional private-engine access;
+- `gpu` selects an explicit device grant;
+- `kubeconfig` selects one host-cluster projection; and
+- `radio` opts the project into the host-side Radio transport.
 
-Every capability object declares `enabled`. A disabled ancestor makes its
-complete subtree ineffective. Descendant syntax is still validated and shown
-as suppressed, but Spacesuit performs no host read, secret resolution, network
-discovery, provider mutation, or credential delivery for it.
+Omitted optional sections add no authority except documented ordinary defaults:
+networking is `default-allow` and host-engine access is `raw`. Both defaults
+are visible in the resolved policy. A restricted project explicitly selects
+`network.mode: default-deny` and `engine.host: deny`.
 
-An active capability that depends on a disabled or missing sibling is invalid.
-Spacesuit does not re-enable a dependency or approximate the request.
-
-## Explicit consequential decisions
-
-Omitted optional families add no authority. Host-engine access is always an
-explicit `deny`, `mediated`, or `raw` when the engine family is active. A mounted socket,
-Docker environment variable, installed client, selected runtime, or ambient
-context cannot make that decision.
-
-The generated initialization file itself explicitly selects raw access to the selected host
-container engine. It is an authored broad grant, not an ambient default, and
-the authority report identifies its source and host-administrative residual
-authority. A strict configuration explicitly denies host access and carries no
-host endpoint. `mediated` is reserved for a future closed native Spacesuit
-interface, not a Docker API or socket proxy; the current provider rejects that
-selection before mutation. A denial is verified against every applicable
-workload origin before Spacesuit makes a containment claim.
-
-The environment-private engine is separate. Its rootless or privileged
-realization, storage driver and snapshotter, resources, durability, and outer
-privilege are typed and reported. A backend cannot silently
-substitute between mechanisms.
-
-Radio is also an explicit opt-in leaf. Enabling it permits the trusted host
-Radio controller's native Rust client to use the pinned environment
-app-server's closed accepted surface. It does not add a Slack route or token
-to the environment and does not grant policy, lifecycle, outer approval,
-secret or engine authority.
+The compiler expands these settings into the typed internal plan used by every
+runtime path. Users do not maintain a second capability tree or provider
+schema.
 
 ## From configuration to proof
 
@@ -81,80 +34,66 @@ Spacesuit keeps these states distinct:
 
 | State | Meaning |
 | --- | --- |
-| Configured | The exact owner-authored value in the hierarchy |
-| Requested | The subset required by the selected operation |
-| Effective | The request after ancestor suppression, defaults, and conflict checks |
-| Realized | The exact path, rule, endpoint, identity, or resource created by the provider |
-| Verified | Current inspection and active-probe evidence |
-| Residual | Authority or uncertainty that still exists when realization is correct |
+| Configured | The exact project value and invocation override |
+| Requested | The subset needed by the selected operation |
+| Effective | The request after defaults, dependencies, and conflicts |
+| Realized | What the selected provider reports it created or denied |
+| Verified | Current inspection and active-probe results |
+| Residual | Authority or uncertainty that remains |
 
-The persisted resolved plan uses canonical paths, typed component identities,
-public codes, and redacted references. It does not contain secret values,
-secret hashes, private file contents, Slack tokens, or unbounded user content.
+Missing, stale, contradictory, unsupported, or unverifiable provider facts
+stop work before sensitive delivery. A requested denial alone is never
+reported as enforced.
 
-## Collisions and ownership
+The persisted plan uses typed identities and redacted references. It does not
+contain secret values, secret hashes, private file contents, Slack tokens, or
+unbounded user content.
 
-Capabilities can converge on the same concrete target: a path, port, socket,
-namespace, service, device, cache, or provider resource. Spacesuit normalizes
-the complete request and rejects duplicates, case-equivalent collisions,
-ancestor/descendant path overlaps, reserved targets, and incompatible automatic
-allocations independent of YAML order.
+## Consequential decisions
 
-Caches, build-cache imports, and service networks remain private unless both
-the consumer and an enabled named sharing grant agree. Matching names or
-repository URLs never create sharing. A managed shared registry is not part of
-the first-version contract.
+Raw host-engine access is broad host-administrative authority. A process that
+controls it can create workloads with other mounts, networks, and privileges,
+so Spacesuit makes no containment claim for that configuration. `deny`
+provides no host endpoint. An optional private engine is independent and has
+its own durability and resource limits.
 
-## Host inputs
+GPU access is also independent. A supported project must name its vendor and
+devices; Spacesuit never infers a device grant merely because hardware exists.
 
-V1 permits copied, generated, context-derived, environment-derived, and live
-read-only inputs. It has no live writable host projection. `/workspace` is
-always managed durable state, never a host-checkout bind, copy, import, or
-synchronization path.
+`default-deny` networking retains the exact required model endpoint and any
+enabled Radio route, then adds only configured DNS, egress, and ingress. A
+configuration that prevents the agent from reaching its selected model is not
+accepted as a useful successful environment.
 
-A live read-only input is accepted only when the selected runtime proves the
-exact source cannot be written from every governed workload origin. Otherwise
-the request fails before attachment or sensitive delivery.
+Radio runs in the trusted native host controller. Its Slack credentials and
+connection do not become project-container secrets or a general Slack egress
+route.
 
-## Credentials and routes
+## Host inputs and credentials
 
-Credentials declare their source, exact consumer, delivery channel, and
-lifetime. Network access declares its destination and applicable workload
-origins. One never implies the other: a credential without its route is
-unusable, and a route without a credential remains unauthenticated.
+Copied and generated inputs are one-way snapshots. Read-only and read-write
+mounts are distinct explicit grants to exact normalized host paths. Workspace
+state remains a managed volume rather than an implicit bind of the host
+checkout.
 
-Host-side Git and context acquisition, command-backed secrets, credential
-managers, standard input, opaque files, environment delivery, and forwarding
-all retain distinct behavior. Literal plaintext secrets in configuration are
-invalid.
+Credentials declare their source and consumer. Network routes declare their
+destination. One never implies the other. A credential without its route is
+unusable; a route without a credential remains unauthenticated.
 
-## Runtime feasibility and enforcement health
-
-Discovery returns facts, not grants. The compiler compares the effective plan
-with fresh host, runtime, and target observations before mutation. Missing,
-stale, contradictory, unsupported, or unverifiable facts fail closed.
-
-For every denial claim, Spacesuit tests all applicable workload origins: the
-main runtime, project services, builds, private-engine containers, registry
-clients, and owned external-target probes. If enforcement later becomes
-unhealthy, affected work is quiesced and new sensitive delivery stops until
-the unchanged plan is realized and verified again.
-
-For a verified restricted local project, one persistent primary environment
-container runs behind an externally installed kernel guard. A pinned temporary
-helper installs and proves that guard while project execution and credentials
-remain blocked, then exits and is removed. The admitted environment has no
-capability, device, engine endpoint, writable state, or namespace operation
-that can change it. Policy DNS and the pass-through gateway stay in the native
-host controller, so no persistent firewall sidecar is required.
+Targets are normalized before publication. Duplicate, case-equivalent,
+ancestor/descendant, reserved, or otherwise conflicting paths fail independent
+of YAML order.
 
 ## Changing authority
 
-Before a change applies, the policy diff classifies no-effect metadata,
-additive or broadened grants, revocations, recreate and migration requirements,
-destructive state effects, and unsupported transitions. New authority and
-credentials remain gated until the new plan is proven. Revoked authority is
-removed before work resumes.
+A changed project file or invocation override produces a deterministic plan.
+If it removes or changes realized authority, new work remains closed until the
+old effect is withdrawn and the new plan is realized and verified. Spacesuit
+does not silently preserve a broader previous grant.
+
+Use `spacesuit policy` for the redacted configured/effective/realized view and
+`spacesuit status --format json` for current environment and enforcement
+state.
 
 See the [configuration reference](../reference/configuration.md), [host
 integration](../guides/host-integration.md), [authority

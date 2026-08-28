@@ -3452,8 +3452,7 @@ mod tests {
                 "memoryBytes": 4294967296_u64,
                 "processLimit": 1024,
                 "storageBytes": 21474836480_u64
-            },
-            "verification": {"sbom": true, "provenance": true, "vulnerabilityScan": true}
+            }
         });
         environment_value["environment"]["tools"] = json!([{
             "id": "rust",

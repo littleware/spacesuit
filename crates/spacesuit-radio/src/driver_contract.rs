@@ -7,13 +7,6 @@ use crate::{
 };
 
 pub const DRIVER_CONTRACT_VERSION: &str = "3.0.0";
-const G1R_RUNTIME_VERSION: &str = "0.149.0";
-const G1R_LINUX_AMD64_RUNTIME_DIGEST: &str =
-    "sha256:bbc3341e44c9ead340ed9570c17be936e37870f570751a941699ffd04d672827";
-// SHA-256 over the sorted relative-name/NUL/raw-bytes/NUL sequence emitted by
-// `codex app-server generate-json-schema --experimental` for rust-v0.149.0.
-const G1R_APP_SERVER_SCHEMA_DIGEST: &str =
-    "sha256:d17565ce353243d1eecdc94dc1c7528f21d4177355bd695797f85943a1453941";
 
 fn invalid(code: RadioErrorCode, message: &'static str) -> RadioError {
     RadioError::new(code, false, message)
@@ -175,22 +168,17 @@ pub struct AcceptedDriverCompatibility {
     client_location: TrustedHostController,
     pub runtime_version: String,
     pub runtime_digest: Digest,
-    pub app_server_schema_digest: Digest,
     pub architecture: DriverArchitecture,
-    pub scenario_corpus_digest: Digest,
     pub transports: AcceptedAppServerTransports,
     pub capabilities: AcceptedDriverCapabilities,
     pub accepted_at: RadioTimestamp,
 }
 
 impl AcceptedDriverCompatibility {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         runtime_version: impl Into<String>,
         runtime_digest: Digest,
-        app_server_schema_digest: Digest,
         architecture: DriverArchitecture,
-        scenario_corpus_digest: Digest,
         request_user_input: RequestUserInputCapability,
         accepted_at: RadioTimestamp,
     ) -> Result<Self, RadioError> {
@@ -201,9 +189,7 @@ impl AcceptedDriverCompatibility {
             client_location: TrustedHostController,
             runtime_version: runtime_version.into(),
             runtime_digest,
-            app_server_schema_digest,
             architecture,
-            scenario_corpus_digest,
             transports: AcceptedAppServerTransports::default(),
             capabilities: AcceptedDriverCapabilities::accepted(request_user_input),
             accepted_at,
@@ -239,7 +225,13 @@ impl AcceptedDriverCompatibility {
     }
 
     pub(crate) fn validate(&self) -> Result<(), RadioError> {
-        if self.runtime_version.is_empty() || self.runtime_version.len() > 128 {
+        if self.runtime_version.is_empty()
+            || self.runtime_version.len() > 64
+            || !self
+                .runtime_version
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'))
+        {
             return Err(invalid(
                 RadioErrorCode::DriverIncompatible,
                 "driver runtime version is outside its bound",
@@ -254,56 +246,18 @@ impl AcceptedDriverCompatibility {
     }
 }
 
-/// Materialize the exact accepted WP-019/G1R direct-control tuple.
-///
-/// The first accepted live cell is Linux amd64. Other architectures fail
-/// closed until their exact official runtime tuple is qualified.
-pub fn accepted_g1r_compatibility(
+/// Materialize compatibility from the image's validated behavior contract.
+/// Runtime release and immutable image identity are recorded for diagnostics
+/// and session binding; neither is an exact-version allowlist.
+pub fn accepted_driver_compatibility(
     runtime_version: &str,
     runtime_digest: &Digest,
     architecture: DriverArchitecture,
 ) -> Result<AcceptedDriverCompatibility, RadioError> {
-    if runtime_version != G1R_RUNTIME_VERSION
-        || architecture != DriverArchitecture::LinuxAmd64
-        || runtime_digest.as_str() != G1R_LINUX_AMD64_RUNTIME_DIGEST
-    {
-        return Err(invalid(
-            RadioErrorCode::DriverIncompatible,
-            "runtime does not match the accepted WP-019/G1R tuple",
-        ));
-    }
-    let schema_digest =
-        Digest::try_from(G1R_APP_SERVER_SCHEMA_DIGEST.to_owned()).map_err(|_| {
-            invalid(
-                RadioErrorCode::DriverIncompatible,
-                "accepted app-server schema digest is invalid",
-            )
-        })?;
-    let scenario_corpus_digest = Digest::of_json(&serde_json::json!({
-        "version": "spacesuit.wp019-g1r-scenarios/v1",
-        "scenarios": [
-            "initialize",
-            "new-thread",
-            "resume-same-thread",
-            "steer-active-turn",
-            "interrupt-active-turn",
-            "sequential-cli-radio-desktop-handoff",
-            "radio-only-no-listener",
-            "windows-linux-path-metadata"
-        ]
-    }))
-    .map_err(|_| {
-        invalid(
-            RadioErrorCode::DriverIncompatible,
-            "accepted scenario corpus could not be canonicalized",
-        )
-    })?;
     AcceptedDriverCompatibility::new(
         runtime_version,
         runtime_digest.clone(),
-        schema_digest,
         architecture,
-        scenario_corpus_digest,
         RequestUserInputCapability::UnsupportedFailVisible,
         RadioTimestamp::new("2026-08-23T00:00:00Z")?,
     )
@@ -1061,7 +1015,7 @@ mod tests {
     use super::{
         AcceptedDriverCompatibility, DriverArchitecture, DriverCommand, DriverCommandEnvelope,
         DriverControllerLease, DriverThreadBinding, NewDriverThreadBinding,
-        RequestUserInputCapability, accepted_g1r_compatibility,
+        RequestUserInputCapability, accepted_driver_compatibility,
     };
     use crate::{BoundedText, RadioErrorCode, RadioId, RadioTimestamp};
 
@@ -1075,11 +1029,9 @@ mod tests {
 
     fn compatibility() -> AcceptedDriverCompatibility {
         AcceptedDriverCompatibility::new(
-            "0.149.0",
+            "0.150.0",
             digest("runtime"),
-            digest("schema"),
             DriverArchitecture::LinuxAmd64,
-            digest("corpus"),
             RequestUserInputCapability::UnsupportedFailVisible,
             RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
         )
@@ -1116,21 +1068,21 @@ mod tests {
     }
 
     #[test]
-    fn accepted_g1r_tuple_is_exact_and_request_user_input_remains_deferred() {
+    fn behavior_compatible_runtime_is_not_exact_version_or_architecture_pinned() {
         let runtime = Digest::try_from(
-            "sha256:bbc3341e44c9ead340ed9570c17be936e37870f570751a941699ffd04d672827".to_owned(),
+            "sha256:f0222a59e7d06f7b97014fb672731285b453b945fc0f0aab36c89278dec36e14".to_owned(),
         )
         .unwrap();
         let accepted =
-            accepted_g1r_compatibility("0.149.0", &runtime, DriverArchitecture::LinuxAmd64)
+            accepted_driver_compatibility("0.151.0", &runtime, DriverArchitecture::LinuxAmd64)
                 .unwrap();
         assert_eq!(
             accepted.request_user_input_capability(),
             RequestUserInputCapability::UnsupportedFailVisible
         );
         assert!(
-            accepted_g1r_compatibility("0.149.0", &runtime, DriverArchitecture::LinuxArm64)
-                .is_err()
+            accepted_driver_compatibility("0.151.0", &runtime, DriverArchitecture::LinuxArm64)
+                .is_ok()
         );
     }
 

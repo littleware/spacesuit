@@ -1,9 +1,9 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
-    fs::File,
+    fs::{self, File, OpenOptions},
     io::{self, Cursor, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, ExitStatus},
     sync::{
         Arc,
@@ -24,9 +24,10 @@ use spacesuit_core::{
     environment::ResourceLimits,
     host_control::{
         AdmissionDisposition, AdmissionEvidence, AdmissionGateState, AdmissionPermit,
-        AdmissionSupervisor, CurrentAdmissionContext, Id, InstallerDisposition, Journal,
-        NamespaceChangeDisposition, NetworkAdmissionDecision, NetworkNamespaceAdmissionBinding,
-        OwnershipProof, WorkloadNetworkAuthority, require_exact_ownership,
+        AdmissionSupervisor, CurrentAdmissionContext, HostControlError, Id, InstallerDisposition,
+        Journal, NamespaceChangeDisposition, NetworkAdmissionDecision,
+        NetworkNamespaceAdmissionBinding, OwnershipProof, WorkloadNetworkAuthority,
+        require_exact_ownership,
     },
     network_control::{
         ContainmentDisposition, DataPlaneFailureMode, Destination, DirectUpstreamRouting, DnsName,
@@ -35,6 +36,7 @@ use spacesuit_core::{
         NetworkVerification, NetworkVerificationVerdict, PolicyServicePlanPlacement,
         PublicationProtocol, RealizedPublication, TlsHandling,
     },
+    operations::{ExportExecutor, ExportPreview, ExportReceipt, current_timestamp},
     process::{
         CancellationToken, NativeCommand, NativeProcessOutcome, NativeProcessTermination,
         SupervisedTermination, SupervisionLimits, supervise_child,
@@ -45,33 +47,32 @@ use spacesuit_core::{
         SecretBytes,
     },
     workspace::{
-        GitRemoteKind, PreparedWorkspace, RefSource, RemoteRefResolution, RemoteWorkspaceIntent,
-        RepositoryIdentity, ResolvedWorkspaceCreation, WorkspaceContract, WorkspacePlan,
-        WorkspaceRef, WorkspaceRefKind,
+        ExportDestinationKind, GitRemoteKind, PreparedWorkspace, RefSource, RemoteRefResolution,
+        RemoteWorkspaceIntent, RepositoryIdentity, ResolvedWorkspaceCreation, WorkspaceContract,
+        WorkspaceExport, WorkspacePlan, WorkspaceRef, WorkspaceRefKind,
     },
 };
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
-    CodexInstallReceipt, ContainerImage, DevContainerAttachIdentity, DockerCleanupReceipt,
+    CodexRuntimeIdentity, ContainerImage, DevContainerAttachIdentity, DockerCleanupReceipt,
     DockerCleanupScope, DockerDaemonMode, DockerDiscovery, DockerFoundationRequest,
     DockerFoundationResponse, DockerGpuIntent, DockerHostArchitecture, DockerHostEngineAccess,
     DockerHostNamespace, DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
     DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineResources,
-    DockerProjectionEnvironmentRecord, DockerProjectionMountRecord, DockerResourceSet,
-    DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
-    DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
-    FoundationRejection, FoundationRejectionCode, InstallCodexRequest, RemoveWorkspaceRequest,
+    DockerProduct, DockerProjectionEnvironmentRecord, DockerProjectionMountRecord,
+    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
+    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, RemoveWorkspaceRequest,
     UncredentialedNetworkProbe,
+    codex_image::{CodexPackageManifest, IMAGE_CONTRACT_PATH, ImageContract},
 };
 
 const WORKSPACE_PATH: &str = "/workspace";
-const CODEX_INSTALL_DIRECTORY: &str = "/opt/spacesuit";
 const CODEX_PACKAGE_PATH: &str = "/opt/spacesuit/codex-package";
 const CODEX_INSTALL_PATH: &str = "/opt/spacesuit/codex-package/bin/codex";
 const CODEX_PACKAGE_MANIFEST_PATH: &str = "/opt/spacesuit/codex-package/codex-package.json";
-const CODEX_INSTALL_RECEIPT_PATH: &str = "/opt/spacesuit/codex-package-receipt.json";
 const APP_SERVER_ROOT: &str = "/tmp/spacesuit-app-server";
 const APP_SERVER_READY_TIMEOUT: Duration = Duration::from_secs(8);
 const LABEL_PREFIX: &str = "dev.spacesuit.";
@@ -120,6 +121,149 @@ const ADMISSION_SUPERVISOR_PATH: &str = "/usr/local/bin/spacesuit-admission-supe
 const ADMISSION_SUPERVISOR_STATUS: &str = "/run/spacesuit/admission-supervisor";
 const ADMISSION_HEARTBEAT: Duration = Duration::from_millis(500);
 const ADMISSION_OPEN_TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_PROJECTION_BATCH_FILES: usize = 128;
+const MAX_PROJECTION_BATCH_CONTENT_BYTES: usize = 8 * 1024 * 1024;
+const PROJECT_INSTRUCTION_TARGETS: [&str; 2] =
+    ["/workspace/AGENTS.md", "/workspace/SPACESUIT_PROJECT.md"];
+const EXCLUDE_GENERATED_PROJECT_INSTRUCTIONS_SCRIPT: &str = r#"set -eu
+git_dir=$(git -C /workspace rev-parse --absolute-git-dir)
+test "$git_dir" = /workspace/.git
+info=$git_dir/info
+exclude=$info/exclude
+test ! -L "$git_dir"
+test ! -L "$info"
+mkdir -p -- "$info"
+test -d "$info"
+test ! -L "$exclude"
+touch -- "$exclude"
+test -f "$exclude"
+for file in AGENTS.md SPACESUIT_PROJECT.md; do
+    if test -f "/workspace/$file" && ! git -C /workspace ls-files --error-unmatch -- "$file" >/dev/null 2>&1; then
+        pattern=/$file
+        grep --fixed-strings --line-regexp --quiet -- "$pattern" "$exclude" || printf '%s\n' "$pattern" >> "$exclude"
+    fi
+done
+"#;
+const PROJECTION_PUBLISH_SCRIPT: &str = r#"set -eu
+target=$1
+staging=$2
+parent=$3
+mode=$4
+expected=$5
+shift 5
+cleanup() { rm -f -- "$staging"; }
+trap cleanup EXIT HUP INT TERM
+for ancestor do
+    test ! -L "$ancestor"
+done
+mkdir -p -- "$parent"
+for ancestor do
+    test ! -L "$ancestor"
+    test -d "$ancestor"
+done
+umask 077
+dd "of=$staging" bs=65536 status=none conv=fsync,excl oflag=nofollow
+test ! -L "$staging"
+test -f "$staging"
+chmod "$mode" "$staging"
+actual=$(sha256sum -- "$staging")
+actual=${actual%% *}
+test "$actual" = "$expected"
+test "$(stat -c %a -- "$staging")" = "$mode"
+mv --force --no-target-directory -- "$staging" "$target"
+trap - EXIT HUP INT TERM
+"#;
+const AUTHENTICATION_PUBLISH_SCRIPT: &str = r#"set -eu
+target=$1
+staging=$2
+parent=$3
+expected=$4
+shift 4
+cleanup() { rm -f -- "$staging"; }
+trap cleanup EXIT HUP INT TERM
+for ancestor do
+    test ! -L "$ancestor"
+done
+mkdir -p -- "$parent"
+for ancestor do
+    test ! -L "$ancestor"
+    test -d "$ancestor"
+done
+chmod 0700 -- "$parent"
+umask 077
+dd "of=$staging" bs=65536 status=none conv=fsync,excl oflag=nofollow
+test ! -L "$staging"
+test -f "$staging"
+chmod 0600 -- "$staging"
+actual=$(sha256sum -- "$staging")
+actual=${actual%% *}
+test "$actual" = "$expected"
+test "$(stat -c %a -- "$staging")" = 600
+mv --force --no-target-directory -- "$staging" "$target"
+trap - EXIT HUP INT TERM
+"#;
+const PROJECTION_BATCH_PUBLISH_SCRIPT: &str = r#"set -eu
+batch=$1
+count=$2
+suffix=$3
+shift 3
+current_staging=
+cleanup() {
+    if [ -n "$current_staging" ]; then
+        rm -f -- "$current_staging"
+    fi
+    rm -rf -- "$batch"
+}
+trap cleanup EXIT HUP INT TERM
+mkdir --mode=0700 -- "$batch"
+tar --extract --file - --directory "$batch" --no-same-owner --no-same-permissions
+test "$(find "$batch" -mindepth 1 -maxdepth 1 | wc -l)" -eq "$count"
+index=0
+while [ "$index" -lt "$count" ]; do
+    target=$1
+    mode=$2
+    expected=$3
+    shift 3
+    source=$batch/$index
+    test ! -L "$source"
+    test -f "$source"
+    actual=$(sha256sum -- "$source")
+    actual=${actual%% *}
+    test "$actual" = "$expected"
+    parent=${target%/*}
+    if [ -z "$parent" ]; then parent=/; fi
+    ancestor=$parent
+    while [ "$ancestor" != / ]; do
+        test ! -L "$ancestor"
+        ancestor=${ancestor%/*}
+        if [ -z "$ancestor" ]; then ancestor=/; fi
+    done
+    mkdir -p -- "$parent"
+    ancestor=$parent
+    while [ "$ancestor" != / ]; do
+        test ! -L "$ancestor"
+        test -d "$ancestor"
+        ancestor=${ancestor%/*}
+        if [ -z "$ancestor" ]; then ancestor=/; fi
+    done
+    current_staging=$target.spacesuit-staging-$suffix
+    umask 077
+    dd "if=$source" "of=$current_staging" bs=65536 status=none conv=fsync,excl oflag=nofollow
+    test ! -L "$current_staging"
+    test -f "$current_staging"
+    chmod "$mode" "$current_staging"
+    actual=$(sha256sum -- "$current_staging")
+    actual=${actual%% *}
+    test "$actual" = "$expected"
+    test "$(stat -c %a -- "$current_staging")" = "$mode"
+    mv --force --no-target-directory -- "$current_staging" "$target"
+    current_staging=
+    index=$((index + 1))
+done
+test "$#" -eq 0
+rm -rf -- "$batch"
+trap - EXIT HUP INT TERM
+"#;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct CommandOutput {
@@ -136,6 +280,35 @@ pub struct DockerResultFile {
     pub content_digest: Digest,
 }
 
+struct SensitiveArchive(Zeroizing<Vec<u8>>);
+
+impl SensitiveArchive {
+    fn with_capacity(capacity: usize) -> Self {
+        Self(Zeroizing::new(Vec::with_capacity(capacity)))
+    }
+
+    fn into_inner(self) -> Zeroizing<Vec<u8>> {
+        self.0
+    }
+}
+
+impl Write for SensitiveArchive {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+struct PublishedProjection {
+    projection_id: Id,
+    target_claim_id_digest: Digest,
+    target_path: String,
+    source_version: spacesuit_core::projections::SourceVersion,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct DockerResultFileStat {
     byte_length: u64,
@@ -147,40 +320,6 @@ struct DockerResultFileStat {
     mode: u32,
     modified: String,
     changed: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct InstalledCodexPackageManifest {
-    layout_version: u8,
-    version: String,
-    target: String,
-    variant: String,
-    entrypoint: String,
-    resources_dir: String,
-    path_dir: String,
-}
-
-#[derive(Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct InstalledCodexBinding {
-    package_digest: Digest,
-    runtime_digest: Digest,
-    version: String,
-    target: String,
-    files: BTreeMap<String, Digest>,
-}
-
-impl From<&InstallCodexRequest> for InstalledCodexBinding {
-    fn from(request: &InstallCodexRequest) -> Self {
-        Self {
-            package_digest: request.package_digest.clone(),
-            runtime_digest: request.runtime_digest.clone(),
-            version: request.version.clone(),
-            target: request.target.clone(),
-            files: request.package_files.clone(),
-        }
-    }
 }
 
 trait CommandRunner: Send {
@@ -394,10 +533,219 @@ fn command_output(outcome: NativeProcessOutcome) -> CommandOutput {
 pub struct DockerFoundationProvider {
     target: DockerTarget,
     runner: Box<dyn CommandRunner>,
+    nvidia_gpu_support: Option<bool>,
     workspace_https_credential: Option<WorkspaceHttpsCredential>,
     workspace_ssh_credential: Option<WorkspaceSshCredential>,
     pending_network_admissions: BTreeMap<String, PendingNetworkAdmission>,
     active_network_admissions: BTreeMap<String, ActiveNetworkAdmission>,
+}
+
+/// One local archive export for a single already-inspected Docker workspace.
+/// The destination path remains in this host adapter and never enters the
+/// host-control contract.
+pub struct DockerWorkspaceExporter {
+    provider: DockerFoundationProvider,
+    resources: DockerResourceSet,
+    destination: PathBuf,
+}
+
+impl DockerWorkspaceExporter {
+    pub fn new(
+        target: DockerTarget,
+        resources: DockerResourceSet,
+        destination: impl Into<PathBuf>,
+    ) -> Result<Self, HostControlError> {
+        let destination = destination.into();
+        if target.fingerprint() != &resources.target_fingerprint || !destination.is_absolute() {
+            return Err(HostControlError::invalid(
+                "Docker export requires matching resources and an absolute destination",
+            ));
+        }
+        let file_name = destination.file_name().ok_or_else(|| {
+            HostControlError::invalid("Docker export destination must name one archive file")
+        })?;
+        let parent = destination.parent().ok_or_else(|| {
+            HostControlError::invalid("Docker export destination has no parent directory")
+        })?;
+        let parent = fs::canonicalize(parent).map_err(|_| {
+            HostControlError::invalid("Docker export destination parent is unavailable")
+        })?;
+        if !parent.is_dir() {
+            return Err(HostControlError::invalid(
+                "Docker export destination parent is not a directory",
+            ));
+        }
+        let destination = parent.join(file_name);
+        if destination.exists() {
+            return Err(HostControlError::invalid(
+                "Docker export destination already exists",
+            ));
+        }
+        Ok(Self {
+            provider: DockerFoundationProvider::new(target),
+            resources,
+            destination,
+        })
+    }
+
+    fn archive(&self) -> Result<Digest, HostControlError> {
+        let file_name = self
+            .destination
+            .file_name()
+            .ok_or_else(|| HostControlError::invalid("Docker export destination is invalid"))?;
+        let mut stage_name = file_name.to_os_string();
+        stage_name.push(format!(".spacesuit-partial-{}", std::process::id()));
+        let stage = self.destination.with_file_name(stage_name);
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&stage)
+            .map_err(|_| HostControlError::invalid("Docker export staging file is unavailable"))?;
+        let arguments = vec![
+            "--context".to_owned(),
+            self.provider.target.context().to_owned(),
+            "container".to_owned(),
+            "cp".to_owned(),
+            format!("{}:/workspace/.", self.resources.container_name),
+            "-".to_owned(),
+        ];
+        let mut child = match native_docker_command(&arguments)
+            .and_then(|command| command.spawn_piped().map_err(|_| ()))
+        {
+            Ok(child) => child,
+            Err(()) => {
+                let _ = fs::remove_file(&stage);
+                return Err(HostControlError::provider_unavailable());
+            }
+        };
+        drop(child.stdin.take());
+        let mut stdout = child.stdout.take().ok_or_else(|| {
+            let _ = fs::remove_file(&stage);
+            HostControlError::provider_unavailable()
+        })?;
+        let stderr = child.stderr.take().ok_or_else(|| {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = fs::remove_file(&stage);
+            HostControlError::provider_unavailable()
+        })?;
+        let stderr_worker = drain_admission_output(stderr);
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; 64 * 1024];
+        let copied = (|| -> io::Result<()> {
+            loop {
+                let length = stdout.read(&mut buffer)?;
+                if length == 0 {
+                    break;
+                }
+                file.write_all(&buffer[..length])?;
+                hasher.update(&buffer[..length]);
+            }
+            file.sync_all()
+        })();
+        if copied.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait();
+        let _ = stderr_worker.join();
+        drop(file);
+        if copied.is_err() || status.is_err() || status.is_ok_and(|status| !status.success()) {
+            let _ = fs::remove_file(&stage);
+            return Err(HostControlError::provider_unavailable());
+        }
+        if fs::hard_link(&stage, &self.destination).is_err() {
+            let _ = fs::remove_file(&stage);
+            return Err(HostControlError::invalid(
+                "Docker export destination could not be published without overwrite",
+            ));
+        }
+        if fs::remove_file(&stage).is_err() {
+            return Err(HostControlError::partial_state());
+        }
+        let mut value = String::with_capacity(71);
+        value.push_str("sha256:");
+        for byte in hasher.finalize() {
+            write!(&mut value, "{byte:02x}")
+                .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        }
+        Digest::try_from(value).map_err(|_| HostControlError::provider_contract_mismatch())
+    }
+
+    fn git_output(&mut self, arguments: &[&str]) -> Option<String> {
+        let mount = format!(
+            "type=volume,src={},dst=/workspace,readonly",
+            self.resources.volume_name
+        );
+        let mut command = vec![
+            "--context".to_owned(),
+            self.provider.target.context().to_owned(),
+            "run".to_owned(),
+            "--rm".to_owned(),
+            "--network".to_owned(),
+            "none".to_owned(),
+            "--read-only".to_owned(),
+            "--mount".to_owned(),
+            mount,
+            "--user".to_owned(),
+            self.resources.runtime_user.to_string(),
+            "--entrypoint".to_owned(),
+            "/usr/bin/git".to_owned(),
+            self.resources.image.as_str().to_owned(),
+            "-c".to_owned(),
+            "safe.directory=/workspace".to_owned(),
+            "-C".to_owned(),
+            "/workspace".to_owned(),
+        ];
+        command.extend(arguments.iter().map(|argument| (*argument).to_owned()));
+        let output = self.provider.runner.run(&command).ok()?;
+        if output.exit_code != Some(0) || output.stdout.len() > 4096 {
+            return None;
+        }
+        let value = std::str::from_utf8(&output.stdout).ok()?.trim();
+        (!value.is_empty() && !value.chars().any(char::is_control)).then(|| value.to_owned())
+    }
+}
+
+impl ExportExecutor for DockerWorkspaceExporter {
+    fn export_if_owned(
+        &mut self,
+        preview: &ExportPreview,
+    ) -> Result<ExportReceipt, HostControlError> {
+        require_exact_ownership(
+            &self.resources.volume_ownership,
+            &preview.workspace_ownership,
+        )?;
+        let observed = self
+            .provider
+            .observe_recorded(&self.resources)
+            .map_err(|_| HostControlError::provider_contract_mismatch())?;
+        require_exact_ownership(&preview.workspace_ownership, &observed.volume_ownership)?;
+        let head_ref = self
+            .git_output(&["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .unwrap_or_else(|| "HEAD".to_owned());
+        let head_commit = self
+            .git_output(&["rev-parse", "--verify", "HEAD"])
+            .filter(|value| {
+                value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+            });
+        let content_digest = self.archive()?;
+        let suffix = &preview.preview_digest.as_str()[7..39];
+        Ok(ExportReceipt {
+            schema: "spacesuit.export-receipt/v1".to_owned(),
+            preview_digest: preview.preview_digest.clone(),
+            ownership: preview.workspace_ownership.clone(),
+            export: WorkspaceExport {
+                export_id: format!("export-{suffix}"),
+                workspace_id: preview.workspace_ownership.resource_id.to_string(),
+                head_ref,
+                unborn: head_commit.is_none(),
+                head_commit,
+                content_digest,
+                created_at: current_timestamp(),
+                destination_kind: ExportDestinationKind::Archive,
+            },
+        })
+    }
 }
 
 struct WorkspaceHttpsCredential {
@@ -573,6 +921,7 @@ impl DockerFoundationProvider {
         Self {
             target,
             runner: Box::new(NativeDockerRunner),
+            nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
             pending_network_admissions: BTreeMap::new(),
@@ -1156,48 +1505,6 @@ impl DockerFoundationProvider {
         self.spawn_container_process(&resources, argv)
     }
 
-    /// Run one literal environment argv with bounded output and optional
-    /// non-secret stdin after proving exact container ownership and admission.
-    pub fn run_tty_free_exec(
-        &mut self,
-        recorded: &DockerResourceSet,
-        argv: &[String],
-        stdin: Option<Vec<u8>>,
-        maximum_output_bytes: usize,
-    ) -> Result<CapturedExecResult, ProviderFailure> {
-        let limits = SupervisionLimits::new(
-            u64::try_from(maximum_output_bytes).map_err(|_| provider_contract())?,
-            u64::try_from(maximum_output_bytes).map_err(|_| provider_contract())?,
-            Duration::from_secs(120),
-        )
-        .map_err(|_| provider_contract())?;
-        let outcome = supervise_child(
-            self.spawn_tty_free_exec(recorded, argv)?,
-            stdin,
-            limits,
-            CancellationToken::default(),
-        )
-        .map_err(|_| uncertain())?;
-        if outcome.termination != SupervisedTermination::Natural {
-            return Err(uncertain());
-        }
-        let exit_code = match outcome.process {
-            NativeProcessTermination::Exit { exit_code } => {
-                Some(i32::try_from(exit_code).map_err(|_| provider_contract())?)
-            }
-            NativeProcessTermination::Signal { .. } => None,
-        };
-        let stdout_digest = Digest::of_bytes(&outcome.stdout);
-        let stderr_digest = Digest::of_bytes(&outcome.stderr);
-        Ok(CapturedExecResult {
-            exit_code,
-            stdout: outcome.stdout,
-            stderr: outcome.stderr,
-            stdout_digest,
-            stderr_digest,
-        })
-    }
-
     /// Spawn one host-controller command as root in the exact owned
     /// container. It is separate from the project exec path so controller
     /// credentials can remain below a root-only runtime directory.
@@ -1253,91 +1560,6 @@ impl DockerFoundationProvider {
             stdout_digest,
             stderr_digest,
         })
-    }
-
-    /// Publish one secret file below the proven runtime user's home. Bytes
-    /// cross only Docker exec stdin and the target is replaced from a verified
-    /// private staging file.
-    pub fn publish_owned_secret_file(
-        &mut self,
-        recorded: &DockerResourceSet,
-        target_path: &str,
-        secret: SecretBytes,
-    ) -> Result<(), ProviderFailure> {
-        let resources = self.running_owned_resources(recorded)?;
-        if !self.require_network_admission(&resources)?
-            || !runtime_home_path(&resources, target_path)
-            || secret.is_empty()
-        {
-            return Err(provider_contract());
-        }
-        let user = resources.runtime_user.as_str().to_owned();
-        self.publish_secret_file_as(&resources, target_path, secret, &user)
-    }
-
-    fn publish_secret_file_as(
-        &mut self,
-        resources: &DockerResourceSet,
-        target_path: &str,
-        secret: SecretBytes,
-        user: &str,
-    ) -> Result<(), ProviderFailure> {
-        let expected_digest = secret.expose(Digest::of_bytes);
-        let (parent, _) = target_path.rsplit_once('/').ok_or_else(provider_contract)?;
-        let staging = format!("{target_path}.spacesuit-staging-{}", random_suffix()?);
-        self.container_exec(resources, user, ["mkdir", "--parents", parent], true)?;
-        for argv in [
-            vec!["test", "!", "-L", parent],
-            vec!["test", "-d", parent],
-            vec!["test", "!", "-e", target_path],
-            vec!["test", "!", "-L", target_path],
-        ] {
-            self.container_exec_slice(resources, user, &argv, false)?;
-        }
-        self.container_exec(resources, user, ["chmod", "0700", parent], true)?;
-        let mut arguments = strings([
-            "container",
-            "exec",
-            "--interactive",
-            "--user",
-            user,
-            resources.container_name.as_str(),
-            "dd",
-        ]);
-        arguments.extend([
-            format!("of={staging}"),
-            "bs=65536".to_owned(),
-            "status=none".to_owned(),
-            "conv=fsync,excl".to_owned(),
-            "oflag=nofollow".to_owned(),
-        ]);
-        if self
-            .successful_docker_with_secret(arguments, secret)
-            .is_err()
-        {
-            let _ = self.container_exec(resources, user, ["rm", "--force", staging.as_str()], true);
-            return Err(uncertain());
-        }
-        for (argv, mutates) in [
-            (vec!["test", "!", "-L", staging.as_str()], false),
-            (vec!["test", "-f", staging.as_str()], false),
-            (vec!["chmod", "0600", staging.as_str()], true),
-        ] {
-            self.container_exec_slice(resources, user, &argv, mutates)?;
-        }
-        if self.container_file_digest_transient_as(resources, &staging, user)?
-            != Some(expected_digest)
-            || self.container_file_mode_transient_as(resources, &staging, user)? != Some(0o600)
-        {
-            return Err(uncertain());
-        }
-        self.container_exec(
-            resources,
-            user,
-            ["mv", "--no-target-directory", staging.as_str(), target_path],
-            true,
-        )?;
-        Ok(())
     }
 
     pub fn remove_owned_file(
@@ -1688,70 +1910,21 @@ impl DockerFoundationProvider {
         parse_runtime_user_id(&outcome.stdout)
     }
 
-    pub fn replace_owned_file(
-        &mut self,
-        recorded: &DockerResourceSet,
-        staging_path: &str,
-        target_path: &str,
-    ) -> Result<(), ProviderFailure> {
-        let resources = self.running_owned_resources(recorded)?;
-        if !runtime_home_path(&resources, staging_path)
-            || !runtime_home_path(&resources, target_path)
-            || staging_path.rsplit_once('/').map(|value| value.0)
-                != target_path.rsplit_once('/').map(|value| value.0)
-        {
-            return Err(provider_contract());
-        }
-        for argv in [
-            vec!["test", "!", "-L", staging_path],
-            vec!["test", "-f", staging_path],
-            vec!["test", "!", "-L", target_path],
-        ] {
-            self.container_exec_slice(&resources, resources.runtime_user.as_str(), &argv, false)?;
-        }
-        self.container_exec(
-            &resources,
-            resources.runtime_user.as_str(),
-            [
-                "mv",
-                "--force",
-                "--no-target-directory",
-                staging_path,
-                target_path,
-            ],
-            true,
-        )?;
-        Ok(())
-    }
-
-    pub fn owned_container_file_digest(
-        &mut self,
-        recorded: &DockerResourceSet,
-        absolute_path: &str,
-    ) -> Result<Option<Digest>, ProviderFailure> {
-        let resources = self.running_owned_resources(recorded)?;
-        if !safe_absolute_container_path(absolute_path) {
-            return Err(provider_contract());
-        }
-        self.container_file_digest(&resources, absolute_path)
-    }
-
     /// Spawn the verified in-container Codex executable through the same
     /// TTY-free literal-argv path.
     pub fn spawn_headless_codex(
         &mut self,
         recorded: &DockerResourceSet,
-        installation: &CodexInstallReceipt,
+        runtime: &CodexRuntimeIdentity,
         arguments: &[String],
     ) -> Result<Child, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
         if !self.require_network_admission(&resources)? {
             return Err(provider_contract());
         }
-        if installation.primary_container_id != resources.container_ownership.resource_id
-            || installation.installed_path != CODEX_INSTALL_PATH
-            || self.container_file_digest(&resources, CODEX_INSTALL_PATH)?
-                != Some(installation.digest.clone())
+        if runtime.primary_container_id != resources.container_ownership.resource_id
+            || runtime.installed_path != CODEX_INSTALL_PATH
+            || resources.image.digest() != runtime.runtime_digest
         {
             return Err(provider_contract());
         }
@@ -1794,95 +1967,32 @@ impl DockerFoundationProvider {
         };
         let staging = format!("{target_path}.spacesuit-staging-{}", random_suffix()?);
 
-        self.container_exec(
-            &resources,
-            resources.runtime_user.as_str(),
-            ["mkdir", "--parents", parent],
-            true,
-        )?;
-        self.container_exec(
-            &resources,
-            resources.runtime_user.as_str(),
-            ["test", "!", "-L", parent],
-            false,
-        )?;
-        self.container_exec(
-            &resources,
-            resources.runtime_user.as_str(),
-            ["test", "-d", parent],
-            false,
-        )?;
-        self.container_exec(
-            &resources,
-            resources.runtime_user.as_str(),
-            ["chmod", "0700", parent],
-            true,
-        )?;
-
         let mut arguments = strings([
             "container",
             "exec",
             "--interactive",
             "--user",
             resources.runtime_user.as_str(),
+            "--workdir",
+            WORKSPACE_PATH,
             resources.container_name.as_str(),
-            "dd",
+            "/bin/sh",
+            "-c",
+            AUTHENTICATION_PUBLISH_SCRIPT,
+            "spacesuit-authentication-publisher",
+            target_path.as_str(),
+            staging.as_str(),
+            parent,
+            integrity_digest
+                .as_str()
+                .strip_prefix("sha256:")
+                .ok_or_else(provider_contract)?,
         ]);
-        arguments.extend([
-            format!("of={staging}"),
-            "bs=65536".to_owned(),
-            "status=none".to_owned(),
-            "conv=fsync,excl".to_owned(),
-            "oflag=nofollow".to_owned(),
-        ]);
+        arguments.extend(absolute_path_ancestors(parent).ok_or_else(provider_contract)?);
         if self
             .successful_docker_with_secret(arguments, secret)
             .is_err()
         {
-            return self.auth_publish_failure(&resources, &staging);
-        }
-        for (argv, mutates) in [
-            (vec!["test", "!", "-L", staging.as_str()], false),
-            (vec!["test", "-f", staging.as_str()], false),
-            (vec!["chmod", "0600", staging.as_str()], true),
-        ] {
-            if self
-                .container_exec_slice(&resources, resources.runtime_user.as_str(), &argv, mutates)
-                .is_err()
-            {
-                return self.auth_publish_failure(&resources, &staging);
-            }
-        }
-        let digest = self.container_file_digest_transient(&resources, &staging);
-        let mode = if digest.is_ok() {
-            self.container_file_mode_transient(&resources, &staging)
-        } else {
-            Err(uncertain())
-        };
-        if digest.ok().flatten() != Some(integrity_digest) || mode.ok().flatten() != Some(0o600) {
-            return self.auth_publish_failure(&resources, &staging);
-        }
-        if self
-            .container_exec(
-                &resources,
-                resources.runtime_user.as_str(),
-                [
-                    "mv",
-                    "--force",
-                    "--no-target-directory",
-                    staging.as_str(),
-                    target_path.as_str(),
-                ],
-                true,
-            )
-            .is_err()
-        {
-            let _ = self.container_exec(
-                &resources,
-                resources.runtime_user.as_str(),
-                ["rm", "--force", staging.as_str()],
-                true,
-            );
             return Err(uncertain());
         }
 
@@ -1929,18 +2039,208 @@ impl DockerFoundationProvider {
         })
     }
 
-    /// Publish one accepted-plan-bound file projection through the same
-    /// ownership-checked, stdin-only, atomic container boundary used for
-    /// official Codex authentication.
+    /// Publish accepted-plan-bound file projections after one ownership and
+    /// admission check. Bounded ordered batches cross stdin-only container
+    /// boundaries; content never enters argv, a host staging file, or logs.
+    pub fn publish_projection_files(
+        &mut self,
+        recorded: &DockerResourceSet,
+        files: Vec<ProjectionFile>,
+    ) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let publishes_project_instructions = files
+            .iter()
+            .any(|file| PROJECT_INSTRUCTION_TARGETS.contains(&file.target_path()));
+        let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
+
+        let mut receipts = Vec::with_capacity(files.len());
+        let mut batch = Vec::new();
+        let mut batch_content_bytes = 0usize;
+        for file in files {
+            let content_len = file.content_len();
+            if content_len > MAX_PROJECTION_BATCH_CONTENT_BYTES {
+                if !batch.is_empty() {
+                    receipts.extend(
+                        self.publish_projection_batch_owned(
+                            &resources,
+                            std::mem::take(&mut batch),
+                        )?,
+                    );
+                    batch_content_bytes = 0;
+                }
+                receipts.push(self.publish_projection_file_owned(&resources, file)?);
+                continue;
+            }
+            if batch.len() == MAX_PROJECTION_BATCH_FILES
+                || batch_content_bytes.saturating_add(content_len)
+                    > MAX_PROJECTION_BATCH_CONTENT_BYTES
+            {
+                receipts.extend(
+                    self.publish_projection_batch_owned(&resources, std::mem::take(&mut batch))?,
+                );
+                batch_content_bytes = 0;
+            }
+            batch_content_bytes += content_len;
+            batch.push(file);
+        }
+        if !batch.is_empty() {
+            receipts.extend(self.publish_projection_batch_owned(&resources, batch)?);
+        }
+        if publishes_project_instructions {
+            self.exclude_generated_project_instructions(&resources)?;
+        }
+        Ok(receipts)
+    }
+
+    /// Publish one projection. Kept as the narrow public adapter for callers
+    /// that do not already have an ordered projection batch.
     pub fn publish_projection_file(
         &mut self,
         recorded: &DockerResourceSet,
         file: ProjectionFile,
     ) -> Result<MaterializationReceipt, ProviderFailure> {
+        let publishes_project_instructions =
+            PROJECT_INSTRUCTION_TARGETS.contains(&file.target_path());
         let resources = self.running_owned_resources(recorded)?;
         if !self.require_network_admission(&resources)? {
             return Err(provider_contract());
         }
+        let receipt = self.publish_projection_file_owned(&resources, file)?;
+        if publishes_project_instructions {
+            self.exclude_generated_project_instructions(&resources)?;
+        }
+        Ok(receipt)
+    }
+
+    fn exclude_generated_project_instructions(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<(), ProviderFailure> {
+        let arguments = strings([
+            "container",
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            "--workdir",
+            WORKSPACE_PATH,
+            resources.container_name.as_str(),
+            "/bin/sh",
+            "-c",
+            EXCLUDE_GENERATED_PROJECT_INSTRUCTIONS_SCRIPT,
+        ]);
+        self.successful_docker(arguments, true).map(|_| ())
+    }
+
+    fn publish_projection_batch_owned(
+        &mut self,
+        resources: &DockerResourceSet,
+        files: Vec<ProjectionFile>,
+    ) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
+        if files.is_empty()
+            || files.len() > MAX_PROJECTION_BATCH_FILES
+            || files.iter().map(ProjectionFile::content_len).sum::<usize>()
+                > MAX_PROJECTION_BATCH_CONTENT_BYTES
+        {
+            return Err(provider_contract());
+        }
+
+        let content_bytes = files.iter().map(ProjectionFile::content_len).sum::<usize>();
+        let archive_capacity =
+            content_bytes.saturating_add(files.len().saturating_add(2).saturating_mul(1024));
+        let archive = SensitiveArchive::with_capacity(archive_capacity);
+        let mut builder = tar::Builder::new(archive);
+        builder.mode(tar::HeaderMode::Deterministic);
+        let mut published = Vec::with_capacity(files.len());
+        let mut publish_arguments = Vec::with_capacity(files.len() * 3);
+
+        for (index, file) in files.into_iter().enumerate() {
+            let (
+                projection_id,
+                target_claim_id_digest,
+                target_path,
+                permissions,
+                source_version,
+                integrity_digest,
+                content,
+            ) = file.into_parts();
+            if !safe_absolute_container_path(&target_path) || permissions > 0o777 {
+                return Err(provider_contract());
+            }
+            let expected_digest = integrity_digest
+                .as_str()
+                .strip_prefix("sha256:")
+                .ok_or_else(provider_contract)?;
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o600);
+            header.set_uid(0);
+            header.set_gid(0);
+            header.set_mtime(0);
+            header.set_cksum();
+            content
+                .expose(|bytes| {
+                    builder.append_data(&mut header, index.to_string(), Cursor::new(bytes))
+                })
+                .map_err(|_| provider_contract())?;
+            publish_arguments.extend([
+                target_path.clone(),
+                format!("{permissions:o}"),
+                expected_digest.to_owned(),
+            ]);
+            published.push(PublishedProjection {
+                projection_id,
+                target_claim_id_digest,
+                target_path,
+                source_version,
+            });
+        }
+        builder.finish().map_err(|_| provider_contract())?;
+        let archive = builder.into_inner().map_err(|_| provider_contract())?;
+        let secret =
+            SecretBytes::new_zeroizing(archive.into_inner()).map_err(|_| provider_contract())?;
+        let suffix = random_suffix()?;
+        let batch_path = format!("/tmp/spacesuit-projections-{suffix}");
+        let count = published.len().to_string();
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            resources.runtime_user.as_str(),
+            "--workdir",
+            WORKSPACE_PATH,
+            resources.container_name.as_str(),
+            "/bin/sh",
+            "-c",
+            PROJECTION_BATCH_PUBLISH_SCRIPT,
+            "spacesuit-projection-batch-publisher",
+            batch_path.as_str(),
+            count.as_str(),
+            suffix.as_str(),
+        ]);
+        arguments.extend(publish_arguments);
+        if self
+            .successful_docker_with_secret(arguments, secret)
+            .is_err()
+        {
+            return Err(uncertain());
+        }
+        published
+            .into_iter()
+            .map(|publication| projection_receipt(resources, publication))
+            .collect()
+    }
+
+    fn publish_projection_file_owned(
+        &mut self,
+        resources: &DockerResourceSet,
+        file: ProjectionFile,
+    ) -> Result<MaterializationReceipt, ProviderFailure> {
         let (
             projection_id,
             target_claim_id_digest,
@@ -1959,133 +2259,47 @@ impl DockerFoundationProvider {
             .filter(|parent| !parent.is_empty())
             .ok_or_else(provider_contract)?;
         let staging = format!("{target_path}.spacesuit-staging-{}", random_suffix()?);
-        for ancestor in absolute_path_ancestors(parent).ok_or_else(provider_contract)? {
-            self.container_exec(
-                &resources,
-                resources.runtime_user.as_str(),
-                ["test", "!", "-L", ancestor.as_str()],
-                false,
-            )?;
-        }
-        self.container_exec(
-            &resources,
-            resources.runtime_user.as_str(),
-            ["mkdir", "--parents", parent],
-            true,
-        )?;
-        for ancestor in absolute_path_ancestors(parent).ok_or_else(provider_contract)? {
-            for argv in [
-                vec!["test", "!", "-L", ancestor.as_str()],
-                vec!["test", "-d", ancestor.as_str()],
-            ] {
-                if self
-                    .container_exec_slice(&resources, resources.runtime_user.as_str(), &argv, false)
-                    .is_err()
-                {
-                    return self.projection_publish_failure(&resources, &staging);
-                }
-            }
-        }
+        let ancestors = absolute_path_ancestors(parent).ok_or_else(provider_contract)?;
+        let expected_digest = integrity_digest
+            .as_str()
+            .strip_prefix("sha256:")
+            .ok_or_else(provider_contract)?;
+        let mode = format!("{permissions:o}");
         let mut arguments = strings([
             "container",
             "exec",
             "--interactive",
             "--user",
             resources.runtime_user.as_str(),
+            "--workdir",
+            WORKSPACE_PATH,
             resources.container_name.as_str(),
-            "dd",
+            "/bin/sh",
+            "-c",
+            PROJECTION_PUBLISH_SCRIPT,
+            "spacesuit-projection-publisher",
+            target_path.as_str(),
+            staging.as_str(),
+            parent,
+            mode.as_str(),
+            expected_digest,
         ]);
-        arguments.extend([
-            format!("of={staging}"),
-            "bs=65536".to_owned(),
-            "status=none".to_owned(),
-            "conv=fsync,excl".to_owned(),
-            "oflag=nofollow".to_owned(),
-        ]);
+        arguments.extend(ancestors);
         if self
             .successful_docker_with_secret(arguments, content)
             .is_err()
         {
-            return self.projection_publish_failure(&resources, &staging);
-        }
-        let mode = format!("{permissions:04o}");
-        for (argv, mutates) in [
-            (vec!["test", "!", "-L", staging.as_str()], false),
-            (vec!["test", "-f", staging.as_str()], false),
-            (vec!["chmod", mode.as_str(), staging.as_str()], true),
-        ] {
-            if self
-                .container_exec_slice(&resources, resources.runtime_user.as_str(), &argv, mutates)
-                .is_err()
-            {
-                return self.projection_publish_failure(&resources, &staging);
-            }
-        }
-        let digest = self.container_file_digest_transient(&resources, &staging);
-        let observed_mode = if digest.is_ok() {
-            self.container_file_mode_transient(&resources, &staging)
-        } else {
-            Err(uncertain())
-        };
-        if digest.ok().flatten() != Some(integrity_digest)
-            || observed_mode.ok().flatten() != Some(permissions)
-        {
-            return self.projection_publish_failure(&resources, &staging);
-        }
-        if self
-            .container_exec(
-                &resources,
-                resources.runtime_user.as_str(),
-                [
-                    "mv",
-                    "--force",
-                    "--no-target-directory",
-                    staging.as_str(),
-                    target_path.as_str(),
-                ],
-                true,
-            )
-            .is_err()
-        {
-            let _ = self.container_exec(
-                &resources,
-                resources.runtime_user.as_str(),
-                ["rm", "--force", staging.as_str()],
-                true,
-            );
             return Err(uncertain());
         }
-        let target_id = derived_id(
-            "projection-target",
-            &json!({
-                "containerId": resources.container_ownership.resource_id,
-                "targetPath": target_path,
-            }),
-        )?;
-        let result_ref = OpaqueHandle::from_binding(&json!({
-            "projectionId": projection_id,
-            "targetClaimIdDigest": target_claim_id_digest,
-            "sourceVersion": source_version,
-            "containerIdDigest": Digest::of_text(resources.container_ownership.resource_id.as_str()),
-        }))
-        .map_err(|_| provider_contract())?;
-        let receipt_id = derived_id(
-            "projection-receipt",
-            &json!({
-                "projectionId": projection_id,
-                "targetId": target_id,
-                "resultRef": result_ref,
-                "sourceVersion": source_version,
-            }),
-        )?;
-        Ok(MaterializationReceipt::new(
-            receipt_id,
-            projection_id,
-            target_id,
-            result_ref,
-            Timestamp::now().to_string(),
-            derived_id("ownership", &resources.container_ownership)?,
-        ))
+        projection_receipt(
+            resources,
+            PublishedProjection {
+                projection_id,
+                target_claim_id_digest,
+                target_path,
+                source_version,
+            },
+        )
     }
 
     pub fn open_app_server_proxy(
@@ -2163,6 +2377,7 @@ impl DockerFoundationProvider {
         Self {
             target,
             runner,
+            nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
             pending_network_admissions: BTreeMap::new(),
@@ -2459,6 +2674,9 @@ impl DockerFoundationProvider {
             DockerDaemonMode::Rootful
         };
         let (host_os, host_architecture) = native_host_cell()?;
+        let nvidia_gpu_support =
+            gpu_runtime_is_supported(&self.target, info.runtimes.keys().map(String::as_str));
+        self.nvidia_gpu_support = Some(nvidia_gpu_support);
         Handled::success(DockerFoundationResponse::Discovery(DockerDiscovery {
             target: self.target.clone(),
             runtime: DockerRuntimeIdentity {
@@ -2473,6 +2691,7 @@ impl DockerFoundationProvider {
                 daemon_mode,
                 storage_driver: info.driver,
                 snapshotter,
+                nvidia_gpu_support,
             },
         }))
     }
@@ -2482,7 +2701,7 @@ impl DockerFoundationProvider {
         metadata: &RequestMetadata,
         request: EnsureWorkspaceRequest,
     ) -> Result<Handled, ProviderFailure> {
-        self.ensure_workspace_mode(metadata, request, None)
+        self.ensure_workspace_mode(metadata, request, None, None)
     }
 
     fn prepare_workspace_for_ensure(
@@ -2582,6 +2801,8 @@ impl DockerFoundationProvider {
                     remote: Some(RemoteAcquisition {
                         repository: intent.repository().clone(),
                         resolution,
+                        shallow: intent.shallow(),
+                        depth: intent.depth(),
                         submodules: intent.submodules(),
                         lfs: intent.lfs(),
                     }),
@@ -2624,6 +2845,8 @@ impl DockerFoundationProvider {
             "workspaceId": intent.workspace_id(),
             "repository": intent.repository(),
             "requestedRef": intent.requested_ref(),
+            "shallow": intent.shallow(),
+            "depth": intent.depth(),
             "submodules": intent.submodules(),
             "lfs": intent.lfs(),
         }))
@@ -2744,6 +2967,7 @@ impl DockerFoundationProvider {
         metadata: &RequestMetadata,
         request: EnsureWorkspaceRequest,
         networked: Option<&EnsureNetworkedWorkspaceRequest>,
+        prepared: Option<(WorkspacePlan, Option<RemoteAcquisition>)>,
     ) -> Result<Handled, ProviderFailure> {
         if request.engine_authority.validate_for(&self.target).is_err() {
             return Ok(Handled::rejected(
@@ -2778,10 +3002,10 @@ impl DockerFoundationProvider {
                 "a private user namespace cannot be discovered and inspected exactly in this provider build",
             ));
         }
-        if !request.gpus.is_empty() {
+        if !gpu_intents_are_supported(&self.target, self.nvidia_gpu_support, &request.gpus) {
             return Ok(Handled::unsupported(
                 FoundationRejectionCode::DkrCapabilityUnsupported,
-                "GPU discovery and opaque device binding are not available in this provider build",
+                "the selected Docker provider cannot realize the requested GPU vendor",
             ));
         }
         if request.engine_authority.host().access() == DockerHostEngineAccess::Mediated {
@@ -2818,11 +3042,15 @@ impl DockerFoundationProvider {
                 "a verified restricted network plan requires the exact restrictive runtime-security baseline",
             ));
         }
-        let (plan, remote) =
-            match self.prepare_workspace_for_ensure(metadata, &request, networked.is_some())? {
-                WorkspacePreparation::Ready { plan, remote } => (plan, remote),
-                WorkspacePreparation::Rejected(rejection) => return Ok(rejection),
-            };
+        let (plan, remote) = match prepared {
+            Some(prepared) => prepared,
+            None => {
+                match self.prepare_workspace_for_ensure(metadata, &request, networked.is_some())? {
+                    WorkspacePreparation::Ready { plan, remote } => (plan, remote),
+                    WorkspacePreparation::Rejected(rejection) => return Ok(rejection),
+                }
+            }
+        };
         let valid_contract = serde_json::to_value(&plan)
             .ok()
             .and_then(|value| WorkspaceContract::from_json(value).ok())
@@ -3069,12 +3297,14 @@ impl DockerFoundationProvider {
                 "network compilation or host-service binding is invalid",
             ));
         }
-        let Some(workspace_plan) = request.workspace.workspace.local_plan() else {
-            return Ok(Handled::unsupported(
-                FoundationRejectionCode::DkrCapabilityUnsupported,
-                "networked remote workspace acquisition is not available",
-            ));
-        };
+        // Remote acquisition is a bounded controller setup operation completed
+        // before the agent container starts. The resulting primary runtime is
+        // still created only inside the compiled default-deny network.
+        let (workspace_plan, remote) =
+            match self.prepare_workspace_for_ensure(metadata, &request.workspace, true)? {
+                WorkspacePreparation::Ready { plan, remote } => (plan, remote),
+                WorkspacePreparation::Rejected(rejection) => return Ok(rejection),
+            };
         let workspace_id =
             Id::new(workspace_plan.workspace_id()).map_err(|_| provider_contract())?;
         let expected = ExpectedWorkspace::new_networked(
@@ -3082,11 +3312,15 @@ impl DockerFoundationProvider {
             metadata,
             &request,
             workspace_id,
-            digest_json(workspace_plan)?,
+            digest_json(&workspace_plan)?,
         )?;
         self.close_network_admission(&expected.container_name);
-        let ensured =
-            self.ensure_workspace_mode(metadata, request.workspace.clone(), Some(&request))?;
+        let ensured = self.ensure_workspace_mode(
+            metadata,
+            request.workspace.clone(),
+            Some(&request),
+            Some((workspace_plan, remote)),
+        )?;
         let mut resources = match ensured.payload {
             DockerFoundationResponse::Workspace(resources) => *resources,
             DockerFoundationResponse::Rejected(rejection) => {
@@ -3506,294 +3740,109 @@ impl DockerFoundationProvider {
         }))
     }
 
-    fn install_codex(&mut self, request: InstallCodexRequest) -> Result<Handled, ProviderFailure> {
-        let resources =
-            match self.owned_running_resources(&request.resources, "Codex installation")? {
-                Ok(resources) => resources,
-                Err(rejected) => return Ok(rejected),
-            };
-        let cache_root = match request.cache_root.canonicalize() {
-            Ok(path) => path,
-            Err(_) => {
-                return Ok(Handled::rejected(
-                    FoundationRejectionCode::DkrArtifactIntegrity,
-                    "the verified Codex cache root is unavailable",
-                ));
-            }
+    fn inspect_codex(&mut self, recorded: DockerResourceSet) -> Result<Handled, ProviderFailure> {
+        let resources = match self.owned_running_resources(&recorded, "Codex image inspection")? {
+            Ok(resources) => resources,
+            Err(rejected) => return Ok(rejected),
         };
-        let artifact = match request.package_archive_path.canonicalize() {
-            Ok(path) if path.starts_with(&cache_root) && path.is_file() => path,
-            _ => {
-                return Ok(Handled::rejected(
-                    FoundationRejectionCode::DkrArtifactIntegrity,
-                    "the Codex package is not a regular file inside the verified cache",
-                ));
-            }
-        };
-        let Some(artifact_argument) = docker_host_path_argument(&artifact) else {
+        let Some(bytes) =
+            self.container_read_file(&resources, IMAGE_CONTRACT_PATH, "root", 64 * 1024)?
+        else {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrArtifactIntegrity,
-                "the Codex artifact path cannot be represented exactly for Docker",
+                "the selected image has no Spacesuit image contract",
             ));
         };
-        if digest_file(&artifact).as_ref() != Ok(&request.package_digest) {
+        let host_architecture = native_host_cell()?.1;
+        let Ok(contract) = ImageContract::parse(&bytes, host_architecture) else {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrArtifactIntegrity,
-                "the cached Codex package digest does not match its verified identity",
+                "the selected image contract is invalid or incompatible",
             ));
-        }
-        if self.installed_codex_package_matches(&resources, &request)? {
-            return Handled::success(DockerFoundationResponse::CodexInstall(
-                CodexInstallReceipt {
-                    primary_container_id: resources.container_ownership.resource_id.clone(),
-                    installed_path: CODEX_INSTALL_PATH.to_owned(),
-                    digest: request.runtime_digest,
-                },
-            ));
-        }
-        if !self.observe_codex_processes(&resources)?.is_empty() {
-            return Ok(Handled::rejected(
-                FoundationRejectionCode::DkrProcessConflict,
-                "the Codex runtime cannot change while an app-server is running",
-            ));
-        }
-
-        let package_key = &request.package_digest.as_str()[7..23];
-        let staging = format!("{CODEX_INSTALL_DIRECTORY}/.codex-package-{package_key}.partial");
-        let archive = format!("{CODEX_INSTALL_DIRECTORY}/.codex-package-{package_key}.tar.gz");
-        let previous = format!("{CODEX_INSTALL_DIRECTORY}/.codex-package-{package_key}.previous");
-        self.container_exec(
-            &resources,
-            "root",
-            [
-                "install",
-                "--directory",
-                "--mode",
-                "0755",
-                CODEX_INSTALL_DIRECTORY,
-            ],
-            true,
-        )?;
-        self.container_exec_slice(
-            &resources,
-            "root",
-            &[
-                "rm",
-                "--recursive",
-                "--force",
-                staging.as_str(),
-                archive.as_str(),
-                previous.as_str(),
-            ],
-            true,
-        )?;
-        let destination = format!("{}:{archive}", resources.container_name);
-        self.successful_docker(
-            vec![
-                "container".to_owned(),
-                "cp".to_owned(),
-                artifact_argument,
-                destination,
-            ],
-            true,
-        )?;
-        if self.container_file_digest_transient_as(&resources, &archive, "root")?
-            != Some(request.package_digest.clone())
+        };
+        if self.codex_image_has_container_changes(&resources)?
+            || !self.codex_image_is_protected(&resources)?
         {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrArtifactIntegrity,
-                "the copied Codex package no longer matches its verified identity",
+                "the image-owned Codex material was changed after container creation",
             ));
         }
-        self.container_exec(
-            &resources,
-            "root",
-            ["install", "--directory", "--mode", "0755", staging.as_str()],
-            true,
-        )?;
-        self.container_exec_slice(
-            &resources,
-            "root",
-            &[
-                "tar",
-                "--extract",
-                "--gzip",
-                "--file",
-                archive.as_str(),
-                "--directory",
-                staging.as_str(),
-                "--no-same-owner",
-                "--no-same-permissions",
-            ],
-            true,
-        )?;
-        for (relative, expected) in &request.package_files {
-            let path = format!("{staging}/{relative}");
-            if self.container_file_digest_transient_as(&resources, &path, "root")?
-                != Some(expected.clone())
-            {
-                return Ok(Handled::rejected(
-                    FoundationRejectionCode::DkrArtifactIntegrity,
-                    "the extracted Codex package file set failed integrity validation",
-                ));
-            }
-        }
-        for relative in [
-            "bin/codex",
-            "bin/codex-code-mode-host",
-            "codex-path/rg",
-            "codex-resources/bwrap",
-            "codex-resources/zsh/bin/zsh",
-        ] {
-            if request.package_files.contains_key(relative) {
-                let path = format!("{staging}/{relative}");
-                self.container_exec(&resources, "root", ["chmod", "0755", path.as_str()], true)?;
-            }
-        }
-        self.container_exec(
-            &resources,
-            "root",
-            ["chmod", "--recursive", "go-w", staging.as_str()],
-            true,
-        )?;
-        if !self.codex_package_manifest_matches(&resources, &request, &staging)? {
+        if !self.codex_package_manifest_matches(&resources, &contract)?
+            || !self.codex_runtime_reports_release(&resources, &contract.release)?
+        {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrArtifactIntegrity,
-                "the extracted Codex package manifest does not match its selected release",
+                "the image-owned Codex runtime does not satisfy its image contract",
             ));
         }
-        self.container_exec(
-            &resources,
-            "root",
-            [
-                "install",
-                "--directory",
-                "--mode",
-                "0755",
-                CODEX_PACKAGE_PATH,
-            ],
-            true,
-        )?;
-        self.container_exec(
-            &resources,
-            "root",
-            ["mv", CODEX_PACKAGE_PATH, previous.as_str()],
-            true,
-        )?;
-        self.container_exec(
-            &resources,
-            "root",
-            ["mv", staging.as_str(), CODEX_PACKAGE_PATH],
-            true,
-        )?;
-        self.write_codex_binding(&resources, &request)?;
-        self.container_exec_slice(
-            &resources,
-            "root",
-            &[
-                "rm",
-                "--recursive",
-                "--force",
-                previous.as_str(),
-                archive.as_str(),
-                "/opt/spacesuit/codex",
-            ],
-            true,
-        )?;
-        if !self.installed_codex_package_matches(&resources, &request)? {
-            return Err(uncertain());
-        }
-        Handled::success(DockerFoundationResponse::CodexInstall(
-            CodexInstallReceipt {
+
+        let runtime_digest = resources.image.digest();
+        Handled::success(DockerFoundationResponse::CodexRuntime(
+            CodexRuntimeIdentity {
                 primary_container_id: resources.container_ownership.resource_id.clone(),
                 installed_path: CODEX_INSTALL_PATH.to_owned(),
-                digest: request.runtime_digest,
+                release: contract.release,
+                architecture: contract.architecture,
+                runtime_digest,
             },
         ))
     }
 
-    fn installed_codex_package_matches(
+    fn codex_image_has_container_changes(
         &mut self,
         resources: &DockerResourceSet,
-        request: &InstallCodexRequest,
     ) -> Result<bool, ProviderFailure> {
-        if self.installed_codex_binding_matches(resources, request)?
-            && self.installed_codex_package_is_protected(resources, request)?
-        {
-            return Ok(true);
+        let mut outcome = self.docker(strings([
+            "container",
+            "diff",
+            resources.container_name.as_str(),
+        ]))?;
+        if outcome.exit_code != Some(0) {
+            outcome.stdout.zeroize();
+            outcome.stderr.zeroize();
+            return Err(uncertain());
         }
-        if !self.codex_package_manifest_matches(resources, request, CODEX_PACKAGE_PATH)? {
-            return Ok(false);
-        }
-        for (relative, expected) in &request.package_files {
-            let path = format!("{CODEX_PACKAGE_PATH}/{relative}");
-            if self.container_file_digest_transient_as(resources, &path, "root")?
-                != Some(expected.clone())
-            {
-                return Ok(false);
-            }
-        }
-        for relative in [
-            "bin/codex",
-            "bin/codex-code-mode-host",
-            "codex-path/rg",
-            "codex-resources/bwrap",
-            "codex-resources/zsh/bin/zsh",
-        ] {
-            if request.package_files.contains_key(relative) {
-                let path = format!("{CODEX_PACKAGE_PATH}/{relative}");
-                if self.container_file_mode_transient_as(resources, &path, "root")? != Some(0o755) {
-                    return Ok(false);
-                }
-            }
-        }
-        let matches =
-            self.container_file_digest_transient_as(resources, CODEX_INSTALL_PATH, "root")?
-                == Some(request.runtime_digest.clone());
-        if matches {
-            self.write_codex_binding(resources, request)?;
-        }
-        Ok(matches)
+        let changed = std::str::from_utf8(&outcome.stdout)
+            .ok()
+            .is_none_or(|stdout| {
+                stdout.lines().any(|line| {
+                    line.split_once(' ').is_none_or(|(_, path)| {
+                        path == "/opt/spacesuit" || path.starts_with("/opt/spacesuit/")
+                    })
+                })
+            });
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        Ok(changed)
     }
 
-    fn installed_codex_binding_matches(
+    fn codex_image_is_protected(
         &mut self,
         resources: &DockerResourceSet,
-        request: &InstallCodexRequest,
     ) -> Result<bool, ProviderFailure> {
-        let Some(bytes) =
-            self.container_read_file(resources, CODEX_INSTALL_RECEIPT_PATH, "root", 64 * 1024)?
-        else {
-            return Ok(false);
-        };
-        let Ok(binding) = serde_json::from_slice::<InstalledCodexBinding>(&bytes) else {
-            return Ok(false);
-        };
-        Ok(binding == InstalledCodexBinding::from(request))
-    }
-
-    fn installed_codex_package_is_protected(
-        &mut self,
-        resources: &DockerResourceSet,
-        request: &InstallCodexRequest,
-    ) -> Result<bool, ProviderFailure> {
-        let mut paths = vec![
-            CODEX_PACKAGE_PATH,
-            "/opt/spacesuit/codex-package/bin",
-            "/opt/spacesuit/codex-package/codex-path",
-            "/opt/spacesuit/codex-package/codex-resources",
-            CODEX_INSTALL_RECEIPT_PATH,
-            CODEX_INSTALL_PATH,
-            "/opt/spacesuit/codex-package/bin/codex-code-mode-host",
-            "/opt/spacesuit/codex-package/codex-path/rg",
-            "/opt/spacesuit/codex-package/codex-resources/bwrap",
+        let paths = [
+            (CODEX_PACKAGE_PATH, "0:555"),
+            ("/opt/spacesuit/codex-package/bin", "0:555"),
+            ("/opt/spacesuit/codex-package/codex-path", "0:555"),
+            ("/opt/spacesuit/codex-package/codex-resources", "0:555"),
+            (CODEX_INSTALL_PATH, "0:555"),
+            (
+                "/opt/spacesuit/codex-package/bin/codex-code-mode-host",
+                "0:555",
+            ),
+            ("/opt/spacesuit/codex-package/codex-path/rg", "0:555"),
+            (
+                "/opt/spacesuit/codex-package/codex-resources/bwrap",
+                "0:555",
+            ),
+            (
+                "/opt/spacesuit/codex-package/codex-resources/zsh/bin/zsh",
+                "0:555",
+            ),
+            (CODEX_PACKAGE_MANIFEST_PATH, "0:444"),
+            (IMAGE_CONTRACT_PATH, "0:444"),
         ];
-        if request
-            .package_files
-            .contains_key("codex-resources/zsh/bin/zsh")
-        {
-            paths.push("/opt/spacesuit/codex-package/codex-resources/zsh/bin/zsh");
-        }
         let mut arguments = strings([
             "container",
             "exec",
@@ -3803,91 +3852,62 @@ impl DockerFoundationProvider {
             "stat",
             "--format=%u:%a",
         ]);
-        arguments.extend(paths.iter().map(|path| (*path).to_owned()));
+        arguments.extend(paths.iter().map(|(path, _)| (*path).to_owned()));
         let mut outcome = self.docker(arguments)?;
         if outcome.exit_code != Some(0) {
             outcome.stdout.zeroize();
             outcome.stderr.zeroize();
             return Ok(false);
         }
-        let expected = paths
-            .iter()
-            .map(|path| {
-                if *path == CODEX_INSTALL_RECEIPT_PATH {
-                    "0:444"
-                } else {
-                    "0:755"
-                }
-            })
-            .collect::<Vec<_>>();
         let observed = std::str::from_utf8(&outcome.stdout)
             .ok()
             .map(str::lines)
             .map(|lines| lines.collect::<Vec<_>>());
+        let expected = paths
+            .iter()
+            .map(|(_, expected)| *expected)
+            .collect::<Vec<_>>();
         let matches = observed.as_ref() == Some(&expected);
         outcome.stdout.zeroize();
         outcome.stderr.zeroize();
         Ok(matches)
     }
 
-    fn write_codex_binding(
-        &mut self,
-        resources: &DockerResourceSet,
-        request: &InstallCodexRequest,
-    ) -> Result<(), ProviderFailure> {
-        let bytes = serde_json::to_vec(&InstalledCodexBinding::from(request))
-            .map_err(|_| provider_contract())?;
-        let staging = "/opt/spacesuit/.codex-package-receipt.partial";
-        let mut outcome = self.successful_docker_with_input(
-            strings([
-                "container",
-                "exec",
-                "--interactive",
-                "--user",
-                "root",
-                resources.container_name.as_str(),
-                "tee",
-                staging,
-            ]),
-            bytes,
-            true,
-        )?;
-        outcome.stdout.zeroize();
-        outcome.stderr.zeroize();
-        self.container_exec(resources, "root", ["chmod", "0444", staging], true)?;
-        self.container_exec(
-            resources,
-            "root",
-            ["mv", "--force", staging, CODEX_INSTALL_RECEIPT_PATH],
-            true,
-        )?;
-        Ok(())
-    }
-
     fn codex_package_manifest_matches(
         &mut self,
         resources: &DockerResourceSet,
-        request: &InstallCodexRequest,
-        package_root: &str,
+        contract: &ImageContract,
     ) -> Result<bool, ProviderFailure> {
-        let manifest_path = if package_root == CODEX_PACKAGE_PATH {
-            CODEX_PACKAGE_MANIFEST_PATH.to_owned()
-        } else {
-            format!("{package_root}/codex-package.json")
-        };
-        let Some(bytes) = self.container_read_file(resources, &manifest_path, "root", 4096)? else {
+        let Some(bytes) =
+            self.container_read_file(resources, CODEX_PACKAGE_MANIFEST_PATH, "root", 4096)?
+        else {
             return Ok(false);
         };
-        let Ok(manifest) = serde_json::from_slice::<InstalledCodexPackageManifest>(&bytes) else {
+        let Ok(manifest) = serde_json::from_slice::<CodexPackageManifest>(&bytes) else {
             return Ok(false);
         };
-        Ok(manifest.layout_version == 1
-            && manifest.version == request.version
-            && manifest.target == request.target
-            && manifest.variant == "codex"
-            && manifest.entrypoint == "bin/codex"
-            && manifest.resources_dir == "codex-resources"
-            && manifest.path_dir == "codex-path")
+        Ok(manifest.matches(contract))
+    }
+
+    fn codex_runtime_reports_release(
+        &mut self,
+        resources: &DockerResourceSet,
+        release: &str,
+    ) -> Result<bool, ProviderFailure> {
+        let mut outcome = self.container_exec_slice(
+            resources,
+            resources.runtime_user.as_str(),
+            &[CODEX_INSTALL_PATH, "--version"],
+            false,
+        )?;
+        let expected = format!("codex-cli {release}");
+        let matches = outcome.exit_code == Some(0)
+            && std::str::from_utf8(&outcome.stdout)
+                .ok()
+                .is_some_and(|value| value.trim() == expected);
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        Ok(matches)
     }
 
     fn start_app_server(&mut self, request: AppServerRequest) -> Result<Handled, ProviderFailure> {
@@ -3902,12 +3922,10 @@ impl DockerFoundationProvider {
                 "app-server start requires the current verified network admission",
             ));
         }
-        if self.container_file_digest(&resources, CODEX_INSTALL_PATH)?
-            != Some(request.runtime_digest.clone())
-        {
+        if resources.image.digest() != request.runtime_digest {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrArtifactIntegrity,
-                "the installed Codex runtime is missing or no longer matches its verified digest",
+                "the app-server request does not match the selected immutable image",
             ));
         }
         let socket_path = app_server_socket(&request);
@@ -4166,52 +4184,6 @@ impl DockerFoundationProvider {
         self.successful_docker(arguments, may_have_mutated)
     }
 
-    fn auth_publish_failure(
-        &mut self,
-        resources: &DockerResourceSet,
-        staging: &str,
-    ) -> Result<AuthenticationMaterialization, ProviderFailure> {
-        match self.container_exec(
-            resources,
-            resources.runtime_user.as_str(),
-            ["rm", "--force", staging],
-            true,
-        ) {
-            Ok(_) => Err(ProviderFailure {
-                retryable: true,
-                may_have_mutated: false,
-            }),
-            Err(_) => Err(uncertain()),
-        }
-    }
-
-    fn projection_publish_failure(
-        &mut self,
-        resources: &DockerResourceSet,
-        staging: &str,
-    ) -> Result<MaterializationReceipt, ProviderFailure> {
-        match self.container_exec(
-            resources,
-            resources.runtime_user.as_str(),
-            ["rm", "--force", staging],
-            true,
-        ) {
-            Ok(_) => Err(ProviderFailure {
-                retryable: true,
-                may_have_mutated: false,
-            }),
-            Err(_) => Err(uncertain()),
-        }
-    }
-
-    fn container_file_digest_transient(
-        &mut self,
-        resources: &DockerResourceSet,
-        path: &str,
-    ) -> Result<Option<Digest>, ProviderFailure> {
-        self.container_file_digest_transient_as(resources, path, resources.runtime_user.as_str())
-    }
-
     fn container_read_file(
         &mut self,
         resources: &DockerResourceSet,
@@ -4274,14 +4246,6 @@ impl DockerFoundationProvider {
         result
     }
 
-    fn container_file_mode_transient(
-        &mut self,
-        resources: &DockerResourceSet,
-        path: &str,
-    ) -> Result<Option<u32>, ProviderFailure> {
-        self.container_file_mode_transient_as(resources, path, resources.runtime_user.as_str())
-    }
-
     fn container_file_mode_transient_as(
         &mut self,
         resources: &DockerResourceSet,
@@ -4311,34 +4275,6 @@ impl DockerFoundationProvider {
         outcome.stdout.zeroize();
         outcome.stderr.zeroize();
         result
-    }
-
-    fn container_file_digest(
-        &mut self,
-        resources: &DockerResourceSet,
-        path: &str,
-    ) -> Result<Option<Digest>, ProviderFailure> {
-        let outcome = self.docker(strings([
-            "container",
-            "exec",
-            "--user",
-            resources.runtime_user.as_str(),
-            resources.container_name.as_str(),
-            "sha256sum",
-            path,
-        ]))?;
-        if outcome.exit_code != Some(0) {
-            return Ok(None);
-        }
-        let Some(value) = std::str::from_utf8(&outcome.stdout)
-            .ok()
-            .and_then(|value| value.split_ascii_whitespace().next())
-        else {
-            return Err(provider_contract());
-        };
-        Digest::try_from(format!("sha256:{value}"))
-            .map(Some)
-            .map_err(|_| provider_contract())
     }
 
     fn observe_codex_processes(
@@ -4919,7 +4855,7 @@ impl DockerFoundationProvider {
         arguments.extend(strings([
             "--entrypoint",
             "/usr/bin/sleep",
-            request.helper_image.as_str(),
+            request.workspace.image.as_str(),
             "infinity",
         ]));
         self.successful_docker(arguments, true)?;
@@ -4998,7 +4934,7 @@ impl DockerFoundationProvider {
         let exact = primary.state.running
             && !primary.id.is_empty()
             && helper.state.running
-            && helper.config.image == request.helper_image.as_str()
+            && helper.config.image == request.workspace.image.as_str()
             && helper.config.user == "0"
             && helper.config.entrypoint == ["/usr/bin/sleep"]
             && helper.config.cmd == ["infinity"]
@@ -5299,7 +5235,7 @@ impl DockerFoundationProvider {
             "0",
             "--entrypoint",
             entrypoint,
-            request.helper_image.as_str(),
+            request.workspace.image.as_str(),
         ]));
         arguments.extend(argv.iter().map(|value| (*value).to_owned()));
         let outcome = self.successful_docker(arguments, true)?;
@@ -5350,20 +5286,23 @@ impl DockerFoundationProvider {
         remote: &RemoteAcquisition,
     ) -> Result<(), ProviderFailure> {
         let url = remote.repository.canonical_remote().url();
+        let mut clone_arguments = strings([
+            "clone",
+            "--no-local",
+            "--origin",
+            "origin",
+            "--no-checkout",
+            "--no-recurse-submodules",
+        ]);
+        if remote.shallow {
+            clone_arguments.push(format!("--depth={}", remote.depth));
+        }
+        clone_arguments.extend([url.to_owned(), WORKSPACE_PATH.to_owned()]);
         self.remote_git(
             expected,
             &remote.repository,
             "bridge",
-            strings([
-                "clone",
-                "--no-local",
-                "--origin",
-                "origin",
-                "--no-checkout",
-                "--no-recurse-submodules",
-                url,
-                WORKSPACE_PATH,
-            ]),
+            clone_arguments,
             true,
         )?;
 
@@ -5387,19 +5326,22 @@ impl DockerFoundationProvider {
             || fetch_source.clone(),
             |destination| format!("+{fetch_source}:{destination}"),
         );
+        let mut fetch_arguments = strings([
+            "-C",
+            WORKSPACE_PATH,
+            "fetch",
+            "--force",
+            "--no-recurse-submodules",
+        ]);
+        if remote.shallow {
+            fetch_arguments.push(format!("--depth={}", remote.depth));
+        }
+        fetch_arguments.extend(["origin".to_owned(), fetch_spec]);
         self.remote_git(
             expected,
             &remote.repository,
             "bridge",
-            strings([
-                "-C",
-                WORKSPACE_PATH,
-                "fetch",
-                "--force",
-                "--no-recurse-submodules",
-                "origin",
-                fetch_spec.as_str(),
-            ]),
+            fetch_arguments,
             true,
         )?;
 
@@ -6066,6 +6008,9 @@ impl DockerFoundationProvider {
         if let Some(resources) = &expected.runtime_resources {
             append_runtime_resource_arguments(&mut arguments, resources);
         }
+        for gpu in &expected.gpus {
+            arguments.extend(["--gpus".to_owned(), gpu_argument(gpu)]);
+        }
         if expected.engine_authority.host().access() == DockerHostEngineAccess::Raw {
             if expected.private_engine.is_none() {
                 arguments.extend(strings(["--env", HOST_ENGINE_ENVIRONMENT]));
@@ -6471,7 +6416,7 @@ fn network_installer_receipt_id(
     );
     let digest = Digest::of_json(&json!({
         "helper": helper_name,
-        "image": request.helper_image.as_str(),
+        "image": request.workspace.image.as_str(),
         "program": Digest::of_bytes(program.source.as_bytes()),
         "policy": request.plans.policy.policy_id,
     }))
@@ -6904,7 +6849,7 @@ impl Provider for DockerFoundationProvider {
             DockerFoundationRequest::Stop(resources) => self.set_running(resources, false),
             DockerFoundationRequest::Remove(payload) => self.remove_workspace(payload),
             DockerFoundationRequest::Exec(payload) => self.captured_exec(payload),
-            DockerFoundationRequest::InstallCodex(payload) => self.install_codex(payload),
+            DockerFoundationRequest::InspectCodex(resources) => self.inspect_codex(resources),
             DockerFoundationRequest::StartAppServer(payload) => self.start_app_server(payload),
             DockerFoundationRequest::InspectAppServer(payload) => self.inspect_app_server(payload),
             DockerFoundationRequest::StopAppServer(payload) => self.stop_app_server(payload),
@@ -6938,7 +6883,7 @@ impl Handled {
             DockerFoundationResponse::Workspace(value) => serde_json::to_value(value),
             DockerFoundationResponse::NetworkedWorkspace(value) => serde_json::to_value(value),
             DockerFoundationResponse::Exec(value) => serde_json::to_value(value),
-            DockerFoundationResponse::CodexInstall(value) => serde_json::to_value(value),
+            DockerFoundationResponse::CodexRuntime(value) => serde_json::to_value(value),
             DockerFoundationResponse::AppServer(value) => serde_json::to_value(value),
             DockerFoundationResponse::Cleanup(value) => serde_json::to_value(value),
             DockerFoundationResponse::Rejected(_) => unreachable!("rejections are not receipts"),
@@ -6992,6 +6937,8 @@ enum RemoteResolutionAttempt {
 struct RemoteAcquisition {
     repository: RepositoryIdentity,
     resolution: RemoteRefResolution,
+    shallow: bool,
+    depth: u32,
     submodules: bool,
     lfs: bool,
 }
@@ -7295,7 +7242,9 @@ impl ExpectedWorkspace {
         let network_matches = match &self.network {
             Some(network) => {
                 observed.host_config.network_mode == network.name
-                    && observed.host_config.is_restricted_networked_primary()
+                    && observed
+                        .host_config
+                        .is_restricted_networked_primary(&self.gpus)
                     && observed.config.is_exact_admission_supervisor(
                         &network.supervisor_identity_digest,
                         &self.image,
@@ -7328,6 +7277,7 @@ impl ExpectedWorkspace {
                         self.network_access == DockerNetworkAccess::Unrestricted
                             || self.engine_authority.host().access() == DockerHostEngineAccess::Raw,
                     )
+                    && observed.host_config.gpu_requests_match(&self.gpus)
                     && observed.host_config.dns.is_empty()
                     && observed.host_config.dns_options.is_empty()
                     && observed.host_config.dns_search.is_empty()
@@ -7518,7 +7468,7 @@ fn remote_acquisition_rejection(
             "authenticated Git acquisition requires the configured credential projection",
         ));
     }
-    if networked || request.network_access != DockerNetworkAccess::Unrestricted {
+    if !networked && request.network_access != DockerNetworkAccess::Unrestricted {
         return Some(Handled::unsupported(
             FoundationRejectionCode::DkrCapabilityUnsupported,
             "public Git acquisition requires an explicitly enabled bounded acquisition path",
@@ -7790,6 +7740,58 @@ fn gpu_intents_are_valid(gpus: &[DockerGpuIntent]) -> bool {
     let mut grant_ids = BTreeSet::new();
     gpus.iter()
         .all(|gpu| gpu.validate().is_ok() && grant_ids.insert(gpu.grant_id.clone()))
+}
+
+fn gpu_intents_are_supported(
+    target: &DockerTarget,
+    nvidia_gpu_support: Option<bool>,
+    gpus: &[DockerGpuIntent],
+) -> bool {
+    gpus.is_empty()
+        || (nvidia_gpu_support == Some(true)
+            && cfg!(target_os = "windows")
+            && target.product() == DockerProduct::DockerDesktop
+            && gpus
+                .iter()
+                .all(|gpu| gpu.vendor == crate::DockerGpuVendor::Nvidia))
+}
+
+fn gpu_runtime_is_supported<'a>(
+    target: &DockerTarget,
+    runtimes: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    cfg!(target_os = "windows")
+        && target.product() == DockerProduct::DockerDesktop
+        && runtimes
+            .into_iter()
+            .any(|runtime| runtime.eq_ignore_ascii_case("nvidia"))
+}
+
+fn gpu_argument(gpu: &DockerGpuIntent) -> String {
+    let selection = match &gpu.selection {
+        crate::DockerGpuSelection::All => "all".to_owned(),
+        crate::DockerGpuSelection::Specific { device_handles } => format!(
+            "\"device={}\"",
+            device_handles
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+    };
+    let functions = gpu
+        .functions
+        .iter()
+        .map(|function| match function {
+            crate::DockerGpuFunction::Compute => "compute",
+            crate::DockerGpuFunction::Utility => "utility",
+            crate::DockerGpuFunction::Graphics => "graphics",
+            crate::DockerGpuFunction::Video => "video",
+            crate::DockerGpuFunction::Display => "display",
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("driver=nvidia,{selection},\"capabilities={functions}\"")
 }
 
 fn runtime_network_mode(
@@ -8214,7 +8216,9 @@ fn recorded_matches_container(
     let network_matches = match &recorded.network_name {
         Some(network) => {
             observed.host_config.network_mode == *network
-                && observed.host_config.is_restricted_networked_primary()
+                && observed
+                    .host_config
+                    .is_restricted_networked_primary(&recorded.gpus)
                 && observed.config.is_bound_admission_supervisor()
                 && observed.network_settings.networks.len() == 1
                 && observed.network_settings.networks.contains_key(network)
@@ -8226,6 +8230,7 @@ fn recorded_matches_container(
                     recorded.network_access == DockerNetworkAccess::Unrestricted
                         || recorded.engine_authority.host().access() == DockerHostEngineAccess::Raw,
                 )
+                && observed.host_config.gpu_requests_match(&recorded.gpus)
                 && observed.host_config.dns.is_empty()
                 && observed.host_config.dns_options.is_empty()
                 && observed.host_config.dns_search.is_empty()
@@ -8857,11 +8862,58 @@ fn binding_address_matches(observed: &str, expected: &IpAddress) -> bool {
     }
 }
 
+fn projection_receipt(
+    resources: &DockerResourceSet,
+    published: PublishedProjection,
+) -> Result<MaterializationReceipt, ProviderFailure> {
+    let PublishedProjection {
+        projection_id,
+        target_claim_id_digest,
+        target_path,
+        source_version,
+    } = published;
+    let target_id = derived_id(
+        "projection-target",
+        &json!({
+            "containerId": resources.container_ownership.resource_id,
+            "targetPath": target_path,
+        }),
+    )?;
+    let result_ref = OpaqueHandle::from_binding(&json!({
+        "projectionId": projection_id,
+        "targetClaimIdDigest": target_claim_id_digest,
+        "sourceVersion": source_version,
+        "containerIdDigest": Digest::of_text(resources.container_ownership.resource_id.as_str()),
+    }))
+    .map_err(|_| provider_contract())?;
+    let receipt_id = derived_id(
+        "projection-receipt",
+        &json!({
+            "projectionId": projection_id,
+            "targetId": target_id,
+            "resultRef": result_ref,
+            "sourceVersion": source_version,
+        }),
+    )?;
+    Ok(MaterializationReceipt::new(
+        receipt_id,
+        projection_id,
+        target_id,
+        result_ref,
+        Timestamp::now().to_string(),
+        derived_id("ownership", &resources.container_ownership)?,
+    ))
+}
+
 fn safe_absolute_container_path(path: &str) -> bool {
     path.starts_with('/')
+        && path != "/"
+        && !path.ends_with('/')
         && path.len() <= 4096
-        && !path.contains('\0')
-        && !path.split('/').any(|component| component == "..")
+        && !path.chars().any(char::is_control)
+        && !path
+            .split('/')
+            .any(|component| component == "." || component == "..")
 }
 
 fn absolute_path_ancestors(path: &str) -> Option<Vec<String>> {
@@ -9278,6 +9330,8 @@ struct EngineInfo {
     driver: String,
     driver_status: Option<Vec<Vec<String>>>,
     security_options: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "null_default")]
+    runtimes: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -9384,7 +9438,7 @@ struct ContainerHostConfig {
     #[serde(default, deserialize_with = "null_default")]
     devices: Vec<serde_json::Value>,
     #[serde(default, deserialize_with = "null_default")]
-    device_requests: Vec<serde_json::Value>,
+    device_requests: Vec<ObservedDeviceRequest>,
     #[serde(default, deserialize_with = "null_default")]
     device_cgroup_rules: Vec<String>,
     #[serde(default, deserialize_with = "null_default")]
@@ -9409,6 +9463,20 @@ struct ContainerHostConfig {
     port_bindings: BTreeMap<String, Option<Vec<ObservedPortBinding>>>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ObservedDeviceRequest {
+    driver: String,
+    #[serde(default)]
+    count: i64,
+    #[serde(rename = "DeviceIDs", default, deserialize_with = "null_default")]
+    device_ids: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    capabilities: Vec<Vec<String>>,
+    #[serde(default, deserialize_with = "null_default")]
+    options: BTreeMap<String, String>,
+}
+
 impl ContainerHostConfig {
     fn runtime_resources_match(&self, expected: Option<&ResourceLimits>) -> bool {
         let Some(expected) = expected else {
@@ -9427,7 +9495,24 @@ impl ContainerHostConfig {
                 == BTreeMap::from([("size".to_owned(), expected.storage_bytes.to_string())])
     }
 
-    fn is_restrictive_baseline(&self) -> bool {
+    fn gpu_requests_match(&self, expected: &[DockerGpuIntent]) -> bool {
+        if self.device_requests.len() != expected.len() {
+            return false;
+        }
+        let mut matched = vec![false; self.device_requests.len()];
+        expected.iter().all(|gpu| {
+            self.device_requests
+                .iter()
+                .enumerate()
+                .find(|(index, observed)| !matched[*index] && device_request_matches(observed, gpu))
+                .is_some_and(|(index, _)| {
+                    matched[index] = true;
+                    true
+                })
+        })
+    }
+
+    fn is_restrictive_baseline(&self, expected_gpus: &[DockerGpuIntent]) -> bool {
         !self.privileged
             && self.cap_add.is_empty()
             && self.cap_drop.len() == 1
@@ -9438,7 +9523,7 @@ impl ContainerHostConfig {
             && !is_host_namespace(&self.userns_mode)
             && !is_host_namespace(&self.cgroupns_mode)
             && self.devices.is_empty()
-            && self.device_requests.is_empty()
+            && self.gpu_requests_match(expected_gpus)
             && self.device_cgroup_rules.is_empty()
             && self.binds.is_empty()
             && self.links.is_empty()
@@ -9499,7 +9584,6 @@ impl ContainerHostConfig {
                     .host_namespaces
                     .contains(&DockerHostNamespace::Cgroup)
             && self.devices.is_empty()
-            && self.device_requests.is_empty()
             && self.device_cgroup_rules.is_empty()
             && self.binds.is_empty()
             && self.links.is_empty()
@@ -9508,14 +9592,14 @@ impl ContainerHostConfig {
             && self.restart_policy.is_disabled()
     }
 
-    fn is_restricted_networked_primary(&self) -> bool {
+    fn is_restricted_networked_primary(&self, expected_gpus: &[DockerGpuIntent]) -> bool {
         let host_gateway_is_exact = self.extra_hosts.len() == 1
             && self.extra_hosts[0]
                 .strip_prefix(&format!("{HOST_GATEWAY_NAME}:"))
                 .is_some_and(|address| {
                     address == "host-gateway" || address.parse::<std::net::IpAddr>().is_ok()
                 });
-        self.is_restrictive_baseline()
+        self.is_restrictive_baseline(expected_gpus)
             && self.dns == [POLICY_RESOLVER_ADDRESS]
             && self.dns_options == ["attempts:1", "timeout:1"]
             && self.dns_search.is_empty()
@@ -9619,6 +9703,42 @@ fn normalized_capabilities(values: &[String]) -> Option<BTreeSet<String>> {
         })
         .collect::<BTreeSet<_>>();
     (normalized.len() == values.len()).then_some(normalized)
+}
+
+fn device_request_matches(observed: &ObservedDeviceRequest, expected: &DockerGpuIntent) -> bool {
+    if observed.driver != "nvidia" || !observed.options.is_empty() {
+        return false;
+    }
+    let selection_matches = match &expected.selection {
+        crate::DockerGpuSelection::All => observed.count == -1 && observed.device_ids.is_empty(),
+        crate::DockerGpuSelection::Specific { device_handles } => {
+            observed.count == 0
+                && observed.device_ids == device_handles.iter().cloned().collect::<Vec<_>>()
+        }
+    };
+    let mut expected_functions = expected
+        .functions
+        .iter()
+        .map(|function| {
+            match function {
+                crate::DockerGpuFunction::Compute => "compute",
+                crate::DockerGpuFunction::Utility => "utility",
+                crate::DockerGpuFunction::Graphics => "graphics",
+                crate::DockerGpuFunction::Video => "video",
+                crate::DockerGpuFunction::Display => "display",
+            }
+            .to_owned()
+        })
+        .collect::<BTreeSet<_>>();
+    expected_functions.insert("gpu".to_owned());
+    selection_matches
+        && observed.capabilities.len() == 1
+        && observed.capabilities[0].len() == expected_functions.len()
+        && observed.capabilities[0]
+            .iter()
+            .map(|function| function.to_ascii_lowercase())
+            .collect::<BTreeSet<_>>()
+            == expected_functions
 }
 
 fn normalized_security_options(values: &[String], privileged: bool) -> Option<BTreeSet<String>> {
@@ -10048,6 +10168,16 @@ mod tests {
                 return Err(());
             }
             *self.secret_seen.lock().unwrap() = true;
+            if self
+                .fail_command
+                .is_some_and(|command| arguments.iter().any(|argument| argument.contains(command)))
+            {
+                return Ok(CommandOutput {
+                    exit_code: Some(1),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                });
+            }
             Ok(CommandOutput {
                 exit_code: Some(0),
                 stdout: Vec::new(),
@@ -10946,6 +11076,92 @@ mod tests {
     }
 
     #[test]
+    fn nvidia_gpu_requests_are_rendered_and_inspected_exactly() {
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let gpus = vec![
+            DockerGpuIntent {
+                grant_id: Id::new("gpu-all").unwrap(),
+                vendor: DockerGpuVendor::Nvidia,
+                selection: DockerGpuSelection::All,
+                functions: BTreeSet::from([DockerGpuFunction::Compute, DockerGpuFunction::Utility]),
+            },
+            DockerGpuIntent {
+                grant_id: Id::new("gpu-specific").unwrap(),
+                vendor: DockerGpuVendor::Nvidia,
+                selection: DockerGpuSelection::Specific {
+                    device_handles: BTreeSet::from(["0".to_owned(), "2".to_owned()]),
+                },
+                functions: BTreeSet::from([
+                    DockerGpuFunction::Compute,
+                    DockerGpuFunction::Graphics,
+                ]),
+            },
+        ];
+        let request = ensure_request(PreparedWorkspace::Local(local_plan.clone()))
+            .with_gpus(gpus.clone())
+            .unwrap();
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(RecordingRunner(Arc::clone(&calls))),
+        );
+        assert!(provider.create_primary_container(&expected).is_err());
+        let calls = calls.lock().unwrap();
+        let create = &calls[0];
+        assert!(create.windows(2).any(|pair| {
+            pair == [
+                "--gpus",
+                "driver=nvidia,all,\"capabilities=compute,utility\"",
+            ]
+        }));
+        assert!(create.windows(2).any(|pair| {
+            pair == [
+                "--gpus",
+                "driver=nvidia,\"device=0,2\",\"capabilities=compute,graphics\"",
+            ]
+        }));
+
+        let mut observed: ContainerHostConfig = serde_json::from_value(json!({
+            "NetworkMode": "none",
+            "DeviceRequests": [
+                {
+                    "Driver": "nvidia",
+                    "Count": -1,
+                    "DeviceIDs": null,
+                    "Capabilities": [["utility", "gpu", "compute"]],
+                    "Options": null
+                },
+                {
+                    "Driver": "nvidia",
+                    "Count": 0,
+                    "DeviceIDs": ["0", "2"],
+                    "Capabilities": [["gpu", "graphics", "compute"]],
+                    "Options": {}
+                }
+            ]
+        }))
+        .unwrap();
+        assert!(observed.gpu_requests_match(&gpus));
+        observed.device_requests[1].count = -1;
+        assert!(!observed.gpu_requests_match(&gpus));
+    }
+
+    #[test]
     fn unsupported_custom_seccomp_and_gpu_fail_before_docker_mutation() {
         let local_plan: WorkspacePlan = serde_json::from_value(json!({
             "workspaceId": "workspace-1",
@@ -11290,22 +11506,26 @@ mod tests {
                 .windows(canary.len())
                 .any(|window| window == canary)
         }));
-        assert!(calls.iter().any(|call| {
+        let publication_calls = calls
+            .iter()
+            .filter(|call| call.iter().any(|argument| argument == "--interactive"))
+            .collect::<Vec<_>>();
+        assert_eq!(publication_calls.len(), 1);
+        assert!(publication_calls.iter().any(|call| {
             call.iter().any(|argument| argument == "--interactive")
                 && call.iter().all(|argument| argument != "--tty")
-                && call.iter().any(|argument| argument == "dd")
-                && call.iter().any(|argument| argument == "conv=fsync,excl")
-                && call.iter().any(|argument| argument == "oflag=nofollow")
-        }));
-        assert!(calls.iter().any(|call| {
-            call.iter().any(|argument| argument == "mv")
+                && call.iter().any(|argument| {
+                    argument.contains("dd \"of=$staging\"")
+                        && argument.contains("conv=fsync,excl")
+                        && argument.contains("oflag=nofollow")
+                        && argument.contains("chmod 0600")
+                        && argument.contains("sha256sum")
+                        && argument.contains("mv --force --no-target-directory")
+                        && argument.contains("trap cleanup")
+                })
                 && call
                     .iter()
                     .any(|argument| argument == "/home/developer/.codex/auth.json")
-        }));
-        assert!(calls.iter().any(|call| {
-            call.iter().any(|argument| argument == "chmod")
-                && call.iter().any(|argument| argument == "0600")
         }));
         let rendered = serde_json::to_string(&materialization).unwrap();
         assert!(!rendered.contains("private-authentication-sentinel"));
@@ -11384,21 +11604,18 @@ mod tests {
         let failure = provider
             .publish_codex_authentication(&resources, authentication_snapshot(canary))
             .unwrap_err();
-        assert!(failure.retryable);
-        assert!(!failure.may_have_mutated);
+        assert!(!failure.retryable);
+        assert!(failure.may_have_mutated);
         assert!(*secret_seen.lock().unwrap());
         let calls = calls.lock().unwrap();
-        assert!(!calls.iter().any(|call| {
-            call.iter().any(|argument| argument == "mv")
-                && call
-                    .iter()
-                    .any(|argument| argument == "/home/developer/.codex/auth.json")
-        }));
-        assert!(calls.iter().any(|call| {
-            call.iter().any(|argument| argument == "rm")
-                && call
-                    .iter()
-                    .any(|argument| argument.contains("auth.json.spacesuit-staging-"))
+        let publication_calls = calls
+            .iter()
+            .filter(|call| call.iter().any(|argument| argument == "--interactive"))
+            .collect::<Vec<_>>();
+        assert_eq!(publication_calls.len(), 1);
+        assert!(publication_calls[0].iter().any(|argument| {
+            argument.contains("cleanup() { rm -f -- \"$staging\"; }")
+                && argument.contains("trap cleanup EXIT HUP INT TERM")
         }));
     }
 

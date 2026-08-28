@@ -7,7 +7,9 @@ use spacesuit_core::{
     host_control::HostControlError,
 };
 
-use crate::commands::CommandError;
+use crate::commands::{CommandError, runtime};
+
+use super::operations::selected_state;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 enum PolicyFormat {
@@ -22,7 +24,7 @@ pub struct PolicyCommand {
     /// Project configuration used to compile the requested authority.
     #[arg(
         long,
-        default_value = "spacesuit.yaml",
+        default_value = ".devcontainer/spacesuit.yaml",
         value_parser = super::super::native_path::parse
     )]
     config: PathBuf,
@@ -47,7 +49,13 @@ impl PolicyCommand {
             .project
             .as_deref()
             .unwrap_or(configuration.project_id());
-        let _selector = if let Some(environment) = self.environment {
+        if project != configuration.project_id() {
+            return Err(HostControlError::invalid(
+                "selected project does not match its configuration",
+            )
+            .into());
+        }
+        let selector = if let Some(environment) = self.environment.as_deref() {
             OperationalSelector::from_json(json!({
                 "operation": "policy",
                 "scope": {
@@ -71,10 +79,47 @@ impl PolicyCommand {
             }))?
         };
 
-        // Refusing an unavailable observation source prevents requested
-        // configuration from being mislabeled as realized or verified.
-        Err(HostControlError::provider_unavailable().into())
+        let accepted = if self.environment.is_some() {
+            let (store, state) = selected_state(&self.config, &self.project, &self.environment)?;
+            Some(runtime::load_docker_operation_record(&store, &state)?)
+        } else {
+            None
+        };
+        let project_root = std::env::current_dir()
+            .map_err(|_| HostControlError::invalid("project root is unavailable"))?;
+        let report =
+            runtime::inspect_policy(&project_root, &configuration, &selector, accepted.as_ref())?;
+        match self.format {
+            PolicyFormat::Json => println!(
+                "{}",
+                String::from_utf8(report.canonical_bytes()?).expect("canonical JSON is UTF-8")
+            ),
+            PolicyFormat::Human => render_human(&report)?,
+        }
+        Ok(())
     }
+}
+
+fn render_human(report: &spacesuit_core::configuration::PolicyReport) -> Result<(), CommandError> {
+    let value = serde_json::to_value(report)
+        .map_err(|_| HostControlError::invalid("policy report could not be rendered"))?;
+    println!("policy {}", report.plan_fingerprint());
+    for decision in value["decisions"].as_array().into_iter().flatten() {
+        println!(
+            "{} requested={} effective={} realized={} verified={} reason={}",
+            decision["capability"].as_str().unwrap_or("unknown"),
+            decision["requested"].as_bool().unwrap_or(false),
+            decision["effective"].as_bool().unwrap_or(false),
+            decision["realized"].as_str().unwrap_or("unknown"),
+            decision["verified"].as_str().unwrap_or("unverifiable"),
+            decision["reason"].as_str().unwrap_or("evidence-missing"),
+        );
+    }
+    println!(
+        "residual-authority-expansions={}",
+        value["assuranceExpansions"].as_array().map_or(0, Vec::len)
+    );
+    Ok(())
 }
 
 #[cfg(test)]

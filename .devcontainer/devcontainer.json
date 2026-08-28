@@ -2,15 +2,8 @@
   "name": "Spacesuit development",
   "image": "spacesuit.invalid/managed-environment:attach-only",
   "initializeCommand": [
-    "cargo",
-    "run",
-    "--quiet",
-    "--package",
-    "spacesuit-cli",
-    "--bin",
     "spacesuit",
-    "--",
-    "start",
+    "launch",
     "--project-root",
     "${localWorkspaceFolder}"
   ],

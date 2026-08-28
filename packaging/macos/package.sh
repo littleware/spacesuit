@@ -7,8 +7,6 @@ fail() {
 }
 
 output_argument=
-image_manifest_argument=
-codex_version=
 signing_identity=
 notary_profile=
 unsigned_precheck=false
@@ -18,16 +16,6 @@ while (($#)); do
     --output-directory)
       (($# >= 2)) || fail 'missing value for --output-directory'
       output_argument=$2
-      shift 2
-      ;;
-    --image-compatibility-manifest)
-      (($# >= 2)) || fail 'missing value for --image-compatibility-manifest'
-      image_manifest_argument=$2
-      shift 2
-      ;;
-    --codex-version)
-      (($# >= 2)) || fail 'missing value for --codex-version'
-      codex_version=$2
       shift 2
       ;;
     --signing-identity)
@@ -52,10 +40,6 @@ done
 
 [[ $(uname -s) == Darwin ]] || fail 'macOS packaging requires a native Mac'
 [[ -n $output_argument ]] || fail '--output-directory is required'
-[[ -n $image_manifest_argument ]] || fail '--image-compatibility-manifest is required'
-[[ -n $codex_version ]] || fail '--codex-version is required'
-[[ $codex_version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] ||
-  fail '--codex-version must be one exact SemVer release'
 command -v python3 >/dev/null || fail 'python3 is required only to assemble the release package'
 command -v hdiutil >/dev/null || fail 'hdiutil is unavailable'
 
@@ -81,62 +65,6 @@ print(os.path.abspath(sys.argv[1]))
 PY
 )
 [[ ! -e $output ]] || fail 'the package output directory must not already exist'
-
-image_manifest_path=$(python3 - "$image_manifest_argument" <<'PY'
-import os
-import sys
-print(os.path.abspath(sys.argv[1]))
-PY
-)
-[[ -f $image_manifest_path && ! -L $image_manifest_path ]] ||
-  fail 'the image compatibility manifest must be an existing regular file'
-
-manifest_record=$(python3 - "$image_manifest_path" <<'PY'
-import hashlib
-import json
-import re
-import sys
-
-with open(sys.argv[1], "rb") as stream:
-    try:
-        value = json.loads(stream.read().decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise SystemExit("the image compatibility manifest is not valid UTF-8 JSON")
-
-expected = {
-    "authenticityBinding",
-    "contractVersion",
-    "imageDigest",
-    "imageReference",
-    "platforms",
-    "verificationEvidenceDigest",
-}
-valid = (
-    isinstance(value, dict)
-    and set(value) == expected
-    and value.get("contractVersion") == "spacesuit.image-compatibility/v1"
-    and value.get("authenticityBinding") == "signed-installed-binary"
-    and isinstance(value.get("imageReference"), str)
-    and re.fullmatch(r"\S+", value["imageReference"]) is not None
-    and isinstance(value.get("imageDigest"), str)
-    and re.fullmatch(r"sha256:[0-9a-f]{64}", value["imageDigest"]) is not None
-    and isinstance(value.get("verificationEvidenceDigest"), str)
-    and re.fullmatch(r"sha256:[0-9a-f]{64}", value["verificationEvidenceDigest"])
-    is not None
-    and isinstance(value.get("platforms"), list)
-    and sorted(value["platforms"]) == ["linux/amd64", "linux/arm64"]
-    and len(value["platforms"]) == 2
-)
-if not valid:
-    raise SystemExit("the image compatibility manifest does not match the closed release contract")
-
-canonical = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-print(canonical)
-print(hashlib.sha256(canonical.encode("utf-8")).hexdigest())
-PY
-) || fail 'the image compatibility manifest is invalid'
-manifest_json=${manifest_record%$'\n'*}
-image_manifest_digest=${manifest_record##*$'\n'}
 
 version=$(cargo metadata --manifest-path "$repository/Cargo.toml" --no-deps --format-version 1 |
   python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "spacesuit-cli"))')
@@ -167,8 +95,6 @@ root="$output/$name"
 payload="$root/payload"
 mkdir -p "$payload"
 
-SPACESUIT_IMAGE_COMPATIBILITY_MANIFEST=$manifest_json \
-SPACESUIT_PINNED_CODEX_VERSION=$codex_version \
 SPACESUIT_SOURCE_REVISION=$revision \
 SPACESUIT_BUILD_ID="release-$version-${revision:0:12}" \
   cargo build --manifest-path "$repository/Cargo.toml" --locked --release \
@@ -178,13 +104,12 @@ binary="$repository/target/release/spacesuit"
 [[ -f $binary ]] || fail 'the native release build did not produce spacesuit'
 cp "$binary" "$payload/spacesuit"
 cp "$repository/LICENSE" "$root/LICENSE"
-printf '%s' "$manifest_json" >"$root/image-compatibility-manifest.json"
 chmod 0755 "$payload/spacesuit"
 
 "$binary" completion bash >"$payload/spacesuit.bash"
 "$binary" completion zsh >"$payload/_spacesuit"
 chmod 0644 "$payload/spacesuit.bash" "$payload/_spacesuit" \
-  "$root/LICENSE" "$root/image-compatibility-manifest.json"
+  "$root/LICENSE"
 
 if [[ $unsigned_precheck == false ]]; then
   codesign --force --options runtime --timestamp --sign "$signing_identity" "$payload/spacesuit"
@@ -213,8 +138,6 @@ print(json.dumps({
 PY
 )
 
-SPACESUIT_IMAGE_COMPATIBILITY_MANIFEST=$manifest_json \
-SPACESUIT_PINNED_CODEX_VERSION=$codex_version \
 SPACESUIT_SOURCE_REVISION=$revision \
 SPACESUIT_BUILD_ID="release-$version-${revision:0:12}" \
 SPACESUIT_MACOS_PACKAGE_BINDING=$payload_binding \
@@ -235,8 +158,6 @@ PACKAGE_ROOT=$root \
 PRODUCT_VERSION=$version \
 SOURCE_REVISION=$revision \
 TARGET=$target \
-CODEX_VERSION=$codex_version \
-IMAGE_MANIFEST_DIGEST=$image_manifest_digest \
 TRUST=$trust \
   python3 <<'PY'
 import hashlib
@@ -246,7 +167,6 @@ import os
 root = os.environ["PACKAGE_ROOT"]
 paths = [
     "LICENSE",
-    "image-compatibility-manifest.json",
     "spacesuit-setup",
     "payload/spacesuit",
     "payload/spacesuit.bash",
@@ -259,12 +179,10 @@ for relative in paths:
     files.append({"path": relative, "sha256": digest})
 
 manifest = {
-    "schema": "spacesuit.release-package/v1",
+    "schema": "spacesuit.release-package/v2",
     "productVersion": os.environ["PRODUCT_VERSION"],
     "sourceRevision": os.environ["SOURCE_REVISION"],
     "target": os.environ["TARGET"],
-    "codexVersion": os.environ["CODEX_VERSION"],
-    "imageCompatibilityManifestDigest": "sha256:" + os.environ["IMAGE_MANIFEST_DIGEST"],
     "distributionTrust": os.environ["TRUST"],
     "firstPartyExecutables": ["spacesuit-setup", "payload/spacesuit"],
     "files": files,

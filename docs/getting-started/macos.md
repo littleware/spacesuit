@@ -9,8 +9,8 @@ Desktop context. The runtime remains separately installed and licensed.
 - A supported macOS release and architecture.
 - OrbStack or Docker Desktop configured for Linux containers.
 - Sufficient runtime CPU, memory, and storage for the project definition.
-- For the native Codex path, the official Codex client or permission for
-  Spacesuit to acquire the exact verified release selected by `codex.version`.
+- For the native Codex path, the official Codex client installed and available
+  on `PATH`.
 - For the editor path, VS Code and the Dev Containers extension.
 - Access to configured Git remotes, registries, package sources, and external
   targets.
@@ -74,8 +74,8 @@ copied input or reject the request.
    contract.
 3. Select `orbstack` or `docker-desktop` with an exact context.
 4. Review preflight facts and the redacted authority plan.
-5. Run `spacesuit open` to create or reuse the managed workspace and
-   environment and open Codex.
+5. Run `spacesuit connect` (or bare `spacesuit`) to create or reuse the managed
+   workspace and environment and open Codex.
 6. Confirm required denial probes before credentials are delivered.
 7. Choose one interface or several: reopen VS Code in the Dev Container, run
    bare `spacesuit` for native Codex, or bind Slack Radio.
@@ -85,9 +85,10 @@ copied input or reject the request.
 Runtime restart, host restart, sleep/wake, terminal closure, detach, and
 ordinary transport loss preserve the durable workspace and declared agent
 session state.
-Recovery inspects actual runtime state before reconnecting. An update previews
-the native artifact, Codex pair, configuration, migration, and rollback impact
-before activation.
+Recovery inspects actual runtime state before reconnecting. Update Spacesuit
+through the package manager that installed it, or run `./spacesuit-setup
+install` from a newer verified release package. Setup transactionally replaces
+only package-owned files; launch and connect never perform update work.
 
 To remove the application, run `./spacesuit-setup uninstall` from the verified
 release package. Setup first verifies its ownership manifest and every owned
@@ -100,7 +101,8 @@ project/state data.
 - Runtime is in an unsupported version window or architecture mode.
 - A host path is outside an allowed sharing root.
 - Read-only semantics cannot be verified.
-- The selected Codex native client and app-server do not form an exact pair.
+- The installed native Codex client and image-owned app-server fail a required
+  compatibility operation.
 - Required storage, port, network, or engine denial behavior is unavailable.
 
 See [first project](first-project.md),

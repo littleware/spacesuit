@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 700" role="img" aria-labelledby="title desc">
   <title id="title">Spacesuit Mission Control, trusted host, environment, and policy architecture</title>
-  <desc id="desc">Mission Control spans optional official Codex Remote, editor access, and Slack Radio. The trusted host native Rust controller uses an authenticated host-loopback opaque tunnel for Remote or standard input and output with no listener for Radio to control the same official Codex app-server and thread inside one primary environment. Below, spacesuit.yaml becomes a typed redacted plan that backends and resource adapters create, verify, and enforce through explicit authority gates.</desc>
+  <desc id="desc">Mission Control spans optional official Codex Remote, editor access, and Slack Radio. The trusted host native Rust controller uses an authenticated host-loopback opaque tunnel for Remote or standard input and output with no listener for Radio to control the same official Codex app-server and thread inside one primary environment. Below, the project configuration becomes a typed redacted plan that backends and resource adapters create, verify, and enforce through explicit authority gates.</desc>
 
   <defs>
     <marker id="arrow-slate" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto">
@@ -113,7 +113,7 @@
 
   <g aria-label="Project contract">
     <rect x="50" y="574" width="222" height="88" rx="17" fill="#14233A"/>
-    <text x="78" y="610" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="17" fill="#F5F8FC">spacesuit.yaml</text>
+    <text x="78" y="610" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="17" fill="#F5F8FC">project config</text>
     <text x="78" y="640" font-family="system-ui,sans-serif" font-size="14" fill="#91A4BE">owner-authored contract</text>
   </g>
 

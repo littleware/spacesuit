@@ -105,22 +105,11 @@
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
     },
-    "ExactCodexRelease": {
-      "type": "string",
-      "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\\+(?:[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$"
-    },
-    "CodexVersionSelector": {
-      "oneOf": [
-        { "const": "latest" },
-        { "$ref": "#/$defs/ExactCodexRelease" }
-      ],
-      "default": "latest"
-    },
     "CodexConfiguration": {
       "type": "object",
-      "description": "Exact config.toml-shaped values validated against the config schema shipped by the pinned official Codex release.",
+      "description": "Exact config.toml-shaped values passed to the image-owned official Codex runtime for native validation.",
       "additionalProperties": true,
-      "x-spacesuit-semantic-validator": "pinned-official-codex-config-schema-v1"
+      "x-spacesuit-semantic-validator": "image-owned-official-codex-v1"
     },
     "PlanScope": {
       "type": "string",
@@ -489,6 +478,8 @@
         "mode": { "const": "remote" },
         "repository": { "$ref": "#/$defs/WorkspaceRepository" },
         "ref": { "$ref": "#/$defs/WorkspaceRef" },
+        "shallow": { "type": "boolean", "default": false },
+        "depth": { "type": "integer", "minimum": 1, "default": 1 },
         "submodules": { "type": "boolean", "default": false },
         "lfs": { "type": "boolean", "default": false }
       }
@@ -632,12 +623,11 @@
     "PrebuiltImageConfiguration": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "image", "platforms", "verification"],
+      "required": ["kind", "reference", "platforms"],
       "properties": {
         "kind": { "const": "image" },
-        "image": { "$ref": "#/$defs/ImmutableImageReference" },
-        "platforms": { "$ref": "#/$defs/RequiredPlatforms" },
-        "verification": { "$ref": "#/$defs/ImageVerificationPolicy" }
+        "reference": { "$ref": "#/$defs/NonEmpty" },
+        "platforms": { "$ref": "#/$defs/RequiredPlatforms" }
       }
     },
     "BuildImageConfiguration": {
@@ -645,7 +635,7 @@
       "additionalProperties": false,
       "required": [
         "kind", "context", "dockerfile", "platforms", "cache",
-        "secrets", "ssh", "resources", "verification"
+        "secrets", "ssh", "resources"
       ],
       "properties": {
         "kind": { "const": "build" },
@@ -664,8 +654,7 @@
           "items": { "$ref": "#/$defs/BuildSshMount" },
           "uniqueItems": true
         },
-        "resources": { "$ref": "#/$defs/ResourceLimits" },
-        "verification": { "$ref": "#/$defs/ImageVerificationPolicy" }
+        "resources": { "$ref": "#/$defs/ResourceLimits" }
       }
     },
     "EnvironmentImageConfiguration": {
@@ -706,7 +695,7 @@
     "RuntimeConfiguration": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["user", "init", "resources"],
+      "required": ["user", "init"],
       "properties": {
         "user": { "$ref": "#/$defs/NonEmpty" },
         "init": { "$ref": "#/$defs/Command" },
@@ -1843,7 +1832,7 @@
       "required": ["enabled", "default", "routes"],
       "properties": {
         "enabled": { "type": "boolean" },
-        "default": { "const": "deny" },
+        "default": { "type": "string", "enum": ["allow", "deny"] },
         "routes": { "type": "array", "items": { "$ref": "#/$defs/NetworkRoute" }, "uniqueItems": true }
       }
     },
@@ -1884,6 +1873,7 @@
       "required": ["enabled"],
       "properties": {
         "enabled": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["default-allow", "default-deny"] },
         "dns": { "$ref": "#/$defs/DnsCapability" },
         "egress": { "$ref": "#/$defs/EgressCapability" },
         "ingress": { "$ref": "#/$defs/IngressCapability" }
@@ -2547,10 +2537,6 @@
           }
         },
         {
-          "if": { "properties": { "operation": { "const": "update" } }, "required": ["operation"] },
-          "then": { "properties": { "scope": { "$ref": "#/$defs/RedactedGlobalSelectorScope" } } }
-        },
-        {
           "if": { "properties": { "operation": { "const": "policy" } }, "required": ["operation"] },
           "then": {
             "properties": {
@@ -2571,7 +2557,7 @@
           "if": {
             "properties": {
               "operation": {
-                "not": { "enum": ["init", "list", "auth", "policy", "doctor", "gc", "update"] }
+                "not": { "enum": ["init", "list", "auth", "policy", "doctor", "gc"] }
               }
             },
             "required": ["operation"]
@@ -2579,7 +2565,7 @@
           "then": { "properties": { "scope": { "$ref": "#/$defs/RedactedEnvironmentSelectorScope" } } }
         },
         {
-          "if": { "properties": { "operation": { "enum": ["init", "open"] } }, "required": ["operation"] },
+          "if": { "properties": { "operation": { "enum": ["init", "launch", "connect"] } }, "required": ["operation"] },
           "else": { "not": { "required": ["workspace"] } }
         },
         {
@@ -2595,15 +2581,11 @@
           "then": { "required": ["action"], "properties": { "action": { "enum": ["preview", "apply"] } } }
         },
         {
-          "if": { "properties": { "operation": { "const": "update" } }, "required": ["operation"] },
-          "then": { "required": ["action"], "properties": { "action": { "enum": ["preview", "apply", "rollback"] } } }
-        },
-        {
           "if": { "properties": { "operation": { "const": "recover" } }, "required": ["operation"] },
           "then": { "required": ["action"], "properties": { "action": { "enum": ["inspect", "apply"] } } }
         },
         {
-          "if": { "properties": { "operation": { "enum": ["auth", "doctor", "gc", "update", "recover"] } }, "required": ["operation"] },
+          "if": { "properties": { "operation": { "enum": ["auth", "doctor", "gc", "recover"] } }, "required": ["operation"] },
           "else": { "not": { "required": ["action"] } }
         },
         {
@@ -2611,8 +2593,7 @@
             "anyOf": [
               { "properties": { "operation": { "enum": ["remove", "reset", "recreate"] } }, "required": ["operation"] },
               { "properties": { "operation": { "const": "recover" }, "action": { "const": "apply" } }, "required": ["operation", "action"] },
-              { "properties": { "operation": { "const": "gc" }, "action": { "const": "apply" } }, "required": ["operation", "action"] },
-              { "properties": { "operation": { "const": "update" }, "action": { "enum": ["apply", "rollback"] } }, "required": ["operation", "action"] }
+              { "properties": { "operation": { "const": "gc" }, "action": { "const": "apply" } }, "required": ["operation", "action"] }
             ]
           },
           "then": { "required": ["destructiveAuthorizationDigest"] },
@@ -3030,7 +3011,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "version": { "$ref": "#/$defs/CodexVersionSelector" },
+            "autoUpdate": { "type": "boolean", "default": false },
             "configuration": { "$ref": "#/$defs/CodexConfiguration" }
           }
         },
@@ -3055,16 +3036,8 @@
           "environment": {
             "image": {
               "kind": "image",
-              "image": {
-                "reference": "registry.example.test/spacesuit/tools",
-                "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-              },
-              "platforms": ["linux/amd64", "linux/arm64"],
-              "verification": {
-                "sbom": true,
-                "provenance": true,
-                "vulnerabilityScan": true
-              }
+              "reference": "registry.example.test/spacesuit/tools:stable",
+              "platforms": ["linux/amd64", "linux/arm64"]
             },
             "runtime": {
               "user": "developer",
@@ -3115,7 +3088,7 @@
             "kind": "docker",
             "target": { "product": "orbstack", "context": "orbstack" }
           },
-          "codex": { "version": "1.2.3" },
+          "codex": {},
           "workspace": {
             "mode": "remote",
             "repository": {
@@ -3131,16 +3104,8 @@
           "environment": {
             "image": {
               "kind": "image",
-              "image": {
-                "reference": "registry.example.test/project/tools",
-                "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-              },
-              "platforms": ["linux/amd64", "linux/arm64"],
-              "verification": {
-                "sbom": true,
-                "provenance": true,
-                "vulnerabilityScan": true
-              }
+              "reference": "registry.example.test/project/tools:stable",
+              "platforms": ["linux/amd64", "linux/arm64"]
             },
             "runtime": {
               "user": "developer",
@@ -3201,11 +3166,9 @@
     "OperationKind": {
       "type": "string",
       "enum": [
-        "init", "start", "open", "codex", "exec", "stop", "remove",
+        "init", "launch", "connect", "codex", "exec", "stop", "remove",
         "reset", "list", "status", "logs", "sync", "auth", "policy",
-        "doctor", "gc", "update", "k8s", "reconcile",
-        "reconnect", "recreate", "checkpoint", "export", "recover",
-        "follow", "wait", "cancel"
+        "doctor", "gc", "recreate", "export", "recover"
       ]
     },
     "GlobalSelectorScope": {
@@ -3293,10 +3256,6 @@
           }
         },
         {
-          "if": { "properties": { "operation": { "const": "update" } }, "required": ["operation"] },
-          "then": { "properties": { "scope": { "$ref": "#/$defs/GlobalSelectorScope" } } }
-        },
-        {
           "if": { "properties": { "operation": { "const": "policy" } }, "required": ["operation"] },
           "then": {
             "properties": {
@@ -3317,7 +3276,7 @@
           "if": {
             "properties": {
               "operation": {
-                "not": { "enum": ["init", "list", "auth", "policy", "doctor", "gc", "update"] }
+                "not": { "enum": ["init", "list", "auth", "policy", "doctor", "gc"] }
               }
             },
             "required": ["operation"]
@@ -3325,7 +3284,7 @@
           "then": { "properties": { "scope": { "$ref": "#/$defs/EnvironmentSelectorScope" } } }
         },
         {
-          "if": { "properties": { "operation": { "enum": ["init", "open"] } }, "required": ["operation"] },
+          "if": { "properties": { "operation": { "enum": ["init", "launch", "connect"] } }, "required": ["operation"] },
           "else": {
             "not": { "required": ["workspace"] }
           }
@@ -3343,15 +3302,11 @@
           "then": { "required": ["action"], "properties": { "action": { "enum": ["preview", "apply"] } } }
         },
         {
-          "if": { "properties": { "operation": { "const": "update" } }, "required": ["operation"] },
-          "then": { "required": ["action"], "properties": { "action": { "enum": ["preview", "apply", "rollback"] } } }
-        },
-        {
           "if": { "properties": { "operation": { "const": "recover" } }, "required": ["operation"] },
           "then": { "required": ["action"], "properties": { "action": { "enum": ["inspect", "apply"] } } }
         },
         {
-          "if": { "properties": { "operation": { "enum": ["auth", "doctor", "gc", "update", "recover"] } }, "required": ["operation"] },
+          "if": { "properties": { "operation": { "enum": ["auth", "doctor", "gc", "recover"] } }, "required": ["operation"] },
           "else": { "not": { "required": ["action"] } }
         },
         {
@@ -3359,8 +3314,7 @@
             "anyOf": [
               { "properties": { "operation": { "enum": ["remove", "reset", "recreate"] } }, "required": ["operation"] },
               { "properties": { "operation": { "const": "recover" }, "action": { "const": "apply" } }, "required": ["operation", "action"] },
-              { "properties": { "operation": { "const": "gc" }, "action": { "const": "apply" } }, "required": ["operation", "action"] },
-              { "properties": { "operation": { "const": "update" }, "action": { "enum": ["apply", "rollback"] } }, "required": ["operation", "action"] }
+              { "properties": { "operation": { "const": "gc" }, "action": { "const": "apply" } }, "required": ["operation", "action"] }
             ]
           },
           "then": { "required": ["destructiveAuthorizationId"] },

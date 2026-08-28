@@ -1,7 +1,7 @@
 # Platform matrix
 
 Each Spacesuit release publishes a signed compatibility manifest that binds
-the native Rust controller, official Codex client/app-server pair, environment
+the native Rust controller, observed official Codex client, image-owned runtime, environment
 image, runtime, schemas, and external targets to exact tested version windows.
 Shared code does not make two host/runtime combinations equivalent; every
 required row is qualified independently on real hardware.
@@ -30,11 +30,12 @@ emulates another required cell.
 
 Every local row covers the same v1 behavior:
 
-- clean install, `init`, policy compilation, start, open, detach, reconnect,
-  resume, stop, and project-local Codex shim behavior;
-- pinned and `latest` exact official native-client/Linux-app-server pairs;
+- clean install, `init`, policy compilation, launch, connect, detach, reconnect,
+  resume, and stop behavior;
+- image-owned official Linux runtimes with behavior-compatible installed
+  native clients whose release strings may differ;
 - official interactive and headless Codex, arbitrary typed `exec`,
-  cancellation, timeouts, JSON/JSONL, follow, and backpressure;
+  foreground supervision, timeouts, JSON/JSONL, and backpressure;
 - remote and local-only managed workspaces, HTTPS/SSH Git, submodules, LFS,
   export, recovery, and independent concurrent environments;
 - image/build paths, tools, hooks, services, caches, and typed projections;
@@ -45,7 +46,7 @@ Every local row covers the same v1 behavior:
   and pass-through gateway components;
 - explicit host-engine raw/deny, independent private-engine allow/deny,
   supported runtime security, devices, and named sharing;
-- checkpoints, diagnostics, update, rollback, recovery, reset, removal,
+- diagnostics, package update/rollback, recovery, export, reset, removal,
   ownership-proven garbage collection, and independent concurrency; and
 - opt-in Slack Radio through the official Codex app-server inside the
   environment, with official Codex Remote independently optional.
@@ -147,8 +148,8 @@ Each release manifest binds:
 
 - native controller artifact, digest, host OS, and architecture;
 - local runtime product, engine API, context, and tested version window;
-- official Codex client/app-server release pair, public app-server contract,
-  and Radio/Remote capability compatibility;
+- independently observed official native-client and image-runtime releases,
+  public app-server contract, and Radio/Remote capability compatibility;
 - environment image digest and both Linux architectures;
 - configuration, state, journal, machine-output, and component contract
   versions;
@@ -156,11 +157,12 @@ Each release manifest binds:
 - k3d, Kubernetes API, kubeconfig rewrite, and applicable network-enforcement
   versions.
 
-`codex.version: latest` resolves once for a new session. During a transient
-discovery outage, Spacesuit may use only the last previously verified exact
-pair when no newer release is known, and it emits a prominent stale warning.
-A known newer incompatible or unverified release blocks `latest` rather than
-silently selecting an older pair.
+Ordinary launch and connect use the already-verified image and locally
+installed official client without a release-network lookup. Image update
+discovery remains in the native Spacesuit package channel; native client
+updates remain in the user's normal upstream platform channel. Compatibility
+is established by initialization and required operations, not version
+equality.
 
 ## Evidence rules
 

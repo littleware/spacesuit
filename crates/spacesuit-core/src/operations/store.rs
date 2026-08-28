@@ -601,7 +601,7 @@ mod tests {
         let value = serde_json::json!({"kind": "typed-record", "version": 1});
         let bytes = serde_json::to_vec(&value).unwrap();
         let reference = ContractRecordReference::new(
-            "IFC-TEST-001",
+            "IFC-HOST-CONTROL-OPERATIONS-001",
             "1.0.0",
             "test-record",
             "record-1",

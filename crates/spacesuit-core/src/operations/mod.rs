@@ -7,7 +7,6 @@ mod export;
 mod logs;
 mod recovery;
 mod store;
-mod update;
 
 pub use contract::{
     BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
@@ -36,7 +35,3 @@ pub use recovery::{
     RecoveryAction, RecoveryActionKind, RecoveryApplyResult, RecoveryInspection, RecoveryReason,
 };
 pub use store::OperationsStore;
-pub use update::{
-    CurrentUpdateState, UpdateAction, UpdateCandidate, UpdateExecutor, UpdateIssue, UpdatePreview,
-    UpdateReceipt, UpdateVerdict,
-};

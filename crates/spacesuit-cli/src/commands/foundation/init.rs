@@ -1,9 +1,8 @@
 use clap::{Args, ValueEnum};
 use spacesuit_core::{
-    environment::installed_image,
     host_control::{
-        GitRemote, HostControlError, InitInput, InitSource, VerifiedImage, WorkspaceRef,
-        WorkspaceRefKind, apply_initialization, preview_initialization,
+        GitRemote, HostControlError, InitBackend, InitBackendProduct, InitInput, InitSource,
+        WorkspaceRef, WorkspaceRefKind, apply_initialization, preview_initialization,
     },
     process::NativeCommand,
 };
@@ -15,6 +14,22 @@ pub enum RefKind {
     Commit,
     RemoteRef,
     PullRequest,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub enum BackendProduct {
+    DockerDesktop,
+    #[value(name = "orbstack")]
+    OrbStack,
+}
+
+impl From<BackendProduct> for InitBackendProduct {
+    fn from(value: BackendProduct) -> Self {
+        match value {
+            BackendProduct::DockerDesktop => Self::DockerDesktop,
+            BackendProduct::OrbStack => Self::OrbStack,
+        }
+    }
 }
 
 impl From<RefKind> for WorkspaceRefKind {
@@ -47,6 +62,14 @@ pub struct InitCommand {
     /// Override the locally derived Git reference value.
     #[arg(long, requires = "ref_kind", conflicts_with = "local_only")]
     reference: Option<String>,
+
+    /// Select Docker Desktop or OrbStack instead of detecting the active context.
+    #[arg(long, value_enum)]
+    backend: Option<BackendProduct>,
+
+    /// Select an exact Docker context instead of using the backend default or active context.
+    #[arg(long)]
+    context: Option<String>,
 }
 
 impl InitCommand {
@@ -54,12 +77,33 @@ impl InitCommand {
         let project_root = std::env::current_dir()
             .map_err(|_| HostControlError::initialization_source_invalid())?;
         let source = self.resolve_source(&project_root)?;
-        let result = apply_resolved(&project_root, source, installed_image()?)?;
+        let backend = self.resolve_backend(&project_root)?;
+        let result = apply_resolved(&project_root, source, backend)?;
         println!(
             "{}",
             serde_json::to_string(&result).expect("initialization result always serializes")
         );
         Ok(())
+    }
+
+    fn resolve_backend(
+        &self,
+        project_root: &std::path::Path,
+    ) -> Result<InitBackend, HostControlError> {
+        let context = match (&self.context, self.backend) {
+            (Some(context), _) => context.clone(),
+            (None, Some(BackendProduct::DockerDesktop)) => "desktop-linux".to_owned(),
+            (None, Some(BackendProduct::OrbStack)) => "orbstack".to_owned(),
+            (None, None) => run_native(project_root, "docker", ["context", "show"])?,
+        };
+        let product = self.backend.map(Into::into).unwrap_or_else(|| {
+            if context.eq_ignore_ascii_case("orbstack") {
+                InitBackendProduct::OrbStack
+            } else {
+                InitBackendProduct::DockerDesktop
+            }
+        });
+        InitBackend::new(product, context)
     }
 
     fn resolve_source(
@@ -90,12 +134,12 @@ impl InitCommand {
 pub(crate) fn apply_resolved(
     project_root: &std::path::Path,
     source: InitSource,
-    image: VerifiedImage,
+    backend: InitBackend,
 ) -> Result<spacesuit_core::host_control::InitializationOperationResult, HostControlError> {
     let input = InitInput {
         project_root: project_root.to_owned(),
         source,
-        image,
+        backend,
     };
     let preview = preview_initialization(&input)?;
     apply_initialization(&input, preview)
@@ -105,7 +149,15 @@ fn run_git<const N: usize>(
     project_root: &std::path::Path,
     arguments: [&str; N],
 ) -> Result<String, HostControlError> {
-    let mut command = NativeCommand::new("git")?
+    run_native(project_root, "git", arguments)
+}
+
+fn run_native<const N: usize>(
+    project_root: &std::path::Path,
+    program: &str,
+    arguments: [&str; N],
+) -> Result<String, HostControlError> {
+    let mut command = NativeCommand::new(program)?
         .args(arguments)
         .current_dir(project_root);
     if let Some(path) = std::env::var_os("PATH") {
