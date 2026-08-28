@@ -7,6 +7,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $output = [IO.Path]::GetFullPath($OutputDirectory)
+$sourceStatus = git -C $repository status --porcelain --untracked-files=all
+if ($LASTEXITCODE -ne 0) {
+    throw 'Git source status discovery failed.'
+}
+if ($sourceStatus) {
+    throw 'Release packaging requires a clean tracked and untracked source tree.'
+}
 if (Test-Path -LiteralPath $output) {
     throw 'The package output directory must not already exist.'
 }

@@ -289,24 +289,24 @@ fn compile_routes(egress: Option<&RawEgressCapability>) -> Result<Vec<NetworkRou
 fn compile_publications(
     ingress: Option<&RawIngressCapability>,
 ) -> Result<Vec<RequestedPublication>, NetworkError> {
-    let Some(ingress) = ingress.filter(|value| value.enabled) else {
-        return Ok(Vec::new());
-    };
-    let mut publications = Vec::with_capacity(ingress.publications.len());
-    for raw in &ingress.publications {
-        let publication = RequestedPublication {
-            publication_id: raw.id.clone(),
-            publication_class: PublicationClass::UserDeclaredService,
-            service_id: raw.service.clone(),
-            protocol: raw.protocol,
-            environment_port: raw.environment_port,
-            requested_host_address: raw.host_address.clone(),
-            requested_host_port: raw.host_port,
-            bind_scope: raw.bind_scope,
-            public_acknowledged: raw.public_acknowledged,
-        };
-        publication.validate()?;
-        publications.push(publication);
+    let mut publications = vec![RequestedPublication::codex_desktop_ssh()?];
+    if let Some(ingress) = ingress.filter(|value| value.enabled) {
+        publications.reserve(ingress.publications.len());
+        for raw in &ingress.publications {
+            let publication = RequestedPublication {
+                publication_id: raw.id.clone(),
+                publication_class: PublicationClass::UserDeclaredService,
+                service_id: raw.service.clone(),
+                protocol: raw.protocol,
+                environment_port: raw.environment_port,
+                requested_host_address: raw.host_address.clone(),
+                requested_host_port: raw.host_port,
+                bind_scope: raw.bind_scope,
+                public_acknowledged: raw.public_acknowledged,
+            };
+            publication.validate()?;
+            publications.push(publication);
+        }
     }
     publications.sort();
     Ok(publications)

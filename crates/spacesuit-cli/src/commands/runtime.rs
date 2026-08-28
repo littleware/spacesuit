@@ -59,7 +59,7 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CodexRuntimeIdentity, ContainerImage,
-    DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
+    DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope, DockerDesktopSshReady,
     DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationProvider,
     DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent,
     DockerGpuSelection, DockerGpuVendor, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
@@ -872,7 +872,13 @@ impl ActiveDockerEnvironment {
         }
         let evidence = store_docker_operation_record(&self.store, &self.operation_record)?;
         let mut next_state = self.state.clone();
-        next_state.codex = None;
+        if next_state
+            .codex
+            .as_ref()
+            .is_some_and(|compatibility| !compatibility_matches_runtime(compatibility, &runtime))
+        {
+            next_state.codex = None;
+        }
         next_state
             .image
             .as_mut()
@@ -986,6 +992,16 @@ impl ActiveDockerEnvironment {
             DockerFoundationResponse::AppServer(process) => Ok(process),
             _ => Err(HostControlError::provider_contract_mismatch().into()),
         }
+    }
+
+    pub fn start_desktop_ssh(
+        &mut self,
+        process: &AppServerProcess,
+        authorized_public_key: &[u8],
+    ) -> Result<DockerDesktopSshReady, CommandError> {
+        self.provider
+            .start_desktop_ssh(&self.resources, process, authorized_public_key)
+            .map_err(provider_failure)
     }
 
     #[must_use]
@@ -1401,19 +1417,40 @@ fn activate_for_project_with_configuration(
         .map_err(provider_failure)?;
 
     let prior_authentication_source_version = prior_operation_record
+        .as_ref()
         .filter(|record| {
             record.configuration_digest == *configuration.configuration_digest()
                 && record.plan_fingerprint == *plan.fingerprint()
                 && record.target == target
         })
-        .and_then(|record| record.authentication_source_version);
-    let operation_record = DockerOperationRecord::new(
+        .and_then(|record| record.authentication_source_version.clone());
+    let prior_codex_runtime = prior_operation_record
+        .as_ref()
+        .filter(|record| {
+            record.target == target
+                && record.resources.container_ownership.resource_id
+                    == resources.container_ownership.resource_id
+                && record.resources.image.digest() == resources.image.digest()
+        })
+        .and_then(|record| record.codex_runtime.clone());
+    let prior_codex_compatibility = prior_state
+        .as_ref()
+        .and_then(|state| state.codex.clone())
+        .filter(|compatibility| {
+            prior_codex_runtime
+                .as_ref()
+                .is_some_and(|runtime| compatibility_matches_runtime(compatibility, runtime))
+        });
+    let mut operation_record = DockerOperationRecord::new(
         configuration.configuration_digest().clone(),
         plan.fingerprint().clone(),
         target,
         resources.clone(),
         prior_authentication_source_version,
     )?;
+    if let Some(runtime) = prior_codex_runtime {
+        operation_record.set_codex_runtime(runtime)?;
+    }
     let resource_evidence = store_docker_operation_record(&store, &operation_record)?;
 
     let state = environment_state(
@@ -1421,6 +1458,7 @@ fn activate_for_project_with_configuration(
         &resources,
         plan.fingerprint().clone(),
         resource_evidence,
+        prior_codex_compatibility,
         current_timestamp(),
     )?;
     store.write_environment(&state)?;
@@ -1781,6 +1819,7 @@ fn environment_state(
     resources: &DockerResourceSet,
     plan_fingerprint: Digest,
     resource_evidence: ContractRecordReference,
+    codex: Option<CodexCompatibility>,
     updated_at: String,
 ) -> Result<EnvironmentStateRecord, CommandError> {
     let discovery_evidence = ContractRecordReference::new(
@@ -1822,12 +1861,20 @@ fn environment_state(
             evidence: resource_evidence,
             verdict: CompatibilityVerdict::Compatible,
         }),
-        None,
+        codex,
         None,
         observations,
         updated_at,
     )
     .map_err(Into::into)
+}
+
+fn compatibility_matches_runtime(
+    compatibility: &CodexCompatibility,
+    runtime: &CodexRuntimeIdentity,
+) -> bool {
+    compatibility.environment_runtime_version == runtime.release
+        && compatibility.environment_runtime_digest == runtime.runtime_digest
 }
 
 fn resource_observations(

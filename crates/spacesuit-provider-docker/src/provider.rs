@@ -34,7 +34,7 @@ use spacesuit_core::{
         EnforcementPlacement, GatewayTransport, HostPolicyServiceHealth, HostnameRouting,
         IpAddress, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkReceipt, NetworkRoute,
         NetworkVerification, NetworkVerificationVerdict, PolicyServicePlanPlacement,
-        PublicationProtocol, RealizedPublication, TlsHandling,
+        PublicationProtocol, RealizedPublication, RequestedPublication, TlsHandling,
     },
     operations::{ExportExecutor, ExportPreview, ExportReceipt, current_timestamp},
     process::{
@@ -57,14 +57,15 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
     CodexRuntimeIdentity, ContainerImage, DevContainerAttachIdentity, DockerCleanupReceipt,
-    DockerCleanupScope, DockerDaemonMode, DockerDiscovery, DockerFoundationRequest,
-    DockerFoundationResponse, DockerGpuIntent, DockerHostArchitecture, DockerHostEngineAccess,
-    DockerHostNamespace, DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
-    DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineResources,
-    DockerProduct, DockerProjectionEnvironmentRecord, DockerProjectionMountRecord,
-    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
-    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, RemoveWorkspaceRequest,
+    DockerCleanupScope, DockerDaemonMode, DockerDesktopSshEndpoint, DockerDesktopSshReady,
+    DockerDiscovery, DockerFoundationRequest, DockerFoundationResponse, DockerGpuIntent,
+    DockerHostArchitecture, DockerHostEngineAccess, DockerHostNamespace, DockerHostOperatingSystem,
+    DockerNetworkAccess, DockerNetworkedWorkspace, DockerPrivateEngineAccess,
+    DockerPrivateEnginePlan, DockerPrivateEngineResources, DockerProduct,
+    DockerProjectionEnvironmentRecord, DockerProjectionMountRecord, DockerResourceSet,
+    DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
+    DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
+    FoundationRejection, FoundationRejectionCode, RemoveWorkspaceRequest,
     UncredentialedNetworkProbe,
     codex_image::{CodexPackageManifest, IMAGE_CONTRACT_PATH, ImageContract},
 };
@@ -74,7 +75,9 @@ const CODEX_PACKAGE_PATH: &str = "/opt/spacesuit/codex-package";
 const CODEX_INSTALL_PATH: &str = "/opt/spacesuit/codex-package/bin/codex";
 const CODEX_PACKAGE_MANIFEST_PATH: &str = "/opt/spacesuit/codex-package/codex-package.json";
 const APP_SERVER_ROOT: &str = "/tmp/spacesuit-app-server";
+const DESKTOP_SSH_DIRECTORY_NAME: &str = "spacesuit-ssh";
 const APP_SERVER_READY_TIMEOUT: Duration = Duration::from_secs(8);
+const DESKTOP_SSH_READY_TIMEOUT: Duration = Duration::from_secs(8);
 const LABEL_PREFIX: &str = "dev.spacesuit.";
 const LABEL_OWNER: &str = "dev.spacesuit.owner";
 const LABEL_ENVIRONMENT: &str = "dev.spacesuit.environment";
@@ -143,6 +146,34 @@ for file in AGENTS.md SPACESUIT_PROJECT.md; do
         grep --fixed-strings --line-regexp --quiet -- "$pattern" "$exclude" || printf '%s\n' "$pattern" >> "$exclude"
     fi
 done
+"#;
+const DESKTOP_SSH_FILE_PUBLISH_SCRIPT: &str = r#"set -eu
+target=$1
+mode=$2
+parent=${target%/*}
+stage=$target.spacesuit-staging
+test "$parent" != "$target"
+test ! -L "$parent"
+mkdir -p -m 0700 -- "$parent"
+test -d "$parent"
+test ! -L "$target"
+rm -f -- "$stage"
+umask 077
+cat > "$stage"
+chmod "$mode" -- "$stage"
+mv -fT -- "$stage" "$target"
+"#;
+const APP_SERVER_PROXY_SCRIPT: &str = r#"set -eu
+runtime=$1
+expected_pid=$2
+socket=$3
+test "$runtime" = /opt/spacesuit/codex-package/bin/codex
+case "$expected_pid" in *[!0-9]*|'') exit 1 ;; esac
+test -S "$socket"
+expected="$runtime app-server --listen unix://$socket"
+ps --no-headers -p "$expected_pid" -o args | grep --fixed-strings --line-regexp --quiet -- "$expected"
+test "$(ps --no-headers -eo args | grep --fixed-strings --line-regexp --count -- "$expected")" -eq 1
+exec "$runtime" app-server proxy --sock "$socket"
 "#;
 const PROJECTION_PUBLISH_SCRIPT: &str = r#"set -eu
 target=$1
@@ -494,8 +525,12 @@ fn native_docker_command(arguments: &[String]) -> Result<NativeCommand, ()> {
         "PATH",
         "PATHEXT",
         "SystemRoot",
+        "WINDIR",
         "USERPROFILE",
         "HOME",
+        "TEMP",
+        "TMP",
+        "ProgramData",
         "DOCKER_CONFIG",
     ] {
         if let Some(value) = std::env::var_os(name) {
@@ -2302,11 +2337,293 @@ impl DockerFoundationProvider {
         )
     }
 
+    pub fn start_desktop_ssh(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+        authorized_public_key: &[u8],
+    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)?
+            || !process.running
+            || process.process_generation == 0
+            || process.primary_container_id != resources.container_ownership.resource_id
+            || !process.socket_path.starts_with(APP_SERVER_ROOT)
+            || !self.container_socket_exists(&resources, &process.socket_path)?
+        {
+            return Err(provider_contract());
+        }
+        let observed_app_servers = self.observe_codex_processes(&resources)?;
+        if observed_app_servers.len() != 1
+            || observed_app_servers[0].pid != process.pid.unwrap_or_default()
+            || observed_app_servers[0].socket_path != process.socket_path
+        {
+            return Err(provider_contract());
+        }
+        let authorized_public_key =
+            normalize_ed25519_public_key(authorized_public_key).ok_or_else(provider_contract)?;
+        let publication =
+            RequestedPublication::codex_desktop_ssh().map_err(|_| provider_contract())?;
+        let observed = self
+            .observe_container(&resources.container_name)
+            .map_err(|issue| match issue {
+                ObservationIssue::Mismatch => provider_contract(),
+                ObservationIssue::Failure(failure) => failure,
+            })?
+            .ok_or_else(provider_contract)?;
+        let endpoint = desktop_ssh_endpoint(&resources, &publication, &observed)?;
+
+        let codex_home = codex_home_path(&resources.runtime_user);
+        let directory = format!("{codex_home}/{DESKTOP_SSH_DIRECTORY_NAME}");
+        let host_key = format!("{directory}/host_key");
+        let host_public_key_path = format!("{host_key}.pub");
+        let authorized_keys = format!("{directory}/authorized_keys");
+        let configuration = format!("{directory}/sshd_config");
+        let pid_file = format!("{directory}/sshd.pid");
+        let control_directory = format!("{codex_home}/app-server-control");
+        let control_socket = format!("{control_directory}/app-server-control.sock");
+
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["mkdir", "--parents", "--mode", "0700", directory.as_str()],
+            true,
+        )?;
+        let mut host_public_key = self
+            .container_read_file(
+                &resources,
+                &host_public_key_path,
+                resources.runtime_user.as_str(),
+                1024,
+            )?
+            .and_then(|bytes| normalize_ed25519_public_key(&bytes));
+        if host_public_key.is_none() {
+            self.container_exec(
+                &resources,
+                resources.runtime_user.as_str(),
+                [
+                    "rm",
+                    "--force",
+                    host_key.as_str(),
+                    host_public_key_path.as_str(),
+                ],
+                true,
+            )?;
+            self.container_exec(
+                &resources,
+                resources.runtime_user.as_str(),
+                [
+                    "/usr/bin/ssh-keygen",
+                    "-q",
+                    "-t",
+                    "ed25519",
+                    "-N",
+                    "",
+                    "-C",
+                    "spacesuit",
+                    "-f",
+                    host_key.as_str(),
+                ],
+                true,
+            )?;
+            host_public_key = self
+                .container_read_file(
+                    &resources,
+                    &host_public_key_path,
+                    resources.runtime_user.as_str(),
+                    1024,
+                )?
+                .and_then(|bytes| normalize_ed25519_public_key(&bytes));
+        }
+        let host_public_key = host_public_key.ok_or_else(provider_contract)?;
+
+        self.publish_desktop_ssh_file(
+            &resources,
+            &authorized_keys,
+            "0600",
+            format!("{authorized_public_key}\n").into_bytes(),
+        )?;
+        let sshd_configuration = format!(
+            "Port {}\nListenAddress 0.0.0.0\nHostKey {host_key}\nPidFile {pid_file}\nAuthorizedKeysFile {authorized_keys}\nAllowUsers {}\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitEmptyPasswords no\nPermitRootLogin no\nPermitUserEnvironment no\nUsePAM no\nStrictModes yes\nDisableForwarding yes\nX11Forwarding no\nPermitTunnel no\nPrintMotd no\nPrintLastLog no\nUseDNS no\nLogLevel ERROR\nSetEnv CODEX_SSH_SKIP_APP_SERVER_BOOT=true CODEX_HOME={codex_home}\nSubsystem sftp internal-sftp\n",
+            publication.environment_port,
+            resources.runtime_user.as_str(),
+        );
+        self.publish_desktop_ssh_file(
+            &resources,
+            &configuration,
+            "0600",
+            sshd_configuration.into_bytes(),
+        )?;
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            [
+                "mkdir",
+                "--parents",
+                "--mode",
+                "0700",
+                control_directory.as_str(),
+            ],
+            true,
+        )?;
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            [
+                "ln",
+                "--symbolic",
+                "--force",
+                "--no-dereference",
+                process.socket_path.as_str(),
+                control_socket.as_str(),
+            ],
+            true,
+        )?;
+        if !self.container_socket_exists(&resources, &control_socket)? {
+            return Err(uncertain());
+        }
+
+        let running = self.observe_desktop_sshd(&resources, &configuration)?;
+        if running > 1 {
+            return Err(provider_contract());
+        }
+        if running == 0 {
+            self.successful_docker(
+                strings([
+                    "container",
+                    "exec",
+                    "--detach",
+                    "--user",
+                    resources.runtime_user.as_str(),
+                    "--workdir",
+                    WORKSPACE_PATH,
+                    resources.container_name.as_str(),
+                    "/usr/sbin/sshd",
+                    "-D",
+                    "-e",
+                    "-f",
+                    configuration.as_str(),
+                ]),
+                true,
+            )?;
+        }
+        let deadline = Instant::now() + DESKTOP_SSH_READY_TIMEOUT;
+        loop {
+            if self.desktop_ssh_host_key_is_ready(
+                &resources,
+                publication.environment_port,
+                &host_public_key,
+            )? {
+                return Ok(DockerDesktopSshReady {
+                    endpoint,
+                    host_public_key,
+                });
+            }
+            if Instant::now() >= deadline {
+                return Err(uncertain());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn publish_desktop_ssh_file(
+        &mut self,
+        resources: &DockerResourceSet,
+        target: &str,
+        mode: &str,
+        content: Vec<u8>,
+    ) -> Result<(), ProviderFailure> {
+        if !runtime_home_path(resources, target)
+            || !matches!(mode, "0600" | "0644")
+            || content.len() > 16 * 1024
+        {
+            return Err(provider_contract());
+        }
+        let arguments = strings([
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            resources.runtime_user.as_str(),
+            "--workdir",
+            WORKSPACE_PATH,
+            resources.container_name.as_str(),
+            "/bin/sh",
+            "-c",
+            DESKTOP_SSH_FILE_PUBLISH_SCRIPT,
+            "spacesuit-desktop-ssh-file",
+            target,
+            mode,
+        ]);
+        let content = SecretBytes::new(content).map_err(|_| provider_contract())?;
+        self.successful_docker_with_secret(arguments, content)?;
+        Ok(())
+    }
+
+    fn observe_desktop_sshd(
+        &mut self,
+        resources: &DockerResourceSet,
+        configuration: &str,
+    ) -> Result<usize, ProviderFailure> {
+        let outcome = self.container_exec(
+            resources,
+            resources.runtime_user.as_str(),
+            ["ps", "--no-headers", "-eo", "args"],
+            false,
+        )?;
+        let expected = format!("/usr/sbin/sshd -D -e -f {configuration}");
+        let output = std::str::from_utf8(&outcome.stdout).map_err(|_| provider_contract())?;
+        Ok(output
+            .lines()
+            .filter(|line| line.trim() == expected)
+            .count())
+    }
+
+    fn desktop_ssh_host_key_is_ready(
+        &mut self,
+        resources: &DockerResourceSet,
+        port: u16,
+        expected: &str,
+    ) -> Result<bool, ProviderFailure> {
+        let port = port.to_string();
+        let mut outcome = self.docker(strings([
+            "container",
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "/usr/bin/ssh-keyscan",
+            "-T",
+            "1",
+            "-t",
+            "ed25519",
+            "-p",
+            port.as_str(),
+            "127.0.0.1",
+        ]))?;
+        let ready = outcome.exit_code == Some(0)
+            && std::str::from_utf8(&outcome.stdout)
+                .ok()
+                .is_some_and(|output| ssh_keyscan_contains(output, expected));
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        Ok(ready)
+    }
+
     pub fn open_app_server_proxy(
         &mut self,
         recorded: &DockerResourceSet,
         process: &AppServerProcess,
     ) -> Result<DockerProxyConnection, ProviderFailure> {
+        let resources = self.validate_app_server_proxy_target(recorded, process)?;
+        self.spawn_app_server_proxy(&resources, process)
+    }
+
+    pub(crate) fn validate_app_server_proxy_target(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
         let resources = match self.observe_recorded(recorded) {
             Ok(resources) => resources,
             Err(ObservationIssue::Mismatch) => return Err(provider_contract()),
@@ -2335,8 +2652,30 @@ impl DockerFoundationProvider {
         {
             return Err(provider_contract());
         }
-        let mut command = NativeCommand::new("docker").map_err(|_| provider_contract())?;
-        command = command.args([
+        Ok(resources)
+    }
+
+    pub(crate) fn reopen_app_server_proxy(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+    ) -> Result<DockerProxyConnection, ProviderFailure> {
+        if recorded.network_name.is_some() || recorded.private_engine.is_some() {
+            return self.open_app_server_proxy(recorded, process);
+        }
+        if !recorded_proxy_target_matches(recorded, process, &self.target) {
+            return Err(provider_contract());
+        }
+        self.spawn_app_server_proxy(recorded, process)
+    }
+
+    fn spawn_app_server_proxy(
+        &self,
+        resources: &DockerResourceSet,
+        process: &AppServerProcess,
+    ) -> Result<DockerProxyConnection, ProviderFailure> {
+        let pid = process.pid.ok_or_else(provider_contract)?.to_string();
+        let arguments = strings([
             "--context",
             self.target.context(),
             "container",
@@ -2346,29 +2685,22 @@ impl DockerFoundationProvider {
             resources.runtime_user.as_str(),
             "--workdir",
             WORKSPACE_PATH,
-            resources.container_name.as_str(),
+            resources.container_ownership.resource_id.as_str(),
+            "/bin/sh",
+            "-c",
+            APP_SERVER_PROXY_SCRIPT,
+            "spacesuit-app-server-proxy",
             CODEX_INSTALL_PATH,
-            "app-server",
-            "proxy",
-            "--sock",
+            pid.as_str(),
             process.socket_path.as_str(),
         ]);
-        for name in [
-            "PATH",
-            "PATHEXT",
-            "SystemRoot",
-            "USERPROFILE",
-            "HOME",
-            "DOCKER_CONFIG",
-        ] {
-            if let Some(value) = std::env::var_os(name) {
-                command = command.env(name, value);
-            }
-        }
-        let child = command.spawn_piped().map_err(|_| ProviderFailure {
-            retryable: true,
-            may_have_mutated: false,
-        })?;
+        let child = native_docker_command(&arguments)
+            .map_err(|_| provider_contract())?
+            .spawn_piped()
+            .map_err(|_| ProviderFailure {
+                retryable: true,
+                may_have_mutated: false,
+            })?;
         Ok(DockerProxyConnection { child })
     }
 
@@ -5980,10 +6312,6 @@ impl DockerFoundationProvider {
                 "--user",
                 "0",
             ]));
-            for publication in &network.publications {
-                arguments.push("--publish".to_owned());
-                arguments.push(publication_argument(publication));
-            }
         } else {
             arguments.extend(strings([
                 "--network",
@@ -5998,6 +6326,14 @@ impl DockerFoundationProvider {
                 expected.runtime_user.as_str(),
             ]));
             append_runtime_security_arguments(&mut arguments, &expected.runtime_security);
+        }
+        let publications = expected.network.as_ref().map_or_else(
+            || std::slice::from_ref(&expected.desktop_ssh_publication),
+            |network| network.publications.as_slice(),
+        );
+        for publication in publications {
+            arguments.push("--publish".to_owned());
+            arguments.push(publication_argument(publication));
         }
         if let Some(resources) = &expected.runtime_resources {
             append_runtime_resource_arguments(&mut arguments, resources);
@@ -6960,6 +7296,7 @@ struct ExpectedWorkspace {
     container_name: String,
     helper_name: String,
     codex_session_helper_name: String,
+    desktop_ssh_publication: RequestedPublication,
     network: Option<ExpectedNetwork>,
     private_engine: Option<ExpectedPrivateEngine>,
     volume_labels: BTreeMap<String, String>,
@@ -7068,6 +7405,21 @@ impl ExpectedWorkspace {
             Digest,
         )>,
     ) -> Result<Self, ProviderFailure> {
+        let desktop_ssh_publication =
+            RequestedPublication::codex_desktop_ssh().map_err(|_| provider_contract())?;
+        if network.as_ref().is_some_and(|(_, publications, _)| {
+            publications
+                .iter()
+                .filter(|publication| {
+                    publication.publication_class
+                        == spacesuit_core::network_control::PublicationClass::CodexDesktopSsh
+                })
+                .count()
+                != 1
+                || !publications.contains(&desktop_ssh_publication)
+        }) {
+            return Err(provider_contract());
+        }
         let volume_name = resource_name(
             "workspace",
             &request.owner_id,
@@ -7202,6 +7554,7 @@ impl ExpectedWorkspace {
             container_name,
             helper_name,
             codex_session_helper_name,
+            desktop_ssh_publication,
             network,
             private_engine,
             volume_labels: labels_for(&common, "workspace-volume"),
@@ -7276,7 +7629,10 @@ impl ExpectedWorkspace {
                     && observed.host_config.dns_options.is_empty()
                     && observed.host_config.dns_search.is_empty()
                     && observed.host_config.extra_hosts.is_empty()
-                    && observed.host_config.port_bindings.is_empty()
+                    && requested_port_bindings_match(
+                        std::slice::from_ref(&self.desktop_ssh_publication),
+                        &observed.host_config.port_bindings,
+                    )
             }
         };
         observed.name.trim_start_matches('/') == self.container_name
@@ -8229,7 +8585,12 @@ fn recorded_matches_container(
                 && observed.host_config.dns_options.is_empty()
                 && observed.host_config.dns_search.is_empty()
                 && observed.host_config.extra_hosts.is_empty()
-                && observed.host_config.port_bindings.is_empty()
+                && RequestedPublication::codex_desktop_ssh().is_ok_and(|publication| {
+                    requested_port_bindings_match(
+                        std::slice::from_ref(&publication),
+                        &observed.host_config.port_bindings,
+                    )
+                })
         }
     };
     if observed.name.trim_start_matches('/') != recorded.container_name
@@ -8820,6 +9181,78 @@ fn publication_argument(
     )
 }
 
+fn desktop_ssh_endpoint(
+    resources: &DockerResourceSet,
+    publication: &RequestedPublication,
+    observed: &ContainerObservation,
+) -> Result<DockerDesktopSshEndpoint, ProviderFailure> {
+    if publication.protocol != PublicationProtocol::Tcp
+        || !publication.requested_host_address.is_loopback()
+    {
+        return Err(provider_contract());
+    }
+    let key = format!("{}/tcp", publication.environment_port);
+    let Some(Some(bindings)) = observed.network_settings.ports.get(&key) else {
+        return Err(provider_contract());
+    };
+    let [binding] = bindings.as_slice() else {
+        return Err(provider_contract());
+    };
+    if !binding_address_matches(&binding.host_ip, &publication.requested_host_address) {
+        return Err(provider_contract());
+    }
+    let host_port = binding
+        .host_port
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)
+        .ok_or_else(provider_contract)?;
+    let host_address = match &publication.requested_host_address {
+        IpAddress::Ipv4 { address } => address.to_string(),
+        IpAddress::Ipv6 { address } => address.to_string(),
+    };
+    Ok(DockerDesktopSshEndpoint {
+        host_address,
+        host_port,
+        runtime_user: resources.runtime_user.clone(),
+    })
+}
+
+fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > 1024 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?.trim();
+    if text.is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    let mut fields = text.split_ascii_whitespace();
+    if fields.next()? != "ssh-ed25519" {
+        return None;
+    }
+    let encoded = fields.next()?;
+    let decoded = general_purpose::STANDARD.decode(encoded).ok()?;
+    let exact = decoded.len() == 51
+        && decoded.get(..4) == Some(&[0, 0, 0, 11])
+        && decoded.get(4..15) == Some(b"ssh-ed25519")
+        && decoded.get(15..19) == Some(&[0, 0, 0, 32]);
+    exact.then(|| format!("ssh-ed25519 {encoded}"))
+}
+
+fn ssh_keyscan_contains(output: &str, expected: &str) -> bool {
+    output.lines().any(|line| {
+        let mut fields = line.split_ascii_whitespace();
+        let Some(_host) = fields.next() else {
+            return false;
+        };
+        let (Some(key_type), Some(encoded)) = (fields.next(), fields.next()) else {
+            return false;
+        };
+        normalize_ed25519_public_key(format!("{key_type} {encoded}").as_bytes()).as_deref()
+            == Some(expected)
+    })
+}
+
 fn requested_port_bindings_match(
     requested: &[spacesuit_core::network_control::RequestedPublication],
     observed: &BTreeMap<String, Option<Vec<ObservedPortBinding>>>,
@@ -9174,6 +9607,45 @@ fn workspace_lifecycle_matches(resources: &DockerResourceSet, running: bool) -> 
             .private_engine
             .as_ref()
             .is_none_or(|engine| engine.running == running)
+}
+
+fn recorded_proxy_target_matches(
+    resources: &DockerResourceSet,
+    process: &AppServerProcess,
+    target: &DockerTarget,
+) -> bool {
+    let expected_provider = provider_id(target).ok();
+    resources.target_fingerprint == *target.fingerprint()
+        && resources.engine_authority.validate_for(target).is_ok()
+        && resources.engine_authority.private().access() == DockerPrivateEngineAccess::Deny
+        && resources.network_name.is_none()
+        && resources.network_ownership.is_none()
+        && resources.private_engine.is_none()
+        && workspace_lifecycle_matches(resources, true)
+        && resources.container_name
+            == resource_name(
+                "environment",
+                &resources.owner_id,
+                &resources.environment_id,
+                &resources.workspace_id,
+            )
+        && resources.container_ownership.owner_id == resources.owner_id
+        && resources.container_ownership.creation_nonce == resources.creation_nonce
+        && expected_provider
+            .as_ref()
+            .is_some_and(|provider| resources.container_ownership.provider_id == *provider)
+        && process.running
+        && process.process_generation != 0
+        && process.pid.is_some_and(|pid| pid != 0)
+        && process.primary_container_id == resources.container_ownership.resource_id
+        && process
+            .socket_path
+            .strip_prefix(&format!("{APP_SERVER_ROOT}/"))
+            .is_some_and(|name| {
+                name.ends_with(".sock")
+                    && !name.contains('/')
+                    && !name.chars().any(char::is_control)
+            })
 }
 
 fn normalize_engine_architecture(value: &str) -> Option<&'static str> {
@@ -10321,7 +10793,13 @@ mod tests {
                 cap_drop: vec!["ALL".to_owned()],
                 security_opt: vec!["no-new-privileges".to_owned()],
                 extra_hosts: Vec::new(),
-                port_bindings: BTreeMap::new(),
+                port_bindings: BTreeMap::from([(
+                    "2222/tcp".to_owned(),
+                    Some(vec![super::ObservedPortBinding {
+                        host_ip: "127.0.0.1".to_owned(),
+                        host_port: String::new(),
+                    }]),
+                )]),
                 ..ContainerHostConfig::default()
             },
             mounts: vec![
@@ -10373,7 +10851,9 @@ mod tests {
                 "SecurityOpt": container.host_config.security_opt,
                 "RestartPolicy": {"Name": "no", "MaximumRetryCount": 0},
                 "ExtraHosts": container.host_config.extra_hosts,
-                "PortBindings": {},
+                "PortBindings": {
+                    "2222/tcp": [{"HostIp": "127.0.0.1", "HostPort": ""}]
+                },
             },
             "Mounts": container.mounts.iter().map(|mount| json!({
                 "Type": "volume",
@@ -10406,6 +10886,53 @@ mod tests {
             codex_session_volume_output,
             serde_json::to_vec(&container).unwrap(),
         )
+    }
+
+    #[test]
+    fn recorded_default_container_requires_exact_loopback_desktop_ssh_publication() {
+        let (resources, _, _, container_output) = recorded_resources();
+        let observed: ContainerObservation = serde_json::from_slice(&container_output).unwrap();
+        assert!(super::recorded_matches_container(
+            &resources,
+            &observed,
+            &target(),
+        ));
+
+        let mut widened: serde_json::Value = serde_json::from_slice(&container_output).unwrap();
+        widened["HostConfig"]["PortBindings"]["2222/tcp"][0]["HostIp"] = json!("0.0.0.0");
+        let widened: ContainerObservation = serde_json::from_value(widened).unwrap();
+        assert!(!super::recorded_matches_container(
+            &resources,
+            &widened,
+            &target(),
+        ));
+    }
+
+    #[test]
+    fn recorded_proxy_target_accepts_only_the_running_owned_app_server() {
+        let (resources, _, _, _) = recorded_resources();
+        let process = super::AppServerProcess {
+            app_server_instance_id: Id::new("app-server-1").unwrap(),
+            process_generation: 1,
+            primary_container_id: resources.container_ownership.resource_id.clone(),
+            socket_path: format!("{}/app-server-1.sock", super::APP_SERVER_ROOT),
+            pid: Some(123),
+            running: true,
+            runtime_digest: Digest::of_text("runtime"),
+        };
+        assert!(super::recorded_proxy_target_matches(
+            &resources,
+            &process,
+            &target(),
+        ));
+
+        let mut wrong_process = process;
+        wrong_process.primary_container_id = Id::new("another-container").unwrap();
+        assert!(!super::recorded_proxy_target_matches(
+            &resources,
+            &wrong_process,
+            &target(),
+        ));
     }
 
     fn authentication_runner(

@@ -13,8 +13,8 @@ use crate::configuration::{ConfigurationDocument, Digest};
 use super::{ErrorCategory, HostControlError, HostControlErrorCode, Id, derived_project_id};
 
 pub const INIT_TEMPLATE_ID: &str = "spacesuit-default";
-pub const INIT_TEMPLATE_VERSION: &str = "5";
-pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/5";
+pub const INIT_TEMPLATE_VERSION: &str = "6";
+pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/6";
 
 const CONFIGURATION_TEMPLATE: &str = r#"schema_version: "1"
 project:
@@ -52,6 +52,8 @@ const DEVCONTAINER_TEMPLATE: &str = r#"{
   "shutdownAction": "none"
 }
 "#;
+
+const DEVCONTAINER_IGNORE_TEMPLATE: &str = "spacesuit.yaml\n";
 
 const REMOTE_WORKSPACE_TEMPLATE: &str = r#"workspace:
   mode: remote
@@ -247,7 +249,7 @@ pub struct InitializationFileManifest {
 pub struct InitializationManifest {
     pub template_id: String,
     pub template_version: String,
-    pub files: [InitializationFileManifest; 2],
+    pub files: [InitializationFileManifest; 3],
     pub manifest_digest: Digest,
 }
 
@@ -325,6 +327,10 @@ pub fn preview(input: &InitInput) -> Result<InitializationPreview, HostControlEr
     let files = [
         file_manifest(".devcontainer/spacesuit.yaml", configuration)?,
         file_manifest(".devcontainer/devcontainer.json", devcontainer)?,
+        file_manifest(
+            ".devcontainer/.gitignore",
+            DEVCONTAINER_IGNORE_TEMPLATE.to_owned(),
+        )?,
     ];
     let manifest_digest = manifest_digest(&files)?;
     Ok(InitializationPreview {
@@ -432,7 +438,7 @@ pub fn apply(
 }
 
 fn validate_preview(preview: &InitializationOperationResult) -> Result<(), HostControlError> {
-    let [configuration, devcontainer] = &preview.manifest.files;
+    let [configuration, devcontainer, ignore] = &preview.manifest.files;
     let mut expected_devcontainer = DEVCONTAINER_TEMPLATE.to_owned();
     replace_once(
         &mut expected_devcontainer,
@@ -445,6 +451,8 @@ fn validate_preview(preview: &InitializationOperationResult) -> Result<(), HostC
         && preview.manifest.template_version == INIT_TEMPLATE_VERSION
         && configuration.path == ".devcontainer/spacesuit.yaml"
         && devcontainer.path == ".devcontainer/devcontainer.json"
+        && ignore.path == ".devcontainer/.gitignore"
+        && ignore.content == DEVCONTAINER_IGNORE_TEMPLATE
         && preview.manifest.files.iter().all(|file| {
             file.content_encoding == "utf-8"
                 && validate_rendered_text(&file.content).is_ok()
@@ -491,7 +499,7 @@ fn file_manifest(
     })
 }
 
-fn manifest_digest(files: &[InitializationFileManifest; 2]) -> Result<Digest, HostControlError> {
+fn manifest_digest(files: &[InitializationFileManifest; 3]) -> Result<Digest, HostControlError> {
     let projections = files
         .iter()
         .map(|file| {
@@ -724,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn local_preview_is_two_deterministic_schema_valid_files() {
+    fn local_preview_is_three_deterministic_schema_valid_files() {
         let directory = TestDirectory::new();
         let input = InitInput {
             project_root: directory.path().to_owned(),
@@ -735,7 +743,7 @@ mod tests {
         let right = preview(&input).unwrap();
         assert!(left == right);
         assert!(!left.result.applied);
-        assert_eq!(left.result.manifest.files.len(), 2);
+        assert_eq!(left.result.manifest.files.len(), 3);
         assert_eq!(
             left.result.manifest.files[0].path,
             ".devcontainer/spacesuit.yaml"
@@ -744,6 +752,11 @@ mod tests {
             left.result.manifest.files[1].path,
             ".devcontainer/devcontainer.json"
         );
+        assert_eq!(
+            left.result.manifest.files[2].path,
+            ".devcontainer/.gitignore"
+        );
+        assert_eq!(left.result.manifest.files[2].content, "spacesuit.yaml\n");
         assert!(left.result.manifest.files[0].content.ends_with('\n'));
         assert!(!left.result.manifest.files[0].content.contains('\r'));
         let document = ConfigurationDocument::from_yaml_bytes(
@@ -758,7 +771,7 @@ mod tests {
         let value = serde_json::to_value(&left.result).unwrap();
         assert_eq!(value["kind"], "initialization");
         assert!(value.get("environmentId").is_none());
-        assert_eq!(value["manifest"]["files"].as_array().unwrap().len(), 2);
+        assert_eq!(value["manifest"]["files"].as_array().unwrap().len(), 3);
         let decoded: super::InitializationOperationResult = serde_json::from_value(value).unwrap();
         assert!(decoded == left.result);
     }
@@ -798,6 +811,7 @@ mod tests {
         let expected = preview(&input).unwrap();
         let expected_configuration = expected.result.manifest.files[0].content.clone();
         let expected_devcontainer = expected.result.manifest.files[1].content.clone();
+        let expected_ignore = expected.result.manifest.files[2].content.clone();
         let result = apply(&input, expected).unwrap();
         assert!(result.applied);
         assert_eq!(
@@ -819,6 +833,10 @@ mod tests {
             )
             .unwrap(),
             expected_devcontainer
+        );
+        assert_eq!(
+            fs::read_to_string(directory.path().join(".devcontainer").join(".gitignore")).unwrap(),
+            expected_ignore
         );
 
         let error = match apply(&input, preview(&input).unwrap()) {

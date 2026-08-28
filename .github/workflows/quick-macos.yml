@@ -51,4 +51,4 @@ jobs:
 
       - name: Exercise the unsigned packaging precheck
         if: ${{ inputs.package_precheck }}
-        run: bash tests/evidence/macos/package-smoke.sh
+        run: bash tests/platform/macos/package-smoke.sh

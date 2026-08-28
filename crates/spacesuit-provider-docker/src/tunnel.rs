@@ -55,7 +55,7 @@ pub struct RemoteClientExit {
 
 impl RemoteTunnel {
     pub fn start(
-        provider: DockerFoundationProvider,
+        mut provider: DockerFoundationProvider,
         resources: DockerResourceSet,
         process: AppServerProcess,
         host_workspace: PathBuf,
@@ -70,6 +70,9 @@ impl RemoteTunnel {
                 "the native host workspace is unavailable for Remote path metadata",
             ));
         }
+        provider
+            .validate_app_server_proxy_target(&resources, &process)
+            .map_err(|_| transport_error("the app-server Remote target is not verified"))?;
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
             .map_err(|_| transport_error("host-loopback Remote bind failed"))?;
         listener
@@ -280,7 +283,7 @@ fn accept_loop(
             .set_read_timeout(Some(Duration::from_millis(20)))
             .map_err(|_| transport_error("Remote transport timeout could not be set"))?;
         let connection = provider
-            .open_app_server_proxy(&resources, &process)
+            .reopen_app_server_proxy(&resources, &process)
             .map_err(|_| transport_error("in-container app-server proxy could not attach"))?;
         bridge(websocket, connection, host_workspace, shutdown)?;
     }

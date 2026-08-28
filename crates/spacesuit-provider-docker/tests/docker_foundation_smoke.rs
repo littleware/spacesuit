@@ -1779,10 +1779,10 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
     .unwrap();
     assert_unauthorized(tunnel.endpoint());
     let first_connect_started = Instant::now();
-    initialize_probe(tunnel.endpoint(), tunnel.auth_token());
+    initialize_probe(&tunnel);
     let first_connect_elapsed = first_connect_started.elapsed();
     let reconnect_started = Instant::now();
-    initialize_probe(tunnel.endpoint(), tunnel.auth_token());
+    initialize_probe(&tunnel);
     let reconnect_elapsed = reconnect_started.elapsed();
     tunnel.check_health().unwrap();
     drop(tunnel);
@@ -2274,7 +2274,9 @@ fn app_server_response(
     }
 }
 
-fn initialize_probe(endpoint: &str, token: &str) {
+fn initialize_probe(tunnel: &RemoteTunnel) {
+    let endpoint = tunnel.endpoint();
+    let token = tunnel.auth_token();
     let address = endpoint.strip_prefix("ws://").unwrap();
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -2308,7 +2310,12 @@ fn initialize_probe(endpoint: &str, token: &str) {
         ))
         .unwrap();
     loop {
-        let message = websocket.read().unwrap();
+        let message = websocket.read().unwrap_or_else(|error| {
+            panic!(
+                "initialize read failed: {error}; tunnel health: {:?}",
+                tunnel.check_health()
+            )
+        });
         let Message::Text(message) = message else {
             continue;
         };
@@ -2552,7 +2559,9 @@ fn wp010_network_plans(selected_image_digest: Digest) -> CompiledNetworkControlP
             routes: Vec::new(),
             dns_mode: DnsMode::HostPolicyResolverOnly,
             dns_servers: Vec::new(),
-            requested_publications: Vec::new(),
+            requested_publications: vec![
+                spacesuit_core::network_control::RequestedPublication::codex_desktop_ssh().unwrap(),
+            ],
             governed_origins: vec![GovernedOrigin {
                 origin_id: origin.clone(),
                 class: OriginClass::PrimaryRuntime,
@@ -2597,7 +2606,8 @@ fn wp010_network_plans(selected_image_digest: Digest) -> CompiledNetworkControlP
         NetworkId::new("wp010-resolver-health").unwrap(),
     );
     gateway.validate().unwrap();
-    let publications = PublicationPlan::new(policy_id, Vec::new()).unwrap();
+    let publications =
+        PublicationPlan::new(policy_id, policy.input.requested_publications.clone()).unwrap();
     CompiledNetworkControlPlans {
         policy,
         gateway,
