@@ -48,8 +48,7 @@ container behind closed admission. It runs and removes a short-lived setup
 instance of the already-selected project image before releasing project
 execution or credentials. One bounded per-project native controller process
 keeps admission, policy DNS, pass-through routing, and the authenticated Remote
-tunnel alive. No persistent policy or engine-mediation container is created. A
-required provider cell that cannot prove this sequence fails.
+tunnel alive. A required provider cell that cannot prove this sequence fails.
 
 The Windows setup executable adds only Spacesuit's own `bin` directory to the
 current-user PATH; it never edits the machine PATH. Spacesuit does not replace

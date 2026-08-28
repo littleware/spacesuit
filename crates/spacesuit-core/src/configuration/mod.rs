@@ -24,12 +24,11 @@ pub use document::{
 pub use error::{ConfigurationError, ErrorCode};
 pub use plan::{
     BackendCapabilityInput, CapabilityObservation, CapabilityPath, CapabilityRealization,
-    CompilationInputs, ComponentKind, ComponentPlan, HostEngineMediation, ObservationConsistency,
-    ObservationSupport, OperationalSelector, PlanDiff, PlanScope, PolicyReport, ProviderKind,
-    RealizedState, RequiredEvidence, ResolvedPlan, StaleGrantRemoval, VerificationKind,
-    VerificationRequirement, VerifiedState, compile_resolved_plan, prepare_plan_acceptance,
+    CompilationInputs, ComponentKind, ComponentPlan, ObservationConsistency, ObservationSupport,
+    OperationalSelector, PlanDiff, PlanScope, PolicyReport, ProviderKind, RealizedState,
+    RequiredEvidence, ResolvedPlan, StaleGrantRemoval, VerificationKind, VerificationRequirement,
+    VerifiedState, compile_resolved_plan, prepare_plan_acceptance,
 };
-pub use project::OFFICIAL_STABLE_IMAGE;
 pub use targets::{
     CaseMode, RedactedTargetClaim, TargetAccess, TargetClaim, TargetCollision,
     TargetCollisionClass, TargetKind, compile_target_claims,

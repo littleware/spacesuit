@@ -74,8 +74,7 @@ selected network, engine, and GPU settings. Unsupported privilege widening,
 custom seccomp, private user namespaces, or unknown Linux capabilities fail
 before Docker creates resources; they are not general project configuration.
 
-Mediated host-engine access is not implemented by this provider cut. NVIDIA GPU
-assignment is available on Docker Desktop for Windows when its NVIDIA runtime is
+NVIDIA GPU assignment is available on Docker Desktop for Windows when its NVIDIA runtime is
 present. Spacesuit passes the exact device selection and requested functions to
 Docker and rejects an inspection mismatch. AMD, Intel, macOS, and unavailable
 GPU runtimes return unsupported before project mutation or credential release.

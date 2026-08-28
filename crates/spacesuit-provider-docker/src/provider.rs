@@ -3008,12 +3008,6 @@ impl DockerFoundationProvider {
                 "the selected Docker provider cannot realize the requested GPU vendor",
             ));
         }
-        if request.engine_authority.host().access() == DockerHostEngineAccess::Mediated {
-            return Ok(Handled::unsupported(
-                FoundationRejectionCode::DkrCapabilityUnsupported,
-                "closed host-engine mediation is not available in this provider build",
-            ));
-        }
         let private_engine_valid = match (
             request.engine_authority.private().access(),
             request.private_engine.as_ref(),
@@ -6778,7 +6772,7 @@ fn network_receipt(
             bpf: false,
             sys_admin: false,
             host_namespace: false,
-            unmediated_devices: false,
+            uncontrolled_devices: false,
             raw_host_engine_endpoint: false,
         },
         gate_state: AdmissionGateState::Closed,
@@ -8527,7 +8521,7 @@ fn container_mounts_match(
     let host_count = match authority.host().access() {
         DockerHostEngineAccess::Deny => 0,
         DockerHostEngineAccess::Raw if host_mounts == 1 => 1,
-        DockerHostEngineAccess::Raw | DockerHostEngineAccess::Mediated => return false,
+        DockerHostEngineAccess::Raw => return false,
     };
     let private_count = match (authority.private().access(), private_socket_volume) {
         (DockerPrivateEngineAccess::Deny, None) => 0,
@@ -8610,7 +8604,7 @@ fn recorded_container_mounts_match(
         {
             1
         }
-        DockerHostEngineAccess::Raw | DockerHostEngineAccess::Mediated => return false,
+        DockerHostEngineAccess::Raw => return false,
     };
     let private_count = match (authority.private().access(), private_socket_volume) {
         (DockerPrivateEngineAccess::Deny, None) => 0,
@@ -8774,9 +8768,7 @@ fn container_engine_authority_matches(
     } else {
         observed.host_config.group_add.is_empty()
     };
-    authority.host().access() != DockerHostEngineAccess::Mediated
-        && engine_environment == expected_engine_environment(authority)
-        && group_matches
+    engine_environment == expected_engine_environment(authority) && group_matches
 }
 
 fn recorded_matches_network(

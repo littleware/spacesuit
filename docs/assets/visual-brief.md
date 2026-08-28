@@ -104,9 +104,8 @@ padlocks as the sole metaphor, exaggerated armor, or claims of invulnerability.
   `spacesuit-radio.svg`: wide companions for focused documentation and site
   layouts that can support their horizontal detail.
 
-Architecture diagrams show one persistent primary environment container and no
-persistent controller, firewall, DNS, gateway, or engine mediation sidecar
-container. A departed setup-helper marker shows that namespace-scoped kernel
+Architecture diagrams show one persistent primary environment container. A
+departed setup-instance marker shows that namespace-scoped kernel
 policy was installed and proved before workload admission. Policy DNS and the
 pass-through gateway belong to the native host controller, with hostname routes
 through the gateway and direct arrows only for explicit IP or CIDR grants.

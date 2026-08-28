@@ -62,7 +62,6 @@ pub enum ProvenQuiesceState {
 pub enum QuiesceProofKind {
     ProviderInspection,
     ProcessInspection,
-    OrchestratorStatus,
     CgroupFreeze,
 }
 

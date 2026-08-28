@@ -40,9 +40,10 @@ and workspace identities, even when they use the same repository.
 
 ## Container and Dev Containers
 
-`container` optionally selects one image or one project Dockerfile build.
-When neither is present, it uses `ghcr.io/littleware/spacesuit:latest`.
-Build context, Dockerfile, optional target, runtime user, and optional resource
+`container` selects exactly one image or one project Dockerfile build.
+`spacesuit init` writes `ghcr.io/littleware/spacesuit:latest` as an explicit,
+editable project choice; launch never substitutes a hidden image. Build
+context, Dockerfile, optional target, runtime user, and optional resource
 limits are project settings. When limits are omitted, Spacesuit does not add
 CPU, memory, process, or storage limits to the runtime. Docker BuildKit's ordinary local cache remains active;
 unsupported secret/SSH build channels are rejected rather than ignored.

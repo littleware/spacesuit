@@ -25,10 +25,10 @@ WORKDIR /workspace
 USER developer
 ```
 
-The Dockerfile owns its `FROM` line. Spacesuit injects no hidden base argument
-and the native binary embeds no image identity. Use a semantic tag or
-digest-qualified reference when the project needs a fixed update cadence; use
-`latest` when following the stable channel is preferred.
+The Dockerfile owns its `FROM` line. Spacesuit injects no hidden base argument,
+and launch uses only the image choice visible in the project configuration.
+Use a semantic tag or digest-qualified reference when the project needs a fixed
+update cadence; use `latest` when following the stable channel is preferred.
 
 Select that Dockerfile in `.devcontainer/spacesuit.yaml`:
 

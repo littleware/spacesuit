@@ -1895,27 +1895,18 @@
             "kind": { "enum": ["unix-socket", "windows-named-pipe"] },
             "path": { "$ref": "#/$defs/HostAbsolutePath" }
           }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["kind", "provider"],
-          "properties": {
-            "kind": { "const": "managed-proxy" },
-            "provider": { "$ref": "#/$defs/ProviderRef" }
-          }
         }
       ]
     },
     "HostEngineDecision": {
-      "description": "Mandatory explicit host container-engine decision. The frozen initialization template authors raw with the selected-backend endpoint; a restricted configuration authors deny or a closed Spacesuit-mediated endpoint. The schema never infers a choice.",
+      "description": "Mandatory explicit host container-engine decision. The frozen initialization template authors raw with the selected-backend endpoint; a restricted configuration authors deny. The schema never infers a choice.",
       "type": "object",
       "additionalProperties": false,
       "required": ["access"],
       "properties": {
         "access": {
           "type": "string",
-          "enum": ["deny", "mediated", "raw"]
+          "enum": ["deny", "raw"]
         },
         "endpoint": { "$ref": "#/$defs/HostEngineEndpoint" }
       },
@@ -1924,37 +1915,10 @@
           "if": { "properties": { "access": { "const": "deny" } }, "required": ["access"] },
           "then": { "not": { "required": ["endpoint"] } },
           "else": { "required": ["endpoint"] }
-        },
-        {
-          "if": { "properties": { "access": { "const": "mediated" } }, "required": ["access"] },
-          "then": {
-            "properties": {
-              "endpoint": {
-                "allOf": [
-                  { "$ref": "#/$defs/HostEngineEndpoint" },
-                  { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "managed-proxy" } } }
-                ]
-              }
-            }
-          }
-        },
-        {
-          "if": { "properties": { "access": { "const": "raw" } }, "required": ["access"] },
-          "then": {
-            "properties": {
-              "endpoint": {
-                "allOf": [
-                  { "$ref": "#/$defs/HostEngineEndpoint" },
-                  { "not": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "managed-proxy" } } } }
-                ]
-              }
-            }
-          }
         }
       ],
       "examples": [
         { "access": "raw", "endpoint": { "kind": "selected-backend" } },
-        { "access": "mediated", "endpoint": { "kind": "managed-proxy", "provider": { "kind": "provider", "id": "spacesuit-engine-mediator" } } },
         { "access": "deny" }
       ]
     },
@@ -2652,30 +2616,9 @@
       "properties": {
         "kind": {
           "type": "string",
-          "enum": [
-            "selected-backend", "unix-socket", "windows-named-pipe",
-            "managed-proxy"
-          ]
+          "enum": ["selected-backend", "unix-socket", "windows-named-pipe"]
         },
         "targetDigest": { "$ref": "#/$defs/Digest" }
-      }
-    },
-    "ResolvedHostEngineMediation": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "contractVersion", "providerIdDigest", "policyDigest",
-        "rawTransportsReachable", "dockerCompatibleApi",
-        "childAdmission", "verificationEvidenceDigest"
-      ],
-      "properties": {
-        "contractVersion": { "const": "spacesuit.host-engine-mediation/v1" },
-        "providerIdDigest": { "$ref": "#/$defs/Digest" },
-        "policyDigest": { "$ref": "#/$defs/Digest" },
-        "rawTransportsReachable": { "const": false },
-        "dockerCompatibleApi": { "const": false },
-        "childAdmission": { "const": "validate-enroll-then-start" },
-        "verificationEvidenceDigest": { "$ref": "#/$defs/Digest" }
       }
     },
     "ResolvedHostEngineDecision": {
@@ -2690,20 +2633,17 @@
       "properties": {
         "requestedAccess": {
           "type": "string",
-          "enum": ["deny", "mediated", "raw"]
+          "enum": ["deny", "raw"]
         },
         "effectiveAccess": {
           "type": "string",
-          "enum": ["deny", "mediated", "raw"]
+          "enum": ["deny", "raw"]
         },
         "requestedEndpoint": {
           "$ref": "#/$defs/ResolvedHostEngineEndpointIdentity"
         },
         "effectiveEndpoint": {
           "$ref": "#/$defs/ResolvedHostEngineEndpointIdentity"
-        },
-        "mediation": {
-          "$ref": "#/$defs/ResolvedHostEngineMediation"
         },
         "sourceProvenance": {
           "type": "array",
@@ -2732,34 +2672,12 @@
           "else": { "required": ["requestedEndpoint"] }
         },
         {
-          "if": { "properties": { "requestedAccess": { "const": "mediated" } }, "required": ["requestedAccess"] },
-          "then": { "properties": { "requestedEndpoint": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "managed-proxy" } } } } }
-        },
-        {
-          "if": { "properties": { "requestedAccess": { "const": "raw" } }, "required": ["requestedAccess"] },
-          "then": { "properties": { "requestedEndpoint": { "not": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "managed-proxy" } } } } } }
-        },
-        {
           "if": { "properties": { "effectiveAccess": { "const": "deny" } }, "required": ["effectiveAccess"] },
-          "then": { "not": { "anyOf": [{ "required": ["effectiveEndpoint"] }, { "required": ["mediation"] }] } }
-        },
-        {
-          "if": { "properties": { "effectiveAccess": { "const": "mediated" } }, "required": ["effectiveAccess"] },
-          "then": {
-            "required": ["effectiveEndpoint", "mediation"],
-            "properties": { "effectiveEndpoint": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "managed-proxy" } } } }
-          }
-        },
-        {
-          "if": { "properties": { "effectiveAccess": { "const": "raw" } }, "required": ["effectiveAccess"] },
-          "then": {
-            "required": ["effectiveEndpoint"],
-            "not": { "required": ["mediation"] },
-            "properties": { "effectiveEndpoint": { "not": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "managed-proxy" } } } } }
-          }
+          "then": { "not": { "required": ["effectiveEndpoint"] } },
+          "else": { "required": ["effectiveEndpoint"] }
         }
       ],
-      "x-spacesuit-semantic-validator": "host-engine-access-and-mediation-v2"
+      "x-spacesuit-semantic-validator": "host-engine-access-v1"
     },
     "ResolvedPrivateEngineDecision": {
       "type": "object",

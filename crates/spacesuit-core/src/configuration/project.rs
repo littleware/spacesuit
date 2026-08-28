@@ -9,11 +9,6 @@ const DEFAULT_MEMORY_BYTES: u64 = 4_294_967_296;
 const DEFAULT_PROCESS_LIMIT: u64 = 1_024;
 const DEFAULT_STORAGE_BYTES: u64 = 21_474_836_480;
 
-/// Stable public image channel used only when a project does not select an
-/// image or Dockerfile. Runtime acquisition resolves this mutable reference to
-/// an immutable local image identity before environment creation.
-pub const OFFICIAL_STABLE_IMAGE: &str = "ghcr.io/littleware/spacesuit:latest";
-
 pub(crate) fn expand_project_configuration(value: &Value) -> Result<Value, ConfigurationError> {
     let project_id = text(value, "/project/name")?;
     let product = optional_text(value, "/backend/product").unwrap_or("docker-desktop");
@@ -259,11 +254,10 @@ fn expand_container(value: &Value) -> Result<Value, ConfigurationError> {
         }
         image
     } else {
-        json!({
-            "kind": "image",
-            "reference": OFFICIAL_STABLE_IMAGE,
-            "platforms": ["linux/amd64", "linux/arm64"]
-        })
+        return Err(ConfigurationError::schema(
+            "/container",
+            "container must select exactly one image or build",
+        ));
     };
 
     let mut runtime = json!({
@@ -1333,13 +1327,15 @@ radio:
     }
 
     #[test]
-    fn container_settings_are_optional_and_use_the_documented_stable_image() {
+    fn container_resources_are_optional() {
         let source = r#"
 schema_version: "1"
 project:
   name: defaults
 workspace:
   mode: local-only
+container:
+  image: ghcr.io/example/project:latest
 "#;
         let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
         assert_eq!(
@@ -1347,7 +1343,7 @@ workspace:
                 .resolved_value()
                 .pointer("/environment/image/reference")
                 .and_then(serde_json::Value::as_str),
-            Some(super::OFFICIAL_STABLE_IMAGE)
+            Some("ghcr.io/example/project:latest")
         );
         assert!(
             document

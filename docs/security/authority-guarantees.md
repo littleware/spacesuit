@@ -36,8 +36,7 @@ quiesces affected work until the unchanged plan is proven again.
 ## One persistent environment, outer enforcement
 
 The ordinary restricted realization contains one persistent primary project
-environment container. No persistent controller, firewall, DNS, gateway, or
-engine mediation sidecar container is part of that control plane.
+environment container.
 
 On a required local backend, the primary container is created with project
 execution blocked. A short-lived setup instance of the selected project image joins its network
@@ -45,7 +44,7 @@ namespace, installs and verifies the complete namespace-scoped kernel policy,
 drops every handle, exits, and is removed before Codex, project code, or
 credentials are admitted. The environment has no `NET_ADMIN`, `NET_RAW`, BPF,
 `SYS_ADMIN`, namespace-entry authority, TUN/TAP device, raw engine endpoint,
-writable enforcement state, or inherited helper handle that could alter the
+writable enforcement state, or inherited setup handle that could alter the
 result.
 
 Policy-aware DNS, any pass-through gateway, admission health, and the protected
@@ -82,12 +81,10 @@ Raw host-engine access is an explicit broad grant to one exact endpoint and is
 reported with its real residual authority. Private engines, devices, root
 behavior, Linux capabilities, seccomp, user namespaces, host namespaces, and
 `SYS_PTRACE` are separate choices. One does not imply another, and a backend
-cannot replace an unsupported mechanism silently. Mediated host-engine access
-remains deferred. GPU assignment requires an explicit grant, supports only a
+cannot replace an unsupported mechanism silently. GPU assignment requires an explicit grant, supports only a
 discovered Windows Docker Desktop NVIDIA runtime, and is inspected against the
 exact requested vendor, device selection, and functions. Unsupported GPU
-vendors and runtimes fail before project mutation. Spacesuit-managed registries
-are outside the base product.
+vendors and runtimes fail before project mutation.
 
 The generated initialization configuration explicitly selects raw access to
 the selected host container engine by default. Because engine control can
@@ -101,13 +98,7 @@ every applicable workload origin, and current negative tests prove it. Missing
 or unhealthy enforcement blocks work instead of weakening the denial.
 
 An unrestricted raw engine endpoint is always reported as expanded authority
-and voids a verified policy-containment verdict. A mediated engine path is
-eligible for a narrower containment claim only when a closed typed native host
-interface constrains every exposed operation, governs every created workload
-before start, and passes current inspection and negative probes. A raw socket,
-generic authorization plugin, or proxy label proves nothing.
-The current provider has no qualifying mediated path and reports that selection
-as unsupported.
+and voids a verified policy-containment verdict.
 
 ## Ownership and destructive operations
 

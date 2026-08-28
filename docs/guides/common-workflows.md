@@ -76,8 +76,8 @@ Grant either raw access to the selected host engine or an
 environment-private engine. The plan reports the authority, storage,
 snapshotter, network, and cleanup consequences. Several environments can
 build the same project without colliding when each uses its own private-engine
-resources. Mediated host-engine access is deferred; project-defined or external
-registries remain ordinary project infrastructure.
+resources. Project-defined or external registries remain ordinary project
+infrastructure.
 
 ## Work with Kubernetes
 

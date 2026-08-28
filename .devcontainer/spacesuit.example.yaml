@@ -34,11 +34,11 @@ workspace:
     submodules: false
     lfs: false
 
-# Optional environment image source. Omit both settings to use the official
-# stable `ghcr.io/littleware/spacesuit:latest` project image. Select at most one of
-# image or build. A digest-qualified image reference is supported but is not
-# required; Spacesuit resolves any selected tag to an immutable local image ID
-# before creating the environment.
+# Required project image selection. Select exactly one of image or build. A
+# digest-qualified image reference is supported but is not required; Spacesuit
+# resolves any selected tag to an immutable local image ID before creating the
+# environment. `spacesuit init` writes the stable image channel explicitly so
+# the project can keep or replace it without hidden runtime behavior.
 container:
   # Use a project Dockerfile. Context and Dockerfile are project-relative.
   # The Dockerfile owns its FROM line and should extend the official Spacesuit

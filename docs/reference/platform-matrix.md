@@ -42,7 +42,7 @@ Every local row covers the same v1 behavior:
 - default-deny network controls, ingress publications, bypass probes, and
   fail-closed enforcement-loss recovery;
 - one persistent primary environment container, no persistent policy-control
-  sidecar container, a departed pinned setup helper, and native host policy DNS
+  sidecar container, a departed pinned setup instance, and native host policy DNS
   and pass-through gateway components;
 - explicit host-engine raw/deny, independent private-engine allow/deny,
   supported runtime security, devices, and named sharing;

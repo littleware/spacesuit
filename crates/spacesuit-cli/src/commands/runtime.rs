@@ -1078,7 +1078,7 @@ fn activate_for_project_with_configuration(
     let strong_network_control = configuration.network_control_enabled();
     if strong_network_control && configuration.host_engine_access() == "raw" {
         return Err(HostControlError::invalid(
-            "strong network control cannot coexist with an unmediated host engine endpoint; select host engine deny or the private engine",
+            "strong network control cannot coexist with a raw host engine endpoint; select host engine deny or the private engine",
         )
         .into());
     }
@@ -1112,7 +1112,6 @@ fn activate_for_project_with_configuration(
             target_claims: &target_claims,
             reserved_target_claims: &[],
             observed_now: &observed_at,
-            host_engine_mediation: None,
             git_context_resolutions: &git_context_resolutions,
             owner_command_bindings: &[],
             owner_command_consents: &[],
@@ -2127,9 +2126,8 @@ fn configured_runtime_security(
     configuration: &ConfigurationDocument,
     target: &DockerTarget,
 ) -> Result<DockerRuntimeSecurityIntent, CommandError> {
-    if configuration.host_engine_access() == "mediated"
-        || (configuration.private_engine_access() == "allow"
-            && target.product() != DockerProduct::DockerDesktop)
+    if configuration.private_engine_access() == "allow"
+        && target.product() != DockerProduct::DockerDesktop
     {
         return Err(HostControlError::backend_unsupported().into());
     }
@@ -2231,7 +2229,6 @@ fn configure_engine_authority(
         "raw" => {
             DockerHostEngineRequest::raw(DockerHostEngineEndpointIdentity::selected_backend(target))
         }
-        "mediated" => return Err(HostControlError::backend_unsupported().into()),
         _ => return Err(HostControlError::provider_contract_mismatch().into()),
     };
     match configuration.private_engine_access() {
@@ -2359,14 +2356,8 @@ fn backend_observations(
     )?;
     let host_access = match configuration.host_engine_access() {
         "deny" => HostEngineAccess::Deny,
-        "mediated" => HostEngineAccess::Mediated,
         "raw" => HostEngineAccess::Raw,
         _ => return Err(HostControlError::provider_contract_mismatch().into()),
-    };
-    let host_support = if host_access == HostEngineAccess::Mediated {
-        ObservationSupport::Unsupported
-    } else {
-        ObservationSupport::Supported
     };
     let configured_gpus = configured_gpus(configuration)?;
     let gpu_selection = configured_gpu_selection_kind(&configured_gpus);
@@ -2384,7 +2375,7 @@ fn backend_observations(
         ReferenceCapabilityFact::new(
             configuration,
             "capabilities.engines.host",
-            host_support,
+            ObservationSupport::Supported,
             ObservationConsistency::Consistent,
             ReferenceMechanism::DockerHostEngine(host_access),
             evidence.clone(),
@@ -2543,7 +2534,6 @@ pub(crate) fn inspect_policy(
             target_claims: &target_claims,
             reserved_target_claims: &[],
             observed_now: &observed_at,
-            host_engine_mediation: None,
             git_context_resolutions: &git_context_resolutions,
             owner_command_bindings: &[],
             owner_command_consents: &[],

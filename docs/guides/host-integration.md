@@ -133,9 +133,6 @@ endpoint. For the strict boundary, author `host.access: deny`, provide no host
 endpoint, and require current negative probes from every applicable workload
 origin before opening the environment.
 
-Mediated access is deferred. The current provider rejects it before mutation
-or credential release and never substitutes a raw Docker transport.
-
 An environment-private engine is a separate capability with its own resources,
 durability, storage, snapshotter, rootless or privileged mechanism, and
 ownership. See [Docker authority and private engines](docker-and-registry.md).

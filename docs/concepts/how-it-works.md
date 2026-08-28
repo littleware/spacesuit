@@ -39,8 +39,7 @@ container port publication or general forwarding path. Neither mode gives the
 environment a Slack credential or an outer policy decision.
 
 The ordinary restricted realization has one persistent primary environment
-container and no persistent controller, firewall, DNS, gateway, or engine
-mediation sidecar container. A pinned short-lived setup helper installs and
+container. A pinned short-lived setup instance installs and
 proves the namespace-scoped kernel policy before Codex, project code, or
 credentials are admitted, then drops every handle, exits, and is removed.
 The environment receives none of the capabilities, namespaces, devices,
@@ -98,7 +97,7 @@ Bare `spacesuit` and `spacesuit connect` follow the same path:
 6. Lock the minimum owned scope and journal the operation intent.
 7. Create or reconcile the managed workspace, storage, and primary container
    with project execution still blocked.
-8. Run the pinned setup helper, install and inspect the namespace-scoped kernel
+8. Run the pinned setup instance, install and inspect the namespace-scoped kernel
    policy, prove the helper has exited and its handles are gone, then remove it.
 9. Run required allow and denial probes from every governed workload origin.
 10. Admit optional governed workloads only after their own controls pass.

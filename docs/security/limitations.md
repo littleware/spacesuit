@@ -43,16 +43,8 @@ limitation above. Projects that require the strict boundary must explicitly
 deny host-engine access and pass the complete current denial probes before
 work starts.
 
-A mediated engine path may retain narrower containment only after its trusted
-native host implementation exposes only closed typed operations, constrains
-every relevant engine operation, admits each created workload under the same
-policy before start, and passes current inspection and negative probes. Calling
-an endpoint mediated or proxied is not itself a security property.
-The current provider does not implement this path and rejects mediated intent
-before mutation or credential release.
-
 The one-container restricted design depends on a required backend proving that
-a short-lived setup helper can install and inspect namespace-scoped kernel
+a short-lived setup instance can install and inspect namespace-scoped kernel
 policy before admission and leave no workload-reachable administration path.
 It also depends on native host policy DNS and gateway components remaining
 healthy. If a required provider cell cannot prove those facts, that cell fails;

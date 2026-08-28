@@ -68,13 +68,12 @@ turning Spacesuit into a replacement agent UI or hosted service.
   cache, and service-network decisions.
 - Active allow and denial evidence from every workload origin for which an
   enforcement claim is made.
-- Firewall, DNS, engine mediation, credential, ingress, and external-target
+- Firewall, DNS, credential, ingress, and external-target
   controls enforced by trusted host, backend-VM, runtime, provider, or
   namespace-scoped kernel layers outside workload authority.
-- One persistent primary project environment container and zero persistent
-  controller, firewall, DNS, gateway, or engine mediation sidecar containers
-  in the ordinary restricted realization.
-- A pinned short-lived setup helper that installs and proves namespace-scoped
+- One persistent primary project environment container in the ordinary
+  restricted realization.
+- A pinned short-lived setup instance that installs and proves namespace-scoped
   kernel policy before Codex, project code, or credentials are admitted, then
   drops every handle, exits, and is removed.
 - Native host policy DNS and pass-through gateway components. Hostname routes
@@ -139,10 +138,7 @@ turning Spacesuit into a replacement agent UI or hosted service.
 - Podman, remote Docker, Windows ARM64, Windows Server, general microVMs, and
   automatic backend substitution.
 - Host-checkout bind, copy, import, or live writable workspace modes.
-- Reusable worker pools, worker leases, reset-before-reuse, and mediated
-  host-engine access. Managed registries are not a base
-  Spacesuit capability; projects can use external registries or define their
-  own services.
+- Reusable worker pools, worker leases, and reset-before-reuse.
 - VM-grade isolation, hostile multi-tenant containment, deterministic model
   behavior, or data-loss-prevention guarantees.
 

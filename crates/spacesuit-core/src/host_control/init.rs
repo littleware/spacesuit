@@ -13,8 +13,8 @@ use crate::configuration::{ConfigurationDocument, Digest};
 use super::{ErrorCategory, HostControlError, HostControlErrorCode, Id, derived_project_id};
 
 pub const INIT_TEMPLATE_ID: &str = "spacesuit-default";
-pub const INIT_TEMPLATE_VERSION: &str = "4";
-pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/4";
+pub const INIT_TEMPLATE_VERSION: &str = "5";
+pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/5";
 
 const CONFIGURATION_TEMPLATE: &str = r#"schema_version: "1"
 project:
@@ -23,6 +23,9 @@ backend:
   product: "{{BACKEND_PRODUCT}}"
   context: "{{BACKEND_CONTEXT}}"
 {{WORKSPACE}}
+container:
+  image: ghcr.io/littleware/spacesuit:latest
+  user: developer
 agents:
   codex:
     configuration:

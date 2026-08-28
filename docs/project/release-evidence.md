@@ -59,17 +59,15 @@ egress bypasses, metadata routes, sharing, cross-revision state, external
 target identity, RBAC, and cleanup ownership.
 
 Engine evidence distinguishes unrestricted raw access from denial. Raw access
-voids a verified policy-containment verdict. Mediated host-engine requests prove
-only typed rejection before mutation or credential release in this product cut.
+voids a verified policy-containment verdict.
 GPU evidence distinguishes an unsupported runtime from an exact Windows Docker
 Desktop NVIDIA request and verifies the observed Docker device request. Managed
 registries are not a Spacesuit capability.
 
-Restricted local cells prove one persistent primary environment container and
-no persistent controller, firewall, DNS, gateway, or engine mediation sidecar
-container. Evidence records the pinned short-lived setup helper, closed initial
+Restricted local cells prove one persistent primary environment container.
+Evidence records the pinned short-lived setup instance, closed initial
 admission, installed namespace-scoped IPv4/IPv6/DNS/ingress/egress/anti-spoof
-policy, independent inspection and probes, helper exit and removal, dropped
+policy, independent inspection and probes, setup-instance exit and removal, dropped
 handles, and workload denial of every policy-administration path. It also
 proves hostname routing through native host policy DNS and the pass-through
 gateway, direct packets only for explicit IP/CIDR grants, restart closure, and

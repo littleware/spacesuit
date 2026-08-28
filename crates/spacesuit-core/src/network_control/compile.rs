@@ -408,7 +408,7 @@ fn derive_containment_eligibility(
                 .and_then(Value::as_bool)
                 == Some(true))
     {
-        grants.insert(ContainmentDisqualifyingGrant::UnmediatedHostDevice);
+        grants.insert(ContainmentDisqualifyingGrant::UncontrolledHostDevice);
     }
     ContainmentEligibility::new(authority_report_digest, grants)
 }

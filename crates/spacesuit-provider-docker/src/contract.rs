@@ -29,7 +29,6 @@ pub enum DockerProduct {
 pub enum DockerEndpointKind {
     UnixSocket,
     WindowsNamedPipe,
-    ManagedProxy,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -369,7 +368,6 @@ impl ContainerImage {
 #[serde(rename_all = "kebab-case")]
 pub enum DockerHostEngineAccess {
     Deny,
-    Mediated,
     Raw,
 }
 
@@ -379,7 +377,6 @@ pub enum DockerHostEngineEndpointKind {
     SelectedBackend,
     UnixSocket,
     WindowsNamedPipe,
-    ManagedProxy,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -419,38 +416,10 @@ impl DockerHostEngineEndpointIdentity {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerHostEngineMediationBinding {
-    contract_version: String,
-    provider_id: Id,
-    policy_digest: Digest,
-    raw_transports_reachable: bool,
-    docker_compatible_api: bool,
-    child_admission: String,
-    verification_evidence_id: Id,
-}
-
-impl DockerHostEngineMediationBinding {
-    pub fn new(provider_id: Id, policy_digest: Digest, verification_evidence_id: Id) -> Self {
-        Self {
-            contract_version: "spacesuit.host-engine-mediation/v1".to_owned(),
-            provider_id,
-            policy_digest,
-            raw_transports_reachable: false,
-            docker_compatible_api: false,
-            child_admission: "validate-enroll-then-start".to_owned(),
-            verification_evidence_id,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DockerHostEngineRequest {
     access: DockerHostEngineAccess,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     endpoint_identity: Option<DockerHostEngineEndpointIdentity>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    mediation: Option<DockerHostEngineMediationBinding>,
 }
 
 impl DockerHostEngineRequest {
@@ -459,7 +428,6 @@ impl DockerHostEngineRequest {
         Self {
             access: DockerHostEngineAccess::Deny,
             endpoint_identity: None,
-            mediation: None,
         }
     }
 
@@ -468,19 +436,6 @@ impl DockerHostEngineRequest {
         Self {
             access: DockerHostEngineAccess::Raw,
             endpoint_identity: Some(endpoint_identity),
-            mediation: None,
-        }
-    }
-
-    #[must_use]
-    pub fn mediated(
-        endpoint_identity: DockerHostEngineEndpointIdentity,
-        mediation: DockerHostEngineMediationBinding,
-    ) -> Self {
-        Self {
-            access: DockerHostEngineAccess::Mediated,
-            endpoint_identity: Some(endpoint_identity),
-            mediation: Some(mediation),
         }
     }
 
@@ -494,36 +449,21 @@ impl DockerHostEngineRequest {
         self.endpoint_identity.as_ref()
     }
 
-    #[must_use]
-    pub fn mediation(&self) -> Option<&DockerHostEngineMediationBinding> {
-        self.mediation.as_ref()
-    }
-
     pub fn validate_for(&self, target: &DockerTarget) -> Result<(), HostControlError> {
         let valid = match self.access {
-            DockerHostEngineAccess::Deny => {
-                self.endpoint_identity.is_none() && self.mediation.is_none()
-            }
+            DockerHostEngineAccess::Deny => self.endpoint_identity.is_none(),
             DockerHostEngineAccess::Raw => {
-                self.mediation.is_none()
-                    && self.endpoint_identity.as_ref().is_some_and(|endpoint| {
-                        endpoint.kind == DockerHostEngineEndpointKind::SelectedBackend
-                            && endpoint.target_digest == *target.fingerprint()
-                    })
-            }
-            DockerHostEngineAccess::Mediated => {
-                self.mediation.is_some()
-                    && self.endpoint_identity.as_ref().is_some_and(|endpoint| {
-                        endpoint.kind == DockerHostEngineEndpointKind::ManagedProxy
-                            && endpoint.target_digest == *target.fingerprint()
-                    })
+                self.endpoint_identity.as_ref().is_some_and(|endpoint| {
+                    endpoint.kind == DockerHostEngineEndpointKind::SelectedBackend
+                        && endpoint.target_digest == *target.fingerprint()
+                })
             }
         };
         if valid {
             Ok(())
         } else {
             Err(HostControlError::invalid(
-                "host-engine access, endpoint identity, and mediation binding do not agree",
+                "host-engine access and endpoint identity do not agree",
             ))
         }
     }

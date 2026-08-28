@@ -110,9 +110,8 @@ The governing control must remain outside workload authority. An
 environment-local firewall, resolver, proxy setting, or process that Codex can
 replace cannot repair a missing outer guarantee.
 
-For a restricted local environment, verify one persistent primary container
-and no persistent controller, firewall, DNS, gateway, or engine mediation
-sidecar container. Confirm that the pinned setup helper installed and inspected
+For a restricted local environment, verify one persistent primary container.
+Confirm that the pinned setup instance installed and inspected
 the complete namespace-scoped kernel policy while admission was closed, then
 dropped every handle, exited, and was removed before workload or credential
 release. Confirm the environment lacks policy-administration capabilities,
@@ -134,9 +133,7 @@ network, durability, and every governed workload origin. Spacesuit does not
 substitute another engine mode or security context.
 
 An unrestricted raw endpoint is expanded authority and voids verified policy
-containment. Mediated access is deferred: the current provider must return an
-unsupported result before mutation or credentials rather than exposing any
-engine transport.
+containment.
 
 For Kubernetes access, verify that the selected kubeconfig source was copied,
 the configured context exists, loopback rewriting produced a host-reachable API

@@ -13,8 +13,7 @@ backend-VM, runtime, provider, or namespace-scoped kernel layer outside workload
 authority.
 
 The ordinary restricted realization keeps one persistent primary environment
-container and no persistent controller, firewall, DNS, gateway, or engine
-mediation sidecar container. A short-lived setup instance of the selected image installs and
+container. A short-lived setup instance of the selected image installs and
 proves the complete namespace-scoped kernel policy while project execution and
 credentials remain blocked, then drops every handle, exits, and is removed.
 The primary container lacks the capabilities, namespaces, devices, raw engine
@@ -165,14 +164,7 @@ states their consequences and residual risk instead of assigning a comforting
 mode label.
 
 An unrestricted raw engine endpoint is expanded authority and voids any
-verified policy-containment verdict. A mediated endpoint is
-containment-eligible only when its native host implementation exposes closed
-typed operations, constrains every relevant operation, governs every created
-workload before start, remains inspectable, and passes current negative tests.
-Mediation is deferred in the current provider, which rejects it before
-mutation; these are the minimum criteria for a future implementation.
-Merely proxying an engine API without proving those properties does not narrow
-the grant.
+verified policy-containment verdict.
 
 The initialization template explicitly selects raw host-engine access as its
 generated convenience default, so that environment carries the host-engine

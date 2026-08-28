@@ -17,8 +17,7 @@ its required positive and negative probes pass.
 ## Ordinary local topology
 
 The ordinary restricted local realization has one persistent primary project
-environment container. It has no persistent controller, firewall, DNS,
-gateway, or engine mediation sidecar container.
+environment container.
 
 The runtime creates the primary container behind closed admission. A
 short-lived setup instance of the selected project image joins its network namespace with only the authority
@@ -27,7 +26,7 @@ kernel program. It verifies the realized policy, drops every handle, exits,
 and is removed before Codex, project code, or credentials are admitted. The
 environment receives no `NET_ADMIN`, `NET_RAW`, BPF, `SYS_ADMIN`,
 namespace-entry authority, TUN/TAP device, raw host-engine endpoint, writable
-enforcement state, or inherited helper handle.
+enforcement state, or inherited setup handle.
 
 Policy-aware DNS, any pass-through gateway, admission health, and the protected
 Remote tunnel are owned by one bounded per-project native controller process.

@@ -141,8 +141,7 @@ Policy resolution is read-only. Review:
 Secret values and private file contents never appear in the plan.
 
 For a restricted plan, the preview identifies one persistent primary project
-environment container and no persistent controller, firewall, DNS, gateway, or
-engine mediation sidecar container. At start, a pinned short-lived setup helper
+environment container. At start, a pinned short-lived setup instance
 installs and proves namespace-scoped kernel policy while project execution and
 credentials remain blocked, then drops every handle, exits, and is removed.
 Policy DNS and hostname pass-through routing remain native host-controller

@@ -71,7 +71,7 @@ Recovery keeps every gate closed while it proves:
 
 1. the recreated primary container or network namespace is again behind closed
    provider admission;
-2. a pinned short-lived setup helper installed and inspected the complete
+2. a pinned short-lived setup instance installed and inspected the complete
    namespace-scoped kernel policy, then dropped every handle, exited, and was
    removed;
 3. the native host policy DNS and pass-through gateway are healthy;
