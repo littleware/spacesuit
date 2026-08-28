@@ -113,7 +113,12 @@ the project must separately grant every required file, credential, engine, or
 network capability.
 
 The Codex version is not project configuration. It is baked into the selected
-Spacesuit image and updated through the global image/release channel.
+Spacesuit image and updated through the global image/release channel. Building
+the maintained image resolves the official latest stable Codex release by
+default and verifies the selected release asset against the SHA-256 digest in
+GitHub's release metadata. An image builder that requires a reproducible pin
+may set `CODEX_RELEASE=tags/rust-vX.Y.Z`; this is an image-build input, never a
+`spacesuit.yaml` setting.
 
 ## Diagnose creation
 

@@ -90,6 +90,9 @@ mod tests {
         assert!(source.contains("TARGETARCH"));
         assert!(source.contains("amd64"));
         assert!(source.contains("arm64"));
+        assert!(source.contains("ARG CODEX_RELEASE=latest"));
+        assert!(source.contains("openai/codex/releases/${CODEX_RELEASE}"));
+        assert!(source.contains(".digest | strings | select(test(\"^sha256:"));
         assert!(source.contains("CMD [\"/usr/local/bin/spacesuit-admission-supervisor\"]"));
         assert!(!source.contains("FROM --platform="));
     }

@@ -50,6 +50,13 @@ channel. Spacesuit discovers that installation locally and does not download,
 hash, mutate, or cache a second copy. Required protocol behavior, rather than
 exact version equality, determines whether a client can connect.
 
+The maintained container-image build independently selects the official latest
+stable Codex release whenever it builds. It records that resolved release in
+the image contract and verifies the downloaded package with the SHA-256 digest
+from the official GitHub release metadata. Builders may deliberately pin an
+upstream release by setting `CODEX_RELEASE=tags/rust-vX.Y.Z`; project
+configuration cannot change the release inside an existing image.
+
 See [release evidence](../project/release-evidence.md),
 [recovery](recovery.md), and
 [the Codex boundary](../concepts/codex-boundary.md).

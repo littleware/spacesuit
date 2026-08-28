@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.7
+
 FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS supervisor-builder
 
 COPY admission-supervisor.rs /src/admission-supervisor.rs
@@ -45,20 +47,29 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
     && chmod 0440 /etc/sudoers.d/developer \
     && install -d -o developer -g developer /workspace
 
-COPY codex-release.json /tmp/spacesuit-codex-release.json
+ARG CODEX_RELEASE=latest
+
+ADD --chmod=0444 https://api.github.com/repos/openai/codex/releases/${CODEX_RELEASE} /tmp/spacesuit-codex-release.json
 
 RUN set -eux; \
-    codex_version="$(jq -er '.release | strings | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+([+-][0-9A-Za-z.-]+)?$"))' /tmp/spacesuit-codex-release.json)"; \
-    package_target="$(jq -r --arg architecture "$TARGETARCH" '.packages[$architecture].target' /tmp/spacesuit-codex-release.json)"; \
-    package_url="$(jq -r --arg architecture "$TARGETARCH" '.packages[$architecture].url' /tmp/spacesuit-codex-release.json)"; \
-    package_sha256="$(jq -r --arg architecture "$TARGETARCH" '.packages[$architecture].sha256' /tmp/spacesuit-codex-release.json)"; \
-    case "$TARGETARCH:$package_target" in \
-        amd64:x86_64-unknown-linux-musl|arm64:aarch64-unknown-linux-musl) ;; \
+    codex_tag="$(jq -er '.tag_name | strings | select(test("^rust-v[0-9]+\\.[0-9]+\\.[0-9]+([+-][0-9A-Za-z.-]+)?$"))' /tmp/spacesuit-codex-release.json)"; \
+    codex_version="${codex_tag#rust-v}"; \
+    case "$TARGETARCH" in \
+        amd64) package_target=x86_64-unknown-linux-musl ;; \
+        arm64) package_target=aarch64-unknown-linux-musl ;; \
         *) exit 1 ;; \
     esac; \
+    package_name="codex-package-${package_target}.tar.gz"; \
+    package_url="$(jq -er --arg name "$package_name" \
+        '.assets | map(select(.name == $name)) | if length == 1 then .[0].browser_download_url else empty end' \
+        /tmp/spacesuit-codex-release.json)"; \
+    package_digest="$(jq -er --arg name "$package_name" \
+        '.assets | map(select(.name == $name)) | if length == 1 then .[0].digest | strings | select(test("^sha256:[0-9a-f]{64}$")) else empty end' \
+        /tmp/spacesuit-codex-release.json)"; \
+    test "$package_url" = "https://github.com/openai/codex/releases/download/${codex_tag}/${package_name}"; \
     curl --fail --location --proto '=https' --tlsv1.2 --retry 3 \
         --output /tmp/codex-package.tar.gz "$package_url"; \
-    echo "$package_sha256  /tmp/codex-package.tar.gz" | sha256sum --check --strict; \
+    echo "${package_digest#sha256:}  /tmp/codex-package.tar.gz" | sha256sum --check --strict; \
     test "$(tar --list --gzip --file /tmp/codex-package.tar.gz)" = "$(printf '%s\n' \
         'bin/' \
         'bin/codex' \
