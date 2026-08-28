@@ -15,6 +15,11 @@ on:
         required: true
         type: boolean
         default: false
+      codex_release:
+        description: Use latest, or pin one official Codex release as tags/rust-vX.Y.Z
+        required: false
+        type: string
+        default: latest
 
 permissions:
   contents: read
@@ -166,6 +171,8 @@ jobs:
           push: ${{ github.event_name == 'push' || inputs.publish_image }}
           sbom: true
           tags: ${{ steps.identity.outputs.tags }}
+          build-args: |
+            CODEX_RELEASE=${{ inputs.codex_release || 'latest' }}
 
       - name: Resolve published platform digests
         id: platforms
