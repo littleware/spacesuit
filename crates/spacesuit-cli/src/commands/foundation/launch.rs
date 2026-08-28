@@ -11,7 +11,7 @@ use spacesuit_provider_docker::{AppServerProcess, CodexRuntimeIdentity};
 
 use crate::commands::{CommandError, runtime};
 
-use super::{ProjectOverrideArguments, controller};
+use super::{ProjectOverrideArguments, controller, desktop_ssh};
 
 #[derive(Clone, Debug, Eq, PartialEq, Args)]
 pub struct LaunchCommand {
@@ -42,6 +42,7 @@ struct LaunchResult {
     app_server_instance_id: Id,
     app_server_generation: u64,
     codex_release: String,
+    desktop_ssh_host: String,
     records: Vec<ContractRecordReference>,
 }
 
@@ -55,6 +56,7 @@ pub(crate) struct LaunchedProject {
     pub active: runtime::ActiveDockerEnvironment,
     pub runtime: CodexRuntimeIdentity,
     pub process: AppServerProcess,
+    pub desktop_ssh: desktop_ssh::DesktopSshRegistration,
 }
 
 pub(crate) struct PreparedProject {
@@ -81,6 +83,7 @@ impl LaunchCommand {
                 controller.resources(),
                 controller.runtime(),
                 controller.process(),
+                controller.desktop_ssh(),
             );
         }
         let launched = activate_prepared_project(prepared)?;
@@ -88,6 +91,7 @@ impl LaunchCommand {
             &launched.active.resources,
             &launched.runtime,
             &launched.process,
+            &launched.desktop_ssh,
         )
     }
 }
@@ -96,6 +100,7 @@ fn render_launch_result(
     resources: &spacesuit_provider_docker::DockerResourceSet,
     runtime: &CodexRuntimeIdentity,
     process: &AppServerProcess,
+    desktop_ssh: &desktop_ssh::DesktopSshRegistration,
 ) -> Result<(), CommandError> {
     let resource_digest = Digest::of_json(
         &serde_json::to_value(resources).expect("the typed environment resources always serialize"),
@@ -114,6 +119,7 @@ fn render_launch_result(
         app_server_instance_id: process.app_server_instance_id.clone(),
         app_server_generation: process.process_generation,
         codex_release: runtime.release.clone(),
+        desktop_ssh_host: desktop_ssh.host_alias().to_owned(),
         records: vec![resource_record],
     };
     println!(
@@ -146,6 +152,7 @@ pub(crate) fn prepare_project(
 pub(crate) fn activate_prepared_project(
     prepared: PreparedProject,
 ) -> Result<LaunchedProject, CommandError> {
+    let project = prepared.configuration.project_id().to_owned();
     std::env::set_current_dir(&prepared.canonical_root)
         .map_err(|_| HostControlError::invalid("project root cannot be selected"))?;
     let mut active = runtime::activate_persistent_for_project_with_configuration(
@@ -154,9 +161,13 @@ pub(crate) fn activate_prepared_project(
     )?;
     let runtime = active.activate_codex_runtime()?;
     let process = active.start_app_server(runtime.runtime_digest.clone())?;
+    let identity = desktop_ssh::prepare_identity(&project)?;
+    let ready = active.start_desktop_ssh(&process, identity.public_key())?;
+    let desktop_ssh = desktop_ssh::register(&identity, ready)?;
     Ok(LaunchedProject {
         active,
         runtime,
         process,
+        desktop_ssh,
     })
 }

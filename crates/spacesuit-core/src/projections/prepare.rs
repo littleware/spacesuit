@@ -28,7 +28,6 @@ const MAX_ENVIRONMENT_BYTES: usize = 1024 * 1024;
 const PROJECT_INSTRUCTIONS_PATH: &str = "/workspace/SPACESUIT_PROJECT.md";
 const ROOT_INSTRUCTIONS_PATH: &str = "/workspace/AGENTS.md";
 const PROJECT_INSTRUCTIONS_REFERENCE: &str = "Read and follow [SPACESUIT_PROJECT.md](SPACESUIT_PROJECT.md) before the remaining repository instructions.";
-const AUTHORED_PROJECT_INSTRUCTIONS_REFERENCE: &str = "Read and follow [.devcontainer/SPACESUIT_PROJECT.md](.devcontainer/SPACESUIT_PROJECT.md)\nbefore the remaining repository instructions.";
 
 /// Host-owned adapter for an explicitly configured secret manager. The
 /// projection layer supplies only opaque manager and entry identifiers.
@@ -648,13 +647,6 @@ fn compose_project_instructions(files: &mut [ProjectionFile]) -> Result<(), Proj
         return Ok(());
     }
     let content = root.content.expose(|bytes| {
-        if let Ok(text) = std::str::from_utf8(bytes)
-            && let Some(remainder) = text.strip_prefix(AUTHORED_PROJECT_INSTRUCTIONS_REFERENCE)
-        {
-            return Zeroizing::new(
-                format!("{PROJECT_INSTRUCTIONS_REFERENCE}{remainder}").into_bytes(),
-            );
-        }
         let mut value =
             Zeroizing::new(format!("{PROJECT_INSTRUCTIONS_REFERENCE}\n\n").into_bytes());
         value.extend_from_slice(bytes);
@@ -1829,9 +1821,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        AUTHORED_PROJECT_INSTRUCTIONS_REFERENCE, PROJECT_INSTRUCTIONS_PATH,
-        PROJECT_INSTRUCTIONS_REFERENCE, ProjectionDeclaration, ROOT_INSTRUCTIONS_PATH,
-        compose_project_instructions, managed_codex_configuration,
+        PROJECT_INSTRUCTIONS_PATH, PROJECT_INSTRUCTIONS_REFERENCE, ProjectionDeclaration,
+        ROOT_INSTRUCTIONS_PATH, compose_project_instructions, managed_codex_configuration,
         prepare_generated_projection_files, prepare_git_context_checkout, push_file, render_toml,
         resolve_ssh_material_from_declaration, wildcard_matches,
     };
@@ -2110,45 +2101,6 @@ mod tests {
                     .count(),
                 1
             );
-        });
-    }
-
-    #[test]
-    fn host_project_reference_is_rewritten_for_the_injected_workspace_layout() {
-        let authored = format!(
-            "{AUTHORED_PROJECT_INSTRUCTIONS_REFERENCE}\n\n# Repository rules\n\nKeep this content.\n"
-        );
-        let mut files = Vec::new();
-        push_file(
-            "root-instructions",
-            Digest::of_text("root-claim"),
-            ROOT_INSTRUCTIONS_PATH.to_owned(),
-            0o644,
-            SecretBytes::new(authored.into_bytes()).unwrap(),
-            &mut files,
-        )
-        .unwrap();
-        push_file(
-            "project-instructions",
-            Digest::of_text("project-claim"),
-            PROJECT_INSTRUCTIONS_PATH.to_owned(),
-            0o644,
-            SecretBytes::new(b"# Project\n".to_vec()).unwrap(),
-            &mut files,
-        )
-        .unwrap();
-
-        compose_project_instructions(&mut files).unwrap();
-
-        let root = files
-            .iter()
-            .find(|file| file.target_path == ROOT_INSTRUCTIONS_PATH)
-            .unwrap();
-        root.content.expose(|bytes| {
-            let text = std::str::from_utf8(bytes).unwrap();
-            assert!(text.starts_with(PROJECT_INSTRUCTIONS_REFERENCE));
-            assert!(!text.contains(AUTHORED_PROJECT_INSTRUCTIONS_REFERENCE));
-            assert!(text.ends_with("# Repository rules\n\nKeep this content.\n"));
         });
     }
 }

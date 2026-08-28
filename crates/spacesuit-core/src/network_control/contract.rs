@@ -412,6 +412,7 @@ pub enum BindScope {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PublicationClass {
+    CodexDesktopSsh,
     UserDeclaredService,
 }
 
@@ -432,6 +433,24 @@ pub struct RequestedPublication {
 }
 
 impl RequestedPublication {
+    pub fn codex_desktop_ssh() -> Result<Self, NetworkError> {
+        let publication = Self {
+            publication_id: NetworkId::new("codex-desktop-ssh")?,
+            publication_class: PublicationClass::CodexDesktopSsh,
+            service_id: NetworkId::new("codex-desktop")?,
+            protocol: PublicationProtocol::Tcp,
+            environment_port: 2222,
+            requested_host_address: IpAddress::Ipv4 {
+                address: Ipv4Addr::LOCALHOST,
+            },
+            requested_host_port: None,
+            bind_scope: BindScope::Loopback,
+            public_acknowledged: false,
+        };
+        publication.validate()?;
+        Ok(publication)
+    }
+
     pub fn validate(&self) -> Result<(), NetworkError> {
         if self.environment_port == 0 || self.requested_host_port == Some(0) {
             return Err(NetworkError::invalid(

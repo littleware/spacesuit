@@ -1,6 +1,3 @@
-Read and follow [.devcontainer/SPACESUIT_PROJECT.md](.devcontainer/SPACESUIT_PROJECT.md)
-before the remaining repository instructions.
-
 # Spacesuit agent guide
 
 This file governs how agents work in this repository. It does not define the

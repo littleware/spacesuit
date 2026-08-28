@@ -103,6 +103,11 @@ RUN set -eux; \
 
 COPY --from=supervisor-builder --chmod=0555 /spacesuit-admission-supervisor /usr/local/bin/spacesuit-admission-supervisor
 
+RUN ln -s /opt/spacesuit/codex-package/bin/codex /usr/local/bin/codex \
+    && test -x /usr/local/bin/codex
+
+ENV PATH="/opt/spacesuit/codex-package/bin:/opt/spacesuit/codex-package/codex-path:${PATH}"
+
 WORKDIR /workspace
 USER developer
 

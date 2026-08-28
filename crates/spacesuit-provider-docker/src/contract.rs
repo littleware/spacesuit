@@ -1253,6 +1253,21 @@ pub struct DockerResourceSet {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerDesktopSshEndpoint {
+    pub host_address: String,
+    pub host_port: u16,
+    pub runtime_user: Id,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerDesktopSshReady {
+    pub endpoint: DockerDesktopSshEndpoint,
+    pub host_public_key: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DockerPrivateEngineResources {
     pub plan: DockerPrivateEnginePlan,
     pub durability: DockerEngineDurability,

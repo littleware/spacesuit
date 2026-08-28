@@ -10,9 +10,14 @@ Run it from native PowerShell with a new output directory:
 ./packaging/windows/package.ps1 -OutputDirectory ./dist/windows
 ```
 
-The native package and project image are independently versioned. The CLI does
-not embed an image name, tag, digest, or Codex version; each project selects an
-image in `.devcontainer/spacesuit.yaml`, or uses the documented stable default.
+Release packaging requires a clean tracked and untracked source tree so the
+embedded source revision identifies the exact package contents.
+
+The native package and project image are independently versioned. `spacesuit
+init` writes the documented stable image channel into the new project's
+`.devcontainer/spacesuit.yaml` so the choice is visible and replaceable.
+`launch` uses that project selection and does not require a matching controller,
+image, or Codex version.
 
 After verifying the archive digest and release signature, extract it and run:
 

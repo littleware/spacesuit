@@ -1,5 +1,6 @@
 mod connect;
 mod controller;
+mod desktop_ssh;
 mod init;
 mod launch;
 

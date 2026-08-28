@@ -15,8 +15,7 @@ the settings a project needs.
 - Objects are closed: misspelled or unknown options fail before host or provider
   mutation.
 - The file contains project choices only. Derived identifiers, execution plans,
-  lifecycle journals, tool inventories, verifier data, hooks, provider state,
-  and evidence records are internal and cannot be authored here.
+  lifecycle state, and provider state are internal and cannot be authored here.
 - Literal token values are accepted where the schema names a token, but
   `env://NAME`, `${NAME}`, or `op://...` whole-value references are recommended.
   Resolved secrets never enter canonical configuration, plans, command output,

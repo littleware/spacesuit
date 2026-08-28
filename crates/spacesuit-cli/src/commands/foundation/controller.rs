@@ -24,7 +24,8 @@ use spacesuit_provider_docker::{
 use crate::commands::CommandError;
 
 use super::{
-    PreparedProject, ProjectOverrideArguments, activate_prepared_project, prepare_project,
+    PreparedProject, ProjectOverrideArguments, activate_prepared_project, desktop_ssh,
+    prepare_project,
 };
 
 const CONTROLLER_CONTRACT_VERSION: &str = "1.0.0";
@@ -71,6 +72,8 @@ struct ControllerRecord {
     resources: DockerResourceSet,
     runtime: CodexRuntimeIdentity,
     app_server: AppServerProcess,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    desktop_ssh: Option<desktop_ssh::DesktopSshRegistration>,
 }
 
 pub(crate) struct ControllerHandle {
@@ -88,6 +91,13 @@ impl ControllerHandle {
 
     pub(crate) fn process(&self) -> &AppServerProcess {
         &self.record.app_server
+    }
+
+    pub(crate) fn desktop_ssh(&self) -> &desktop_ssh::DesktopSshRegistration {
+        self.record
+            .desktop_ssh
+            .as_ref()
+            .expect("a matched controller record has Desktop SSH registration")
     }
 
     pub(crate) fn remote_endpoint(&self) -> &str {
@@ -226,6 +236,7 @@ fn run_controller(prepared: PreparedProject) -> Result<(), CommandError> {
         resources: launched.active.resources.clone(),
         runtime: launched.runtime.clone(),
         app_server: launched.process.clone(),
+        desktop_ssh: Some(launched.desktop_ssh.clone()),
     };
     write_record(&paths.record, &record)?;
 
@@ -351,6 +362,7 @@ fn record_matches(record: &ControllerRecord, prepared: &PreparedProject) -> bool
         && record.process_id != 0
         && record.resources.running
         && record.app_server.running
+        && record.desktop_ssh.is_some()
 }
 
 fn spawn_controller(
