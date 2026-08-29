@@ -230,15 +230,6 @@ fn expand_container(value: &Value) -> Result<Value, ConfigurationError> {
     let resources = value
         .pointer("/container/resources")
         .map(|resources| resource_limits(Some(resources)));
-    let image = if let Some(reference) = optional_text(value, "/container/image") {
-        json!({
-            "kind": "image",
-            "reference": reference,
-            "platforms": ["linux/amd64", "linux/arm64"]
-        })
-    } else {
-        json!({"kind": "distribution-default"})
-    };
 
     let mut runtime = json!({
         "user": "developer",
@@ -249,7 +240,7 @@ fn expand_container(value: &Value) -> Result<Value, ConfigurationError> {
     }
 
     Ok(json!({
-        "image": image,
+        "image": {"kind": "distribution-default"},
         "runtime": runtime,
         "tools": [],
         "hooks": {"hooks": [], "edges": []},
@@ -1329,29 +1320,50 @@ radio:
     }
 
     #[test]
-    fn container_resources_are_optional() {
+    fn container_runtime_settings_are_optional() {
         let source = r#"
 schema_version: "1"
 project:
   name: defaults
 workspace:
   mode: local-only
-container:
-  image: ghcr.io/example/project:latest
 "#;
         let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
         assert_eq!(
             document
                 .resolved_value()
-                .pointer("/environment/image/reference")
+                .pointer("/environment/image/kind")
                 .and_then(serde_json::Value::as_str),
-            Some("ghcr.io/example/project:latest")
+            Some("distribution-default")
         );
         assert!(
             document
                 .resolved_value()
                 .pointer("/environment/runtime/resources")
                 .is_none()
+        );
+        assert!(!document.compose_build_enabled());
+    }
+
+    #[test]
+    fn compose_build_is_an_explicit_public_launch_preference() {
+        let source = r#"
+schema_version: "1"
+project:
+  name: compose-build
+workspace:
+  mode: local-only
+container:
+  compose_build: true
+"#;
+        let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+        assert!(document.compose_build_enabled());
+        assert_eq!(
+            document
+                .resolved_value()
+                .pointer("/environment/image/kind")
+                .and_then(serde_json::Value::as_str),
+            Some("distribution-default")
         );
     }
 

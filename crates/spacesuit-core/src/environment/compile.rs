@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
 };
@@ -154,18 +155,31 @@ pub fn bind_project_build_context(
             "the configured build context escapes the selected project",
         ));
     }
+    let dockerfile = configuration
+        .resolved_value()
+        .pointer("/environment/image/dockerfile")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            EnvironmentError::build(
+                "/environment/image/dockerfile",
+                "custom image build requires a Dockerfile",
+            )
+        })?;
     protect_project_configuration_from_build_context(
-        configuration,
         &canonical_project,
         &canonical_context,
+        &canonical_context.join(dockerfile),
     )?;
     BuildContext::bind(configuration, canonical_context).map(Some)
 }
 
-fn protect_project_configuration_from_build_context(
-    configuration: &ConfigurationDocument,
+/// Prevent a credential-bearing project configuration from entering a Docker
+/// build context. Dockerfile-specific ignore rules take precedence over the
+/// context's ordinary `.dockerignore`, matching BuildKit behavior.
+pub fn protect_project_configuration_from_build_context(
     project_root: &Path,
     context_root: &Path,
+    dockerfile: &Path,
 ) -> Result<(), EnvironmentError> {
     let configuration_path = project_root.join(".devcontainer/spacesuit.yaml");
     let Ok(relative_configuration) = configuration_path.strip_prefix(context_root) else {
@@ -181,22 +195,26 @@ fn protect_project_configuration_from_build_context(
                 "the project configuration path cannot be represented safely",
             )
         })?;
-    let dockerfile = configuration
-        .resolved_value()
-        .pointer("/environment/image/dockerfile")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            EnvironmentError::build(
-                "/environment/image/dockerfile",
-                "custom image build requires a Dockerfile",
-            )
-        })?;
-    let dockerfile_ignore = context_root.join(format!("{dockerfile}.dockerignore"));
+    let mut dockerfile_ignore_name = OsString::from(dockerfile.as_os_str());
+    dockerfile_ignore_name.push(".dockerignore");
+    let dockerfile_ignore = PathBuf::from(dockerfile_ignore_name);
     let ignore_path = if dockerfile_ignore.is_file() {
         dockerfile_ignore
     } else {
         context_root.join(".dockerignore")
     };
+    let metadata = fs::symlink_metadata(&ignore_path).map_err(|_| {
+        EnvironmentError::build(
+            "/environment/image/context",
+            "a build context containing .devcontainer/spacesuit.yaml requires an effective Docker ignore file",
+        )
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(EnvironmentError::build(
+            "/environment/image/context",
+            "the effective Docker ignore file must be a regular file",
+        ));
+    }
     let ignore = fs::read_to_string(ignore_path).map_err(|_| {
         EnvironmentError::build(
             "/environment/image/context",

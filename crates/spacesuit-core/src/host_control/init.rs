@@ -13,8 +13,8 @@ use crate::configuration::{ConfigurationDocument, Digest};
 use super::{ErrorCategory, HostControlError, HostControlErrorCode, Id, derived_project_id};
 
 pub const INIT_TEMPLATE_ID: &str = "spacesuit-default";
-pub const INIT_TEMPLATE_VERSION: &str = "8";
-pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/8";
+pub const INIT_TEMPLATE_VERSION: &str = "9";
+pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/9";
 
 const CONFIGURATION_TEMPLATE: &str = r#"schema_version: "1"
 project:
@@ -52,7 +52,10 @@ const DEVCONTAINER_TEMPLATE: &str = r#"{
 
 const COMPOSE_TEMPLATE: &str = r#"services:
   spacesuit:
-    image: ${SPACESUIT_IMAGE:-ghcr.io/littleware/spacesuit:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${SPACESUIT_RESOLVED_IMAGE:-ghcr.io/littleware/spacesuit:latest}
     container_name: ${SPACESUIT_CONTAINER_NAME:?run spacesuit launch first}
     restart: "no"
     network_mode: ${SPACESUIT_NETWORK_MODE:-bridge}
@@ -76,6 +79,14 @@ volumes:
     name: ${SPACESUIT_CODEX_SESSION_VOLUME:?run spacesuit launch first}
 "#;
 
+const DOCKERFILE_TEMPLATE: &str = r#"# Optional project-image customization. Ordinary launch uses the prebuilt image
+# named by spacesuit.compose.yaml and never builds. Set container.compose_build
+# in spacesuit.yaml to build this file only when the project image is missing,
+# or run `spacesuit launch --rebuild` after changing it.
+FROM ghcr.io/littleware/spacesuit:latest
+"#;
+
+const DOCKER_IGNORE_TEMPLATE: &str = "/spacesuit.yaml\n";
 const DEVCONTAINER_IGNORE_TEMPLATE: &str = ".env\nspacesuit.yaml\n";
 
 const REMOTE_WORKSPACE_TEMPLATE: &str = r#"workspace:
@@ -272,7 +283,7 @@ pub struct InitializationFileManifest {
 pub struct InitializationManifest {
     pub template_id: String,
     pub template_version: String,
-    pub files: [InitializationFileManifest; 4],
+    pub files: [InitializationFileManifest; 6],
     pub manifest_digest: Digest,
 }
 
@@ -342,6 +353,11 @@ pub fn preview(input: &InitInput) -> Result<InitializationPreview, HostControlEr
         file_manifest(
             ".devcontainer/spacesuit.compose.yaml",
             COMPOSE_TEMPLATE.to_owned(),
+        )?,
+        file_manifest(".devcontainer/Dockerfile", DOCKERFILE_TEMPLATE.to_owned())?,
+        file_manifest(
+            ".devcontainer/.dockerignore",
+            DOCKER_IGNORE_TEMPLATE.to_owned(),
         )?,
         file_manifest(".devcontainer/devcontainer.json", devcontainer)?,
         file_manifest(
@@ -455,7 +471,14 @@ pub fn apply(
 }
 
 fn validate_preview(preview: &InitializationOperationResult) -> Result<(), HostControlError> {
-    let [configuration, compose, devcontainer, ignore] = &preview.manifest.files;
+    let [
+        configuration,
+        compose,
+        dockerfile,
+        docker_ignore,
+        devcontainer,
+        ignore,
+    ] = &preview.manifest.files;
     let mut expected_devcontainer = DEVCONTAINER_TEMPLATE.to_owned();
     replace_once(
         &mut expected_devcontainer,
@@ -469,6 +492,10 @@ fn validate_preview(preview: &InitializationOperationResult) -> Result<(), HostC
         && configuration.path == ".devcontainer/spacesuit.yaml"
         && compose.path == ".devcontainer/spacesuit.compose.yaml"
         && compose.content == COMPOSE_TEMPLATE
+        && dockerfile.path == ".devcontainer/Dockerfile"
+        && dockerfile.content == DOCKERFILE_TEMPLATE
+        && docker_ignore.path == ".devcontainer/.dockerignore"
+        && docker_ignore.content == DOCKER_IGNORE_TEMPLATE
         && devcontainer.path == ".devcontainer/devcontainer.json"
         && ignore.path == ".devcontainer/.gitignore"
         && ignore.content == DEVCONTAINER_IGNORE_TEMPLATE
@@ -714,9 +741,10 @@ mod tests {
     };
 
     use super::{
-        COMPOSE_TEMPLATE, CONFIGURATION_TEMPLATE, DEVCONTAINER_TEMPLATE, GitRemote, InitBackend,
-        InitBackendProduct, InitInput, InitSource, LOCAL_WORKSPACE_TEMPLATE,
-        REMOTE_WORKSPACE_TEMPLATE, WorkspaceRef, WorkspaceRefKind, apply, preview,
+        COMPOSE_TEMPLATE, CONFIGURATION_TEMPLATE, DEVCONTAINER_TEMPLATE, DOCKER_IGNORE_TEMPLATE,
+        DOCKERFILE_TEMPLATE, GitRemote, InitBackend, InitBackendProduct, InitInput, InitSource,
+        LOCAL_WORKSPACE_TEMPLATE, REMOTE_WORKSPACE_TEMPLATE, WorkspaceRef, WorkspaceRefKind, apply,
+        preview,
     };
 
     fn backend() -> InitBackend {
@@ -742,6 +770,14 @@ mod tests {
         );
         assert_eq!(
             document["manifest"]["files"][2]["contentTemplate"].as_str(),
+            Some(DOCKERFILE_TEMPLATE)
+        );
+        assert_eq!(
+            document["manifest"]["files"][3]["contentTemplate"].as_str(),
+            Some(DOCKER_IGNORE_TEMPLATE)
+        );
+        assert_eq!(
+            document["manifest"]["files"][4]["contentTemplate"].as_str(),
             Some(DEVCONTAINER_TEMPLATE)
         );
         assert_eq!(
@@ -755,7 +791,7 @@ mod tests {
     }
 
     #[test]
-    fn local_preview_is_four_deterministic_schema_valid_files() {
+    fn local_preview_is_six_deterministic_schema_valid_files() {
         let directory = TestDirectory::new();
         let input = InitInput {
             project_root: directory.path().to_owned(),
@@ -766,7 +802,7 @@ mod tests {
         let right = preview(&input).unwrap();
         assert!(left == right);
         assert!(!left.result.applied);
-        assert_eq!(left.result.manifest.files.len(), 4);
+        assert_eq!(left.result.manifest.files.len(), 6);
         assert_eq!(
             left.result.manifest.files[0].path,
             ".devcontainer/spacesuit.yaml"
@@ -777,14 +813,22 @@ mod tests {
         );
         assert_eq!(
             left.result.manifest.files[2].path,
-            ".devcontainer/devcontainer.json"
+            ".devcontainer/Dockerfile"
         );
         assert_eq!(
             left.result.manifest.files[3].path,
+            ".devcontainer/.dockerignore"
+        );
+        assert_eq!(
+            left.result.manifest.files[4].path,
+            ".devcontainer/devcontainer.json"
+        );
+        assert_eq!(
+            left.result.manifest.files[5].path,
             ".devcontainer/.gitignore"
         );
         assert_eq!(
-            left.result.manifest.files[3].content,
+            left.result.manifest.files[5].content,
             ".env\nspacesuit.yaml\n"
         );
         assert!(left.result.manifest.files[0].content.ends_with('\n'));
@@ -796,12 +840,12 @@ mod tests {
         let codex = document.codex_configuration().unwrap();
         assert_eq!(codex["approval_policy"], "never");
         assert_eq!(codex["sandbox_mode"], "danger-full-access");
-        serde_json::from_str::<serde_json::Value>(&left.result.manifest.files[2].content).unwrap();
+        serde_json::from_str::<serde_json::Value>(&left.result.manifest.files[4].content).unwrap();
 
         let value = serde_json::to_value(&left.result).unwrap();
         assert_eq!(value["kind"], "initialization");
         assert!(value.get("environmentId").is_none());
-        assert_eq!(value["manifest"]["files"].as_array().unwrap().len(), 4);
+        assert_eq!(value["manifest"]["files"].as_array().unwrap().len(), 6);
         let decoded: super::InitializationOperationResult = serde_json::from_value(value).unwrap();
         assert!(decoded == left.result);
     }
@@ -841,10 +885,21 @@ mod tests {
         let expected = preview(&input).unwrap();
         let expected_configuration = expected.result.manifest.files[0].content.clone();
         let expected_compose = expected.result.manifest.files[1].content.clone();
-        let expected_devcontainer = expected.result.manifest.files[2].content.clone();
-        let expected_ignore = expected.result.manifest.files[3].content.clone();
+        let expected_dockerfile = expected.result.manifest.files[2].content.clone();
+        let expected_docker_ignore = expected.result.manifest.files[3].content.clone();
+        let expected_devcontainer = expected.result.manifest.files[4].content.clone();
+        let expected_ignore = expected.result.manifest.files[5].content.clone();
         let result = apply(&input, expected).unwrap();
         assert!(result.applied);
+        assert_eq!(
+            fs::read_to_string(directory.path().join(".devcontainer").join("Dockerfile")).unwrap(),
+            expected_dockerfile
+        );
+        assert_eq!(
+            fs::read_to_string(directory.path().join(".devcontainer").join(".dockerignore"))
+                .unwrap(),
+            expected_docker_ignore
+        );
         assert_eq!(
             fs::read_to_string(
                 directory
@@ -902,8 +957,11 @@ mod tests {
         let directory = TestDirectory::new();
         fs::create_dir(directory.path().join(".devcontainer")).unwrap();
         fs::write(
-            directory.path().join(".devcontainer").join("Dockerfile"),
-            "FROM scratch\n",
+            directory
+                .path()
+                .join(".devcontainer")
+                .join("project-note.txt"),
+            "preserve me\n",
         )
         .unwrap();
         let input = InitInput {
@@ -922,8 +980,14 @@ mod tests {
                 .is_file()
         );
         assert_eq!(
-            fs::read_to_string(directory.path().join(".devcontainer").join("Dockerfile")).unwrap(),
-            "FROM scratch\n"
+            fs::read_to_string(
+                directory
+                    .path()
+                    .join(".devcontainer")
+                    .join("project-note.txt")
+            )
+            .unwrap(),
+            "preserve me\n"
         );
     }
 

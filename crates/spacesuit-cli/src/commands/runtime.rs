@@ -28,7 +28,7 @@ use spacesuit_core::{
         RuntimeUserNamespaceConfiguration, StatuslineConfiguration, VerifiedState,
         compile_resolved_plan,
     },
-    environment::{Platform, bind_project_build_context, prepare_environment},
+    environment::{Platform, prepare_environment},
     host_control::{
         AdmissionSupervisor, HostControlError, HostControlErrorCode, Id, Journal, JournalEvent,
         OwnershipProof, ProviderDisposition, TerminalDisposition, WorkloadGate,
@@ -61,15 +61,16 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage,
-    DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope, DockerDesktopSshReady,
-    DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationProvider,
-    DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent,
-    DockerGpuSelection, DockerGpuVendor, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
+    DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
+    DockerComposeProjectImageBuilder, DockerDesktopSshReady, DockerEngineAuthorityRequest,
+    DockerEngineDurability, DockerFoundationProvider, DockerFoundationRequest,
+    DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
+    DockerGpuVendor, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
     DockerHostEngineRequest, DockerHostNamespace, DockerImageResolver, DockerPrivateEnginePlan,
-    DockerPrivateEngineRequest, DockerProduct, DockerProjectImageBuilder, DockerResourceSet,
-    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
-    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, NetworkAdmissionEvidence,
-    RemoveWorkspaceRequest, local_interface_inventory_digest,
+    DockerPrivateEngineRequest, DockerProduct, DockerResourceSet, DockerRuntimeSecurityIntent,
+    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, NetworkAdmissionEvidence, RemoveWorkspaceRequest,
+    local_interface_inventory_digest,
 };
 use zeroize::Zeroizing;
 
@@ -1239,22 +1240,30 @@ pub(crate) fn activate_persistent() -> Result<ActiveDockerEnvironment, CommandEr
 
 fn activate_for_project(project_root: &Path) -> Result<ActiveDockerEnvironment, CommandError> {
     let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
-    activate_for_project_with_configuration(project_root, configuration)
+    activate_for_project_with_configuration(project_root, configuration, false)
 }
 
 pub(crate) fn activate_persistent_for_project_with_configuration(
     project_root: &Path,
     configuration: ConfigurationDocument,
+    rebuild: bool,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
-    activate_for_project_with_configuration(project_root, configuration)
+    activate_for_project_with_configuration(project_root, configuration, rebuild)
 }
 
 fn activate_for_project_with_configuration(
     project_root: &Path,
     configuration: ConfigurationDocument,
+    rebuild: bool,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
     let strong_network_control = configuration.network_control_enabled();
     let codex_auto_update = configuration.codex_auto_update_enabled();
+    let compose_build = configuration.compose_build_enabled();
+    if rebuild && !compose_build {
+        return Err(
+            HostControlError::invalid("--rebuild requires container.compose_build: true").into(),
+        );
+    }
     if strong_network_control && configuration.host_engine_access() == "raw" {
         return Err(HostControlError::invalid(
             "strong network control cannot coexist with a raw host engine endpoint; select host engine deny or the private engine",
@@ -1381,8 +1390,7 @@ fn activate_for_project_with_configuration(
         )
         .into());
     }
-    let build_context = bind_project_build_context(&configuration, &local_project_root)?;
-    let environment = prepare_environment(&configuration, &plan, build_context.as_ref())?;
+    let environment = prepare_environment(&configuration, &plan, None)?;
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
     let store = OperationsStore::for_current_user()?;
@@ -1404,24 +1412,32 @@ fn activate_for_project_with_configuration(
         DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
         DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
     };
-    let image_reference = if environment.uses_distribution_default_image() {
-        Some(compose_default_image_reference(&local_project_root)?)
+    if !environment.uses_distribution_default_image() {
+        return Err(HostControlError::invalid(
+            "the public project contract requires Compose to select the project image",
+        )
+        .into());
+    }
+    let image = if compose_build {
+        let reference = compose_project_image_reference(environment.environment_id());
+        let local = if rebuild {
+            None
+        } else {
+            DockerImageResolver::new(target.clone()).resolve_local(&reference, platform)?
+        };
+        if let Some(image) = local {
+            image
+        } else {
+            DockerComposeProjectImageBuilder::new(target.clone()).build(
+                &local_project_root,
+                &reference,
+                platform,
+            )?
+        }
     } else {
-        environment.image_reference().map(str::to_owned)
-    };
-    let image = if let Some(reference) = image_reference.as_deref() {
-        DockerImageResolver::new(target.clone()).resolve_with_refresh(reference, platform, false)?
-    } else {
-        let context = build_context.as_ref().ok_or_else(|| {
-            HostControlError::invalid("the custom image build has no bound project context")
-        })?;
-        let build_plan = environment.image_build_plan().ok_or_else(|| {
-            HostControlError::invalid("the custom image build has no compiled build plan")
-        })?;
-        DockerProjectImageBuilder::new(target.clone())
-            .build(context, build_plan, platform)?
-            .image()
-            .clone()
+        let reference = compose_default_image_reference(&local_project_root)?;
+        DockerImageResolver::new(target.clone())
+            .resolve_with_refresh(&reference, platform, false)?
     };
     let private_engine_enabled = private_engine_plan.is_some();
     let network_setup = if strong_network_control {
@@ -1675,7 +1691,7 @@ fn compose_default_image_reference(project_root: &Path) -> Result<String, HostCo
         .and_then(serde_yaml_ng::Value::as_str)
         .ok_or_else(|| HostControlError::invalid("the project Compose service has no image"))?;
     let reference = image
-        .strip_prefix("${SPACESUIT_IMAGE:-")
+        .strip_prefix("${SPACESUIT_RESOLVED_IMAGE:-")
         .and_then(|value| value.strip_suffix('}'))
         .unwrap_or(image);
     if reference.is_empty()
@@ -1687,6 +1703,10 @@ fn compose_default_image_reference(project_root: &Path) -> Result<String, HostCo
         ));
     }
     Ok(reference.to_owned())
+}
+
+fn compose_project_image_reference(environment_id: &str) -> String {
+    format!("spacesuit-project:{environment_id}")
 }
 
 /// Reopen the exact accepted environment for a Radio service restart.
@@ -1773,7 +1793,8 @@ pub(crate) fn restore_accepted_radio_environment(
 
     if configuration.network_control_enabled() {
         drop(provider);
-        let mut active = activate_for_project_with_configuration(&project_root, configuration)?;
+        let mut active =
+            activate_for_project_with_configuration(&project_root, configuration, false)?;
         let exact_environment = active.project_id().as_str() == expected_project_id
             && active.resources.environment_id.as_str() == expected_environment_id
             && active.resources.container_ownership.resource_id.as_str()
@@ -3057,7 +3078,6 @@ project:
 workspace:
   mode: local-only
 container:
-  image: example.invalid/spacesuit-test@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   engine:
     host: deny
   gpu:

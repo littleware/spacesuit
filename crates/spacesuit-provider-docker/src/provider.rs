@@ -8700,7 +8700,7 @@ fn publish_compose_environment(
     };
     let values = [
         ("COMPOSE_PROJECT_NAME", expected.container_name.as_str()),
-        ("SPACESUIT_IMAGE", expected.image.as_str()),
+        ("SPACESUIT_RESOLVED_IMAGE", expected.image.as_str()),
         ("SPACESUIT_CONTAINER_NAME", expected.container_name.as_str()),
         ("SPACESUIT_NETWORK_MODE", network_mode),
         ("SPACESUIT_CONTAINER_USER", container_user),

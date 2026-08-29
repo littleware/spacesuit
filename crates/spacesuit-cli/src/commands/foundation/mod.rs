@@ -184,6 +184,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(request.project_root, root);
+        assert!(!request.rebuild);
         assert_eq!(
             Cli::try_parse_from(["spacesuit", "launch"])
                 .unwrap()
@@ -192,6 +193,16 @@ mod tests {
                 .project_root,
             PathBuf::from(".")
         );
+    }
+
+    #[test]
+    fn launch_rebuild_is_an_explicit_one_shot_switch() {
+        let request = Cli::try_parse_from(["spacesuit", "launch", "--rebuild"])
+            .unwrap()
+            .into_launch_request()
+            .unwrap();
+
+        assert!(request.rebuild);
     }
 
     #[test]

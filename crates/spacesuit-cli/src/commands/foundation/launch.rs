@@ -23,6 +23,10 @@ pub struct LaunchCommand {
     )]
     project_root: PathBuf,
 
+    /// Rebuild the Compose project image once before launching.
+    #[arg(long)]
+    rebuild: bool,
+
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
 }
@@ -31,6 +35,7 @@ pub struct LaunchCommand {
 pub struct LaunchRequest {
     pub project_root: PathBuf,
     pub overrides: ProjectConfigurationOverrides,
+    pub rebuild: bool,
 }
 
 #[derive(Serialize)]
@@ -73,6 +78,7 @@ impl LaunchCommand {
         LaunchRequest {
             project_root: self.project_root,
             overrides,
+            rebuild: self.rebuild,
         }
     }
 
@@ -80,7 +86,7 @@ impl LaunchCommand {
         let request = self.normalize();
         let prepared = prepare_project(&request.project_root, &request.overrides)?;
         if prepared.configuration.network_control_enabled() {
-            let controller = controller::ensure(&prepared, &request.overrides)?;
+            let controller = controller::ensure(&prepared, &request.overrides, request.rebuild)?;
             return render_launch_result(
                 controller.resources(),
                 controller.runtime(),
@@ -89,7 +95,7 @@ impl LaunchCommand {
                 controller.codex_update().cloned(),
             );
         }
-        let launched = activate_prepared_project(prepared)?;
+        let launched = activate_prepared_project(prepared, request.rebuild)?;
         let codex_update = launched.active.codex_update_result().cloned();
         render_launch_result(
             &launched.active.resources,
@@ -158,6 +164,7 @@ pub(crate) fn prepare_project(
 
 pub(crate) fn activate_prepared_project(
     prepared: PreparedProject,
+    rebuild: bool,
 ) -> Result<LaunchedProject, CommandError> {
     let project = prepared.configuration.project_id().to_owned();
     std::env::set_current_dir(&prepared.canonical_root)
@@ -165,6 +172,7 @@ pub(crate) fn activate_prepared_project(
     let mut active = runtime::activate_persistent_for_project_with_configuration(
         &prepared.canonical_root,
         prepared.configuration,
+        rebuild,
     )?;
     let runtime = active.activate_codex_runtime()?;
     let process = active.start_app_server(runtime.runtime_digest.clone())?;

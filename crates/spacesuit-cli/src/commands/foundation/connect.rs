@@ -73,7 +73,7 @@ impl ConnectCommand {
             &request.codex_arguments,
         )?;
         if prepared.configuration.network_control_enabled() {
-            let controller = controller::ensure(&prepared, &request.overrides)?;
+            let controller = controller::ensure(&prepared, &request.overrides, false)?;
             let exit = run_native_remote_client(
                 &native.path,
                 controller.remote_endpoint(),
@@ -88,7 +88,7 @@ impl ConnectCommand {
         }
 
         let host_workspace = prepared.canonical_root.clone();
-        let mut launched = activate_prepared_project(prepared)?;
+        let mut launched = activate_prepared_project(prepared, false)?;
         let tunnel = RemoteTunnel::start(
             launched.active.take_session_provider(),
             launched.active.resources.clone(),

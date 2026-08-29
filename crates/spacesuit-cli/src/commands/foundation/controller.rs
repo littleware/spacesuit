@@ -39,6 +39,9 @@ pub(crate) struct NetworkControllerCommand {
     #[arg(long, value_parser = super::super::native_path::parse)]
     project_root: PathBuf,
 
+    #[arg(long)]
+    rebuild: bool,
+
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
 }
@@ -53,7 +56,7 @@ impl NetworkControllerCommand {
             )
             .into());
         }
-        run_controller(prepared)
+        run_controller(prepared, self.rebuild)
     }
 }
 
@@ -157,13 +160,15 @@ struct ControllerPaths {
 pub(crate) fn ensure(
     prepared: &PreparedProject,
     overrides: &ProjectConfigurationOverrides,
+    rebuild: bool,
 ) -> Result<ControllerHandle, CommandError> {
     let paths = controller_paths(&prepared.canonical_root)?;
     ensure_private_directory(&paths.root)?;
     let _lock = acquire_lock(&paths.lock)?;
 
     if let Some(record) = read_record(&paths.record)? {
-        if record_matches(&record, prepared)
+        if !rebuild
+            && record_matches(&record, prepared)
             && send_control(
                 &record,
                 ControlRequest {
@@ -186,7 +191,7 @@ pub(crate) fn ensure(
         remove_regular_file_if_present(&paths.record)?;
     }
 
-    spawn_controller(&prepared.canonical_root, overrides)?;
+    spawn_controller(&prepared.canonical_root, overrides, rebuild)?;
     let deadline = Instant::now() + CONTROLLER_START_TIMEOUT;
     while Instant::now() < deadline {
         if let Some(record) = read_record(&paths.record)?
@@ -207,12 +212,12 @@ pub(crate) fn ensure(
     Err(HostControlError::backend_failure(true).into())
 }
 
-fn run_controller(prepared: PreparedProject) -> Result<(), CommandError> {
+fn run_controller(prepared: PreparedProject, rebuild: bool) -> Result<(), CommandError> {
     let paths = controller_paths(&prepared.canonical_root)?;
     ensure_private_directory(&paths.root)?;
     let configuration_digest = prepared.configuration.configuration_digest().clone();
     let canonical_root = prepared.canonical_root.clone();
-    let mut launched = activate_prepared_project(prepared)?;
+    let mut launched = activate_prepared_project(prepared, rebuild)?;
     let tunnel = RemoteTunnel::start(
         launched.active.take_session_provider(),
         launched.active.resources.clone(),
@@ -376,6 +381,7 @@ fn record_matches(record: &ControllerRecord, prepared: &PreparedProject) -> bool
 fn spawn_controller(
     project_root: &Path,
     overrides: &ProjectConfigurationOverrides,
+    rebuild: bool,
 ) -> Result<u32, CommandError> {
     let executable = std::env::current_exe()
         .map_err(|_| HostControlError::invalid("the Spacesuit executable is unavailable"))?;
@@ -384,6 +390,9 @@ fn spawn_controller(
         OsString::from("--project-root"),
         project_root.as_os_str().to_owned(),
     ];
+    if rebuild {
+        arguments.push(OsString::from("--rebuild"));
+    }
     if let Some(path) = &overrides.overlay_path {
         arguments.push(OsString::from("--config-overlay"));
         arguments.push(path.as_os_str().to_owned());

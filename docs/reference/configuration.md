@@ -39,19 +39,21 @@ and workspace identities, even when they use the same repository.
 
 ## Container and Dev Containers
 
-`container` is optional. Omission selects the installation's documented
-default image channel and ordinary resource, host-engine, and GPU behavior. A
-project can instead select one compatible prebuilt `container.image`, apply
-optional resource limits, and configure `container.engine` or `container.gpu`.
-Project configuration cannot name a build context, Dockerfile, runtime user,
-native host runtime, or Codex version. A project Dockerfile is consumed only by a
-separate explicit image-build operation; ordinary launch never builds it.
+`container` is optional. The `image` entry in
+`.devcontainer/spacesuit.compose.yaml` is the sole project-image selection for
+both Spacesuit and VS Code. Ordinary launch inspects the local image, pulls it
+only when absent, resolves its immutable ID, and never builds. Set optional
+`container.compose_build: true` to build the Compose `spacesuit` service only
+when its derived local project image is absent; `spacesuit launch --rebuild`
+forces one such rebuild after a Dockerfile change. Optional resource limits,
+`container.engine`, and `container.gpu` remain independent runtime settings.
 
-`spacesuit init` creates `.devcontainer/spacesuit.yaml` and
-`.devcontainer/devcontainer.json`. VS Code's native **Dev Containers: Reopen in
-Container** path invokes `spacesuit launch` and attaches to the same managed
-environment used by the CLI, Desktop, and Radio; it does not create a parallel
-development container.
+`spacesuit init` creates the project configuration, Compose service,
+Dockerfile, Docker ignore, Dev Containers adapter, and local gitignore under
+`.devcontainer/`. VS Code's native **Dev Containers: Reopen in Container** path
+invokes `spacesuit launch` and attaches to the same managed environment used by
+the CLI, Desktop, and Radio; it does not independently build or create a
+parallel development container.
 
 ## Agents
 

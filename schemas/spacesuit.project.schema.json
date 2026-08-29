@@ -93,12 +93,15 @@
         "storage_bytes": { "type": "integer", "minimum": 1 }
       }
     },
-    "image": { "$ref": "#/$defs/non_empty" },
     "container": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "image": { "$ref": "#/$defs/image" },
+        "compose_build": {
+          "type": "boolean",
+          "default": false,
+          "description": "Build the Compose spacesuit service image only when its derived local image is missing. Ordinary launch never builds; launch --rebuild is the explicit forced rebuild."
+        },
         "resources": { "$ref": "#/$defs/resources" },
         "engine": { "$ref": "#/$defs/engine" },
         "gpu": { "$ref": "#/$defs/gpu" }

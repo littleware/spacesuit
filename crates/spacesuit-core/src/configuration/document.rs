@@ -356,6 +356,17 @@ impl ConfigurationDocument {
             .unwrap_or(false)
     }
 
+    /// Whether the owner permits a missing project image to be built from the
+    /// Compose service. This public launch preference is intentionally not
+    /// projected into the backend-neutral environment plan.
+    #[must_use]
+    pub fn compose_build_enabled(&self) -> bool {
+        self.authored_value
+            .pointer("/container/compose_build")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
     /// Status presentation selected for Spacesuit-owned native CLI and Radio clients.
     #[must_use]
     pub fn codex_statusline(&self) -> Option<StatuslineConfiguration> {
