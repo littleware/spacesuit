@@ -1142,6 +1142,7 @@ fn activate_for_project_with_configuration(
         mounts: projection_mounts,
         environment: projection_environment,
         files: projection_files,
+        context_injection,
         mut forwarded_secrets,
         authentication,
     } = prepare_projection_set_with_git_contexts_and_manager(
@@ -1412,6 +1413,9 @@ fn activate_for_project_with_configuration(
         };
     provider
         .publish_projection_files(&resources, projection_files)
+        .map_err(provider_failure)?;
+    provider
+        .publish_context_injection(&resources, context_injection)
         .map_err(provider_failure)?;
 
     let prior_authentication_source_version = prior_operation_record

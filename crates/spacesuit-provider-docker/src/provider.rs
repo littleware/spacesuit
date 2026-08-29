@@ -42,9 +42,9 @@ use spacesuit_core::{
         SupervisedTermination, SupervisionLimits, supervise_child,
     },
     projections::{
-        AuthenticationMaterialization, AuthenticationSnapshot, MaterializationReceipt,
-        OpaqueHandle, ProjectionEnvironment, ProjectionFile, ProjectionMount, RefreshDecision,
-        SecretBytes,
+        AuthenticationMaterialization, AuthenticationSnapshot, ContextInjectionFile,
+        MaterializationReceipt, OpaqueHandle, ProjectionEnvironment, ProjectionFile,
+        ProjectionMount, RefreshDecision, SecretBytes,
     },
     workspace::{
         ExportDestinationKind, GitRemoteKind, PreparedWorkspace, RefSource, RemoteRefResolution,
@@ -121,32 +121,12 @@ const PRIVATE_ENGINE_ENVIRONMENT: &str =
 const POLICY_RESOLVER_ADDRESS: &str = "198.19.0.53";
 const OWNED_NETWORK_SUBNET_ATTEMPTS: u16 = 64;
 const ADMISSION_SUPERVISOR_PATH: &str = "/usr/local/bin/spacesuit-admission-supervisor";
+const CONTEXT_INJECTOR_PATH: &str = "/usr/local/bin/spacesuit-context-injector";
 const ADMISSION_SUPERVISOR_STATUS: &str = "/run/spacesuit/admission-supervisor";
 const ADMISSION_HEARTBEAT: Duration = Duration::from_millis(500);
 const ADMISSION_OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_PROJECTION_BATCH_FILES: usize = 128;
 const MAX_PROJECTION_BATCH_CONTENT_BYTES: usize = 8 * 1024 * 1024;
-const PROJECT_INSTRUCTION_TARGETS: [&str; 2] =
-    ["/workspace/AGENTS.md", "/workspace/SPACESUIT_PROJECT.md"];
-const EXCLUDE_GENERATED_PROJECT_INSTRUCTIONS_SCRIPT: &str = r#"set -eu
-git_dir=$(git -C /workspace rev-parse --absolute-git-dir)
-test "$git_dir" = /workspace/.git
-info=$git_dir/info
-exclude=$info/exclude
-test ! -L "$git_dir"
-test ! -L "$info"
-mkdir -p -- "$info"
-test -d "$info"
-test ! -L "$exclude"
-touch -- "$exclude"
-test -f "$exclude"
-for file in AGENTS.md SPACESUIT_PROJECT.md; do
-    if test -f "/workspace/$file" && ! git -C /workspace ls-files --error-unmatch -- "$file" >/dev/null 2>&1; then
-        pattern=/$file
-        grep --fixed-strings --line-regexp --quiet -- "$pattern" "$exclude" || printf '%s\n' "$pattern" >> "$exclude"
-    fi
-done
-"#;
 const DESKTOP_SSH_FILE_PUBLISH_SCRIPT: &str = r#"set -eu
 target=$1
 mode=$2
@@ -338,6 +318,17 @@ struct PublishedProjection {
     target_claim_id_digest: Digest,
     target_path: String,
     source_version: spacesuit_core::projections::SourceVersion,
+}
+
+struct PendingContextPublication {
+    projection_id: Id,
+    source_identity: Digest,
+    source_version: spacesuit_core::projections::SourceVersion,
+}
+
+struct ContextAssignment {
+    source_identity: Digest,
+    target: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2085,9 +2076,6 @@ impl DockerFoundationProvider {
         if files.is_empty() {
             return Ok(Vec::new());
         }
-        let publishes_project_instructions = files
-            .iter()
-            .any(|file| PROJECT_INSTRUCTION_TARGETS.contains(&file.target_path()));
         let resources = self.running_owned_resources(recorded)?;
         if !self.require_network_admission(&resources)? {
             return Err(provider_contract());
@@ -2126,9 +2114,6 @@ impl DockerFoundationProvider {
         if !batch.is_empty() {
             receipts.extend(self.publish_projection_batch_owned(&resources, batch)?);
         }
-        if publishes_project_instructions {
-            self.exclude_generated_project_instructions(&resources)?;
-        }
         Ok(receipts)
     }
 
@@ -2139,36 +2124,108 @@ impl DockerFoundationProvider {
         recorded: &DockerResourceSet,
         file: ProjectionFile,
     ) -> Result<MaterializationReceipt, ProviderFailure> {
-        let publishes_project_instructions =
-            PROJECT_INSTRUCTION_TARGETS.contains(&file.target_path());
         let resources = self.running_owned_resources(recorded)?;
         if !self.require_network_admission(&resources)? {
             return Err(provider_contract());
         }
-        let receipt = self.publish_projection_file_owned(&resources, file)?;
-        if publishes_project_instructions {
-            self.exclude_generated_project_instructions(&resources)?;
-        }
-        Ok(receipt)
+        self.publish_projection_file_owned(&resources, file)
     }
 
-    fn exclude_generated_project_instructions(
+    /// Materialize the ordered project context view in the running workspace.
+    /// The in-image Rust helper owns collision checks, atomic reservation, Git
+    /// isolation, idempotent repair, and ownership-safe cleanup.
+    pub fn publish_context_injection(
         &mut self,
-        resources: &DockerResourceSet,
-    ) -> Result<(), ProviderFailure> {
+        recorded: &DockerResourceSet,
+        files: Vec<ContextInjectionFile>,
+    ) -> Result<Vec<MaterializationReceipt>, ProviderFailure> {
+        if files.len() > 64
+            || files
+                .iter()
+                .map(ContextInjectionFile::content_len)
+                .sum::<usize>()
+                > 32 * 1024 * 1024
+        {
+            return Err(provider_contract());
+        }
+        let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
+
+        let mut input = Zeroizing::new(Vec::new());
+        input.extend_from_slice(b"SPCTX01\0");
+        append_context_u32(&mut input, files.len())?;
+        let mut pending = Vec::with_capacity(files.len());
+        for file in files {
+            let (
+                projection_id,
+                source_identity,
+                preferred_name,
+                source_version,
+                integrity_digest,
+                content,
+            ) = file.into_parts();
+            let key = source_identity
+                .as_str()
+                .strip_prefix("sha256:")
+                .filter(|value| valid_lower_hex(value, 64))
+                .ok_or_else(provider_contract)?;
+            if !safe_context_preferred_name(&preferred_name)
+                || !integrity_digest
+                    .as_str()
+                    .strip_prefix("sha256:")
+                    .is_some_and(|value| valid_lower_hex(value, 64))
+            {
+                return Err(provider_contract());
+            }
+            append_context_text(&mut input, key)?;
+            append_context_text(&mut input, &preferred_name)?;
+            append_context_u32(&mut input, content.len())?;
+            content.expose(|bytes| input.extend_from_slice(bytes));
+            pending.push(PendingContextPublication {
+                projection_id,
+                source_identity,
+                source_version,
+            });
+        }
+
         let arguments = strings([
             "container",
             "exec",
+            "--interactive",
             "--user",
             resources.runtime_user.as_str(),
             "--workdir",
             WORKSPACE_PATH,
             resources.container_name.as_str(),
-            "/bin/sh",
-            "-c",
-            EXCLUDE_GENERATED_PROJECT_INSTRUCTIONS_SCRIPT,
+            CONTEXT_INJECTOR_PATH,
+            WORKSPACE_PATH,
         ]);
-        self.successful_docker(arguments, true).map(|_| ())
+        let secret = SecretBytes::new_zeroizing(input).map_err(|_| provider_contract())?;
+        let output = self.successful_docker_with_secret(arguments, secret)?;
+        let assigned = parse_context_assignments(&output.stdout, pending.len())?;
+        pending
+            .into_iter()
+            .zip(assigned)
+            .map(|(publication, assignment)| {
+                if publication.source_identity != assignment.source_identity {
+                    return Err(provider_contract());
+                }
+                projection_receipt(
+                    &resources,
+                    PublishedProjection {
+                        projection_id: publication.projection_id,
+                        target_claim_id_digest: Digest::of_text(&format!(
+                            "context-injection:{}:{}",
+                            resources.workspace_id, assignment.source_identity
+                        )),
+                        target_path: format!("{WORKSPACE_PATH}/{}", assignment.target),
+                        source_version: publication.source_version,
+                    },
+                )
+            })
+            .collect()
     }
 
     fn publish_projection_batch_owned(
@@ -9444,6 +9501,74 @@ fn parse_result_file_stat(bytes: &[u8]) -> Result<DockerResultFileStat, Provider
     })
 }
 
+fn append_context_u32(output: &mut Vec<u8>, value: usize) -> Result<(), ProviderFailure> {
+    let value = u32::try_from(value).map_err(|_| provider_contract())?;
+    output.extend_from_slice(&value.to_be_bytes());
+    Ok(())
+}
+
+fn append_context_text(output: &mut Vec<u8>, value: &str) -> Result<(), ProviderFailure> {
+    append_context_u32(output, value.len())?;
+    output.extend_from_slice(value.as_bytes());
+    Ok(())
+}
+
+fn parse_context_assignments(
+    bytes: &[u8],
+    expected: usize,
+) -> Result<Vec<ContextAssignment>, ProviderFailure> {
+    if expected == 0 {
+        return if trim_ascii(bytes).is_empty() {
+            Ok(Vec::new())
+        } else {
+            Err(provider_contract())
+        };
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| provider_contract())?;
+    let mut assignments = Vec::with_capacity(expected);
+    let mut keys = BTreeSet::new();
+    let mut targets = BTreeSet::new();
+    for line in text.lines() {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        if fields.len() != 3
+            || !valid_lower_hex(fields[0], 64)
+            || !safe_context_preferred_name(fields[1])
+            || !(valid_lower_hex(fields[2], 40) || valid_lower_hex(fields[2], 64))
+            || !keys.insert(fields[0])
+            || !targets.insert(fields[1])
+        {
+            return Err(provider_contract());
+        }
+        assignments.push(ContextAssignment {
+            source_identity: Digest::try_from(format!("sha256:{}", fields[0]))
+                .map_err(|_| provider_contract())?,
+            target: fields[1].to_owned(),
+        });
+    }
+    if assignments.len() == expected {
+        Ok(assignments)
+    } else {
+        Err(provider_contract())
+    }
+}
+
+fn safe_context_preferred_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 240
+        && !value.starts_with('.')
+        && !matches!(value, "." | "..")
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn valid_lower_hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 fn strings<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     values.into_iter().map(str::to_owned).collect()
 }
@@ -10375,8 +10500,9 @@ mod tests {
         ContainerNetworkSettings, ContainerObservation, ContainerState, DockerFoundationProvider,
         ExpectedWorkspace, ObservedAppServer, RequestMetadata, VolumeObservation, codex_home_path,
         dev_container_attach_matches, docker_host_path_argument, parse_app_servers,
-        parse_default_remote_resolution, parse_explicit_remote_resolution, parse_result_file_stat,
-        parse_result_names, parse_snapshotter, radio_result_child_path, radio_result_path,
+        parse_context_assignments, parse_default_remote_resolution,
+        parse_explicit_remote_resolution, parse_result_file_stat, parse_result_names,
+        parse_snapshotter, radio_result_child_path, radio_result_path,
         recorded_dev_container_attach_matches, remote_ref_name, same_engine_platform,
     };
 
@@ -10407,6 +10533,31 @@ mod tests {
         .unwrap();
         assert_eq!(stat.byte_length, 12);
         assert_eq!(stat.mode & 0o170000, 0o100000);
+    }
+
+    #[test]
+    fn context_assignment_output_is_ordered_and_closed() {
+        let first = "a".repeat(64);
+        let second = "b".repeat(64);
+        let output = format!(
+            "{first}\tPROJECT-{}.md\t{}\n{second}\tSECURITY-{}.md\t{}\n",
+            "1".repeat(32),
+            "c".repeat(40),
+            "2".repeat(32),
+            "d".repeat(40),
+        );
+        let assignments = parse_context_assignments(output.as_bytes(), 2).unwrap();
+        assert_eq!(assignments.len(), 2);
+        assert_eq!(
+            assignments[0].source_identity.as_str(),
+            format!("sha256:{first}")
+        );
+        assert_eq!(
+            assignments[1].target,
+            format!("SECURITY-{}.md", "2".repeat(32))
+        );
+        assert!(parse_context_assignments(output.as_bytes(), 1).is_err());
+        assert!(parse_context_assignments(b"not-closed\n", 1).is_err());
     }
 
     #[test]

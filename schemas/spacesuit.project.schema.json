@@ -169,6 +169,7 @@
             "enabled": { "type": "boolean", "default": true },
             "files": {
               "type": "array",
+              "maxItems": 64,
               "items": { "$ref": "#/$defs/relative_path" },
               "uniqueItems": true
             }

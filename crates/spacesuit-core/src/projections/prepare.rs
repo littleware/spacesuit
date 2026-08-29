@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::{
-    AuthenticationWarning, BoundGitContext, ForwardedSecret, PreparedGitContext,
-    PreparedProjectionSet, ProjectionDescriptor, ProjectionEnvironment, ProjectionError,
-    ProjectionFile, ProjectionManifest, ProjectionMount, ProjectionTargetMechanism, SecretBytes,
-    SourceVersion,
+    AuthenticationWarning, BoundGitContext, ContextInjectionFile, ForwardedSecret,
+    PreparedGitContext, PreparedProjectionSet, ProjectionDescriptor, ProjectionEnvironment,
+    ProjectionError, ProjectionFile, ProjectionManifest, ProjectionMount,
+    ProjectionTargetMechanism, SecretBytes, SourceVersion,
     contract::{PreparedGitContextFile, ProjectionDeclaration},
     kubeconfig::{KUBECONFIG_PROJECTION_ID, transform as transform_kubeconfig},
     source::{read_stable, read_stable_allow_empty},
@@ -25,9 +25,7 @@ use crate::{
 const MAX_CONTEXT_FILES: usize = 10_000;
 const MAX_CONTEXT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_ENVIRONMENT_BYTES: usize = 1024 * 1024;
-const PROJECT_INSTRUCTIONS_PATH: &str = "/workspace/SPACESUIT_PROJECT.md";
-const ROOT_INSTRUCTIONS_PATH: &str = "/workspace/AGENTS.md";
-const PROJECT_INSTRUCTIONS_REFERENCE: &str = "Read and follow [SPACESUIT_PROJECT.md](SPACESUIT_PROJECT.md) before the remaining repository instructions.";
+const MAX_CONTEXT_INJECTION_FILES: usize = 64;
 
 /// Host-owned adapter for an explicitly configured secret manager. The
 /// projection layer supplies only opaque manager and entry identifiers.
@@ -286,6 +284,7 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
     let mut mounts = Vec::new();
     let mut environment = Vec::new();
     let mut files = Vec::new();
+    let mut context_injection = Vec::new();
     let mut forwarded_secrets = Vec::new();
     let mut substitution_values = BTreeMap::<String, Zeroizing<String>>::new();
 
@@ -374,6 +373,9 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
             ProjectionDeclaration::CodexConfiguration(value) => {
                 prepare_codex_configuration(&value, &runtime_user, &descriptors, &mut files)?
             }
+            ProjectionDeclaration::SpacesuitContext(value) => {
+                prepare_spacesuit_context(&value, &project_root, &mut context_injection)?
+            }
             ProjectionDeclaration::Environment(_)
             | ProjectionDeclaration::Context(_)
             | ProjectionDeclaration::Secret(_) => {}
@@ -386,7 +388,6 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
         ));
     }
 
-    compose_project_instructions(&mut files)?;
     mounts.sort_by(|left, right| left.target_path.cmp(&right.target_path));
     environment.sort_by(|left, right| left.name.cmp(&right.name));
     files.sort_by(|left, right| left.target_path.cmp(&right.target_path));
@@ -394,6 +395,7 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
         mounts,
         environment,
         files,
+        context_injection,
         forwarded_secrets,
         authentication,
     })
@@ -624,38 +626,62 @@ pub fn prepare_git_context_checkout(
     })
 }
 
-fn compose_project_instructions(files: &mut [ProjectionFile]) -> Result<(), ProjectionError> {
-    if !files
-        .iter()
-        .any(|file| file.target_path == PROJECT_INSTRUCTIONS_PATH)
-    {
-        return Ok(());
+fn prepare_spacesuit_context(
+    declaration: &Value,
+    project_root: &Path,
+    output: &mut Vec<ContextInjectionFile>,
+) -> Result<(), ProjectionError> {
+    if output.len() >= MAX_CONTEXT_INJECTION_FILES {
+        return Err(ProjectionError::contract(
+            "too many context injection sources are selected",
+        ));
     }
-    let root = files
-        .iter_mut()
-        .find(|file| file.target_path == ROOT_INSTRUCTIONS_PATH)
-        .ok_or_else(|| {
-            ProjectionError::target(
-                "project instructions require one declared root AGENTS.md projection",
-            )
-        })?;
-    let reference_state = root.content.expose(|bytes| {
-        std::str::from_utf8(bytes)
-            .is_ok_and(|text| text.starts_with(PROJECT_INSTRUCTIONS_REFERENCE))
-    });
-    if reference_state {
-        return Ok(());
+    let source = declaration
+        .get("source")
+        .ok_or_else(|| ProjectionError::contract("a context injection source is absent"))?;
+    if text(source, "base")? != "project" {
+        return Err(ProjectionError::context(
+            "a context injection source must be project-relative",
+        ));
     }
-    let content = root.content.expose(|bytes| {
-        let mut value =
-            Zeroizing::new(format!("{PROJECT_INSTRUCTIONS_REFERENCE}\n\n").into_bytes());
-        value.extend_from_slice(bytes);
-        value
+    let path = resolve_host_path(source, project_root, true)?
+        .expect("a required context injection source is present");
+    let preferred_name = safe_context_name(&path)?;
+    let content = read_stable_allow_empty(&path).map_err(map_source_warning)?;
+    let integrity_digest = content.expose(Digest::of_bytes);
+    output.push(ContextInjectionFile {
+        projection_id: Id::new(text(declaration, "id")?)
+            .map_err(|_| ProjectionError::contract("a projection identifier is invalid"))?,
+        source_identity: Digest::of_json(source)
+            .map_err(|_| ProjectionError::contract("a context source is not canonical"))?,
+        preferred_name,
+        source_version: SourceVersion::random()?,
+        integrity_digest,
+        content,
     });
-    root.content = SecretBytes::from_zeroizing(content);
-    root.source_version = SourceVersion::random()?;
-    root.integrity_digest = root.content.expose(Digest::of_bytes);
     Ok(())
+}
+
+fn safe_context_name(path: &Path) -> Result<String, ProjectionError> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| ProjectionError::context("a context source name is not portable"))?;
+    let mut safe = String::with_capacity(name.len().min(96));
+    for character in name.chars() {
+        if safe.len() >= 96 {
+            break;
+        }
+        if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
+            safe.push(character);
+        } else {
+            safe.push('_');
+        }
+    }
+    if safe.is_empty() || safe == "." || safe == ".." || safe.starts_with('.') {
+        safe = "SPACESUIT_CONTEXT.md".to_owned();
+    }
+    Ok(safe)
 }
 
 fn prepare_environment_value(
@@ -1821,9 +1847,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        PROJECT_INSTRUCTIONS_PATH, PROJECT_INSTRUCTIONS_REFERENCE, ProjectionDeclaration,
-        ROOT_INSTRUCTIONS_PATH, compose_project_instructions, managed_codex_configuration,
-        prepare_generated_projection_files, prepare_git_context_checkout, push_file, render_toml,
+        ProjectionDeclaration, managed_codex_configuration, prepare_generated_projection_files,
+        prepare_git_context_checkout, prepare_spacesuit_context, render_toml,
         resolve_ssh_material_from_declaration, wildcard_matches,
     };
     use crate::{
@@ -1831,7 +1856,7 @@ mod tests {
         host_control::test_support::TestDirectory,
         projections::{
             ProjectionDescriptor, ProjectionManifest, ProjectionSourceKind,
-            ProjectionTargetMechanism, SecretBytes,
+            ProjectionTargetMechanism,
         },
     };
 
@@ -2053,54 +2078,41 @@ mod tests {
     }
 
     #[test]
-    fn project_instructions_are_referenced_first_without_replacing_authored_content() {
-        let authored = b"# Repository rules\n\nKeep this content.\n";
-        let mut files = Vec::new();
-        push_file(
-            "root-instructions",
-            Digest::of_text("root-claim"),
-            ROOT_INSTRUCTIONS_PATH.to_owned(),
-            0o644,
-            SecretBytes::new(authored.to_vec()).unwrap(),
-            &mut files,
-        )
-        .unwrap();
-        push_file(
-            "project-instructions",
-            Digest::of_text("project-claim"),
-            PROJECT_INSTRUCTIONS_PATH.to_owned(),
-            0o644,
-            SecretBytes::new(b"# Project\n".to_vec()).unwrap(),
-            &mut files,
-        )
-        .unwrap();
+    fn spacesuit_context_prepares_ordered_target_free_payloads() {
+        let root = TestDirectory::new();
+        let context = root.path().join(".devcontainer");
+        fs::create_dir_all(&context).unwrap();
+        fs::write(context.join("SPACESUIT_PROJECT.md"), b"# Project\n").unwrap();
+        fs::write(context.join("SECURITY NOTES.md"), b"# Security\n").unwrap();
+        let mut output = Vec::new();
 
-        compose_project_instructions(&mut files).unwrap();
+        for (index, name) in ["SPACESUIT_PROJECT.md", "SECURITY NOTES.md"]
+            .into_iter()
+            .enumerate()
+        {
+            prepare_spacesuit_context(
+                &json!({
+                    "id": format!("spacesuit-context-{index}"),
+                    "source": {
+                        "base": "project",
+                        "path": format!(".devcontainer/{name}")
+                    }
+                }),
+                root.path(),
+                &mut output,
+            )
+            .unwrap();
+        }
 
-        let root = files
-            .iter()
-            .find(|file| file.target_path == ROOT_INSTRUCTIONS_PATH)
-            .unwrap();
-        root.content.expose(|bytes| {
-            let text = std::str::from_utf8(bytes).unwrap();
-            assert!(text.starts_with(PROJECT_INSTRUCTIONS_REFERENCE));
-            assert!(text.ends_with(std::str::from_utf8(authored).unwrap()));
-        });
-        let first_version = root.source_version.clone();
-        compose_project_instructions(&mut files).unwrap();
-        let root = files
-            .iter()
-            .find(|file| file.target_path == ROOT_INSTRUCTIONS_PATH)
-            .unwrap();
-        assert_eq!(root.source_version, first_version);
-        root.content.expose(|bytes| {
-            assert_eq!(
-                std::str::from_utf8(bytes)
-                    .unwrap()
-                    .matches(PROJECT_INSTRUCTIONS_REFERENCE)
-                    .count(),
-                1
-            );
-        });
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0].preferred_name(), "SPACESUIT_PROJECT.md");
+        assert_eq!(output[1].preferred_name(), "SECURITY_NOTES.md");
+        assert_ne!(output[0].source_identity(), output[1].source_identity());
+        output[0]
+            .content
+            .expose(|bytes| assert_eq!(bytes, b"# Project\n"));
+        output[1]
+            .content
+            .expose(|bytes| assert_eq!(bytes, b"# Security\n"));
     }
 }

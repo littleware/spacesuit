@@ -13,11 +13,11 @@ pub use compile::{
 pub use contract::{
     AuthenticationCapture, AuthenticationIntent, AuthenticationMaterialization,
     AuthenticationSnapshot, AuthenticationWarning, BoundGitContext, CodexAuthenticationMode,
-    ForwardedSecret, MaterializationReceipt, OpaqueHandle, PreparedGitContext,
-    PreparedProjectionSet, ProjectionDescriptor, ProjectionEnvironment, ProjectionError,
-    ProjectionErrorCode, ProjectionFile, ProjectionManifest, ProjectionMount, ProjectionSourceKind,
-    ProjectionTargetMechanism, RefreshAction, RefreshDecision, RefreshWarning, SecretBytes,
-    SourceState, SourceVersion,
+    ContextInjectionFile, ForwardedSecret, MaterializationReceipt, OpaqueHandle,
+    PreparedGitContext, PreparedProjectionSet, ProjectionDescriptor, ProjectionEnvironment,
+    ProjectionError, ProjectionErrorCode, ProjectionFile, ProjectionManifest, ProjectionMount,
+    ProjectionSourceKind, ProjectionTargetMechanism, RefreshAction, RefreshDecision,
+    RefreshWarning, SecretBytes, SourceState, SourceVersion,
 };
 pub use prepare::{
     ConfiguredSecretManager, configured_git_context_declarations,

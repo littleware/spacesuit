@@ -3,10 +3,14 @@
 FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS supervisor-builder
 
 COPY admission-supervisor.rs /src/admission-supervisor.rs
+COPY context-injector.rs /src/context-injector.rs
 
 RUN rustc --edition=2024 -C opt-level=s -C strip=symbols -C panic=abort \
         /src/admission-supervisor.rs \
-        -o /spacesuit-admission-supervisor
+        -o /spacesuit-admission-supervisor \
+    && rustc --edition=2024 -C opt-level=s -C strip=symbols -C panic=abort \
+        /src/context-injector.rs \
+        -o /spacesuit-context-injector
 
 FROM debian:13-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132
 
@@ -113,6 +117,7 @@ RUN set -eux; \
         /tmp/spacesuit-codex-release.json
 
 COPY --from=supervisor-builder --chmod=0555 /spacesuit-admission-supervisor /usr/local/bin/spacesuit-admission-supervisor
+COPY --from=supervisor-builder --chmod=0555 /spacesuit-context-injector /usr/local/bin/spacesuit-context-injector
 
 RUN ln -s /opt/spacesuit/codex-package/bin/codex /usr/local/bin/codex \
     && test -x /usr/local/bin/codex

@@ -121,6 +121,7 @@ pub(crate) enum ProjectionDeclaration {
     Context(Value),
     Secret(Value),
     CodexConfiguration(Value),
+    SpacesuitContext(Value),
 }
 
 /// One exact native host bind selected by the accepted projection plan.
@@ -253,6 +254,74 @@ pub struct ProjectionFile {
     pub(crate) source_version: SourceVersion,
     pub(crate) integrity_digest: Digest,
     pub(crate) content: SecretBytes,
+}
+
+/// One trusted project context payload whose collision-safe workspace target
+/// is selected only after the managed workspace exists. Callers provide a
+/// source identity and safe name hint, never a target path.
+pub struct ContextInjectionFile {
+    pub(crate) projection_id: Id,
+    pub(crate) source_identity: Digest,
+    pub(crate) preferred_name: String,
+    pub(crate) source_version: SourceVersion,
+    pub(crate) integrity_digest: Digest,
+    pub(crate) content: SecretBytes,
+}
+
+impl ContextInjectionFile {
+    #[must_use]
+    pub fn projection_id(&self) -> &Id {
+        &self.projection_id
+    }
+
+    #[must_use]
+    pub fn source_identity(&self) -> &Digest {
+        &self.source_identity
+    }
+
+    #[must_use]
+    pub fn preferred_name(&self) -> &str {
+        &self.preferred_name
+    }
+
+    #[must_use]
+    pub fn integrity_digest(&self) -> &Digest {
+        &self.integrity_digest
+    }
+
+    #[must_use]
+    pub fn content_len(&self) -> usize {
+        self.content.len()
+    }
+
+    pub fn try_clone_content(&self) -> Result<SecretBytes, ProjectionError> {
+        self.content.try_clone()
+    }
+
+    pub fn into_parts(self) -> (Id, Digest, String, SourceVersion, Digest, SecretBytes) {
+        (
+            self.projection_id,
+            self.source_identity,
+            self.preferred_name,
+            self.source_version,
+            self.integrity_digest,
+            self.content,
+        )
+    }
+}
+
+impl fmt::Debug for ContextInjectionFile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ContextInjectionFile")
+            .field("projection_id", &self.projection_id)
+            .field("source_identity", &self.source_identity)
+            .field("preferred_name", &self.preferred_name)
+            .field("source_version", &self.source_version)
+            .field("integrity_digest", &self.integrity_digest)
+            .field("content", &self.content)
+            .finish()
+    }
 }
 
 impl ProjectionFile {
@@ -394,6 +463,7 @@ pub struct PreparedProjectionSet {
     pub mounts: Vec<ProjectionMount>,
     pub environment: Vec<ProjectionEnvironment>,
     pub files: Vec<ProjectionFile>,
+    pub context_injection: Vec<ContextInjectionFile>,
     pub forwarded_secrets: Vec<ForwardedSecret>,
     pub authentication: Option<AuthenticationIntent>,
 }
@@ -405,6 +475,7 @@ impl fmt::Debug for PreparedProjectionSet {
             .field("mounts", &self.mounts)
             .field("environment", &self.environment)
             .field("files", &self.files)
+            .field("context_injection", &self.context_injection)
             .field("forwarded_secrets", &self.forwarded_secrets)
             .field("authentication", &self.authentication)
             .finish()
