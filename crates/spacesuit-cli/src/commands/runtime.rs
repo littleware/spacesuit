@@ -1226,12 +1226,6 @@ fn app_server_generation_from_operation_id(operation_id: &Id) -> Option<u64> {
         .filter(|generation| *generation > 0)
 }
 
-pub(crate) fn activate() -> Result<ActiveDockerEnvironment, CommandError> {
-    let project_root = std::env::current_dir()
-        .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
-    activate_for_project(&project_root)
-}
-
 pub(crate) fn activate_persistent() -> Result<ActiveDockerEnvironment, CommandError> {
     let project_root = std::env::current_dir()
         .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
