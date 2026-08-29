@@ -207,6 +207,7 @@ pub struct RadioController<D> {
     spool: crate::EncryptedSpool,
     attachment_staging: AttachmentStaging,
     driver: D,
+    statusline: Option<BoundedText>,
     pending_progress: Option<PendingProgress>,
     last_progress_posted_at: Option<RadioTimestamp>,
 }
@@ -226,6 +227,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             spool,
             attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
             driver,
+            statusline: None,
             pending_progress: None,
             last_progress_posted_at: None,
         })
@@ -250,6 +252,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             spool,
             attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
             driver,
+            statusline: None,
             pending_progress: None,
             last_progress_posted_at: None,
         })
@@ -258,6 +261,10 @@ impl<D: CodexDriverPort> RadioController<D> {
     #[must_use]
     pub const fn core(&self) -> &RadioCore {
         &self.core
+    }
+
+    pub fn set_statusline(&mut self, statusline: Option<BoundedText>) {
+        self.statusline = statusline;
     }
 
     pub fn result_artifact_sources(
@@ -1076,7 +1083,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                 )?;
                 output = Some((
                     OutboundPresentation::ActiveTurn {
-                        text: bounded("Working...")?,
+                        text: self.text_with_statusline("Working...".to_owned())?,
                         steer_interaction_correlation_ref: steer_correlation,
                         interrupt_interaction_correlation_ref: interrupt_correlation,
                     },
@@ -1708,19 +1715,28 @@ impl<D: CodexDriverPort> RadioController<D> {
             format!(" Queued job IDs: {}.", queued_job_ids.join(", "))
         };
         if self.core.reconciliation_gap() {
-            return BoundedText::new(format!(
+            return self.text_with_statusline(format!(
                 "Radio has an unresolved provider history gap; workload admission is closed. Codex queued jobs: {queued}.{queued_detail}"
             ));
         }
-        match self.core.active_turn() {
-            Some(active) => BoundedText::new(format!(
+        let text = match self.core.active_turn() {
+            Some(active) => format!(
                 "Radio is healthy; workload admission is {admission}. Codex is working on job {}; queued jobs: {queued}.{queued_detail}",
                 active.job_id,
-            )),
-            None => BoundedText::new(format!(
+            ),
+            None => format!(
                 "Radio is healthy; workload admission is {admission}. Codex is idle; queued jobs: {queued}.{queued_detail}"
-            )),
+            ),
+        };
+        self.text_with_statusline(text)
+    }
+
+    fn text_with_statusline(&self, mut text: String) -> Result<BoundedText, RadioError> {
+        if let Some(statusline) = &self.statusline {
+            text.push('\n');
+            text.push_str(statusline.as_str());
         }
+        BoundedText::new(text)
     }
 
     fn ensure_active_target(&self, target: &TurnTarget) -> Result<(), RadioError> {
@@ -2276,6 +2292,32 @@ mod tests {
             OutboundPresentation::Rejection { text }
                 if text.as_str().contains(RadioErrorCode::StaleTurn.as_str())
         ));
+    }
+
+    #[test]
+    fn configured_statusline_is_included_in_slack_status() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::new(),
+        )
+        .unwrap();
+        controller.set_statusline(Some(
+            BoundedText::new("gpt-test high · /workspace").unwrap(),
+        ));
+
+        assert!(
+            controller
+                .status_text()
+                .unwrap()
+                .as_str()
+                .ends_with("\ngpt-test high · /workspace")
+        );
     }
 
     #[test]

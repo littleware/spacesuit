@@ -1395,8 +1395,8 @@ container:
         );
         assert_eq!(configuration["notify"], serde_json::json!(["notify-owner"]));
         assert_eq!(
-            document.codex_statusline().unwrap()["items"],
-            serde_json::json!(["model-with-reasoning", "current-dir"])
+            document.codex_statusline().unwrap().items.unwrap(),
+            ["model-with-reasoning", "current-dir"]
         );
     }
 

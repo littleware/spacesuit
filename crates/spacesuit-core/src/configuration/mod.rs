@@ -19,7 +19,7 @@ pub use document::{
     GpuSelectionConfiguration, GpuVendorConfiguration, LinuxCapabilityConfiguration,
     ProjectConfigurationOverrides, RadioSlackCredentialConfiguration,
     RuntimeDebuggingConfiguration, RuntimeHostNamespace, RuntimeSeccompConfiguration,
-    RuntimeSecurityConfiguration, RuntimeUserNamespaceConfiguration,
+    RuntimeSecurityConfiguration, RuntimeUserNamespaceConfiguration, StatuslineConfiguration,
 };
 pub use error::{ConfigurationError, ErrorCode};
 pub use plan::{

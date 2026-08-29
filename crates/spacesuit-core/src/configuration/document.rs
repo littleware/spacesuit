@@ -73,6 +73,29 @@ pub struct RadioSlackCredentialConfiguration {
     pub bot_token: ConfiguredSecretValue,
 }
 
+/// Status fields selected for a Spacesuit-owned client surface.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StatuslineConfiguration {
+    pub enabled: bool,
+    pub items: Option<Vec<String>>,
+}
+
+fn parse_statusline(value: &Value) -> Option<StatuslineConfiguration> {
+    let object = value.as_object()?;
+    let enabled = object.get("enabled").and_then(Value::as_bool)?;
+    let items = match object.get("items") {
+        None => None,
+        Some(Value::Array(items)) => Some(
+            items
+                .iter()
+                .map(|item| item.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        Some(_) => return None,
+    };
+    Some(StatuslineConfiguration { enabled, items })
+}
+
 /// Effective runtime-security configuration after hierarchical suppression.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -335,15 +358,17 @@ impl ConfigurationDocument {
 
     /// Status presentation selected for Spacesuit-owned native CLI and Radio clients.
     #[must_use]
-    pub fn codex_statusline(&self) -> Option<&Value> {
-        self.resolved_value.pointer("/codex/statusline")
+    pub fn codex_statusline(&self) -> Option<StatuslineConfiguration> {
+        parse_statusline(self.resolved_value.pointer("/codex/statusline")?)
     }
 
     /// Slack-specific status presentation override, when configured.
     #[must_use]
-    pub fn radio_slack_statusline(&self) -> Option<&Value> {
-        self.resolved_value
-            .pointer("/capabilities/radio/slack/statusline")
+    pub fn radio_slack_statusline(&self) -> Option<StatuslineConfiguration> {
+        parse_statusline(
+            self.resolved_value
+                .pointer("/capabilities/radio/slack/statusline")?,
+        )
     }
 
     /// Ordered project-relative context sources retained for later collision-safe projection.

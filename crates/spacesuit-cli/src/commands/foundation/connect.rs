@@ -2,8 +2,10 @@ use std::{env, ffi::OsString, path::PathBuf};
 
 use clap::Args;
 use spacesuit_core::{
-    codex::protect_remote_arguments, configuration::ProjectConfigurationOverrides,
-    host_control::HostControlError, process::NativeCommand,
+    codex::{ArgumentPassthrough, protect_remote_arguments},
+    configuration::{ProjectConfigurationOverrides, StatuslineConfiguration},
+    host_control::HostControlError,
+    process::NativeCommand,
 };
 use spacesuit_provider_docker::{RemoteTunnel, run_native_remote_client};
 
@@ -64,9 +66,12 @@ impl ConnectCommand {
 
     pub fn run(self) -> Result<(), CommandError> {
         let request = self.normalize();
-        let arguments = protect_remote_arguments(&request.codex_arguments)?;
         let native = discover_native_codex()?;
         let prepared = prepare_project(&request.project_root, &request.overrides)?;
+        let arguments = native_codex_arguments(
+            prepared.configuration.codex_statusline(),
+            &request.codex_arguments,
+        )?;
         if prepared.configuration.network_control_enabled() {
             let controller = controller::ensure(&prepared, &request.overrides)?;
             let exit = run_native_remote_client(
@@ -100,6 +105,29 @@ impl ConnectCommand {
             Err(HostControlError::process_exit().into())
         }
     }
+}
+
+fn native_codex_arguments(
+    statusline: Option<StatuslineConfiguration>,
+    user_arguments: &[OsString],
+) -> Result<ArgumentPassthrough, spacesuit_core::codex::CodexError> {
+    let mut arguments = Vec::with_capacity(user_arguments.len() + 2);
+    if let Some(statusline) = statusline {
+        let items = if statusline.enabled {
+            statusline.items
+        } else {
+            Some(Vec::new())
+        };
+        if let Some(items) = items {
+            arguments.push(OsString::from("-c"));
+            arguments.push(OsString::from(format!(
+                "tui.status_line={}",
+                serde_json::Value::Array(items.into_iter().map(Into::into).collect())
+            )));
+        }
+    }
+    arguments.extend_from_slice(user_arguments);
+    protect_remote_arguments(&arguments)
 }
 
 fn discover_native_codex() -> Result<InstalledNativeCodex, CommandError> {
@@ -157,4 +185,60 @@ fn native_codex_release(outcome: &spacesuit_core::process::NativeProcessOutcome)
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'));
     valid.then(|| release.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use spacesuit_core::configuration::StatuslineConfiguration;
+
+    use super::native_codex_arguments;
+
+    #[test]
+    fn configured_statusline_precedes_user_arguments() {
+        let arguments = native_codex_arguments(
+            Some(StatuslineConfiguration {
+                enabled: true,
+                items: Some(vec!["model-with-reasoning".into(), "current-dir".into()]),
+            }),
+            &[OsString::from("--model"), OsString::from("gpt-test")],
+        )
+        .unwrap();
+        assert_eq!(
+            arguments.arguments(),
+            [
+                "-c",
+                "tui.status_line=[\"model-with-reasoning\",\"current-dir\"]",
+                "--model",
+                "gpt-test"
+            ]
+        );
+    }
+
+    #[test]
+    fn disabled_statusline_clears_the_native_cli_footer() {
+        let arguments = native_codex_arguments(
+            Some(StatuslineConfiguration {
+                enabled: false,
+                items: None,
+            }),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(arguments.arguments(), ["-c", "tui.status_line=[]"]);
+    }
+
+    #[test]
+    fn omitted_items_leave_the_upstream_default_untouched() {
+        let arguments = native_codex_arguments(
+            Some(StatuslineConfiguration {
+                enabled: true,
+                items: None,
+            }),
+            &[OsString::from("prompt")],
+        )
+        .unwrap();
+        assert_eq!(arguments.arguments(), ["prompt"]);
+    }
 }

@@ -25,7 +25,8 @@ use spacesuit_core::{
         GpuFunctionConfiguration, GpuSelectionConfiguration, GpuVendorConfiguration,
         ObservationConsistency, ObservationSupport, OperationalSelector, PolicyReport,
         ProviderKind, RealizedState, RuntimeHostNamespace, RuntimeSeccompConfiguration,
-        RuntimeUserNamespaceConfiguration, VerifiedState, compile_resolved_plan,
+        RuntimeUserNamespaceConfiguration, StatuslineConfiguration, VerifiedState,
+        compile_resolved_plan,
     },
     environment::{Platform, bind_project_build_context, prepare_environment},
     host_control::{
@@ -88,6 +89,7 @@ pub(crate) struct ActiveDockerEnvironment {
     state: EnvironmentStateRecord,
     host_architecture: DockerHostArchitecture,
     radio_enabled: bool,
+    radio_slack_statusline: Option<StatuslineConfiguration>,
     codex_auto_update: bool,
     codex_update_checked: bool,
     codex_update_result: Option<CodexUpdateResult>,
@@ -1180,6 +1182,11 @@ impl ActiveDockerEnvironment {
     pub const fn radio_enabled(&self) -> bool {
         self.radio_enabled
     }
+
+    #[must_use]
+    pub fn radio_slack_statusline(&self) -> Option<&StatuslineConfiguration> {
+        self.radio_slack_statusline.as_ref()
+    }
 }
 
 fn successful_app_server_generation(journal: &Journal) -> Option<u64> {
@@ -1269,6 +1276,7 @@ fn activate_for_project_with_configuration(
         .map(PreparedGitContext::resolution)
         .collect::<Vec<_>>();
     let radio_enabled = configuration.radio_enabled();
+    let radio_slack_statusline = configuration.radio_slack_statusline();
     let mut provider = DockerFoundationProvider::new(target.clone());
     let (discovery, observed_at) = discover(&mut provider, &target)?;
     let valid_until = (observed_at + SignedDuration::from_mins(5)).to_string();
@@ -1635,6 +1643,7 @@ fn activate_for_project_with_configuration(
         state,
         host_architecture: discovery.runtime.host_architecture,
         radio_enabled,
+        radio_slack_statusline,
         codex_auto_update,
         codex_update_checked: false,
         codex_update_result: None,
@@ -1693,6 +1702,7 @@ pub(crate) fn restore_accepted_radio_environment(
         .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
     let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
     let codex_auto_update = configuration.codex_auto_update_enabled();
+    let radio_slack_statusline = configuration.radio_slack_statusline();
     if !configuration.radio_enabled() {
         return Err(
             HostControlError::invalid("the accepted environment no longer enables Radio").into(),
@@ -1829,6 +1839,7 @@ pub(crate) fn restore_accepted_radio_environment(
         state,
         host_architecture: discovery.runtime.host_architecture,
         radio_enabled: true,
+        radio_slack_statusline,
         codex_auto_update,
         codex_update_checked: false,
         codex_update_result: None,

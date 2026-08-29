@@ -77,7 +77,8 @@ agents:
     # commit_attribution: "Codex <noreply@example.com>"
     # multi_agent: false
     # Applies only to a native CLI launched by Spacesuit and, by default, to
-    # Slack's derived status presentation. Desktop and Remote do not render it.
+    # Slack's bounded presentation read from the running app-server. Desktop
+    # and Remote do not render it.
     # statusline:
     #   enabled: true
     #   items: [model-with-reasoning, current-dir, git-branch, context-used, session-id]
@@ -233,7 +234,9 @@ radio:
   #   app_token: ${SPACESUIT_SLACK_APP_TOKEN}
   #   bot_token: op://Private/Spacesuit Slack/bot-token
   #   # Optional Slack-only override using the same statusline shape. When
-  #   # omitted, Slack derives its presentation from agents.codex.statusline.
+  #   # omitted, Slack reads the effective agents.codex.statusline from the
+  #   # running app-server handshake. Fields unavailable in that bounded
+  #   # handshake are omitted instead of triggering workspace probes.
   #   statusline:
   #     enabled: true
-  #     items: [model-with-reasoning, current-dir, git-branch]
+  #     items: [model-with-reasoning, current-dir, codex-version]

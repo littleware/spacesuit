@@ -39,7 +39,9 @@ pub use contract::{
     RemotePrincipal,
 };
 pub use controller::{CodexDriverPort, RadioController};
-pub use driver::{MappedAttachmentResolver, NativeCodexDriver, StagedAttachmentResolver};
+pub use driver::{
+    DriverStatusHandshake, MappedAttachmentResolver, NativeCodexDriver, StagedAttachmentResolver,
+};
 pub use driver_contract::{
     AcceptedAppServerTransports, AcceptedDriverCapabilities, AcceptedDriverCompatibility,
     DRIVER_CONTRACT_VERSION, DriverArchitecture, DriverAttachmentInput, DriverCommand,

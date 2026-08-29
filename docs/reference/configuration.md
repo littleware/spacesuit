@@ -67,9 +67,11 @@ namespaces and explicit adapters without changing the Codex settings.
 managed connection-time check for the latest verified official standalone
 Codex release; it does not refresh an image and cannot select an arbitrary
 version. `agents.codex.statusline` applies only to a native CLI launched by
-Spacesuit and to Slack's derived presentation. It does not make a rendering
-claim for Desktop or Remote. `radio.slack.statusline` can override the Slack
-presentation using the same `enabled` and ordered `items` shape.
+Spacesuit and to Slack's bounded presentation read from the running app-server
+handshake. It does not make a rendering claim for Desktop or Remote.
+`radio.slack.statusline` can override the Slack presentation using the same
+`enabled` and ordered `items` shape. Slack renders only values available in the
+non-secret handshake and omits unavailable dynamic terminal-only fields.
 
 The selected project image owns its Codex app-server release. `spacesuit connect`
 reads the small versioned behavior contract from the immutable selected image and uses a

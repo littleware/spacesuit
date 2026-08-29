@@ -10,7 +10,7 @@ use std::{
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use spacesuit_core::configuration::Digest;
+use spacesuit_core::configuration::{Digest, StatuslineConfiguration};
 use spacesuit_provider_docker::{
     AppServerProcess, DockerFoundationProvider, DockerProxyConnection, DockerResourceSet,
 };
@@ -32,6 +32,181 @@ const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const ENVIRONMENT_ATTACHMENT_ROOT: &str = "/run/spacesuit/radio/inbox/";
 const ENVIRONMENT_RESULT_ROOT: &str = "/run/spacesuit/radio/outbox/";
+const MAX_STATUSLINE_ITEMS: usize = 32;
+const MAX_STATUS_VALUE_CHARACTERS: usize = 128;
+
+/// Bounded, non-secret status information read from the running app-server.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DriverStatusHandshake {
+    statusline_items: Option<Vec<String>>,
+    model: Option<String>,
+    reasoning_effort: Option<String>,
+    approval_policy: Option<String>,
+    sandbox_mode: Option<String>,
+    codex_release: String,
+}
+
+impl DriverStatusHandshake {
+    fn from_config_read(result: &Value, codex_release: String) -> Result<Self, RadioError> {
+        let config = result
+            .get("config")
+            .and_then(Value::as_object)
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverIncompatible,
+                    false,
+                    "app-server config handshake is malformed",
+                )
+            })?;
+        let statusline_items = match config.get("tui") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(tui)) => match tui.get("status_line") {
+                None | Some(Value::Null) => None,
+                Some(Value::Array(items)) => Some(parse_statusline_items(items)?),
+                Some(_) => {
+                    return Err(driver_error(
+                        RadioErrorCode::DriverIncompatible,
+                        false,
+                        "app-server statusline handshake is malformed",
+                    ));
+                }
+            },
+            Some(_) => {
+                return Err(driver_error(
+                    RadioErrorCode::DriverIncompatible,
+                    false,
+                    "app-server TUI configuration is malformed",
+                ));
+            }
+        };
+        Ok(Self {
+            statusline_items,
+            model: optional_status_text(config.get("model"))?,
+            reasoning_effort: optional_status_text(config.get("model_reasoning_effort"))?,
+            approval_policy: optional_status_text(config.get("approval_policy"))?,
+            sandbox_mode: optional_status_text(config.get("sandbox_mode"))?,
+            codex_release,
+        })
+    }
+
+    /// Render the effective Slack statusline. An explicit Slack selection wins;
+    /// otherwise the container's effective Codex selection is used.
+    pub fn render_statusline(
+        &self,
+        slack_override: Option<&StatuslineConfiguration>,
+    ) -> Result<Option<BoundedText>, RadioError> {
+        if slack_override.is_some_and(|selection| !selection.enabled) {
+            return Ok(None);
+        }
+        let items = slack_override
+            .and_then(|selection| selection.items.as_deref())
+            .or(self.statusline_items.as_deref());
+        let Some(items) = items else {
+            return Ok(None);
+        };
+        validate_statusline_item_text(items)?;
+        let mut values = Vec::new();
+        for item in items {
+            let value = match item.as_str() {
+                "model" | "model-name" => self.model.clone(),
+                "model-with-reasoning" => match (&self.model, &self.reasoning_effort) {
+                    (Some(model), Some(effort)) => Some(format!("{model} {effort}")),
+                    (Some(model), None) => Some(model.clone()),
+                    (None, Some(effort)) => Some(effort.clone()),
+                    (None, None) => None,
+                },
+                "reasoning" => self.reasoning_effort.clone(),
+                "current-dir" | "project" | "project-root" => Some("/workspace".to_owned()),
+                "permissions" => self
+                    .sandbox_mode
+                    .as_ref()
+                    .map(|mode| format!("sandbox:{mode}")),
+                "approval-mode" => self
+                    .approval_policy
+                    .as_ref()
+                    .map(|policy| format!("approval:{policy}")),
+                "codex-version" => Some(format!("Codex {}", self.codex_release)),
+                _ => None,
+            };
+            if let Some(value) = value
+                && !values.contains(&value)
+            {
+                values.push(value);
+            }
+        }
+        if values.is_empty() {
+            Ok(None)
+        } else {
+            BoundedText::new(values.join(" · ")).map(Some)
+        }
+    }
+}
+
+fn optional_status_text(value: Option<&Value>) -> Result<Option<String>, RadioError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let value = value.as_str().ok_or_else(|| {
+        driver_error(
+            RadioErrorCode::DriverIncompatible,
+            false,
+            "app-server status handshake value is malformed",
+        )
+    })?;
+    if value.is_empty()
+        || value.chars().count() > MAX_STATUS_VALUE_CHARACTERS
+        || value.chars().any(char::is_control)
+    {
+        return Err(driver_error(
+            RadioErrorCode::DriverIncompatible,
+            false,
+            "app-server status handshake value is outside its bound",
+        ));
+    }
+    Ok(Some(value.to_owned()))
+}
+
+fn parse_statusline_items(items: &[Value]) -> Result<Vec<String>, RadioError> {
+    if items.len() > MAX_STATUSLINE_ITEMS {
+        return Err(driver_error(
+            RadioErrorCode::DriverIncompatible,
+            false,
+            "app-server statusline handshake exceeds its item bound",
+        ));
+    }
+    let mut parsed = Vec::with_capacity(items.len());
+    for item in items {
+        let item = optional_status_text(Some(item))?.ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverIncompatible,
+                false,
+                "app-server statusline handshake contains an empty item",
+            )
+        })?;
+        parsed.push(item);
+    }
+    Ok(parsed)
+}
+
+fn validate_statusline_item_text(items: &[String]) -> Result<(), RadioError> {
+    if items.len() > MAX_STATUSLINE_ITEMS
+        || items.iter().any(|item| {
+            item.is_empty()
+                || item.chars().count() > MAX_STATUS_VALUE_CHARACTERS
+                || item.chars().any(char::is_control)
+        })
+    {
+        return Err(driver_error(
+            RadioErrorCode::DriverIncompatible,
+            false,
+            "Slack statusline selection is outside its bound",
+        ));
+    }
+    Ok(())
+}
 
 fn driver_error(code: RadioErrorCode, retryable: bool, message: &'static str) -> RadioError {
     RadioError::new(code, retryable, message)
@@ -689,6 +864,7 @@ pub struct NativeCodexDriver {
     pending: BTreeMap<OpaqueRef, PendingRequest>,
     buffered_events: VecDeque<DriverEventEnvelope>,
     seen_commands: BTreeMap<RadioId, SeenCommand>,
+    status_handshake: Option<DriverStatusHandshake>,
     #[cfg(test)]
     test_result_root: Option<PathBuf>,
 }
@@ -700,6 +876,11 @@ impl NativeCodexDriver {
             self.compatibility.request_user_input_capability(),
             RequestUserInputCapability::G1rAccepted
         )
+    }
+
+    #[must_use]
+    pub const fn status_handshake(&self) -> Option<&DriverStatusHandshake> {
+        self.status_handshake.as_ref()
     }
 
     pub fn stage_attachment(
@@ -850,6 +1031,7 @@ impl NativeCodexDriver {
             pending: BTreeMap::new(),
             buffered_events: VecDeque::new(),
             seen_commands: BTreeMap::new(),
+            status_handshake: None,
             #[cfg(test)]
             test_result_root: None,
         };
@@ -886,7 +1068,16 @@ impl NativeCodexDriver {
                 "app-server initialized with an incompatible platform identity",
             ));
         }
-        self.wire.send(&json!({ "method": "initialized" }))
+        self.wire.send(&json!({ "method": "initialized" }))?;
+        let config = self.request(
+            "config/read",
+            json!({"includeLayers": false, "cwd": "/workspace"}),
+        )?;
+        self.status_handshake = Some(DriverStatusHandshake::from_config_read(
+            &config,
+            self.compatibility.runtime_version.clone(),
+        )?);
+        Ok(())
     }
 
     pub fn dispatch(
@@ -1969,6 +2160,7 @@ impl NativeCodexDriver {
             pending: BTreeMap::new(),
             buffered_events: VecDeque::new(),
             seen_commands: BTreeMap::new(),
+            status_handshake: None,
             test_result_root: Some(test_result_root),
         }
     }
@@ -2081,7 +2273,7 @@ mod tests {
 
     use super::{
         AppServerWire, MappedAttachmentResolver, NativeCodexDriver, StagedAttachmentResolver,
-        WirePoll,
+        StatuslineConfiguration, WirePoll,
     };
     use crate::{
         AcceptedDriverCompatibility, BoundedText, DriverArchitecture, DriverCommand,
@@ -2228,21 +2420,70 @@ mod tests {
 
     #[test]
     fn initialize_negotiates_the_pinned_linux_surface() {
-        let inbound = vec![json!({
-            "id":"spacesuit-radio-1",
-            "result": {
-                "userAgent": "codex_cli_rs/0.150.0",
-                "codexHome": "/workspace/.codex",
-                "platformFamily": "unix",
-                "platformOs": "linux"
-            }
-        })];
+        let inbound = vec![
+            json!({
+                "id":"spacesuit-radio-1",
+                "result": {
+                    "userAgent": "codex_cli_rs/0.150.0",
+                    "codexHome": "/workspace/.codex",
+                    "platformFamily": "unix",
+                    "platformOs": "linux"
+                }
+            }),
+            json!({
+                "id":"spacesuit-radio-2",
+                "result": {
+                    "config": {
+                        "model": "gpt-test",
+                        "model_reasoning_effort": "high",
+                        "approval_policy": "never",
+                        "sandbox_mode": "danger-full-access",
+                        "tui": {"status_line": ["model-with-reasoning", "current-dir", "codex-version"]}
+                    },
+                    "origins": {}
+                }
+            }),
+        ];
         let (mut driver, state, _) = driver(inbound);
         driver.initialize().unwrap();
+        let statusline = driver
+            .status_handshake()
+            .unwrap()
+            .render_statusline(None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            statusline.as_str(),
+            "gpt-test high · /workspace · Codex 0.150.0"
+        );
+        let override_statusline = driver
+            .status_handshake()
+            .unwrap()
+            .render_statusline(Some(&StatuslineConfiguration {
+                enabled: true,
+                items: Some(vec!["codex-version".to_owned()]),
+            }))
+            .unwrap()
+            .unwrap();
+        assert_eq!(override_statusline.as_str(), "Codex 0.150.0");
+        assert!(
+            driver
+                .status_handshake()
+                .unwrap()
+                .render_statusline(Some(&StatuslineConfiguration {
+                    enabled: false,
+                    items: None,
+                }))
+                .unwrap()
+                .is_none()
+        );
         let sent = &state.lock().unwrap().outbound;
         assert_eq!(sent[0]["method"], "initialize");
         assert_eq!(sent[0]["params"]["capabilities"]["experimentalApi"], false);
         assert_eq!(sent[1], json!({"method":"initialized"}));
+        assert_eq!(sent[2]["method"], "config/read");
+        assert_eq!(sent[2]["params"]["cwd"], "/workspace");
+        assert_eq!(sent[2]["params"]["includeLayers"], false);
     }
 
     // TC-ACC-CODEX-002: direct start, progress, and terminal correlation.
