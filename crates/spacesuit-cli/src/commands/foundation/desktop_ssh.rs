@@ -366,7 +366,8 @@ fn ssh_io(action: &str) -> HostControlError {
 fn set_private_permissions(path: &Path, mode: u32) -> Result<(), CommandError> {
     use std::os::unix::fs::PermissionsExt as _;
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
-        .map_err(|error| HostControlError::io("SSH file permissions", &error).into())
+        .map_err(|_| ssh_io("SSH file permissions"))?;
+    Ok(())
 }
 
 #[cfg(not(unix))]
