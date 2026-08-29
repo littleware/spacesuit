@@ -14,10 +14,10 @@ Release packaging requires a clean tracked and untracked source tree so the
 embedded source revision identifies the exact package contents.
 
 The native package and project image are independently versioned. `spacesuit
-init` writes the documented stable image channel into the new project's
-`.devcontainer/spacesuit.yaml` so the choice is visible and replaceable.
-`launch` uses that project selection and does not require a matching controller,
-image, or Codex version.
+init` scaffolds the documented stable image channel in the new project's
+`.devcontainer/spacesuit.compose.yaml`, where it is visible and replaceable.
+After initialization, `launch` reads only that project-owned Compose service;
+it does not impose a controller, image, or Codex version string.
 
 After verifying the archive digest and release signature, extract it and run:
 

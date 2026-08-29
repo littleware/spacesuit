@@ -1,0 +1,27 @@
+services:
+  spacesuit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${SPACESUIT_RESOLVED_IMAGE:-ghcr.io/littleware/spacesuit-development:latest}
+    container_name: ${SPACESUIT_CONTAINER_NAME:?run spacesuit launch first}
+    restart: "no"
+    network_mode: ${SPACESUIT_NETWORK_MODE:-bridge}
+    working_dir: /workspace
+    user: ${SPACESUIT_CONTAINER_USER:-developer}
+    volumes:
+      - type: volume
+        source: workspace
+        target: /workspace
+      - type: volume
+        source: codex-session
+        target: /home/developer/.codex
+    command: ["sleep", "infinity"]
+
+volumes:
+  workspace:
+    external: true
+    name: ${SPACESUIT_WORKSPACE_VOLUME:?run spacesuit launch first}
+  codex-session:
+    external: true
+    name: ${SPACESUIT_CODEX_SESSION_VOLUME:?run spacesuit launch first}

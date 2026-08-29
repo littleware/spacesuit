@@ -38,14 +38,15 @@ Every local row covers the same v1 behavior:
   foreground supervision, timeouts, JSON/JSONL, and backpressure;
 - remote and local-only managed workspaces, HTTPS/SSH Git, submodules, LFS,
   export, recovery, and independent concurrent environments;
-- image/build paths, tools, hooks, services, caches, and typed projections;
+- default and explicit Compose image paths, complete in-container tool use, and
+  typed projections;
 - default-deny network controls, ingress publications, bypass probes, and
   fail-closed enforcement-loss recovery;
 - one persistent primary environment container, no persistent policy-control
   sidecar container, a departed pinned setup instance, and native host policy DNS
   and pass-through gateway components;
 - explicit host-engine raw/deny, independent private-engine allow/deny,
-  supported runtime security, devices, and named sharing;
+  supported runtime security, and devices;
 - diagnostics, package update/rollback, recovery, export, reset, removal,
   ownership-proven garbage collection, and independent concurrency; and
 - opt-in Slack Radio through the official Codex app-server inside the

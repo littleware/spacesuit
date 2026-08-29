@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use clap::{ArgGroup, Args};
+use clap::{ArgGroup, Args, Subcommand};
 use spacesuit_core::{
     codex::{
         HeadlessEventCollector, HeadlessInput, HeadlessInvocation, HeadlessOutputLimits,
@@ -20,7 +20,10 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::CapturedExecResult;
 
-use crate::commands::runtime;
+use crate::commands::{
+    foundation::{ProjectOverrideArguments, prepare_project},
+    runtime,
+};
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 30 * 60;
 const DEFAULT_BUFFER_BYTES: u64 = 16 * 1024 * 1024;
@@ -47,11 +50,24 @@ impl From<OutputFormat> for HeadlessOutputMode {
 #[derive(Clone, Debug, Eq, PartialEq, Args)]
 #[command(group(
     ArgGroup::new("prompt-source")
-        .required(true)
         .multiple(false)
         .args(["prompt", "prompt_file", "stdin"])
 ))]
 pub struct CodexCommand {
+    /// Root of the initialized project to use.
+    #[arg(
+        long,
+        default_value = ".",
+        value_parser = super::native_path::parse
+    )]
+    project_root: PathBuf,
+
+    #[command(flatten)]
+    overrides: ProjectOverrideArguments,
+
+    #[command(subcommand)]
+    action: Option<CodexAction>,
+
     /// Supply the official headless prompt as one positional Codex argument.
     #[arg(long)]
     prompt: Option<String>,
@@ -86,6 +102,12 @@ pub struct CodexCommand {
     /// Unrelated official `codex exec` options, preserved as literal argv.
     #[arg(last = true, allow_hyphen_values = true)]
     codex_options: Vec<OsString>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
+enum CodexAction {
+    /// Update the quiescent environment to the latest verified official Codex release.
+    Update,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -129,6 +151,23 @@ impl CodexCommand {
     }
 
     pub fn run(self) -> Result<(), crate::commands::CommandError> {
+        let project_root = self.project_root.clone();
+        let overrides = self.overrides.resolve(&project_root);
+        if let Some(action) = self.action {
+            return match action {
+                CodexAction::Update => {
+                    let mut active = activate_project(&project_root, &overrides)?;
+                    let result = active.update_codex_runtime_explicit()?;
+                    serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|_| {
+                        HostControlError::invalid("Codex update result could not be rendered")
+                    })?;
+                    std::io::stdout().lock().write_all(b"\n").map_err(|_| {
+                        HostControlError::invalid("Codex update result could not be written")
+                    })?;
+                    Ok(())
+                }
+            };
+        }
         let stdin = if self.stdin {
             let limit = u64::try_from(MAX_HEADLESS_PROMPT_BYTES)
                 .expect("headless prompt limit fits u64")
@@ -143,7 +182,7 @@ impl CodexCommand {
             None
         };
         let request = self.normalize(stdin)?;
-        let mut active = runtime::activate()?;
+        let mut active = activate_project(&project_root, &overrides)?;
         let runtime = active.activate_codex_runtime()?;
         let started_at = jiff::Timestamp::now().to_string();
         let run_digest = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
@@ -203,6 +242,17 @@ impl CodexCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq, Args)]
 pub struct ExecCommand {
+    /// Root of the initialized project to use.
+    #[arg(
+        long,
+        default_value = ".",
+        value_parser = super::native_path::parse
+    )]
+    project_root: PathBuf,
+
+    #[command(flatten)]
+    overrides: ProjectOverrideArguments,
+
     /// Select one terminal JSON value or one terminal JSONL record.
     #[arg(long, value_enum, default_value_t = OutputFormat::Json)]
     format: OutputFormat,
@@ -269,8 +319,10 @@ impl ExecCommand {
     }
 
     pub fn run(self) -> Result<(), crate::commands::CommandError> {
+        let project_root = self.project_root.clone();
+        let overrides = self.overrides.resolve(&project_root);
         let request = self.normalize()?;
-        let mut active = runtime::activate()?;
+        let mut active = activate_project(&project_root, &overrides)?;
         let child = active
             .provider
             .spawn_tty_free_exec(&active.resources, &request.argv)
@@ -315,6 +367,18 @@ impl ExecCommand {
     }
 }
 
+fn activate_project(
+    project_root: &std::path::Path,
+    overrides: &spacesuit_core::configuration::ProjectConfigurationOverrides,
+) -> Result<runtime::ActiveDockerEnvironment, crate::commands::CommandError> {
+    let prepared = prepare_project(project_root, overrides)?;
+    runtime::activate_persistent_for_project_with_configuration(
+        &prepared.canonical_root,
+        prepared.configuration,
+        false,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use clap::Parser;
@@ -338,7 +402,7 @@ mod tests {
 
     #[test]
     fn exactly_one_headless_input_source_is_required() {
-        assert!(Cli::try_parse_from(["spacesuit", "codex"]).is_err());
+        assert!(codex(&["spacesuit", "codex"]).normalize(None).is_err());
         assert!(
             Cli::try_parse_from([
                 "spacesuit",
@@ -350,6 +414,12 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn codex_update_is_a_first_class_subcommand() {
+        let command = codex(&["spacesuit", "codex", "update"]);
+        assert!(matches!(command.action, Some(super::CodexAction::Update)));
     }
 
     #[test]
@@ -378,6 +448,35 @@ mod tests {
                 .invocation
                 .arguments()
                 .contains(&"value && literal".to_owned())
+        );
+    }
+
+    #[test]
+    fn project_overrides_are_available_to_headless_and_exec_commands() {
+        let codex = codex(&[
+            "spacesuit",
+            "codex",
+            "--branch",
+            "feature/work",
+            "--prompt",
+            "DONE",
+        ]);
+        assert_eq!(
+            codex
+                .overrides
+                .resolve(&codex.project_root)
+                .repository_ref
+                .as_deref(),
+            Some("branch:feature/work")
+        );
+
+        let exec = exec(&["spacesuit", "exec", "--branch", "feature/work", "--", "pwd"]);
+        assert_eq!(
+            exec.overrides
+                .resolve(&exec.project_root)
+                .repository_ref
+                .as_deref(),
+            Some("branch:feature/work")
         );
     }
 

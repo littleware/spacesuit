@@ -63,8 +63,9 @@ network:
       protocol: tcp
       public: false
 
-engine:
-  host: deny
+container:
+  engine:
+    host: deny
 ```
 
 The egress routes allow TCP port 443 to the named DNS destination and explicit

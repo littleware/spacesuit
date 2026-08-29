@@ -25,20 +25,29 @@ WORKDIR /workspace
 USER developer
 ```
 
-The Dockerfile owns its `FROM` line. Spacesuit injects no hidden base argument,
-and launch uses only the image choice visible in the project configuration.
-Use a semantic tag or digest-qualified reference when the project needs a fixed
-update cadence; use `latest` when following the stable channel is preferred.
+The Dockerfile owns its `FROM` line. Spacesuit injects no hidden base argument.
+The adjacent `.devcontainer/spacesuit.compose.yaml` is the sole image authority
+for both native launch and VS Code:
 
-Select that Dockerfile in `.devcontainer/spacesuit.yaml`:
+```yaml
+services:
+  spacesuit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${SPACESUIT_RESOLVED_IMAGE:-ghcr.io/littleware/spacesuit:latest}
+```
+
+The fallback after `:-` is the ordinary prebuilt image. With the default
+project configuration, launch inspects it locally and pulls it only when
+missing; it never invokes the Compose build.
+
+To use the project Dockerfile, opt in once in
+`.devcontainer/spacesuit.yaml`:
 
 ```yaml
 container:
-  build:
-    context: .devcontainer
-    dockerfile: Dockerfile
-    # target: development
-  user: developer
+  compose_build: true
   # Optional; omit to use the container engine's ordinary runtime limits.
   # resources:
   #   cpu_milli: 2000
@@ -47,11 +56,11 @@ container:
   #   storage_bytes: 21474836480
 ```
 
-Alternatively, scalar `container.image` selects one already-built image by tag
-or digest-qualified reference. `container.image` and `container.build` are
-mutually exclusive. If both are omitted, Spacesuit uses
-`ghcr.io/littleware/spacesuit:latest`. Before creation, a selected tag is resolved
-to Docker's immutable local image ID; it is pulled only when absent locally.
+The first launch builds only when the stable, project-derived local image is
+missing. Later launches reuse it without building. After changing the
+Dockerfile, run `spacesuit launch --rebuild` for one forced rebuild. Spacesuit
+does not hash the Dockerfile or build context and does not perform automatic
+staleness checks; BuildKit owns its ordinary layer cache.
 
 ## Use the native Dev Containers path
 
@@ -61,7 +70,8 @@ Spacesuit-managed environment:
 ```jsonc
 {
   "name": "Acme API",
-  "image": "spacesuit.invalid/managed-environment:attach-only",
+  "dockerComposeFile": "spacesuit.compose.yaml",
+  "service": "spacesuit",
   "initializeCommand": [
     "spacesuit",
     "launch",
@@ -93,7 +103,7 @@ change:
   bounded host-variable inheritance;
 - `seed` for copied or generated files;
 - `mounts.read_only` and `mounts.read_write` for explicit host paths;
-- `instructions` and `skills` for project guidance;
+- `spacesuit_context` and `skills` for project guidance;
 - `authentication` and `git` for declared credentials and identity; and
 - `kubeconfig` for selected host-cluster access.
 

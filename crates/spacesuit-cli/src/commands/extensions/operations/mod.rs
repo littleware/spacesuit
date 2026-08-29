@@ -570,6 +570,7 @@ fn run_destructive(
         let mut active = runtime::activate_persistent_for_project_with_configuration(
             &project_root,
             configuration,
+            false,
         )?;
         let codex = active.activate_codex_runtime()?;
         let app_server = active.start_app_server(codex.runtime_digest.clone())?;

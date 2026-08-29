@@ -8,10 +8,11 @@ the accepted environment and opens `/workspace`.
 ## Initialize the entry point
 
 `spacesuit init` previews the complete selected template and writes it only
-after every destination is absent and safe. The template contains one minimal
-valid `.devcontainer/spacesuit.yaml` plus its Dev Containers descriptor.
-It never overwrites, merges, follows a symlink or reparse point, starts a
-runtime, or reads credentials.
+after every destination is absent and safe. The six files under
+`.devcontainer/` are the project settings, Compose service, customization
+Dockerfile, Docker ignore, Dev Containers descriptor, and local gitignore. It
+never overwrites, merges, follows a symlink or reparse point, starts Docker, or
+reads credentials.
 
 The Dev Container descriptor is an attach-only adapter, not an authority
 source or a second container definition. Its `initializeCommand` invokes
@@ -44,11 +45,12 @@ same container rather than creating an editor-owned replacement.
 
 ## Where project configuration lives
 
-`.devcontainer/spacesuit.yaml` selects the environment image or
-project-specific Dockerfile, runtime user, mounts, environment values,
-credentials, networking, and other outside authority. The Dockerfile owns
-project tools. The checked-in Dev Container descriptor may contain editor
-settings and extensions, but it remains an attach-only adapter.
+`.devcontainer/spacesuit.compose.yaml` selects the compatible image and
+optional project Dockerfile. `.devcontainer/spacesuit.yaml` selects mounts,
+environment values, credentials, networking, engine/GPU access, and other
+outside authority. The Dockerfile owns project tools. The checked-in Dev
+Container descriptor may contain editor settings and extensions, but it
+remains an attach-only adapter.
 It must not independently add a Compose service, feature, mount, port, device,
 secret, or alternate image.
 
@@ -65,8 +67,8 @@ Any authority-bearing field must have an equivalent active grant in
 A descriptor cannot add or widen one of these grants. `/workspace` always
 comes from the owned managed workspace, never a host-checkout bind. A project
 that needs a Dev Container feature expresses its actual packages and setup in
-the project image or declared lifecycle configuration so Codex, terminals, and
-VS Code all receive the same result.
+the project image or project instructions so Codex, terminals, and VS Code all
+receive the same result.
 
 ## Files from the host
 

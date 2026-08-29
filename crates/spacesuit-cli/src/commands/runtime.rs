@@ -3,6 +3,7 @@ use std::{
     fs,
     io::Write as _,
     path::{Path, PathBuf},
+    process::Command,
     time::Duration,
 };
 
@@ -24,9 +25,10 @@ use spacesuit_core::{
         GpuFunctionConfiguration, GpuSelectionConfiguration, GpuVendorConfiguration,
         ObservationConsistency, ObservationSupport, OperationalSelector, PolicyReport,
         ProviderKind, RealizedState, RuntimeHostNamespace, RuntimeSeccompConfiguration,
-        RuntimeUserNamespaceConfiguration, VerifiedState, compile_resolved_plan,
+        RuntimeUserNamespaceConfiguration, StatuslineConfiguration, VerifiedState,
+        compile_resolved_plan,
     },
-    environment::{Platform, bind_project_build_context, prepare_environment},
+    environment::{Platform, prepare_environment},
     host_control::{
         AdmissionSupervisor, HostControlError, HostControlErrorCode, Id, Journal, JournalEvent,
         OwnershipProof, ProviderDisposition, TerminalDisposition, WorkloadGate,
@@ -58,26 +60,27 @@ use spacesuit_core::{
     workspace::{GitRemoteKind, prepare_workspace},
 };
 use spacesuit_provider_docker::{
-    AppServerProcess, AppServerRequest, CodexRuntimeIdentity, ContainerImage,
-    DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope, DockerDesktopSshReady,
-    DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationProvider,
-    DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent,
-    DockerGpuSelection, DockerGpuVendor, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
+    AppServerProcess, AppServerRequest, CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage,
+    DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope,
+    DockerComposeProjectImageBuilder, DockerDesktopSshReady, DockerEngineAuthorityRequest,
+    DockerEngineDurability, DockerFoundationProvider, DockerFoundationRequest,
+    DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
+    DockerGpuVendor, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
     DockerHostEngineRequest, DockerHostNamespace, DockerImageResolver, DockerPrivateEnginePlan,
-    DockerPrivateEngineRequest, DockerProduct, DockerProjectImageBuilder, DockerResourceSet,
-    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
-    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, NetworkAdmissionEvidence,
-    RemoveWorkspaceRequest, local_interface_inventory_digest,
+    DockerPrivateEngineRequest, DockerProduct, DockerResourceSet, DockerRuntimeSecurityIntent,
+    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, NetworkAdmissionEvidence, RemoveWorkspaceRequest,
+    local_interface_inventory_digest,
 };
 use zeroize::Zeroizing;
 
-use super::CommandError;
+use super::{CommandError, codex_update};
 
 const CONFIGURATION_PATH: &str = ".devcontainer/spacesuit.yaml";
+const DEVCONTAINER_COMPOSE_PATH: &str = ".devcontainer/spacesuit.compose.yaml";
 const PRIVATE_ENGINE_IMAGE: &str = "docker.io/library/docker@sha256:5fd70e50e710078a3c8c3eaa96c0e788740ee71934f48efce17573a47db7cf4b";
 const PRIVATE_ENGINE_STORAGE_DRIVER: &str = "overlayfs";
 const PRIVATE_ENGINE_SNAPSHOTTER: &str = "io.containerd.snapshotter.v1";
-const MUTABLE_IMAGE_REFRESH_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(crate) struct ActiveDockerEnvironment {
     pub provider: DockerFoundationProvider,
@@ -87,10 +90,32 @@ pub(crate) struct ActiveDockerEnvironment {
     state: EnvironmentStateRecord,
     host_architecture: DockerHostArchitecture,
     radio_enabled: bool,
+    radio_slack_statusline: Option<StatuslineConfiguration>,
+    codex_auto_update: bool,
+    codex_update_checked: bool,
+    codex_update_result: Option<CodexUpdateResult>,
     authentication: Option<AuthenticationSnapshot>,
     _network_services: Option<HostPolicyServices>,
     _network_admission: Option<AdmissionSupervisor>,
     operation_record: DockerOperationRecord,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CodexUpdateResult {
+    pub disposition: CodexUpdateDisposition,
+    pub previous_release: String,
+    pub release: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum CodexUpdateDisposition {
+    Current,
+    Updated,
+    Deferred,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -842,6 +867,29 @@ impl ActiveDockerEnvironment {
     }
 
     pub fn activate_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
+        let mut runtime = self.inspect_codex_runtime()?;
+        if self.codex_auto_update && !self.codex_update_checked {
+            runtime = self.update_codex_runtime(runtime, false)?;
+        }
+        self.persist_codex_runtime(&runtime)?;
+        Ok(runtime)
+    }
+
+    pub fn update_codex_runtime_explicit(&mut self) -> Result<CodexUpdateResult, CommandError> {
+        let current = self.inspect_codex_runtime()?;
+        let runtime = self.update_codex_runtime(current, true)?;
+        self.persist_codex_runtime(&runtime)?;
+        self.codex_update_result
+            .clone()
+            .ok_or_else(|| HostControlError::provider_contract_mismatch().into())
+    }
+
+    #[must_use]
+    pub fn codex_update_result(&self) -> Option<&CodexUpdateResult> {
+        self.codex_update_result.as_ref()
+    }
+
+    fn inspect_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
         let intent = Digest::of_json(&json!({
             "kind": "inspect-image-codex",
             "resources": &self.resources,
@@ -857,6 +905,116 @@ impl ActiveDockerEnvironment {
             DockerFoundationResponse::CodexRuntime(runtime) => runtime,
             _ => return Err(HostControlError::provider_contract_mismatch().into()),
         };
+        Ok(runtime)
+    }
+
+    fn update_codex_runtime(
+        &mut self,
+        current: CodexRuntimeIdentity,
+        explicit: bool,
+    ) -> Result<CodexRuntimeIdentity, CommandError> {
+        self.codex_update_checked = true;
+        let latest = match codex_update::latest(current.architecture) {
+            Ok(latest) => latest,
+            Err(error) if !explicit => {
+                self.codex_update_result = Some(CodexUpdateResult {
+                    disposition: CodexUpdateDisposition::Deferred,
+                    previous_release: current.release.clone(),
+                    release: current.release.clone(),
+                    reason: Some(error.message().to_owned()),
+                });
+                return Ok(current);
+            }
+            Err(error) => return Err(error.into_host_control().into()),
+        };
+        let Some(is_newer) = codex_update::is_newer(&latest.release, &current.release) else {
+            if explicit {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            self.codex_update_result = Some(CodexUpdateResult {
+                disposition: CodexUpdateDisposition::Deferred,
+                previous_release: current.release.clone(),
+                release: current.release.clone(),
+                reason: Some("the active Codex release cannot be compared safely".to_owned()),
+            });
+            return Ok(current);
+        };
+        if !is_newer {
+            self.codex_update_result = Some(CodexUpdateResult {
+                disposition: CodexUpdateDisposition::Current,
+                previous_release: current.release.clone(),
+                release: current.release.clone(),
+                reason: None,
+            });
+            return Ok(current);
+        }
+        if !self
+            .provider
+            .codex_runtime_is_quiescent(&self.resources)
+            .map_err(provider_failure)?
+        {
+            self.codex_update_result = Some(CodexUpdateResult {
+                disposition: CodexUpdateDisposition::Deferred,
+                previous_release: current.release.clone(),
+                release: current.release.clone(),
+                reason: Some("the environment has active Codex work".to_owned()),
+            });
+            return Ok(current);
+        }
+        let archive = match codex_update::download(&latest) {
+            Ok(archive) => archive,
+            Err(error) if !explicit => {
+                self.codex_update_result = Some(CodexUpdateResult {
+                    disposition: CodexUpdateDisposition::Deferred,
+                    previous_release: current.release.clone(),
+                    release: current.release.clone(),
+                    reason: Some(error.message().to_owned()),
+                });
+                return Ok(current);
+            }
+            Err(error) => return Err(error.into_host_control().into()),
+        };
+        let request = CodexUpdateRequest::new(
+            self.resources.clone(),
+            latest.release.clone(),
+            latest.architecture,
+            latest.package_digest.clone(),
+            archive,
+        )?;
+        let intent = Digest::of_json(&json!({
+            "kind": "update-codex-runtime",
+            "environment": self.resources.environment_id,
+            "fromRelease": &current.release,
+            "toRelease": &latest.release,
+            "packageDigest": &latest.package_digest,
+        }))?;
+        let response = invoke_foundation(
+            &mut self.provider,
+            &mut self.journal,
+            &format!(
+                "update-codex-runtime-{}",
+                &latest.package_digest.as_str()[7..31]
+            ),
+            intent,
+            DockerFoundationRequest::UpdateCodex(Box::new(request)),
+        )?;
+        let updated = match response.payload {
+            DockerFoundationResponse::CodexRuntime(runtime) => runtime,
+            _ => return Err(HostControlError::provider_contract_mismatch().into()),
+        };
+        self.codex_update_result = Some(CodexUpdateResult {
+            disposition: CodexUpdateDisposition::Updated,
+            previous_release: current.release,
+            release: updated.release.clone(),
+            reason: None,
+        });
+        Ok(updated)
+    }
+
+    fn persist_codex_runtime(
+        &mut self,
+        runtime: &CodexRuntimeIdentity,
+    ) -> Result<(), CommandError> {
         let mut published_authentication_source_version = None;
         if let Some(snapshot) = self.authentication.take() {
             published_authentication_source_version = Some(snapshot.source_version().clone());
@@ -875,7 +1033,7 @@ impl ActiveDockerEnvironment {
         if next_state
             .codex
             .as_ref()
-            .is_some_and(|compatibility| !compatibility_matches_runtime(compatibility, &runtime))
+            .is_some_and(|compatibility| !compatibility_matches_runtime(compatibility, runtime))
         {
             next_state.codex = None;
         }
@@ -889,7 +1047,7 @@ impl ActiveDockerEnvironment {
         self.store.write_environment(&next_state)?;
         remove_replaced_operation_record(&self.store, Some(&self.state), &next_state)?;
         self.state = next_state;
-        Ok(runtime)
+        Ok(())
     }
 
     pub fn record_native_client_compatibility(
@@ -1025,6 +1183,11 @@ impl ActiveDockerEnvironment {
     pub const fn radio_enabled(&self) -> bool {
         self.radio_enabled
     }
+
+    #[must_use]
+    pub fn radio_slack_statusline(&self) -> Option<&StatuslineConfiguration> {
+        self.radio_slack_statusline.as_ref()
+    }
 }
 
 fn successful_app_server_generation(journal: &Journal) -> Option<u64> {
@@ -1063,12 +1226,6 @@ fn app_server_generation_from_operation_id(operation_id: &Id) -> Option<u64> {
         .filter(|generation| *generation > 0)
 }
 
-pub(crate) fn activate() -> Result<ActiveDockerEnvironment, CommandError> {
-    let project_root = std::env::current_dir()
-        .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
-    activate_for_project(&project_root)
-}
-
 pub(crate) fn activate_persistent() -> Result<ActiveDockerEnvironment, CommandError> {
     let project_root = std::env::current_dir()
         .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
@@ -1077,21 +1234,30 @@ pub(crate) fn activate_persistent() -> Result<ActiveDockerEnvironment, CommandEr
 
 fn activate_for_project(project_root: &Path) -> Result<ActiveDockerEnvironment, CommandError> {
     let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
-    activate_for_project_with_configuration(project_root, configuration)
+    activate_for_project_with_configuration(project_root, configuration, false)
 }
 
 pub(crate) fn activate_persistent_for_project_with_configuration(
     project_root: &Path,
     configuration: ConfigurationDocument,
+    rebuild: bool,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
-    activate_for_project_with_configuration(project_root, configuration)
+    activate_for_project_with_configuration(project_root, configuration, rebuild)
 }
 
 fn activate_for_project_with_configuration(
     project_root: &Path,
     configuration: ConfigurationDocument,
+    rebuild: bool,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
     let strong_network_control = configuration.network_control_enabled();
+    let codex_auto_update = configuration.codex_auto_update_enabled();
+    let compose_build = configuration.compose_build_enabled();
+    if rebuild && !compose_build {
+        return Err(
+            HostControlError::invalid("--rebuild requires container.compose_build: true").into(),
+        );
+    }
     if strong_network_control && configuration.host_engine_access() == "raw" {
         return Err(HostControlError::invalid(
             "strong network control cannot coexist with a raw host engine endpoint; select host engine deny or the private engine",
@@ -1113,6 +1279,7 @@ fn activate_for_project_with_configuration(
         .map(PreparedGitContext::resolution)
         .collect::<Vec<_>>();
     let radio_enabled = configuration.radio_enabled();
+    let radio_slack_statusline = configuration.radio_slack_statusline();
     let mut provider = DockerFoundationProvider::new(target.clone());
     let (discovery, observed_at) = discover(&mut provider, &target)?;
     let valid_until = (observed_at + SignedDuration::from_mins(5)).to_string();
@@ -1142,8 +1309,10 @@ fn activate_for_project_with_configuration(
         mounts: projection_mounts,
         environment: projection_environment,
         files: projection_files,
+        context_injection,
         mut forwarded_secrets,
         authentication,
+        managed_codex_requirements,
     } = prepare_projection_set_with_git_contexts_and_manager(
         projection_manifest,
         &local_project_root,
@@ -1216,8 +1385,7 @@ fn activate_for_project_with_configuration(
         )
         .into());
     }
-    let build_context = bind_project_build_context(&configuration, &local_project_root)?;
-    let environment = prepare_environment(&configuration, &plan, build_context.as_ref())?;
+    let environment = prepare_environment(&configuration, &plan)?;
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
     let store = OperationsStore::for_current_user()?;
@@ -1239,21 +1407,26 @@ fn activate_for_project_with_configuration(
         DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
         DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
     };
-    let image = if let Some(reference) = environment.image_reference() {
-        let refresh = cached_image_refresh_due(&configuration, &target, reference, platform)?;
-        DockerImageResolver::new(target.clone())
-            .resolve_with_refresh(reference, platform, refresh)?
+    let image = if compose_build {
+        let reference = compose_project_image_reference(environment.environment_id());
+        let local = if rebuild {
+            None
+        } else {
+            DockerImageResolver::new(target.clone()).resolve_local(&reference, platform)?
+        };
+        if let Some(image) = local {
+            image
+        } else {
+            DockerComposeProjectImageBuilder::new(target.clone()).build(
+                &local_project_root,
+                &reference,
+                platform,
+            )?
+        }
     } else {
-        let context = build_context.as_ref().ok_or_else(|| {
-            HostControlError::invalid("the custom image build has no bound project context")
-        })?;
-        let build_plan = environment.image_build_plan().ok_or_else(|| {
-            HostControlError::invalid("the custom image build has no compiled build plan")
-        })?;
-        DockerProjectImageBuilder::new(target.clone())
-            .build(context, build_plan, platform)?
-            .image()
-            .clone()
+        let reference = compose_default_image_reference(&local_project_root)?;
+        DockerImageResolver::new(target.clone())
+            .resolve_with_refresh(&reference, platform, false)?
     };
     let private_engine_enabled = private_engine_plan.is_some();
     let network_setup = if strong_network_control {
@@ -1415,6 +1588,12 @@ fn activate_for_project_with_configuration(
     provider
         .publish_projection_files(&resources, projection_files)
         .map_err(provider_failure)?;
+    provider
+        .publish_context_injection(&resources, context_injection)
+        .map_err(provider_failure)?;
+    provider
+        .reconcile_codex_managed_requirements(&resources, managed_codex_requirements)
+        .map_err(provider_failure)?;
 
     let prior_authentication_source_version = prior_operation_record
         .as_ref()
@@ -1472,6 +1651,10 @@ fn activate_for_project_with_configuration(
         state,
         host_architecture: discovery.runtime.host_architecture,
         radio_enabled,
+        radio_slack_statusline,
+        codex_auto_update,
+        codex_update_checked: false,
+        codex_update_result: None,
         authentication,
         _network_services: network_services,
         _network_admission: network_admission,
@@ -1479,59 +1662,43 @@ fn activate_for_project_with_configuration(
     })
 }
 
-fn cached_image_refresh_due(
-    configuration: &ConfigurationDocument,
-    target: &DockerTarget,
-    reference: &str,
-    platform: Platform,
-) -> Result<bool, CommandError> {
-    if !configuration.agent_auto_update_enabled() || reference.contains("@sha256:") {
-        return Ok(false);
+fn compose_default_image_reference(project_root: &Path) -> Result<String, HostControlError> {
+    let path = project_root.join(DEVCONTAINER_COMPOSE_PATH);
+    let metadata = fs::symlink_metadata(&path).map_err(|_| {
+        HostControlError::invalid("the project has no regular .devcontainer/spacesuit.compose.yaml")
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(HostControlError::invalid(
+            "the project has no regular .devcontainer/spacesuit.compose.yaml",
+        ));
     }
-    let Some(cache_root) = dirs::cache_dir() else {
-        return Ok(true);
-    };
-    let root = cache_root.join("spacesuit").join("image-refresh");
-    if fs::create_dir_all(&root).is_err() {
-        return Ok(true);
-    }
-    let key = Digest::of_json(&json!({
-        "target": target.fingerprint(),
-        "reference": reference,
-        "platform": platform.as_str(),
-    }))?;
-    let marker = root.join(format!("{}.stamp", &key.as_str()[7..]));
-    match fs::symlink_metadata(&marker) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
-            if metadata
-                .modified()
-                .ok()
-                .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|elapsed| elapsed < MUTABLE_IMAGE_REFRESH_INTERVAL)
-            {
-                return Ok(false);
-            }
-        }
-        Ok(_) => return Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Ok(true),
-    }
-
-    // Record the bounded attempt before contacting the registry. Offline or
-    // unavailable registries must not add a slow lookup to every launch.
-    let stage = marker.with_extension(format!("{}.new", std::process::id()));
-    if fs::write(&stage, b"1")
-        .and_then(|()| {
-            if marker.is_file() {
-                fs::remove_file(&marker)?;
-            }
-            fs::rename(&stage, &marker)
-        })
-        .is_err()
+    let source = fs::read_to_string(path)
+        .map_err(|_| HostControlError::invalid("the project Compose service cannot be read"))?;
+    let document: serde_yaml_ng::Value = serde_yaml_ng::from_str(&source)
+        .map_err(|_| HostControlError::invalid("the project Compose service is invalid"))?;
+    let image = document
+        .get("services")
+        .and_then(|value| value.get("spacesuit"))
+        .and_then(|value| value.get("image"))
+        .and_then(serde_yaml_ng::Value::as_str)
+        .ok_or_else(|| HostControlError::invalid("the project Compose service has no image"))?;
+    let reference = image
+        .strip_prefix("${SPACESUIT_RESOLVED_IMAGE:-")
+        .and_then(|value| value.strip_suffix('}'))
+        .unwrap_or(image);
+    if reference.is_empty()
+        || reference.contains("${")
+        || reference.chars().any(char::is_whitespace)
     {
-        let _ = fs::remove_file(stage);
+        return Err(HostControlError::invalid(
+            "the project Compose service has no concrete default image",
+        ));
     }
-    Ok(true)
+    Ok(reference.to_owned())
+}
+
+fn compose_project_image_reference(environment_id: &str) -> String {
+    format!("spacesuit-project:{environment_id}")
 }
 
 /// Reopen the exact accepted environment for a Radio service restart.
@@ -1546,6 +1713,8 @@ pub(crate) fn restore_accepted_radio_environment(
     let project_root = std::env::current_dir()
         .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
     let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
+    let codex_auto_update = configuration.codex_auto_update_enabled();
+    let radio_slack_statusline = configuration.radio_slack_statusline();
     if !configuration.radio_enabled() {
         return Err(
             HostControlError::invalid("the accepted environment no longer enables Radio").into(),
@@ -1616,7 +1785,8 @@ pub(crate) fn restore_accepted_radio_environment(
 
     if configuration.network_control_enabled() {
         drop(provider);
-        let mut active = activate_for_project_with_configuration(&project_root, configuration)?;
+        let mut active =
+            activate_for_project_with_configuration(&project_root, configuration, false)?;
         let exact_environment = active.project_id().as_str() == expected_project_id
             && active.resources.environment_id.as_str() == expected_environment_id
             && active.resources.container_ownership.resource_id.as_str()
@@ -1682,6 +1852,10 @@ pub(crate) fn restore_accepted_radio_environment(
         state,
         host_architecture: discovery.runtime.host_architecture,
         radio_enabled: true,
+        radio_slack_statusline,
+        codex_auto_update,
+        codex_update_checked: false,
+        codex_update_result: None,
         authentication: None,
         _network_services: None,
         _network_admission: None,
@@ -2353,13 +2527,38 @@ fn private_engine_mechanism(
     }
 }
 
-fn selected_target(configuration: &ConfigurationDocument) -> Result<DockerTarget, CommandError> {
-    let product = match configuration.docker_product() {
-        "docker-desktop" => DockerProduct::DockerDesktop,
-        "orbstack" => DockerProduct::OrbStack,
-        _ => return Err(HostControlError::provider_contract_mismatch().into()),
+fn selected_target(_configuration: &ConfigurationDocument) -> Result<DockerTarget, CommandError> {
+    let context = std::env::var("DOCKER_CONTEXT")
+        .ok()
+        .filter(|context| !context.trim().is_empty())
+        .map(|context| context.trim().to_owned())
+        .map(Ok)
+        .unwrap_or_else(active_docker_context)?;
+    let product = if context.to_ascii_lowercase().contains("orbstack") {
+        DockerProduct::OrbStack
+    } else {
+        DockerProduct::DockerDesktop
     };
-    DockerTarget::new(product, configuration.docker_context()).map_err(Into::into)
+    DockerTarget::new(product, context).map_err(Into::into)
+}
+
+fn active_docker_context() -> Result<String, CommandError> {
+    let output = Command::new("docker")
+        .args(["context", "show"])
+        .output()
+        .map_err(|_| HostControlError::invalid("Docker CLI is unavailable on the native host"))?;
+    if !output.status.success() {
+        return Err(
+            HostControlError::invalid("the active Docker context could not be discovered").into(),
+        );
+    }
+    let context = String::from_utf8(output.stdout)
+        .map_err(|_| HostControlError::invalid("the active Docker context is not UTF-8"))?;
+    let context = context.trim();
+    if context.is_empty() {
+        return Err(HostControlError::invalid("the active Docker context is empty").into());
+    }
+    Ok(context.to_owned())
 }
 
 fn discover(
@@ -2868,23 +3067,18 @@ mod tests {
 schema_version: "1"
 project:
   name: network-observations
-backend:
-  product: docker-desktop
-  context: desktop-linux
 workspace:
   mode: local-only
 container:
-  image: example.invalid/spacesuit-test@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  user: developer
+  engine:
+    host: deny
+  gpu:
+    vendor: nvidia
+    devices: all
+    functions: [compute, utility]
 network:
   mode: default-deny
   dns_servers: [1.1.1.1]
-engine:
-  host: deny
-gpu:
-  vendor: nvidia
-  devices: all
-  functions: [compute, utility]
 "#,
         )
         .unwrap();

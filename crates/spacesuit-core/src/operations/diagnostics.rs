@@ -421,9 +421,9 @@ mod tests {
     }
 
     #[test]
-    fn bundles_have_no_file_scanner_and_ignore_adjacent_forbidden_artifacts() {
+    fn bundle_contains_only_explicit_snapshot_records() {
         let directory = TestDirectory::new();
-        let sentinel = b"forbidden-process-environment-and-core-sentinel";
+        let sentinel = b"unselected-adjacent-data";
         fs::write(directory.path().join("core.123"), sentinel).unwrap();
         fs::write(directory.path().join("process.environ"), sentinel).unwrap();
         let destination =

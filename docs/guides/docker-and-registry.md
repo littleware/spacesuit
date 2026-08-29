@@ -5,8 +5,8 @@ engine the project may control. Engine authority has two independent choices:
 host-engine access is either denied or raw, and an environment-private engine
 is independently denied or allowed.
 
-`spacesuit init` writes an explicit raw grant for the selected backend as its
-convenience default. Backend selection alone grants nothing. Raw access is
+`spacesuit init` writes an explicit raw host-engine grant as its convenience
+default. Runtime selection alone grants nothing. Raw access is
 host-administrative expanded authority, so Spacesuit does not claim the
 environment is contained. Select host deny for the restricted boundary.
 
@@ -22,16 +22,17 @@ environment is contained. Select host deny for the restricted boundary.
 This example denies the host engine and requests a replaceable private engine:
 
 ```yaml
-engine:
-  host: deny
-  private:
-    enabled: true
-    durability: replaceable
-    resources:
-      cpu_milli: 2000
-      memory_bytes: 3221225472
-      process_limit: 1024
-      storage_bytes: 32212254720
+container:
+  engine:
+    host: deny
+    private:
+      enabled: true
+      durability: replaceable
+      resources:
+        cpu_milli: 2000
+        memory_bytes: 3221225472
+        process_limit: 1024
+        storage_bytes: 32212254720
 ```
 
 The Docker provider binds the private engine to an immutable image and exact
@@ -53,10 +54,11 @@ host policy-service lease stops both the primary and private-engine containers.
 Raw access names the exact selected backend endpoint:
 
 ```yaml
-engine:
-  host: raw
-  private:
-    enabled: false
+container:
+  engine:
+    host: raw
+    private:
+      enabled: false
 ```
 
 A process controlling that host engine may create containers, mount host paths

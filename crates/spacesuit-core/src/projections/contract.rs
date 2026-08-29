@@ -75,6 +75,7 @@ pub struct ProjectionManifest {
     pub(crate) descriptors: Vec<ProjectionDescriptor>,
     pub(crate) declarations: Vec<ProjectionDeclaration>,
     pub(crate) authentication: Option<AuthenticationIntent>,
+    pub(crate) managed_codex_requirements: Option<ManagedCodexRequirementsIntent>,
 }
 
 impl ProjectionManifest {
@@ -108,6 +109,10 @@ impl fmt::Debug for ProjectionManifest {
             .field("declaration_count", &self.declarations.len())
             .field("declarations", &"[REDACTED]")
             .field("authentication", &self.authentication)
+            .field(
+                "managed_codex_requirements",
+                &self.managed_codex_requirements,
+            )
             .finish()
     }
 }
@@ -121,6 +126,32 @@ pub(crate) enum ProjectionDeclaration {
     Context(Value),
     Secret(Value),
     CodexConfiguration(Value),
+    SpacesuitContext(Value),
+}
+
+/// Spacesuit-owned intent for the optional root-managed Codex requirements
+/// file. The configured identity remains separate from ordinary user Codex
+/// configuration and is redacted from Debug output.
+pub(crate) struct ManagedCodexRequirementsIntent {
+    pub(crate) identity: Zeroizing<String>,
+}
+
+impl ManagedCodexRequirementsIntent {
+    pub(crate) fn new(identity: &str) -> Self {
+        Self {
+            identity: Zeroizing::new(identity.to_owned()),
+        }
+    }
+
+    pub(crate) fn into_identity(self) -> Zeroizing<String> {
+        self.identity
+    }
+}
+
+impl fmt::Debug for ManagedCodexRequirementsIntent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ManagedCodexRequirementsIntent([REDACTED])")
+    }
 }
 
 /// One exact native host bind selected by the accepted projection plan.
@@ -253,6 +284,74 @@ pub struct ProjectionFile {
     pub(crate) source_version: SourceVersion,
     pub(crate) integrity_digest: Digest,
     pub(crate) content: SecretBytes,
+}
+
+/// One trusted project context payload whose collision-safe workspace target
+/// is selected only after the managed workspace exists. Callers provide a
+/// source identity and safe name hint, never a target path.
+pub struct ContextInjectionFile {
+    pub(crate) projection_id: Id,
+    pub(crate) source_identity: Digest,
+    pub(crate) preferred_name: String,
+    pub(crate) source_version: SourceVersion,
+    pub(crate) integrity_digest: Digest,
+    pub(crate) content: SecretBytes,
+}
+
+impl ContextInjectionFile {
+    #[must_use]
+    pub fn projection_id(&self) -> &Id {
+        &self.projection_id
+    }
+
+    #[must_use]
+    pub fn source_identity(&self) -> &Digest {
+        &self.source_identity
+    }
+
+    #[must_use]
+    pub fn preferred_name(&self) -> &str {
+        &self.preferred_name
+    }
+
+    #[must_use]
+    pub fn integrity_digest(&self) -> &Digest {
+        &self.integrity_digest
+    }
+
+    #[must_use]
+    pub fn content_len(&self) -> usize {
+        self.content.len()
+    }
+
+    pub fn try_clone_content(&self) -> Result<SecretBytes, ProjectionError> {
+        self.content.try_clone()
+    }
+
+    pub fn into_parts(self) -> (Id, Digest, String, SourceVersion, Digest, SecretBytes) {
+        (
+            self.projection_id,
+            self.source_identity,
+            self.preferred_name,
+            self.source_version,
+            self.integrity_digest,
+            self.content,
+        )
+    }
+}
+
+impl fmt::Debug for ContextInjectionFile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ContextInjectionFile")
+            .field("projection_id", &self.projection_id)
+            .field("source_identity", &self.source_identity)
+            .field("preferred_name", &self.preferred_name)
+            .field("source_version", &self.source_version)
+            .field("integrity_digest", &self.integrity_digest)
+            .field("content", &self.content)
+            .finish()
+    }
 }
 
 impl ProjectionFile {
@@ -394,8 +493,10 @@ pub struct PreparedProjectionSet {
     pub mounts: Vec<ProjectionMount>,
     pub environment: Vec<ProjectionEnvironment>,
     pub files: Vec<ProjectionFile>,
+    pub context_injection: Vec<ContextInjectionFile>,
     pub forwarded_secrets: Vec<ForwardedSecret>,
     pub authentication: Option<AuthenticationIntent>,
+    pub managed_codex_requirements: Option<PreparedManagedCodexRequirements>,
 }
 
 impl fmt::Debug for PreparedProjectionSet {
@@ -405,8 +506,40 @@ impl fmt::Debug for PreparedProjectionSet {
             .field("mounts", &self.mounts)
             .field("environment", &self.environment)
             .field("files", &self.files)
+            .field("context_injection", &self.context_injection)
             .field("forwarded_secrets", &self.forwarded_secrets)
             .field("authentication", &self.authentication)
+            .field(
+                "managed_codex_requirements",
+                &self.managed_codex_requirements,
+            )
+            .finish()
+    }
+}
+
+/// Rendered managed requirements ready for the root-owned provider boundary.
+pub struct PreparedManagedCodexRequirements {
+    pub(crate) integrity_digest: Digest,
+    pub(crate) content: SecretBytes,
+}
+
+impl PreparedManagedCodexRequirements {
+    #[must_use]
+    pub fn content_len(&self) -> usize {
+        self.content.len()
+    }
+
+    pub fn into_parts(self) -> (Digest, SecretBytes) {
+        (self.integrity_digest, self.content)
+    }
+}
+
+impl fmt::Debug for PreparedManagedCodexRequirements {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PreparedManagedCodexRequirements")
+            .field("integrity_digest", &self.integrity_digest)
+            .field("content", &"[REDACTED]")
             .finish()
     }
 }

@@ -20,9 +20,11 @@ bash packaging/macos/package.sh \
   --notary-profile spacesuit-release
 ```
 
-The native package and project image are independently versioned. The CLI does
-not embed an image name, tag, digest, or Codex version; each project selects an
-image in `.devcontainer/spacesuit.yaml`, or uses the documented stable default.
+The native package and project image are independently versioned. `spacesuit
+init` scaffolds the documented stable image channel in the new project's
+`.devcontainer/spacesuit.compose.yaml`. After initialization, the project owns
+that visible, replaceable choice; runtime commands do not impose an image or
+Codex version.
 
 The explicitly named `--unsigned-precheck` mode exists only for bounded CI
 checks on GitHub-hosted Macs. Its artifact name and manifest say

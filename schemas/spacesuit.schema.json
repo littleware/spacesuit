@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:configuration-policy-plan:2.0.0",
+  "$id": "urn:spacesuit:interface:configuration-policy-plan:4.0.0",
   "title": "Spacesuit configuration plan and authority bundle",
   "oneOf": [
     { "$ref": "#/$defs/ConfigurationDocument" },
@@ -54,10 +54,6 @@
         "capabilities.privilege.runtime.debugging.sysPtrace",
         "capabilities.devices",
         "capabilities.devices.gpus",
-        "capabilities.sharing",
-        "capabilities.sharing.caches",
-        "capabilities.sharing.buildCacheImports",
-        "capabilities.sharing.serviceNetworks",
         "capabilities.radio"
       ]
     },
@@ -110,6 +106,53 @@
       "description": "Exact config.toml-shaped values passed to the image-owned official Codex runtime for native validation.",
       "additionalProperties": true,
       "x-spacesuit-semantic-validator": "image-owned-official-codex-v1"
+    },
+    "CodexCommitAttribution": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!\\s*$)(?!.*[\\u0000-\\u001f\\u007f]).+$"
+    },
+    "StatuslineConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NonEmpty" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "SpacesuitContextSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source"],
+      "properties": {
+        "id": { "$ref": "#/$defs/NonEmpty" },
+        "source": { "$ref": "#/$defs/HostSourcePath" }
+      }
+    },
+    "SpacesuitContextConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["injection"],
+      "properties": {
+        "injection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "sources"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "sources": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/SpacesuitContextSource" },
+              "uniqueItems": true
+            }
+          }
+        }
+      }
     },
     "PlanScope": {
       "type": "string",
@@ -246,16 +289,6 @@
         { "pattern": "^(?![A-Za-z]:[\\\\/])[^/\\\\]" }
       ]
     },
-    "ContextRelativePath": {
-      "allOf": [
-        { "$ref": "#/$defs/PortableRelativePathText" },
-        {
-          "type": "string",
-          "pattern": "^(?!.*\\\\)(?!.*:)[^/][^\\u0000-\\u001F\\u007F]*$",
-          "x-spacesuit-semantic-validator": "context-contained-path-v1"
-        }
-      ]
-    },
     "GitRemote": {
       "oneOf": [
         {
@@ -345,13 +378,6 @@
         }
       }
     },
-    "EnvironmentSourcePath": {
-      "oneOf": [
-        { "$ref": "#/$defs/WorkspaceRelativePath" },
-        { "$ref": "#/$defs/EnvironmentHomeRelativePath" },
-        { "$ref": "#/$defs/EnvironmentAbsolutePath" }
-      ]
-    },
     "EnvironmentTargetPath": {
       "oneOf": [
         { "$ref": "#/$defs/WorkspaceRelativePath" },
@@ -428,16 +454,26 @@
       }
     },
     "DockerBackendTargetConfiguration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["product", "context"],
-      "properties": {
-        "product": {
-          "type": "string",
-          "enum": ["orbstack", "docker-desktop"]
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "host-selected" } }
         },
-        "context": { "$ref": "#/$defs/NonEmpty" }
-      }
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["product", "context"],
+          "properties": {
+            "product": {
+              "type": "string",
+              "enum": ["orbstack", "docker-desktop"]
+            },
+            "context": { "$ref": "#/$defs/NonEmpty" }
+          }
+        }
+      ]
     },
     "DockerBackendConfiguration": {
       "type": "object",
@@ -498,514 +534,21 @@
         { "$ref": "#/$defs/LocalOnlyWorkspaceConfiguration" }
       ]
     },
-    "RequiredPlatforms": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "enum": ["linux/amd64", "linux/arm64"]
-      },
-      "minItems": 2,
-      "maxItems": 2,
-      "uniqueItems": true
-    },
-    "ImageVerificationPolicy": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["sbom", "provenance", "vulnerabilityScan"],
-      "properties": {
-        "sbom": { "const": true },
-        "provenance": { "const": true },
-        "vulnerabilityScan": { "const": true }
-      }
-    },
-    "ImmutableImageReference": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["reference", "digest"],
-      "properties": {
-        "reference": { "$ref": "#/$defs/NonEmpty" },
-        "digest": { "$ref": "#/$defs/Digest" }
-      }
-    },
-    "PrivateBuildCacheEndpoint": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "scope"],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "scope": { "const": "environment-private" }
-      }
-    },
-    "SharedBuildCacheImportEndpoint": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "scope", "capabilityGrant"],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "scope": { "const": "shared-capability" },
-        "capabilityGrant": { "$ref": "#/$defs/NonEmpty" }
-      }
-    },
-    "BuildCacheImportEndpoint": {
-      "oneOf": [
-        { "$ref": "#/$defs/PrivateBuildCacheEndpoint" },
-        { "$ref": "#/$defs/SharedBuildCacheImportEndpoint" }
-      ],
-      "x-spacesuit-semantic-validator": "active-sharing-grant-reference-v1"
-    },
-    "BuildCacheExportEndpoint": {
-      "$ref": "#/$defs/PrivateBuildCacheEndpoint"
-    },
-    "DisabledBuildCacheConfiguration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["mode"],
-      "properties": { "mode": { "const": "disabled" } }
-    },
-    "EnabledBuildCacheConfiguration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["mode", "imports", "exports", "maximumBytes", "credentialFree"],
-      "properties": {
-        "mode": { "const": "enabled" },
-        "imports": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/BuildCacheImportEndpoint" },
-          "uniqueItems": true
-        },
-        "exports": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/BuildCacheExportEndpoint" },
-          "uniqueItems": true
-        },
-        "maximumBytes": { "type": "integer", "minimum": 1 },
-        "credentialFree": { "const": true }
-      }
-    },
-    "BuildCacheConfiguration": {
-      "oneOf": [
-        { "$ref": "#/$defs/DisabledBuildCacheConfiguration" },
-        { "$ref": "#/$defs/EnabledBuildCacheConfiguration" }
-      ]
-    },
-    "BuildSecretMount": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "secret", "mountId", "steps"],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "secret": { "$ref": "#/$defs/SecretRef" },
-        "mountId": { "$ref": "#/$defs/NonEmpty" },
-        "steps": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/NonEmpty" },
-          "minItems": 1,
-          "uniqueItems": true
-        }
-      }
-    },
-    "BuildSshMount": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "credential", "mountId", "steps"],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "credential": { "$ref": "#/$defs/CredentialRef" },
-        "mountId": { "$ref": "#/$defs/NonEmpty" },
-        "steps": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/NonEmpty" },
-          "minItems": 1,
-          "uniqueItems": true
-        }
-      }
-    },
-    "PrebuiltImageConfiguration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["kind", "reference", "platforms"],
-      "properties": {
-        "kind": { "const": "image" },
-        "reference": { "$ref": "#/$defs/NonEmpty" },
-        "platforms": { "$ref": "#/$defs/RequiredPlatforms" }
-      }
-    },
-    "BuildImageConfiguration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "kind", "context", "dockerfile", "platforms", "cache",
-        "secrets", "ssh", "resources"
-      ],
-      "properties": {
-        "kind": { "const": "build" },
-        "context": { "$ref": "#/$defs/EnvironmentSourcePath" },
-        "dockerfile": { "$ref": "#/$defs/ContextRelativePath" },
-        "target": { "$ref": "#/$defs/NonEmpty" },
-        "platforms": { "$ref": "#/$defs/RequiredPlatforms" },
-        "cache": { "$ref": "#/$defs/BuildCacheConfiguration" },
-        "secrets": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/BuildSecretMount" },
-          "uniqueItems": true
-        },
-        "ssh": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/BuildSshMount" },
-          "uniqueItems": true
-        },
-        "resources": { "$ref": "#/$defs/ResourceLimits" }
-      }
-    },
-    "EnvironmentImageConfiguration": {
-      "oneOf": [
-        { "$ref": "#/$defs/PrebuiltImageConfiguration" },
-        { "$ref": "#/$defs/BuildImageConfiguration" }
-      ]
-    },
-    "EnvironmentBinding": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["name", "projection"],
-      "properties": {
-        "name": {
-          "type": "string",
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-        },
-        "projection": { "$ref": "#/$defs/NonEmpty" }
-      }
-    },
-    "ToolRequirement": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "kind", "version", "check"],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "runtime", "compiler", "debugger", "profiler", "browser",
-            "infrastructure", "other"
-          ]
-        },
-        "version": { "$ref": "#/$defs/NonEmpty" },
-        "check": { "$ref": "#/$defs/Command" }
-      }
-    },
     "RuntimeConfiguration": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["user", "init"],
+      "required": ["user"],
       "properties": {
         "user": { "$ref": "#/$defs/NonEmpty" },
-        "init": { "$ref": "#/$defs/Command" },
         "resources": { "$ref": "#/$defs/ResourceLimits" }
       }
-    },
-    "HookRetryPolicy": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["mode"],
-          "properties": { "mode": { "const": "never" } }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["mode", "maximumAttempts", "backoffSeconds"],
-          "properties": {
-            "mode": { "const": "bounded-idempotent" },
-            "maximumAttempts": { "type": "integer", "minimum": 2 },
-            "backoffSeconds": { "type": "integer", "minimum": 0 }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["mode"],
-          "properties": { "mode": { "const": "explicit-only" } }
-        }
-      ]
-    },
-    "HookLoggingPolicy": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["mode", "maximumBytes"],
-          "properties": {
-            "mode": { "const": "bounded-redacted" },
-            "maximumBytes": { "type": "integer", "minimum": 1 }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["mode"],
-          "properties": { "mode": { "const": "discard" } }
-        }
-      ]
-    },
-    "HookCancellationPolicy": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["signal", "graceSeconds"],
-      "properties": {
-        "signal": { "type": "string", "enum": ["TERM", "INT"] },
-        "graceSeconds": { "type": "integer", "minimum": 0 }
-      }
-    },
-    "EnvironmentHook": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "id", "phase", "argv", "workingDirectory", "environment",
-        "timeoutSeconds", "failure", "retry", "logging", "cancellation"
-      ],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "phase": {
-          "type": "string",
-          "enum": ["pre-create", "post-create", "start", "ready", "stop", "reset"]
-        },
-        "argv": { "$ref": "#/$defs/Command" },
-        "workingDirectory": { "$ref": "#/$defs/EnvironmentSourcePath" },
-        "environment": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/EnvironmentBinding" },
-          "uniqueItems": true
-        },
-        "timeoutSeconds": { "type": "integer", "minimum": 1 },
-        "failure": {
-          "type": "string",
-          "enum": ["stop", "warn", "continue"]
-        },
-        "retry": { "$ref": "#/$defs/HookRetryPolicy" },
-        "logging": { "$ref": "#/$defs/HookLoggingPolicy" },
-        "cancellation": { "$ref": "#/$defs/HookCancellationPolicy" }
-      }
-    },
-    "EnvironmentHookGraph": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["hooks", "edges"],
-      "properties": {
-        "hooks": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/EnvironmentHook" },
-          "uniqueItems": true
-        },
-        "edges": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["before", "after"],
-            "properties": {
-              "before": { "$ref": "#/$defs/NonEmpty" },
-              "after": { "$ref": "#/$defs/NonEmpty" }
-            }
-          },
-          "uniqueItems": true
-        }
-      }
-    },
-    "RuntimeCacheConfiguration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "target", "scope", "retention", "maximumBytes", "credentialFree"],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "target": { "$ref": "#/$defs/EnvironmentTargetPath" },
-        "scope": {
-          "type": "string",
-          "enum": ["environment-private", "shared-capability"]
-        },
-        "capabilityGrant": { "$ref": "#/$defs/NonEmpty" },
-        "retention": {
-          "type": "string",
-          "enum": ["replaceable", "ephemeral"]
-        },
-        "maximumBytes": { "type": "integer", "minimum": 1 },
-        "credentialFree": { "const": true }
-      },
-      "allOf": [
-        {
-          "if": { "properties": { "scope": { "const": "shared-capability" } } },
-          "then": { "required": ["capabilityGrant"] },
-          "else": { "not": { "required": ["capabilityGrant"] } }
-        }
-      ],
-      "x-spacesuit-semantic-validator": "active-sharing-grant-reference-v1"
-    },
-    "HealthTiming": {
-      "type": "object",
-      "required": [
-        "initialDelaySeconds", "intervalSeconds", "timeoutSeconds",
-        "successThreshold", "failureThreshold"
-      ],
-      "properties": {
-        "initialDelaySeconds": { "type": "integer", "minimum": 0 },
-        "intervalSeconds": { "type": "integer", "minimum": 1 },
-        "timeoutSeconds": { "type": "integer", "minimum": 1 },
-        "successThreshold": { "type": "integer", "minimum": 1 },
-        "failureThreshold": { "type": "integer", "minimum": 1 }
-      }
-    },
-    "ServiceHealth": {
-      "oneOf": [
-        {
-          "allOf": [
-            { "$ref": "#/$defs/HealthTiming" },
-            { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "process" } } }
-          ],
-          "unevaluatedProperties": false
-        },
-        {
-          "allOf": [
-            { "$ref": "#/$defs/HealthTiming" },
-            { "type": "object", "required": ["kind", "argv"], "properties": { "kind": { "const": "command" }, "argv": { "$ref": "#/$defs/Command" } } }
-          ],
-          "unevaluatedProperties": false
-        },
-        {
-          "allOf": [
-            { "$ref": "#/$defs/HealthTiming" },
-            { "type": "object", "required": ["kind", "port"], "properties": { "kind": { "const": "tcp" }, "port": { "type": "integer", "minimum": 1, "maximum": 65535 } } }
-          ],
-          "unevaluatedProperties": false
-        },
-        {
-          "allOf": [
-            { "$ref": "#/$defs/HealthTiming" },
-            {
-              "type": "object",
-              "required": ["kind", "port", "path", "expectedStatuses"],
-              "properties": {
-                "kind": { "const": "http" },
-                "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-                "path": { "type": "string", "pattern": "^/" },
-                "expectedStatuses": {
-                  "type": "array",
-                  "items": { "type": "integer", "minimum": 100, "maximum": 599 },
-                  "minItems": 1,
-                  "uniqueItems": true
-                }
-              }
-            }
-          ],
-          "unevaluatedProperties": false
-        }
-      ]
-    },
-    "ServiceRetryPolicy": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["maximumAttempts", "backoffSeconds", "idempotent"],
-      "properties": {
-        "maximumAttempts": { "type": "integer", "minimum": 1 },
-        "backoffSeconds": { "type": "integer", "minimum": 0 },
-        "idempotent": { "type": "boolean" }
-      },
-      "allOf": [
-        {
-          "if": { "properties": { "maximumAttempts": { "minimum": 2 } } },
-          "then": { "properties": { "idempotent": { "const": true } } }
-        }
-      ]
-    },
-    "ServiceRetention": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["scope", "scopeId", "disposition"],
-      "properties": {
-        "scope": { "const": "service-state" },
-        "scopeId": { "$ref": "#/$defs/OpaqueIdentifier" },
-        "disposition": {
-          "type": "string",
-          "enum": ["ephemeral", "replaceable", "durable"]
-        }
-      }
-    },
-    "ServiceConfiguration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "id", "image", "argv", "environment", "dependencies", "required",
-        "health", "networkScope", "startupTimeoutSeconds",
-        "shutdownTimeoutSeconds", "retry", "resources", "retention",
-        "volumes", "secrets"
-      ],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "image": { "$ref": "#/$defs/ImmutableImageReference" },
-        "argv": { "$ref": "#/$defs/Command" },
-        "environment": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/EnvironmentBinding" },
-          "uniqueItems": true
-        },
-        "dependencies": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/NonEmpty" },
-          "uniqueItems": true
-        },
-        "required": { "type": "boolean" },
-        "health": { "$ref": "#/$defs/ServiceHealth" },
-        "networkScope": {
-          "type": "string",
-          "enum": ["environment-private", "shared-capability"]
-        },
-        "capabilityGrant": { "$ref": "#/$defs/NonEmpty" },
-        "startupTimeoutSeconds": { "type": "integer", "minimum": 1 },
-        "shutdownTimeoutSeconds": { "type": "integer", "minimum": 1 },
-        "retry": { "$ref": "#/$defs/ServiceRetryPolicy" },
-        "resources": { "$ref": "#/$defs/ResourceLimits" },
-        "retention": { "$ref": "#/$defs/ServiceRetention" },
-        "volumes": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/NonEmpty" },
-          "uniqueItems": true
-        },
-        "secrets": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/SecretRef" },
-          "uniqueItems": true
-        }
-      },
-      "allOf": [
-        {
-          "if": { "properties": { "networkScope": { "const": "shared-capability" } } },
-          "then": { "required": ["capabilityGrant"] },
-          "else": { "not": { "required": ["capabilityGrant"] } }
-        }
-      ],
-      "x-spacesuit-semantic-validator": "active-sharing-grant-reference-v1"
     },
     "EnvironmentConfiguration": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["image", "runtime", "tools", "hooks", "caches", "services"],
+      "required": ["runtime"],
       "properties": {
-        "image": { "$ref": "#/$defs/EnvironmentImageConfiguration" },
-        "runtime": { "$ref": "#/$defs/RuntimeConfiguration" },
-        "tools": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/ToolRequirement" },
-          "uniqueItems": true
-        },
-        "hooks": { "$ref": "#/$defs/EnvironmentHookGraph" },
-        "caches": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/RuntimeCacheConfiguration" },
-          "uniqueItems": true
-        },
-        "services": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/ServiceConfiguration" },
-          "uniqueItems": true
-        }
+        "runtime": { "$ref": "#/$defs/RuntimeConfiguration" }
       }
     },
     "CapabilitySubtree": {
@@ -2198,87 +1741,6 @@
         }
       ]
     },
-    "SharedRuntimeCacheGrant": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "shareId"],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "shareId": { "$ref": "#/$defs/NonEmpty" }
-      }
-    },
-    "SharedBuildCacheImportGrant": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "cacheId"],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "cacheId": { "$ref": "#/$defs/NonEmpty" }
-      }
-    },
-    "SharedServiceNetworkGrant": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "networkId"],
-      "properties": {
-        "id": { "$ref": "#/$defs/NonEmpty" },
-        "networkId": { "$ref": "#/$defs/NonEmpty" }
-      }
-    },
-    "SharedRuntimeCachesCapability": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["enabled", "grants"],
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "grants": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/SharedRuntimeCacheGrant" },
-          "uniqueItems": true
-        }
-      }
-    },
-    "SharedBuildCacheImportsCapability": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["enabled", "grants"],
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "grants": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/SharedBuildCacheImportGrant" },
-          "uniqueItems": true
-        }
-      }
-    },
-    "SharedServiceNetworksCapability": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["enabled", "grants"],
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "grants": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/SharedServiceNetworkGrant" },
-          "uniqueItems": true
-        }
-      }
-    },
-    "SharingCapability": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["enabled"],
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "caches": { "$ref": "#/$defs/SharedRuntimeCachesCapability" },
-        "buildCacheImports": {
-          "$ref": "#/$defs/SharedBuildCacheImportsCapability"
-        },
-        "serviceNetworks": {
-          "$ref": "#/$defs/SharedServiceNetworksCapability"
-        }
-      }
-    },
     "RadioCapability": {
       "type": "object",
       "additionalProperties": false,
@@ -2291,7 +1753,8 @@
           "required": ["appToken", "botToken"],
           "properties": {
             "appToken": { "type": "string", "minLength": 7, "maxLength": 4096 },
-            "botToken": { "type": "string", "minLength": 7, "maxLength": 4096 }
+            "botToken": { "type": "string", "minLength": 7, "maxLength": 4096 },
+            "statusline": { "$ref": "#/$defs/StatuslineConfiguration" }
           }
         }
       },
@@ -2314,10 +1777,8 @@
         "engines": { "$ref": "#/$defs/EngineCapabilityTree" },
         "privilege": { "$ref": "#/$defs/PrivilegeCapability" },
         "devices": { "$ref": "#/$defs/DevicesCapability" },
-        "sharing": { "$ref": "#/$defs/SharingCapability" },
         "radio": { "$ref": "#/$defs/RadioCapability" }
-      },
-      "x-spacesuit-semantic-validator": "hierarchical-sharing-grants-v1"
+      }
     },
     "AuthorityState": {
       "type": "object",
@@ -2930,17 +2391,19 @@
           "additionalProperties": false,
           "properties": {
             "autoUpdate": { "type": "boolean", "default": false },
-            "configuration": { "$ref": "#/$defs/CodexConfiguration" }
+            "commitAttribution": { "$ref": "#/$defs/CodexCommitAttribution" },
+            "configuration": { "$ref": "#/$defs/CodexConfiguration" },
+            "statusline": { "$ref": "#/$defs/StatuslineConfiguration" }
           }
         },
         "workspace": { "$ref": "#/$defs/WorkspaceConfiguration" },
         "environment": { "$ref": "#/$defs/EnvironmentConfiguration" },
+        "spacesuitContext": { "$ref": "#/$defs/SpacesuitContextConfiguration" },
         "kubeconfig": { "$ref": "#/$defs/KubeconfigConfiguration" },
         "capabilities": { "$ref": "#/$defs/CapabilitiesTree" },
         "lifecycle": { "$ref": "#/$defs/LifecycleConfiguration" },
         "concurrency": { "$ref": "#/$defs/ConcurrencyConfiguration" }
       },
-      "x-spacesuit-semantic-validator": "active-sharing-grant-resolution-v1",
       "examples": [
         {
           "schemaVersion": "1",
@@ -2952,25 +2415,15 @@
           "codex": {},
           "workspace": { "mode": "local-only" },
           "environment": {
-            "image": {
-              "kind": "image",
-              "reference": "registry.example.test/spacesuit/tools:stable",
-              "platforms": ["linux/amd64", "linux/arm64"]
-            },
             "runtime": {
               "user": "developer",
-              "init": ["/sbin/tini", "--"],
               "resources": {
                 "cpuMilli": 2000,
                 "memoryBytes": 4294967296,
                 "processLimit": 1024,
                 "storageBytes": 21474836480
               }
-            },
-            "tools": [],
-            "hooks": { "hooks": [], "edges": [] },
-            "caches": [],
-            "services": []
+            }
           },
           "capabilities": {
             "enabled": true,
@@ -3020,25 +2473,15 @@
             "lfs": false
           },
           "environment": {
-            "image": {
-              "kind": "image",
-              "reference": "registry.example.test/project/tools:stable",
-              "platforms": ["linux/amd64", "linux/arm64"]
-            },
             "runtime": {
               "user": "developer",
-              "init": ["/sbin/tini", "--"],
               "resources": {
                 "cpuMilli": 4000,
                 "memoryBytes": 8589934592,
                 "processLimit": 2048,
                 "storageBytes": 42949672960
               }
-            },
-            "tools": [],
-            "hooks": { "hooks": [], "edges": [] },
-            "caches": [],
-            "services": []
+            }
           },
           "capabilities": {
             "enabled": true,
@@ -3474,8 +2917,7 @@
         },
         "componentPlans": { "$ref": "#/$defs/ComponentPlans" },
         "redacted": { "const": true }
-      },
-      "x-spacesuit-semantic-validator": "resolved-sharing-no-bypass-v1"
+      }
     },
     "RedactedProvenanceDelta": {
       "type": "object",
@@ -3672,8 +3114,7 @@
               "enum": [
                 "configured-host-engine", "configured-private-engine",
                 "configured-network-route", "configured-privilege",
-                "configured-device",
-                "configured-sharing-grant", "provider-runtime",
+                "configured-device", "provider-runtime",
                 "provider-network-policy", "provider-rbac",
                 "provider-proxy"
               ]
@@ -3703,9 +3144,7 @@
           "type": "string",
           "enum": [
             "host-input", "credential", "network", "host-engine",
-            "private-engine", "privilege", "device",
-            "shared-cache", "build-cache-import",
-            "service-network", "provider-mechanism"
+            "private-engine", "privilege", "device", "provider-mechanism"
           ]
         },
         "source": { "$ref": "#/$defs/ResidualAuthoritySource" },

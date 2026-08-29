@@ -70,9 +70,8 @@ headless runs. Independent revisions receive independent managed workspaces,
 compute, credentials, service state, ports, networks, engines, and
 ownership. Matching internal names do not join resources.
 
-Cross-environment sharing is limited to named runtime-cache,
-build-cache-import, and service-network grants. There is no shared registry,
-shared volume, mutable workspace, credential, session, or writer lease.
+There is no implicit cross-environment registry, volume, mutable workspace,
+credential, session, network, or writer lease.
 
 ## Worker pools are deferred
 

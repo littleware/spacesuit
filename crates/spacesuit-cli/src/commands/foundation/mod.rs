@@ -79,7 +79,7 @@ mod tests {
     use std::{fs, path::PathBuf};
 
     use clap::Parser;
-    use spacesuit_core::host_control::{InitBackend, InitBackendProduct, InitSource};
+    use spacesuit_core::host_control::InitSource;
 
     use super::{super::Cli, init::apply_resolved};
 
@@ -132,8 +132,7 @@ mod tests {
     #[test]
     fn resolved_init_uses_the_core_preview_and_atomic_apply_path() {
         let directory = TestDirectory::new();
-        let backend = InitBackend::new(InitBackendProduct::DockerDesktop, "desktop-linux").unwrap();
-        let result = apply_resolved(directory.path(), InitSource::LocalOnly, backend).unwrap();
+        let result = apply_resolved(directory.path(), InitSource::LocalOnly).unwrap();
         assert!(result.applied);
         assert!(
             directory
@@ -160,7 +159,13 @@ mod tests {
                     .join("devcontainer.json")
             )
             .unwrap(),
-            result.manifest.files[1].content
+            result
+                .manifest
+                .files
+                .iter()
+                .find(|file| file.path == ".devcontainer/devcontainer.json")
+                .expect("the init manifest contains the Dev Containers adapter")
+                .content
         );
     }
 
@@ -178,6 +183,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(request.project_root, root);
+        assert!(!request.rebuild);
         assert_eq!(
             Cli::try_parse_from(["spacesuit", "launch"])
                 .unwrap()
@@ -186,6 +192,16 @@ mod tests {
                 .project_root,
             PathBuf::from(".")
         );
+    }
+
+    #[test]
+    fn launch_rebuild_is_an_explicit_one_shot_switch() {
+        let request = Cli::try_parse_from(["spacesuit", "launch", "--rebuild"])
+            .unwrap()
+            .into_launch_request()
+            .unwrap();
+
+        assert!(request.rebuild);
     }
 
     #[test]

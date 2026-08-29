@@ -39,19 +39,21 @@ and workspace identities, even when they use the same repository.
 
 ## Container and Dev Containers
 
-`container` selects exactly one image or one project Dockerfile build.
-`spacesuit init` writes `ghcr.io/littleware/spacesuit:latest` as an explicit,
-editable project choice; launch never substitutes a hidden image. Build
-context, Dockerfile, optional target, runtime user, and optional resource
-limits are project settings. When limits are omitted, Spacesuit does not add
-CPU, memory, process, or storage limits to the runtime. Docker BuildKit's ordinary local cache remains active;
-unsupported secret/SSH build channels are rejected rather than ignored.
+`container` is optional. The `image` entry in
+`.devcontainer/spacesuit.compose.yaml` is the sole project-image selection for
+both Spacesuit and VS Code. Ordinary launch inspects the local image, pulls it
+only when absent, resolves its immutable ID, and never builds. Set optional
+`container.compose_build: true` to build the Compose `spacesuit` service only
+when its derived local project image is absent; `spacesuit launch --rebuild`
+forces one such rebuild after a Dockerfile change. Optional resource limits,
+`container.engine`, and `container.gpu` remain independent runtime settings.
 
-`spacesuit init` creates `.devcontainer/spacesuit.yaml` and
-`.devcontainer/devcontainer.json`. VS Code's native **Dev Containers: Reopen in
-Container** path invokes `spacesuit launch` and attaches to the same managed
-environment used by the CLI, Desktop, and Radio; it does not create a parallel
-development container.
+`spacesuit init` creates the project configuration, Compose service,
+Dockerfile, Docker ignore, Dev Containers adapter, and local gitignore under
+`.devcontainer/`. VS Code's native **Dev Containers: Reopen in Container** path
+invokes `spacesuit launch` and attaches to the same managed environment used by
+the CLI, Desktop, and Radio; it does not independently build or create a
+parallel development container.
 
 ## Agents
 
@@ -63,22 +65,38 @@ Typed conveniences override their corresponding raw keys. Codex is the only
 agent key accepted by schema version 1; future agents will use sibling
 namespaces and explicit adapters without changing the Codex settings.
 
+`agents.codex.auto_update` defaults to false. When enabled, it authorizes a
+managed connection-time check for the latest verified official standalone
+Codex release; it does not refresh an image and cannot select an arbitrary
+version. Optional `agents.codex.commit_attribution` is one nonblank,
+control-free Git identity such as `Example Name <commits@example.com>`. When
+present, Spacesuit manages a root-owned Codex requirement and synchronous
+pre-tool check requiring `Co-authored-by: <configured identity>` on direct Git
+commit commands. It is not copied into upstream `config.toml`; omitting it
+means Spacesuit adds no attribution policy.
+
+`agents.codex.statusline` applies only to a native CLI launched by
+Spacesuit and to Slack's bounded presentation read from the running app-server
+handshake. It does not make a rendering claim for Desktop or Remote.
+`radio.slack.statusline` can override the Slack presentation using the same
+`enabled` and ordered `items` shape. Slack renders only values available in the
+non-secret handshake and omits unavailable dynamic terminal-only fields.
+
 The selected project image owns its Codex app-server release. `spacesuit connect`
 reads the small versioned behavior contract from the immutable selected image and uses a
 compatible official native Windows or macOS client already installed through
 the user's normal platform channel. It uses that installed client directly and
 accepts compatible native/container pairs without requiring equal release
 strings. Controller and image releases are independent; launch performs
-no remote version lookup when the selected image already exists locally.
-When `agents.auto_update` is true, a mutable image tag gets at most one
-best-effort cached refresh attempt per day; an offline registry leaves the
-compatible local image usable. Digest-qualified images are never refreshed.
+no remote version lookup when the selected image already exists locally and
+`agents.codex.auto_update` is false.
 
 ## Project inputs
 
 The public file can select:
 
-- instruction files and project, host-overlay, or exact-ref Git skill sources;
+- ordered `spacesuit_context.injection.files` and project, host-overlay, or
+  exact-ref Git skill sources;
 - Codex, Git, SSH, and GitHub authentication;
 - literal, inherited, dotenv, JSON, and file-content environment values;
 - copied/generated seed files and read-only/read-write mounts;
@@ -92,17 +110,19 @@ configured option is an error.
 
 `network.mode: default-allow` is the ordinary default. The environment can
 reach the internet, its configured model endpoint, enabled Radio provider, and
-any host engine granted by `engine.host`.
+any host engine granted by `container.engine.host`.
 
 `network.mode: default-deny` opts into strong control. Only the model and Radio
 routes required by the selected configuration plus explicit `network.egress`,
 `network.ingress`, and DNS settings are admitted. An empty allowlist never
 silently produces a useless agent that cannot reach its model.
 
-Host-engine access is independently `raw` or `deny`; a private sibling engine
-is optional. GPU passthrough is also independent and is never inferred merely
-because hardware is present: add `gpu.vendor`, `gpu.devices`, and optionally
-`gpu.functions` to request it. Omission or `gpu.access: deny` assigns no GPU.
+Host-engine access under `container.engine` is independently `raw` or `deny`; a
+private sibling engine is optional. GPU passthrough under `container.gpu` is
+also independent and is never inferred merely because hardware is present:
+add `container.gpu.vendor`, `container.gpu.devices`, and optionally
+`container.gpu.functions` to request it. `container.gpu.access: deny` assigns
+no GPU.
 The current provider supports NVIDIA on Docker Desktop for Windows; strong
 operation still requires the same explicit grant. Strong networking is an
 optional installation/profile capability; projects without administrator
@@ -113,9 +133,10 @@ rights retain the complete ordinary workflow.
 `launch` and `connect` accept the same typed overrides. Precedence is:
 
 1. command-line typed flags (`--repo`, `--ref`, and common direct options);
-2. a validated overlay supplied for that invocation;
-3. `.devcontainer/spacesuit.yaml`;
-4. documented safe defaults.
+2. repeatable validated `--set PATH=VALUE` assignments;
+3. a validated overlay supplied for that invocation;
+4. `.devcontainer/spacesuit.yaml`;
+5. documented safe defaults.
 
 Overrides are validated through the same schema and cannot bypass secret
 redaction or create unsupported provider fragments. They affect that invocation

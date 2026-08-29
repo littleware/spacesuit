@@ -9,7 +9,6 @@ use super::ConfigurationError;
 
 pub(crate) fn validate_configuration(value: &Value) -> Result<(), ConfigurationError> {
     walk(value, "")?;
-    validate_sharing(value)?;
     validate_context_precedence(value)?;
     validate_git_context_refs(value)?;
     validate_git_context_authentication(value)?;
@@ -131,56 +130,6 @@ fn strings(value: Option<&Value>) -> BTreeMap<&str, ()> {
         .filter_map(Value::as_str)
         .map(|value| (value, ()))
         .collect()
-}
-
-fn validate_sharing(value: &Value) -> Result<(), ConfigurationError> {
-    let sharing = value.pointer("/capabilities/sharing");
-    let cache_grants = declared_grant_ids(sharing, "caches");
-    let build_grants = declared_grant_ids(sharing, "buildCacheImports");
-    let network_grants = declared_grant_ids(sharing, "serviceNetworks");
-
-    for (index, cache) in value
-        .pointer("/environment/caches")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        validate_grant_reference(
-            cache,
-            &cache_grants,
-            &format!("/environment/caches/{index}"),
-        )?;
-    }
-
-    for (index, service) in value
-        .pointer("/environment/services")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        validate_grant_reference(
-            service,
-            &network_grants,
-            &format!("/environment/services/{index}"),
-        )?;
-    }
-
-    for (index, endpoint) in value
-        .pointer("/environment/image/cache/imports")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        validate_grant_reference(
-            endpoint,
-            &build_grants,
-            &format!("/environment/image/cache/imports/{index}"),
-        )?;
-    }
-    Ok(())
 }
 
 fn validate_context_precedence(value: &Value) -> Result<(), ConfigurationError> {
@@ -373,92 +322,14 @@ fn validate_ssh_workspace_context(value: &Value) -> Result<(), ConfigurationErro
     }
 }
 
-fn declared_grant_ids<'a>(sharing: Option<&'a Value>, capability: &str) -> BTreeMap<&'a str, ()> {
-    sharing
-        .and_then(|value| value.get(capability))
-        .and_then(|value| value.get("grants"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|grant| grant.get("id").and_then(Value::as_str))
-        .map(|id| (id, ()))
-        .collect()
-}
-
-fn validate_grant_reference(
-    value: &Value,
-    available: &BTreeMap<&str, ()>,
-    pointer: &str,
-) -> Result<(), ConfigurationError> {
-    if value.get("scope").and_then(Value::as_str) != Some("shared-capability") {
-        return Ok(());
-    }
-    let Some(reference) = value.get("capabilityGrant").and_then(Value::as_str) else {
-        return Ok(());
-    };
-    if available.contains_key(reference) {
-        Ok(())
-    } else {
-        Err(ConfigurationError::capability(
-            format!("{pointer}/capabilityGrant"),
-            "shared resource references a missing or wrong-kind capability grant",
-        ))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::{
-        validate_git_context_authentication, validate_git_context_refs, validate_sharing,
+        validate_git_context_authentication, validate_git_context_refs,
         validate_ssh_workspace_context,
     };
-    use crate::configuration::ErrorCode;
-
-    fn cache_reference(sharing_enabled: bool, caches_enabled: bool) -> serde_json::Value {
-        json!({
-            "capabilities": {
-                "sharing": {
-                    "enabled": sharing_enabled,
-                    "caches": {
-                        "enabled": caches_enabled,
-                        "grants": [{"id": "shared-cache"}]
-                    }
-                }
-            },
-            "environment": {
-                "caches": [{
-                    "scope": "shared-capability",
-                    "capabilityGrant": "shared-cache"
-                }]
-            }
-        })
-    }
-
-    #[test]
-    fn reference_to_active_sharing_grant_is_valid() {
-        validate_sharing(&cache_reference(true, true)).unwrap();
-    }
-
-    #[test]
-    fn reference_to_grant_under_disabled_sharing_parent_remains_valid_intent() {
-        validate_sharing(&cache_reference(false, true)).unwrap();
-    }
-
-    #[test]
-    fn reference_to_grant_under_disabled_sharing_leaf_remains_valid_intent() {
-        validate_sharing(&cache_reference(true, false)).unwrap();
-    }
-
-    #[test]
-    fn missing_or_wrong_kind_sharing_grant_is_rejected() {
-        let mut value = cache_reference(true, true);
-        value["environment"]["caches"][0]["capabilityGrant"] = json!("missing");
-        let error = validate_sharing(&value).expect_err("missing grant must fail");
-        assert_eq!(error.code, ErrorCode::CapabilityConflict);
-    }
-
     #[test]
     fn canonical_git_context_refs_are_accepted() {
         let value = json!({

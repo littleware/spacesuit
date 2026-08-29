@@ -17,7 +17,8 @@ runtime component or agent client.
 The owner chooses:
 
 - the project and exact Git source;
-- the environment image or build, tools, hooks, services, and durable state;
+- the Compose image or explicit project build, project toolchain and
+  instructions, and durable state;
 - the credentials, files, routes, ports, engines, devices, privilege, and
   external identities that may cross the environment boundary;
 - the interface used for a task: official native Codex, VS Code, headless

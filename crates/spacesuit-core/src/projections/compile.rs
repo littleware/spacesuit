@@ -11,7 +11,7 @@ use crate::host_control::Id;
 use super::{
     AuthenticationIntent, ProjectionDescriptor, ProjectionError, ProjectionManifest,
     ProjectionSourceKind, ProjectionTargetMechanism,
-    contract::ProjectionDeclaration,
+    contract::{ManagedCodexRequirementsIntent, ProjectionDeclaration},
     kubeconfig::{KUBECONFIG_PROJECTION_ID, copied_declaration},
 };
 
@@ -78,6 +78,9 @@ pub fn compile_projection_manifest(
         descriptors: derived.descriptors,
         declarations: derived.declarations,
         authentication,
+        managed_codex_requirements: configuration
+            .codex_commit_attribution()
+            .map(ManagedCodexRequirementsIntent::new),
     })
 }
 
@@ -120,6 +123,9 @@ pub fn compile_recorded_projection_manifest(
         descriptors: derived.descriptors,
         declarations: derived.declarations,
         authentication,
+        managed_codex_requirements: configuration
+            .codex_commit_attribution()
+            .map(ManagedCodexRequirementsIntent::new),
     })
 }
 
@@ -131,6 +137,7 @@ fn derive(configuration: &ConfigurationDocument) -> Result<DerivedConfiguration,
         declarations: Vec::new(),
         authentication: None,
     };
+    derive_spacesuit_context(value, &mut derived)?;
     if !enabled(value.pointer("/capabilities")) {
         return Ok(derived);
     }
@@ -180,6 +187,41 @@ fn derive(configuration: &ConfigurationDocument) -> Result<DerivedConfiguration,
     derive_codex_configuration(value, &mut derived)?;
     collect_declarations(value, &mut derived)?;
     Ok(derived)
+}
+
+fn derive_spacesuit_context(
+    value: &Value,
+    derived: &mut DerivedConfiguration,
+) -> Result<(), ProjectionError> {
+    let Some(injection) = value.pointer("/spacesuitContext/injection") else {
+        return Ok(());
+    };
+    if !enabled(Some(injection)) {
+        return Ok(());
+    }
+    let sources = injection
+        .get("sources")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ProjectionError::contract("context injection sources are absent"))?;
+    for source in sources {
+        let id = text(source, "id")?;
+        if source.get("source").is_none() {
+            return Err(ProjectionError::contract(
+                "a context injection source is absent",
+            ));
+        }
+        push_descriptor(
+            derived,
+            id,
+            ProjectionSourceKind::Context,
+            ProjectionTargetMechanism::Context,
+            Vec::new(),
+        );
+        derived
+            .declarations
+            .push(ProjectionDeclaration::SpacesuitContext(source.clone()));
+    }
+    Ok(())
 }
 
 fn derive_kubeconfig(
@@ -875,6 +917,54 @@ mod tests {
         let plan = compile_test_plan(&configuration);
         let manifest = compile_projection_manifest(&configuration, &plan).unwrap();
         assert!(manifest.descriptors().is_empty());
+    }
+
+    #[test]
+    fn spacesuit_context_is_ordered_and_has_no_caller_selected_target() {
+        let directory = source_test_directory();
+        fs::create_dir_all(directory.path().join(".devcontainer")).unwrap();
+        fs::write(
+            directory.path().join(".devcontainer/PROJECT.md"),
+            b"project context",
+        )
+        .unwrap();
+        fs::write(
+            directory.path().join(".devcontainer/SECURITY.md"),
+            b"security context",
+        )
+        .unwrap();
+        let mut value = base_value();
+        value["spacesuitContext"] = json!({
+            "injection": {
+                "enabled": true,
+                "sources": [
+                    {"id": "spacesuit-context-0", "source": {"base": "project", "path": ".devcontainer/PROJECT.md"}},
+                    {"id": "spacesuit-context-1", "source": {"base": "project", "path": ".devcontainer/SECURITY.md"}}
+                ]
+            }
+        });
+        let configuration = document(&value);
+        assert!(projection_target_claims(&configuration).unwrap().is_empty());
+        let plan = compile_test_plan(&configuration);
+        let manifest = compile_projection_manifest(&configuration, &plan).unwrap();
+        assert_eq!(manifest.descriptors().len(), 2);
+        assert!(
+            manifest
+                .descriptors()
+                .iter()
+                .all(|descriptor| descriptor.target_claim_id_digests().is_empty())
+        );
+        let prepared = prepare_projection_set(manifest, directory.path()).unwrap();
+        assert_eq!(prepared.context_injection.len(), 2);
+        assert_eq!(prepared.context_injection[0].preferred_name(), "PROJECT.md");
+        assert_eq!(
+            prepared.context_injection[1].preferred_name(),
+            "SECURITY.md"
+        );
+        prepared.context_injection[0]
+            .try_clone_content()
+            .unwrap()
+            .expose(|bytes| assert_eq!(bytes, b"project context"));
     }
 
     #[test]

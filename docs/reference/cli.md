@@ -20,18 +20,19 @@ spacesuit connect
 ```
 
 Inside an initialized project, bare `spacesuit` is exactly the same operation
-as `spacesuit connect`: both discover the same project, create or reuse the same
-environment, and open the official Codex Remote TUI through the same verified
-path when that surface is selected.
+as `spacesuit connect`: both discover the same project, create or reuse the
+same environment, and open the installed official native Codex CLI through the
+same verified path.
 
 ```text
 spacesuit init
 ```
 
-`init` previews and atomically creates exactly
-`.devcontainer/spacesuit.yaml` and `.devcontainer/devcontainer.json`. It
-refuses every existing or conflicting target. It does not compile a plan,
-contact a backend, create an environment, read credentials, or start Codex.
+`init` previews and atomically creates exactly the project settings, Compose
+service, customization Dockerfile, Docker ignore, Dev Containers adapter, and local
+gitignore under `.devcontainer/`. It refuses every existing or conflicting
+target. It does not compile a plan, contact Docker, create an environment, read
+credentials, or start Codex.
 
 ## Environment and Codex operations
 
@@ -132,8 +133,9 @@ The host controller has no self-update command. Update through the package
 manager that installed Spacesuit, or run `install` from a newer verified native
 package. Roll back by installing an older verified package through the same
 channel. Launch and connect never update the native installation. An opted-in
-`agents.auto_update` check is only a cached best-effort refresh of the selected
-mutable environment-image tag. See
+`agents.codex.auto_update` policy checks for a newer verified official
+standalone Codex release inside the environment before a Spacesuit-managed
+connection; it does not refresh the selected image. See
 [update and rollback](../operations/update-and-rollback.md).
 
 ## Radio

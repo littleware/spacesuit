@@ -1,11 +1,15 @@
 use std::collections::BTreeSet;
 
 use serde::Deserialize;
+use spacesuit_core::configuration::Digest;
 
 use crate::DockerHostArchitecture;
 
 pub(crate) const IMAGE_CONTRACT_PATH: &str = "/opt/spacesuit/image-contract.json";
 pub(crate) const IMAGE_CONTRACT_VERSION: u8 = 1;
+pub(crate) const CODEX_RUNTIME_CONTRACT_PATH: &str =
+    "/opt/spacesuit/codex-package/.spacesuit-runtime.json";
+const CODEX_RUNTIME_CONTRACT_VERSION: u8 = 1;
 
 const REQUIRED_FEATURES: [&str; 3] = ["app-server", "network-control", "ssh"];
 
@@ -51,6 +55,42 @@ impl ImageContract {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CodexRuntimeContract {
+    kind: String,
+    contract_version: u8,
+    pub(crate) release: String,
+    pub(crate) architecture: DockerHostArchitecture,
+    pub(crate) package_digest: Digest,
+}
+
+impl CodexRuntimeContract {
+    pub(crate) fn parse(
+        bytes: &[u8],
+        host_architecture: DockerHostArchitecture,
+    ) -> Result<Self, ()> {
+        let contract: Self = serde_json::from_slice(bytes).map_err(|_| ())?;
+        if contract.kind == "spacesuit-codex-runtime"
+            && contract.contract_version == CODEX_RUNTIME_CONTRACT_VERSION
+            && contract.architecture == host_architecture
+            && valid_release(&contract.release)
+        {
+            Ok(contract)
+        } else {
+            Err(())
+        }
+    }
+}
+
+fn valid_release(release: &str) -> bool {
+    !release.is_empty()
+        && release.len() <= 64
+        && release
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CodexPackageManifest {
     layout_version: u8,
     version: String,
@@ -62,13 +102,17 @@ pub(crate) struct CodexPackageManifest {
 }
 
 impl CodexPackageManifest {
-    pub(crate) fn matches(&self, contract: &ImageContract) -> bool {
-        let expected_target = match contract.architecture {
+    pub(crate) fn matches_runtime(&self, contract: &CodexRuntimeContract) -> bool {
+        self.matches_release(&contract.release, contract.architecture)
+    }
+
+    fn matches_release(&self, release: &str, architecture: DockerHostArchitecture) -> bool {
+        let expected_target = match architecture {
             DockerHostArchitecture::Amd64 => "x86_64-unknown-linux-musl",
             DockerHostArchitecture::Arm64 => "aarch64-unknown-linux-musl",
         };
         self.layout_version == 1
-            && self.version == contract.release
+            && self.version == release
             && self.target == expected_target
             && self.variant == "codex"
             && self.entrypoint == "bin/codex"

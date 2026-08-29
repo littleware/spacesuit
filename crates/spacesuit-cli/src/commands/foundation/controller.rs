@@ -21,7 +21,7 @@ use spacesuit_provider_docker::{
     AppServerProcess, CodexRuntimeIdentity, DockerResourceSet, RemoteTunnel,
 };
 
-use crate::commands::CommandError;
+use crate::commands::{CommandError, runtime};
 
 use super::{
     PreparedProject, ProjectOverrideArguments, activate_prepared_project, desktop_ssh,
@@ -39,6 +39,9 @@ pub(crate) struct NetworkControllerCommand {
     #[arg(long, value_parser = super::super::native_path::parse)]
     project_root: PathBuf,
 
+    #[arg(long)]
+    rebuild: bool,
+
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
 }
@@ -53,7 +56,7 @@ impl NetworkControllerCommand {
             )
             .into());
         }
-        run_controller(prepared)
+        run_controller(prepared, self.rebuild)
     }
 }
 
@@ -73,6 +76,8 @@ struct ControllerRecord {
     runtime: CodexRuntimeIdentity,
     app_server: AppServerProcess,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    codex_update: Option<runtime::CodexUpdateResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     desktop_ssh: Option<desktop_ssh::DesktopSshRegistration>,
 }
 
@@ -91,6 +96,10 @@ impl ControllerHandle {
 
     pub(crate) fn process(&self) -> &AppServerProcess {
         &self.record.app_server
+    }
+
+    pub(crate) fn codex_update(&self) -> Option<&runtime::CodexUpdateResult> {
+        self.record.codex_update.as_ref()
     }
 
     pub(crate) fn desktop_ssh(&self) -> &desktop_ssh::DesktopSshRegistration {
@@ -151,13 +160,15 @@ struct ControllerPaths {
 pub(crate) fn ensure(
     prepared: &PreparedProject,
     overrides: &ProjectConfigurationOverrides,
+    rebuild: bool,
 ) -> Result<ControllerHandle, CommandError> {
     let paths = controller_paths(&prepared.canonical_root)?;
     ensure_private_directory(&paths.root)?;
     let _lock = acquire_lock(&paths.lock)?;
 
     if let Some(record) = read_record(&paths.record)? {
-        if record_matches(&record, prepared)
+        if !rebuild
+            && record_matches(&record, prepared)
             && send_control(
                 &record,
                 ControlRequest {
@@ -180,7 +191,7 @@ pub(crate) fn ensure(
         remove_regular_file_if_present(&paths.record)?;
     }
 
-    spawn_controller(&prepared.canonical_root, overrides)?;
+    spawn_controller(&prepared.canonical_root, overrides, rebuild)?;
     let deadline = Instant::now() + CONTROLLER_START_TIMEOUT;
     while Instant::now() < deadline {
         if let Some(record) = read_record(&paths.record)?
@@ -201,12 +212,12 @@ pub(crate) fn ensure(
     Err(HostControlError::backend_failure(true).into())
 }
 
-fn run_controller(prepared: PreparedProject) -> Result<(), CommandError> {
+fn run_controller(prepared: PreparedProject, rebuild: bool) -> Result<(), CommandError> {
     let paths = controller_paths(&prepared.canonical_root)?;
     ensure_private_directory(&paths.root)?;
     let configuration_digest = prepared.configuration.configuration_digest().clone();
     let canonical_root = prepared.canonical_root.clone();
-    let mut launched = activate_prepared_project(prepared)?;
+    let mut launched = activate_prepared_project(prepared, rebuild)?;
     let tunnel = RemoteTunnel::start(
         launched.active.take_session_provider(),
         launched.active.resources.clone(),
@@ -223,6 +234,7 @@ fn run_controller(prepared: PreparedProject) -> Result<(), CommandError> {
         .map_err(|_| HostControlError::backend_failure(true))?
         .to_string();
     let control_token = generate_token()?;
+    let codex_update = launched.active.codex_update_result().cloned();
     let record = ControllerRecord {
         contract_version: CONTROLLER_CONTRACT_VERSION.to_owned(),
         controller_release: env!("CARGO_PKG_VERSION").to_owned(),
@@ -236,6 +248,7 @@ fn run_controller(prepared: PreparedProject) -> Result<(), CommandError> {
         resources: launched.active.resources.clone(),
         runtime: launched.runtime.clone(),
         app_server: launched.process.clone(),
+        codex_update,
         desktop_ssh: Some(launched.desktop_ssh.clone()),
     };
     write_record(&paths.record, &record)?;
@@ -368,6 +381,7 @@ fn record_matches(record: &ControllerRecord, prepared: &PreparedProject) -> bool
 fn spawn_controller(
     project_root: &Path,
     overrides: &ProjectConfigurationOverrides,
+    rebuild: bool,
 ) -> Result<u32, CommandError> {
     let executable = std::env::current_exe()
         .map_err(|_| HostControlError::invalid("the Spacesuit executable is unavailable"))?;
@@ -376,6 +390,9 @@ fn spawn_controller(
         OsString::from("--project-root"),
         project_root.as_os_str().to_owned(),
     ];
+    if rebuild {
+        arguments.push(OsString::from("--rebuild"));
+    }
     if let Some(path) = &overrides.overlay_path {
         arguments.push(OsString::from("--config-overlay"));
         arguments.push(path.as_os_str().to_owned());

@@ -883,6 +883,7 @@ fn run_bound_service(generation: u64, process_id: u32) -> Result<(), CommandErro
     let binding_id = core.binding().binding_id.clone();
     let content_key_store = OsContentKeyStore::new(&binding_id)?;
     let spool = EncryptedSpool::open(controller_root.join("spool"), &content_key_store, true)?;
+    let slack_statusline = active.radio_slack_statusline().cloned();
     let driver = NativeCodexDriver::connect_docker(
         active.take_session_provider(),
         active.resources.clone(),
@@ -891,6 +892,16 @@ fn run_bound_service(generation: u64, process_id: u32) -> Result<(), CommandErro
         Box::<MappedAttachmentResolver>::default(),
         controller_root.join("results"),
     )?;
+    let statusline = driver
+        .status_handshake()
+        .ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::DriverIncompatible,
+                false,
+                "app-server status handshake is unavailable",
+            )
+        })?
+        .render_statusline(slack_statusline.as_ref())?;
     let binding = core.binding();
     let stored_generation = binding.target.app_server_process_generation;
     if binding.provider != pairing.provider
@@ -913,8 +924,9 @@ fn run_bound_service(generation: u64, process_id: u32) -> Result<(), CommandErro
         core.enable();
     }
     state_store.write(&core)?;
-    let controller =
+    let mut controller =
         RadioController::restore(state_store, spool, controller_root.join("staging"), driver)?;
+    controller.set_statusline(statusline);
     let mut service = RadioService::new(controller, connection);
     health.reconciling()?;
     let recovered = recover_bound_service(&mut service, generation, process_id)?;

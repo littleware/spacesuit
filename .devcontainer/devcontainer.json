@@ -1,6 +1,7 @@
 {
   "name": "Spacesuit development",
-  "image": "spacesuit.invalid/managed-environment:attach-only",
+  "dockerComposeFile": "spacesuit.compose.yaml",
+  "service": "spacesuit",
   "initializeCommand": [
     "spacesuit",
     "launch",
