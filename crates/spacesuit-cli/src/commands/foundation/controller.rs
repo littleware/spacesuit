@@ -21,7 +21,7 @@ use spacesuit_provider_docker::{
     AppServerProcess, CodexRuntimeIdentity, DockerResourceSet, RemoteTunnel,
 };
 
-use crate::commands::CommandError;
+use crate::commands::{CommandError, runtime};
 
 use super::{
     PreparedProject, ProjectOverrideArguments, activate_prepared_project, desktop_ssh,
@@ -73,6 +73,8 @@ struct ControllerRecord {
     runtime: CodexRuntimeIdentity,
     app_server: AppServerProcess,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    codex_update: Option<runtime::CodexUpdateResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     desktop_ssh: Option<desktop_ssh::DesktopSshRegistration>,
 }
 
@@ -91,6 +93,10 @@ impl ControllerHandle {
 
     pub(crate) fn process(&self) -> &AppServerProcess {
         &self.record.app_server
+    }
+
+    pub(crate) fn codex_update(&self) -> Option<&runtime::CodexUpdateResult> {
+        self.record.codex_update.as_ref()
     }
 
     pub(crate) fn desktop_ssh(&self) -> &desktop_ssh::DesktopSshRegistration {
@@ -223,6 +229,7 @@ fn run_controller(prepared: PreparedProject) -> Result<(), CommandError> {
         .map_err(|_| HostControlError::backend_failure(true))?
         .to_string();
     let control_token = generate_token()?;
+    let codex_update = launched.active.codex_update_result().cloned();
     let record = ControllerRecord {
         contract_version: CONTROLLER_CONTRACT_VERSION.to_owned(),
         controller_release: env!("CARGO_PKG_VERSION").to_owned(),
@@ -236,6 +243,7 @@ fn run_controller(prepared: PreparedProject) -> Result<(), CommandError> {
         resources: launched.active.resources.clone(),
         runtime: launched.runtime.clone(),
         app_server: launched.process.clone(),
+        codex_update,
         desktop_ssh: Some(launched.desktop_ssh.clone()),
     };
     write_record(&paths.record, &record)?;

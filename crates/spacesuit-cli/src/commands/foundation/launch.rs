@@ -42,6 +42,8 @@ struct LaunchResult {
     app_server_instance_id: Id,
     app_server_generation: u64,
     codex_release: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    codex_update: Option<runtime::CodexUpdateResult>,
     desktop_ssh_host: String,
     records: Vec<ContractRecordReference>,
 }
@@ -84,14 +86,17 @@ impl LaunchCommand {
                 controller.runtime(),
                 controller.process(),
                 controller.desktop_ssh(),
+                controller.codex_update().cloned(),
             );
         }
         let launched = activate_prepared_project(prepared)?;
+        let codex_update = launched.active.codex_update_result().cloned();
         render_launch_result(
             &launched.active.resources,
             &launched.runtime,
             &launched.process,
             &launched.desktop_ssh,
+            codex_update,
         )
     }
 }
@@ -101,6 +106,7 @@ fn render_launch_result(
     runtime: &CodexRuntimeIdentity,
     process: &AppServerProcess,
     desktop_ssh: &desktop_ssh::DesktopSshRegistration,
+    codex_update: Option<runtime::CodexUpdateResult>,
 ) -> Result<(), CommandError> {
     let resource_digest = Digest::of_json(
         &serde_json::to_value(resources).expect("the typed environment resources always serialize"),
@@ -119,6 +125,7 @@ fn render_launch_result(
         app_server_instance_id: process.app_server_instance_id.clone(),
         app_server_generation: process.process_generation,
         codex_release: runtime.release.clone(),
+        codex_update,
         desktop_ssh_host: desktop_ssh.host_alias().to_owned(),
         records: vec![resource_record],
     };

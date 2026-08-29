@@ -86,32 +86,40 @@ RUN set -eux; \
         'codex-resources/zsh/' \
         'codex-resources/zsh/bin/' \
         'codex-resources/zsh/bin/zsh')"; \
-    install -d -o root -g root -m 0555 /opt/spacesuit/codex-package; \
+    install -d -o root -g root -m 0555 /opt/spacesuit/codex-package-image; \
     tar --extract --gzip --file /tmp/codex-package.tar.gz \
-        --directory /opt/spacesuit/codex-package \
+        --directory /opt/spacesuit/codex-package-image \
         --no-same-owner --no-same-permissions; \
     jq -e \
         --arg version "$codex_version" \
         --arg target "$package_target" \
         '.layoutVersion == 1 and .version == $version and .target == $target and .variant == "codex" and .entrypoint == "bin/codex" and .resourcesDir == "codex-resources" and .pathDir == "codex-path"' \
-        /opt/spacesuit/codex-package/codex-package.json >/dev/null; \
-    test "$(/opt/spacesuit/codex-package/bin/codex --version)" = "codex-cli $codex_version"; \
+        /opt/spacesuit/codex-package-image/codex-package.json >/dev/null; \
+    test "$(/opt/spacesuit/codex-package-image/bin/codex --version)" = "codex-cli $codex_version"; \
+    jq -n \
+        --arg release "$codex_version" \
+        --arg architecture "$TARGETARCH" \
+        --arg package_digest "$package_digest" \
+        '{kind: "spacesuit-codex-runtime", contractVersion: 1, release: $release, architecture: $architecture, packageDigest: $package_digest}' \
+        > /opt/spacesuit/codex-package-image/.spacesuit-runtime.json; \
     jq -n \
         --arg release "$codex_version" \
         --arg architecture "$TARGETARCH" \
         '{kind: "spacesuit-image-contract", contractVersion: 1, release: $release, environmentPlatform: "linux", architecture: $architecture, features: ["app-server", "network-control", "ssh"]}' \
         > /opt/spacesuit/image-contract.json; \
     chown -R root:root /opt/spacesuit; \
-    find /opt/spacesuit/codex-package -type d -exec chmod 0555 '{}' +; \
-    find /opt/spacesuit/codex-package -type f -exec chmod 0444 '{}' +; \
+    find /opt/spacesuit/codex-package-image -type d -exec chmod 0555 '{}' +; \
+    find /opt/spacesuit/codex-package-image -type f -exec chmod 0444 '{}' +; \
     chmod 0555 \
-        /opt/spacesuit/codex-package/bin/codex \
-        /opt/spacesuit/codex-package/bin/codex-code-mode-host \
-        /opt/spacesuit/codex-package/codex-path/rg \
-        /opt/spacesuit/codex-package/codex-resources/bwrap \
-        /opt/spacesuit/codex-package/codex-resources/zsh/bin/zsh; \
+        /opt/spacesuit/codex-package-image/bin/codex \
+        /opt/spacesuit/codex-package-image/bin/codex-code-mode-host \
+        /opt/spacesuit/codex-package-image/codex-path/rg \
+        /opt/spacesuit/codex-package-image/codex-resources/bwrap \
+        /opt/spacesuit/codex-package-image/codex-resources/zsh/bin/zsh; \
     chmod 0444 \
+        /opt/spacesuit/codex-package-image/.spacesuit-runtime.json \
         /opt/spacesuit/image-contract.json; \
+    ln -s codex-package-image /opt/spacesuit/codex-package; \
     rm -rf \
         /tmp/codex-package.tar.gz \
         /tmp/spacesuit-codex-release.json

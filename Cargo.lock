@@ -1516,6 +1516,7 @@ dependencies = [
  "spacesuit-core",
  "spacesuit-provider-docker",
  "spacesuit-radio",
+ "ureq",
  "winreg",
  "zeroize",
 ]

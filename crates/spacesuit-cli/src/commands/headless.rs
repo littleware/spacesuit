@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use clap::{ArgGroup, Args};
+use clap::{ArgGroup, Args, Subcommand};
 use spacesuit_core::{
     codex::{
         HeadlessEventCollector, HeadlessInput, HeadlessInvocation, HeadlessOutputLimits,
@@ -47,11 +47,13 @@ impl From<OutputFormat> for HeadlessOutputMode {
 #[derive(Clone, Debug, Eq, PartialEq, Args)]
 #[command(group(
     ArgGroup::new("prompt-source")
-        .required(true)
         .multiple(false)
         .args(["prompt", "prompt_file", "stdin"])
 ))]
 pub struct CodexCommand {
+    #[command(subcommand)]
+    action: Option<CodexAction>,
+
     /// Supply the official headless prompt as one positional Codex argument.
     #[arg(long)]
     prompt: Option<String>,
@@ -86,6 +88,12 @@ pub struct CodexCommand {
     /// Unrelated official `codex exec` options, preserved as literal argv.
     #[arg(last = true, allow_hyphen_values = true)]
     codex_options: Vec<OsString>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
+enum CodexAction {
+    /// Update the quiescent environment to the latest verified official Codex release.
+    Update,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -129,6 +137,21 @@ impl CodexCommand {
     }
 
     pub fn run(self) -> Result<(), crate::commands::CommandError> {
+        if let Some(action) = self.action {
+            return match action {
+                CodexAction::Update => {
+                    let mut active = runtime::activate()?;
+                    let result = active.update_codex_runtime_explicit()?;
+                    serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|_| {
+                        HostControlError::invalid("Codex update result could not be rendered")
+                    })?;
+                    std::io::stdout().lock().write_all(b"\n").map_err(|_| {
+                        HostControlError::invalid("Codex update result could not be written")
+                    })?;
+                    Ok(())
+                }
+            };
+        }
         let stdin = if self.stdin {
             let limit = u64::try_from(MAX_HEADLESS_PROMPT_BYTES)
                 .expect("headless prompt limit fits u64")
@@ -338,7 +361,7 @@ mod tests {
 
     #[test]
     fn exactly_one_headless_input_source_is_required() {
-        assert!(Cli::try_parse_from(["spacesuit", "codex"]).is_err());
+        assert!(codex(&["spacesuit", "codex"]).normalize(None).is_err());
         assert!(
             Cli::try_parse_from([
                 "spacesuit",
@@ -350,6 +373,12 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn codex_update_is_a_first_class_subcommand() {
+        let command = codex(&["spacesuit", "codex", "update"]);
+        assert!(matches!(command.action, Some(super::CodexAction::Update)));
     }
 
     #[test]

@@ -56,22 +56,27 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, CapturedExecResult,
-    CodexRuntimeIdentity, ContainerImage, DevContainerAttachIdentity, DockerCleanupReceipt,
-    DockerCleanupScope, DockerDaemonMode, DockerDesktopSshEndpoint, DockerDesktopSshReady,
-    DockerDiscovery, DockerFoundationRequest, DockerFoundationResponse, DockerGpuIntent,
-    DockerHostArchitecture, DockerHostEngineAccess, DockerHostNamespace, DockerHostOperatingSystem,
-    DockerNetworkAccess, DockerNetworkedWorkspace, DockerPrivateEngineAccess,
-    DockerPrivateEnginePlan, DockerPrivateEngineResources, DockerProduct,
-    DockerProjectionEnvironmentRecord, DockerProjectionMountRecord, DockerResourceSet,
-    DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
-    DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest,
-    FoundationRejection, FoundationRejectionCode, RemoveWorkspaceRequest,
+    CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage, DevContainerAttachIdentity,
+    DockerCleanupReceipt, DockerCleanupScope, DockerDaemonMode, DockerDesktopSshEndpoint,
+    DockerDesktopSshReady, DockerDiscovery, DockerFoundationRequest, DockerFoundationResponse,
+    DockerGpuIntent, DockerHostArchitecture, DockerHostEngineAccess, DockerHostNamespace,
+    DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
+    DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineResources,
+    DockerProduct, DockerProjectionEnvironmentRecord, DockerProjectionMountRecord,
+    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
+    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, RemoveWorkspaceRequest,
     UncredentialedNetworkProbe,
-    codex_image::{CodexPackageManifest, IMAGE_CONTRACT_PATH, ImageContract},
+    codex_image::{
+        CODEX_RUNTIME_CONTRACT_PATH, CodexPackageManifest, CodexRuntimeContract,
+        IMAGE_CONTRACT_PATH, ImageContract,
+    },
 };
 
 const WORKSPACE_PATH: &str = "/workspace";
 const CODEX_PACKAGE_PATH: &str = "/opt/spacesuit/codex-package";
+const CODEX_IMAGE_PACKAGE_NAME: &str = "codex-package-image";
+const CODEX_RUNTIME_PACKAGE_PREFIX: &str = "codex-package-runtime-";
 const CODEX_INSTALL_PATH: &str = "/opt/spacesuit/codex-package/bin/codex";
 const CODEX_PACKAGE_MANIFEST_PATH: &str = "/opt/spacesuit/codex-package/codex-package.json";
 const APP_SERVER_ROOT: &str = "/tmp/spacesuit-app-server";
@@ -159,6 +164,97 @@ expected="$runtime app-server --listen unix://$socket"
 ps --no-headers -p "$expected_pid" -o args | grep --fixed-strings --line-regexp --quiet -- "$expected"
 test "$(ps --no-headers -eo args | grep --fixed-strings --line-regexp --count -- "$expected")" -eq 1
 exec "$runtime" app-server proxy --sock "$socket"
+"#;
+const CODEX_QUIESCENCE_SCRIPT: &str = r#"set -eu
+for executable in /proc/[0-9]*/exe; do
+    resolved=$(readlink "$executable" 2>/dev/null || true)
+    case "$resolved" in
+        /opt/spacesuit/codex-package-image/*|/opt/spacesuit/codex-package-runtime-*/*) exit 75 ;;
+    esac
+done
+exit 0
+"#;
+const CODEX_UPDATE_SCRIPT: &str = r#"set -eu
+release=$1
+target_triple=$2
+architecture=$3
+expected_digest=$4
+target_name=$5
+suffix=$6
+root=/opt/spacesuit
+active=$root/codex-package
+target=$root/$target_name
+stage=$root/.codex-update-$suffix
+archive=/tmp/spacesuit-codex-update-$suffix.tar.gz
+link=$root/.codex-link-$suffix
+cleanup() {
+    rm -rf -- "$stage" "$archive" "$link"
+}
+trap cleanup EXIT HUP INT TERM
+
+for executable in /proc/[0-9]*/exe; do
+    resolved=$(readlink "$executable" 2>/dev/null || true)
+    case "$resolved" in
+        /opt/spacesuit/codex-package-image/*|/opt/spacesuit/codex-package-runtime-*/*) exit 75 ;;
+    esac
+done
+
+umask 077
+cat > "$archive"
+printf '%s  %s\n' "$expected_digest" "$archive" | sha256sum --check --strict
+test "$(tar --list --gzip --file "$archive")" = "$(printf '%s\n' \
+    'bin/' \
+    'bin/codex' \
+    'bin/codex-code-mode-host' \
+    'codex-package.json' \
+    'codex-path/' \
+    'codex-path/rg' \
+    'codex-resources/' \
+    'codex-resources/bwrap' \
+    'codex-resources/zsh/' \
+    'codex-resources/zsh/bin/' \
+    'codex-resources/zsh/bin/zsh')"
+mkdir --mode 0700 -- "$stage"
+tar --extract --gzip --file "$archive" --directory "$stage" \
+    --no-same-owner --no-same-permissions
+jq -e \
+    --arg version "$release" \
+    --arg target "$target_triple" \
+    '.layoutVersion == 1 and .version == $version and .target == $target and .variant == "codex" and .entrypoint == "bin/codex" and .resourcesDir == "codex-resources" and .pathDir == "codex-path"' \
+    "$stage/codex-package.json" >/dev/null
+test "$("$stage/bin/codex" --version)" = "codex-cli $release"
+jq -n \
+    --arg release "$release" \
+    --arg architecture "$architecture" \
+    --arg package_digest "sha256:$expected_digest" \
+    '{kind: "spacesuit-codex-runtime", contractVersion: 1, release: $release, architecture: $architecture, packageDigest: $package_digest}' \
+    > "$stage/.spacesuit-runtime.json"
+chown -R root:root -- "$stage"
+find "$stage" -type d -exec chmod 0555 '{}' +
+find "$stage" -type f -exec chmod 0444 '{}' +
+chmod 0555 \
+    "$stage/bin/codex" \
+    "$stage/bin/codex-code-mode-host" \
+    "$stage/codex-path/rg" \
+    "$stage/codex-resources/bwrap" \
+    "$stage/codex-resources/zsh/bin/zsh"
+
+if test -e "$target" || test -L "$target"; then
+    test ! -L "$target"
+    test -d "$target"
+    test "$(readlink "$active")" != "$target_name"
+    rm -rf -- "$target"
+fi
+mv -T -- "$stage" "$target"
+ln -s -- "$target_name" "$link"
+mv -Tf -- "$link" "$active"
+
+for old in "$root"/codex-package-runtime-*; do
+    test "$old" = "$target" && continue
+    test ! -L "$old"
+    test -d "$old" || continue
+    rm -rf -- "$old"
+done
 "#;
 const PROJECTION_PUBLISH_SCRIPT: &str = r#"set -eu
 target=$1
@@ -1999,7 +2095,7 @@ impl DockerFoundationProvider {
         }
         if runtime.primary_container_id != resources.container_ownership.resource_id
             || runtime.installed_path != CODEX_INSTALL_PATH
-            || resources.image.digest() != runtime.runtime_digest
+            || self.current_codex_runtime(&resources)?.as_ref() != Some(runtime)
         {
             return Err(provider_contract());
         }
@@ -4203,48 +4299,236 @@ impl DockerFoundationProvider {
             Ok(resources) => resources,
             Err(rejected) => return Ok(rejected),
         };
-        let Some(bytes) =
-            self.container_read_file(&resources, IMAGE_CONTRACT_PATH, "root", 64 * 1024)?
-        else {
+        let Some(runtime) = self.current_codex_runtime(&resources)? else {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrArtifactIntegrity,
-                "the selected image has no Spacesuit image contract",
+                "the active Codex runtime is invalid or incompatible",
             ));
         };
-        let host_architecture = native_host_cell()?.1;
-        let Ok(contract) = ImageContract::parse(&bytes, host_architecture) else {
-            return Ok(Handled::rejected(
-                FoundationRejectionCode::DkrArtifactIntegrity,
-                "the selected image contract is invalid or incompatible",
-            ));
+        Handled::success(DockerFoundationResponse::CodexRuntime(runtime))
+    }
+
+    fn update_codex(&mut self, request: CodexUpdateRequest) -> Result<Handled, ProviderFailure> {
+        let resources = match self.owned_running_resources(&request.resources, "Codex update")? {
+            Ok(resources) => resources,
+            Err(rejected) => return Ok(rejected),
         };
-        if self.codex_image_has_container_changes(&resources)?
-            || !self.codex_image_is_protected(&resources)?
-        {
+        if !self.require_network_admission(&resources)? {
             return Ok(Handled::rejected(
-                FoundationRejectionCode::DkrArtifactIntegrity,
-                "the image-owned Codex material was changed after container creation",
+                FoundationRejectionCode::DkrContractMismatch,
+                "Codex update requires the current verified network admission",
             ));
         }
-        if !self.codex_package_manifest_matches(&resources, &contract)?
-            || !self.codex_runtime_reports_release(&resources, &contract.release)?
+        if native_host_cell()?.1 != request.architecture
+            || Digest::of_bytes(&request.archive) != request.package_digest
         {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrArtifactIntegrity,
-                "the image-owned Codex runtime does not satisfy its image contract",
+                "the official Codex update package does not match its accepted metadata",
+            ));
+        }
+        let Some(current) = self.current_codex_runtime(&resources)? else {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrArtifactIntegrity,
+                "the active Codex runtime is invalid or incompatible",
+            ));
+        };
+        if current.release == request.release {
+            return if current.runtime_digest == request.package_digest {
+                Handled::success(DockerFoundationResponse::CodexRuntime(current))
+            } else {
+                Ok(Handled::rejected(
+                    FoundationRejectionCode::DkrArtifactIntegrity,
+                    "the same Codex release was presented with a different package identity",
+                ))
+            };
+        }
+        if !self.codex_runtime_is_quiescent_owned(&resources)? {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrProcessConflict,
+                "Codex update was deferred because the environment is active",
             ));
         }
 
-        let runtime_digest = resources.image.digest();
-        Handled::success(DockerFoundationResponse::CodexRuntime(
-            CodexRuntimeIdentity {
-                primary_container_id: resources.container_ownership.resource_id.clone(),
-                installed_path: CODEX_INSTALL_PATH.to_owned(),
-                release: contract.release,
-                architecture: contract.architecture,
-                runtime_digest,
-            },
-        ))
+        let digest = request
+            .package_digest
+            .as_str()
+            .strip_prefix("sha256:")
+            .expect("a validated digest has the sha256 prefix");
+        let target_name = format!("{CODEX_RUNTIME_PACKAGE_PREFIX}{}", &digest[..24]);
+        let (target_triple, architecture) = match request.architecture {
+            DockerHostArchitecture::Amd64 => ("x86_64-unknown-linux-musl", "amd64"),
+            DockerHostArchitecture::Arm64 => ("aarch64-unknown-linux-musl", "arm64"),
+        };
+        let suffix = random_suffix()?;
+        let arguments = strings([
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            "root",
+            resources.container_name.as_str(),
+            "/bin/sh",
+            "-c",
+            CODEX_UPDATE_SCRIPT,
+            "spacesuit-codex-updater",
+            request.release.as_str(),
+            target_triple,
+            architecture,
+            digest,
+            target_name.as_str(),
+            suffix.as_str(),
+        ]);
+        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        exact.extend(arguments);
+        let mut outcome = self
+            .runner
+            .run_with_input(&exact, request.archive)
+            .map_err(|()| uncertain())?;
+        if outcome.exit_code == Some(75) {
+            outcome.stdout.zeroize();
+            outcome.stderr.zeroize();
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrProcessConflict,
+                "Codex update was deferred because the environment became active",
+            ));
+        }
+        if outcome.exit_code != Some(0) {
+            outcome.stdout.zeroize();
+            outcome.stderr.zeroize();
+            return Err(uncertain());
+        }
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+
+        let Some(updated) = self.current_codex_runtime(&resources)? else {
+            return Err(uncertain());
+        };
+        if updated.release != request.release
+            || updated.architecture != request.architecture
+            || updated.runtime_digest != request.package_digest
+        {
+            return Err(uncertain());
+        }
+        Handled::success(DockerFoundationResponse::CodexRuntime(updated))
+    }
+
+    pub fn codex_runtime_is_quiescent(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<bool, ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        self.codex_runtime_is_quiescent_owned(&resources)
+    }
+
+    fn codex_runtime_is_quiescent_owned(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<bool, ProviderFailure> {
+        let mut outcome = self.container_exec_slice(
+            resources,
+            "root",
+            &["/bin/sh", "-c", CODEX_QUIESCENCE_SCRIPT],
+            false,
+        )?;
+        let quiescent = match outcome.exit_code {
+            Some(0) => true,
+            Some(75) => false,
+            _ => {
+                outcome.stdout.zeroize();
+                outcome.stderr.zeroize();
+                return Err(uncertain());
+            }
+        };
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        Ok(quiescent)
+    }
+
+    fn current_codex_runtime(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<Option<CodexRuntimeIdentity>, ProviderFailure> {
+        let Some(bytes) =
+            self.container_read_file(resources, IMAGE_CONTRACT_PATH, "root", 64 * 1024)?
+        else {
+            return Ok(None);
+        };
+        let host_architecture = native_host_cell()?.1;
+        let Ok(contract) = ImageContract::parse(&bytes, host_architecture) else {
+            return Ok(None);
+        };
+        let Some(bytes) =
+            self.container_read_file(resources, CODEX_RUNTIME_CONTRACT_PATH, "root", 4096)?
+        else {
+            return Ok(None);
+        };
+        let Ok(runtime) = CodexRuntimeContract::parse(&bytes, host_architecture) else {
+            return Ok(None);
+        };
+        let Some(active_target) = self.active_codex_package_target(resources)? else {
+            return Ok(None);
+        };
+        let target_matches = if active_target == CODEX_IMAGE_PACKAGE_NAME {
+            runtime.release == contract.release
+                && !self.codex_image_has_container_changes(resources)?
+        } else {
+            let digest_suffix = runtime
+                .package_digest
+                .as_str()
+                .strip_prefix("sha256:")
+                .map(|digest| &digest[..24]);
+            active_target
+                .strip_prefix(CODEX_RUNTIME_PACKAGE_PREFIX)
+                .zip(digest_suffix)
+                .is_some_and(|(target, expected)| target == expected)
+                && self.codex_runtime_changes_are_closed(resources, &active_target)?
+        };
+        if !target_matches || !self.codex_image_is_protected(resources)? {
+            return Ok(None);
+        }
+        if !self.codex_package_manifest_matches(resources, &runtime)?
+            || !self.codex_runtime_reports_release(resources, &runtime.release)?
+        {
+            return Ok(None);
+        }
+
+        Ok(Some(CodexRuntimeIdentity {
+            primary_container_id: resources.container_ownership.resource_id.clone(),
+            installed_path: CODEX_INSTALL_PATH.to_owned(),
+            release: runtime.release,
+            architecture: runtime.architecture,
+            runtime_digest: runtime.package_digest,
+        }))
+    }
+
+    fn active_codex_package_target(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<Option<String>, ProviderFailure> {
+        let mut outcome = self.container_exec_slice(
+            resources,
+            "root",
+            &["readlink", "--", CODEX_PACKAGE_PATH],
+            false,
+        )?;
+        let target = if outcome.exit_code == Some(0) && outcome.stderr.is_empty() {
+            std::str::from_utf8(&outcome.stdout)
+                .ok()
+                .map(str::trim)
+                .filter(|target| {
+                    *target == CODEX_IMAGE_PACKAGE_NAME
+                        || target
+                            .strip_prefix(CODEX_RUNTIME_PACKAGE_PREFIX)
+                            .is_some_and(|suffix| valid_lower_hex(suffix, 24))
+                })
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        Ok(target)
     }
 
     fn codex_image_has_container_changes(
@@ -4275,6 +4559,40 @@ impl DockerFoundationProvider {
         Ok(changed)
     }
 
+    fn codex_runtime_changes_are_closed(
+        &mut self,
+        resources: &DockerResourceSet,
+        active_target: &str,
+    ) -> Result<bool, ProviderFailure> {
+        let mut outcome = self.docker(strings([
+            "container",
+            "diff",
+            resources.container_name.as_str(),
+        ]))?;
+        if outcome.exit_code != Some(0) {
+            outcome.stdout.zeroize();
+            outcome.stderr.zeroize();
+            return Err(uncertain());
+        }
+        let target = format!("/opt/spacesuit/{active_target}");
+        let closed = std::str::from_utf8(&outcome.stdout)
+            .ok()
+            .is_some_and(|stdout| {
+                stdout.lines().all(|line| {
+                    line.split_once(' ').is_some_and(|(_, path)| {
+                        !path.starts_with("/opt/spacesuit")
+                            || path == "/opt/spacesuit"
+                            || path == CODEX_PACKAGE_PATH
+                            || path == target
+                            || path.starts_with(&format!("{target}/"))
+                    })
+                })
+            });
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        Ok(closed)
+    }
+
     fn codex_image_is_protected(
         &mut self,
         resources: &DockerResourceSet,
@@ -4299,6 +4617,7 @@ impl DockerFoundationProvider {
                 "0:555",
             ),
             (CODEX_PACKAGE_MANIFEST_PATH, "0:444"),
+            (CODEX_RUNTIME_CONTRACT_PATH, "0:444"),
             (IMAGE_CONTRACT_PATH, "0:444"),
         ];
         let mut arguments = strings([
@@ -4308,6 +4627,7 @@ impl DockerFoundationProvider {
             "root",
             resources.container_name.as_str(),
             "stat",
+            "--dereference",
             "--format=%u:%a",
         ]);
         arguments.extend(paths.iter().map(|(path, _)| (*path).to_owned()));
@@ -4334,7 +4654,7 @@ impl DockerFoundationProvider {
     fn codex_package_manifest_matches(
         &mut self,
         resources: &DockerResourceSet,
-        contract: &ImageContract,
+        contract: &CodexRuntimeContract,
     ) -> Result<bool, ProviderFailure> {
         let Some(bytes) =
             self.container_read_file(resources, CODEX_PACKAGE_MANIFEST_PATH, "root", 4096)?
@@ -4344,7 +4664,7 @@ impl DockerFoundationProvider {
         let Ok(manifest) = serde_json::from_slice::<CodexPackageManifest>(&bytes) else {
             return Ok(false);
         };
-        Ok(manifest.matches(contract))
+        Ok(manifest.matches_runtime(contract))
     }
 
     fn codex_runtime_reports_release(
@@ -4380,10 +4700,13 @@ impl DockerFoundationProvider {
                 "app-server start requires the current verified network admission",
             ));
         }
-        if resources.image.digest() != request.runtime_digest {
+        if self
+            .current_codex_runtime(&resources)?
+            .is_none_or(|runtime| runtime.runtime_digest != request.runtime_digest)
+        {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrArtifactIntegrity,
-                "the app-server request does not match the selected immutable image",
+                "the app-server request does not match the active Codex runtime",
             ));
         }
         let socket_path = app_server_socket(&request);
@@ -7372,6 +7695,7 @@ impl Provider for DockerFoundationProvider {
             DockerFoundationRequest::Remove(payload) => self.remove_workspace(payload),
             DockerFoundationRequest::Exec(payload) => self.captured_exec(payload),
             DockerFoundationRequest::InspectCodex(resources) => self.inspect_codex(resources),
+            DockerFoundationRequest::UpdateCodex(payload) => self.update_codex(*payload),
             DockerFoundationRequest::StartAppServer(payload) => self.start_app_server(payload),
             DockerFoundationRequest::InspectAppServer(payload) => self.inspect_app_server(payload),
             DockerFoundationRequest::StopAppServer(payload) => self.stop_app_server(payload),

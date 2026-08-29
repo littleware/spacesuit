@@ -59,7 +59,7 @@ use spacesuit_core::{
     workspace::{GitRemoteKind, prepare_workspace},
 };
 use spacesuit_provider_docker::{
-    AppServerProcess, AppServerRequest, CodexRuntimeIdentity, ContainerImage,
+    AppServerProcess, AppServerRequest, CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage,
     DevContainerAttachIdentity, DockerCleanupReceipt, DockerCleanupScope, DockerDesktopSshReady,
     DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationProvider,
     DockerFoundationRequest, DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent,
@@ -72,7 +72,7 @@ use spacesuit_provider_docker::{
 };
 use zeroize::Zeroizing;
 
-use super::CommandError;
+use super::{CommandError, codex_update};
 
 const CONFIGURATION_PATH: &str = ".devcontainer/spacesuit.yaml";
 const DEVCONTAINER_COMPOSE_PATH: &str = ".devcontainer/spacesuit.compose.yaml";
@@ -88,10 +88,31 @@ pub(crate) struct ActiveDockerEnvironment {
     state: EnvironmentStateRecord,
     host_architecture: DockerHostArchitecture,
     radio_enabled: bool,
+    codex_auto_update: bool,
+    codex_update_checked: bool,
+    codex_update_result: Option<CodexUpdateResult>,
     authentication: Option<AuthenticationSnapshot>,
     _network_services: Option<HostPolicyServices>,
     _network_admission: Option<AdmissionSupervisor>,
     operation_record: DockerOperationRecord,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CodexUpdateResult {
+    pub disposition: CodexUpdateDisposition,
+    pub previous_release: String,
+    pub release: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum CodexUpdateDisposition {
+    Current,
+    Updated,
+    Deferred,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -843,6 +864,29 @@ impl ActiveDockerEnvironment {
     }
 
     pub fn activate_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
+        let mut runtime = self.inspect_codex_runtime()?;
+        if self.codex_auto_update && !self.codex_update_checked {
+            runtime = self.update_codex_runtime(runtime, false)?;
+        }
+        self.persist_codex_runtime(&runtime)?;
+        Ok(runtime)
+    }
+
+    pub fn update_codex_runtime_explicit(&mut self) -> Result<CodexUpdateResult, CommandError> {
+        let current = self.inspect_codex_runtime()?;
+        let runtime = self.update_codex_runtime(current, true)?;
+        self.persist_codex_runtime(&runtime)?;
+        self.codex_update_result
+            .clone()
+            .ok_or_else(|| HostControlError::provider_contract_mismatch().into())
+    }
+
+    #[must_use]
+    pub fn codex_update_result(&self) -> Option<&CodexUpdateResult> {
+        self.codex_update_result.as_ref()
+    }
+
+    fn inspect_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
         let intent = Digest::of_json(&json!({
             "kind": "inspect-image-codex",
             "resources": &self.resources,
@@ -858,6 +902,116 @@ impl ActiveDockerEnvironment {
             DockerFoundationResponse::CodexRuntime(runtime) => runtime,
             _ => return Err(HostControlError::provider_contract_mismatch().into()),
         };
+        Ok(runtime)
+    }
+
+    fn update_codex_runtime(
+        &mut self,
+        current: CodexRuntimeIdentity,
+        explicit: bool,
+    ) -> Result<CodexRuntimeIdentity, CommandError> {
+        self.codex_update_checked = true;
+        let latest = match codex_update::latest(current.architecture) {
+            Ok(latest) => latest,
+            Err(error) if !explicit => {
+                self.codex_update_result = Some(CodexUpdateResult {
+                    disposition: CodexUpdateDisposition::Deferred,
+                    previous_release: current.release.clone(),
+                    release: current.release.clone(),
+                    reason: Some(error.message().to_owned()),
+                });
+                return Ok(current);
+            }
+            Err(error) => return Err(error.into_host_control().into()),
+        };
+        let Some(is_newer) = codex_update::is_newer(&latest.release, &current.release) else {
+            if explicit {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+            self.codex_update_result = Some(CodexUpdateResult {
+                disposition: CodexUpdateDisposition::Deferred,
+                previous_release: current.release.clone(),
+                release: current.release.clone(),
+                reason: Some("the active Codex release cannot be compared safely".to_owned()),
+            });
+            return Ok(current);
+        };
+        if !is_newer {
+            self.codex_update_result = Some(CodexUpdateResult {
+                disposition: CodexUpdateDisposition::Current,
+                previous_release: current.release.clone(),
+                release: current.release.clone(),
+                reason: None,
+            });
+            return Ok(current);
+        }
+        if !self
+            .provider
+            .codex_runtime_is_quiescent(&self.resources)
+            .map_err(provider_failure)?
+        {
+            self.codex_update_result = Some(CodexUpdateResult {
+                disposition: CodexUpdateDisposition::Deferred,
+                previous_release: current.release.clone(),
+                release: current.release.clone(),
+                reason: Some("the environment has active Codex work".to_owned()),
+            });
+            return Ok(current);
+        }
+        let archive = match codex_update::download(&latest) {
+            Ok(archive) => archive,
+            Err(error) if !explicit => {
+                self.codex_update_result = Some(CodexUpdateResult {
+                    disposition: CodexUpdateDisposition::Deferred,
+                    previous_release: current.release.clone(),
+                    release: current.release.clone(),
+                    reason: Some(error.message().to_owned()),
+                });
+                return Ok(current);
+            }
+            Err(error) => return Err(error.into_host_control().into()),
+        };
+        let request = CodexUpdateRequest::new(
+            self.resources.clone(),
+            latest.release.clone(),
+            latest.architecture,
+            latest.package_digest.clone(),
+            archive,
+        )?;
+        let intent = Digest::of_json(&json!({
+            "kind": "update-codex-runtime",
+            "environment": self.resources.environment_id,
+            "fromRelease": &current.release,
+            "toRelease": &latest.release,
+            "packageDigest": &latest.package_digest,
+        }))?;
+        let response = invoke_foundation(
+            &mut self.provider,
+            &mut self.journal,
+            &format!(
+                "update-codex-runtime-{}",
+                &latest.package_digest.as_str()[7..31]
+            ),
+            intent,
+            DockerFoundationRequest::UpdateCodex(Box::new(request)),
+        )?;
+        let updated = match response.payload {
+            DockerFoundationResponse::CodexRuntime(runtime) => runtime,
+            _ => return Err(HostControlError::provider_contract_mismatch().into()),
+        };
+        self.codex_update_result = Some(CodexUpdateResult {
+            disposition: CodexUpdateDisposition::Updated,
+            previous_release: current.release,
+            release: updated.release.clone(),
+            reason: None,
+        });
+        Ok(updated)
+    }
+
+    fn persist_codex_runtime(
+        &mut self,
+        runtime: &CodexRuntimeIdentity,
+    ) -> Result<(), CommandError> {
         let mut published_authentication_source_version = None;
         if let Some(snapshot) = self.authentication.take() {
             published_authentication_source_version = Some(snapshot.source_version().clone());
@@ -876,7 +1030,7 @@ impl ActiveDockerEnvironment {
         if next_state
             .codex
             .as_ref()
-            .is_some_and(|compatibility| !compatibility_matches_runtime(compatibility, &runtime))
+            .is_some_and(|compatibility| !compatibility_matches_runtime(compatibility, runtime))
         {
             next_state.codex = None;
         }
@@ -890,7 +1044,7 @@ impl ActiveDockerEnvironment {
         self.store.write_environment(&next_state)?;
         remove_replaced_operation_record(&self.store, Some(&self.state), &next_state)?;
         self.state = next_state;
-        Ok(runtime)
+        Ok(())
     }
 
     pub fn record_native_client_compatibility(
@@ -1093,6 +1247,7 @@ fn activate_for_project_with_configuration(
     configuration: ConfigurationDocument,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
     let strong_network_control = configuration.network_control_enabled();
+    let codex_auto_update = configuration.codex_auto_update_enabled();
     if strong_network_control && configuration.host_engine_access() == "raw" {
         return Err(HostControlError::invalid(
             "strong network control cannot coexist with a raw host engine endpoint; select host engine deny or the private engine",
@@ -1480,6 +1635,9 @@ fn activate_for_project_with_configuration(
         state,
         host_architecture: discovery.runtime.host_architecture,
         radio_enabled,
+        codex_auto_update,
+        codex_update_checked: false,
+        codex_update_result: None,
         authentication,
         _network_services: network_services,
         _network_admission: network_admission,
@@ -1534,6 +1692,7 @@ pub(crate) fn restore_accepted_radio_environment(
     let project_root = std::env::current_dir()
         .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
     let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
+    let codex_auto_update = configuration.codex_auto_update_enabled();
     if !configuration.radio_enabled() {
         return Err(
             HostControlError::invalid("the accepted environment no longer enables Radio").into(),
@@ -1670,6 +1829,9 @@ pub(crate) fn restore_accepted_radio_environment(
         state,
         host_architecture: discovery.runtime.host_architecture,
         radio_enabled: true,
+        codex_auto_update,
+        codex_update_checked: false,
+        codex_update_result: None,
         authentication: None,
         _network_services: None,
         _network_admission: None,

@@ -1047,6 +1047,43 @@ pub struct AppServerRequest {
     pub runtime_digest: Digest,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CodexUpdateRequest {
+    pub resources: DockerResourceSet,
+    pub release: String,
+    pub architecture: DockerHostArchitecture,
+    pub package_digest: Digest,
+    pub archive: Vec<u8>,
+}
+
+impl CodexUpdateRequest {
+    pub fn new(
+        resources: DockerResourceSet,
+        release: String,
+        architecture: DockerHostArchitecture,
+        package_digest: Digest,
+        archive: Vec<u8>,
+    ) -> Result<Self, HostControlError> {
+        let release_is_valid = !release.is_empty()
+            && release.len() <= 64
+            && release
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'));
+        if !release_is_valid || archive.is_empty() || archive.len() > 256 * 1024 * 1024 {
+            return Err(HostControlError::invalid(
+                "the official Codex update package is outside its bounded contract",
+            ));
+        }
+        Ok(Self {
+            resources,
+            release,
+            architecture,
+            package_digest,
+            archive,
+        })
+    }
+}
+
 impl AppServerRequest {
     pub fn new(
         resources: DockerResourceSet,
@@ -1142,6 +1179,7 @@ pub enum DockerFoundationRequest {
     Remove(RemoveWorkspaceRequest),
     Exec(CapturedExecRequest),
     InspectCodex(DockerResourceSet),
+    UpdateCodex(Box<CodexUpdateRequest>),
     StartAppServer(AppServerRequest),
     InspectAppServer(AppServerRequest),
     StopAppServer(AppServerRequest),
@@ -1317,8 +1355,8 @@ pub struct CodexRuntimeIdentity {
     pub installed_path: String,
     pub release: String,
     pub architecture: DockerHostArchitecture,
-    /// Immutable identity of the selected project image. This is deliberately
-    /// not a checksum of the Codex executable or its schemas.
+    /// Official package identity from the accepted release metadata. This is
+    /// deliberately not a checksum of the installed executable or its schemas.
     pub runtime_digest: Digest,
 }
 
