@@ -38,12 +38,13 @@ state migration.
 ## Codex runtime and native client
 
 Project configuration cannot select a Codex version. The selected environment
-image owns one verified Linux Codex runtime. Projects can follow the documented
-stable image channel or select a semantic/digest-qualified image explicitly.
-With `agents.auto_update: true`, Spacesuit checks one local timestamp and makes
-at most one best-effort pull of a mutable tag per day. A failed optional pull
-uses the compatible local image; a digest reference is never refreshed. A
-running app-server or thread is never hot-swapped.
+image supplies one verified Linux Codex baseline. Projects can follow the
+documented stable image channel or select a semantic/digest-qualified image
+explicitly. With `agents.codex.auto_update: true`, each Spacesuit-managed
+connection checks whether the quiescent environment can advance to a newer
+verified official standalone release without npm. Updates are serialized and
+atomic; active work is never interrupted or hot-swapped, and a deferred update
+is reported visibly. This policy does not refresh the selected image.
 
 The official native Codex client stays in the user's normal upstream platform
 channel. Spacesuit discovers that installation locally and does not download,

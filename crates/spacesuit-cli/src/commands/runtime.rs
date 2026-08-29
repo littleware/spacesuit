@@ -3,6 +3,7 @@ use std::{
     fs,
     io::Write as _,
     path::{Path, PathBuf},
+    process::Command,
     time::Duration,
 };
 
@@ -77,7 +78,6 @@ const CONFIGURATION_PATH: &str = ".devcontainer/spacesuit.yaml";
 const PRIVATE_ENGINE_IMAGE: &str = "docker.io/library/docker@sha256:5fd70e50e710078a3c8c3eaa96c0e788740ee71934f48efce17573a47db7cf4b";
 const PRIVATE_ENGINE_STORAGE_DRIVER: &str = "overlayfs";
 const PRIVATE_ENGINE_SNAPSHOTTER: &str = "io.containerd.snapshotter.v1";
-const MUTABLE_IMAGE_REFRESH_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(crate) struct ActiveDockerEnvironment {
     pub provider: DockerFoundationProvider,
@@ -1240,9 +1240,7 @@ fn activate_for_project_with_configuration(
         DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
     };
     let image = if let Some(reference) = environment.image_reference() {
-        let refresh = cached_image_refresh_due(&configuration, &target, reference, platform)?;
-        DockerImageResolver::new(target.clone())
-            .resolve_with_refresh(reference, platform, refresh)?
+        DockerImageResolver::new(target.clone()).resolve_with_refresh(reference, platform, false)?
     } else {
         let context = build_context.as_ref().ok_or_else(|| {
             HostControlError::invalid("the custom image build has no bound project context")
@@ -1477,61 +1475,6 @@ fn activate_for_project_with_configuration(
         _network_admission: network_admission,
         operation_record,
     })
-}
-
-fn cached_image_refresh_due(
-    configuration: &ConfigurationDocument,
-    target: &DockerTarget,
-    reference: &str,
-    platform: Platform,
-) -> Result<bool, CommandError> {
-    if !configuration.agent_auto_update_enabled() || reference.contains("@sha256:") {
-        return Ok(false);
-    }
-    let Some(cache_root) = dirs::cache_dir() else {
-        return Ok(true);
-    };
-    let root = cache_root.join("spacesuit").join("image-refresh");
-    if fs::create_dir_all(&root).is_err() {
-        return Ok(true);
-    }
-    let key = Digest::of_json(&json!({
-        "target": target.fingerprint(),
-        "reference": reference,
-        "platform": platform.as_str(),
-    }))?;
-    let marker = root.join(format!("{}.stamp", &key.as_str()[7..]));
-    match fs::symlink_metadata(&marker) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
-            if metadata
-                .modified()
-                .ok()
-                .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|elapsed| elapsed < MUTABLE_IMAGE_REFRESH_INTERVAL)
-            {
-                return Ok(false);
-            }
-        }
-        Ok(_) => return Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Ok(true),
-    }
-
-    // Record the bounded attempt before contacting the registry. Offline or
-    // unavailable registries must not add a slow lookup to every launch.
-    let stage = marker.with_extension(format!("{}.new", std::process::id()));
-    if fs::write(&stage, b"1")
-        .and_then(|()| {
-            if marker.is_file() {
-                fs::remove_file(&marker)?;
-            }
-            fs::rename(&stage, &marker)
-        })
-        .is_err()
-    {
-        let _ = fs::remove_file(stage);
-    }
-    Ok(true)
 }
 
 /// Reopen the exact accepted environment for a Radio service restart.
@@ -2353,13 +2296,38 @@ fn private_engine_mechanism(
     }
 }
 
-fn selected_target(configuration: &ConfigurationDocument) -> Result<DockerTarget, CommandError> {
-    let product = match configuration.docker_product() {
-        "docker-desktop" => DockerProduct::DockerDesktop,
-        "orbstack" => DockerProduct::OrbStack,
-        _ => return Err(HostControlError::provider_contract_mismatch().into()),
+fn selected_target(_configuration: &ConfigurationDocument) -> Result<DockerTarget, CommandError> {
+    let context = std::env::var("DOCKER_CONTEXT")
+        .ok()
+        .filter(|context| !context.trim().is_empty())
+        .map(|context| context.trim().to_owned())
+        .map(Ok)
+        .unwrap_or_else(active_docker_context)?;
+    let product = if context.to_ascii_lowercase().contains("orbstack") {
+        DockerProduct::OrbStack
+    } else {
+        DockerProduct::DockerDesktop
     };
-    DockerTarget::new(product, configuration.docker_context()).map_err(Into::into)
+    DockerTarget::new(product, context).map_err(Into::into)
+}
+
+fn active_docker_context() -> Result<String, CommandError> {
+    let output = Command::new("docker")
+        .args(["context", "show"])
+        .output()
+        .map_err(|_| HostControlError::invalid("Docker CLI is unavailable on the native host"))?;
+    if !output.status.success() {
+        return Err(
+            HostControlError::invalid("the active Docker context could not be discovered").into(),
+        );
+    }
+    let context = String::from_utf8(output.stdout)
+        .map_err(|_| HostControlError::invalid("the active Docker context is not UTF-8"))?;
+    let context = context.trim();
+    if context.is_empty() {
+        return Err(HostControlError::invalid("the active Docker context is empty").into());
+    }
+    Ok(context.to_owned())
 }
 
 fn discover(
@@ -2868,23 +2836,19 @@ mod tests {
 schema_version: "1"
 project:
   name: network-observations
-backend:
-  product: docker-desktop
-  context: desktop-linux
 workspace:
   mode: local-only
 container:
   image: example.invalid/spacesuit-test@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  user: developer
+  engine:
+    host: deny
+  gpu:
+    vendor: nvidia
+    devices: all
+    functions: [compute, utility]
 network:
   mode: default-deny
   dns_servers: [1.1.1.1]
-engine:
-  host: deny
-gpu:
-  vendor: nvidia
-  devices: all
-  functions: [compute, utility]
 "#,
         )
         .unwrap();

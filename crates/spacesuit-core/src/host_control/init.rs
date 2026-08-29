@@ -13,28 +13,24 @@ use crate::configuration::{ConfigurationDocument, Digest};
 use super::{ErrorCategory, HostControlError, HostControlErrorCode, Id, derived_project_id};
 
 pub const INIT_TEMPLATE_ID: &str = "spacesuit-default";
-pub const INIT_TEMPLATE_VERSION: &str = "6";
-pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/6";
+pub const INIT_TEMPLATE_VERSION: &str = "7";
+pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/7";
 
 const CONFIGURATION_TEMPLATE: &str = r#"schema_version: "1"
 project:
   name: "{{PROJECT_ID}}"
-backend:
-  product: "{{BACKEND_PRODUCT}}"
-  context: "{{BACKEND_CONTEXT}}"
 {{WORKSPACE}}
 container:
-  image: ghcr.io/littleware/spacesuit:latest
-  user: developer
+  engine:
+    host: raw
 agents:
   codex:
+    auto_update: false
     configuration:
       approval_policy: never
       sandbox_mode: danger-full-access
 network:
   mode: default-allow
-engine:
-  host: raw
 "#;
 
 const DEVCONTAINER_TEMPLATE: &str = r#"{
@@ -300,16 +296,6 @@ pub fn preview(input: &InitInput) -> Result<InitializationPreview, HostControlEr
 
     let mut configuration = CONFIGURATION_TEMPLATE.to_owned();
     replace_once(&mut configuration, "{{PROJECT_ID}}", project_id.as_str())?;
-    replace_once(
-        &mut configuration,
-        "{{BACKEND_PRODUCT}}",
-        input.backend.product.as_str(),
-    )?;
-    replace_once(
-        &mut configuration,
-        "{{BACKEND_CONTEXT}}",
-        &escape_yaml_string(&input.backend.context)?,
-    )?;
     replace_once(&mut configuration, "{{WORKSPACE}}", &workspace)?;
     validate_rendered_text(&configuration)?;
     let document = ConfigurationDocument::from_yaml_bytes(configuration.as_bytes())

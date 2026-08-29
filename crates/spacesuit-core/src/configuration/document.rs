@@ -315,22 +315,6 @@ impl ConfigurationDocument {
             .expect("validated configuration has a project name")
     }
 
-    /// Product selected for the validated primary Docker target.
-    #[must_use]
-    pub fn docker_product(&self) -> &str {
-        self.resolved_value["backend"]["target"]["product"]
-            .as_str()
-            .expect("validated Docker configuration has backend.target.product")
-    }
-
-    /// Explicit native Docker context selected by the validated configuration.
-    #[must_use]
-    pub fn docker_context(&self) -> &str {
-        self.resolved_value["backend"]["target"]["context"]
-            .as_str()
-            .expect("validated Docker configuration has backend.target.context")
-    }
-
     /// Exact upstream `config.toml`-shaped settings selected for Codex.
     #[must_use]
     pub fn codex_configuration(&self) -> Option<&serde_json::Map<String, Value>> {
@@ -339,15 +323,37 @@ impl ConfigurationDocument {
             .and_then(Value::as_object)
     }
 
-    /// Whether the owner permits a bounded cached refresh of a mutable image
-    /// channel before environment acquisition. This never updates Codex inside
-    /// an existing image or running container.
+    /// Whether each Spacesuit-managed connection should check for a newer
+    /// verified official standalone Codex release in the environment.
     #[must_use]
-    pub fn agent_auto_update_enabled(&self) -> bool {
+    pub fn codex_auto_update_enabled(&self) -> bool {
         self.resolved_value
             .pointer("/codex/autoUpdate")
             .and_then(Value::as_bool)
             .unwrap_or(false)
+    }
+
+    /// Status presentation selected for Spacesuit-owned native CLI and Radio clients.
+    #[must_use]
+    pub fn codex_statusline(&self) -> Option<&Value> {
+        self.resolved_value.pointer("/codex/statusline")
+    }
+
+    /// Slack-specific status presentation override, when configured.
+    #[must_use]
+    pub fn radio_slack_statusline(&self) -> Option<&Value> {
+        self.resolved_value
+            .pointer("/capabilities/radio/slack/statusline")
+    }
+
+    /// Ordered project-relative context sources retained for later collision-safe projection.
+    #[must_use]
+    pub fn spacesuit_context_sources(&self) -> &[Value] {
+        self.resolved_value
+            .pointer("/spacesuitContext/injection/sources")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
     /// Whether the sole authored Radio capability is explicitly enabled.

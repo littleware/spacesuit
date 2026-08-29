@@ -234,6 +234,7 @@ pub struct SuppressedResource {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum PreparedImage {
+    DistributionDefault,
     Prebuilt { reference: String },
     Build(Box<ImageBuildPlan>),
 }
@@ -275,7 +276,7 @@ impl PreparedEnvironment {
     pub fn image_build_plan(&self) -> Option<&ImageBuildPlan> {
         match &self.image {
             PreparedImage::Build(plan) => Some(plan),
-            PreparedImage::Prebuilt { .. } => None,
+            PreparedImage::DistributionDefault | PreparedImage::Prebuilt { .. } => None,
         }
     }
 
@@ -283,8 +284,13 @@ impl PreparedEnvironment {
     pub fn image_reference(&self) -> Option<&str> {
         match &self.image {
             PreparedImage::Prebuilt { reference } => Some(reference),
-            PreparedImage::Build(_) => None,
+            PreparedImage::DistributionDefault | PreparedImage::Build(_) => None,
         }
+    }
+
+    #[must_use]
+    pub const fn uses_distribution_default_image(&self) -> bool {
+        matches!(self.image, PreparedImage::DistributionDefault)
     }
 
     #[must_use]
@@ -415,6 +421,7 @@ fn compile_image(
     suppressed: &mut Vec<SuppressedResource>,
 ) -> Result<PreparedImage, EnvironmentError> {
     match raw {
+        RawImage::DistributionDefault => Ok(PreparedImage::DistributionDefault),
         RawImage::Image {
             reference,
             platforms,
@@ -1049,6 +1056,7 @@ struct RawEnvironment {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum RawImage {
+    DistributionDefault,
     Image {
         reference: String,
         platforms: [Platform; 2],

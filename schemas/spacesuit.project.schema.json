@@ -5,15 +5,14 @@
   "description": "User-authored settings for one project. Runtime plans, provider records, verification state, and derived identifiers are not part of this document.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "project", "workspace", "container"],
+  "required": ["schema_version", "project", "workspace"],
   "properties": {
     "schema_version": { "const": "1" },
     "project": { "$ref": "#/$defs/project" },
-    "backend": { "$ref": "#/$defs/backend" },
     "workspace": { "$ref": "#/$defs/workspace" },
     "container": { "$ref": "#/$defs/container" },
     "agents": { "$ref": "#/$defs/agents" },
-    "instructions": { "$ref": "#/$defs/instructions" },
+    "spacesuit_context": { "$ref": "#/$defs/spacesuit_context" },
     "skills": { "$ref": "#/$defs/skills" },
     "authentication": { "$ref": "#/$defs/authentication" },
     "environment": { "$ref": "#/$defs/environment" },
@@ -22,8 +21,6 @@
     "git": { "$ref": "#/$defs/git" },
     "kubeconfig": { "$ref": "#/$defs/kubeconfig" },
     "network": { "$ref": "#/$defs/network" },
-    "engine": { "$ref": "#/$defs/engine" },
-    "gpu": { "$ref": "#/$defs/gpu" },
     "radio": { "$ref": "#/$defs/radio" }
   },
   "$defs": {
@@ -46,18 +43,6 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
         }
-      }
-    },
-    "backend": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "product": {
-          "type": "string",
-          "enum": ["docker-desktop", "orbstack"],
-          "default": "docker-desktop"
-        },
-        "context": { "$ref": "#/$defs/non_empty" }
       }
     },
     "repository": {
@@ -108,30 +93,16 @@
         "storage_bytes": { "type": "integer", "minimum": 1 }
       }
     },
-    "build": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["dockerfile"],
-      "properties": {
-        "context": { "$ref": "#/$defs/relative_path" },
-        "dockerfile": { "$ref": "#/$defs/relative_path" },
-        "target": { "$ref": "#/$defs/non_empty" }
-      }
-    },
     "image": { "$ref": "#/$defs/non_empty" },
     "container": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "image": { "$ref": "#/$defs/image" },
-        "build": { "$ref": "#/$defs/build" },
-        "user": { "$ref": "#/$defs/non_empty" },
-        "resources": { "$ref": "#/$defs/resources" }
-      },
-      "oneOf": [
-        { "required": ["image"] },
-        { "required": ["build"] }
-      ]
+        "resources": { "$ref": "#/$defs/resources" },
+        "engine": { "$ref": "#/$defs/engine" },
+        "gpu": { "$ref": "#/$defs/gpu" }
+      }
     },
     "commit_attribution": {
       "oneOf": [
@@ -146,6 +117,7 @@
     },
     "codex_statusline": {
       "type": "object",
+      "description": "Status presentation for a Spacesuit-launched native CLI and Slack only; Desktop and Remote do not consume this setting.",
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean", "default": true },
@@ -160,6 +132,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "auto_update": {
+          "type": "boolean",
+          "default": false,
+          "description": "Permit a managed connection-time check for the latest verified official Codex release; cannot select a version."
+        },
         "model": { "$ref": "#/$defs/non_empty" },
         "reasoning_effort": { "$ref": "#/$defs/non_empty" },
         "reasoning_summary": { "$ref": "#/$defs/non_empty" },
@@ -178,31 +155,24 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "auto_update": {
-          "type": "boolean",
-          "default": false,
-          "description": "Permit a bounded cached refresh of the selected mutable environment-image channel; never mutates an agent inside a running container."
-        },
         "codex": { "$ref": "#/$defs/codex_agent" }
       }
     },
-    "instruction_file": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["source"],
-      "properties": {
-        "source": { "$ref": "#/$defs/relative_path" },
-        "target": { "$ref": "#/$defs/relative_path" },
-        "precedence": { "type": "integer" }
-      }
-    },
-    "instructions": {
+    "spacesuit_context": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "files": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/instruction_file" }
+        "injection": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "files": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/relative_path" },
+              "uniqueItems": true
+            }
+          }
         }
       }
     },
@@ -552,7 +522,8 @@
           "required": ["app_token", "bot_token"],
           "properties": {
             "app_token": { "type": "string", "minLength": 7 },
-            "bot_token": { "type": "string", "minLength": 7 }
+            "bot_token": { "type": "string", "minLength": 7 },
+            "statusline": { "$ref": "#/$defs/codex_statusline" }
           }
         }
       },

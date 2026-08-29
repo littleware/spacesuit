@@ -132,8 +132,9 @@ The host controller has no self-update command. Update through the package
 manager that installed Spacesuit, or run `install` from a newer verified native
 package. Roll back by installing an older verified package through the same
 channel. Launch and connect never update the native installation. An opted-in
-`agents.auto_update` check is only a cached best-effort refresh of the selected
-mutable environment-image tag. See
+`agents.codex.auto_update` policy checks for a newer verified official
+standalone Codex release inside the environment before a Spacesuit-managed
+connection; it does not refresh the selected image. See
 [update and rollback](../operations/update-and-rollback.md).
 
 ## Radio

@@ -12,13 +12,6 @@ schema_version: "1"
 project:
   name: spacesuit
 
-# Native container engine. Docker Desktop is supported on Windows and macOS;
-# OrbStack is supported on macOS. Context defaults to desktop-linux for Docker
-# Desktop and orbstack for OrbStack.
-backend:
-  product: docker-desktop # docker-desktop | orbstack
-  context: desktop-linux
-
 # Required project source. Remote mode clones the selected repository into the
 # durable /workspace volume. Local-only mode uses the current project without a
 # remote acquisition step and must omit repository.
@@ -34,23 +27,11 @@ workspace:
     submodules: false
     lfs: false
 
-# Required project image selection. Select exactly one of image or build. A
-# digest-qualified image reference is supported but is not required; Spacesuit
-# resolves any selected tag to an immutable local image ID before creating the
-# environment. `spacesuit init` writes the stable image channel explicitly so
-# the project can keep or replace it without hidden runtime behavior.
+# Optional container settings. Omit container or image to use the installation's
+# documented default image channel. Set image to select another prebuilt,
+# compatible image; ordinary launch never builds a project Dockerfile.
 container:
-  # Use a project Dockerfile. Context and Dockerfile are project-relative.
-  # The Dockerfile owns its FROM line and should extend the official Spacesuit
-  # project image (or another image implementing the documented image contract).
-  # build:
-  #   context: .devcontainer
-  #   dockerfile: Dockerfile
-  #   # Optional named final stage in a multi-stage Dockerfile.
-  #   target: development
-  # Or select a prebuilt project image instead of build.
   image: ghcr.io/littleware/spacesuit-development:latest
-  user: developer
   # Optional resource limits. Omit the entire block for the engine's ordinary
   # defaults; no resource setting is required to use Spacesuit.
   # resources:
@@ -58,15 +39,34 @@ container:
   #   memory_bytes: 4294967296
   #   process_limit: 1024
   #   storage_bytes: 21474836480
+  # Host-engine access is independent of network access. raw exposes the
+  # selected host engine; deny does not. A private sibling engine is optional.
+  engine:
+    host: raw # raw | deny
+    # private:
+    #   enabled: false
+    #   durability: replaceable # durable | replaceable | ephemeral
+    #   resources:
+    #     cpu_milli: 2000
+    #     memory_bytes: 4294967296
+    #     process_limit: 1024
+    #     storage_bytes: 21474836480
+  # GPU passthrough is also independent. Omit gpu unless the project needs to
+  # override the ordinary default. Strong operation requires an explicit grant.
+  # gpu:
+  #   access: allow # allow | deny
+  #   vendor: nvidia # nvidia | amd | intel
+  #   devices: all # or a list of provider device identifiers
+  #   functions: [compute, utility] # compute, utility, graphics, video, display
 
 # Optional agent defaults. Schema version 1 supports Codex; future agent types
 # will use sibling keys under agents. The selected image owns the installed
 # Codex release; Spacesuit never mutates that release inside a running container.
 agents:
-  # When true, Spacesuit may perform a bounded cached refresh of a mutable image
-  # tag. It never performs an unconditional version lookup on every launch.
-  auto_update: false
   codex:
+    # Permit a managed connection-time check for the latest verified official
+    # Codex release. This cannot select a version and defaults to false.
+    auto_update: false
     # Typed conveniences for common upstream Codex settings.
     # model: gpt-5.6-codex
     # reasoning_effort: high
@@ -76,6 +76,8 @@ agents:
     # Codex's native behavior unchanged.
     # commit_attribution: "Codex <noreply@example.com>"
     # multi_agent: false
+    # Applies only to a native CLI launched by Spacesuit and, by default, to
+    # Slack's derived status presentation. Desktop and Remote do not render it.
     # statusline:
     #   enabled: true
     #   items: [model-with-reasoning, current-dir, git-branch, context-used, session-id]
@@ -94,17 +96,14 @@ agents:
       # tui:
       #   status_line: [model-with-reasoning, current-dir, git-branch]
 
-# Optional project instruction files projected into the environment.
-instructions:
-  files:
-    - source: .devcontainer/SPACESUIT_PROJECT.md
-      target: SPACESUIT_PROJECT.md
-      precedence: 0
-    # Declare the project's authored AGENTS.md as well. Spacesuit preserves
-    # its content and places the SPACESUIT_PROJECT.md reference first.
-    - source: AGENTS.md
-      target: AGENTS.md
-      precedence: 1
+# Optional ordered project context injected for the agent. Each entry is a
+# unique project-relative regular file. Spacesuit assigns its collision-safe
+# environment target and AGENTS.md reference; projects do not name either.
+spacesuit_context:
+  injection:
+    enabled: true
+    files:
+      - .devcontainer/SPACESUIT_PROJECT.md
 
 # Optional skills. Project folders come from this repository, host overlays
 # come from the developer machine, and Git sources require an exact ref.
@@ -226,28 +225,6 @@ network:
   #     protocol: tcp
   #     public: false
 
-# Host engine access defaults to raw, which makes the selected host engine
-# available to the agent. deny removes it. An optional private sibling engine
-# can be durable, replaceable, or ephemeral and has independent limits.
-engine:
-  host: raw # raw | deny
-  # private:
-  #   enabled: false
-  #   durability: replaceable
-  #   resources:
-  #     cpu_milli: 2000
-  #     memory_bytes: 4294967296
-  #     process_limit: 1024
-  #     storage_bytes: 21474836480
-
-# GPU passthrough is independent of network and engine access. Ordinary mode
-# may allow it; a strong profile requires this explicit grant.
-# gpu:
-#   access: allow # allow | deny
-#   vendor: nvidia # nvidia | amd | intel
-#   devices: all # or a list of provider device identifiers
-#   functions: [compute, utility] # compute, utility, graphics, video, display
-
 # Optional Slack Radio. Tokens support literal, env://NAME, ${NAME}, and op://
 # values. ENV or 1Password references are recommended over literals.
 radio:
@@ -255,3 +232,8 @@ radio:
   # slack:
   #   app_token: ${SPACESUIT_SLACK_APP_TOKEN}
   #   bot_token: op://Private/Spacesuit Slack/bot-token
+  #   # Optional Slack-only override using the same statusline shape. When
+  #   # omitted, Slack derives its presentation from agents.codex.statusline.
+  #   statusline:
+  #     enabled: true
+  #     items: [model-with-reasoning, current-dir, git-branch]

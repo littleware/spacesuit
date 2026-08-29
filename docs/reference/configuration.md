@@ -39,13 +39,13 @@ and workspace identities, even when they use the same repository.
 
 ## Container and Dev Containers
 
-`container` selects exactly one image or one project Dockerfile build.
-`spacesuit init` writes `ghcr.io/littleware/spacesuit:latest` as an explicit,
-editable project choice; launch never substitutes a hidden image. Build
-context, Dockerfile, optional target, runtime user, and optional resource
-limits are project settings. When limits are omitted, Spacesuit does not add
-CPU, memory, process, or storage limits to the runtime. Docker BuildKit's ordinary local cache remains active;
-unsupported secret/SSH build channels are rejected rather than ignored.
+`container` is optional. Omission selects the installation's documented
+default image channel and ordinary resource, host-engine, and GPU behavior. A
+project can instead select one compatible prebuilt `container.image`, apply
+optional resource limits, and configure `container.engine` or `container.gpu`.
+Project configuration cannot name a build context, Dockerfile, runtime user,
+native host runtime, or Codex version. A project Dockerfile is consumed only by a
+separate explicit image-build operation; ordinary launch never builds it.
 
 `spacesuit init` creates `.devcontainer/spacesuit.yaml` and
 `.devcontainer/devcontainer.json`. VS Code's native **Dev Containers: Reopen in
@@ -63,22 +63,29 @@ Typed conveniences override their corresponding raw keys. Codex is the only
 agent key accepted by schema version 1; future agents will use sibling
 namespaces and explicit adapters without changing the Codex settings.
 
+`agents.codex.auto_update` defaults to false. When enabled, it authorizes a
+managed connection-time check for the latest verified official standalone
+Codex release; it does not refresh an image and cannot select an arbitrary
+version. `agents.codex.statusline` applies only to a native CLI launched by
+Spacesuit and to Slack's derived presentation. It does not make a rendering
+claim for Desktop or Remote. `radio.slack.statusline` can override the Slack
+presentation using the same `enabled` and ordered `items` shape.
+
 The selected project image owns its Codex app-server release. `spacesuit connect`
 reads the small versioned behavior contract from the immutable selected image and uses a
 compatible official native Windows or macOS client already installed through
 the user's normal platform channel. It uses that installed client directly and
 accepts compatible native/container pairs without requiring equal release
 strings. Controller and image releases are independent; launch performs
-no remote version lookup when the selected image already exists locally.
-When `agents.auto_update` is true, a mutable image tag gets at most one
-best-effort cached refresh attempt per day; an offline registry leaves the
-compatible local image usable. Digest-qualified images are never refreshed.
+no remote version lookup when the selected image already exists locally and
+`agents.codex.auto_update` is false.
 
 ## Project inputs
 
 The public file can select:
 
-- instruction files and project, host-overlay, or exact-ref Git skill sources;
+- ordered `spacesuit_context.injection.files` and project, host-overlay, or
+  exact-ref Git skill sources;
 - Codex, Git, SSH, and GitHub authentication;
 - literal, inherited, dotenv, JSON, and file-content environment values;
 - copied/generated seed files and read-only/read-write mounts;
@@ -92,17 +99,19 @@ configured option is an error.
 
 `network.mode: default-allow` is the ordinary default. The environment can
 reach the internet, its configured model endpoint, enabled Radio provider, and
-any host engine granted by `engine.host`.
+any host engine granted by `container.engine.host`.
 
 `network.mode: default-deny` opts into strong control. Only the model and Radio
 routes required by the selected configuration plus explicit `network.egress`,
 `network.ingress`, and DNS settings are admitted. An empty allowlist never
 silently produces a useless agent that cannot reach its model.
 
-Host-engine access is independently `raw` or `deny`; a private sibling engine
-is optional. GPU passthrough is also independent and is never inferred merely
-because hardware is present: add `gpu.vendor`, `gpu.devices`, and optionally
-`gpu.functions` to request it. Omission or `gpu.access: deny` assigns no GPU.
+Host-engine access under `container.engine` is independently `raw` or `deny`; a
+private sibling engine is optional. GPU passthrough under `container.gpu` is
+also independent and is never inferred merely because hardware is present:
+add `container.gpu.vendor`, `container.gpu.devices`, and optionally
+`container.gpu.functions` to request it. `container.gpu.access: deny` assigns
+no GPU.
 The current provider supports NVIDIA on Docker Desktop for Windows; strong
 operation still requires the same explicit grant. Strong networking is an
 optional installation/profile capability; projects without administrator

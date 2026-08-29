@@ -111,6 +111,48 @@
       "additionalProperties": true,
       "x-spacesuit-semantic-validator": "image-owned-official-codex-v1"
     },
+    "StatuslineConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NonEmpty" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "SpacesuitContextSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source"],
+      "properties": {
+        "id": { "$ref": "#/$defs/NonEmpty" },
+        "source": { "$ref": "#/$defs/HostSourcePath" }
+      }
+    },
+    "SpacesuitContextConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["injection"],
+      "properties": {
+        "injection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "sources"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "sources": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/SpacesuitContextSource" },
+              "uniqueItems": true
+            }
+          }
+        }
+      }
+    },
     "PlanScope": {
       "type": "string",
       "enum": [
@@ -428,16 +470,26 @@
       }
     },
     "DockerBackendTargetConfiguration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["product", "context"],
-      "properties": {
-        "product": {
-          "type": "string",
-          "enum": ["orbstack", "docker-desktop"]
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "host-selected" } }
         },
-        "context": { "$ref": "#/$defs/NonEmpty" }
-      }
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["product", "context"],
+          "properties": {
+            "product": {
+              "type": "string",
+              "enum": ["orbstack", "docker-desktop"]
+            },
+            "context": { "$ref": "#/$defs/NonEmpty" }
+          }
+        }
+      ]
     },
     "DockerBackendConfiguration": {
       "type": "object",
@@ -630,6 +682,12 @@
         "platforms": { "$ref": "#/$defs/RequiredPlatforms" }
       }
     },
+    "DistributionDefaultImageConfiguration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": { "kind": { "const": "distribution-default" } }
+    },
     "BuildImageConfiguration": {
       "type": "object",
       "additionalProperties": false,
@@ -659,6 +717,7 @@
     },
     "EnvironmentImageConfiguration": {
       "oneOf": [
+        { "$ref": "#/$defs/DistributionDefaultImageConfiguration" },
         { "$ref": "#/$defs/PrebuiltImageConfiguration" },
         { "$ref": "#/$defs/BuildImageConfiguration" }
       ]
@@ -2291,7 +2350,8 @@
           "required": ["appToken", "botToken"],
           "properties": {
             "appToken": { "type": "string", "minLength": 7, "maxLength": 4096 },
-            "botToken": { "type": "string", "minLength": 7, "maxLength": 4096 }
+            "botToken": { "type": "string", "minLength": 7, "maxLength": 4096 },
+            "statusline": { "$ref": "#/$defs/StatuslineConfiguration" }
           }
         }
       },
@@ -2930,11 +2990,13 @@
           "additionalProperties": false,
           "properties": {
             "autoUpdate": { "type": "boolean", "default": false },
-            "configuration": { "$ref": "#/$defs/CodexConfiguration" }
+            "configuration": { "$ref": "#/$defs/CodexConfiguration" },
+            "statusline": { "$ref": "#/$defs/StatuslineConfiguration" }
           }
         },
         "workspace": { "$ref": "#/$defs/WorkspaceConfiguration" },
         "environment": { "$ref": "#/$defs/EnvironmentConfiguration" },
+        "spacesuitContext": { "$ref": "#/$defs/SpacesuitContextConfiguration" },
         "kubeconfig": { "$ref": "#/$defs/KubeconfigConfiguration" },
         "capabilities": { "$ref": "#/$defs/CapabilitiesTree" },
         "lifecycle": { "$ref": "#/$defs/LifecycleConfiguration" },

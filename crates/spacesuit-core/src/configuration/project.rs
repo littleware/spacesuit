@@ -11,11 +11,6 @@ const DEFAULT_STORAGE_BYTES: u64 = 21_474_836_480;
 
 pub(crate) fn expand_project_configuration(value: &Value) -> Result<Value, ConfigurationError> {
     let project_id = text(value, "/project/name")?;
-    let product = optional_text(value, "/backend/product").unwrap_or("docker-desktop");
-    let context = optional_text(value, "/backend/context").unwrap_or(match product {
-        "orbstack" => "orbstack",
-        _ => "desktop-linux",
-    });
 
     let workspace = expand_workspace(value)?;
     let environment = expand_container(value)?;
@@ -41,17 +36,21 @@ pub(crate) fn expand_project_configuration(value: &Value) -> Result<Value, Confi
     }
 
     let codex_configuration = expand_codex_configuration(value)?;
+    let mut codex = json!({
+        "autoUpdate": optional_bool(value, "/agents/codex/auto_update").unwrap_or(false),
+        "configuration": codex_configuration
+    });
+    if let Some(statusline) = expand_statusline(value, "/agents/codex/statusline") {
+        codex["statusline"] = statusline;
+    }
     let mut expanded = json!({
         "schemaVersion": "1",
         "project": {"id": project_id},
         "backend": {
             "kind": "docker",
-            "target": {"product": product, "context": context}
+            "target": {"kind": "host-selected"}
         },
-        "codex": {
-            "autoUpdate": optional_bool(value, "/agents/auto_update").unwrap_or(false),
-            "configuration": codex_configuration
-        },
+        "codex": codex,
         "workspace": workspace,
         "environment": environment,
         "capabilities": capabilities,
@@ -75,6 +74,9 @@ pub(crate) fn expand_project_configuration(value: &Value) -> Result<Value, Confi
 
     if let Some(kubeconfig) = expand_kubeconfig(value)? {
         expanded["kubeconfig"] = kubeconfig;
+    }
+    if let Some(spacesuit_context) = expand_spacesuit_context(value) {
+        expanded["spacesuitContext"] = spacesuit_context;
     }
     Ok(expanded)
 }
@@ -228,40 +230,18 @@ fn expand_container(value: &Value) -> Result<Value, ConfigurationError> {
     let resources = value
         .pointer("/container/resources")
         .map(|resources| resource_limits(Some(resources)));
-    let build_resources = resources.clone().unwrap_or_else(|| resource_limits(None));
     let image = if let Some(reference) = optional_text(value, "/container/image") {
         json!({
             "kind": "image",
             "reference": reference,
             "platforms": ["linux/amd64", "linux/arm64"]
         })
-    } else if let Some(build) = value.pointer("/container/build") {
-        let mut image = json!({
-            "kind": "build",
-            "context": {
-                "base": "workspace",
-                "path": build.get("context").and_then(Value::as_str).unwrap_or(".")
-            },
-            "dockerfile": required_field_text(build, "dockerfile", "/container/build/dockerfile")?,
-            "platforms": ["linux/amd64", "linux/arm64"],
-            "cache": {"mode": "disabled"},
-            "secrets": [],
-            "ssh": [],
-            "resources": build_resources
-        });
-        if let Some(target) = build.get("target") {
-            image["target"] = target.clone();
-        }
-        image
     } else {
-        return Err(ConfigurationError::schema(
-            "/container",
-            "container must select exactly one image or build",
-        ));
+        json!({"kind": "distribution-default"})
     };
 
     let mut runtime = json!({
-        "user": optional_text(value, "/container/user").unwrap_or("developer"),
+        "user": "developer",
         "init": ["/usr/bin/tini", "--"]
     });
     if let Some(resources) = resources {
@@ -438,38 +418,6 @@ fn expand_host_inputs(value: &Value) -> Result<Option<Value>, ConfigurationError
                 "required": true
             }));
         }
-    }
-
-    let mut instructions = array(value, "/instructions/files")
-        .iter()
-        .enumerate()
-        .collect::<Vec<_>>();
-    instructions.sort_by_key(|(index, instruction)| {
-        (
-            instruction
-                .get("precedence")
-                .and_then(Value::as_i64)
-                .unwrap_or(*index as i64),
-            *index,
-        )
-    });
-    for (rank, (index, instruction)) in instructions.into_iter().enumerate() {
-        let source = required_field_text(instruction, "source", "/instructions/files/source")?;
-        let target = instruction
-            .get("target")
-            .and_then(Value::as_str)
-            .unwrap_or(source);
-        contexts.push(json!({
-            "id": format!("project-instructions-{index}"),
-            "kind": "instructions",
-            "source": host_source(source),
-            "target": environment_target(target),
-            "includes": [],
-            "excludes": [],
-            "precedence": 10_000 + rank as i64,
-            "permissions": "0644",
-            "refresh": "recreate"
-        }));
     }
 
     for (index, folder) in array(value, "/skills/project_folders").iter().enumerate() {
@@ -789,17 +737,17 @@ fn expand_network(value: &Value) -> Result<Option<Value>, ConfigurationError> {
 }
 
 fn expand_engines(value: &Value) -> Value {
-    let host_access = optional_text(value, "/engine/host").unwrap_or("raw");
+    let host_access = optional_text(value, "/container/engine/host").unwrap_or("raw");
     let host = if host_access == "raw" {
         json!({"access": "raw", "endpoint": {"kind": "selected-backend"}})
     } else {
         json!({"access": "deny"})
     };
-    let private = if optional_bool(value, "/engine/private/enabled").unwrap_or(false) {
+    let private = if optional_bool(value, "/container/engine/private/enabled").unwrap_or(false) {
         json!({
             "access": "allow",
-            "durability": optional_text(value, "/engine/private/durability").unwrap_or("replaceable"),
-            "resources": resource_limits(value.pointer("/engine/private/resources"))
+            "durability": optional_text(value, "/container/engine/private/durability").unwrap_or("replaceable"),
+            "resources": resource_limits(value.pointer("/container/engine/private/resources"))
         })
     } else {
         json!({"access": "deny", "durability": "not-applicable"})
@@ -808,7 +756,7 @@ fn expand_engines(value: &Value) -> Value {
 }
 
 fn expand_gpu(value: &Value) -> Option<Value> {
-    let gpu = value.get("gpu")?;
+    let gpu = value.pointer("/container/gpu")?;
     if gpu.get("access").and_then(Value::as_str).unwrap_or("allow") == "deny"
         || gpu.get("vendor").is_none()
         || gpu.get("devices").is_none()
@@ -848,11 +796,61 @@ fn expand_radio(value: &Value) -> Option<Value> {
     if !enabled {
         return Some(json!({"enabled": false}));
     }
+    let mut slack = json!({
+        "appToken": radio.pointer("/slack/app_token").cloned().unwrap_or(Value::Null),
+        "botToken": radio.pointer("/slack/bot_token").cloned().unwrap_or(Value::Null)
+    });
+    if let Some(statusline) = expand_statusline(value, "/radio/slack/statusline") {
+        slack["statusline"] = statusline;
+    }
     Some(json!({
         "enabled": true,
-        "slack": {
-            "appToken": radio.pointer("/slack/app_token").cloned().unwrap_or(Value::Null),
-            "botToken": radio.pointer("/slack/bot_token").cloned().unwrap_or(Value::Null)
+        "slack": slack
+    }))
+}
+
+fn expand_statusline(value: &Value, pointer: &str) -> Option<Value> {
+    let statusline = value.pointer(pointer)?.as_object()?;
+    let mut expanded = json!({
+        "enabled": statusline
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    });
+    if let Some(items) = statusline.get("items") {
+        expanded["items"] = items.clone();
+    }
+    Some(expanded)
+}
+
+fn expand_spacesuit_context(value: &Value) -> Option<Value> {
+    let injection = value.pointer("/spacesuit_context/injection")?;
+    let enabled = injection
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let sources = injection
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|files| {
+            files
+                .iter()
+                .enumerate()
+                .filter_map(|(index, source)| {
+                    source.as_str().map(|source| {
+                        json!({
+                            "id": format!("spacesuit-context-{index}"),
+                            "source": host_source(source)
+                        })
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Some(json!({
+        "injection": {
+            "enabled": enabled,
+            "sources": sources
         }
     }))
 }
@@ -1245,9 +1243,8 @@ workspace:
     url: git@github.com:example/example-project.git
     ref: branch:main
 container:
-  build:
-    context: .devcontainer
-    dockerfile: Dockerfile
+  engine:
+    host: raw
 agents:
   codex:
     configuration:
@@ -1255,8 +1252,6 @@ agents:
       sandbox_mode: danger-full-access
 network:
   mode: default-allow
-engine:
-  host: raw
 radio:
   enabled: true
   slack:
@@ -1311,6 +1306,13 @@ radio:
         assert_eq!(document.host_engine_access(), "raw");
         assert_eq!(
             document
+                .resolved_value()
+                .pointer("/environment/image/kind")
+                .and_then(serde_json::Value::as_str),
+            Some("distribution-default")
+        );
+        assert_eq!(
+            document
                 .codex_configuration()
                 .and_then(|configuration| configuration["approval_policy"].as_str()),
             Some("never")
@@ -1358,8 +1360,8 @@ container:
         let source = MINIMAL_PROJECT.replace(
             "agents:\n  codex:\n    configuration:\n      approval_policy: never\n      sandbox_mode: danger-full-access",
             r#"agents:
-  auto_update: true
   codex:
+    auto_update: true
     model: gpt-test
     reasoning_effort: high
     reasoning_summary: concise
@@ -1379,7 +1381,7 @@ container:
         let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
         let configuration = document.codex_configuration().unwrap();
 
-        assert!(document.agent_auto_update_enabled());
+        assert!(document.codex_auto_update_enabled());
         assert_eq!(configuration["model"], "gpt-test");
         assert_eq!(configuration["model_reasoning_effort"], "high");
         assert_eq!(configuration["model_reasoning_summary"], "concise");
@@ -1392,6 +1394,10 @@ container:
             serde_json::json!(["model-with-reasoning", "current-dir"])
         );
         assert_eq!(configuration["notify"], serde_json::json!(["notify-owner"]));
+        assert_eq!(
+            document.codex_statusline().unwrap()["items"],
+            serde_json::json!(["model-with-reasoning", "current-dir"])
+        );
     }
 
     #[test]
@@ -1421,8 +1427,8 @@ container:
     #[test]
     fn public_gpu_configuration_expands_to_one_typed_grant() {
         let source = MINIMAL_PROJECT.replace(
-            "network:\n  mode: default-allow",
-            "gpu:\n  vendor: nvidia\n  devices: [GPU-a/b, \"0\"]\n  functions: [utility, compute]\nnetwork:\n  mode: default-allow",
+            "  engine:\n    host: raw",
+            "  engine:\n    host: raw\n  gpu:\n    vendor: nvidia\n    devices: [GPU-a/b, \"0\"]\n    functions: [utility, compute]",
         );
         let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
         let grants = document.gpu_grants();
@@ -1444,6 +1450,31 @@ container:
             .into_iter()
             .collect()
         );
+    }
+
+    #[test]
+    fn spacesuit_context_sources_remain_ordered_and_target_free() {
+        let source = MINIMAL_PROJECT.replace(
+            "agents:\n",
+            "spacesuit_context:\n  injection:\n    files:\n      - .devcontainer/SPACESUIT_PROJECT.md\n      - .devcontainer/SECURITY_CONTEXT.md\nagents:\n",
+        );
+        let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+        let sources = document.spacesuit_context_sources();
+
+        assert_eq!(sources.len(), 2);
+        assert_eq!(
+            sources[0]
+                .pointer("/source/path")
+                .and_then(serde_json::Value::as_str),
+            Some(".devcontainer/SPACESUIT_PROJECT.md")
+        );
+        assert_eq!(
+            sources[1]
+                .pointer("/source/path")
+                .and_then(serde_json::Value::as_str),
+            Some(".devcontainer/SECURITY_CONTEXT.md")
+        );
+        assert!(sources.iter().all(|source| source.get("target").is_none()));
     }
 
     #[test]
