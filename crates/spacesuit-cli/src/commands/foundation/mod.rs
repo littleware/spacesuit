@@ -160,7 +160,13 @@ mod tests {
                     .join("devcontainer.json")
             )
             .unwrap(),
-            result.manifest.files[1].content
+            result
+                .manifest
+                .files
+                .iter()
+                .find(|file| file.path == ".devcontainer/devcontainer.json")
+                .expect("the init manifest contains the Dev Containers adapter")
+                .content
         );
     }
 

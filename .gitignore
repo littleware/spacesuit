@@ -1,3 +1,4 @@
 /target/
 /spacesuit.exe
 /.devcontainer/spacesuit.yaml
+/.devcontainer/.env

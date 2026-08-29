@@ -75,6 +75,7 @@ use zeroize::Zeroizing;
 use super::CommandError;
 
 const CONFIGURATION_PATH: &str = ".devcontainer/spacesuit.yaml";
+const DEVCONTAINER_COMPOSE_PATH: &str = ".devcontainer/spacesuit.compose.yaml";
 const PRIVATE_ENGINE_IMAGE: &str = "docker.io/library/docker@sha256:5fd70e50e710078a3c8c3eaa96c0e788740ee71934f48efce17573a47db7cf4b";
 const PRIVATE_ENGINE_STORAGE_DRIVER: &str = "overlayfs";
 const PRIVATE_ENGINE_SNAPSHOTTER: &str = "io.containerd.snapshotter.v1";
@@ -1240,7 +1241,12 @@ fn activate_for_project_with_configuration(
         DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
         DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
     };
-    let image = if let Some(reference) = environment.image_reference() {
+    let image_reference = if environment.uses_distribution_default_image() {
+        Some(compose_default_image_reference(&local_project_root)?)
+    } else {
+        environment.image_reference().map(str::to_owned)
+    };
+    let image = if let Some(reference) = image_reference.as_deref() {
         DockerImageResolver::new(target.clone()).resolve_with_refresh(reference, platform, false)?
     } else {
         let context = build_context.as_ref().ok_or_else(|| {
@@ -1479,6 +1485,41 @@ fn activate_for_project_with_configuration(
         _network_admission: network_admission,
         operation_record,
     })
+}
+
+fn compose_default_image_reference(project_root: &Path) -> Result<String, HostControlError> {
+    let path = project_root.join(DEVCONTAINER_COMPOSE_PATH);
+    let metadata = fs::symlink_metadata(&path).map_err(|_| {
+        HostControlError::invalid("the project has no regular .devcontainer/spacesuit.compose.yaml")
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(HostControlError::invalid(
+            "the project has no regular .devcontainer/spacesuit.compose.yaml",
+        ));
+    }
+    let source = fs::read_to_string(path)
+        .map_err(|_| HostControlError::invalid("the project Compose service cannot be read"))?;
+    let document: serde_yaml_ng::Value = serde_yaml_ng::from_str(&source)
+        .map_err(|_| HostControlError::invalid("the project Compose service is invalid"))?;
+    let image = document
+        .get("services")
+        .and_then(|value| value.get("spacesuit"))
+        .and_then(|value| value.get("image"))
+        .and_then(serde_yaml_ng::Value::as_str)
+        .ok_or_else(|| HostControlError::invalid("the project Compose service has no image"))?;
+    let reference = image
+        .strip_prefix("${SPACESUIT_IMAGE:-")
+        .and_then(|value| value.strip_suffix('}'))
+        .unwrap_or(image);
+    if reference.is_empty()
+        || reference.contains("${")
+        || reference.chars().any(char::is_whitespace)
+    {
+        return Err(HostControlError::invalid(
+            "the project Compose service has no concrete default image",
+        ));
+    }
+    Ok(reference.to_owned())
 }
 
 /// Reopen the exact accepted environment for a Radio service restart.
