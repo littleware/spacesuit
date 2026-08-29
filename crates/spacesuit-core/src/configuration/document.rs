@@ -356,6 +356,15 @@ impl ConfigurationDocument {
             .unwrap_or(false)
     }
 
+    /// Optional Spacesuit-owned Git identity for managed Codex commit attribution.
+    /// This value is deliberately separate from upstream `config.toml`.
+    #[must_use]
+    pub fn codex_commit_attribution(&self) -> Option<&str> {
+        self.resolved_value
+            .pointer("/codex/commitAttribution")
+            .and_then(Value::as_str)
+    }
+
     /// Whether the owner permits a missing project image to be built from the
     /// Compose service. This public launch preference is intentionally not
     /// projected into the backend-neutral environment plan.

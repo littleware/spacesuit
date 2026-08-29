@@ -85,7 +85,7 @@ mod tests {
         assert!(final_stage.starts_with("FROM debian:13-slim@sha256:"));
         assert!(source.lines().any(|line| {
             line.starts_with("FROM rust:1.94.0-slim-bookworm@sha256:")
-                && line.ends_with(" AS supervisor-builder")
+                && line.ends_with(" AS helper-builder")
         }));
         assert!(source.contains("TARGETARCH"));
         assert!(source.contains("amd64"));
@@ -94,6 +94,7 @@ mod tests {
         assert!(source.contains("openai/codex/releases/${CODEX_RELEASE}"));
         assert!(source.contains(".digest | strings | select(test(\"^sha256:"));
         assert!(source.contains("CMD [\"/usr/local/bin/spacesuit-admission-supervisor\"]"));
+        assert!(source.contains("/usr/local/bin/spacesuit-codex-commit-attribution-hook"));
         assert!(!source.contains("FROM --platform="));
     }
 }

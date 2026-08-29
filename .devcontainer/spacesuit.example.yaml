@@ -74,9 +74,11 @@ agents:
     # reasoning_effort: high
     # reasoning_summary: concise
     # service_tier: priority
-    # A string sets Codex commit attribution, false disables it, and null leaves
-    # Codex's native behavior unchanged.
-    # commit_attribution: "Codex <noreply@example.com>"
+    # Optional exact Git commit identity. When present, Spacesuit manages a
+    # Codex requirement and synchronous pre-tool check requiring the trailer
+    # `Co-authored-by: <this value>` on direct `git commit` commands. Omit it
+    # when Spacesuit should add no attribution policy.
+    # commit_attribution: "Example Name <commits@example.com>"
     # multi_agent: false
     # Applies only to a native CLI launched by Spacesuit and, by default, to
     # Slack's bounded presentation read from the running app-server. Desktop

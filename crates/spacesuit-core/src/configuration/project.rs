@@ -43,6 +43,9 @@ pub(crate) fn expand_project_configuration(value: &Value) -> Result<Value, Confi
     if let Some(statusline) = expand_statusline(value, "/agents/codex/statusline") {
         codex["statusline"] = statusline;
     }
+    if let Some(commit_attribution) = optional_text(value, "/agents/codex/commit_attribution") {
+        codex["commitAttribution"] = json!(commit_attribution);
+    }
     let mut expanded = json!({
         "schemaVersion": "1",
         "project": {"id": project_id},
@@ -93,6 +96,13 @@ fn expand_codex_configuration(value: &Value) -> Result<Value, ConfigurationError
         )
     })?;
 
+    if root.contains_key("commit_attribution") {
+        return Err(ConfigurationError::schema(
+            "/agents/codex/configuration/commit_attribution",
+            "commit_attribution is Spacesuit-owned; use agents.codex.commit_attribution",
+        ));
+    }
+
     for (source, target) in [
         ("/agents/codex/model", "model"),
         ("/agents/codex/reasoning_effort", "model_reasoning_effort"),
@@ -101,26 +111,6 @@ fn expand_codex_configuration(value: &Value) -> Result<Value, ConfigurationError
     ] {
         if let Some(selected) = value.pointer(source) {
             root.insert(target.to_owned(), selected.clone());
-        }
-    }
-
-    if let Some(attribution) = value.pointer("/agents/codex/commit_attribution") {
-        match attribution {
-            Value::String(_) => {
-                root.insert("commit_attribution".to_owned(), attribution.clone());
-            }
-            Value::Bool(false) => {
-                root.insert("commit_attribution".to_owned(), json!(""));
-            }
-            Value::Null => {
-                root.remove("commit_attribution");
-            }
-            _ => {
-                return Err(ConfigurationError::schema(
-                    "/agents/codex/commit_attribution",
-                    "commit attribution must be text, false, or null",
-                ));
-            }
         }
     }
 
@@ -1378,7 +1368,7 @@ container:
     reasoning_effort: high
     reasoning_summary: concise
     service_tier: priority
-    commit_attribution: false
+    commit_attribution: "Example Name <commits@example.com>"
     multi_agent: true
     statusline:
       items: [model-with-reasoning, current-dir]
@@ -1398,7 +1388,11 @@ container:
         assert_eq!(configuration["model_reasoning_effort"], "high");
         assert_eq!(configuration["model_reasoning_summary"], "concise");
         assert_eq!(configuration["service_tier"], "priority");
-        assert_eq!(configuration["commit_attribution"], "");
+        assert!(configuration.get("commit_attribution").is_none());
+        assert_eq!(
+            document.codex_commit_attribution(),
+            Some("Example Name <commits@example.com>")
+        );
         assert_eq!(configuration["features"]["multi_agent"], true);
         assert_eq!(configuration["features"]["experimental_api"], true);
         assert_eq!(
@@ -1409,6 +1403,38 @@ container:
         assert_eq!(
             document.codex_statusline().unwrap().items.unwrap(),
             ["model-with-reasoning", "current-dir"]
+        );
+    }
+
+    #[test]
+    fn commit_attribution_cannot_be_nested_in_upstream_codex_configuration() {
+        let source = MINIMAL_PROJECT.replace(
+            "sandbox_mode: danger-full-access",
+            "sandbox_mode: danger-full-access\n      commit_attribution: ignored",
+        );
+        let error = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap_err();
+        assert_eq!(error.code.as_str(), "CFG_SCHEMA_INVALID");
+        assert_eq!(error.path, "/agents/codex/configuration/commit_attribution");
+    }
+
+    #[test]
+    fn public_commit_attribution_accepts_only_a_nonblank_control_free_identity() {
+        for invalid in ["false", "null", "\"   \"", "\"bad\\nidentity\""] {
+            let source = MINIMAL_PROJECT.replace(
+                "codex:\n    configuration:",
+                &format!("codex:\n    commit_attribution: {invalid}\n    configuration:"),
+            );
+            assert!(ConfigurationDocument::from_yaml_bytes(source.as_bytes()).is_err());
+        }
+
+        let source = MINIMAL_PROJECT.replace(
+            "codex:\n    configuration:",
+            "codex:\n    commit_attribution: \"Renée Example <commits@example.com>\"\n    configuration:",
+        );
+        let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+        assert_eq!(
+            document.codex_commit_attribution(),
+            Some("Renée Example <commits@example.com>")
         );
     }
 

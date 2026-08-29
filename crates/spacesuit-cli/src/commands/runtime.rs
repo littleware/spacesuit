@@ -1318,6 +1318,7 @@ fn activate_for_project_with_configuration(
         context_injection,
         mut forwarded_secrets,
         authentication,
+        managed_codex_requirements,
     } = prepare_projection_set_with_git_contexts_and_manager(
         projection_manifest,
         &local_project_root,
@@ -1601,6 +1602,9 @@ fn activate_for_project_with_configuration(
         .map_err(provider_failure)?;
     provider
         .publish_context_injection(&resources, context_injection)
+        .map_err(provider_failure)?;
+    provider
+        .reconcile_codex_managed_requirements(&resources, managed_codex_requirements)
         .map_err(provider_failure)?;
 
     let prior_authentication_source_version = prior_operation_record

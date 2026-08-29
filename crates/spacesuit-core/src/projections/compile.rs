@@ -11,7 +11,7 @@ use crate::host_control::Id;
 use super::{
     AuthenticationIntent, ProjectionDescriptor, ProjectionError, ProjectionManifest,
     ProjectionSourceKind, ProjectionTargetMechanism,
-    contract::ProjectionDeclaration,
+    contract::{ManagedCodexRequirementsIntent, ProjectionDeclaration},
     kubeconfig::{KUBECONFIG_PROJECTION_ID, copied_declaration},
 };
 
@@ -78,6 +78,9 @@ pub fn compile_projection_manifest(
         descriptors: derived.descriptors,
         declarations: derived.declarations,
         authentication,
+        managed_codex_requirements: configuration
+            .codex_commit_attribution()
+            .map(ManagedCodexRequirementsIntent::new),
     })
 }
 
@@ -120,6 +123,9 @@ pub fn compile_recorded_projection_manifest(
         descriptors: derived.descriptors,
         declarations: derived.declarations,
         authentication,
+        managed_codex_requirements: configuration
+            .codex_commit_attribution()
+            .map(ManagedCodexRequirementsIntent::new),
     })
 }
 

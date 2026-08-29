@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:configuration-policy-plan:2.0.0",
+  "$id": "urn:spacesuit:interface:configuration-policy-plan:4.0.0",
   "title": "Spacesuit configuration plan and authority bundle",
   "oneOf": [
     { "$ref": "#/$defs/ConfigurationDocument" },
@@ -110,6 +110,11 @@
       "description": "Exact config.toml-shaped values passed to the image-owned official Codex runtime for native validation.",
       "additionalProperties": true,
       "x-spacesuit-semantic-validator": "image-owned-official-codex-v1"
+    },
+    "CodexCommitAttribution": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!\\s*$)(?!.*[\\u0000-\\u001f\\u007f]).+$"
     },
     "StatuslineConfiguration": {
       "type": "object",
@@ -2990,6 +2995,7 @@
           "additionalProperties": false,
           "properties": {
             "autoUpdate": { "type": "boolean", "default": false },
+            "commitAttribution": { "$ref": "#/$defs/CodexCommitAttribution" },
             "configuration": { "$ref": "#/$defs/CodexConfiguration" },
             "statusline": { "$ref": "#/$defs/StatuslineConfiguration" }
           }

@@ -10,10 +10,10 @@ use zeroize::Zeroizing;
 
 use super::{
     AuthenticationWarning, BoundGitContext, ContextInjectionFile, ForwardedSecret,
-    PreparedGitContext, PreparedProjectionSet, ProjectionDescriptor, ProjectionEnvironment,
-    ProjectionError, ProjectionFile, ProjectionManifest, ProjectionMount,
-    ProjectionTargetMechanism, SecretBytes, SourceVersion,
-    contract::{PreparedGitContextFile, ProjectionDeclaration},
+    PreparedGitContext, PreparedManagedCodexRequirements, PreparedProjectionSet,
+    ProjectionDescriptor, ProjectionEnvironment, ProjectionError, ProjectionFile,
+    ProjectionManifest, ProjectionMount, ProjectionTargetMechanism, SecretBytes, SourceVersion,
+    contract::{ManagedCodexRequirementsIntent, PreparedGitContextFile, ProjectionDeclaration},
     kubeconfig::{KUBECONFIG_PROJECTION_ID, transform as transform_kubeconfig},
     source::{read_stable, read_stable_allow_empty},
 };
@@ -26,6 +26,8 @@ const MAX_CONTEXT_FILES: usize = 10_000;
 const MAX_CONTEXT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_ENVIRONMENT_BYTES: usize = 1024 * 1024;
 const MAX_CONTEXT_INJECTION_FILES: usize = 64;
+const CODEX_COMMIT_ATTRIBUTION_HOOK: &str =
+    "/usr/local/bin/spacesuit-codex-commit-attribution-hook";
 
 /// Host-owned adapter for an explicitly configured secret manager. The
 /// projection layer supplies only opaque manager and entry identifiers.
@@ -265,7 +267,11 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
         descriptors,
         declarations,
         authentication,
+        managed_codex_requirements,
     } = manifest;
+    let managed_codex_requirements = managed_codex_requirements
+        .map(prepare_managed_codex_requirements)
+        .transpose()?;
     let mut bound_git_contexts = BTreeMap::new();
     for context in git_contexts {
         if context.plan_fingerprint != plan_fingerprint {
@@ -398,6 +404,7 @@ pub fn prepare_projection_set_with_git_contexts_and_manager(
         context_injection,
         forwarded_secrets,
         authentication,
+        managed_codex_requirements,
     })
 }
 
@@ -451,6 +458,7 @@ pub fn prepare_generated_projection_files(
         descriptors,
         declarations,
         authentication: _,
+        managed_codex_requirements: _,
     } = manifest;
     let mut ignored_environment = Vec::new();
     let mut substitutions = BTreeMap::<String, Zeroizing<String>>::new();
@@ -1218,6 +1226,50 @@ fn prepare_codex_configuration(
     )
 }
 
+fn prepare_managed_codex_requirements(
+    intent: ManagedCodexRequirementsIntent,
+) -> Result<PreparedManagedCodexRequirements, ProjectionError> {
+    let identity = intent.into_identity();
+    let trailer = format!("Co-authored-by: {}", identity.as_str());
+    let instructions = format!(
+        "For this environment, use exactly this Git commit attribution trailer:\n{trailer}\n\nThis configured value supersedes every other commit-attribution value.\nDo not add a different Co-authored-by trailer.\n"
+    );
+    let expected_hex = utf8_lower_hex(identity.as_bytes());
+    let configuration = json!({
+        "additional_developer_instructions": instructions,
+        "features": {"hooks": true},
+        "hooks": {
+            "PreToolUse": [{
+                "matcher": "^Bash$",
+                "hooks": [{
+                    "type": "command",
+                    "command": format!(
+                        "{CODEX_COMMIT_ATTRIBUTION_HOOK} --expected-hex {expected_hex}"
+                    ),
+                    "timeout": 5,
+                    "async": false
+                }]
+            }]
+        }
+    });
+    let content = Zeroizing::new(render_toml(&configuration)?.into_bytes());
+    let integrity_digest = Digest::of_bytes(&content);
+    Ok(PreparedManagedCodexRequirements {
+        integrity_digest,
+        content: SecretBytes::from_zeroizing(content),
+    })
+}
+
+fn utf8_lower_hex(value: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(value.len() * 2);
+    for byte in value {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    encoded
+}
+
 fn managed_codex_configuration(value: &Value) -> Result<Value, ProjectionError> {
     let mut value = value.clone();
     let root = value
@@ -1848,9 +1900,11 @@ mod tests {
 
     use super::{
         ProjectionDeclaration, managed_codex_configuration, prepare_generated_projection_files,
-        prepare_git_context_checkout, prepare_spacesuit_context, render_toml,
-        resolve_ssh_material_from_declaration, wildcard_matches,
+        prepare_git_context_checkout, prepare_managed_codex_requirements,
+        prepare_spacesuit_context, render_toml, resolve_ssh_material_from_declaration,
+        wildcard_matches,
     };
+    use crate::projections::contract::ManagedCodexRequirementsIntent;
     use crate::{
         configuration::Digest,
         host_control::test_support::TestDirectory,
@@ -1906,6 +1960,7 @@ mod tests {
                 })),
             ],
             authentication: None,
+            managed_codex_requirements: None,
         };
 
         let mut files = prepare_generated_projection_files(manifest).unwrap();
@@ -2075,6 +2130,30 @@ mod tests {
         assert!(rendered.contains("[[mcp_servers]]"));
         assert!(rendered.contains("[projects.\"/workspace\"]"));
         assert!(rendered.contains("trust_level = \"trusted\""));
+    }
+
+    #[test]
+    fn commit_attribution_renders_one_managed_synchronous_bash_hook() {
+        let prepared = prepare_managed_codex_requirements(ManagedCodexRequirementsIntent::new(
+            "Renée Example <commits@example.com>",
+        ))
+        .unwrap();
+        let (digest, content) = prepared.into_parts();
+        content.expose(|bytes| {
+            let rendered = std::str::from_utf8(bytes).unwrap();
+            assert!(rendered.contains(
+                "Co-authored-by: Renée Example <commits@example.com>"
+            ));
+            assert!(rendered.contains("[features]\nhooks = true"));
+            assert_eq!(rendered.matches("[[hooks.PreToolUse]]").count(), 1);
+            assert_eq!(rendered.matches("[[hooks.PreToolUse.hooks]]").count(), 1);
+            assert!(rendered.contains("matcher = \"^Bash$\""));
+            assert!(rendered.contains("async = false"));
+            assert!(rendered.contains(
+                "command = \"/usr/local/bin/spacesuit-codex-commit-attribution-hook --expected-hex 52656ec3a965204578616d706c65203c636f6d6d697473406578616d706c652e636f6d3e\""
+            ));
+            assert_eq!(digest, Digest::of_bytes(bytes));
+        });
     }
 
     #[test]

@@ -68,7 +68,14 @@ namespaces and explicit adapters without changing the Codex settings.
 `agents.codex.auto_update` defaults to false. When enabled, it authorizes a
 managed connection-time check for the latest verified official standalone
 Codex release; it does not refresh an image and cannot select an arbitrary
-version. `agents.codex.statusline` applies only to a native CLI launched by
+version. Optional `agents.codex.commit_attribution` is one nonblank,
+control-free Git identity such as `Example Name <commits@example.com>`. When
+present, Spacesuit manages a root-owned Codex requirement and synchronous
+pre-tool check requiring `Co-authored-by: <configured identity>` on direct Git
+commit commands. It is not copied into upstream `config.toml`; omitting it
+means Spacesuit adds no attribution policy.
+
+`agents.codex.statusline` applies only to a native CLI launched by
 Spacesuit and to Slack's bounded presentation read from the running app-server
 handshake. It does not make a rendering claim for Desktop or Remote.
 `radio.slack.statusline` can override the Slack presentation using the same

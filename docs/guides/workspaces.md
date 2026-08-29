@@ -106,10 +106,11 @@ retry a private clone with anonymous access or a broader credential source.
 Git authentication, commit identity, and agent attribution are separate
 decisions. Authentication may authorize fetch or push without supplying an
 author name. Initialization may suggest the host's configured Git identity, but
-the environment uses it only after the owner reviews and accepts it. Any agent
-commit attribution is separately explicit and uses the configured official
-agent or Git surface; credentials, account names, and prompt instructions are
-not treated as deterministic attribution.
+the environment uses it only after the owner reviews and accepts it. Optional
+`agents.codex.commit_attribution` is an explicit Spacesuit policy: it supplies
+the required `Co-authored-by` identity through Codex's managed requirements and
+checks direct Git commit commands before execution. Credentials and account
+names never implicitly select that identity.
 
 ## Independent revisions
 

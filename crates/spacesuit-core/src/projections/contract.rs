@@ -75,6 +75,7 @@ pub struct ProjectionManifest {
     pub(crate) descriptors: Vec<ProjectionDescriptor>,
     pub(crate) declarations: Vec<ProjectionDeclaration>,
     pub(crate) authentication: Option<AuthenticationIntent>,
+    pub(crate) managed_codex_requirements: Option<ManagedCodexRequirementsIntent>,
 }
 
 impl ProjectionManifest {
@@ -108,6 +109,10 @@ impl fmt::Debug for ProjectionManifest {
             .field("declaration_count", &self.declarations.len())
             .field("declarations", &"[REDACTED]")
             .field("authentication", &self.authentication)
+            .field(
+                "managed_codex_requirements",
+                &self.managed_codex_requirements,
+            )
             .finish()
     }
 }
@@ -122,6 +127,31 @@ pub(crate) enum ProjectionDeclaration {
     Secret(Value),
     CodexConfiguration(Value),
     SpacesuitContext(Value),
+}
+
+/// Spacesuit-owned intent for the optional root-managed Codex requirements
+/// file. The configured identity remains separate from ordinary user Codex
+/// configuration and is redacted from Debug output.
+pub(crate) struct ManagedCodexRequirementsIntent {
+    pub(crate) identity: Zeroizing<String>,
+}
+
+impl ManagedCodexRequirementsIntent {
+    pub(crate) fn new(identity: &str) -> Self {
+        Self {
+            identity: Zeroizing::new(identity.to_owned()),
+        }
+    }
+
+    pub(crate) fn into_identity(self) -> Zeroizing<String> {
+        self.identity
+    }
+}
+
+impl fmt::Debug for ManagedCodexRequirementsIntent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ManagedCodexRequirementsIntent([REDACTED])")
+    }
 }
 
 /// One exact native host bind selected by the accepted projection plan.
@@ -466,6 +496,7 @@ pub struct PreparedProjectionSet {
     pub context_injection: Vec<ContextInjectionFile>,
     pub forwarded_secrets: Vec<ForwardedSecret>,
     pub authentication: Option<AuthenticationIntent>,
+    pub managed_codex_requirements: Option<PreparedManagedCodexRequirements>,
 }
 
 impl fmt::Debug for PreparedProjectionSet {
@@ -478,6 +509,37 @@ impl fmt::Debug for PreparedProjectionSet {
             .field("context_injection", &self.context_injection)
             .field("forwarded_secrets", &self.forwarded_secrets)
             .field("authentication", &self.authentication)
+            .field(
+                "managed_codex_requirements",
+                &self.managed_codex_requirements,
+            )
+            .finish()
+    }
+}
+
+/// Rendered managed requirements ready for the root-owned provider boundary.
+pub struct PreparedManagedCodexRequirements {
+    pub(crate) integrity_digest: Digest,
+    pub(crate) content: SecretBytes,
+}
+
+impl PreparedManagedCodexRequirements {
+    #[must_use]
+    pub fn content_len(&self) -> usize {
+        self.content.len()
+    }
+
+    pub fn into_parts(self) -> (Digest, SecretBytes) {
+        (self.integrity_digest, self.content)
+    }
+}
+
+impl fmt::Debug for PreparedManagedCodexRequirements {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PreparedManagedCodexRequirements")
+            .field("integrity_digest", &self.integrity_digest)
+            .field("content", &"[REDACTED]")
             .finish()
     }
 }
