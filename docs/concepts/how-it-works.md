@@ -61,9 +61,10 @@ design fails instead of adding a control-plane sidecar or weakening policy.
   the hierarchy from parent to child, distinguishes configured values from
   effective grants, compares requested behavior with backend support, and
   emits a deterministic fingerprint.
-- The **environment manager** creates the one primary environment container,
-  including its image/build, runtime, user, init, resource limits, tools,
-  hooks, caches, services, and health model.
+- The **environment seam** selects and verifies the Compose-owned immutable
+  image, derives one stable project environment identity, and validates the
+  runtime user and optional resource limits. Project tools and processes remain
+  ordinary image and in-environment concerns.
 - The **workspace manager** creates and preserves `/workspace` independently
   from the host checkout.
 - **Projection adapters** fetch or materialize only configured files, Git

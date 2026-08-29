@@ -9,7 +9,7 @@ workstation and every connection beyond it.
 
 A developer can open a project from native macOS or Windows and receive:
 
-- the unmodified official native Codex Remote TUI, when selected, connected to
+- the unmodified official native Codex CLI, when selected, connected to
   its behavior-compatible official app-server inside one primary managed Linux
   environment container;
 - a complete project-defined workstation with source, tools, builds, tests,
@@ -50,8 +50,9 @@ turning Spacesuit into a replacement agent UI or hosted service.
 
 ### Environment and interfaces
 
-- Reproducible image or build, exact platform set, runtime user and init,
-  resources, tools, hooks, caches, services, and health checks.
+- One Compose-owned compatible image or explicit project build, exact platform,
+  runtime user, optional resources, and the project's complete in-image
+  toolchain.
 - Official native Codex, standard VS Code attachment, bounded headless Codex,
   and explicit project commands.
 - Exact Codex compatibility pairing with no private protocol or host-side
@@ -64,8 +65,8 @@ turning Spacesuit into a replacement agent UI or hosted service.
 - Host files only through copied, generated, or explicit live read-only inputs.
 - Typed credential and authentication delivery with explicit consumer and
   lifetime.
-- Independent DNS, egress, ingress, host-service, engine, device, privilege,
-  cache, and service-network decisions.
+- Independent DNS, egress, ingress, host-service, engine, device, and privilege
+  decisions.
 - Active allow and denial evidence from every workload origin for which an
   enforcement claim is made.
 - Firewall, DNS, credential, ingress, and external-target

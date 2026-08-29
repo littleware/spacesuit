@@ -48,9 +48,10 @@ a host path.
    edits the machine PATH. Explicitly import `completions/spacesuit.ps1` from
    your PowerShell profile if completion is wanted; setup does not edit the
    profile.
-3. In the project directory, run `spacesuit init` and review the generated
-   `.devcontainer/spacesuit.yaml`, including the Docker context, image, host
-   engine authority, and every requested projection.
+3. In the project directory, run `spacesuit init`. Review
+   `.devcontainer/spacesuit.yaml` for project authority and
+   `.devcontainer/spacesuit.compose.yaml` for the project image. Launch uses
+   `DOCKER_CONTEXT` when set, otherwise Docker's active context.
 4. Configure the one-way official Codex authentication projection described in
    [authentication and Git](../guides/auth-and-git.md) when this environment
    should use the host's existing Codex login.

@@ -30,11 +30,12 @@ From the project’s host control directory:
 spacesuit init
 ```
 
-Initialization previews its complete file manifest, then atomically writes
-exactly `.devcontainer/spacesuit.yaml` and
-`.devcontainer/devcontainer.json`. It refuses every existing or conflicting
-destination, including symlink and reparse-point targets. It does not inspect a
-backend, create an environment, resolve credentials, or start Codex.
+Initialization previews its complete six-file manifest, then atomically writes
+the project settings, Compose service, customization Dockerfile, Docker
+ignore, Dev Containers adapter, and local gitignore under `.devcontainer/`. It refuses
+every existing or conflicting destination, including symlink and reparse-point
+targets. It does not inspect Docker, create an environment, resolve
+credentials, or start Codex.
 
 Existing files are never silently replaced, and no secret value is written to
 a generated project file.
@@ -43,8 +44,8 @@ The generated contract visibly selects raw access to the selected host container
 engine. This provides the convenient default for projects that need ordinary
 Docker tooling, but it is a broad grant. Before launching the environment,
 review that decision in the preview and in `spacesuit policy`. To remove host
-engine access, set `engine.host: deny`. Strong network control is separately
-enabled with `network.mode: default-deny`.
+engine access, set `container.engine.host: deny`. Strong network control is
+separately enabled with `network.mode: default-deny`.
 
 ## 3. Choose the managed workspace
 
@@ -82,17 +83,19 @@ environments when several revisions must exist at once.
 
 ## 4. Define the workstation
 
-The project contract selects the backend, exact image or reproducible build,
-runtime user, resource limits, project inputs, network posture, engine access,
-GPU access, and optional Radio configuration. Project tools and editor
-customization remain in the ordinary Dockerfile and Dev Containers files.
+The Compose `spacesuit` service selects the project image and an explicitly
+requested Dockerfile build. The project contract selects workspace, optional runtime
+limits, project inputs, network posture, engine access, GPU access, agent
+settings, and optional Radio configuration. Project tools and editor
+customization remain in ordinary Docker and Dev Containers files.
 
 The generated `.devcontainer/spacesuit.yaml` is the project configuration. The
 checked [commented example](../../.devcontainer/spacesuit.example.yaml) is the
-complete option reference. Select either a verified prebuilt Spacesuit image or
-a project Dockerfile derived from it; the selected image already contains the
-official Codex app-server. On macOS with OrbStack, select `product: orbstack`
-and the explicit OrbStack context instead of Docker Desktop.
+complete option reference. Edit `.devcontainer/spacesuit.compose.yaml` to use
+a compatible prebuilt image or opt into the adjacent project Dockerfile; the
+selected image already contains the official Codex app-server. On macOS, use
+Docker's active context or `DOCKER_CONTEXT` to select OrbStack instead of
+Docker Desktop.
 
 Release images are verified before use. Runtime resources use exact milli-CPU
 and byte values rather than unit-bearing strings.
@@ -117,8 +120,8 @@ Start with no more authority than the project needs:
 
 Credentials do not create routes. Routes do not create credentials. Dev
 Container or Compose metadata cannot add either. Host-engine access is an
-explicit `raw` or `deny` decision. The initialization template authors `raw`
-for the selected backend; strict projects author `deny`.
+explicit `raw` or `deny` decision. The initialization template authors
+`container.engine.host: raw`; strict projects author `deny`.
 
 ## 6. Review the effective policy
 

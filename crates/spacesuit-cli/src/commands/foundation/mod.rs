@@ -79,7 +79,7 @@ mod tests {
     use std::{fs, path::PathBuf};
 
     use clap::Parser;
-    use spacesuit_core::host_control::{InitBackend, InitBackendProduct, InitSource};
+    use spacesuit_core::host_control::InitSource;
 
     use super::{super::Cli, init::apply_resolved};
 
@@ -132,8 +132,7 @@ mod tests {
     #[test]
     fn resolved_init_uses_the_core_preview_and_atomic_apply_path() {
         let directory = TestDirectory::new();
-        let backend = InitBackend::new(InitBackendProduct::DockerDesktop, "desktop-linux").unwrap();
-        let result = apply_resolved(directory.path(), InitSource::LocalOnly, backend).unwrap();
+        let result = apply_resolved(directory.path(), InitSource::LocalOnly).unwrap();
         assert!(result.applied);
         assert!(
             directory

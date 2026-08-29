@@ -38,11 +38,12 @@ state migration.
 ## Codex runtime and native client
 
 Project configuration cannot select a Codex version. The selected environment
-image supplies one verified Linux Codex baseline. Projects can follow the
-documented stable image channel or select a semantic/digest-qualified image
-explicitly. With `agents.codex.auto_update: true`, each Spacesuit-managed
+image supplies one verified Linux Codex baseline. A project's Compose
+`spacesuit` service can follow the documented stable image channel or name a
+semantic/digest-qualified image explicitly. With
+`agents.codex.auto_update: true`, each Spacesuit-managed
 connection checks whether the quiescent environment can advance to a newer
-verified official standalone release without npm. Updates are serialized and
+verified official standalone release. Updates are serialized and
 atomic; active work is never interrupted or hot-swapped, and a deferred update
 is reported visibly. This policy does not refresh the selected image.
 

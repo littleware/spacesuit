@@ -20,18 +20,19 @@ spacesuit connect
 ```
 
 Inside an initialized project, bare `spacesuit` is exactly the same operation
-as `spacesuit connect`: both discover the same project, create or reuse the same
-environment, and open the official Codex Remote TUI through the same verified
-path when that surface is selected.
+as `spacesuit connect`: both discover the same project, create or reuse the
+same environment, and open the installed official native Codex CLI through the
+same verified path.
 
 ```text
 spacesuit init
 ```
 
-`init` previews and atomically creates exactly
-`.devcontainer/spacesuit.yaml` and `.devcontainer/devcontainer.json`. It
-refuses every existing or conflicting target. It does not compile a plan,
-contact a backend, create an environment, read credentials, or start Codex.
+`init` previews and atomically creates exactly the project settings, Compose
+service, customization Dockerfile, Docker ignore, Dev Containers adapter, and local
+gitignore under `.devcontainer/`. It refuses every existing or conflicting
+target. It does not compile a plan, contact Docker, create an environment, read
+credentials, or start Codex.
 
 ## Environment and Codex operations
 

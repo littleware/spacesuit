@@ -133,9 +133,10 @@ rights retain the complete ordinary workflow.
 `launch` and `connect` accept the same typed overrides. Precedence is:
 
 1. command-line typed flags (`--repo`, `--ref`, and common direct options);
-2. a validated overlay supplied for that invocation;
-3. `.devcontainer/spacesuit.yaml`;
-4. documented safe defaults.
+2. repeatable validated `--set PATH=VALUE` assignments;
+3. a validated overlay supplied for that invocation;
+4. `.devcontainer/spacesuit.yaml`;
+5. documented safe defaults.
 
 Overrides are validated through the same schema and cannot bypass secret
 redaction or create unsupported provider fragments. They affect that invocation

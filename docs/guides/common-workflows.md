@@ -52,9 +52,8 @@ authority visible without introducing a named “review profile.”
 
 Use independently named environments for branches, pull requests, or commits.
 Each environment receives its own managed workspace, ports, networks, service
-state, Codex session, and resource ownership. Sharing exists only through
-explicit cache-import or service-network grants; there is no implicit shared
-registry, mutable workspace, credential, or writer lease.
+state, Codex session, and resource ownership. There is no implicit shared
+workspace, credential, session, network, volume, or writer lease.
 
 ## Headless maintenance and review
 

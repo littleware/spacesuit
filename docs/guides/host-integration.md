@@ -30,14 +30,13 @@ external verification identities agree. Restart, restore, namespace change,
 provider transition, or late attachment closes every gate and requires a new
 admission epoch.
 
-`spacesuit init` publishes exactly `.devcontainer/spacesuit.yaml` and
-`.devcontainer/devcontainer.json` without overwriting either destination. It
-preserves unrelated files in an existing real `.devcontainer` directory. The
-generated configuration omits image selection and therefore uses the
-documented stable default. The descriptor invokes
+`spacesuit init` publishes exactly six files under `.devcontainer/`:
+project settings, Compose service, customization Dockerfile, Docker ignore, Dev
+Containers adapter, and local gitignore. It preserves unrelated files in an
+existing real `.devcontainer` directory and never contacts Docker. The
+Compose service contains the documented stable image default. The descriptor invokes
 `spacesuit launch --project-root ${localWorkspaceFolder}` so VS Code realizes
-the selected managed environment without launching Codex; its invalid fallback
-image makes a missed attach fail closed.
+the selected managed environment without launching an interactive client.
 
 ## Choose the narrowest connection
 

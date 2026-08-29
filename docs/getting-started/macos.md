@@ -72,7 +72,8 @@ copied input or reject the request.
 1. Verify the signed Spacesuit artifact and checksum.
 2. Run `spacesuit init` and review its complete preview and generated project
    contract.
-3. Select `orbstack` or `docker-desktop` with an exact context.
+3. Select the intended OrbStack or Docker Desktop context through Docker's
+   active context or `DOCKER_CONTEXT`.
 4. Review preflight facts and the redacted authority plan.
 5. Run `spacesuit connect` (or bare `spacesuit`) to create or reuse the managed
    workspace and environment and open Codex.

@@ -5,9 +5,8 @@ has been exercised on the claimed host and runtime. A build, open port,
 successful handshake, or passing schema check is not by itself a product
 qualification.
 
-This repository does not retain a bespoke evidence corpus. Automated checks
-remain ordinary source-controlled tests, while manual platform runs are
-reported as concise outcomes without credentials, user content, raw
+Automated checks remain ordinary source-controlled tests. Manual platform runs
+are reported as concise outcomes without credentials, user content, raw
 transcripts, caches, or copied binaries.
 
 ## Current qualification
@@ -16,8 +15,8 @@ The current Windows development candidate has been exercised on native
 Windows 10 x64 with Docker Desktop Linux containers. The completed journeys
 cover:
 
-- project initialization and launch from the project-local
-  `.devcontainer/spacesuit.yaml` contract;
+- project initialization and launch from the project-local settings and
+  Compose service;
 - the prebuilt Debian development image and official Codex app-server;
 - native Codex CLI connection, same-thread reconnect, steer, and interrupt;
 - Codex Desktop connection, same-thread reconnect across container stop and

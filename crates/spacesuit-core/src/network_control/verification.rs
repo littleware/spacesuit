@@ -977,7 +977,7 @@ mod tests {
     }
 
     #[test]
-    fn complete_external_matrix_passes_without_persisting_a_fixture_corpus() {
+    fn complete_external_matrix_passes() {
         let origins = [origin()];
         let results = full_matrix();
         let verdict = verify_probe_suite(&origins, &results).unwrap();

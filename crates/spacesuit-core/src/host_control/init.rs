@@ -222,50 +222,10 @@ pub enum InitSource {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum InitBackendProduct {
-    DockerDesktop,
-    OrbStack,
-}
-
-impl InitBackendProduct {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::DockerDesktop => "docker-desktop",
-            Self::OrbStack => "orbstack",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct InitBackend {
-    product: InitBackendProduct,
-    context: String,
-}
-
-impl InitBackend {
-    pub fn new(
-        product: InitBackendProduct,
-        context: impl Into<String>,
-    ) -> Result<Self, HostControlError> {
-        let context = context.into();
-        if context.is_empty()
-            || context.len() > 256
-            || context
-                .chars()
-                .any(|character| character.is_control() || character.is_whitespace())
-        {
-            return Err(init_source_invalid());
-        }
-        Ok(Self { product, context })
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InitInput {
     pub project_root: PathBuf,
     pub source: InitSource,
-    pub backend: InitBackend,
 }
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
@@ -581,8 +541,6 @@ fn input_fingerprint(
         "template": INIT_TEMPLATE_OPERATION_VALUE,
         "projectRootIdentity": project_root_identity,
         "source": source,
-        "backendProduct": input.backend.product.as_str(),
-        "backendContext": input.backend.context.as_str(),
     }))
     .map_err(|_| init_template_mismatch())
 }
@@ -742,14 +700,9 @@ mod tests {
 
     use super::{
         COMPOSE_TEMPLATE, CONFIGURATION_TEMPLATE, DEVCONTAINER_TEMPLATE, DOCKER_IGNORE_TEMPLATE,
-        DOCKERFILE_TEMPLATE, GitRemote, InitBackend, InitBackendProduct, InitInput, InitSource,
-        LOCAL_WORKSPACE_TEMPLATE, REMOTE_WORKSPACE_TEMPLATE, WorkspaceRef, WorkspaceRefKind, apply,
-        preview,
+        DOCKERFILE_TEMPLATE, GitRemote, InitInput, InitSource, LOCAL_WORKSPACE_TEMPLATE,
+        REMOTE_WORKSPACE_TEMPLATE, WorkspaceRef, WorkspaceRefKind, apply, preview,
     };
-
-    fn backend() -> InitBackend {
-        InitBackend::new(InitBackendProduct::DockerDesktop, "desktop-linux").unwrap()
-    }
 
     #[test]
     fn embedded_templates_match_the_canonical_contract_when_present() {
@@ -796,7 +749,6 @@ mod tests {
         let input = InitInput {
             project_root: directory.path().to_owned(),
             source: InitSource::LocalOnly,
-            backend: backend(),
         };
         let left = preview(&input).unwrap();
         let right = preview(&input).unwrap();
@@ -859,7 +811,6 @@ mod tests {
         let result = preview(&InitInput {
             project_root: directory.path().to_owned(),
             source: InitSource::Remote { remote, reference },
-            backend: backend(),
         })
         .unwrap();
         let document = ConfigurationDocument::from_yaml_bytes(
@@ -880,7 +831,6 @@ mod tests {
         let input = InitInput {
             project_root: directory.path().to_owned(),
             source: InitSource::LocalOnly,
-            backend: backend(),
         };
         let expected = preview(&input).unwrap();
         let expected_configuration = expected.result.manifest.files[0].content.clone();
@@ -967,7 +917,6 @@ mod tests {
         let input = InitInput {
             project_root: directory.path().to_owned(),
             source: InitSource::LocalOnly,
-            backend: backend(),
         };
 
         let result = apply(&input, preview(&input).unwrap()).unwrap();
@@ -1003,12 +952,10 @@ mod tests {
                 remote: remote.clone(),
                 reference: reference.clone(),
             },
-            backend: backend(),
         };
         let second_input = InitInput {
             project_root: second.path().to_owned(),
             source: InitSource::Remote { remote, reference },
-            backend: backend(),
         };
         let candidate = preview(&first_input).unwrap();
         assert!(apply(&second_input, candidate).is_err());
@@ -1016,10 +963,9 @@ mod tests {
     }
 
     #[test]
-    fn invalid_sources_and_backend_contexts_fail_before_any_write() {
+    fn invalid_sources_fail_before_any_write() {
         let directory = TestDirectory::new();
         assert!(GitRemote::parse("https://token@example.test/repo.git").is_err());
-        assert!(InitBackend::new(InitBackendProduct::DockerDesktop, "invalid context").is_err());
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 }

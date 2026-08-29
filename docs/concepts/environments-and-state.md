@@ -31,7 +31,7 @@ destructive authorization.
 
 - **Create** allocates identities, storage, networks, and compute, then
   acquires a configured revision into new workspace storage and materializes
-  projections, hooks, services, policy, and Codex.
+  projections, policy, and Codex.
 - **Stop** leaves no runnable owned compute while preserving every selected
   state scope.
 - **Start** reconciles the same environment identity and reuses durable state.
