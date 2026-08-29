@@ -845,9 +845,6 @@ enum ResidualAuthorityKind {
     PrivateEngine,
     Privilege,
     Device,
-    SharedCache,
-    BuildCacheImport,
-    ServiceNetwork,
     ProviderMechanism,
 }
 
@@ -859,7 +856,6 @@ enum ResidualPublicCode {
     ConfiguredNetworkRoute,
     ConfiguredPrivilege,
     ConfiguredDevice,
-    ConfiguredSharingGrant,
     ProviderRuntime,
 }
 
@@ -1144,30 +1140,6 @@ const DESCRIPTORS: &[CapabilityDescriptor] = &[
         RecordComponent::Backend,
     ),
     descriptor(
-        "capabilities.sharing",
-        Some("capabilities"),
-        "/capabilities/sharing",
-        RecordComponent::Backend,
-    ),
-    descriptor(
-        "capabilities.sharing.caches",
-        Some("capabilities.sharing"),
-        "/capabilities/sharing/caches",
-        RecordComponent::Backend,
-    ),
-    descriptor(
-        "capabilities.sharing.buildCacheImports",
-        Some("capabilities.sharing"),
-        "/capabilities/sharing/buildCacheImports",
-        RecordComponent::Backend,
-    ),
-    descriptor(
-        "capabilities.sharing.serviceNetworks",
-        Some("capabilities.sharing"),
-        "/capabilities/sharing/serviceNetworks",
-        RecordComponent::Backend,
-    ),
-    descriptor(
         "capabilities.radio",
         Some("capabilities"),
         "/capabilities/radio",
@@ -1265,16 +1237,6 @@ pub(crate) fn compile_test_plan_with_claims(
         "2026-08-22T01:00:00Z",
         "2026-08-22T00:30:00Z",
     )
-}
-
-#[cfg(test)]
-pub(crate) fn compile_test_plan_at(
-    configuration: &ConfigurationDocument,
-    observed_at: &str,
-    valid_until: &str,
-    observed_now: &str,
-) -> ResolvedPlan {
-    compile_test_plan_at_with_claims(configuration, &[], observed_at, valid_until, observed_now)
 }
 
 #[cfg(test)]
@@ -2027,7 +1989,6 @@ fn component_configuration(configuration: &ConfigurationDocument, component: &st
             "runtimeSecurity": resolved_runtime_security(configuration),
             "devices": value.pointer("/capabilities/devices"),
             "gpus": resolved_gpus(configuration),
-            "sharing": value.pointer("/capabilities/sharing"),
         }),
         "radio" => value
             .pointer("/capabilities/radio")
@@ -2829,13 +2790,6 @@ fn residual_authority(
                 PlanScope::Network,
                 ResidualReason::ExplicitBroadGrant,
             ))
-        } else if capability.0.starts_with("capabilities.sharing") && is_leaf(capability) {
-            Some((
-                sharing_kind(capability),
-                ResidualPublicCode::ConfiguredSharingGrant,
-                PlanScope::Backend,
-                ResidualReason::ExplicitBroadGrant,
-            ))
         } else if capability.0.starts_with("capabilities.hostInputs") && is_leaf(capability) {
             Some((
                 ResidualAuthorityKind::HostInput,
@@ -2885,16 +2839,6 @@ fn residual_authority(
         });
     }
     residual
-}
-
-fn sharing_kind(capability: CapabilityPath) -> ResidualAuthorityKind {
-    if capability.0.ends_with("buildCacheImports") {
-        ResidualAuthorityKind::BuildCacheImport
-    } else if capability.0.ends_with("serviceNetworks") {
-        ResidualAuthorityKind::ServiceNetwork
-    } else {
-        ResidualAuthorityKind::SharedCache
-    }
 }
 
 fn scope_for_path(capability: CapabilityPath) -> PlanScope {
@@ -3348,27 +3292,7 @@ mod tests {
         );
 
         let mut environment_value = fixture_value();
-        environment_value["environment"]["image"] = json!({
-            "kind": "build",
-            "context": {"base": "workspace", "path": "."},
-            "dockerfile": "Dockerfile",
-            "platforms": ["linux/amd64", "linux/arm64"],
-            "cache": {"mode": "disabled"},
-            "secrets": [],
-            "ssh": [],
-            "resources": {
-                "cpuMilli": 2000,
-                "memoryBytes": 4294967296_u64,
-                "processLimit": 1024,
-                "storageBytes": 21474836480_u64
-            }
-        });
-        environment_value["environment"]["tools"] = json!([{
-            "id": "rust",
-            "kind": "compiler",
-            "version": "stable",
-            "check": ["rustc", "--version"]
-        }]);
+        environment_value["environment"]["runtime"]["resources"]["cpuMilli"] = json!(3000);
         let environment = compile(
             &ConfigurationDocument::from_yaml_bytes(
                 &serde_json::to_vec(&environment_value).unwrap(),

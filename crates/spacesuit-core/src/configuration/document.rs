@@ -1175,8 +1175,7 @@ fn normalize_declaration_order(value: &mut Value) {
                 normalize_declaration_order(value);
                 if matches!(
                     name.as_str(),
-                    "platforms"
-                        | "includes"
+                    "includes"
                         | "excludes"
                         | "explicitOverrides"
                         | "add"
@@ -1350,39 +1349,14 @@ mod tests {
     }
 
     #[test]
-    fn set_order_is_canonical_but_command_order_is_not() {
-        let left = minimal_json();
-        let mut reordered = left.clone();
-        reordered["environment"]["image"]["platforms"]
-            .as_array_mut()
-            .unwrap()
-            .reverse();
-        reordered["environment"]["runtime"]["init"]
-            .as_array_mut()
-            .unwrap()
-            .reverse();
-
-        let original =
-            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&left).unwrap()).unwrap();
-        let both_changed =
-            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&reordered).unwrap())
-                .unwrap();
-        assert_ne!(
-            original.configuration_digest(),
-            both_changed.configuration_digest()
-        );
-
-        reordered["environment"]["runtime"]["init"]
-            .as_array_mut()
-            .unwrap()
-            .reverse();
-        let set_only =
-            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&reordered).unwrap())
-                .unwrap();
-        assert_eq!(
-            original.configuration_digest(),
-            set_only.configuration_digest()
-        );
+    fn declaration_sets_are_canonical_but_commands_preserve_order() {
+        let mut value = json!({
+            "functions": ["video", "compute"],
+            "argv": ["second", "first"]
+        });
+        super::normalize_declaration_order(&mut value);
+        assert_eq!(value["functions"], json!(["compute", "video"]));
+        assert_eq!(value["argv"], json!(["second", "first"]));
     }
 
     fn minimal_json() -> serde_json::Value {

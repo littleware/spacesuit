@@ -1391,7 +1391,7 @@ fn activate_for_project_with_configuration(
         )
         .into());
     }
-    let environment = prepare_environment(&configuration, &plan, None)?;
+    let environment = prepare_environment(&configuration, &plan)?;
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
     let store = OperationsStore::for_current_user()?;
@@ -1413,12 +1413,6 @@ fn activate_for_project_with_configuration(
         DockerHostArchitecture::Amd64 => Platform::LinuxAmd64,
         DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
     };
-    if !environment.uses_distribution_default_image() {
-        return Err(HostControlError::invalid(
-            "the public project contract requires Compose to select the project image",
-        )
-        .into());
-    }
     let image = if compose_build {
         let reference = compose_project_image_reference(environment.environment_id());
         let local = if rebuild {

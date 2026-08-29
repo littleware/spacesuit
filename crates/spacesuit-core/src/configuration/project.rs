@@ -222,21 +222,13 @@ fn expand_container(value: &Value) -> Result<Value, ConfigurationError> {
         .map(|resources| resource_limits(Some(resources)));
 
     let mut runtime = json!({
-        "user": "developer",
-        "init": ["/usr/bin/tini", "--"]
+        "user": "developer"
     });
     if let Some(resources) = resources {
         runtime["resources"] = resources;
     }
 
-    Ok(json!({
-        "image": {"kind": "distribution-default"},
-        "runtime": runtime,
-        "tools": [],
-        "hooks": {"hooks": [], "edges": []},
-        "caches": [],
-        "services": []
-    }))
+    Ok(json!({"runtime": runtime}))
 }
 
 fn expand_host_inputs(value: &Value) -> Result<Option<Value>, ConfigurationError> {
@@ -1288,9 +1280,9 @@ radio:
         assert_eq!(
             document
                 .resolved_value()
-                .pointer("/environment/image/kind")
+                .pointer("/environment/runtime/user")
                 .and_then(serde_json::Value::as_str),
-            Some("distribution-default")
+            Some("developer")
         );
         assert_eq!(
             document
@@ -1322,9 +1314,9 @@ workspace:
         assert_eq!(
             document
                 .resolved_value()
-                .pointer("/environment/image/kind")
+                .pointer("/environment/runtime/user")
                 .and_then(serde_json::Value::as_str),
-            Some("distribution-default")
+            Some("developer")
         );
         assert!(
             document
@@ -1348,13 +1340,7 @@ container:
 "#;
         let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
         assert!(document.compose_build_enabled());
-        assert_eq!(
-            document
-                .resolved_value()
-                .pointer("/environment/image/kind")
-                .and_then(serde_json::Value::as_str),
-            Some("distribution-default")
-        );
+        assert_eq!(document.project_id(), "compose-build");
     }
 
     #[test]
