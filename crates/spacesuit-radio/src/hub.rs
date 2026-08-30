@@ -39,7 +39,7 @@ use crate::{
     ProviderRouteCandidate, ProviderWatermark, RadioBinding, RadioController, RadioCore,
     RadioErrorCode, RadioProviderPort, RadioService, RadioServiceStep, RadioStateStore,
     RadioTimestamp, ResultArtifactSource, SlackAppHomeOpened, SlackConnection, SlackCredentials,
-    SlackReceive, SlackRouteReceive, SlackTransport,
+    SlackReceive, SlackRouteReceive, SlackTransport, ThreadLifecycle,
 };
 use crate::{HubEnvironmentRoute, RadioError, RadioId};
 
@@ -1027,9 +1027,65 @@ impl HubRadioService {
         store: &HubStateStore,
         observed_at: RadioTimestamp,
     ) -> Result<RadioServiceStep, RadioError> {
-        let result = self.service.step(observed_at)?;
+        let result = self.service.step(observed_at);
+        self.sync_thread_tombstone(state, store)?;
+        let result = result?;
         self.finalize_new_thread(state, store)?;
         Ok(result)
+    }
+
+    fn sync_thread_tombstone(
+        &self,
+        state: &mut HubState,
+        store: &HubStateStore,
+    ) -> Result<(), RadioError> {
+        let core = self.service.controller().core();
+        let lifecycle = core.thread_lifecycle();
+        if !lifecycle.is_terminal() {
+            return Ok(());
+        }
+        let binding = core.binding();
+        let codex_thread_id = binding
+            .codex_thread_ref
+            .as_ref()
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Integrity,
+                    false,
+                    "terminal Radio lifecycle has no Codex thread identity",
+                )
+            })
+            .and_then(|thread_ref| RadioId::new(thread_ref.as_str().to_owned()))?;
+        let environment_route_generation = state
+            .thread(&codex_thread_id)
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "terminal Radio lifecycle has no Hub thread route",
+                )
+            })?
+            .environment_route_generation;
+        let mut next = state.clone();
+        if !next.tombstone_thread(
+            &codex_thread_id,
+            &self.provider_attachment_id,
+            environment_route_generation,
+            core.thread_generation(),
+            binding.lease.fence,
+            lifecycle,
+        )? {
+            return Ok(());
+        }
+        store.write(&next)?;
+        *state = next;
+        harden_state_files(store.root()).map_err(|_| {
+            radio_error(
+                RadioErrorCode::Storage,
+                true,
+                "Hub routing state permissions could not be restricted",
+            )
+        })
     }
 
     fn mission_control_state(&self) -> MissionControlThreadState {
@@ -1241,6 +1297,17 @@ pub fn open_hub_radio_service(
             driver,
         )?
     };
+    if let HubAttachmentTarget::Attached { codex_thread_id } = &attachment.target {
+        let route = state.thread(codex_thread_id).ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Hub Radio attachment has no Codex thread route",
+            )
+        })?;
+        controller
+            .reconcile_persisted_thread_tombstone(route.lifecycle, route.thread_generation)?;
+    }
     controller.set_enabled(state.mode().enabled())?;
     Ok(HubRadioService {
         provider_attachment_id: binding.binding_id,

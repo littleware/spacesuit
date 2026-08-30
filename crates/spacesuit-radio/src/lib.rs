@@ -106,5 +106,6 @@ pub use spool::{
 pub use state::{
     ActiveTurn, AuthorizedAction, ControllerLease, ControllerRole, IngestDisposition, JobState,
     LocalBindingTarget, PendingOutbound, RadioBinding, RadioCore, RadioJob, TargetedControl,
+    ThreadLifecycle,
 };
 pub use store::RadioStateStore;

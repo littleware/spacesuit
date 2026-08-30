@@ -19,6 +19,22 @@ pub enum ControllerRole {
     Desktop,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThreadLifecycle {
+    #[default]
+    Active,
+    Archived,
+    Deleted,
+}
+
+impl ThreadLifecycle {
+    #[must_use]
+    pub const fn is_terminal(self) -> bool {
+        !matches!(self, Self::Active)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ControllerLease {
@@ -355,6 +371,8 @@ struct RadioCoreSnapshot {
     queue: Vec<RadioId>,
     active_turn: Option<ActiveTurn>,
     thread_generation: u64,
+    #[serde(default)]
+    thread_lifecycle: ThreadLifecycle,
     next_driver_sequence: u64,
     pending_interactions: Vec<PendingInteractionRecord>,
     pending_outbound: Vec<PendingOutbound>,
@@ -378,6 +396,7 @@ pub struct RadioCore {
     queue: VecDeque<RadioId>,
     active_turn: Option<ActiveTurn>,
     thread_generation: u64,
+    thread_lifecycle: ThreadLifecycle,
     next_driver_sequence: u64,
     pending_interactions: BTreeMap<OpaqueRef, PendingInteraction>,
     pending_outbound: BTreeMap<RadioId, PendingOutbound>,
@@ -400,6 +419,7 @@ impl RadioCore {
             queue: VecDeque::new(),
             active_turn: None,
             thread_generation,
+            thread_lifecycle: ThreadLifecycle::Active,
             next_driver_sequence: 0,
             pending_interactions: BTreeMap::new(),
             pending_outbound: BTreeMap::new(),
@@ -795,7 +815,17 @@ impl RadioCore {
             self.authorize_workload_admission()?;
         }
         match action {
-            InboundAction::Message { .. } => Ok(AuthorizedAction::Message),
+            InboundAction::Message { .. } => {
+                if self.binding.codex_thread_ref.is_some() && self.thread_lifecycle.is_terminal() {
+                    Err(RadioError::new(
+                        RadioErrorCode::InvalidState,
+                        false,
+                        "ordinary continuation is closed for an archived or deleted Codex thread",
+                    ))
+                } else {
+                    Ok(AuthorizedAction::Message)
+                }
+            }
             InboundAction::NewThread { .. } => {
                 if self.binding.codex_thread_ref.is_some() {
                     Err(RadioError::new(
@@ -862,6 +892,17 @@ impl RadioCore {
         &self,
         action: AuthorizedAction,
     ) -> Result<AuthorizedAction, RadioError> {
+        if matches!(
+            action,
+            AuthorizedAction::ArchiveThread | AuthorizedAction::DeleteThread
+        ) && self.active_turn.is_some()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "thread archive or delete requires an idle Codex thread",
+            ));
+        }
         self.binding.codex_thread_ref.as_ref().map_or_else(
             || {
                 Err(RadioError::new(
@@ -1067,6 +1108,38 @@ impl RadioCore {
         Some(job_id)
     }
 
+    pub(crate) fn terminal_thread_operation_pending(&self) -> bool {
+        self.jobs.values().any(|job| {
+            matches!(
+                job.action_kind,
+                ActionKind::ArchiveThread | ActionKind::DeleteThread
+            ) && matches!(job.state, JobState::Authorized | JobState::Dispatched)
+        })
+    }
+
+    pub(crate) fn cancel_tombstoned_continuation(
+        &mut self,
+        job_id: &RadioId,
+    ) -> Result<(), RadioError> {
+        let job = self.jobs.get_mut(job_id).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::UnknownJob,
+                false,
+                "tombstoned continuation has no Radio job",
+            )
+        })?;
+        if job.action_kind != ActionKind::Message || job.state != JobState::Queued {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "only a queued ordinary continuation can be closed by a thread tombstone",
+            ));
+        }
+        job.transition(JobState::Cancelled)?;
+        self.queue.retain(|queued| queued != job_id);
+        Ok(())
+    }
+
     pub fn assign_driver_command(
         &mut self,
         job_id: &RadioId,
@@ -1152,6 +1225,60 @@ impl RadioCore {
         } else {
             JobState::Failed
         })
+    }
+
+    pub(crate) fn apply_thread_tombstone(
+        &mut self,
+        lifecycle: ThreadLifecycle,
+        thread_generation: u64,
+    ) -> Result<bool, RadioError> {
+        if !lifecycle.is_terminal()
+            || self.binding.codex_thread_ref.is_none()
+            || self.active_turn.is_some()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "thread tombstone requires a bound Codex thread and terminal lifecycle",
+            ));
+        }
+        if thread_generation < self.thread_generation {
+            return Ok(false);
+        }
+        if thread_generation > self.thread_generation {
+            return Err(RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "thread tombstone is ahead of the current Codex thread generation",
+            ));
+        }
+        if lifecycle <= self.thread_lifecycle {
+            return Ok(false);
+        }
+        self.thread_lifecycle = lifecycle;
+        Ok(true)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn initialize_thread_tombstone(
+        &mut self,
+        lifecycle: ThreadLifecycle,
+        thread_generation: u64,
+    ) -> Result<(), RadioError> {
+        if !lifecycle.is_terminal()
+            || self.binding.codex_thread_ref.is_none()
+            || thread_generation == 0
+            || self.active_turn.is_some()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "persisted thread tombstone is inconsistent with the Radio binding",
+            ));
+        }
+        self.thread_generation = thread_generation;
+        self.thread_lifecycle = lifecycle;
+        Ok(())
     }
 
     pub fn register_driver_turn(
@@ -1599,6 +1726,7 @@ impl RadioCore {
             queue: self.queue.iter().cloned().collect(),
             active_turn: self.active_turn.clone(),
             thread_generation: self.thread_generation,
+            thread_lifecycle: self.thread_lifecycle,
             next_driver_sequence: self.next_driver_sequence,
             pending_interactions: self
                 .pending_interactions
@@ -1696,6 +1824,13 @@ impl RadioCore {
                 "Radio Codex thread generation is inconsistent",
             ));
         }
+        if snapshot.thread_lifecycle.is_terminal()
+            && (snapshot.binding.codex_thread_ref.is_none() || snapshot.active_turn.is_some())
+        {
+            return Err(state_integrity(
+                "Radio thread lifecycle is inconsistent with its binding",
+            ));
+        }
         let assigned_sequences: BTreeSet<_> = jobs
             .values()
             .filter_map(|job| job.driver_sequence)
@@ -1773,6 +1908,7 @@ impl RadioCore {
             queue: snapshot.queue.into(),
             active_turn: snapshot.active_turn,
             thread_generation: snapshot.thread_generation,
+            thread_lifecycle: snapshot.thread_lifecycle,
             next_driver_sequence: snapshot.next_driver_sequence,
             pending_interactions,
             pending_outbound,
@@ -1864,6 +2000,11 @@ impl RadioCore {
         self.thread_generation
     }
 
+    #[must_use]
+    pub const fn thread_lifecycle(&self) -> ThreadLifecycle {
+        self.thread_lifecycle
+    }
+
     pub fn pending_outbound(&self) -> impl Iterator<Item = &PendingOutbound> {
         self.pending_outbound.values()
     }
@@ -1887,7 +2028,7 @@ mod tests {
 
     use super::{
         ActiveTurn, AuthorizedAction, ControllerLease, ControllerRole, IngestDisposition, JobState,
-        LocalBindingTarget, RadioBinding, RadioCore,
+        LocalBindingTarget, RadioBinding, RadioCore, ThreadLifecycle,
     };
     use crate::{
         ActionSource, BoundedText, InboundAction, OpaqueRef, ProviderConversation,
@@ -2284,5 +2425,57 @@ mod tests {
         assert_eq!(restored.thread_generation(), 1);
         assert_eq!(restored.binding().codex_thread_ref.as_ref(), Some(&thread));
         assert_eq!(restored.job(&id("job-1")).unwrap().driver_sequence, Some(0));
+    }
+
+    #[test]
+    fn thread_tombstone_is_monotonic_durable_and_blocks_only_continuation() {
+        let mut bound = binding();
+        bound.codex_thread_ref = Some(OpaqueRef::new("thread-reference-0001").unwrap());
+        let mut core = RadioCore::new(bound);
+
+        assert!(
+            core.apply_thread_tombstone(ThreadLifecycle::Archived, 1)
+                .unwrap()
+        );
+        assert!(
+            !core
+                .apply_thread_tombstone(ThreadLifecycle::Archived, 1)
+                .unwrap()
+        );
+        assert!(
+            core.apply_thread_tombstone(ThreadLifecycle::Deleted, 1)
+                .unwrap()
+        );
+        assert!(
+            !core
+                .apply_thread_tombstone(ThreadLifecycle::Archived, 1)
+                .unwrap()
+        );
+
+        let mut restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(restored.thread_lifecycle(), ThreadLifecycle::Deleted);
+        assert!(matches!(
+            restored
+                .ingest(envelope(
+                    "job-continuation",
+                    "message-continuation",
+                    "2026-08-23T18:00:01Z",
+                    message("must not continue"),
+                ))
+                .unwrap(),
+            IngestDisposition::Rejected { error, .. }
+                if error.code == RadioErrorCode::InvalidState
+        ));
+        assert!(matches!(
+            restored
+                .ingest(envelope(
+                    "job-status",
+                    "message-status",
+                    "2026-08-23T18:00:02Z",
+                    InboundAction::Status,
+                ))
+                .unwrap(),
+            IngestDisposition::Accepted { .. }
+        ));
     }
 }

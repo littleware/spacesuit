@@ -21,7 +21,8 @@ use crate::{
     ProviderDeliveryReceipt, ProviderInboundEnvelope, ProviderInteractiveQuestion,
     ProviderOutboundEnvelope, ProviderQuestionResponseMode, ProviderWatermark,
     QuestionResponseMode, RadioCore, RadioError, RadioErrorCode, RadioId, RadioStateStore,
-    RadioTimestamp, ResultArtifactSource, SpoolRecordIdentity, SpoolScope, TurnTarget, WriterLease,
+    RadioTimestamp, ResultArtifactSource, SpoolRecordIdentity, SpoolScope, ThreadLifecycle,
+    TurnTarget, WriterLease,
 };
 
 pub trait CodexDriverPort {
@@ -289,6 +290,29 @@ impl<D: CodexDriverPort> RadioController<D> {
             self.core.enable();
         } else {
             self.core.disable();
+        }
+        self.state_store.write(&self.core)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn reconcile_persisted_thread_tombstone(
+        &mut self,
+        lifecycle: ThreadLifecycle,
+        thread_generation: u64,
+    ) -> Result<(), RadioError> {
+        if !lifecycle.is_terminal()
+            || thread_generation < self.core.thread_generation()
+            || (thread_generation == self.core.thread_generation()
+                && lifecycle <= self.core.thread_lifecycle())
+        {
+            return Ok(());
+        }
+        if thread_generation == self.core.thread_generation() {
+            self.core
+                .apply_thread_tombstone(lifecycle, thread_generation)?;
+        } else {
+            self.core
+                .initialize_thread_tombstone(lifecycle, thread_generation)?;
         }
         self.state_store.write(&self.core)
     }
@@ -845,6 +869,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         if self.core.workload_admission_open() {
             let next_queued = self.core.queued_job_ids().next().cloned();
             if self.core.active_turn().is_none()
+                && !self.core.terminal_thread_operation_pending()
                 && let Some(job_id) = next_queued
             {
                 outbound.extend(self.dispatch_job(job_id, &observed_at)?);
@@ -960,6 +985,27 @@ impl<D: CodexDriverPort> RadioController<D> {
             .job(&job_id)
             .cloned()
             .ok_or_else(|| unknown_job("queued Radio job disappeared"))?;
+        if job.action_kind == crate::ActionKind::Message
+            && self.core.thread_lifecycle().is_terminal()
+        {
+            self.core.cancel_tombstoned_continuation(&job_id)?;
+            self.state_store.write(&self.core)?;
+            let presentation = self.stage_presentation(
+                &envelope,
+                None,
+                OutboundPresentation::Rejection {
+                    text: bounded(
+                        "ordinary continuation is closed for an archived or deleted Codex thread",
+                    )?,
+                },
+                NotificationHint::Attention,
+                observed_at,
+                "thread-tombstoned",
+            )?;
+            self.cleanup_attachments(&envelope.action)?;
+            self.release_ingress(&job_id)?;
+            return Ok(vec![presentation]);
+        }
         let command = self.build_command(&job, &envelope.action)?;
         if job.state == JobState::Queued {
             let taken = self
@@ -1197,10 +1243,36 @@ impl<D: CodexDriverPort> RadioController<D> {
                 ));
             }
             DriverEvent::ThreadResult {
-                operation, state, ..
+                operation,
+                state,
+                thread_generation,
+                ..
             } => {
                 command_complete = true;
                 let applied = *state == DriverOperationState::Applied;
+                let lifecycle = match operation {
+                    DriverThreadOperation::Archive => {
+                        if command_job.action_kind != crate::ActionKind::ArchiveThread {
+                            return Err(integrity(
+                                "driver archive result does not match its Radio command",
+                            ));
+                        }
+                        Some(ThreadLifecycle::Archived)
+                    }
+                    DriverThreadOperation::Delete => {
+                        if command_job.action_kind != crate::ActionKind::DeleteThread {
+                            return Err(integrity(
+                                "driver delete result does not match its Radio command",
+                            ));
+                        }
+                        Some(ThreadLifecycle::Deleted)
+                    }
+                    _ => None,
+                };
+                if applied && let Some(lifecycle) = lifecycle {
+                    self.core
+                        .apply_thread_tombstone(lifecycle, *thread_generation)?;
+                }
                 self.core
                     .complete_driver_command(&command_job.job_id, applied)?;
                 output = Some((
@@ -2088,12 +2160,13 @@ mod tests {
         AcknowledgementDisposition, ActionKind, ActionSource, BoundedText, ContentKeyStore,
         ControllerLease, ControllerRole, DeliveryState, DriverBinding, DriverCommand,
         DriverCommandEnvelope, DriverControlState, DriverEvent, DriverEventEnvelope,
-        DriverModelOption, DriverPreflightRejection, DriverRouteBinding, DriverTerminalOutcome,
-        EncryptedSpool, InboundAction, JobState, LocalBindingTarget, NotificationHint, OpaqueRef,
-        OutboundAttachment, OutboundPresentation, ProviderConversation, ProviderDeliveryReceipt,
-        ProviderIdentity, ProviderInboundEnvelope, ProviderOutboundEnvelope, RadioBinding,
-        RadioError, RadioErrorCode, RadioId, RadioJob, RadioStateStore, RadioTimestamp,
-        RemotePrincipal, ResultArtifactSource, SpoolScope, TurnTarget,
+        DriverModelOption, DriverOperationState, DriverPreflightRejection, DriverRouteBinding,
+        DriverTerminalOutcome, DriverThreadOperation, EncryptedSpool, InboundAction, JobState,
+        LocalBindingTarget, NotificationHint, OpaqueRef, OutboundAttachment, OutboundPresentation,
+        ProviderConversation, ProviderDeliveryReceipt, ProviderIdentity, ProviderInboundEnvelope,
+        ProviderOutboundEnvelope, RadioBinding, RadioError, RadioErrorCode, RadioId, RadioJob,
+        RadioStateStore, RadioTimestamp, RemotePrincipal, ResultArtifactSource, SpoolScope,
+        ThreadLifecycle, TurnTarget,
     };
 
     #[test]
@@ -2160,6 +2233,7 @@ mod tests {
         route: DriverRouteBinding,
         pending: VecDeque<DriverEventEnvelope>,
         complete_immediately: bool,
+        thread_operation_state: DriverOperationState,
     }
 
     impl FakeDriver {
@@ -2168,6 +2242,7 @@ mod tests {
                 route: driver_route(),
                 pending: VecDeque::new(),
                 complete_immediately: true,
+                thread_operation_state: DriverOperationState::Applied,
             }
         }
 
@@ -2176,6 +2251,25 @@ mod tests {
                 route: driver_route(),
                 pending: VecDeque::new(),
                 complete_immediately: false,
+                thread_operation_state: DriverOperationState::Applied,
+            }
+        }
+
+        fn thread_operation(state: DriverOperationState) -> Self {
+            Self {
+                route: driver_route(),
+                pending: VecDeque::new(),
+                complete_immediately: true,
+                thread_operation_state: state,
+            }
+        }
+
+        fn pending_thread_operation(state: DriverOperationState) -> Self {
+            Self {
+                route: driver_route(),
+                pending: VecDeque::new(),
+                complete_immediately: false,
+                thread_operation_state: state,
             }
         }
     }
@@ -2219,6 +2313,38 @@ mod tests {
                     )
                     .unwrap(),
                 ]);
+            }
+            let operation = match envelope.command {
+                DriverCommand::ArchiveThread => Some(DriverThreadOperation::Archive),
+                DriverCommand::DeleteThread => Some(DriverThreadOperation::Delete),
+                _ => None,
+            };
+            if let Some(operation) = operation {
+                let thread_ref = envelope
+                    .binding
+                    .thread_ref()
+                    .expect("thread operation is thread bound")
+                    .clone();
+                let event = DriverEventEnvelope::new_thread(
+                    envelope.command_id,
+                    0,
+                    &self.route,
+                    thread_ref.clone(),
+                    envelope.expected_thread_generation,
+                    DriverEvent::ThreadResult {
+                        operation,
+                        state: self.thread_operation_state,
+                        thread_ref,
+                        thread_generation: envelope.expected_thread_generation,
+                    },
+                    timestamp(),
+                )
+                .unwrap();
+                if self.complete_immediately {
+                    return Ok(vec![event]);
+                }
+                self.pending.push_back(event);
+                return Ok(Vec::new());
             }
             let thread_ref = opaque("codex-thread-reference-0001");
             let turn = TurnTarget::new(opaque("codex-turn-reference-00001"), 1).unwrap();
@@ -2471,6 +2597,35 @@ mod tests {
         .unwrap()
     }
 
+    fn action_ingress(
+        binding: &RadioBinding,
+        suffix: &str,
+        action: InboundAction,
+    ) -> ProviderInboundEnvelope {
+        ProviderInboundEnvelope::new(
+            id(&format!("job-{suffix}")),
+            id(&format!("delivery-{suffix}")),
+            id(&format!("message-{suffix}")),
+            id(&format!("correlation-{suffix}")),
+            timestamp(),
+            timestamp(),
+            RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            if matches!(action, InboundAction::Message { .. }) {
+                ActionSource::OrdinaryMessage
+            } else {
+                ActionSource::LeadingAppMention
+            },
+            action,
+            Digest::of_text(suffix),
+        )
+        .unwrap()
+    }
+
     fn authorized_job(action_kind: ActionKind) -> RadioJob {
         RadioJob {
             job_id: id("job-control"),
@@ -2666,6 +2821,161 @@ mod tests {
             OutboundPresentation::Rejection { text }
                 if text.as_str().contains(RadioErrorCode::DriverConflict.as_str())
         ));
+    }
+
+    #[test]
+    fn only_applied_thread_operations_create_durable_tombstones() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(opaque("codex-thread-reference-0001"));
+        let state_path = root.path().join("applied-state");
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(root.path().join("applied-spool"), &keys, true).unwrap(),
+            root.path().join("applied-staging"),
+            FakeDriver::thread_operation(DriverOperationState::Applied),
+        )
+        .unwrap();
+
+        controller
+            .ingest(
+                action_ingress(&binding, "archive", InboundAction::ArchiveThread),
+                timestamp(),
+            )
+            .unwrap();
+        controller.pump(timestamp()).unwrap();
+        assert_eq!(
+            controller.core().thread_lifecycle(),
+            ThreadLifecycle::Archived
+        );
+        assert_eq!(
+            RadioStateStore::open(&state_path)
+                .unwrap()
+                .read()
+                .unwrap()
+                .unwrap()
+                .thread_lifecycle(),
+            ThreadLifecycle::Archived
+        );
+
+        let (rejected, _) = controller
+            .ingest(
+                action_ingress(
+                    &binding,
+                    "continuation",
+                    InboundAction::message(
+                        Some(BoundedText::new("must not continue").unwrap()),
+                        vec![],
+                    )
+                    .unwrap(),
+                ),
+                timestamp(),
+            )
+            .unwrap();
+        assert_eq!(
+            rejected.disposition,
+            AcknowledgementDisposition::PermanentlyRejected
+        );
+        let (status, _) = controller
+            .ingest(
+                action_ingress(&binding, "status", InboundAction::Status),
+                timestamp(),
+            )
+            .unwrap();
+        assert_eq!(status.disposition, AcknowledgementDisposition::Persisted);
+
+        controller
+            .ingest(
+                action_ingress(&binding, "delete", InboundAction::DeleteThread),
+                timestamp(),
+            )
+            .unwrap();
+        controller.pump(timestamp()).unwrap();
+        assert_eq!(
+            controller.core().thread_lifecycle(),
+            ThreadLifecycle::Deleted
+        );
+
+        let refused_path = root.path().join("refused-state");
+        let mut refused = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&refused_path).unwrap(),
+            EncryptedSpool::open(root.path().join("refused-spool"), &keys, false).unwrap(),
+            root.path().join("refused-staging"),
+            FakeDriver::thread_operation(DriverOperationState::Refused),
+        )
+        .unwrap();
+        refused
+            .ingest(
+                action_ingress(&binding, "refused-archive", InboundAction::ArchiveThread),
+                timestamp(),
+            )
+            .unwrap();
+        refused.pump(timestamp()).unwrap();
+        assert_eq!(refused.core().thread_lifecycle(), ThreadLifecycle::Active);
+    }
+
+    #[test]
+    fn queued_continuation_never_dispatches_across_an_inflight_archive() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(opaque("codex-thread-reference-0001"));
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::pending_thread_operation(DriverOperationState::Applied),
+        )
+        .unwrap();
+        controller
+            .ingest(
+                action_ingress(&binding, "archive", InboundAction::ArchiveThread),
+                timestamp(),
+            )
+            .unwrap();
+        controller
+            .ingest(
+                action_ingress(
+                    &binding,
+                    "queued-continuation",
+                    InboundAction::message(
+                        Some(BoundedText::new("must stay queued").unwrap()),
+                        vec![],
+                    )
+                    .unwrap(),
+                ),
+                timestamp(),
+            )
+            .unwrap();
+
+        controller.pump(timestamp()).unwrap();
+        assert_eq!(
+            controller.core().thread_lifecycle(),
+            ThreadLifecycle::Archived
+        );
+        assert_eq!(
+            controller
+                .core()
+                .job(&id("job-queued-continuation"))
+                .unwrap()
+                .state,
+            JobState::Queued
+        );
+
+        controller.pump(timestamp()).unwrap();
+        assert_eq!(
+            controller
+                .core()
+                .job(&id("job-queued-continuation"))
+                .unwrap()
+                .state,
+            JobState::Cancelled
+        );
+        assert!(controller.core().active_turn().is_none());
     }
 
     #[test]

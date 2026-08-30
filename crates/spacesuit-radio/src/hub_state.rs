@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use spacesuit_agent_session::decode_strict_json;
 use spacesuit_core::configuration::{Digest, canonical_json_bytes};
 
-use crate::{AcceptedDriverCompatibility, RadioError, RadioErrorCode, RadioId};
+use crate::{AcceptedDriverCompatibility, RadioError, RadioErrorCode, RadioId, ThreadLifecycle};
 
 pub const HUB_STATE_VERSION: &str = "1.0.0";
 pub const MAX_HUB_EVENT_DEDUP: usize = 4_096;
@@ -129,6 +129,8 @@ pub struct HubThreadRoute {
     pub route_generation: u64,
     pub thread_generation: u64,
     pub writer_fence: u64,
+    #[serde(default)]
+    pub lifecycle: ThreadLifecycle,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -497,9 +499,66 @@ impl HubState {
                 route_generation,
                 thread_generation,
                 writer_fence,
+                lifecycle: ThreadLifecycle::Active,
             },
         );
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn tombstone_thread(
+        &mut self,
+        codex_thread_id: &RadioId,
+        driver_route_id: &RadioId,
+        environment_route_generation: u64,
+        thread_generation: u64,
+        writer_fence: u64,
+        lifecycle: ThreadLifecycle,
+    ) -> Result<bool, RadioError> {
+        if !lifecycle.is_terminal() || thread_generation == 0 || writer_fence == 0 {
+            return Err(error(
+                RadioErrorCode::InvalidState,
+                "thread tombstone is invalid",
+            ));
+        }
+        let route = self
+            .threads
+            .get_mut(codex_thread_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "thread tombstone route is missing"))?;
+        if &route.driver_route_id != driver_route_id {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "thread tombstone belongs to another driver route",
+            ));
+        }
+        if environment_route_generation < route.environment_route_generation
+            || thread_generation < route.thread_generation
+            || writer_fence < route.writer_fence
+        {
+            return Ok(false);
+        }
+        if environment_route_generation != route.environment_route_generation
+            || writer_fence != route.writer_fence
+        {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "thread tombstone generation is ahead of its route",
+            ));
+        }
+        if route.lifecycle == ThreadLifecycle::Deleted
+            || (thread_generation == route.thread_generation && lifecycle <= route.lifecycle)
+        {
+            return Ok(false);
+        }
+        route.route_generation = route.route_generation.checked_add(1).ok_or_else(|| {
+            error(
+                RadioErrorCode::Conflict,
+                "thread route generation overflowed",
+            )
+        })?;
+        route.thread_generation = thread_generation;
+        route.lifecycle = lifecycle.max(route.lifecycle);
+        Ok(true)
     }
 
     pub fn reserve_provider_attachment(
@@ -1397,6 +1456,49 @@ mod tests {
         assert!(state.mode().panic_locked());
         state.local_enable();
         assert!(state.mode().enabled() && !state.mode().panic_locked());
+    }
+
+    #[test]
+    fn thread_tombstones_are_durable_monotonic_and_generation_fenced() {
+        let mut state = populated();
+        let thread_id = id("thread-p1-1");
+        let driver_id = id("driver-p1-1");
+
+        assert!(
+            state
+                .tombstone_thread(&thread_id, &driver_id, 1, 2, 1, ThreadLifecycle::Archived,)
+                .unwrap()
+        );
+        assert!(
+            !state
+                .tombstone_thread(&thread_id, &driver_id, 1, 2, 1, ThreadLifecycle::Archived,)
+                .unwrap()
+        );
+        assert!(
+            !state
+                .tombstone_thread(&thread_id, &driver_id, 1, 1, 1, ThreadLifecycle::Deleted,)
+                .unwrap()
+        );
+        assert_eq!(
+            state.thread(&thread_id).unwrap().lifecycle,
+            ThreadLifecycle::Archived
+        );
+        assert!(
+            state
+                .tombstone_thread(&thread_id, &driver_id, 1, 2, 1, ThreadLifecycle::Deleted,)
+                .unwrap()
+        );
+        assert!(
+            !state
+                .tombstone_thread(&thread_id, &driver_id, 1, 3, 1, ThreadLifecycle::Archived,)
+                .unwrap()
+        );
+
+        let restored = HubState::restore(&state.bytes().unwrap()).unwrap();
+        let route = restored.thread(&thread_id).unwrap();
+        assert_eq!(route.lifecycle, ThreadLifecycle::Deleted);
+        assert_eq!(route.thread_generation, 2);
+        assert_eq!(route.route_generation, 3);
     }
 
     #[test]
