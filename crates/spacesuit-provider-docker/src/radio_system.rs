@@ -13,10 +13,11 @@ use spacesuit_core::{
         CancellationToken, NativeCommand, NativeProcessTermination, SupervisedProcessOutcome,
         SupervisedTermination, SupervisionLimits,
     },
+    runtime_control::MAX_RUNTIME_CONTROLLER_FRAME_BYTES,
 };
 use zeroize::Zeroizing;
 
-use crate::DockerTarget;
+use crate::{DockerControllerAdminRequest, DockerControllerAdminResponse, DockerTarget};
 
 const SYSTEM_PROJECT: &str = "spacesuit-system";
 const HUB_CONTAINER: &str = "spacesuit-radio-hub";
@@ -44,6 +45,14 @@ const RUNTIME_CONTROLLER_STOP_ARGUMENTS: [&str; 4] = [
     REMOTE_LIFECYCLE_PROFILE,
     "stop",
     "runtime-controller",
+];
+const RUNTIME_CONTROLLER_ADMIN_ARGUMENTS: [&str; 6] = [
+    "container",
+    "exec",
+    "--interactive",
+    RUNTIME_CONTROLLER_CONTAINER,
+    "/usr/local/bin/spacesuit-runtime-controller",
+    "admin",
 ];
 
 /// Installation-scoped Docker realization for the Radio system stack.
@@ -155,6 +164,32 @@ impl DockerRadioSystem {
         self.container_status(RUNTIME_CONTROLLER_CONTAINER)
     }
 
+    /// Send one typed local-administration request to the Runtime Controller's
+    /// private in-container client. Request bytes travel only through bounded
+    /// stdin; no request field is placed in the process argument vector.
+    pub fn controller_admin(
+        &self,
+        request: &DockerControllerAdminRequest,
+    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        let body =
+            serde_json::to_vec(request).map_err(|_| HostControlError::backend_failure(false))?;
+        let body = bounded_controller_admin_body(body)?;
+        let outcome = run(
+            self.docker_command(RUNTIME_CONTROLLER_ADMIN_ARGUMENTS)?,
+            Some(body),
+        )?;
+        if outcome.stdout.is_empty() || outcome.stdout.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
+            return Err(HostControlError::backend_failure(false));
+        }
+        let response: DockerControllerAdminResponse = serde_json::from_slice(&outcome.stdout)
+            .map_err(|_| HostControlError::backend_failure(false))?;
+        match (&response, success(&outcome)) {
+            (DockerControllerAdminResponse::Registered { .. }, true)
+            | (DockerControllerAdminResponse::Failed { .. }, false) => Ok(response),
+            _ => Err(HostControlError::backend_failure(false)),
+        }
+    }
+
     fn container_status(&self, container: &str) -> Result<DockerRadioHubStatus, HostControlError> {
         let outcome = run(
             self.docker_command([
@@ -246,6 +281,16 @@ impl DockerRadioSystem {
             }
         }
         Ok(command)
+    }
+}
+
+fn bounded_controller_admin_body(body: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, HostControlError> {
+    if body.is_empty() || body.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
+        Err(HostControlError::invalid(
+            "Runtime Controller admin request exceeds its bounded transport",
+        ))
+    } else {
+        Ok(Zeroizing::new(body))
     }
 }
 
@@ -377,10 +422,12 @@ mod tests {
     };
 
     use super::{
-        COMPOSE_BYTES, REMOTE_LIFECYCLE_PROFILE, RUNTIME_CONTROLLER_IMAGE_ENV,
-        RUNTIME_CONTROLLER_STOP_ARGUMENTS, RUNTIME_CONTROLLER_UP_ARGUMENTS, publish_compose_file,
+        COMPOSE_BYTES, REMOTE_LIFECYCLE_PROFILE, RUNTIME_CONTROLLER_ADMIN_ARGUMENTS,
+        RUNTIME_CONTROLLER_IMAGE_ENV, RUNTIME_CONTROLLER_STOP_ARGUMENTS,
+        RUNTIME_CONTROLLER_UP_ARGUMENTS, bounded_controller_admin_body, publish_compose_file,
         validate_image_reference,
     };
+    use spacesuit_core::runtime_control::MAX_RUNTIME_CONTROLLER_FRAME_BYTES;
 
     #[test]
     fn embedded_stack_keeps_engine_authority_in_the_optional_controller() {
@@ -436,6 +483,29 @@ mod tests {
                 "stop",
                 "runtime-controller",
             ]
+        );
+    }
+
+    #[test]
+    fn controller_admin_uses_only_the_private_client_and_bounded_stdin() {
+        assert_eq!(
+            RUNTIME_CONTROLLER_ADMIN_ARGUMENTS,
+            [
+                "container",
+                "exec",
+                "--interactive",
+                "spacesuit-runtime-controller",
+                "/usr/local/bin/spacesuit-runtime-controller",
+                "admin",
+            ]
+        );
+        assert!(bounded_controller_admin_body(vec![b'x']).is_ok());
+        assert!(
+            bounded_controller_admin_body(vec![b'x'; MAX_RUNTIME_CONTROLLER_FRAME_BYTES]).is_ok()
+        );
+        assert!(
+            bounded_controller_admin_body(vec![b'x'; MAX_RUNTIME_CONTROLLER_FRAME_BYTES + 1])
+                .is_err()
         );
     }
 

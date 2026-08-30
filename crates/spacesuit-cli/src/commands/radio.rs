@@ -44,6 +44,8 @@ enum RadioAction {
     Enable(EnsureCommand),
     /// Report Hub health, mode, and bounded route counts.
     Status,
+    /// Control the optional privileged Runtime Controller.
+    RemoteLifecycle(RemoteLifecycleCommand),
     /// Register one authenticated provider installation.
     RegisterProvider(RegisterProviderCommand),
     /// Attach one project to one immutable provider channel.
@@ -63,6 +65,29 @@ enum RadioAction {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
 struct EnsureCommand {
     /// Override the Radio Hub image for this invocation.
+    #[arg(long)]
+    image: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Args)]
+struct RemoteLifecycleCommand {
+    #[command(subcommand)]
+    action: RemoteLifecycleAction,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
+enum RemoteLifecycleAction {
+    /// Start the optional Runtime Controller and wait until it is healthy.
+    Enable(RemoteLifecycleEnableCommand),
+    /// Physically stop the optional Runtime Controller.
+    Disable,
+    /// Report the Runtime Controller's actual container state.
+    Status,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
+struct RemoteLifecycleEnableCommand {
+    /// Override the Runtime Controller image for this invocation.
     #[arg(long)]
     image: Option<String>,
 }
@@ -163,6 +188,7 @@ impl RadioCommand {
             RadioAction::Ensure(command) => ensure(command),
             RadioAction::Enable(command) => enable(command),
             RadioAction::Status => status(),
+            RadioAction::RemoteLifecycle(command) => remote_lifecycle(command),
             RadioAction::RegisterProvider(command) => register_provider(command),
             RadioAction::RegisterProjectChannel(command) => register_project_channel(command),
             RadioAction::SetProjectNotifications(command) => set_project_notifications(command),
@@ -172,6 +198,29 @@ impl RadioCommand {
             RadioAction::Panic => mode_action("panic"),
         }
     }
+}
+
+fn remote_lifecycle(command: RemoteLifecycleCommand) -> Result<(), CommandError> {
+    let system = radio_system()?;
+    match command.action {
+        RemoteLifecycleAction::Enable(command) => {
+            system.ensure_runtime_controller(command.image.as_deref())?;
+            println!("Remote lifecycle is enabled; the Runtime Controller is healthy.");
+        }
+        RemoteLifecycleAction::Disable => {
+            system.stop_runtime_controller()?;
+            println!("Remote lifecycle is disabled; the Runtime Controller is stopped.");
+        }
+        RemoteLifecycleAction::Status => match system.runtime_controller_status()? {
+            DockerRadioHubStatus::Absent => println!("Runtime Controller is absent."),
+            DockerRadioHubStatus::Starting => println!("Runtime Controller is starting."),
+            DockerRadioHubStatus::Healthy => println!("Runtime Controller is healthy."),
+            DockerRadioHubStatus::Unhealthy => {
+                println!("Runtime Controller is stopped or unhealthy.")
+            }
+        },
+    }
+    Ok(())
 }
 
 fn ensure(command: EnsureCommand) -> Result<(), CommandError> {
@@ -592,6 +641,34 @@ mod tests {
         for action in ["ensure", "enable", "status", "stop", "disable", "panic"] {
             assert!(Cli::try_parse_from(["spacesuit", "radio", action]).is_ok());
         }
+        for action in ["enable", "disable", "status"] {
+            assert!(
+                Cli::try_parse_from(["spacesuit", "radio", "remote-lifecycle", action]).is_ok(),
+                "remote-lifecycle action {action} did not parse",
+            );
+        }
+        assert!(
+            Cli::try_parse_from([
+                "spacesuit",
+                "radio",
+                "remote-lifecycle",
+                "enable",
+                "--image",
+                "example.test/spacesuit-runtime-controller:v1",
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "spacesuit",
+                "radio",
+                "remote-lifecycle",
+                "disable",
+                "--image",
+                "example.test/not-accepted:v1",
+            ])
+            .is_err()
+        );
         assert!(
             Cli::try_parse_from([
                 "spacesuit",
