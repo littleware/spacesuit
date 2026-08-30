@@ -45,7 +45,7 @@ use crate::{
     RadioStateStore, RadioTimestamp, ResultArtifactSource, RuntimeControllerClient,
     RuntimeControllerClientError, RuntimeControllerClientErrorCode, SlackAppHomeOpened,
     SlackConnection, SlackCredentials, SlackHubLifecycleDelivery, SlackReceive, SlackRouteReceive,
-    SlackTransport,
+    SlackTransport, ThreadLifecycle,
 };
 use crate::{HubEnvironmentRoute, HubLifecycleProfile, RadioError, RadioId};
 
@@ -963,6 +963,23 @@ fn binding_for_attachment(
     candidate: &ProviderRouteCandidate,
     attachment: &HubProviderAttachment,
 ) -> Result<RadioBinding, RadioError> {
+    binding_for_attachment_with_readiness(
+        state,
+        provider_registration_id,
+        candidate,
+        attachment,
+        true,
+    )
+}
+
+#[cfg(unix)]
+fn binding_for_attachment_with_readiness(
+    state: &HubState,
+    provider_registration_id: &RadioId,
+    candidate: &ProviderRouteCandidate,
+    attachment: &HubProviderAttachment,
+    require_ready: bool,
+) -> Result<RadioBinding, RadioError> {
     if &attachment.provider_registration_id != provider_registration_id
         || attachment.conversation_id != candidate.conversation_id
         || attachment.provider_thread_id != candidate.provider_thread_id
@@ -978,7 +995,7 @@ fn binding_for_attachment(
         .environment(&attachment.environment_id)
         .filter(|environment| {
             environment.project_id == attachment.project_id
-                && state.environment_ready(&attachment.environment_id)
+                && (!require_ready || state.environment_ready(&attachment.environment_id))
         })
         .ok_or_else(|| {
             radio_error(
@@ -1255,6 +1272,13 @@ impl HubRadioService {
         self.service.controller().core().last_reconciled_at()
     }
 
+    fn is_quiescent_for_environment_restart(&self) -> bool {
+        self.service
+            .controller()
+            .core()
+            .is_quiescent_for_environment_restart()
+    }
+
     fn sync_thread_binding(
         &self,
         state: &mut HubState,
@@ -1295,7 +1319,63 @@ fn finalize_hub_thread(
         })?;
     if let HubAttachmentTarget::Attached { codex_thread_id } = &attachment.target {
         if codex_thread_id.as_str() == thread_ref.as_str() {
-            return Ok(());
+            let route = state
+                .thread(codex_thread_id)
+                .ok_or_else(|| {
+                    radio_error(
+                        RadioErrorCode::Binding,
+                        false,
+                        "Hub attachment has no exact Codex thread route",
+                    )
+                })?
+                .clone();
+            if route.driver_route_id != binding.binding_id
+                || route.writer_fence != binding.lease.fence
+                || thread_generation < route.thread_generation
+            {
+                return Err(radio_error(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "persisted Radio thread generation or writer fence is crossed",
+                ));
+            }
+            if route.thread_generation == thread_generation {
+                return Ok(());
+            }
+            if route.lifecycle != ThreadLifecycle::Active {
+                return Err(radio_error(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "terminal Hub thread cannot advance to a new Radio turn",
+                ));
+            }
+            let route_generation = route.route_generation.checked_add(1).ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "Hub thread route generation overflowed",
+                )
+            })?;
+            let mut next = state.clone();
+            next.bind_thread(
+                route.project_id,
+                route.environment_id,
+                route.codex_thread_id,
+                route.driver_route_id,
+                Some(route.route_generation),
+                route_generation,
+                thread_generation,
+                binding.lease.fence,
+            )?;
+            store.write(&next)?;
+            *state = next;
+            return harden_state_files(store.root()).map_err(|_| {
+                radio_error(
+                    RadioErrorCode::Storage,
+                    true,
+                    "Hub routing state permissions could not be restricted",
+                )
+            });
         }
         let Some((source_thread_ref, fork_thread_ref)) = last_thread_fork else {
             return Err(radio_error(
@@ -1364,6 +1444,26 @@ pub fn open_hub_radio_service(
     binding: RadioBinding,
     provider: HubSlackRoutePort,
 ) -> Result<HubRadioService, RadioError> {
+    let recovery_observed_at = current_radio_timestamp()?;
+    open_hub_radio_service_with_recovery(
+        state_root,
+        secrets_root,
+        state,
+        binding,
+        provider,
+        Some(&recovery_observed_at),
+    )
+}
+
+#[cfg(unix)]
+fn open_hub_radio_service_with_recovery(
+    state_root: &Path,
+    secrets_root: &Path,
+    state: &HubState,
+    binding: RadioBinding,
+    provider: HubSlackRoutePort,
+    recovery_observed_at: Option<&RadioTimestamp>,
+) -> Result<HubRadioService, RadioError> {
     let attachment = state
         .provider_attachment(&binding.binding_id)
         .filter(|attachment| {
@@ -1381,7 +1481,8 @@ pub fn open_hub_radio_service(
         .environment(&attachment.environment_id)
         .filter(|environment| {
             environment.project_id == attachment.project_id
-                && state.environment_ready(&attachment.environment_id)
+                && (recovery_observed_at.is_some()
+                    || state.environment_ready(&attachment.environment_id))
                 && environment.environment_generation == binding.target.environment_generation
                 && environment.app_server_instance_id == binding.target.stable_app_server_id
                 && environment.app_server_process_generation
@@ -1426,6 +1527,26 @@ pub fn open_hub_radio_service(
         })?;
     }
 
+    let state_store = RadioStateStore::open(state_path)?;
+    let mut persisted_core = state_store.read()?;
+    if persisted_core.as_ref().is_some_and(|core| {
+        !core
+            .binding()
+            .same_route_across_runtime_replacement(&binding)
+    }) {
+        return Err(radio_error(
+            RadioErrorCode::PlanDrift,
+            false,
+            "Hub attachment does not match its persisted Radio route",
+        ));
+    }
+    if let Some(core) = &mut persisted_core
+        && reconcile_persisted_core_tombstone(state, attachment, &binding, core)?
+    {
+        state_store.write(core)?;
+    }
+    let restoring = persisted_core.is_some();
+
     let ssh = HubSshCredentialStore::open(secrets_root)?;
     ssh.ensure_complete(&environment.session.credential_ref)?;
     let connection = ssh.connect(&environment.session)?;
@@ -1463,20 +1584,28 @@ pub fn open_hub_radio_service(
         result_path,
     )?;
 
-    let state_store = RadioStateStore::open(state_path)?;
-    let restoring = state_store.read()?.is_some();
     let content_keys = HubContentKeyStore::open(secrets_root, &binding.binding_id)?;
     let spool = EncryptedSpool::open(spool_path, &content_keys, !restoring)?;
-    let mut controller = if restoring {
-        RadioController::restore(state_store, spool, attachment_path, driver)?
-    } else {
-        RadioController::create(
+    let mut controller = match (restoring, recovery_observed_at) {
+        (true, Some(observed_at)) => {
+            RadioController::restore_after_app_server_restart(
+                state_store,
+                spool,
+                attachment_path,
+                driver,
+                &binding,
+                observed_at,
+            )?
+            .0
+        }
+        (true, None) => RadioController::restore(state_store, spool, attachment_path, driver)?,
+        (false, _) => RadioController::create(
             RadioCore::new(binding.clone()),
             state_store,
             spool,
             attachment_path,
             driver,
-        )?
+        )?,
     };
     if let HubAttachmentTarget::Attached { codex_thread_id } = &attachment.target {
         let route = state.thread(codex_thread_id).ok_or_else(|| {
@@ -1565,7 +1694,7 @@ impl HubLiveSlack {
 
     fn step(&mut self, runtime: &mut HubRuntime, config: &HubConfig) -> Result<(), RadioError> {
         let observed_at = current_radio_timestamp()?;
-        self.drive_one_lifecycle(runtime, observed_at.clone())?;
+        self.drive_one_lifecycle(runtime, config, observed_at.clone())?;
         self.ensure_persisted_services(runtime, config);
         let routed =
             self.router
@@ -1631,7 +1760,7 @@ impl HubLiveSlack {
                     })?;
                 }
                 self.router.acknowledge(&delivery.delivery_id)?;
-                self.drive_lifecycle_job(runtime, &job_id, observed_at.clone())?;
+                self.drive_lifecycle_job(runtime, config, &job_id, observed_at.clone())?;
             }
             HubSlackPumpStep::Idle | HubSlackPumpStep::PermanentlyRejected { .. } => {}
         }
@@ -1655,22 +1784,22 @@ impl HubLiveSlack {
     fn drive_one_lifecycle(
         &mut self,
         runtime: &mut HubRuntime,
+        config: &HubConfig,
         observed_at: RadioTimestamp,
     ) -> Result<(), RadioError> {
         let job_id = runtime
             .state
             .lifecycle_jobs()
             .find(|job| {
-                job.result.is_none()
-                    || (job.presentation_pending()
-                        && self
-                            .lifecycle_retry_after
-                            .get(&job.job_id)
-                            .is_none_or(|retry| retry <= &Instant::now()))
+                (job.result.is_none() || job.recovery_pending() || job.presentation_pending())
+                    && self
+                        .lifecycle_retry_after
+                        .get(&job.job_id)
+                        .is_none_or(|retry| retry <= &Instant::now())
             })
             .map(|job| job.job_id.clone());
         if let Some(job_id) = job_id {
-            self.drive_lifecycle_job(runtime, &job_id, observed_at)?;
+            self.drive_lifecycle_job(runtime, config, &job_id, observed_at)?;
         }
         Ok(())
     }
@@ -1678,6 +1807,7 @@ impl HubLiveSlack {
     fn drive_lifecycle_job(
         &mut self,
         runtime: &mut HubRuntime,
+        config: &HubConfig,
         job_id: &RadioId,
         observed_at: RadioTimestamp,
     ) -> Result<(), RadioError> {
@@ -1693,7 +1823,28 @@ impl HubLiveSlack {
                 )
             })?;
         if job.result.is_none() {
-            self.drive_lifecycle_controller(runtime, &job)?;
+            self.drive_lifecycle_controller(runtime, config, &job)?;
+        }
+        let job = runtime
+            .state
+            .lifecycle_job(job_id)
+            .cloned()
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "Hub lifecycle job disappeared",
+                )
+            })?;
+        if job.recovery_pending() {
+            if let Err(error) = self.recover_lifecycle_job(runtime, config, &job, &observed_at) {
+                self.lifecycle_retry_after.insert(
+                    job.job_id.clone(),
+                    Instant::now() + live_retry_delay(&error),
+                );
+                return Ok(());
+            }
+            self.lifecycle_retry_after.remove(&job.job_id);
         }
         let job = runtime
             .state
@@ -1707,7 +1858,24 @@ impl HubLiveSlack {
                 )
             })?;
         if job.presentation_pending() {
-            self.deliver_lifecycle_result(runtime, &job, observed_at)?;
+            let requires_services = matches!(
+                job.result.as_ref(),
+                Some(HubLifecycleResult::Controller {
+                    outcome: RuntimeControllerOutcome::Launched
+                        | RuntimeControllerOutcome::Restarted,
+                    receipt: Some(_),
+                    recovery_complete: true,
+                })
+            );
+            if !requires_services
+                || environment_attachments_recovered(
+                    &runtime.state,
+                    &job.environment_id,
+                    |attachment_id| self.services.contains_key(attachment_id),
+                )
+            {
+                self.deliver_lifecycle_result(runtime, &job, observed_at)?;
+            }
         }
         Ok(())
     }
@@ -1715,8 +1883,22 @@ impl HubLiveSlack {
     fn drive_lifecycle_controller(
         &mut self,
         runtime: &mut HubRuntime,
+        config: &HubConfig,
         job: &HubLifecycleJob,
     ) -> Result<(), RadioError> {
+        if job.controller_cycles == 0
+            && runtime.state.environment(&job.environment_id).is_some()
+            && !self.environment_quiescent(
+                &runtime.state,
+                &config.state_root,
+                &job.environment_id,
+            )?
+        {
+            let mut next = runtime.state.clone();
+            next.reject_lifecycle_while_busy(&job.job_id)?;
+            runtime.commit(next)?;
+            return Ok(());
+        }
         if runtime.state.environment(&job.environment_id).is_some() {
             if runtime.state.environment_ready(&job.environment_id) {
                 let mut next = runtime.state.clone();
@@ -1799,6 +1981,110 @@ impl HubLiveSlack {
         }
     }
 
+    fn environment_quiescent(
+        &self,
+        state: &HubState,
+        state_root: &Path,
+        environment_id: &RadioId,
+    ) -> Result<bool, RadioError> {
+        for attachment in state
+            .provider_attachments()
+            .filter(|attachment| &attachment.environment_id == environment_id)
+        {
+            if let Some(service) = self.services.get(&attachment.provider_attachment_id) {
+                if !service.is_quiescent_for_environment_restart() {
+                    return Ok(false);
+                }
+                continue;
+            }
+            let state_store = RadioStateStore::open(
+                state_root
+                    .join("controllers")
+                    .join(attachment.provider_attachment_id.as_str())
+                    .join("state"),
+            )?;
+            match state_store.read()? {
+                Some(core) if !core.is_quiescent_for_environment_restart() => return Ok(false),
+                None if matches!(attachment.target, HubAttachmentTarget::Attached { .. }) => {
+                    return Ok(false);
+                }
+                Some(_) | None => {}
+            }
+        }
+        Ok(true)
+    }
+
+    fn recover_lifecycle_job(
+        &mut self,
+        runtime: &mut HubRuntime,
+        config: &HubConfig,
+        job: &HubLifecycleJob,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        if !job.recovery_pending() {
+            return Ok(());
+        }
+        let attachments = runtime
+            .state
+            .provider_attachments()
+            .filter(|attachment| attachment.environment_id == job.environment_id)
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut recovered = Vec::with_capacity(attachments.len());
+        for attachment in attachments {
+            if attachment.provider_registration_id != self.provider_registration_id {
+                return Err(radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "lifecycle recovery cannot cross provider registrations",
+                ));
+            }
+            let attachment_id = attachment.provider_attachment_id.clone();
+            reconcile_persisted_hub_thread(
+                &mut runtime.state,
+                &runtime.store,
+                &config.state_root,
+                &attachment_id,
+            )?;
+            let attachment = runtime
+                .state
+                .provider_attachment(&attachment_id)
+                .cloned()
+                .ok_or_else(|| {
+                    radio_error(
+                        RadioErrorCode::Binding,
+                        false,
+                        "Hub attachment disappeared during lifecycle recovery",
+                    )
+                })?;
+            let binding =
+                persisted_attachment_binding_with_readiness(&runtime.state, &attachment, false)?;
+            let (policy, owner_user_id) = hub_route_notifications(&runtime.state, &attachment_id)?;
+            let provider = self
+                .router
+                .route_port(attachment_id.clone(), policy, owner_user_id)?;
+            let mut service = open_hub_radio_service_with_recovery(
+                &config.state_root,
+                &config.secrets_root,
+                &runtime.state,
+                binding,
+                provider,
+                Some(observed_at),
+            )?;
+            service.recover(&mut runtime.state, &runtime.store, observed_at.clone())?;
+            recovered.push((attachment_id, service));
+        }
+
+        let mut next = runtime.state.clone();
+        next.complete_lifecycle_recovery(&job.job_id)?;
+        runtime.commit(next)?;
+        for (attachment_id, service) in recovered {
+            self.services.insert(attachment_id.clone(), service);
+            self.retry_after.remove(&attachment_id);
+        }
+        Ok(())
+    }
+
     fn persist_lifecycle_receipt(
         &mut self,
         runtime: &mut HubRuntime,
@@ -1814,6 +2100,8 @@ impl HubLiveSlack {
             job,
             HubLifecycleResult::Controller {
                 outcome: receipt.outcome,
+                receipt: Some(receipt),
+                recovery_complete: false,
             },
         )
     }
@@ -1935,28 +2223,51 @@ impl HubLiveSlack {
         }
         self.retry_after.remove(&binding.binding_id);
         let attachment_id = binding.binding_id.clone();
-        let result = hub_route_notifications(&runtime.state, &attachment_id)
-            .and_then(|(policy, owner_user_id)| {
-                self.router
-                    .route_port(attachment_id.clone(), policy, owner_user_id)
-            })
-            .and_then(|provider| {
-                open_hub_radio_service(
-                    &config.state_root,
-                    &config.secrets_root,
-                    &runtime.state,
-                    binding,
-                    provider,
-                )
-            })
-            .and_then(|mut service| {
-                service.recover(
-                    &mut runtime.state,
-                    &runtime.store,
-                    current_radio_timestamp()?,
-                )?;
-                Ok(service)
-            });
+        let result = reconcile_persisted_hub_thread(
+            &mut runtime.state,
+            &runtime.store,
+            &config.state_root,
+            &attachment_id,
+        )
+        .and_then(|()| {
+            let attachment = runtime
+                .state
+                .provider_attachment(&attachment_id)
+                .ok_or_else(|| {
+                    radio_error(
+                        RadioErrorCode::Binding,
+                        false,
+                        "Hub Radio attachment disappeared before service restore",
+                    )
+                })?;
+            persisted_attachment_binding(&runtime.state, attachment)
+        })
+        .and_then(|binding| {
+            hub_route_notifications(&runtime.state, &attachment_id)
+                .map(|notifications| (binding, notifications))
+        })
+        .and_then(|(binding, (policy, owner_user_id))| {
+            self.router
+                .route_port(attachment_id.clone(), policy, owner_user_id)
+                .map(|provider| (binding, provider))
+        })
+        .and_then(|(binding, provider)| {
+            open_hub_radio_service(
+                &config.state_root,
+                &config.secrets_root,
+                &runtime.state,
+                binding,
+                provider,
+            )
+        })
+        .and_then(|mut service| {
+            service.recover(
+                &mut runtime.state,
+                &runtime.store,
+                current_radio_timestamp()?,
+            )?;
+            Ok(service)
+        });
         match result {
             Ok(service) => {
                 self.services.insert(attachment_id, service);
@@ -1967,6 +2278,18 @@ impl HubLiveSlack {
             }
         }
     }
+}
+
+#[cfg(unix)]
+fn environment_attachments_recovered(
+    state: &HubState,
+    environment_id: &RadioId,
+    mut recovered: impl FnMut(&RadioId) -> bool,
+) -> bool {
+    state
+        .provider_attachments()
+        .filter(|attachment| &attachment.environment_id == environment_id)
+        .all(|attachment| recovered(&attachment.provider_attachment_id))
 }
 
 #[cfg(unix)]
@@ -2040,25 +2363,47 @@ fn lifecycle_presentation(
             )
         })?;
     let (text, succeeded) = match job.result.as_ref() {
-        Some(HubLifecycleResult::Controller { outcome }) => match outcome {
-            RuntimeControllerOutcome::Launched => (
-                "Primary environment compute launched and is recovering its agent session.",
+        Some(HubLifecycleResult::Controller {
+            outcome,
+            receipt,
+            recovery_complete,
+        }) => match (outcome, receipt.as_ref()) {
+            (RuntimeControllerOutcome::Launched, Some(_)) if *recovery_complete => (
+                "Primary environment compute launched and its agent session is ready.",
                 true,
             ),
-            RuntimeControllerOutcome::StoppedRetained => (
+            (RuntimeControllerOutcome::StoppedRetained, Some(_)) => (
                 "Primary environment compute stopped; workspace and Codex state were retained.",
                 true,
             ),
-            RuntimeControllerOutcome::Restarted => (
-                "Primary environment compute restarted and is recovering its agent session.",
+            (RuntimeControllerOutcome::Restarted, Some(_)) if *recovery_complete => (
+                "Primary environment compute restarted and its agent session is ready.",
                 true,
             ),
-            RuntimeControllerOutcome::Observed
-            | RuntimeControllerOutcome::Failed
-            | RuntimeControllerOutcome::Uncertain => {
-                ("Primary environment lifecycle operation failed.", false)
+            (RuntimeControllerOutcome::Launched | RuntimeControllerOutcome::Restarted, Some(_)) => {
+                return Err(radio_error(
+                    RadioErrorCode::InvalidState,
+                    true,
+                    "lifecycle recovery is not complete",
+                ));
             }
+            (
+                RuntimeControllerOutcome::Observed
+                | RuntimeControllerOutcome::Failed
+                | RuntimeControllerOutcome::Uncertain,
+                Some(_),
+            ) => ("Primary environment lifecycle operation failed.", false),
+            (_, None) => (
+                "This retained lifecycle result predates recoverable session receipts; reconnect locally before retrying remote lifecycle control.",
+                false,
+            ),
         },
+        Some(HubLifecycleResult::ClientFailure {
+            failure: RuntimeControllerClientErrorCode::Rejected,
+        }) => (
+            "The lifecycle change was rejected. Finish or interrupt active work, verify the environment is registered, then retry.",
+            false,
+        ),
         Some(HubLifecycleResult::ClientFailure { .. }) => (
             "Remote environment lifecycle control is unavailable.",
             false,
@@ -2246,6 +2591,15 @@ fn persisted_attachment_binding(
     state: &HubState,
     attachment: &HubProviderAttachment,
 ) -> Result<RadioBinding, RadioError> {
+    persisted_attachment_binding_with_readiness(state, attachment, true)
+}
+
+#[cfg(unix)]
+fn persisted_attachment_binding_with_readiness(
+    state: &HubState,
+    attachment: &HubProviderAttachment,
+    require_ready: bool,
+) -> Result<RadioBinding, RadioError> {
     let registration = state
         .provider(&attachment.provider_registration_id)
         .filter(|registration| registration.provider_kind.as_str() == "slack")
@@ -2267,12 +2621,110 @@ fn persisted_attachment_binding(
         provider_thread_id: attachment.provider_thread_id.clone(),
         is_new_root: false,
     };
-    binding_for_attachment(
+    binding_for_attachment_with_readiness(
         state,
         &registration.provider_registration_id,
         &candidate,
         attachment,
+        require_ready,
     )
+}
+
+#[cfg(unix)]
+fn reconcile_persisted_hub_thread(
+    state: &mut HubState,
+    store: &HubStateStore,
+    state_root: &Path,
+    provider_attachment_id: &RadioId,
+) -> Result<(), RadioError> {
+    let controller_state = RadioStateStore::open(
+        state_root
+            .join("controllers")
+            .join(provider_attachment_id.as_str())
+            .join("state"),
+    )?;
+    let Some(mut core) = controller_state.read()? else {
+        return Ok(());
+    };
+    let attachment = state
+        .provider_attachment(provider_attachment_id)
+        .cloned()
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "persisted Radio controller has no Hub attachment",
+            )
+        })?;
+    let expected_binding = persisted_attachment_binding_with_readiness(state, &attachment, false)?;
+    if reconcile_persisted_core_tombstone(state, &attachment, &expected_binding, &mut core)? {
+        controller_state.write(&core)?;
+    }
+    finalize_hub_thread(
+        state,
+        store,
+        provider_attachment_id,
+        core.binding(),
+        core.thread_generation(),
+        core.last_thread_fork(),
+    )
+}
+
+#[cfg(unix)]
+fn reconcile_persisted_core_tombstone(
+    state: &HubState,
+    attachment: &HubProviderAttachment,
+    expected_binding: &RadioBinding,
+    core: &mut RadioCore,
+) -> Result<bool, RadioError> {
+    let HubAttachmentTarget::Attached { codex_thread_id } = &attachment.target else {
+        return Ok(false);
+    };
+    if core
+        .binding()
+        .codex_thread_ref
+        .as_ref()
+        .map(OpaqueRef::as_str)
+        != Some(codex_thread_id.as_str())
+    {
+        return Ok(false);
+    }
+    if !core
+        .binding()
+        .same_route_across_runtime_replacement(expected_binding)
+    {
+        return Err(radio_error(
+            RadioErrorCode::PlanDrift,
+            false,
+            "Hub tombstone does not match its persisted Radio route",
+        ));
+    }
+    let route = state.thread(codex_thread_id).ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::Binding,
+            false,
+            "Hub Radio attachment has no Codex thread route",
+        )
+    })?;
+    if !route.lifecycle.is_terminal()
+        || (route.thread_generation <= core.thread_generation()
+            && route.lifecycle <= core.thread_lifecycle())
+    {
+        return Ok(false);
+    }
+    if route.thread_generation < core.thread_generation() {
+        return Err(radio_error(
+            RadioErrorCode::Conflict,
+            false,
+            "Hub thread tombstone is behind persisted Radio state",
+        ));
+    }
+    if route.thread_generation == core.thread_generation() {
+        core.apply_thread_tombstone(route.lifecycle, route.thread_generation)
+    } else {
+        core.initialize_thread_tombstone(route.lifecycle, route.thread_generation)?;
+        Ok(true)
+    }
 }
 
 #[cfg(unix)]
@@ -3759,6 +4211,60 @@ mod tests {
         )
         .unwrap();
         assert_eq!(restarted.state.thread_count(), 1);
+        finalize_hub_thread(
+            &mut restarted.state,
+            &restarted.store,
+            &binding_id,
+            &thread_bound,
+            2,
+            None,
+        )
+        .unwrap();
+        let advanced_route = restarted
+            .state
+            .thread(&RadioId::new("codex-thread-0001").unwrap())
+            .unwrap()
+            .clone();
+        assert_eq!(advanced_route.thread_generation, 2);
+        finalize_hub_thread(
+            &mut restarted.state,
+            &restarted.store,
+            &binding_id,
+            &thread_bound,
+            2,
+            None,
+        )
+        .unwrap();
+        assert!(
+            finalize_hub_thread(
+                &mut restarted.state,
+                &restarted.store,
+                &binding_id,
+                &thread_bound,
+                1,
+                None,
+            )
+            .is_err()
+        );
+        let mut crossed_fence = thread_bound.clone();
+        crossed_fence.lease = ControllerLease::new(ControllerRole::Radio, 2).unwrap();
+        assert!(
+            finalize_hub_thread(
+                &mut restarted.state,
+                &restarted.store,
+                &binding_id,
+                &crossed_fence,
+                2,
+                None,
+            )
+            .is_err()
+        );
+        assert_eq!(
+            restarted
+                .state
+                .thread(&RadioId::new("codex-thread-0001").unwrap()),
+            Some(&advanced_route)
+        );
         assert!(matches!(
             restarted
                 .state
@@ -3814,8 +4320,57 @@ mod tests {
                 .map(OpaqueRef::as_str),
             Some("codex-thread-0002")
         );
+        let mut recovered = std::collections::BTreeSet::from([binding_id.clone()]);
+        assert!(!environment_attachments_recovered(
+            &restarted.state,
+            &RadioId::new("environment-1").unwrap(),
+            |attachment_id| recovered.contains(attachment_id),
+        ));
+        recovered.insert(second_binding_id.clone());
+        assert!(environment_attachments_recovered(
+            &restarted.state,
+            &RadioId::new("environment-1").unwrap(),
+            |attachment_id| recovered.contains(attachment_id),
+        ));
         assert_eq!(restarted.state.attachment_count(), 2);
         assert_eq!(restarted.state.thread_count(), 2);
+
+        let radio_state = RadioStateStore::open(
+            config
+                .state_root
+                .join("controllers")
+                .join(binding_id.as_str())
+                .join("state"),
+        )
+        .unwrap();
+        let mut core = RadioCore::new(thread_bound.clone());
+        core.initialize_thread_tombstone(ThreadLifecycle::Archived, 2)
+            .unwrap();
+        radio_state.write(&core).unwrap();
+        let mut terminal = restarted.state.clone();
+        assert!(
+            terminal
+                .tombstone_thread(
+                    &RadioId::new("codex-thread-0001").unwrap(),
+                    &binding_id,
+                    advanced_route.environment_route_generation,
+                    3,
+                    thread_bound.lease.fence,
+                    ThreadLifecycle::Deleted,
+                )
+                .unwrap()
+        );
+        restarted.commit(terminal).unwrap();
+        reconcile_persisted_hub_thread(
+            &mut restarted.state,
+            &restarted.store,
+            &config.state_root,
+            &binding_id,
+        )
+        .unwrap();
+        let reconciled = radio_state.read().unwrap().unwrap();
+        assert_eq!(reconciled.thread_generation(), 3);
+        assert_eq!(reconciled.thread_lifecycle(), ThreadLifecycle::Deleted);
         fs::remove_dir_all(root("slack-routing")).unwrap();
     }
 

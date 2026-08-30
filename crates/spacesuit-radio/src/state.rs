@@ -132,6 +132,20 @@ impl RadioBinding {
         }
         Ok(())
     }
+
+    /// Exact provider/thread ownership must survive a compute replacement;
+    /// only the two runtime generations may advance.
+    #[must_use]
+    pub fn same_route_across_runtime_replacement(&self, other: &Self) -> bool {
+        self.binding_id == other.binding_id
+            && self.provider == other.provider
+            && self.owner_user_id == other.owner_user_id
+            && self.conversation_id == other.conversation_id
+            && self.provider_thread_id == other.provider_thread_id
+            && self.codex_thread_ref == other.codex_thread_ref
+            && self.lease == other.lease
+            && self.target.same_stable_target(&other.target)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -1721,34 +1735,98 @@ impl RadioCore {
         self.last_reconciled_at = Some(observed_at);
     }
 
-    pub fn advance_app_server_process_generation(
-        &mut self,
-        generation: u64,
-    ) -> Result<(), RadioError> {
-        if generation <= self.binding.target.app_server_process_generation {
-            return Err(RadioError::new(
-                RadioErrorCode::DriverConflict,
-                false,
-                "app-server process generation did not advance",
-            ));
-        }
-        if self.active_turn.is_some()
-            || !self.pending_interactions.is_empty()
-            || self.jobs.values().any(|job| {
+    /// Whether the environment may be replaced without making an admitted
+    /// driver operation uncertain. Queued work and pending provider output are
+    /// durable and deliberately do not prevent a replacement.
+    #[must_use]
+    pub fn is_quiescent_for_environment_restart(&self) -> bool {
+        self.active_turn.is_none()
+            && self.pending_interactions.is_empty()
+            && !self.jobs.values().any(|job| {
                 matches!(
                     job.state,
                     JobState::Dispatched | JobState::Running | JobState::CancelRequested
                 )
             })
+    }
+
+    /// Rebind durable Radio state to a replacement realization of the same
+    /// logical environment. An exact retry is idempotent; a real rebase must
+    /// move generations only forward and requires quiescent driver state.
+    pub fn rebase_runtime_target(
+        &mut self,
+        target: LocalBindingTarget,
+    ) -> Result<bool, RadioError> {
+        let current = &self.binding.target;
+        if !current.same_stable_target(&target) {
+            return Err(RadioError::new(
+                RadioErrorCode::PlanDrift,
+                false,
+                "replacement runtime does not match the stable Radio target",
+            ));
+        }
+        if current == &target {
+            return Ok(false);
+        }
+        if target.environment_generation < current.environment_generation
+            || target.app_server_process_generation < current.app_server_process_generation
         {
+            return Err(RadioError::new(
+                RadioErrorCode::DriverConflict,
+                false,
+                "replacement runtime generations moved backward or crossed",
+            ));
+        }
+        if !self.is_quiescent_for_environment_restart() {
             return Err(RadioError::new(
                 RadioErrorCode::DriverHandoff,
                 false,
-                "app-server process generation can advance only while Radio is quiescent",
+                "runtime generations can advance only while Radio is quiescent",
             ));
         }
-        self.binding.target.app_server_process_generation = generation;
-        Ok(())
+        self.binding.target = target;
+        Ok(true)
+    }
+
+    pub fn advance_app_server_process_generation(
+        &mut self,
+        generation: u64,
+    ) -> Result<(), RadioError> {
+        let mut target = self.binding.target.clone();
+        target.app_server_process_generation = generation;
+        self.rebase_runtime_target(target).map(|_| ())
+    }
+
+    /// Terminalize driver work whose outcome cannot be known after an
+    /// unexpected app-server replacement. This operation is idempotent: once
+    /// the jobs are interrupted a retry returns no jobs and performs no replay.
+    pub(crate) fn interrupt_uncertain_work_after_app_server_restart(
+        &mut self,
+    ) -> Result<Vec<RadioId>, RadioError> {
+        let uncertain = self.uncertain_driver_job_ids().cloned().collect::<Vec<_>>();
+        for job_id in &uncertain {
+            self.jobs
+                .get_mut(job_id)
+                .expect("uncertain Radio job remains in the job map")
+                .transition(JobState::Interrupted)?;
+        }
+        if !uncertain.is_empty() {
+            self.active_turn = None;
+            self.pending_interactions.clear();
+        }
+        Ok(uncertain)
+    }
+
+    pub(crate) fn uncertain_driver_job_ids(&self) -> impl Iterator<Item = &RadioId> {
+        self.jobs
+            .values()
+            .filter(|job| {
+                matches!(
+                    job.state,
+                    JobState::Dispatched | JobState::Running | JobState::CancelRequested
+                )
+            })
+            .map(|job| &job.job_id)
     }
 
     pub fn disable(&mut self) {
@@ -2435,21 +2513,32 @@ mod tests {
     }
 
     #[test]
-    fn app_server_generation_advances_only_forward_while_quiescent() {
+    fn runtime_generation_rebase_is_forward_idempotent_and_quiescent() {
         let mut core = RadioCore::new(binding());
         let original = core.binding().target.clone();
         let mut restarted = original.clone();
+        restarted.environment_generation = 2;
         restarted.app_server_process_generation = 2;
         assert!(original.same_stable_target(&restarted));
         assert_ne!(original, restarted);
 
-        core.advance_app_server_process_generation(2).unwrap();
+        assert!(core.rebase_runtime_target(restarted.clone()).unwrap());
+        assert!(!core.rebase_runtime_target(restarted.clone()).unwrap());
+        assert_eq!(core.binding().target.environment_generation, 2);
         assert_eq!(core.binding().target.app_server_process_generation, 2);
+
+        let mut stale = restarted.clone();
+        stale.environment_generation = 1;
         assert_eq!(
-            core.advance_app_server_process_generation(2)
-                .unwrap_err()
-                .code,
+            core.rebase_runtime_target(stale).unwrap_err().code,
             RadioErrorCode::DriverConflict
+        );
+
+        let mut wrong_target = restarted.clone();
+        wrong_target.stable_app_server_id = id("other-app-server");
+        assert_eq!(
+            core.rebase_runtime_target(wrong_target).unwrap_err().code,
+            RadioErrorCode::PlanDrift
         );
 
         core.ingest(envelope(
@@ -2460,13 +2549,59 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(core.take_next_queued(), Some(id("job-1")));
+        let mut next = restarted;
+        next.environment_generation = 3;
+        next.app_server_process_generation = 3;
         assert_eq!(
-            core.advance_app_server_process_generation(3)
-                .unwrap_err()
-                .code,
+            core.rebase_runtime_target(next).unwrap_err().code,
             RadioErrorCode::DriverHandoff
         );
         assert_eq!(core.binding().target.app_server_process_generation, 2);
+    }
+
+    #[test]
+    fn unexpected_restart_interrupts_uncertain_work_once_and_retains_queue() {
+        let mut core = RadioCore::new(binding());
+        for (job, message_id, at) in [
+            ("job-1", "message-1", "2026-08-23T18:00:00Z"),
+            ("job-2", "message-2", "2026-08-23T18:00:01Z"),
+        ] {
+            core.ingest(envelope(job, message_id, at, message("run")))
+                .unwrap();
+        }
+        assert_eq!(core.take_next_queued(), Some(id("job-1")));
+        core.assign_driver_command(&id("job-1"), id("command-1"))
+            .unwrap();
+        core.register_driver_turn(
+            OpaqueRef::new("thread-reference-0001").unwrap(),
+            ActiveTurn {
+                job_id: id("job-1"),
+                turn_ref: OpaqueRef::new("turn-reference-0001").unwrap(),
+                turn_generation: 1,
+                app_server_process_generation: 1,
+                controller_fence: 1,
+            },
+        )
+        .unwrap();
+
+        assert!(!core.is_quiescent_for_environment_restart());
+        assert_eq!(
+            core.interrupt_uncertain_work_after_app_server_restart()
+                .unwrap(),
+            vec![id("job-1")]
+        );
+        assert_eq!(core.job(&id("job-1")).unwrap().state, JobState::Interrupted);
+        assert_eq!(
+            core.queued_job_ids().cloned().collect::<Vec<_>>(),
+            vec![id("job-2")]
+        );
+        assert!(core.active_turn().is_none());
+        assert!(core.is_quiescent_for_environment_restart());
+        assert!(
+            core.interrupt_uncertain_work_after_app_server_restart()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

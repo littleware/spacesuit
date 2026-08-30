@@ -20,9 +20,9 @@ use crate::{
     PROGRESS_POST_MINIMUM_INTERVAL_SECONDS, ProviderAcknowledgement, ProviderAttachmentIntent,
     ProviderDeliveryReceipt, ProviderInboundEnvelope, ProviderInteractiveQuestion,
     ProviderOutboundEnvelope, ProviderQuestionResponseMode, ProviderWatermark,
-    QuestionResponseMode, RadioCore, RadioError, RadioErrorCode, RadioId, RadioStateStore,
-    RadioTimestamp, ResultArtifactSource, SpoolRecordIdentity, SpoolScope, ThreadLifecycle,
-    TurnTarget, WriterLease,
+    QuestionResponseMode, RadioBinding, RadioCore, RadioError, RadioErrorCode, RadioId,
+    RadioStateStore, RadioTimestamp, ResultArtifactSource, SpoolRecordIdentity, SpoolScope,
+    ThreadLifecycle, TurnTarget, WriterLease,
 };
 
 pub trait CodexDriverPort {
@@ -36,6 +36,21 @@ pub trait CodexDriverPort {
     ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection>;
 
     fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError>;
+
+    fn restore_after_app_server_restart(
+        &mut self,
+        _thread_ref: Option<&crate::OpaqueRef>,
+        _thread_generation: u64,
+        _recovery_command_id: Option<&RadioId>,
+        _owned_active: Option<&TurnTarget>,
+        _allow_active_retention: bool,
+    ) -> Result<bool, RadioError> {
+        Err(RadioError::new(
+            RadioErrorCode::Unsupported,
+            false,
+            "Codex driver does not support app-server restart recovery",
+        ))
+    }
 
     fn stage_attachment(
         &mut self,
@@ -142,6 +157,24 @@ impl CodexDriverPort for NativeCodexDriver {
 
     fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
         Self::poll_event(self)
+    }
+
+    fn restore_after_app_server_restart(
+        &mut self,
+        thread_ref: Option<&crate::OpaqueRef>,
+        thread_generation: u64,
+        recovery_command_id: Option<&RadioId>,
+        owned_active: Option<&TurnTarget>,
+        allow_active_retention: bool,
+    ) -> Result<bool, RadioError> {
+        Self::restore_after_app_server_restart(
+            self,
+            thread_ref,
+            thread_generation,
+            recovery_command_id,
+            owned_active,
+            allow_active_retention,
+        )
     }
 
     fn stage_attachment(
@@ -266,6 +299,154 @@ impl<D: CodexDriverPort> RadioController<D> {
             pending_progress: None,
             last_progress_posted_at: None,
         })
+    }
+
+    /// Restore a retained Radio attachment through a new authenticated driver
+    /// connection. Exact Hub-only retries may keep an active turn only when
+    /// `thread/read` proves its identity. Any advanced runtime generation, or
+    /// any unproved active turn, is terminalized once and surfaced through a
+    /// deterministic durable attention result. Recovery never starts a turn.
+    pub fn restore_after_app_server_restart(
+        state_store: RadioStateStore,
+        spool: crate::EncryptedSpool,
+        attachment_staging_root: impl Into<PathBuf>,
+        mut driver: D,
+        expected_binding: &RadioBinding,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(Self, Vec<ProviderOutboundEnvelope>), RadioError> {
+        let mut core = state_store.read()?.ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::Storage,
+                false,
+                "Radio state has not been initialized",
+            )
+        })?;
+        if !core
+            .binding()
+            .same_route_across_runtime_replacement(expected_binding)
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::PlanDrift,
+                false,
+                "replacement controller does not match the persisted Radio route",
+            ));
+        }
+        let route = driver.route_binding().clone();
+        let replacement = crate::LocalBindingTarget {
+            project_id: route.project_id.clone(),
+            environment_id: route.environment_id.clone(),
+            environment_generation: route.environment_generation,
+            stable_app_server_id: route.app_server_instance_id.clone(),
+            app_server_process_generation: route.app_server_process_generation,
+            plan_fingerprint: route.plan_fingerprint.clone(),
+            driver_compatibility_key: route.driver_compatibility_digest.clone(),
+        };
+        let current = core.binding().target.clone();
+        if !current.same_stable_target(&replacement) {
+            return Err(RadioError::new(
+                RadioErrorCode::PlanDrift,
+                false,
+                "replacement driver does not match the stable Radio target",
+            ));
+        }
+        if replacement.environment_generation < current.environment_generation
+            || replacement.app_server_process_generation < current.app_server_process_generation
+            || replacement != expected_binding.target
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::DriverConflict,
+                false,
+                "replacement driver generations moved backward or crossed",
+            ));
+        }
+
+        let runtime_advanced = replacement != current;
+        let owned_active = core.active_turn().cloned();
+        let uncertain_before = core.uncertain_driver_job_ids().cloned().collect::<Vec<_>>();
+        let recovery_command_id = owned_active
+            .as_ref()
+            .and_then(|turn| core.job(&turn.job_id))
+            .or_else(|| uncertain_before.first().and_then(|job_id| core.job(job_id)))
+            .and_then(|job| job.command_id.clone());
+        let owned_target = owned_active.as_ref().map(|turn| {
+            TurnTarget::new(turn.turn_ref.clone(), turn.turn_generation)
+                .expect("durable active turn has a positive generation")
+        });
+
+        let mut interrupted = if runtime_advanced {
+            let interrupted = core.interrupt_uncertain_work_after_app_server_restart()?;
+            core.rebase_runtime_target(replacement)?;
+            interrupted
+        } else {
+            Vec::new()
+        };
+        validate_controller_route(&core, &route)?;
+
+        if core.thread_lifecycle().is_terminal() {
+            let controller = Self {
+                core,
+                state_store,
+                spool,
+                attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
+                driver,
+                statusline: None,
+                pending_progress: None,
+                last_progress_posted_at: None,
+            };
+            controller.state_store.write(&controller.core)?;
+            return Ok((controller, Vec::new()));
+        }
+
+        let thread_ref = core.binding().codex_thread_ref.clone();
+        let retained = driver.restore_after_app_server_restart(
+            thread_ref.as_ref(),
+            core.thread_generation(),
+            recovery_command_id.as_ref(),
+            owned_target.as_ref(),
+            !runtime_advanced,
+        )?;
+        if !runtime_advanced && !retained && !core.is_quiescent_for_environment_restart() {
+            interrupted = core.interrupt_uncertain_work_after_app_server_restart()?;
+        }
+
+        let mut controller = Self {
+            core,
+            state_store,
+            spool,
+            attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
+            driver,
+            statusline: None,
+            pending_progress: None,
+            last_progress_posted_at: None,
+        };
+        let mut attention = Vec::with_capacity(interrupted.len());
+        for job_id in interrupted {
+            let job = controller
+                .core
+                .job(&job_id)
+                .cloned()
+                .ok_or_else(|| integrity("interrupted restart job disappeared"))?;
+            let command_id = job
+                .command_id
+                .clone()
+                .ok_or_else(|| integrity("interrupted restart job has no driver command"))?;
+            attention.push(controller.stage_job_presentation(
+                &job,
+                Some(command_id),
+                OutboundPresentation::Failure {
+                    text: bounded(
+                        "The app-server restarted while this Codex turn may have been running. Its outcome is uncertain, so Spacesuit marked it interrupted and did not replay it.",
+                    )?,
+                },
+                NotificationHint::Attention,
+                observed_at,
+                "app-server-restart-outcome-uncertain-v1",
+            )?);
+        }
+        if attention.is_empty() {
+            controller.state_store.write(&controller.core)?;
+        }
+        Ok((controller, attention))
     }
 
     #[must_use]
@@ -2471,6 +2652,77 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    struct RestartRecoveryCall {
+        thread_ref: Option<OpaqueRef>,
+        thread_generation: u64,
+        recovery_command_id: Option<RadioId>,
+        owned_active: Option<TurnTarget>,
+        allow_active_retention: bool,
+    }
+
+    struct RestartDriver {
+        route: DriverRouteBinding,
+        retained: bool,
+        calls: Arc<Mutex<Vec<RestartRecoveryCall>>>,
+    }
+
+    impl RestartDriver {
+        fn new(
+            route: DriverRouteBinding,
+            retained: bool,
+        ) -> (Self, Arc<Mutex<Vec<RestartRecoveryCall>>>) {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            (
+                Self {
+                    route,
+                    retained,
+                    calls: Arc::clone(&calls),
+                },
+                calls,
+            )
+        }
+    }
+
+    impl CodexDriverPort for RestartDriver {
+        fn request_user_input_qualified(&self) -> bool {
+            true
+        }
+
+        fn route_binding(&self) -> &DriverRouteBinding {
+            &self.route
+        }
+
+        fn dispatch(
+            &mut self,
+            envelope: DriverCommandEnvelope,
+        ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
+            panic!("restart recovery must not dispatch {:?}", envelope.command);
+        }
+
+        fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
+            Ok(None)
+        }
+
+        fn restore_after_app_server_restart(
+            &mut self,
+            thread_ref: Option<&OpaqueRef>,
+            thread_generation: u64,
+            recovery_command_id: Option<&RadioId>,
+            owned_active: Option<&TurnTarget>,
+            allow_active_retention: bool,
+        ) -> Result<bool, RadioError> {
+            self.calls.lock().unwrap().push(RestartRecoveryCall {
+                thread_ref: thread_ref.cloned(),
+                thread_generation,
+                recovery_command_id: recovery_command_id.cloned(),
+                owned_active: owned_active.cloned(),
+                allow_active_retention,
+            });
+            Ok(self.retained)
+        }
+    }
+
     struct LostForkResultDriver {
         route: DriverRouteBinding,
     }
@@ -2642,6 +2894,26 @@ mod tests {
             1,
             id("app-server-1"),
             1,
+            Digest::of_text("plan"),
+            Digest::of_text("compatibility"),
+        )
+        .unwrap()
+    }
+
+    fn replacement_driver_route(
+        environment_generation: u64,
+        process_generation: u64,
+        connection_generation: u64,
+    ) -> DriverRouteBinding {
+        DriverRouteBinding::new(
+            id("driver-route-1"),
+            id("project-1"),
+            id("environment-1"),
+            environment_generation,
+            id("agent-session-1"),
+            connection_generation,
+            id("app-server-1"),
+            process_generation,
             Digest::of_text("plan"),
             Digest::of_text("compatibility"),
         )
@@ -3732,6 +4004,305 @@ mod tests {
         .unwrap();
         let recovered = restored.recover_pending_outbound(&timestamp()).unwrap();
         assert_eq!(recovered, output[1..]);
+    }
+
+    #[test]
+    fn replacement_runtime_interrupts_once_and_preserves_thread_queue_and_outbox() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("restart-state");
+        let spool_path = root.path().join("restart-spool");
+        let staging_path = root.path().join("restart-staging");
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+            &staging_path,
+            FakeDriver::active(),
+        )
+        .unwrap();
+        controller.ingest(ingress(&binding), timestamp()).unwrap();
+        let active_output = controller.pump(timestamp()).unwrap();
+        assert_eq!(active_output.len(), 1);
+        controller
+            .ingest(
+                action_ingress(
+                    &binding,
+                    "queued-after-restart",
+                    InboundAction::message(
+                        Some(BoundedText::new("queued work").unwrap()),
+                        Vec::new(),
+                    )
+                    .unwrap(),
+                ),
+                timestamp(),
+            )
+            .unwrap();
+        let original_thread = controller.core().binding().codex_thread_ref.clone();
+        let original_thread_generation = controller.core().thread_generation();
+        let original_fence = controller.core().binding().lease.fence;
+        let original_command = controller
+            .core()
+            .job(&id("job-1"))
+            .unwrap()
+            .command_id
+            .clone();
+        let original_outbox = controller
+            .core()
+            .pending_outbound()
+            .map(|pending| pending.presentation_id.clone())
+            .collect::<Vec<_>>();
+        let mut replacement_binding = controller.core().binding().clone();
+        replacement_binding.target.environment_generation = 2;
+        replacement_binding.target.app_server_process_generation = 2;
+        drop(controller);
+
+        let (driver, calls) = RestartDriver::new(replacement_driver_route(2, 2, 2), false);
+        let (restored, attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            driver,
+            &replacement_binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert!(matches!(
+            &attention[..],
+            [ProviderOutboundEnvelope {
+                presentation: OutboundPresentation::Failure { text },
+                notification_hint: NotificationHint::Attention,
+                ..
+            }] if text.as_str().contains("outcome is uncertain")
+        ));
+        assert_eq!(
+            restored.core().job(&id("job-1")).unwrap().state,
+            JobState::Interrupted
+        );
+        assert_eq!(
+            restored
+                .core()
+                .queued_job_ids()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![id("job-queued-after-restart")]
+        );
+        assert_eq!(restored.core().binding().codex_thread_ref, original_thread);
+        assert_eq!(
+            restored.core().thread_generation(),
+            original_thread_generation
+        );
+        assert_eq!(restored.core().binding().lease.fence, original_fence);
+        assert_eq!(restored.core().binding().target.environment_generation, 2);
+        assert_eq!(
+            restored
+                .core()
+                .binding()
+                .target
+                .app_server_process_generation,
+            2
+        );
+        for presentation_id in &original_outbox {
+            assert!(
+                restored
+                    .core()
+                    .pending_outbound_by_id(presentation_id)
+                    .is_some()
+            );
+        }
+        let call = calls.lock().unwrap()[0].clone();
+        assert_eq!(call.thread_ref, original_thread);
+        assert_eq!(call.thread_generation, original_thread_generation);
+        assert_eq!(call.recovery_command_id, original_command);
+        assert!(call.owned_active.is_some());
+        assert!(!call.allow_active_retention);
+        let outbox_count = restored.core().pending_outbound().count();
+        drop(restored);
+
+        let (retry_driver, _) = RestartDriver::new(replacement_driver_route(2, 2, 3), false);
+        let (retried, repeated_attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            retry_driver,
+            &replacement_binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert!(repeated_attention.is_empty());
+        assert_eq!(retried.core().pending_outbound().count(), outbox_count);
+    }
+
+    #[test]
+    fn hub_only_restart_preserves_an_exact_proven_active_turn() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("hub-restart-state");
+        let spool_path = root.path().join("hub-restart-spool");
+        let staging_path = root.path().join("hub-restart-staging");
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+            &staging_path,
+            FakeDriver::active(),
+        )
+        .unwrap();
+        controller.ingest(ingress(&binding), timestamp()).unwrap();
+        controller.pump(timestamp()).unwrap();
+        let active = controller.core().active_turn().unwrap().clone();
+        let original_command = controller
+            .core()
+            .job(&active.job_id)
+            .unwrap()
+            .command_id
+            .clone();
+        let expected_binding = controller.core().binding().clone();
+        drop(controller);
+
+        let (driver, calls) = RestartDriver::new(replacement_driver_route(1, 1, 2), true);
+        let (restored, attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            driver,
+            &expected_binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert!(attention.is_empty());
+        assert_eq!(restored.core().active_turn(), Some(&active));
+        assert_eq!(
+            restored.core().job(&id("job-1")).unwrap().state,
+            JobState::Running
+        );
+        let call = calls.lock().unwrap()[0].clone();
+        assert_eq!(call.recovery_command_id, original_command);
+        assert_eq!(
+            call.owned_active,
+            Some(TurnTarget::new(active.turn_ref, active.turn_generation).unwrap())
+        );
+        assert!(call.allow_active_retention);
+    }
+
+    #[test]
+    fn replacement_rejects_a_crossed_hub_route_before_driver_recovery() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("crossed-restart-state");
+        let spool_path = root.path().join("crossed-restart-spool");
+        let staging_path = root.path().join("crossed-restart-staging");
+        let binding = binding();
+        drop(
+            RadioController::create(
+                crate::RadioCore::new(binding.clone()),
+                RadioStateStore::open(&state_path).unwrap(),
+                EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+                &staging_path,
+                FakeDriver::active(),
+            )
+            .unwrap(),
+        );
+
+        let mut crossed = binding;
+        crossed.provider_thread_id = id("provider-thread-crossed");
+        let (driver, calls) = RestartDriver::new(replacement_driver_route(1, 1, 2), false);
+        let error = match RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            driver,
+            &crossed,
+            &timestamp(),
+        ) {
+            Ok(_) => panic!("crossed Hub route was restored"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, RadioErrorCode::PlanDrift);
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn replacement_rejects_a_crossed_codex_thread_before_driver_recovery() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("crossed-thread-restart-state");
+        let spool_path = root.path().join("crossed-thread-restart-spool");
+        let staging_path = root.path().join("crossed-thread-restart-staging");
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(opaque("codex-thread-reference-0001"));
+        drop(
+            RadioController::create(
+                crate::RadioCore::new(binding.clone()),
+                RadioStateStore::open(&state_path).unwrap(),
+                EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+                &staging_path,
+                FakeDriver::active(),
+            )
+            .unwrap(),
+        );
+
+        let mut crossed = binding;
+        crossed.codex_thread_ref = Some(opaque("codex-thread-reference-crossed"));
+        let (driver, calls) = RestartDriver::new(replacement_driver_route(1, 1, 2), false);
+        let error = match RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            driver,
+            &crossed,
+            &timestamp(),
+        ) {
+            Ok(_) => panic!("crossed Codex thread was restored"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, RadioErrorCode::PlanDrift);
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacement_rebases_a_terminal_thread_without_driver_recovery() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("terminal-restart-state");
+        let spool_path = root.path().join("terminal-restart-spool");
+        let staging_path = root.path().join("terminal-restart-staging");
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(opaque("codex-thread-reference-0001"));
+        let mut core = crate::RadioCore::new(binding.clone());
+        core.initialize_thread_tombstone(ThreadLifecycle::Deleted, 1)
+            .unwrap();
+        let store = RadioStateStore::open(&state_path).unwrap();
+        store.write(&core).unwrap();
+        let mut replacement_binding = binding;
+        replacement_binding.target.environment_generation = 2;
+        replacement_binding.target.app_server_process_generation = 2;
+
+        let (driver, calls) = RestartDriver::new(replacement_driver_route(2, 2, 2), false);
+        let (restored, attention) = RadioController::restore_after_app_server_restart(
+            store,
+            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+            &staging_path,
+            driver,
+            &replacement_binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert!(attention.is_empty());
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(restored.core().thread_lifecycle(), ThreadLifecycle::Deleted);
+        assert_eq!(restored.core().binding().target.environment_generation, 2);
+        assert_eq!(
+            restored
+                .core()
+                .binding()
+                .target
+                .app_server_process_generation,
+            2
+        );
     }
 
     #[test]
