@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::Digest,
-    environment::PRIMARY_ENVIRONMENT_INSTANCE,
     host_control::{HostControlError, Id, require_exact_ownership},
     runtime_control::{
         RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeController,
@@ -120,8 +119,7 @@ impl DockerRuntimeRealization {
     }
 
     fn accepts_resources(&self, resources: &DockerResourceSet) -> bool {
-        resources.environment_id.as_str() == PRIMARY_ENVIRONMENT_INSTANCE
-            && resources.owner_id == self.project_id
+        resources.owner_id == self.project_id
             && resources.target_fingerprint == self.target_fingerprint
             && Self::fingerprint_imported_resources(resources)
                 .is_ok_and(|fingerprint| fingerprint == self.resource_set_fingerprint)
@@ -404,7 +402,6 @@ impl DockerRuntimeBackend {
         realization.validate_for(profile, &self.state.target)?;
         let digest = realization.digest()?;
         if self.state.pending.is_some()
-            || resources.environment_id.as_str() != PRIMARY_ENVIRONMENT_INSTANCE
             || environment_generation == 0
             || resources.owner_id != profile.project_id
             || resources.target_fingerprint != *self.state.target.fingerprint()
@@ -422,8 +419,7 @@ impl DockerRuntimeBackend {
         let observed = self
             .inspect(&request, resources)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
-        if observed.environment_id.as_str() != PRIMARY_ENVIRONMENT_INSTANCE
-            || observed.owner_id != profile.project_id
+        if observed.owner_id != profile.project_id
             || observed.target_fingerprint != *self.state.target.fingerprint()
             || !realization.accepts_resources(&observed)
         {
@@ -1262,7 +1258,7 @@ mod tests {
                 "contractVersion": "1.0.0",
                 "operation": "observe-environment",
                 "runtimeId": "runtime-1",
-                "environmentId": "primary-v1",
+                "environmentId": "env-project-1",
                 "idempotencyKey": "observe-1",
                 "image": "arbitrary:latest"
             }
@@ -1357,7 +1353,7 @@ mod tests {
     }
 
     fn fake_resources(target: &DockerTarget, running: bool) -> DockerResourceSet {
-        let environment_id = Id::new(PRIMARY_ENVIRONMENT_INSTANCE).unwrap();
+        let environment_id = Id::new("env-project-1").unwrap();
         let creation_nonce = Id::new("imported-primary-1").unwrap();
         let provider_id = Id::new("docker-provider-1").unwrap();
         let project_id = Id::new("project-1").unwrap();
@@ -1414,7 +1410,7 @@ mod tests {
             operation,
             runtime_id: Id::new("runtime-1").unwrap(),
             project_id: Some(Id::new("project-1").unwrap()),
-            environment_id: Id::new(PRIMARY_ENVIRONMENT_INSTANCE).unwrap(),
+            environment_id: Id::new("env-project-1").unwrap(),
             profile_generation: Some(1),
             expected_environment_generation: expected_generation,
             idempotency_key: Id::new(idempotency_key).unwrap(),

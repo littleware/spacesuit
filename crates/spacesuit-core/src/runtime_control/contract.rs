@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     configuration::Digest,
-    environment::PRIMARY_ENVIRONMENT_INSTANCE,
     host_control::{HostControlError, Id, OwnershipProof},
 };
 
@@ -130,8 +129,7 @@ impl RuntimeControllerRequest {
 
         let valid = match self.operation {
             RuntimeControllerOperation::ObserveEnvironment => {
-                self.environment_id.as_str() == PRIMARY_ENVIRONMENT_INSTANCE
-                    && self.project_id.is_none()
+                self.project_id.is_none()
                     && self.profile_generation.is_none()
                     && self.expected_environment_generation.is_none()
                     && self.approved_ref.is_none()
@@ -139,8 +137,7 @@ impl RuntimeControllerRequest {
                     && self.retain_state.is_none()
             }
             RuntimeControllerOperation::LaunchRegisteredEnvironment => {
-                self.environment_id.as_str() == PRIMARY_ENVIRONMENT_INSTANCE
-                    && self.project_id.is_some()
+                self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_none()
                     && self.approved_ref.is_none()
@@ -148,8 +145,7 @@ impl RuntimeControllerRequest {
                     && self.retain_state.is_none()
             }
             RuntimeControllerOperation::StopEnvironment => {
-                self.environment_id.as_str() == PRIMARY_ENVIRONMENT_INSTANCE
-                    && self.project_id.is_some()
+                self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
                     && self.approved_ref.is_none()
@@ -157,8 +153,7 @@ impl RuntimeControllerRequest {
                     && self.retain_state == Some(true)
             }
             RuntimeControllerOperation::RestartEnvironment => {
-                self.environment_id.as_str() == PRIMARY_ENVIRONMENT_INSTANCE
-                    && self.project_id.is_some()
+                self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
                     && self.approved_ref.is_none()
@@ -646,7 +641,7 @@ mod tests {
             operation: RuntimeControllerOperation::LaunchRegisteredEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
+            environment_id: id("env-project-1"),
             profile_generation: Some(1),
             expected_environment_generation: None,
             idempotency_key: id("launch-1"),
@@ -663,7 +658,7 @@ mod tests {
             outcome: RuntimeControllerOutcome::Launched,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
+            environment_id: id("env-project-1"),
             environment_generation: Some(1),
             running: Some(true),
             retained_workspace: Some(true),

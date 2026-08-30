@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use crate::{
     configuration::Digest,
-    environment::PRIMARY_ENVIRONMENT_INSTANCE,
     host_control::{
         HostControlError, Id, JournalEvent, ProviderDisposition, TerminalDisposition,
         require_exact_ownership,
@@ -46,7 +45,6 @@ impl RuntimeController {
             ));
         }
         if profile.runtime_id != self.state.runtime_id
-            || environment.environment_id.as_str() != PRIMARY_ENVIRONMENT_INSTANCE
             || environment.runtime_id != profile.runtime_id
             || environment.project_id != profile.project_id
             || environment.profile_id != profile.profile_id
@@ -890,7 +888,7 @@ mod tests {
             operation: RuntimeControllerOperation::LaunchRegisteredEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
+            environment_id: id("env-project-1"),
             profile_generation: Some(1),
             expected_environment_generation: None,
             idempotency_key: id(key),
@@ -914,14 +912,14 @@ mod tests {
                 RuntimeEnvironmentRecord {
                     runtime_id: profile.runtime_id.clone(),
                     project_id: profile.project_id.clone(),
-                    environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
+                    environment_id: id("env-project-1"),
                     profile_id: profile.profile_id.clone(),
                     profile_generation: profile.generation,
                     environment_generation: 1,
                     running: false,
                     retained_workspace: true,
                     retained_codex_home: true,
-                    ownership: ownership(PRIMARY_ENVIRONMENT_INSTANCE),
+                    ownership: ownership("env-project-1"),
                 },
             )
             .unwrap();
@@ -943,7 +941,7 @@ mod tests {
     }
 
     #[test]
-    fn unregistered_primary_cannot_launch_or_create_compute() {
+    fn unregistered_environment_cannot_launch_or_create_compute() {
         let directory = TestDirectory::new();
         let mut controller = RuntimeController::open(
             directory.path().join("controller"),
@@ -984,7 +982,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_imported_primary_environment_can_launch() {
+    fn only_the_exact_imported_environment_can_launch() {
         let directory = TestDirectory::new();
         let mut controller = controller(&directory);
         let mut backend = FakeBackend::default();
@@ -1004,9 +1002,10 @@ mod tests {
         );
         let mut another = launch("another-environment");
         another.environment_id = id("environment-2");
+        assert!(another.validate().is_ok());
         assert_eq!(
-            another.validate().unwrap_err().code,
-            RuntimeControllerErrorCode::Forbidden
+            controller.handle(another, &mut backend).unwrap().error_code,
+            Some(RuntimeControllerErrorCode::Ownership)
         );
         assert_eq!(backend.launches, 0);
     }
@@ -1023,7 +1022,7 @@ mod tests {
             operation: RuntimeControllerOperation::StopEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
+            environment_id: id("env-project-1"),
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
             idempotency_key: id("stop-1"),
@@ -1039,7 +1038,7 @@ mod tests {
             operation: RuntimeControllerOperation::RestartEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
+            environment_id: id("env-project-1"),
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
             idempotency_key: id("restart-1"),
@@ -1099,10 +1098,10 @@ mod tests {
         );
         assert_eq!(
             controller
-                .environment(&id(PRIMARY_ENVIRONMENT_INSTANCE))
+                .environment(&id("env-project-1"))
                 .unwrap()
                 .ownership,
-            ownership(PRIMARY_ENVIRONMENT_INSTANCE)
+            ownership("env-project-1")
         );
         assert_eq!(backend.launches, 1);
     }
