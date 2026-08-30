@@ -1235,6 +1235,11 @@ impl DockerRuntimeControllerService {
             .register_imported_environment(profile, environment)
     }
 
+    #[must_use]
+    pub fn installation_quota(&self) -> RuntimeControllerQuota {
+        self.controller.installation_quota()
+    }
+
     pub fn handle(
         &mut self,
         request: RuntimeControllerRequest,
@@ -1245,7 +1250,9 @@ impl DockerRuntimeControllerService {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
+    QueryInstallationQuota,
     #[serde(alias = "import-primary-environment")]
     ImportEnvironment {
         profile: RegisteredEnvironmentProfile,
@@ -1261,6 +1268,9 @@ pub enum DockerControllerAdminRequest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    InstallationQuota {
+        quota: RuntimeControllerQuota,
+    },
     Registered {
         profile_id: Id,
         profile_generation: u64,
@@ -1557,6 +1567,36 @@ mod tests {
                 .validate_for(&bad_ref, &target)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn controller_admin_quota_query_has_a_closed_typed_wire_contract() {
+        assert_eq!(
+            serde_json::to_value(DockerControllerAdminRequest::QueryInstallationQuota).unwrap(),
+            serde_json::json!({"kind": "query-installation-quota"})
+        );
+        let quota = RuntimeControllerQuota {
+            max_environments: 9,
+            max_running_environments: 5,
+        };
+        let encoded =
+            serde_json::to_value(DockerControllerAdminResponse::InstallationQuota { quota })
+                .unwrap();
+        assert_eq!(
+            encoded,
+            serde_json::json!({
+                "kind": "installation-quota",
+                "quota": {
+                    "maxEnvironments": 9,
+                    "maxRunningEnvironments": 5
+                }
+            })
+        );
+        let decoded: DockerControllerAdminResponse = serde_json::from_value(encoded).unwrap();
+        assert!(matches!(
+            decoded,
+            DockerControllerAdminResponse::InstallationQuota { quota: decoded } if decoded == quota
+        ));
     }
 
     #[test]

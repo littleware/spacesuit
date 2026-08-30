@@ -1,8 +1,9 @@
 use serde_json::{Value, json};
 
-use crate::{ProjectNotificationPolicy, RadioError, RadioErrorCode, RadioTimestamp};
+use crate::{ProjectNotificationPolicy, RadioError, RadioErrorCode, RadioId, RadioTimestamp};
 
 const MAX_VISIBLE_PROJECTS: usize = 12;
+const MAX_VISIBLE_ENVIRONMENTS_PER_PROJECT: usize = 8;
 const MAX_HOME_BLOCKS: usize = 100;
 const MAX_BLOCK_TEXT_CHARACTERS: usize = 3_000;
 
@@ -39,9 +40,24 @@ impl MissionControlThreadCounts {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum MissionControlEnvironmentState {
+    Available,
+    Unavailable,
+    Stopped,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MissionControlEnvironment {
+    pub environment_id: RadioId,
+    pub state: MissionControlEnvironmentState,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MissionControlProject {
     pub display_name: String,
     pub environment_count: usize,
+    pub environments: Vec<MissionControlEnvironment>,
     pub last_update: Option<RadioTimestamp>,
     pub live_session_count: usize,
     pub notification_policy: ProjectNotificationPolicy,
@@ -107,6 +123,38 @@ pub(crate) fn render_slack_app_home(
             || "Unavailable".to_owned(),
             |value| value.as_str().to_owned(),
         );
+        let mut environment_lines = project
+            .environments
+            .iter()
+            .take(MAX_VISIBLE_ENVIRONMENTS_PER_PROJECT)
+            .map(|environment| {
+                format!(
+                    "• `{}` · {}{}",
+                    environment.environment_id,
+                    match environment.state {
+                        MissionControlEnvironmentState::Available => "available",
+                        MissionControlEnvironmentState::Unavailable => "unavailable",
+                        MissionControlEnvironmentState::Stopped => "stopped",
+                    },
+                    if environment.is_default {
+                        " · default"
+                    } else {
+                        ""
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        if project.environments.len() > MAX_VISIBLE_ENVIRONMENTS_PER_PROJECT {
+            environment_lines.push(format!(
+                "• {} additional environments",
+                project.environments.len() - MAX_VISIBLE_ENVIRONMENTS_PER_PROJECT
+            ));
+        }
+        let environment_details = if environment_lines.is_empty() {
+            "No registered environments".to_owned()
+        } else {
+            format!("Environments:\n{}", environment_lines.join("\n"))
+        };
         blocks.push(json!({
             "type": "header",
             "text": {"type": "plain_text", "text": project.display_name}
@@ -116,10 +164,11 @@ pub(crate) fn render_slack_app_home(
             "text": {
                 "type": "mrkdwn",
                 "text": format!(
-                    "{} environment{} · sessions {}\nThreads: {} working · {} idle · {} attention · {} unavailable\nNotifications: {}\nUpdated: {}",
+                    "{} environment{} · sessions {}\n{}\nThreads: {} working · {} idle · {} attention · {} unavailable\nNotifications: {}\nUpdated: {}",
                     project.environment_count,
                     plural(project.environment_count),
                     session_health,
+                    environment_details,
                     project.threads.working,
                     project.threads.idle,
                     project.threads.attention,
@@ -193,10 +242,11 @@ fn malformed_home() -> RadioError {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_HOME_BLOCKS, MissionControlProject, MissionControlSnapshot, MissionControlThreadCounts,
+        MAX_HOME_BLOCKS, MissionControlEnvironment, MissionControlEnvironmentState,
+        MissionControlProject, MissionControlSnapshot, MissionControlThreadCounts,
         render_slack_app_home,
     };
-    use crate::ProjectNotificationPolicy;
+    use crate::{ProjectNotificationPolicy, RadioId};
     use serde_json::Value;
 
     // Keep this alias local to make the assertion read like the Slack limit it protects.
@@ -216,6 +266,18 @@ mod tests {
         let project = MissionControlProject {
             display_name: "Spacesuit".to_owned(),
             environment_count: 2,
+            environments: vec![
+                MissionControlEnvironment {
+                    environment_id: RadioId::new("environment-primary").unwrap(),
+                    state: MissionControlEnvironmentState::Available,
+                    is_default: true,
+                },
+                MissionControlEnvironment {
+                    environment_id: RadioId::new("environment-review").unwrap(),
+                    state: MissionControlEnvironmentState::Stopped,
+                    is_default: false,
+                },
+            ],
             last_update: Some(crate::RadioTimestamp::new("2026-08-30T01:02:03Z").unwrap()),
             live_session_count: 1,
             notification_policy: ProjectNotificationPolicy::NeedsAttention,
@@ -243,6 +305,8 @@ mod tests {
         let text = rendered.join("\n");
         assert!(text.contains("64 projects · 128 environments · 640 threads"));
         assert!(text.contains("Spacesuit"));
+        assert!(text.contains("`environment-primary` · available · default"));
+        assert!(text.contains("`environment-review` · stopped"));
         assert!(text.contains("52 additional projects"));
         assert!(!text.contains("sha256:"));
         assert!(!text.contains("app-server"));

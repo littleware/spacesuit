@@ -359,6 +359,7 @@ pub struct SlackHubLifecycleDelivery {
     pub provider_thread_id: RadioId,
     pub content_digest: Digest,
     pub action: HubLifecycleAction,
+    pub environment_id: Option<RadioId>,
 }
 
 impl SlackRoutableDelivery {
@@ -2553,7 +2554,9 @@ impl SlackSocketDelivery {
             .get("files")
             .and_then(Value::as_array)
             .is_some_and(|files| !files.is_empty());
-        let Some(action) = parse_slack_hub_lifecycle(text, bot_user_id, has_attachments)? else {
+        let Some((action, environment_id)) =
+            parse_slack_hub_lifecycle(text, bot_user_id, has_attachments)?
+        else {
             return Ok(None);
         };
         let message_id = json_id_value(&Value::Object(event.clone()), "ts")?;
@@ -2577,6 +2580,7 @@ impl SlackSocketDelivery {
             provider_thread_id: candidate.provider_thread_id.clone(),
             content_digest,
             action,
+            environment_id,
         }))
     }
 

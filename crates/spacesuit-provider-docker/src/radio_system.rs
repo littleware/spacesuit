@@ -200,7 +200,8 @@ impl DockerRadioSystem {
         let response: DockerControllerAdminResponse = serde_json::from_slice(&outcome.stdout)
             .map_err(|_| HostControlError::backend_failure(false))?;
         match (&response, success(&outcome)) {
-            (DockerControllerAdminResponse::Registered { .. }, true)
+            (DockerControllerAdminResponse::InstallationQuota { .. }, true)
+            | (DockerControllerAdminResponse::Registered { .. }, true)
             | (DockerControllerAdminResponse::Failed { .. }, false) => Ok(response),
             _ => Err(HostControlError::backend_failure(false)),
         }

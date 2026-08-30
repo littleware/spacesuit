@@ -160,6 +160,11 @@ impl RuntimeController {
         self.state.environments.get(environment_id)
     }
 
+    #[must_use]
+    pub fn installation_quota(&self) -> RuntimeControllerQuota {
+        self.state.installation_quota
+    }
+
     pub fn handle<B: RuntimeBackend>(
         &mut self,
         request: RuntimeControllerRequest,
@@ -1010,6 +1015,22 @@ mod tests {
             )
             .unwrap();
         controller
+    }
+
+    #[test]
+    fn installation_quota_is_read_from_the_durable_controller_state() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("controller-quota");
+        let configured = RuntimeControllerQuota {
+            max_environments: 7,
+            max_running_environments: 3,
+        };
+        let controller = RuntimeController::open(&root, id("runtime-quota"), configured).unwrap();
+        assert_eq!(controller.installation_quota(), configured);
+        drop(controller);
+
+        let recovered = RuntimeController::open(root, id("runtime-quota"), configured).unwrap();
+        assert_eq!(recovered.installation_quota(), configured);
     }
 
     fn imported_environment(

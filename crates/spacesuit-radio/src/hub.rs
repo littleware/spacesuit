@@ -21,14 +21,17 @@ use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use spacesuit_agent_session::{AgentSessionIdentity, Identifier, decode_strict_json};
 #[cfg(unix)]
+use spacesuit_core::configuration::Digest;
+#[cfg(unix)]
 use spacesuit_core::runtime_control::{RuntimeControllerOutcome, RuntimeControllerReceipt};
 #[cfg(unix)]
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(unix)]
 use crate::mission_control::{
-    MissionControlProject, MissionControlSnapshot, MissionControlThreadCounts,
-    MissionControlThreadState, render_slack_app_home,
+    MissionControlEnvironment, MissionControlEnvironmentState, MissionControlProject,
+    MissionControlSnapshot, MissionControlThreadCounts, MissionControlThreadState,
+    render_slack_app_home,
 };
 #[cfg(unix)]
 use crate::{
@@ -337,6 +340,15 @@ impl Drop for SlackCredentialBody {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ProjectIdBody {
     project_id: RadioId,
+}
+
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LifecycleProfileQueryBody {
+    project_id: RadioId,
+    #[serde(default)]
+    environment_id: Option<RadioId>,
 }
 
 #[cfg(unix)]
@@ -1728,23 +1740,50 @@ impl HubLiveSlack {
                 self.ensure_service(runtime, config, binding);
             }
             HubSlackPumpStep::Lifecycle { project, delivery } => {
-                let profile = runtime
+                let Some(environment_id) = delivery
+                    .environment_id
+                    .as_ref()
+                    .or(project.default_environment_id.as_ref())
+                else {
+                    self.reject_lifecycle_delivery(
+                        &runtime.state,
+                        &project,
+                        &delivery,
+                        observed_at,
+                        "No default environment is configured. Name a registered environment or reconnect one locally.",
+                    )?;
+                    return Ok(());
+                };
+                let Some(profile) = runtime
                     .state
-                    .lifecycle_profile(&project.project_id)
-                    .ok_or_else(|| {
-                        radio_error(
-                            RadioErrorCode::Binding,
-                            false,
-                            "project has no registered lifecycle profile",
-                        )
-                    })?;
+                    .active_lifecycle_profile(&project.project_id, environment_id)
+                else {
+                    self.reject_lifecycle_delivery(
+                        &runtime.state,
+                        &project,
+                        &delivery,
+                        observed_at,
+                        &format!(
+                            "Environment `{environment_id}` is unavailable for remote lifecycle control. Reconnect it locally or choose another registered environment."
+                        ),
+                    )?;
+                    return Ok(());
+                };
                 let job = new_hub_lifecycle_job(&project, profile, &delivery);
                 let job_id = job.job_id.clone();
                 let mut next = runtime.state.clone();
                 let accepted = match next.accept_lifecycle_job(job) {
                     Ok(accepted) => accepted,
                     Err(error) if !error.retryable => {
-                        self.router.acknowledge(&delivery.delivery_id)?;
+                        self.reject_lifecycle_delivery(
+                            &runtime.state,
+                            &project,
+                            &delivery,
+                            observed_at,
+                            &format!(
+                                "The lifecycle request for environment `{environment_id}` was rejected because its registration changed or another lifecycle operation is active."
+                            ),
+                        )?;
                         return Ok(());
                     }
                     Err(error) => return Err(error),
@@ -1779,6 +1818,22 @@ impl HubLiveSlack {
             }
         }
         Ok(())
+    }
+
+    fn reject_lifecycle_delivery(
+        &self,
+        state: &HubState,
+        project: &HubProjectRoute,
+        delivery: &SlackHubLifecycleDelivery,
+        observed_at: RadioTimestamp,
+        message: &str,
+    ) -> Result<(), RadioError> {
+        let envelope = lifecycle_rejection_presentation(state, project, delivery, message)?;
+        match self.router.present_lifecycle(&envelope, observed_at, None) {
+            Ok(_) => self.router.acknowledge(&delivery.delivery_id),
+            Err(error) if error.retryable => Err(error),
+            Err(_) => self.router.acknowledge(&delivery.delivery_id),
+        }
     }
 
     fn drive_one_lifecycle(
@@ -2318,7 +2373,7 @@ fn new_hub_lifecycle_job(
         content_digest: delivery.content_digest.clone(),
         action: delivery.action,
         runtime_id: profile.runtime_id.clone(),
-        environment_id: profile.primary_environment_id.clone(),
+        environment_id: profile.environment_id.clone(),
         profile_generation: profile.profile_generation,
         expected_environment_generation: None,
         controller_cycles: 0,
@@ -2368,18 +2423,18 @@ fn lifecycle_presentation(
             receipt,
             recovery_complete,
         }) => match (outcome, receipt.as_ref()) {
-            (RuntimeControllerOutcome::Launched, Some(_)) if *recovery_complete => (
-                "Primary environment compute launched and its agent session is ready.",
-                true,
-            ),
-            (RuntimeControllerOutcome::StoppedRetained, Some(_)) => (
-                "Primary environment compute stopped; workspace and Codex state were retained.",
-                true,
-            ),
-            (RuntimeControllerOutcome::Restarted, Some(_)) if *recovery_complete => (
-                "Primary environment compute restarted and its agent session is ready.",
-                true,
-            ),
+            (RuntimeControllerOutcome::Launched, Some(_)) if *recovery_complete => (format!(
+                "Environment `{}` compute launched and its agent session is ready.",
+                job.environment_id
+            ), true),
+            (RuntimeControllerOutcome::StoppedRetained, Some(_)) => (format!(
+                "Environment `{}` compute stopped; workspace and Codex state were retained.",
+                job.environment_id
+            ), true),
+            (RuntimeControllerOutcome::Restarted, Some(_)) if *recovery_complete => (format!(
+                "Environment `{}` compute restarted and its agent session is ready.",
+                job.environment_id
+            ), true),
             (RuntimeControllerOutcome::Launched | RuntimeControllerOutcome::Restarted, Some(_)) => {
                 return Err(radio_error(
                     RadioErrorCode::InvalidState,
@@ -2392,22 +2447,25 @@ fn lifecycle_presentation(
                 | RuntimeControllerOutcome::Failed
                 | RuntimeControllerOutcome::Uncertain,
                 Some(_),
-            ) => ("Primary environment lifecycle operation failed.", false),
+            ) => (format!(
+                "Environment `{}` lifecycle operation failed.",
+                job.environment_id
+            ), false),
             (_, None) => (
-                "This retained lifecycle result predates recoverable session receipts; reconnect locally before retrying remote lifecycle control.",
+                "This retained lifecycle result predates recoverable session receipts; reconnect locally before retrying remote lifecycle control.".to_owned(),
                 false,
             ),
         },
         Some(HubLifecycleResult::ClientFailure {
             failure: RuntimeControllerClientErrorCode::Rejected,
-        }) => (
-            "The lifecycle change was rejected. Finish or interrupt active work, verify the environment is registered, then retry.",
-            false,
-        ),
-        Some(HubLifecycleResult::ClientFailure { .. }) => (
-            "Remote environment lifecycle control is unavailable.",
-            false,
-        ),
+        }) => (format!(
+            "The lifecycle change for environment `{}` was rejected. Finish or interrupt active work, verify the environment is registered, then retry.",
+            job.environment_id
+        ), false),
+        Some(HubLifecycleResult::ClientFailure { .. }) => (format!(
+            "Remote lifecycle control for environment `{}` is unavailable.",
+            job.environment_id
+        ), false),
         None => {
             return Err(radio_error(
                 RadioErrorCode::InvalidState,
@@ -2446,6 +2504,58 @@ fn lifecycle_presentation(
         } else {
             NotificationHint::Attention
         },
+    )
+}
+
+#[cfg(unix)]
+fn lifecycle_rejection_presentation(
+    state: &HubState,
+    project: &HubProjectRoute,
+    delivery: &SlackHubLifecycleDelivery,
+    message: &str,
+) -> Result<ProviderOutboundEnvelope, RadioError> {
+    let registration = state
+        .provider(&project.provider_registration_id)
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "lifecycle provider is unavailable",
+            )
+        })?;
+    let derived_id = |purpose: &'static str| {
+        let digest = Digest::of_json(&serde_json::json!({
+            "kind": "spacesuit-hub-lifecycle-rejection-v1",
+            "purpose": purpose,
+            "jobId": &delivery.job_id,
+        }))
+        .map_err(|_| {
+            radio_error(
+                RadioErrorCode::Integrity,
+                false,
+                "lifecycle rejection identity is not canonical",
+            )
+        })?;
+        RadioId::new(format!("hub-{purpose}:{}", &digest.as_str()[7..]))
+    };
+    ProviderOutboundEnvelope::new(
+        derived_id("rejection-presentation")?,
+        delivery.job_id.clone(),
+        None,
+        derived_id("rejection-correlation")?,
+        ProviderConversation::private(
+            ProviderIdentity::slack(
+                registration.installation_id.clone(),
+                registration.tenant_id.clone(),
+                registration.application_id.clone(),
+            ),
+            project.conversation_id.clone(),
+            delivery.provider_thread_id.clone(),
+        ),
+        OutboundPresentation::Rejection {
+            text: BoundedText::new(message)?,
+        },
+        NotificationHint::Attention,
     )
 }
 
@@ -2494,10 +2604,51 @@ fn mission_control_snapshot(
                 && project.authorized_principals.contains(owner_user_id)
         })
         .map(|project| {
-            let environment_count = state
+            let mut environment_ids = state
                 .environment_routes()
                 .filter(|environment| environment.project_id == project.project_id)
-                .count();
+                .map(|environment| environment.environment_id.clone())
+                .collect::<BTreeSet<_>>();
+            environment_ids.extend(
+                state
+                    .lifecycle_profiles()
+                    .filter(|profile| profile.project_id == project.project_id)
+                    .map(|profile| profile.environment_id.clone()),
+            );
+            let environments = environment_ids
+                .into_iter()
+                .map(|environment_id| {
+                    let stopped = state
+                        .lifecycle_jobs()
+                        .filter(|job| job.environment_id == environment_id)
+                        .last()
+                        .is_some_and(|job| {
+                            matches!(
+                                job.result.as_ref(),
+                                Some(HubLifecycleResult::Controller {
+                                    outcome: RuntimeControllerOutcome::StoppedRetained,
+                                    ..
+                                })
+                            )
+                        });
+                    let environment_state = if stopped {
+                        MissionControlEnvironmentState::Stopped
+                    } else if state.environment(&environment_id).is_none()
+                        || !state.environment_ready(&environment_id)
+                    {
+                        MissionControlEnvironmentState::Unavailable
+                    } else {
+                        MissionControlEnvironmentState::Available
+                    };
+                    MissionControlEnvironment {
+                        is_default: project.default_environment_id.as_ref()
+                            == Some(&environment_id),
+                        environment_id,
+                        state: environment_state,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let environment_count = environments.len();
             let mut live_environments = BTreeSet::new();
             let mut last_update: Option<RadioTimestamp> = None;
             for attachment in state
@@ -2534,6 +2685,7 @@ fn mission_control_snapshot(
                     .clone()
                     .unwrap_or_else(|| "Registered project".to_owned()),
                 environment_count,
+                environments,
                 last_update,
                 live_session_count: live_environments.len(),
                 notification_policy: project.notification_policy,
@@ -2879,14 +3031,17 @@ impl HubRuntime {
             ));
         }
         if matches!(action, AdminAction::GetLaunchProfile) {
-            let request: ProjectIdBody = decode_body(body)?;
+            let request: LifecycleProfileQueryBody = decode_body(body)?;
+            let profile = request.environment_id.as_ref().map_or_else(
+                || self.state.default_lifecycle_profile(&request.project_id),
+                |environment_id| {
+                    self.state
+                        .lifecycle_profile(&request.project_id, environment_id)
+                },
+            );
             return Ok((
                 HubAdminResult::LifecycleProfile {
-                    profile: self
-                        .state
-                        .lifecycle_profile(&request.project_id)
-                        .cloned()
-                        .map(Box::new),
+                    profile: profile.cloned().map(Box::new),
                 },
                 false,
             ));
@@ -3514,11 +3669,49 @@ mod tests {
             runtime_id: RadioId::new("local-runtime").unwrap(),
             profile_id: RadioId::new("profile-project-1").unwrap(),
             profile_generation: generation,
-            primary_environment_id: RadioId::new("environment-1").unwrap(),
+            environment_id: RadioId::new("environment-1").unwrap(),
             plan_fingerprint: Digest::of_text(&format!("lifecycle-plan-{generation}")),
             resource_set_fingerprint: Digest::of_text(&format!("lifecycle-resources-{generation}")),
             environment_credential_ref: RadioId::new("ssh-credential-1").unwrap(),
         }
+    }
+
+    #[test]
+    fn unavailable_lifecycle_selector_renders_a_deterministic_rejection() {
+        let mut state = HubState::new();
+        let provider = provider();
+        let project = project();
+        state.register_provider(provider).unwrap();
+        state.register_project(project.clone()).unwrap();
+        let delivery = SlackHubLifecycleDelivery {
+            delivery_id: RadioId::new("delivery-lifecycle-rejection").unwrap(),
+            job_id: RadioId::new("job-lifecycle-rejection").unwrap(),
+            provider_thread_id: RadioId::new("thread-lifecycle-rejection").unwrap(),
+            content_digest: Digest::of_text("lifecycle-rejection"),
+            action: HubLifecycleAction::Restart,
+            environment_id: Some(RadioId::new("environment-missing").unwrap()),
+        };
+
+        let first = lifecycle_rejection_presentation(
+            &state,
+            &project,
+            &delivery,
+            "Environment is unavailable.",
+        )
+        .unwrap();
+        let retry = lifecycle_rejection_presentation(
+            &state,
+            &project,
+            &delivery,
+            "Environment is unavailable.",
+        )
+        .unwrap();
+        assert_eq!(first, retry);
+        assert!(matches!(
+            first.presentation,
+            OutboundPresentation::Rejection { ref text }
+                if text.as_str() == "Environment is unavailable."
+        ));
     }
 
     fn ssh_public_key() -> String {
@@ -3562,6 +3755,26 @@ mod tests {
         state.register_project(other_owner_project).unwrap();
         state.bind_environment(None, environment()).unwrap();
         state
+            .set_default_environment(
+                &RadioId::new("project-1").unwrap(),
+                &RadioId::new("environment-1").unwrap(),
+            )
+            .unwrap();
+        let mut stopped_environment = environment();
+        stopped_environment.environment_id = RadioId::new("environment-stopped").unwrap();
+        stopped_environment.app_server_instance_id = RadioId::new("app-server-stopped").unwrap();
+        stopped_environment.session.credential_ref =
+            RadioId::new("ssh-credential-stopped").unwrap();
+        state.bind_environment(None, stopped_environment).unwrap();
+        let mut stopped_profile = lifecycle_profile(1);
+        stopped_profile.environment_id = RadioId::new("environment-stopped").unwrap();
+        stopped_profile.profile_id = RadioId::new("profile-project-1-stopped").unwrap();
+        stopped_profile.environment_credential_ref =
+            RadioId::new("ssh-credential-stopped").unwrap();
+        state
+            .register_lifecycle_profile(None, stopped_profile)
+            .unwrap();
+        state
             .bind_thread(
                 RadioId::new("project-1").unwrap(),
                 RadioId::new("environment-1").unwrap(),
@@ -3573,6 +3786,12 @@ mod tests {
                 1,
             )
             .unwrap();
+        let mut stopped_state = serde_json::to_value(&state).unwrap();
+        stopped_state["environments"]
+            .as_object_mut()
+            .unwrap()
+            .remove("environment-stopped");
+        let state: HubState = serde_json::from_value(stopped_state).unwrap();
         let request = SlackAppHomeOpened {
             delivery_id: RadioId::new("delivery-home").unwrap(),
             provider: crate::ProviderIdentity::slack(
@@ -3593,9 +3812,19 @@ mod tests {
         );
         assert!(snapshot.radio_enabled);
         assert_eq!(snapshot.projects.len(), 1);
-        assert_eq!(snapshot.projects[0].environment_count, 1);
+        assert_eq!(snapshot.projects[0].environment_count, 2);
         assert_eq!(snapshot.projects[0].live_session_count, 0);
         assert_eq!(snapshot.projects[0].threads.unavailable, 1);
+        assert!(snapshot.projects[0].environments.iter().any(|environment| {
+            environment.environment_id.as_str() == "environment-1"
+                && environment.is_default
+                && environment.state == MissionControlEnvironmentState::Available
+        }));
+        assert!(snapshot.projects[0].environments.iter().any(|environment| {
+            environment.environment_id.as_str() == "environment-stopped"
+                && !environment.is_default
+                && environment.state == MissionControlEnvironmentState::Unavailable
+        }));
 
         let mut crossed_owner = request.clone();
         crossed_owner.owner_user_id = RadioId::new("owner-2").unwrap();
@@ -3841,6 +4070,21 @@ mod tests {
         );
         apply_json(
             &mut runtime,
+            AdminAction::RegisterEnvironment,
+            &serde_json::json!({"expectedRouteGeneration": null, "route": environment()}),
+        )
+        .unwrap();
+        apply_json(
+            &mut runtime,
+            AdminAction::SetDefaultEnvironment,
+            &serde_json::json!({
+                "projectId": "project-1",
+                "environmentId": "environment-1",
+            }),
+        )
+        .unwrap();
+        apply_json(
+            &mut runtime,
             AdminAction::RegisterLaunchProfile,
             &register_first,
         )
@@ -3855,7 +4099,10 @@ mod tests {
             apply_json(
                 &mut runtime,
                 AdminAction::GetLaunchProfile,
-                &serde_json::json!({"projectId": "project-1"}),
+                &serde_json::json!({
+                    "projectId": "project-1",
+                    "environmentId": "environment-1",
+                }),
             )
             .unwrap(),
             HubAdminResult::LifecycleProfile { profile: Some(profile) }

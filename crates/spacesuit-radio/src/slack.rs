@@ -83,14 +83,15 @@ pub fn parse_slack_hub_lifecycle(
     text: &str,
     bound_bot_user_id: &RadioId,
     has_attachments: bool,
-) -> Result<Option<HubLifecycleAction>, RadioError> {
+) -> Result<Option<(HubLifecycleAction, Option<RadioId>)>, RadioError> {
     let Some(command) = leading_control(text, bound_bot_user_id)? else {
         return Ok(None);
     };
-    let action = match command {
-        "launch" => HubLifecycleAction::Launch,
-        "stop" => HubLifecycleAction::Stop,
-        "restart" => HubLifecycleAction::Restart,
+    let mut fields = command.split_ascii_whitespace();
+    let action = match fields.next() {
+        Some("launch") => HubLifecycleAction::Launch,
+        Some("stop") => HubLifecycleAction::Stop,
+        Some("restart") => HubLifecycleAction::Restart,
         _ => return Ok(None),
     };
     if has_attachments {
@@ -100,7 +101,15 @@ pub fn parse_slack_hub_lifecycle(
             "Slack lifecycle controls cannot carry attachments",
         ));
     }
-    Ok(Some(action))
+    let environment_id = fields
+        .next()
+        .map(|value| RadioId::new(value.to_owned()))
+        .transpose()
+        .map_err(|_| malformed_control())?;
+    if fields.next().is_some() {
+        return Err(malformed_control());
+    }
+    Ok(Some((action, environment_id)))
 }
 
 /// Select an ordinary attachment-bearing message without fabricating a
@@ -325,13 +334,17 @@ mod tests {
     fn hub_lifecycle_grammar_is_exact_and_attachment_free() {
         assert_eq!(
             parse_slack_hub_lifecycle(" <@B012345> restart ", &bot(), false,).unwrap(),
-            Some(HubLifecycleAction::Restart)
+            Some((HubLifecycleAction::Restart, None))
         );
-        assert!(
-            parse_slack_hub_lifecycle("<@B012345> restart now", &bot(), false,)
-                .unwrap()
-                .is_none()
+        assert_eq!(
+            parse_slack_hub_lifecycle("<@B012345> restart environment-review", &bot(), false,)
+                .unwrap(),
+            Some((
+                HubLifecycleAction::Restart,
+                Some(RadioId::new("environment-review").unwrap()),
+            ))
         );
+        assert!(parse_slack_hub_lifecycle("<@B012345> restart one two", &bot(), false,).is_err());
         assert!(parse_slack_hub_lifecycle("<@B012345> stop", &bot(), true,).is_err());
     }
 

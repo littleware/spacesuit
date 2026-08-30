@@ -417,9 +417,6 @@ pub(crate) fn register_remote_lifecycle_profile(
     desktop_authorized_public_key: &[u8],
     ssh: &DockerDesktopSshReady,
 ) -> Result<(), CommandError> {
-    if !active.environment_instance_id().is_primary() {
-        return Ok(());
-    }
     let system = match radio_system() {
         Ok(system) => system,
         Err(_) => return Ok(()),
@@ -435,7 +432,11 @@ pub(crate) fn register_remote_lifecycle_profile(
     }
 
     let project_id = RadioId::new(project_id.to_owned())?;
-    let query = json!({ "projectId": &project_id });
+    let environment_id = RadioId::new(active.resources.environment_id.as_str().to_owned())?;
+    let query = json!({
+        "projectId": &project_id,
+        "environmentId": &environment_id,
+    });
     let current = match admin_json(&system, ["get-launch-profile"], Some(&query))? {
         HubAdminResponse {
             ok: true,
@@ -468,6 +469,7 @@ pub(crate) fn register_remote_lifecycle_profile(
         plan_fingerprint: active.plan_fingerprint().clone(),
         resource_set_fingerprint,
     };
+    let project_quota = runtime_controller_project_quota(&system)?;
     let profile = RegisteredEnvironmentProfile {
         contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
         profile_id: core_profile_id.clone(),
@@ -482,10 +484,7 @@ pub(crate) fn register_remote_lifecycle_profile(
             memory_bytes: None,
             gpu_enabled: false,
         },
-        project_quota: RuntimeControllerQuota {
-            max_environments: 1,
-            max_running_environments: 1,
-        },
+        project_quota,
     };
     let readiness = DockerEnvironmentReadinessRegistration::new(
         process,
@@ -494,15 +493,14 @@ pub(crate) fn register_remote_lifecycle_profile(
         &credential.public_key,
     )?;
     let app_server_process_generation = readiness.app_server_process_generation;
-    let response =
-        system.controller_admin(&DockerControllerAdminRequest::ImportEnvironment {
-            profile,
-            realization,
-            environment_generation: active.environment_generation(),
-            approved_ref: None,
-            readiness,
-            resources: Box::new(active.resources.clone()),
-        })?;
+    let response = system.controller_admin(&DockerControllerAdminRequest::ImportEnvironment {
+        profile,
+        realization,
+        environment_generation: active.environment_generation(),
+        approved_ref: None,
+        readiness,
+        resources: Box::new(active.resources.clone()),
+    })?;
     match response {
         DockerControllerAdminResponse::Registered {
             profile_id,
@@ -511,7 +509,8 @@ pub(crate) fn register_remote_lifecycle_profile(
         } if profile_id == core_profile_id
             && profile_generation == hub_profile.profile_generation
             && registered_process_generation == app_server_process_generation => {}
-        DockerControllerAdminResponse::Registered { .. }
+        DockerControllerAdminResponse::InstallationQuota { .. }
+        | DockerControllerAdminResponse::Registered { .. }
         | DockerControllerAdminResponse::Failed { .. } => {
             return Err(HostControlError::backend_failure(false).into());
         }
@@ -533,7 +532,7 @@ pub(crate) fn register_remote_lifecycle_profile(
 
 fn next_lifecycle_profile(
     project_id: &RadioId,
-    primary_environment_id: &Id,
+    environment_id: &Id,
     plan_fingerprint: &Digest,
     resource_set_fingerprint: &Digest,
     environment_credential_ref: &RadioId,
@@ -541,19 +540,25 @@ fn next_lifecycle_profile(
 ) -> Result<(Option<u64>, HubLifecycleProfile), RadioError> {
     let runtime_id = RadioId::new(LOCAL_RUNTIME_ID)?;
     let identity = Digest::of_text(&format!(
-        "spacesuit-runtime-profile/v1:{}",
-        project_id.as_str()
+        "spacesuit-runtime-profile/v1:{}:{}",
+        project_id.as_str(),
+        environment_id.as_str(),
     ));
-    let profile_id = RadioId::new(format!("runtime-profile-{}", &identity.as_str()[7..31]))?;
-    let primary_environment_id = RadioId::new(primary_environment_id.as_str().to_owned())?;
+    let canonical_profile_id =
+        RadioId::new(format!("runtime-profile-{}", &identity.as_str()[7..31]))?;
+    let environment_id = RadioId::new(environment_id.as_str().to_owned())?;
+    // Retain the exact installed profile identity when upgrading a primary
+    // environment registered by the earlier project-keyed implementation.
+    let profile_id = current
+        .map(|profile| profile.profile_id.clone())
+        .unwrap_or(canonical_profile_id);
 
     let (expected_profile_generation, profile_generation) = match current {
         None => (None, 1),
         Some(current)
             if current.project_id == *project_id
                 && current.runtime_id == runtime_id
-                && current.profile_id == profile_id
-                && current.primary_environment_id == primary_environment_id =>
+                && current.environment_id == environment_id =>
         {
             let generation = if current.plan_fingerprint == *plan_fingerprint
                 && current.resource_set_fingerprint == *resource_set_fingerprint
@@ -584,12 +589,35 @@ fn next_lifecycle_profile(
             runtime_id,
             profile_id,
             profile_generation,
-            primary_environment_id,
+            environment_id,
             plan_fingerprint: plan_fingerprint.clone(),
             resource_set_fingerprint: resource_set_fingerprint.clone(),
             environment_credential_ref: environment_credential_ref.clone(),
         },
     ))
+}
+
+fn runtime_controller_project_quota(
+    system: &DockerRadioSystem,
+) -> Result<RuntimeControllerQuota, HostControlError> {
+    validated_runtime_controller_project_quota(
+        system.controller_admin(&DockerControllerAdminRequest::QueryInstallationQuota)?,
+    )
+}
+
+fn validated_runtime_controller_project_quota(
+    response: DockerControllerAdminResponse,
+) -> Result<RuntimeControllerQuota, HostControlError> {
+    match response {
+        DockerControllerAdminResponse::InstallationQuota { quota } => {
+            quota.validate()?;
+            Ok(quota)
+        }
+        DockerControllerAdminResponse::Registered { .. }
+        | DockerControllerAdminResponse::Failed { .. } => {
+            Err(HostControlError::backend_failure(false))
+        }
+    }
 }
 
 fn install_credentials_and_enable(
@@ -824,10 +852,16 @@ fn radio_error(code: RadioErrorCode, message: &'static str) -> RadioError {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
-    use spacesuit_core::{configuration::Digest, host_control::Id};
+    use spacesuit_core::{
+        configuration::Digest, host_control::Id, runtime_control::RuntimeControllerQuota,
+    };
+    use spacesuit_provider_docker::DockerControllerAdminResponse;
     use spacesuit_radio::{RadioErrorCode, RadioId};
 
-    use super::{environment_credential_ref, next_lifecycle_profile};
+    use super::{
+        environment_credential_ref, next_lifecycle_profile,
+        validated_runtime_controller_project_quota,
+    };
     use crate::commands::Cli;
 
     #[test]
@@ -929,6 +963,32 @@ mod tests {
     }
 
     #[test]
+    fn lifecycle_registration_uses_the_controller_reported_quota() {
+        let quota = RuntimeControllerQuota {
+            max_environments: 11,
+            max_running_environments: 4,
+        };
+        assert_eq!(
+            validated_runtime_controller_project_quota(
+                DockerControllerAdminResponse::InstallationQuota { quota }
+            )
+            .unwrap(),
+            quota
+        );
+
+        let invalid = RuntimeControllerQuota {
+            max_environments: 1,
+            max_running_environments: 2,
+        };
+        assert!(
+            validated_runtime_controller_project_quota(
+                DockerControllerAdminResponse::InstallationQuota { quota: invalid }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn lifecycle_profile_registration_uses_strict_successor_generations() {
         let project = RadioId::new("project-1").unwrap();
         let environment = Id::new("environment-1").unwrap();
@@ -962,6 +1022,20 @@ mod tests {
         assert_eq!(expected, Some(1));
         assert_eq!(retry, first);
 
+        let mut legacy = first.clone();
+        legacy.profile_id = RadioId::new("runtime-profile-legacy-primary").unwrap();
+        let (_, legacy_successor) = next_lifecycle_profile(
+            &project,
+            &environment,
+            &second_plan,
+            &first_resources,
+            &credential,
+            Some(&legacy),
+        )
+        .unwrap();
+        assert_eq!(legacy_successor.profile_id, legacy.profile_id);
+        assert_eq!(legacy_successor.profile_generation, 2);
+
         let (expected, successor) = next_lifecycle_profile(
             &project,
             &environment,
@@ -990,6 +1064,18 @@ mod tests {
             resource_successor.resource_set_fingerprint,
             second_resources
         );
+
+        let (_, other_environment) = next_lifecycle_profile(
+            &project,
+            &Id::new("environment-2").unwrap(),
+            &first_plan,
+            &first_resources,
+            &RadioId::new("credential-2").unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_ne!(other_environment.profile_id, first.profile_id);
+        assert_ne!(other_environment.environment_id, first.environment_id);
     }
 
     #[test]

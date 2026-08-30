@@ -316,6 +316,11 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                 }
             };
         let response = match request {
+            DockerControllerAdminRequest::QueryInstallationQuota => {
+                DockerControllerAdminResponse::InstallationQuota {
+                    quota: service.installation_quota(),
+                }
+            }
             DockerControllerAdminRequest::ImportEnvironment {
                 profile,
                 realization,
