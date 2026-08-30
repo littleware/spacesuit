@@ -7,7 +7,7 @@ use crate::{
     host_control::{HostControlError, Id, OwnershipProof},
 };
 
-pub const RUNTIME_CONTROLLER_CONTRACT_VERSION: &str = "1.1.0";
+pub const RUNTIME_CONTROLLER_CONTRACT_VERSION: &str = "1.0.0";
 
 /// Provider-neutral wire request accepted by a Runtime Controller's private
 /// control endpoint. Provider-specific registration remains on its separate
