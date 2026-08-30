@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use spacesuit_agent_session::{AgentSessionIdentity, Identifier, decode_strict_json};
 #[cfg(unix)]
+use spacesuit_core::runtime_control::{RuntimeControllerOutcome, RuntimeControllerReceipt};
+#[cfg(unix)]
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(unix)]
@@ -30,16 +32,20 @@ use crate::mission_control::{
 };
 #[cfg(unix)]
 use crate::{
-    AcquiredAttachment, AttachmentAcquisition, ContentKeyStore, ControllerLease, ControllerRole,
-    EncryptedSpool, HubAttachmentTarget, HubProjectRoute, HubProviderAttachment,
-    HubProviderRegistration, HubSshCredentialStore, HubState, HubStateStore, LocalBindingTarget,
-    MAX_QUEUED_JOBS, MappedAttachmentResolver, NativeCodexDriver, NotificationHint, OpaqueRef,
-    OutboundPresentation, PendingDriverRouteBinding, ProjectNotificationPolicy,
-    ProviderDeliveryReceipt, ProviderOutboundEnvelope, ProviderPoll, ProviderReconciliation,
-    ProviderRouteCandidate, ProviderWatermark, RadioBinding, RadioController, RadioCore,
-    RadioErrorCode, RadioProviderPort, RadioService, RadioServiceStep, RadioStateStore,
-    RadioTimestamp, ResultArtifactSource, SlackAppHomeOpened, SlackConnection, SlackCredentials,
-    SlackReceive, SlackRouteReceive, SlackTransport,
+    AcquiredAttachment, AttachmentAcquisition, BoundedText, ContentKeyStore, ControllerLease,
+    ControllerRole, DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET, EncryptedSpool, HubAttachmentTarget,
+    HubLifecycleAction, HubLifecycleJob, HubLifecycleResult, HubProjectRoute,
+    HubProviderAttachment, HubProviderRegistration, HubSshCredentialStore, HubState, HubStateStore,
+    LocalBindingTarget, MAX_HUB_LIFECYCLE_CYCLES, MAX_QUEUED_JOBS, MappedAttachmentResolver,
+    NativeCodexDriver, NotificationHint, OpaqueRef, OutboundPresentation,
+    PendingDriverRouteBinding, ProjectNotificationPolicy, ProviderConversation,
+    ProviderDeliveryReceipt, ProviderIdentity, ProviderOutboundEnvelope, ProviderPoll,
+    ProviderReconciliation, ProviderRouteCandidate, ProviderWatermark, RadioBinding,
+    RadioController, RadioCore, RadioErrorCode, RadioProviderPort, RadioService, RadioServiceStep,
+    RadioStateStore, RadioTimestamp, ResultArtifactSource, RuntimeControllerClient,
+    RuntimeControllerClientError, RuntimeControllerClientErrorCode, SlackAppHomeOpened,
+    SlackConnection, SlackCredentials, SlackHubLifecycleDelivery, SlackReceive, SlackRouteReceive,
+    SlackTransport,
 };
 use crate::{HubEnvironmentRoute, HubLifecycleProfile, RadioError, RadioId};
 
@@ -396,10 +402,22 @@ struct DefaultEnvironmentBody {
 pub enum HubSlackPumpStep {
     Idle,
     Disconnected,
-    AppHomeOpened { request: SlackAppHomeOpened },
-    Routed { binding: RadioBinding },
-    ControllerInteraction { binding: RadioBinding },
-    PermanentlyRejected { delivery_id: RadioId },
+    AppHomeOpened {
+        request: SlackAppHomeOpened,
+    },
+    Lifecycle {
+        project: HubProjectRoute,
+        delivery: SlackHubLifecycleDelivery,
+    },
+    Routed {
+        binding: RadioBinding,
+    },
+    ControllerInteraction {
+        binding: RadioBinding,
+    },
+    PermanentlyRejected {
+        delivery_id: RadioId,
+    },
 }
 
 #[cfg(unix)]
@@ -460,14 +478,12 @@ impl HubSlackRouter {
     /// Authorize and normalize one provider delivery, then enqueue it only for
     /// the selected attachment controller. The selector must durably reserve a
     /// new root before returning its binding.
-    pub fn route_once<F>(
+    pub fn route_once(
         &self,
         observed_at: RadioTimestamp,
-        mut select: F,
-    ) -> Result<HubSlackPumpStep, RadioError>
-    where
-        F: FnMut(&ProviderRouteCandidate) -> Result<RadioBinding, RadioError>,
-    {
+        state: &mut HubState,
+        store: &HubStateStore,
+    ) -> Result<HubSlackPumpStep, RadioError> {
         let received = self.shared.borrow_mut().connection.receive_routable()?;
         let routed = match received {
             SlackRouteReceive::Idle => return Ok(HubSlackPumpStep::Idle),
@@ -485,7 +501,37 @@ impl HubSlackRouter {
             SlackRouteReceive::Delivery(routed) => routed,
         };
         let delivery_id = routed.delivery_id().clone();
-        let binding = match select(routed.candidate()) {
+        let project = match authorize_hub_slack_project(state, routed.candidate()) {
+            Ok(project) => project,
+            Err(error) if !error.retryable => {
+                self.shared
+                    .borrow_mut()
+                    .connection
+                    .acknowledge(&delivery_id)?;
+                return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+            }
+            Err(error) => return Err(error),
+        };
+        let lifecycle = self
+            .shared
+            .borrow()
+            .connection
+            .classify_hub_lifecycle(&routed);
+        match lifecycle {
+            Ok(Some(delivery)) => {
+                return Ok(HubSlackPumpStep::Lifecycle { project, delivery });
+            }
+            Err(error) if !error.retryable => {
+                self.shared
+                    .borrow_mut()
+                    .connection
+                    .acknowledge(&delivery_id)?;
+                return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+            }
+            Err(error) => return Err(error),
+            Ok(None) => {}
+        }
+        let binding = match select_hub_slack_binding(state, store, routed.candidate()) {
             Ok(binding) => binding,
             Err(error) if !error.retryable => {
                 self.shared
@@ -526,6 +572,22 @@ impl HubSlackRouter {
             .or_default()
             .push_back(poll);
         Ok(HubSlackPumpStep::Routed { binding })
+    }
+
+    fn acknowledge(&self, delivery_id: &RadioId) -> Result<(), RadioError> {
+        self.shared.borrow_mut().connection.acknowledge(delivery_id)
+    }
+
+    fn present_lifecycle(
+        &self,
+        envelope: &ProviderOutboundEnvelope,
+        observed_at: RadioTimestamp,
+        notification_owner: Option<&RadioId>,
+    ) -> Result<ProviderDeliveryReceipt, RadioError> {
+        self.shared
+            .borrow()
+            .connection
+            .present_with_owner_notification(envelope, &[], observed_at, notification_owner)
     }
 
     pub fn reconnect(&self) -> Result<(), RadioError> {
@@ -727,6 +789,42 @@ pub fn connect_hub_slack_router(
 /// data is normalized. A new root reservation is durably published before the
 /// caller can enqueue its first delivery.
 #[cfg(unix)]
+fn authorize_hub_slack_project(
+    state: &HubState,
+    candidate: &ProviderRouteCandidate,
+) -> Result<HubProjectRoute, RadioError> {
+    if !state.mode().enabled() {
+        return Err(radio_error(
+            RadioErrorCode::Disabled,
+            false,
+            "Hub Radio is disabled",
+        ));
+    }
+    let registration = state
+        .provider_registrations()
+        .find(|registration| {
+            registration.provider_kind.as_str() == "slack"
+                && registration.installation_id == candidate.provider.installation_id
+                && registration.tenant_id == candidate.provider.tenant_id
+                && registration.application_id == candidate.provider.application_id
+        })
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Identity,
+                false,
+                "Slack installation is not registered",
+            )
+        })?;
+    state
+        .project_for_channel(
+            &registration.provider_registration_id,
+            &candidate.conversation_id,
+            &candidate.owner_user_id,
+        )
+        .cloned()
+}
+
+#[cfg(unix)]
 pub fn select_hub_slack_binding(
     state: &mut HubState,
     store: &HubStateStore,
@@ -791,6 +889,13 @@ pub fn select_hub_slack_binding(
                     "project default environment is unavailable",
                 )
             })?;
+            if !state.environment_ready(&environment_id) {
+                return Err(radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "project default environment is not ready",
+                ));
+            }
             let attachment = HubProviderAttachment {
                 provider_attachment_id: deterministic_attachment_id(
                     &registration.provider_registration_id,
@@ -871,7 +976,10 @@ fn binding_for_attachment(
     }
     let environment = state
         .environment(&attachment.environment_id)
-        .filter(|environment| environment.project_id == attachment.project_id)
+        .filter(|environment| {
+            environment.project_id == attachment.project_id
+                && state.environment_ready(&attachment.environment_id)
+        })
         .ok_or_else(|| {
             radio_error(
                 RadioErrorCode::Binding,
@@ -1273,6 +1381,7 @@ pub fn open_hub_radio_service(
         .environment(&attachment.environment_id)
         .filter(|environment| {
             environment.project_id == attachment.project_id
+                && state.environment_ready(&attachment.environment_id)
                 && environment.environment_generation == binding.target.environment_generation
                 && environment.app_server_instance_id == binding.target.stable_app_server_id
                 && environment.app_server_process_generation
@@ -1402,8 +1511,10 @@ fn session_identifier(value: &RadioId) -> Result<Identifier, RadioError> {
 struct HubLiveSlack {
     provider_registration_id: RadioId,
     router: HubSlackRouter,
+    runtime_controller: RuntimeControllerClient,
     services: BTreeMap<RadioId, HubRadioService>,
     retry_after: BTreeMap<RadioId, Instant>,
+    lifecycle_retry_after: BTreeMap<RadioId, Instant>,
 }
 
 #[cfg(unix)]
@@ -1432,20 +1543,33 @@ impl HubLiveSlack {
             &config.secrets_root,
             &provider_registration_id,
         )?;
+        let runtime_controller = RuntimeControllerClient::new(
+            DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET,
+        )
+        .map_err(|_| {
+            radio_error(
+                RadioErrorCode::InvalidState,
+                false,
+                "Runtime Controller socket is invalid",
+            )
+        })?;
         Ok(Some(Self {
             provider_registration_id,
             router,
+            runtime_controller,
             services: BTreeMap::new(),
             retry_after: BTreeMap::new(),
+            lifecycle_retry_after: BTreeMap::new(),
         }))
     }
 
     fn step(&mut self, runtime: &mut HubRuntime, config: &HubConfig) -> Result<(), RadioError> {
-        self.ensure_persisted_services(runtime, config);
         let observed_at = current_radio_timestamp()?;
-        let routed = self.router.route_once(observed_at.clone(), |candidate| {
-            select_hub_slack_binding(&mut runtime.state, &runtime.store, candidate)
-        })?;
+        self.drive_one_lifecycle(runtime, observed_at.clone())?;
+        self.ensure_persisted_services(runtime, config);
+        let routed =
+            self.router
+                .route_once(observed_at.clone(), &mut runtime.state, &runtime.store)?;
         match routed {
             HubSlackPumpStep::Disconnected => self.router.reconnect()?,
             HubSlackPumpStep::AppHomeOpened { request } => {
@@ -1474,6 +1598,41 @@ impl HubLiveSlack {
             | HubSlackPumpStep::ControllerInteraction { binding } => {
                 self.ensure_service(runtime, config, binding);
             }
+            HubSlackPumpStep::Lifecycle { project, delivery } => {
+                let profile = runtime
+                    .state
+                    .lifecycle_profile(&project.project_id)
+                    .ok_or_else(|| {
+                        radio_error(
+                            RadioErrorCode::Binding,
+                            false,
+                            "project has no registered lifecycle profile",
+                        )
+                    })?;
+                let job = new_hub_lifecycle_job(&project, profile, &delivery);
+                let job_id = job.job_id.clone();
+                let mut next = runtime.state.clone();
+                let accepted = match next.accept_lifecycle_job(job) {
+                    Ok(accepted) => accepted,
+                    Err(error) if !error.retryable => {
+                        self.router.acknowledge(&delivery.delivery_id)?;
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
+                if accepted {
+                    runtime.commit(next)?;
+                    harden_state_files(runtime.store.root()).map_err(|_| {
+                        radio_error(
+                            RadioErrorCode::Storage,
+                            true,
+                            "Hub lifecycle ingress permissions could not be restricted",
+                        )
+                    })?;
+                }
+                self.router.acknowledge(&delivery.delivery_id)?;
+                self.drive_lifecycle_job(runtime, &job_id, observed_at.clone())?;
+            }
             HubSlackPumpStep::Idle | HubSlackPumpStep::PermanentlyRejected { .. } => {}
         }
 
@@ -1491,6 +1650,248 @@ impl HubLiveSlack {
             }
         }
         Ok(())
+    }
+
+    fn drive_one_lifecycle(
+        &mut self,
+        runtime: &mut HubRuntime,
+        observed_at: RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        let job_id = runtime
+            .state
+            .lifecycle_jobs()
+            .find(|job| {
+                job.result.is_none()
+                    || (job.presentation_pending()
+                        && self
+                            .lifecycle_retry_after
+                            .get(&job.job_id)
+                            .is_none_or(|retry| retry <= &Instant::now()))
+            })
+            .map(|job| job.job_id.clone());
+        if let Some(job_id) = job_id {
+            self.drive_lifecycle_job(runtime, &job_id, observed_at)?;
+        }
+        Ok(())
+    }
+
+    fn drive_lifecycle_job(
+        &mut self,
+        runtime: &mut HubRuntime,
+        job_id: &RadioId,
+        observed_at: RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        let job = runtime
+            .state
+            .lifecycle_job(job_id)
+            .cloned()
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "Hub lifecycle job is unavailable",
+                )
+            })?;
+        if job.result.is_none() {
+            self.drive_lifecycle_controller(runtime, &job)?;
+        }
+        let job = runtime
+            .state
+            .lifecycle_job(job_id)
+            .cloned()
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "Hub lifecycle job disappeared",
+                )
+            })?;
+        if job.presentation_pending() {
+            self.deliver_lifecycle_result(runtime, &job, observed_at)?;
+        }
+        Ok(())
+    }
+
+    fn drive_lifecycle_controller(
+        &mut self,
+        runtime: &mut HubRuntime,
+        job: &HubLifecycleJob,
+    ) -> Result<(), RadioError> {
+        if runtime.state.environment(&job.environment_id).is_some() {
+            if runtime.state.environment_ready(&job.environment_id) {
+                let mut next = runtime.state.clone();
+                next.set_environment_ready(&job.project_id, &job.environment_id, false)?;
+                runtime.commit(next)?;
+            }
+            self.suspend_environment_services(&runtime.state, &job.environment_id);
+        }
+        if job.controller_cycles >= MAX_HUB_LIFECYCLE_CYCLES {
+            return persist_lifecycle_result(
+                runtime,
+                job,
+                HubLifecycleResult::ClientFailure {
+                    failure: RuntimeControllerClientErrorCode::Unavailable,
+                },
+            );
+        }
+        let mut next = runtime.state.clone();
+        next.record_lifecycle_controller_cycle(&job.job_id)?;
+        runtime.commit(next)?;
+
+        let current = runtime
+            .state
+            .lifecycle_job(&job.job_id)
+            .cloned()
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "Hub lifecycle job disappeared",
+                )
+            })?;
+        let observed_generation = if current.action != HubLifecycleAction::Launch
+            && current.expected_environment_generation.is_none()
+        {
+            match self.runtime_controller.request(current.observe_request()?) {
+                Ok(receipt) if receipt.outcome == RuntimeControllerOutcome::Observed => {
+                    receipt.environment_generation
+                }
+                Ok(receipt) => {
+                    return self.persist_lifecycle_receipt(runtime, &current, receipt);
+                }
+                Err(error) => {
+                    return self.persist_lifecycle_client_error(runtime, &current, error);
+                }
+            }
+        } else {
+            current.expected_environment_generation
+        };
+        if current.action != HubLifecycleAction::Launch && observed_generation.is_none() {
+            return persist_lifecycle_result(
+                runtime,
+                &current,
+                HubLifecycleResult::ClientFailure {
+                    failure: RuntimeControllerClientErrorCode::Rejected,
+                },
+            );
+        }
+
+        let mut next = runtime.state.clone();
+        if let Some(generation) = observed_generation {
+            next.prepare_lifecycle_generation(&current.job_id, generation)?;
+        }
+        runtime.commit(next)?;
+        self.suspend_environment_services(&runtime.state, &current.environment_id);
+        let current = runtime
+            .state
+            .lifecycle_job(&job.job_id)
+            .cloned()
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "Hub lifecycle job disappeared",
+                )
+            })?;
+        match self.runtime_controller.request(current.mutation_request()?) {
+            Ok(receipt) => self.persist_lifecycle_receipt(runtime, &current, receipt),
+            Err(error) => self.persist_lifecycle_client_error(runtime, &current, error),
+        }
+    }
+
+    fn persist_lifecycle_receipt(
+        &mut self,
+        runtime: &mut HubRuntime,
+        job: &HubLifecycleJob,
+        receipt: RuntimeControllerReceipt,
+    ) -> Result<(), RadioError> {
+        if should_retry_lifecycle_receipt(receipt.outcome, receipt.retryable, job.controller_cycles)
+        {
+            return Ok(());
+        }
+        persist_lifecycle_result(
+            runtime,
+            job,
+            HubLifecycleResult::Controller {
+                outcome: receipt.outcome,
+            },
+        )
+    }
+
+    fn persist_lifecycle_client_error(
+        &mut self,
+        runtime: &mut HubRuntime,
+        job: &HubLifecycleJob,
+        error: RuntimeControllerClientError,
+    ) -> Result<(), RadioError> {
+        if error.retryable && job.controller_cycles < MAX_HUB_LIFECYCLE_CYCLES {
+            return Ok(());
+        }
+        persist_lifecycle_result(
+            runtime,
+            job,
+            HubLifecycleResult::ClientFailure {
+                failure: error.code,
+            },
+        )
+    }
+
+    fn deliver_lifecycle_result(
+        &mut self,
+        runtime: &mut HubRuntime,
+        job: &HubLifecycleJob,
+        observed_at: RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        let envelope = lifecycle_presentation(&runtime.state, job)?;
+        let mut next = runtime.state.clone();
+        next.record_lifecycle_delivery_attempt(&job.job_id, true)?;
+        runtime.commit(next)?;
+        let receipt = match self.router.present_lifecycle(&envelope, observed_at, None) {
+            Ok(receipt) => receipt,
+            Err(error) if error.retryable => {
+                self.lifecycle_retry_after.insert(
+                    job.job_id.clone(),
+                    Instant::now() + live_retry_delay(&error),
+                );
+                return Ok(());
+            }
+            Err(_) => {
+                let mut next = runtime.state.clone();
+                next.fail_lifecycle_delivery(&job.job_id)?;
+                runtime.commit(next)?;
+                self.lifecycle_retry_after.remove(&job.job_id);
+                return Ok(());
+            }
+        };
+        let Some(provider_message_id) = receipt.provider_message_id else {
+            self.lifecycle_retry_after.insert(
+                job.job_id.clone(),
+                Instant::now()
+                    + live_retry_delay(&radio_error(
+                        RadioErrorCode::ProviderUnavailable,
+                        true,
+                        "Slack lifecycle presentation has no message identity",
+                    )),
+            );
+            return Ok(());
+        };
+        let mut next = runtime.state.clone();
+        next.complete_lifecycle_delivery(&job.job_id, provider_message_id)?;
+        runtime.commit(next)?;
+        self.lifecycle_retry_after.remove(&job.job_id);
+        Ok(())
+    }
+
+    fn suspend_environment_services(&mut self, state: &HubState, environment_id: &RadioId) {
+        let attachment_ids = state
+            .provider_attachments()
+            .filter(|attachment| &attachment.environment_id == environment_id)
+            .map(|attachment| attachment.provider_attachment_id.clone())
+            .collect::<Vec<_>>();
+        for attachment_id in attachment_ids {
+            self.services.remove(&attachment_id);
+            self.retry_after.remove(&attachment_id);
+        }
     }
 
     fn ensure_persisted_services(&mut self, runtime: &mut HubRuntime, config: &HubConfig) {
@@ -1566,6 +1967,141 @@ impl HubLiveSlack {
             }
         }
     }
+}
+
+#[cfg(unix)]
+fn should_retry_lifecycle_receipt(
+    outcome: RuntimeControllerOutcome,
+    retryable: Option<bool>,
+    controller_cycles: u8,
+) -> bool {
+    matches!(
+        outcome,
+        RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain
+    ) && retryable == Some(true)
+        && controller_cycles < MAX_HUB_LIFECYCLE_CYCLES
+}
+
+#[cfg(unix)]
+fn new_hub_lifecycle_job(
+    project: &HubProjectRoute,
+    profile: &HubLifecycleProfile,
+    delivery: &SlackHubLifecycleDelivery,
+) -> HubLifecycleJob {
+    HubLifecycleJob {
+        job_id: delivery.job_id.clone(),
+        project_id: project.project_id.clone(),
+        provider_thread_id: delivery.provider_thread_id.clone(),
+        content_digest: delivery.content_digest.clone(),
+        action: delivery.action,
+        runtime_id: profile.runtime_id.clone(),
+        environment_id: profile.primary_environment_id.clone(),
+        profile_generation: profile.profile_generation,
+        expected_environment_generation: None,
+        controller_cycles: 0,
+        result: None,
+        delivery_attempts: 0,
+        delivery_unknown: false,
+        provider_message_id: None,
+    }
+}
+
+#[cfg(unix)]
+fn persist_lifecycle_result(
+    runtime: &mut HubRuntime,
+    job: &HubLifecycleJob,
+    result: HubLifecycleResult,
+) -> Result<(), RadioError> {
+    let mut next = runtime.state.clone();
+    next.complete_lifecycle_controller(&job.job_id, result)?;
+    runtime.commit(next)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn lifecycle_presentation(
+    state: &HubState,
+    job: &HubLifecycleJob,
+) -> Result<ProviderOutboundEnvelope, RadioError> {
+    let project = state.project(&job.project_id).ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::Binding,
+            false,
+            "lifecycle project is unavailable",
+        )
+    })?;
+    let registration = state
+        .provider(&project.provider_registration_id)
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "lifecycle provider is unavailable",
+            )
+        })?;
+    let (text, succeeded) = match job.result.as_ref() {
+        Some(HubLifecycleResult::Controller { outcome }) => match outcome {
+            RuntimeControllerOutcome::Launched => (
+                "Primary environment compute launched and is recovering its agent session.",
+                true,
+            ),
+            RuntimeControllerOutcome::StoppedRetained => (
+                "Primary environment compute stopped; workspace and Codex state were retained.",
+                true,
+            ),
+            RuntimeControllerOutcome::Restarted => (
+                "Primary environment compute restarted and is recovering its agent session.",
+                true,
+            ),
+            RuntimeControllerOutcome::Observed
+            | RuntimeControllerOutcome::Failed
+            | RuntimeControllerOutcome::Uncertain => {
+                ("Primary environment lifecycle operation failed.", false)
+            }
+        },
+        Some(HubLifecycleResult::ClientFailure { .. }) => (
+            "Remote environment lifecycle control is unavailable.",
+            false,
+        ),
+        None => {
+            return Err(radio_error(
+                RadioErrorCode::InvalidState,
+                false,
+                "lifecycle result is not ready",
+            ));
+        }
+    };
+    let presentation = if succeeded {
+        OutboundPresentation::Receipt {
+            text: BoundedText::new(text)?,
+        }
+    } else {
+        OutboundPresentation::Rejection {
+            text: BoundedText::new(text)?,
+        }
+    };
+    let provider = ProviderIdentity::slack(
+        registration.installation_id.clone(),
+        registration.tenant_id.clone(),
+        registration.application_id.clone(),
+    );
+    ProviderOutboundEnvelope::new(
+        job.derived_id("presentation")?,
+        job.job_id.clone(),
+        None,
+        job.derived_id("correlation")?,
+        ProviderConversation::private(
+            provider,
+            project.conversation_id.clone(),
+            job.provider_thread_id.clone(),
+        ),
+        presentation,
+        if succeeded {
+            NotificationHint::Normal
+        } else {
+            NotificationHint::Attention
+        },
+    )
 }
 
 #[cfg(unix)]
@@ -1781,6 +2317,12 @@ impl HubRuntime {
             secrets: HubSecretStore(config.secrets_root.clone()),
             ssh_credentials,
         })
+    }
+
+    fn commit(&mut self, next: HubState) -> Result<(), RadioError> {
+        self.store.write(&next)?;
+        self.state = next;
+        Ok(())
     }
 
     fn status(&self) -> Result<HubStatus, HubRuntimeError> {
@@ -2433,6 +2975,35 @@ mod tests {
 
     fn credentials() -> Vec<u8> {
         br#"{"credentialRef":"slack-credential","appToken":"xapp-1234567890123456","botToken":"xoxb-1234567890123456"}"#.to_vec()
+    }
+
+    #[test]
+    fn retryable_controller_receipts_consume_a_bounded_controller_cycle() {
+        assert!(should_retry_lifecycle_receipt(
+            RuntimeControllerOutcome::Failed,
+            Some(true),
+            MAX_HUB_LIFECYCLE_CYCLES - 1,
+        ));
+        assert!(should_retry_lifecycle_receipt(
+            RuntimeControllerOutcome::Uncertain,
+            Some(true),
+            1,
+        ));
+        assert!(!should_retry_lifecycle_receipt(
+            RuntimeControllerOutcome::Failed,
+            Some(true),
+            MAX_HUB_LIFECYCLE_CYCLES,
+        ));
+        assert!(!should_retry_lifecycle_receipt(
+            RuntimeControllerOutcome::Failed,
+            Some(false),
+            1,
+        ));
+        assert!(!should_retry_lifecycle_receipt(
+            RuntimeControllerOutcome::Restarted,
+            None,
+            1,
+        ));
     }
 
     fn provider() -> HubProviderRegistration {

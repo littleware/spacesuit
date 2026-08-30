@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    ActionSource, BoundedText, InboundAction, InboundAttachment, RadioError, RadioErrorCode,
-    RadioId,
+    ActionSource, BoundedText, HubLifecycleAction, InboundAction, InboundAttachment, RadioError,
+    RadioErrorCode, RadioId,
 };
 
 pub const APP_TOKEN_SCOPES: [&str; 1] = ["connections:write"];
@@ -52,18 +52,7 @@ pub fn parse_slack_message(
     bound_bot_user_id: &RadioId,
     attachments: Vec<InboundAttachment>,
 ) -> Result<(ActionSource, InboundAction), RadioError> {
-    let without_leading_space =
-        text.trim_start_matches(|character: char| character.is_ascii_whitespace());
-    let mention = format!("<@{}>", bound_bot_user_id.as_str());
-
-    if let Some(after_mention) = without_leading_space.strip_prefix(&mention) {
-        if !after_mention
-            .chars()
-            .next()
-            .is_some_and(|character| character.is_ascii_whitespace())
-        {
-            return Err(malformed_control());
-        }
+    if let Some(command) = leading_control(text, bound_bot_user_id)? {
         if !attachments.is_empty() {
             return Err(RadioError::new(
                 RadioErrorCode::Malformed,
@@ -71,7 +60,6 @@ pub fn parse_slack_message(
                 "Slack controls cannot carry attachments",
             ));
         }
-        let command = after_mention.trim_matches(|character: char| character.is_ascii_whitespace());
         return parse_control(command).map(|action| (ActionSource::LeadingAppMention, action));
     }
 
@@ -87,6 +75,34 @@ pub fn parse_slack_message(
     InboundAction::message(text, attachments).map(|action| (ActionSource::OrdinaryMessage, action))
 }
 
+/// Recognize only the three Hub-owned environment lifecycle controls. Other
+/// leading-mention controls are deliberately left for the existing Codex
+/// thread parser. Provider identity and project authority are validated by the
+/// adapter and Hub before this parser is called.
+pub fn parse_slack_hub_lifecycle(
+    text: &str,
+    bound_bot_user_id: &RadioId,
+    has_attachments: bool,
+) -> Result<Option<HubLifecycleAction>, RadioError> {
+    let Some(command) = leading_control(text, bound_bot_user_id)? else {
+        return Ok(None);
+    };
+    let action = match command {
+        "launch" => HubLifecycleAction::Launch,
+        "stop" => HubLifecycleAction::Stop,
+        "restart" => HubLifecycleAction::Restart,
+        _ => return Ok(None),
+    };
+    if has_attachments {
+        return Err(RadioError::new(
+            RadioErrorCode::Malformed,
+            false,
+            "Slack lifecycle controls cannot carry attachments",
+        ));
+    }
+    Ok(Some(action))
+}
+
 /// Select an ordinary attachment-bearing message without fabricating a
 /// staged descriptor. An exact leading control mention remains closed because
 /// controls never accept files.
@@ -95,10 +111,9 @@ pub fn parse_slack_attachment_text(
     text: &str,
     bound_bot_user_id: &RadioId,
 ) -> Result<(ActionSource, Option<BoundedText>), RadioError> {
-    let without_leading_space =
-        text.trim_start_matches(|character: char| character.is_ascii_whitespace());
-    let mention = format!("<@{}>", bound_bot_user_id.as_str());
-    if without_leading_space.starts_with(&mention) || event_kind == SlackEventKind::AppMention {
+    if leading_control(text, bound_bot_user_id)?.is_some()
+        || event_kind == SlackEventKind::AppMention
+    {
         return Err(RadioError::new(
             RadioErrorCode::Malformed,
             false,
@@ -111,6 +126,27 @@ pub fn parse_slack_attachment_text(
         Some(BoundedText::new(text.to_owned())?)
     };
     Ok((ActionSource::OrdinaryMessage, text))
+}
+
+fn leading_control<'a>(
+    text: &'a str,
+    bound_bot_user_id: &RadioId,
+) -> Result<Option<&'a str>, RadioError> {
+    let text = text.trim_start_matches(|character: char| character.is_ascii_whitespace());
+    let mention = format!("<@{}>", bound_bot_user_id.as_str());
+    let Some(command) = text.strip_prefix(&mention) else {
+        return Ok(None);
+    };
+    if !command
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_whitespace())
+    {
+        return Err(malformed_control());
+    }
+    Ok(Some(command.trim_matches(|character: char| {
+        character.is_ascii_whitespace()
+    })))
 }
 
 fn parse_control(command: &str) -> Result<InboundAction, RadioError> {
@@ -227,9 +263,10 @@ pub fn escape_slack_text(input: &str) -> String {
 mod tests {
     use super::{
         APP_TOKEN_SCOPES, BOT_TOKEN_SCOPES, SlackEventKind, escape_slack_text,
-        parse_slack_attachment_text, parse_slack_message, validate_slack_scopes,
+        parse_slack_attachment_text, parse_slack_hub_lifecycle, parse_slack_message,
+        validate_slack_scopes,
     };
-    use crate::{ActionSource, InboundAction, RadioErrorCode, RadioId};
+    use crate::{ActionSource, HubLifecycleAction, InboundAction, RadioErrorCode, RadioId};
 
     fn bot() -> RadioId {
         RadioId::new("B012345").unwrap()
@@ -282,6 +319,20 @@ mod tests {
         .unwrap();
         assert_eq!(source, ActionSource::OrdinaryMessage);
         assert!(matches!(action, InboundAction::Message { .. }));
+    }
+
+    #[test]
+    fn hub_lifecycle_grammar_is_exact_and_attachment_free() {
+        assert_eq!(
+            parse_slack_hub_lifecycle(" <@B012345> restart ", &bot(), false,).unwrap(),
+            Some(HubLifecycleAction::Restart)
+        );
+        assert!(
+            parse_slack_hub_lifecycle("<@B012345> restart now", &bot(), false,)
+                .unwrap()
+                .is_none()
+        );
+        assert!(parse_slack_hub_lifecycle("<@B012345> stop", &bot(), true,).is_err());
     }
 
     #[test]

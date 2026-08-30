@@ -7,13 +7,25 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use spacesuit_agent_session::decode_strict_json;
-use spacesuit_core::configuration::{Digest, canonical_json_bytes};
+use spacesuit_core::{
+    configuration::{Digest, canonical_json_bytes},
+    host_control::Id as HostControlId,
+    runtime_control::{
+        RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation, RuntimeControllerOutcome,
+        RuntimeControllerRequest,
+    },
+};
 
-use crate::{AcceptedDriverCompatibility, RadioError, RadioErrorCode, RadioId, ThreadLifecycle};
+use crate::{
+    AcceptedDriverCompatibility, RadioError, RadioErrorCode, RadioId,
+    RuntimeControllerClientErrorCode, ThreadLifecycle,
+};
 
 pub const HUB_STATE_VERSION: &str = "1.0.0";
 pub const MAX_HUB_EVENT_DEDUP: usize = 4_096;
 pub const MAX_HUB_OUTBOX_METADATA: usize = 1_024;
+pub const MAX_HUB_LIFECYCLE_JOBS: usize = 256;
+pub const MAX_HUB_LIFECYCLE_CYCLES: u8 = 3;
 const MAX_PROJECTS: usize = 64;
 const MAX_PROVIDERS: usize = 8;
 const MAX_ENVIRONMENTS: usize = 256;
@@ -181,6 +193,138 @@ pub struct HubOutboxMetadata {
     pub delivery_unknown: bool,
 }
 
+/// The only environment lifecycle operations accepted from a provider. Each
+/// action targets the registered primary environment; no provider-supplied
+/// runtime option crosses this boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HubLifecycleAction {
+    Launch,
+    Stop,
+    Restart,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum HubLifecycleResult {
+    Controller {
+        outcome: RuntimeControllerOutcome,
+    },
+    ClientFailure {
+        failure: RuntimeControllerClientErrorCode,
+    },
+}
+
+/// One bounded Hub-owned provider-to-Controller operation. It contains only
+/// normalized route identities, fixed lifecycle intent, controller receipts,
+/// and delivery bookkeeping; provider text and engine options are excluded.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubLifecycleJob {
+    pub job_id: RadioId,
+    pub project_id: RadioId,
+    pub provider_thread_id: RadioId,
+    pub content_digest: Digest,
+    pub action: HubLifecycleAction,
+    pub runtime_id: RadioId,
+    pub environment_id: RadioId,
+    pub profile_generation: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_environment_generation: Option<u64>,
+    pub controller_cycles: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<HubLifecycleResult>,
+    pub delivery_attempts: u32,
+    pub delivery_unknown: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_message_id: Option<RadioId>,
+}
+
+impl HubLifecycleJob {
+    #[must_use]
+    pub fn presentation_pending(&self) -> bool {
+        self.result.is_some()
+            && self.provider_message_id.is_none()
+            && (self.delivery_attempts == 0 || self.delivery_unknown)
+    }
+
+    #[must_use]
+    pub fn presentation_terminal(&self) -> bool {
+        self.result.is_some() && !self.presentation_pending()
+    }
+
+    pub fn observe_request(&self) -> Result<RuntimeControllerRequest, RadioError> {
+        Ok(RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: RuntimeControllerOperation::ObserveEnvironment,
+            runtime_id: host_id(&self.runtime_id)?,
+            project_id: None,
+            environment_id: host_id(&self.environment_id)?,
+            profile_generation: None,
+            expected_environment_generation: None,
+            idempotency_key: host_id(&self.derived_id("observe")?)?,
+            approved_ref: None,
+            resources: None,
+            retain_state: None,
+        })
+    }
+
+    pub fn mutation_request(&self) -> Result<RuntimeControllerRequest, RadioError> {
+        let (operation, retain_state) = match self.action {
+            HubLifecycleAction::Launch => (
+                RuntimeControllerOperation::LaunchRegisteredEnvironment,
+                None,
+            ),
+            HubLifecycleAction::Stop => (RuntimeControllerOperation::StopEnvironment, Some(true)),
+            HubLifecycleAction::Restart => (RuntimeControllerOperation::RestartEnvironment, None),
+        };
+        let request = RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation,
+            runtime_id: host_id(&self.runtime_id)?,
+            project_id: Some(host_id(&self.project_id)?),
+            environment_id: host_id(&self.environment_id)?,
+            profile_generation: Some(self.profile_generation),
+            expected_environment_generation: self.expected_environment_generation,
+            idempotency_key: host_id(&self.derived_id("mutate")?)?,
+            approved_ref: None,
+            resources: None,
+            retain_state,
+        };
+        request.validate().map_err(|_| {
+            error(
+                RadioErrorCode::InvalidState,
+                "lifecycle mutation is incomplete",
+            )
+        })?;
+        Ok(request)
+    }
+
+    pub fn derived_id(&self, purpose: &'static str) -> Result<RadioId, RadioError> {
+        let digest = Digest::of_json(&serde_json::json!({
+            "kind": "spacesuit-hub-lifecycle-v1",
+            "purpose": purpose,
+            "jobId": &self.job_id,
+        }))
+        .map_err(|_| {
+            error(
+                RadioErrorCode::Integrity,
+                "lifecycle identity is not canonical",
+            )
+        })?;
+        RadioId::new(format!("hub-{purpose}:{}", &digest.as_str()[7..]))
+    }
+}
+
+fn host_id(value: &RadioId) -> Result<HostControlId, RadioError> {
+    HostControlId::new(value.as_str().to_owned()).map_err(|_| {
+        error(
+            RadioErrorCode::InvalidState,
+            "lifecycle identity is incompatible",
+        )
+    })
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct EventReceipt {
@@ -200,10 +344,14 @@ pub struct HubState {
     #[serde(default)]
     lifecycle_profiles: BTreeMap<RadioId, HubLifecycleProfile>,
     environments: BTreeMap<RadioId, HubEnvironmentRoute>,
+    #[serde(default)]
+    unavailable_environments: BTreeSet<RadioId>,
     threads: BTreeMap<RadioId, HubThreadRoute>,
     attachments: BTreeMap<RadioId, HubProviderAttachment>,
     event_dedup: VecDeque<EventReceipt>,
     outbox: BTreeMap<RadioId, HubOutboxMetadata>,
+    #[serde(default)]
+    lifecycle_jobs: VecDeque<HubLifecycleJob>,
 }
 
 impl Default for HubState {
@@ -222,10 +370,12 @@ impl HubState {
             projects: BTreeMap::new(),
             lifecycle_profiles: BTreeMap::new(),
             environments: BTreeMap::new(),
+            unavailable_environments: BTreeSet::new(),
             threads: BTreeMap::new(),
             attachments: BTreeMap::new(),
             event_dedup: VecDeque::new(),
             outbox: BTreeMap::new(),
+            lifecycle_jobs: VecDeque::new(),
         }
     }
 
@@ -327,12 +477,18 @@ impl HubState {
                     .get(&item.provider_attachment_id)
                     .is_some_and(|route| &route.project_id == project_id)
             })
+            || self
+                .lifecycle_jobs
+                .iter()
+                .any(|job| &job.project_id == project_id && !job.presentation_terminal())
         {
             return Err(error(
                 RadioErrorCode::Conflict,
                 "project still owns routes or delivery state",
             ));
         }
+        self.lifecycle_jobs
+            .retain(|job| &job.project_id != project_id || !job.presentation_terminal());
         self.lifecycle_profiles.remove(project_id);
         self.projects.remove(project_id);
         Ok(())
@@ -854,6 +1010,28 @@ impl HubState {
     }
 
     #[must_use]
+    pub fn environment_ready(&self, id: &RadioId) -> bool {
+        self.environments.contains_key(id) && !self.unavailable_environments.contains(id)
+    }
+
+    pub fn set_environment_ready(
+        &mut self,
+        project_id: &RadioId,
+        environment_id: &RadioId,
+        ready: bool,
+    ) -> Result<bool, RadioError> {
+        self.environments
+            .get(environment_id)
+            .filter(|environment| &environment.project_id == project_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "environment route is missing"))?;
+        Ok(if ready {
+            self.unavailable_environments.remove(environment_id)
+        } else {
+            self.unavailable_environments.insert(environment_id.clone())
+        })
+    }
+
+    #[must_use]
     pub fn lifecycle_profile(&self, project_id: &RadioId) -> Option<&HubLifecycleProfile> {
         self.lifecycle_profiles.get(project_id)
     }
@@ -904,6 +1082,15 @@ impl HubState {
 
     pub fn pending_outbound(&self) -> impl Iterator<Item = &HubOutboxMetadata> {
         self.outbox.values()
+    }
+
+    pub fn lifecycle_jobs(&self) -> impl Iterator<Item = &HubLifecycleJob> {
+        self.lifecycle_jobs.iter()
+    }
+
+    #[must_use]
+    pub fn lifecycle_job(&self, job_id: &RadioId) -> Option<&HubLifecycleJob> {
+        self.lifecycle_jobs.iter().find(|job| &job.job_id == job_id)
     }
 
     #[must_use]
@@ -973,6 +1160,222 @@ impl HubState {
             content_digest,
         });
         Ok(true)
+    }
+
+    /// Durably accept one exact Hub-owned lifecycle operation. Exact provider
+    /// redelivery is idempotent; identity reuse with changed content is not.
+    pub fn accept_lifecycle_job(&mut self, job: HubLifecycleJob) -> Result<bool, RadioError> {
+        if let Some(old) = self
+            .lifecycle_jobs
+            .iter()
+            .find(|old| old.job_id == job.job_id)
+        {
+            return if same_lifecycle_ingress(old, &job) {
+                Ok(false)
+            } else {
+                Err(error(
+                    RadioErrorCode::Conflict,
+                    "lifecycle event identity was reused",
+                ))
+            };
+        }
+        self.validate_new_lifecycle_job(&job)?;
+        if self.lifecycle_jobs.len() == MAX_HUB_LIFECYCLE_JOBS {
+            let delivered = self
+                .lifecycle_jobs
+                .iter()
+                .position(HubLifecycleJob::presentation_terminal)
+                .ok_or_else(|| {
+                    error(
+                        RadioErrorCode::QueueFull,
+                        "lifecycle operation bound is full",
+                    )
+                })?;
+            self.lifecycle_jobs.remove(delivered);
+        }
+        if self.environments.contains_key(&job.environment_id) {
+            self.unavailable_environments
+                .insert(job.environment_id.clone());
+        }
+        self.lifecycle_jobs.push_back(job);
+        Ok(true)
+    }
+
+    /// Persist the observed generation before the first stop/restart mutation.
+    /// Replays must use exactly this generation and the derived idempotency key.
+    pub fn prepare_lifecycle_generation(
+        &mut self,
+        job_id: &RadioId,
+        generation: u64,
+    ) -> Result<bool, RadioError> {
+        if generation == 0 {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "lifecycle environment generation is invalid",
+            ));
+        }
+        let job = self.lifecycle_job_mut(job_id)?;
+        if job.action == HubLifecycleAction::Launch || job.result.is_some() {
+            return Err(error(
+                RadioErrorCode::InvalidState,
+                "lifecycle generation is not expected",
+            ));
+        }
+        if let Some(old) = job.expected_environment_generation {
+            return if old == generation {
+                Ok(false)
+            } else {
+                Err(error(
+                    RadioErrorCode::Conflict,
+                    "lifecycle environment generation changed",
+                ))
+            };
+        }
+        job.expected_environment_generation = Some(generation);
+        Ok(true)
+    }
+
+    pub fn record_lifecycle_controller_cycle(
+        &mut self,
+        job_id: &RadioId,
+    ) -> Result<u8, RadioError> {
+        let job = self.lifecycle_job_mut(job_id)?;
+        if job.result.is_some() {
+            return Ok(job.controller_cycles);
+        }
+        if job.controller_cycles == MAX_HUB_LIFECYCLE_CYCLES {
+            return Err(error(
+                RadioErrorCode::InvalidState,
+                "lifecycle controller cycle is not allowed",
+            ));
+        }
+        job.controller_cycles += 1;
+        Ok(job.controller_cycles)
+    }
+
+    pub fn complete_lifecycle_controller(
+        &mut self,
+        job_id: &RadioId,
+        result: HubLifecycleResult,
+    ) -> Result<(), RadioError> {
+        let job = self.lifecycle_job_mut(job_id)?;
+        if let Some(old) = &job.result {
+            return if old == &result {
+                Ok(())
+            } else {
+                Err(error(
+                    RadioErrorCode::Conflict,
+                    "lifecycle controller result changed",
+                ))
+            };
+        }
+        if !lifecycle_result_matches(job, &result) {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "lifecycle controller result is crossed",
+            ));
+        }
+        job.result = Some(result);
+        Ok(())
+    }
+
+    pub fn record_lifecycle_delivery_attempt(
+        &mut self,
+        job_id: &RadioId,
+        delivery_unknown: bool,
+    ) -> Result<(), RadioError> {
+        let job = self.lifecycle_job_mut(job_id)?;
+        if job.result.is_none() || job.provider_message_id.is_some() {
+            return Err(error(
+                RadioErrorCode::InvalidState,
+                "lifecycle presentation is not pending",
+            ));
+        }
+        job.delivery_attempts = job.delivery_attempts.checked_add(1).ok_or_else(|| {
+            error(
+                RadioErrorCode::Conflict,
+                "lifecycle delivery attempt count overflowed",
+            )
+        })?;
+        job.delivery_unknown = delivery_unknown;
+        Ok(())
+    }
+
+    pub fn complete_lifecycle_delivery(
+        &mut self,
+        job_id: &RadioId,
+        provider_message_id: RadioId,
+    ) -> Result<(), RadioError> {
+        let job = self.lifecycle_job_mut(job_id)?;
+        if job.result.is_none() || job.delivery_attempts == 0 {
+            return Err(error(
+                RadioErrorCode::InvalidState,
+                "lifecycle presentation has not been attempted",
+            ));
+        }
+        if let Some(old) = &job.provider_message_id {
+            return if old == &provider_message_id {
+                Ok(())
+            } else {
+                Err(error(
+                    RadioErrorCode::Conflict,
+                    "lifecycle provider message identity changed",
+                ))
+            };
+        }
+        job.provider_message_id = Some(provider_message_id);
+        job.delivery_unknown = false;
+        Ok(())
+    }
+
+    /// Record a provider-declared permanent presentation failure. The
+    /// deterministic presentation identity remains in the bounded job log for
+    /// exact ingress deduplication, but it no longer blocks later work.
+    pub fn fail_lifecycle_delivery(&mut self, job_id: &RadioId) -> Result<(), RadioError> {
+        let job = self.lifecycle_job_mut(job_id)?;
+        if job.result.is_none() || job.provider_message_id.is_some() || job.delivery_attempts == 0 {
+            return Err(error(
+                RadioErrorCode::InvalidState,
+                "lifecycle presentation failure is not pending",
+            ));
+        }
+        job.delivery_unknown = false;
+        Ok(())
+    }
+
+    fn lifecycle_job_mut(&mut self, job_id: &RadioId) -> Result<&mut HubLifecycleJob, RadioError> {
+        self.lifecycle_jobs
+            .iter_mut()
+            .find(|job| &job.job_id == job_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "lifecycle job is missing"))
+    }
+
+    fn validate_new_lifecycle_job(&self, job: &HubLifecycleJob) -> Result<(), RadioError> {
+        let _project = self.projects.get(&job.project_id).ok_or_else(|| {
+            error(
+                RadioErrorCode::Binding,
+                "lifecycle project is not registered",
+            )
+        })?;
+        let profile = self.lifecycle_profiles.get(&job.project_id);
+        if profile.is_none_or(|profile| {
+            profile.runtime_id != job.runtime_id
+                || profile.primary_environment_id != job.environment_id
+                || profile.profile_generation != job.profile_generation
+        }) || job.profile_generation == 0
+            || job.expected_environment_generation.is_some()
+            || job.controller_cycles != 0
+            || job.result.is_some()
+            || job.delivery_attempts != 0
+            || job.delivery_unknown
+            || job.provider_message_id.is_some()
+        {
+            return Err(error(
+                RadioErrorCode::Authority,
+                "lifecycle job is outside its registered route",
+            ));
+        }
+        Ok(())
     }
 
     pub fn queue_outbound(&mut self, item: HubOutboxMetadata) -> Result<(), RadioError> {
@@ -1073,10 +1476,12 @@ impl HubState {
             || self.projects.len() > MAX_PROJECTS
             || self.lifecycle_profiles.len() > MAX_PROJECTS
             || self.environments.len() > MAX_ENVIRONMENTS
+            || self.unavailable_environments.len() > self.environments.len()
             || self.threads.len() > MAX_THREADS
             || self.attachments.len() > MAX_ATTACHMENTS
             || self.event_dedup.len() > MAX_HUB_EVENT_DEDUP
             || self.outbox.len() > MAX_HUB_OUTBOX_METADATA
+            || self.lifecycle_jobs.len() > MAX_HUB_LIFECYCLE_JOBS
             || self
                 .providers
                 .iter()
@@ -1119,6 +1524,10 @@ impl HubState {
                     || !self.projects.contains_key(&route.project_id)
             })
             || environment_routes_collide(self.environments.values())
+            || self
+                .unavailable_environments
+                .iter()
+                .any(|id| !self.environments.contains_key(id))
             || self.threads.iter().any(|(id, route)| {
                 id != &route.codex_thread_id
                     || route.route_generation == 0
@@ -1154,7 +1563,12 @@ impl HubState {
                         .is_none_or(|attachment| {
                             !matches!(attachment.target, HubAttachmentTarget::Attached { .. })
                         })
-            });
+            })
+            || self
+                .lifecycle_jobs
+                .iter()
+                .any(|job| !lifecycle_job_matches(self, job))
+            || lifecycle_jobs_collide(&self.lifecycle_jobs);
         if invalid {
             Err(error(
                 RadioErrorCode::Integrity,
@@ -1276,6 +1690,74 @@ fn event_receipts_collide(receipts: &VecDeque<EventReceipt>) -> bool {
             &receipt.event_id,
         ))
     })
+}
+
+fn same_lifecycle_ingress(left: &HubLifecycleJob, right: &HubLifecycleJob) -> bool {
+    left.job_id == right.job_id
+        && left.project_id == right.project_id
+        && left.provider_thread_id == right.provider_thread_id
+        && left.content_digest == right.content_digest
+        && left.action == right.action
+        && left.runtime_id == right.runtime_id
+        && left.environment_id == right.environment_id
+        && left.profile_generation == right.profile_generation
+}
+
+fn lifecycle_job_matches(state: &HubState, job: &HubLifecycleJob) -> bool {
+    let Some(profile) = state.lifecycle_profiles.get(&job.project_id) else {
+        return false;
+    };
+    if !state.projects.contains_key(&job.project_id)
+        || profile.runtime_id != job.runtime_id
+        || profile.primary_environment_id != job.environment_id
+        || job.profile_generation > profile.profile_generation
+        || job.profile_generation == 0
+        || job.controller_cycles > MAX_HUB_LIFECYCLE_CYCLES
+        || (job.result.is_none()
+            && state.environments.contains_key(&job.environment_id)
+            && !state.unavailable_environments.contains(&job.environment_id))
+        || (job.action == HubLifecycleAction::Launch
+            && job.expected_environment_generation.is_some())
+        || (job.result.is_none()
+            && (job.delivery_attempts != 0
+                || job.delivery_unknown
+                || job.provider_message_id.is_some()))
+        || (job.delivery_unknown && job.delivery_attempts == 0)
+        || (job.provider_message_id.is_some()
+            && (job.result.is_none() || job.delivery_attempts == 0 || job.delivery_unknown))
+    {
+        return false;
+    }
+    job.result
+        .as_ref()
+        .is_none_or(|result| lifecycle_result_matches(job, result))
+}
+
+fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) -> bool {
+    match result {
+        HubLifecycleResult::Controller { outcome } => matches!(
+            (job.action, outcome),
+            (
+                HubLifecycleAction::Launch,
+                RuntimeControllerOutcome::Launched
+            ) | (
+                HubLifecycleAction::Stop,
+                RuntimeControllerOutcome::StoppedRetained
+            ) | (
+                HubLifecycleAction::Restart,
+                RuntimeControllerOutcome::Restarted
+            ) | (
+                _,
+                RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain
+            )
+        ),
+        HubLifecycleResult::ClientFailure { .. } => true,
+    }
+}
+
+fn lifecycle_jobs_collide(jobs: &VecDeque<HubLifecycleJob>) -> bool {
+    let mut job_ids = BTreeSet::new();
+    jobs.iter().any(|job| !job_ids.insert(&job.job_id))
 }
 
 #[derive(Debug)]
@@ -1530,6 +2012,35 @@ mod tests {
         }
     }
 
+    fn lifecycle_job(action: HubLifecycleAction) -> HubLifecycleJob {
+        HubLifecycleJob {
+            job_id: id("lifecycle-job-1"),
+            project_id: id("p1"),
+            provider_thread_id: id("provider-thread-1"),
+            content_digest: Digest::of_text("restart"),
+            action,
+            runtime_id: id("local-runtime"),
+            environment_id: id("environment-p1"),
+            profile_generation: 1,
+            expected_environment_generation: None,
+            controller_cycles: 0,
+            result: None,
+            delivery_attempts: 0,
+            delivery_unknown: false,
+            provider_message_id: None,
+        }
+    }
+
+    fn lifecycle_state() -> HubState {
+        let mut state = HubState::new();
+        state.register_provider(provider()).unwrap();
+        state.register_project(project("p1")).unwrap();
+        state
+            .register_lifecycle_profile(None, lifecycle_profile("p1", 1))
+            .unwrap();
+        state
+    }
+
     fn reservation(name: &str, project: &str, environment: &str) -> HubProviderAttachment {
         HubProviderAttachment {
             provider_attachment_id: id(name),
@@ -1629,6 +2140,149 @@ mod tests {
                 .code,
             RadioErrorCode::Conflict
         );
+    }
+
+    #[test]
+    fn lifecycle_redelivery_and_controller_cycles_are_durable_and_bounded() {
+        let mut state = lifecycle_state();
+        let ingress = lifecycle_job(HubLifecycleAction::Restart);
+        assert!(state.accept_lifecycle_job(ingress.clone()).unwrap());
+        assert_eq!(
+            state
+                .record_lifecycle_controller_cycle(&ingress.job_id)
+                .unwrap(),
+            1
+        );
+        assert!(!state.accept_lifecycle_job(ingress.clone()).unwrap());
+        assert_eq!(
+            state
+                .lifecycle_job(&ingress.job_id)
+                .unwrap()
+                .controller_cycles,
+            1
+        );
+        assert!(
+            state
+                .prepare_lifecycle_generation(&ingress.job_id, 7)
+                .unwrap()
+        );
+        let request = state
+            .lifecycle_job(&ingress.job_id)
+            .unwrap()
+            .mutation_request()
+            .unwrap();
+        assert_eq!(request.expected_environment_generation, Some(7));
+        assert_eq!(
+            request.operation,
+            RuntimeControllerOperation::RestartEnvironment
+        );
+        assert_eq!(
+            state
+                .record_lifecycle_controller_cycle(&ingress.job_id)
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            state
+                .record_lifecycle_controller_cycle(&ingress.job_id)
+                .unwrap(),
+            3
+        );
+        assert!(
+            state
+                .record_lifecycle_controller_cycle(&ingress.job_id)
+                .is_err()
+        );
+        state
+            .complete_lifecycle_controller(
+                &ingress.job_id,
+                HubLifecycleResult::ClientFailure {
+                    failure: RuntimeControllerClientErrorCode::Unavailable,
+                },
+            )
+            .unwrap();
+        assert!(!state.accept_lifecycle_job(ingress).unwrap());
+        assert_eq!(
+            state
+                .lifecycle_job(&id("lifecycle-job-1"))
+                .unwrap()
+                .controller_cycles,
+            3
+        );
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+    }
+
+    #[test]
+    fn lifecycle_acceptance_suppresses_the_exact_profile_environment() {
+        let mut state = lifecycle_state();
+        state
+            .bind_environment(None, environment("p1", "environment-p1", 1))
+            .unwrap();
+        assert!(
+            state
+                .accept_lifecycle_job(lifecycle_job(HubLifecycleAction::Stop))
+                .unwrap()
+        );
+        assert!(!state.environment_ready(&id("environment-p1")));
+        assert!(HubState::restore(&state.bytes().unwrap()).is_ok());
+
+        let mut crossed: serde_json::Value =
+            serde_json::from_slice(&state.bytes().unwrap()).unwrap();
+        crossed["lifecycleJobs"][0]["runtimeId"] = serde_json::json!("other-runtime");
+        assert_eq!(
+            HubState::restore(&serde_json::to_vec(&crossed).unwrap())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Integrity
+        );
+    }
+
+    #[test]
+    fn permanent_lifecycle_presentation_failure_is_terminal_and_collectable() {
+        let mut state = lifecycle_state();
+        let ingress = lifecycle_job(HubLifecycleAction::Launch);
+        state.accept_lifecycle_job(ingress.clone()).unwrap();
+        state
+            .complete_lifecycle_controller(
+                &ingress.job_id,
+                HubLifecycleResult::ClientFailure {
+                    failure: RuntimeControllerClientErrorCode::Unavailable,
+                },
+            )
+            .unwrap();
+        state
+            .record_lifecycle_delivery_attempt(&ingress.job_id, true)
+            .unwrap();
+        state.fail_lifecycle_delivery(&ingress.job_id).unwrap();
+        assert!(
+            state
+                .lifecycle_job(&ingress.job_id)
+                .unwrap()
+                .presentation_terminal()
+        );
+        assert!(!state.accept_lifecycle_job(ingress).unwrap());
+        state.detach_project(&id("p1")).unwrap();
+        assert!(state.lifecycle_job(&id("lifecycle-job-1")).is_none());
+    }
+
+    #[test]
+    fn lifecycle_availability_requires_explicit_recovery_after_rebind() {
+        let mut state = lifecycle_state();
+        state
+            .bind_environment(None, environment("p1", "environment-p1", 1))
+            .unwrap();
+        state
+            .set_environment_ready(&id("p1"), &id("environment-p1"), false)
+            .unwrap();
+        assert!(!state.environment_ready(&id("environment-p1")));
+        state
+            .bind_environment(Some(1), environment("p1", "environment-p1", 2))
+            .unwrap();
+        assert!(!state.environment_ready(&id("environment-p1")));
+        state
+            .set_environment_ready(&id("p1"), &id("environment-p1"), true)
+            .unwrap();
+        assert!(state.environment_ready(&id("environment-p1")));
     }
 
     #[test]

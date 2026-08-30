@@ -76,9 +76,11 @@ pub use hub::{
 pub use hub_ssh::{HubSshConnection, HubSshCredentialStore, HubSshReader, HubSshWriter};
 pub use hub_state::{
     HUB_STATE_VERSION, HubAttachmentTarget, HubEnvironmentRoute, HubEnvironmentSessionRoute,
-    HubLifecycleProfile, HubOutboxMetadata, HubProjectRoute, HubProviderAttachment,
-    HubProviderRegistration, HubRadioMode, HubState, HubStateStore, HubThreadRoute,
-    MAX_HUB_EVENT_DEDUP, MAX_HUB_OUTBOX_METADATA, ProjectNotificationPolicy,
+    HubLifecycleAction, HubLifecycleJob, HubLifecycleProfile, HubLifecycleResult,
+    HubOutboxMetadata, HubProjectRoute, HubProviderAttachment, HubProviderRegistration,
+    HubRadioMode, HubState, HubStateStore, HubThreadRoute, MAX_HUB_EVENT_DEDUP,
+    MAX_HUB_LIFECYCLE_CYCLES, MAX_HUB_LIFECYCLE_JOBS, MAX_HUB_OUTBOX_METADATA,
+    ProjectNotificationPolicy,
 };
 pub use lifecycle::{RadioUninstallInventory, RadioUninstallPreview, RadioUninstallScope};
 pub use result::{CollectedResultFile, ResultArtifactSource};
@@ -92,13 +94,14 @@ pub use service::{
 };
 pub use slack::{
     APP_TOKEN_SCOPES, BOT_TOKEN_SCOPES, SlackEventKind, escape_slack_text,
-    parse_slack_attachment_text, parse_slack_message, validate_slack_scopes,
+    parse_slack_attachment_text, parse_slack_hub_lifecycle, parse_slack_message,
+    validate_slack_scopes,
 };
 pub use slack_transport::{
     OsSlackCredentialStore, ProviderRouteCandidate, SlackAppHomeOpened, SlackAuthIdentity,
-    SlackConnection, SlackCredentialStore, SlackCredentials, SlackReceive, SlackRoutableDelivery,
-    SlackRouteReceive, SlackSocket, SlackSocketDelivery, SlackSocketFrame, SlackSocketPayloadKind,
-    SlackTransport,
+    SlackConnection, SlackCredentialStore, SlackCredentials, SlackHubLifecycleDelivery,
+    SlackReceive, SlackRoutableDelivery, SlackRouteReceive, SlackSocket, SlackSocketDelivery,
+    SlackSocketFrame, SlackSocketPayloadKind, SlackTransport,
 };
 pub use spool::{
     ContentKeyStore, EncryptedSpool, OsContentKeyStore, SpoolRecordIdentity, SpoolScope,

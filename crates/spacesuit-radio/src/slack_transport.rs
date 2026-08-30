@@ -21,13 +21,14 @@ use crate::contract::QuestionAnswer;
 use crate::mission_control::validate_slack_app_home;
 use crate::{
     APP_TOKEN_SCOPES, AcquiredAttachment, ActionSource, ApprovalDecision, AttachmentAcquisition,
-    AttachmentDestination, BOT_TOKEN_SCOPES, BoundedText, InboundAction, MediaClass,
-    NotificationHint, OpaqueRef, OutboundPresentation, ProviderAttachmentIntent,
+    AttachmentDestination, BOT_TOKEN_SCOPES, BoundedText, HubLifecycleAction, InboundAction,
+    MediaClass, NotificationHint, OpaqueRef, OutboundPresentation, ProviderAttachmentIntent,
     ProviderAttachmentMetadata, ProviderConversation, ProviderHistoryItem, ProviderInboundEnvelope,
     ProviderInteractiveQuestion, ProviderOutboundEnvelope, ProviderQuestionResponseMode,
     ProviderReconciliation, ProviderWatermark, RadioBinding, RadioError, RadioErrorCode, RadioId,
     RadioTimestamp, RemotePrincipal, ResultArtifactSource, SlackEventKind, escape_slack_text,
-    parse_slack_attachment_text, parse_slack_message, validate_slack_scopes,
+    parse_slack_attachment_text, parse_slack_hub_lifecycle, parse_slack_message,
+    validate_slack_scopes,
 };
 
 const SLACK_API_ROOT: &str = "https://slack.com/api";
@@ -347,6 +348,17 @@ impl ProviderRouteCandidate {
 pub struct SlackRoutableDelivery {
     candidate: ProviderRouteCandidate,
     delivery: SlackSocketDelivery,
+}
+
+/// A Hub-owned lifecycle control normalized after project/principal
+/// authorization and before any environment or Codex-thread route is selected.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SlackHubLifecycleDelivery {
+    pub delivery_id: RadioId,
+    pub job_id: RadioId,
+    pub provider_thread_id: RadioId,
+    pub content_digest: Digest,
+    pub action: HubLifecycleAction,
 }
 
 impl SlackRoutableDelivery {
@@ -1758,6 +1770,17 @@ impl SlackConnection {
         }
     }
 
+    /// Classify one already-authorized delivery as a Hub-owned lifecycle
+    /// control without constructing a Radio-core ingress envelope.
+    pub fn classify_hub_lifecycle(
+        &self,
+        routed: &SlackRoutableDelivery,
+    ) -> Result<Option<SlackHubLifecycleDelivery>, RadioError> {
+        routed
+            .delivery
+            .normalize_hub_lifecycle(&routed.candidate, &self.identity.bot_user_id)
+    }
+
     /// Normalize one route-selected delivery only after the Hub has supplied
     /// the exact authorized binding. `None` means the adapter consumed a
     /// controller-authored launcher after acknowledging it and opening its
@@ -2500,6 +2523,63 @@ impl SlackSocketDelivery {
         )
     }
 
+    fn normalize_hub_lifecycle(
+        &self,
+        candidate: &ProviderRouteCandidate,
+        bot_user_id: &RadioId,
+    ) -> Result<Option<SlackHubLifecycleDelivery>, RadioError> {
+        if self.kind != SlackSocketPayloadKind::EventsApi {
+            return Ok(None);
+        }
+        let event = self
+            .payload
+            .get("event")
+            .and_then(Value::as_object)
+            .ok_or_else(|| malformed_provider("Slack event payload is malformed"))?;
+        if event.contains_key("subtype") {
+            return Ok(None);
+        }
+        if !matches!(
+            event.get("type").and_then(Value::as_str),
+            Some("message" | "app_mention")
+        ) {
+            return Ok(None);
+        }
+        let text = event
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let has_attachments = event
+            .get("files")
+            .and_then(Value::as_array)
+            .is_some_and(|files| !files.is_empty());
+        let Some(action) = parse_slack_hub_lifecycle(text, bot_user_id, has_attachments)? else {
+            return Ok(None);
+        };
+        let message_id = json_id_value(&Value::Object(event.clone()), "ts")?;
+        let content_digest = Digest::of_json(&json!({
+            "messageId": &message_id,
+            "text": text,
+            "attachments": [],
+        }))
+        .map_err(|_| malformed_provider("Slack lifecycle intent cannot be canonicalized"))?;
+        let job_id = stable_slack_id(
+            "job",
+            &[
+                candidate.provider.installation_id.as_str(),
+                candidate.conversation_id.as_str(),
+                message_id.as_str(),
+            ],
+        )?;
+        Ok(Some(SlackHubLifecycleDelivery {
+            delivery_id: self.delivery_id.clone(),
+            job_id,
+            provider_thread_id: candidate.provider_thread_id.clone(),
+            content_digest,
+            action,
+        }))
+    }
+
     pub fn normalize_message(
         &self,
         binding: &RadioBinding,
@@ -3117,6 +3197,10 @@ fn render_message_requests_with_owner_notification(
         let mut request = json!({
             "channel": envelope.conversation.conversation_id.as_str(),
             "thread_ts": envelope.conversation.thread_id.as_str(),
+            "client_msg_id": deterministic_client_message_id(
+                &envelope.presentation_id,
+                index,
+            ),
             "text": request_text,
             "mrkdwn": provider_mentions_owner,
             "unfurl_links": false,
@@ -3655,6 +3739,37 @@ fn stable_slack_id(namespace: &str, components: &[&str]) -> Result<RadioId, Radi
     RadioId::new(format!("{namespace}:{}", &digest.as_str()[7..]))
 }
 
+fn deterministic_client_message_id(presentation_id: &RadioId, chunk_index: usize) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"spacesuit.slack-client-message/v1");
+    hasher.update([0]);
+    hasher.update(presentation_id.as_str().as_bytes());
+    hasher.update([0]);
+    hasher.update(chunk_index.to_be_bytes());
+    let mut digest = hasher.finalize();
+    digest[6] = (digest[6] & 0x0f) | 0x50;
+    digest[8] = (digest[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        digest[0],
+        digest[1],
+        digest[2],
+        digest[3],
+        digest[4],
+        digest[5],
+        digest[6],
+        digest[7],
+        digest[8],
+        digest[9],
+        digest[10],
+        digest[11],
+        digest[12],
+        digest[13],
+        digest[14],
+        digest[15],
+    )
+}
+
 fn json_id(value: &Value, pointer: &str) -> Result<RadioId, RadioError> {
     RadioId::new(
         value
@@ -3970,8 +4085,8 @@ mod tests {
         validate_http_status_code,
     };
     use crate::{
-        ApprovalDecision, BoundedText, ControllerLease, ControllerRole, InboundAction,
-        LocalBindingTarget, NotificationHint, OpaqueRef, OutboundPresentation,
+        ApprovalDecision, BoundedText, ControllerLease, ControllerRole, HubLifecycleAction,
+        InboundAction, LocalBindingTarget, NotificationHint, OpaqueRef, OutboundPresentation,
         ProviderConversation, ProviderHistoryItem, ProviderIdentity, ProviderInteractiveQuestion,
         ProviderOutboundEnvelope, ProviderQuestionResponseMode, ProviderReconciliation,
         RadioBinding, RadioErrorCode, RadioId, RadioTimestamp,
@@ -4122,6 +4237,45 @@ mod tests {
         assert!(!reply_candidate.is_new_root);
         assert_eq!(reply_candidate.provider_thread_id, id("1700000000.000001"));
         assert!(reply_candidate.matches(&binding()));
+    }
+
+    #[test]
+    fn lifecycle_control_is_classified_from_the_authorized_route_before_thread_ingress() {
+        let identity = super::SlackAuthIdentity {
+            team_id: id("T123"),
+            bot_user_id: id("B123"),
+            bot_id: id("BOT123"),
+        };
+        let frame = json!({
+            "type": "events_api",
+            "envelope_id": "delivery-lifecycle",
+            "payload": {
+                "api_app_id": "A123",
+                "team_id": "T123",
+                "event": {
+                    "type": "app_mention",
+                    "user": "U123",
+                    "channel": "C123",
+                    "thread_ts": "1700000000.000001",
+                    "ts": "1700000002.000003",
+                    "text": "<@B123> restart"
+                }
+            }
+        })
+        .to_string();
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&frame).unwrap() else {
+            panic!("expected a delivery");
+        };
+        let candidate = delivery
+            .route_candidate(&identity, &id("A123"))
+            .unwrap()
+            .unwrap();
+        let lifecycle = delivery
+            .normalize_hub_lifecycle(&candidate, &identity.bot_user_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(lifecycle.action, HubLifecycleAction::Restart);
+        assert_eq!(lifecycle.provider_thread_id, id("1700000000.000001"));
     }
 
     #[test]
@@ -4404,6 +4558,11 @@ mod tests {
                 .contains("@\u{200b}here")
         );
         assert_eq!(requests[0]["unfurl_links"], false);
+        assert_eq!(
+            requests[0]["client_msg_id"],
+            render_message_requests(&envelope).unwrap()[0]["client_msg_id"]
+        );
+        assert_ne!(requests[0]["client_msg_id"], requests[1]["client_msg_id"]);
     }
 
     #[test]
