@@ -377,6 +377,21 @@ impl DockerRuntimeBackend {
         })
     }
 
+    /// Open the backend inside the controller container. Resource ownership is
+    /// still bound to the exact logical host target, while Docker commands use
+    /// the mounted engine socket's local `default` context.
+    pub fn open_mounted_engine(
+        root: impl Into<PathBuf>,
+        target: DockerTarget,
+    ) -> Result<Self, HostControlError> {
+        let (store, state) = DockerBackendStore::open(root, target.clone())?;
+        Ok(Self {
+            store,
+            state,
+            provider: Box::new(DockerFoundationProvider::new_for_mounted_engine(target)),
+        })
+    }
+
     #[cfg(test)]
     fn open_with_provider(
         root: impl Into<PathBuf>,
@@ -826,6 +841,20 @@ impl DockerRuntimeControllerService {
         Ok(Self {
             controller: RuntimeController::open(root.join("controller"), runtime_id, quota)?,
             backend: DockerRuntimeBackend::open(root.join("docker"), target)?,
+        })
+    }
+
+    pub fn open_mounted_engine(
+        root: impl Into<PathBuf>,
+        runtime_id: Id,
+        quota: RuntimeControllerQuota,
+        target: DockerTarget,
+    ) -> Result<Self, HostControlError> {
+        let root = root.into();
+        ensure_private_directory(&root)?;
+        Ok(Self {
+            controller: RuntimeController::open(root.join("controller"), runtime_id, quota)?,
+            backend: DockerRuntimeBackend::open_mounted_engine(root.join("docker"), target)?,
         })
     }
 

@@ -10,14 +10,20 @@ use spacesuit_core::{
         CancellationToken, NativeCommand, NativeProcessTermination, SupervisedTermination,
         SupervisionLimits,
     },
+    runtime_control::{
+        RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeControllerQuota,
+        RuntimeResourceCeiling,
+    },
 };
 use spacesuit_provider_docker::{
-    AppServerProcess, CodexRuntimeIdentity, DockerDesktopSshReady, DockerHostArchitecture,
-    DockerRadioHubStatus, DockerRadioSystem,
+    AppServerProcess, CodexRuntimeIdentity, DOCKER_RUNTIME_BACKEND_KIND,
+    DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,
+    DockerControllerAdminResponse, DockerDesktopSshReady, DockerHostArchitecture,
+    DockerRadioHubStatus, DockerRadioSystem, DockerRuntimeRealization,
 };
 use spacesuit_radio::{
     DriverArchitecture, HubAdminResponse, HubAdminResult, HubEnvironmentRoute,
-    HubEnvironmentSessionRoute, HubProjectRoute, HubProviderRegistration,
+    HubEnvironmentSessionRoute, HubLifecycleProfile, HubProjectRoute, HubProviderRegistration,
     ProjectNotificationPolicy, RadioError, RadioErrorCode, RadioId, accepted_driver_compatibility,
 };
 use zeroize::Zeroizing;
@@ -27,6 +33,7 @@ use super::{CommandError, runtime};
 const CONFIGURATION_PATH: &str = ".devcontainer/spacesuit.yaml";
 const DEFAULT_SLACK_CREDENTIAL_REF: &str = "slack-primary";
 const HUB_ENVIRONMENT_HOST: &str = "host.docker.internal";
+const LOCAL_RUNTIME_ID: &str = "local-runtime";
 const MAX_ADMIN_RESPONSE_BYTES: usize = 1024 * 1024;
 
 /// Configure and operate the installation-scoped Radio Hub.
@@ -399,6 +406,179 @@ pub(crate) fn register_environment(
     Ok(())
 }
 
+/// Project the already-provisioned primary environment into the optional
+/// Runtime Controller. The controller is an opt-in installation service, so a
+/// stopped or absent controller leaves the normal launch path unchanged.
+pub(crate) fn register_remote_lifecycle_profile(
+    credential: &RadioEnvironmentCredential,
+    project_id: &str,
+    active: &runtime::ActiveDockerEnvironment,
+) -> Result<(), CommandError> {
+    if !active.environment_instance_id().is_primary() {
+        return Ok(());
+    }
+    let system = match radio_system() {
+        Ok(system) => system,
+        Err(_) => return Ok(()),
+    };
+    match system.runtime_controller_status() {
+        Ok(DockerRadioHubStatus::Healthy) => {}
+        Ok(
+            DockerRadioHubStatus::Absent
+            | DockerRadioHubStatus::Starting
+            | DockerRadioHubStatus::Unhealthy,
+        )
+        | Err(_) => return Ok(()),
+    }
+
+    let project_id = RadioId::new(project_id.to_owned())?;
+    let query = json!({ "projectId": &project_id });
+    let current = match admin_json(&system, ["get-launch-profile"], Some(&query))? {
+        HubAdminResponse {
+            ok: true,
+            result: Some(HubAdminResult::LifecycleProfile { profile }),
+            error: None,
+        } => profile.map(|profile| *profile),
+        _ => return Err(HostControlError::backend_failure(false).into()),
+    };
+    let resource_set_fingerprint =
+        DockerRuntimeRealization::fingerprint_imported_resources(&active.resources)?;
+    let (expected_profile_generation, hub_profile) = next_lifecycle_profile(
+        &project_id,
+        &active.resources.environment_id,
+        active.plan_fingerprint(),
+        &resource_set_fingerprint,
+        &credential.credential_ref,
+        current.as_ref(),
+    )?;
+
+    let runtime_id = Id::new(LOCAL_RUNTIME_ID)?;
+    let core_project_id = Id::new(project_id.as_str().to_owned())?;
+    let core_profile_id = Id::new(hub_profile.profile_id.as_str().to_owned())?;
+    let realization = DockerRuntimeRealization {
+        contract_version: DOCKER_RUNTIME_REALIZATION_VERSION.to_owned(),
+        runtime_id: runtime_id.clone(),
+        project_id: core_project_id.clone(),
+        profile_id: core_profile_id.clone(),
+        profile_generation: hub_profile.profile_generation,
+        target_fingerprint: active.provider.target().fingerprint().clone(),
+        plan_fingerprint: active.plan_fingerprint().clone(),
+        resource_set_fingerprint,
+    };
+    let profile = RegisteredEnvironmentProfile {
+        contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+        profile_id: core_profile_id.clone(),
+        runtime_id,
+        project_id: core_project_id,
+        generation: hub_profile.profile_generation,
+        backend_kind: Id::new(DOCKER_RUNTIME_BACKEND_KIND)?,
+        realization_digest: realization.digest()?,
+        allowed_refs: BTreeSet::new(),
+        resource_ceiling: RuntimeResourceCeiling {
+            cpus: None,
+            memory_bytes: None,
+            gpu_enabled: false,
+        },
+        project_quota: RuntimeControllerQuota {
+            max_environments: 1,
+            max_running_environments: 1,
+        },
+    };
+    let response =
+        system.controller_admin(&DockerControllerAdminRequest::ImportPrimaryEnvironment {
+            profile,
+            realization,
+            environment_generation: active.environment_generation(),
+            approved_ref: None,
+            resources: Box::new(active.resources.clone()),
+        })?;
+    match response {
+        DockerControllerAdminResponse::Registered {
+            profile_id,
+            profile_generation,
+        } if profile_id == core_profile_id
+            && profile_generation == hub_profile.profile_generation => {}
+        DockerControllerAdminResponse::Registered { .. }
+        | DockerControllerAdminResponse::Failed { .. } => {
+            return Err(HostControlError::backend_failure(false).into());
+        }
+    }
+
+    let body = json!({
+        "expectedProfileGeneration": expected_profile_generation,
+        "profile": hub_profile,
+    });
+    match admin_json(&system, ["register-launch-profile"], Some(&body))? {
+        HubAdminResponse {
+            ok: true,
+            result: Some(HubAdminResult::Accepted { action }),
+            error: None,
+        } if action == "register-launch-profile" => Ok(()),
+        _ => Err(HostControlError::backend_failure(false).into()),
+    }
+}
+
+fn next_lifecycle_profile(
+    project_id: &RadioId,
+    primary_environment_id: &Id,
+    plan_fingerprint: &Digest,
+    resource_set_fingerprint: &Digest,
+    environment_credential_ref: &RadioId,
+    current: Option<&HubLifecycleProfile>,
+) -> Result<(Option<u64>, HubLifecycleProfile), RadioError> {
+    let runtime_id = RadioId::new(LOCAL_RUNTIME_ID)?;
+    let identity = Digest::of_text(&format!(
+        "spacesuit-runtime-profile/v1:{}",
+        project_id.as_str()
+    ));
+    let profile_id = RadioId::new(format!("runtime-profile-{}", &identity.as_str()[7..31]))?;
+    let primary_environment_id = RadioId::new(primary_environment_id.as_str().to_owned())?;
+
+    let (expected_profile_generation, profile_generation) = match current {
+        None => (None, 1),
+        Some(current)
+            if current.project_id == *project_id
+                && current.runtime_id == runtime_id
+                && current.profile_id == profile_id
+                && current.primary_environment_id == primary_environment_id =>
+        {
+            let generation = if current.plan_fingerprint == *plan_fingerprint
+                && current.resource_set_fingerprint == *resource_set_fingerprint
+                && current.environment_credential_ref == *environment_credential_ref
+            {
+                current.profile_generation
+            } else {
+                current.profile_generation.checked_add(1).ok_or_else(|| {
+                    radio_error(
+                        RadioErrorCode::Conflict,
+                        "lifecycle profile generation is exhausted",
+                    )
+                })?
+            };
+            (Some(current.profile_generation), generation)
+        }
+        Some(_) => {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                "lifecycle profile immutable identity changed",
+            ));
+        }
+    };
+    Ok((
+        expected_profile_generation,
+        HubLifecycleProfile {
+            project_id: project_id.clone(),
+            runtime_id,
+            profile_id,
+            profile_generation,
+            primary_environment_id,
+            plan_fingerprint: plan_fingerprint.clone(),
+            resource_set_fingerprint: resource_set_fingerprint.clone(),
+            environment_credential_ref: environment_credential_ref.clone(),
+        },
+    ))
+}
+
 fn install_credentials_and_enable(
     system: &DockerRadioSystem,
     configuration: &ConfigurationDocument,
@@ -631,9 +811,10 @@ fn radio_error(code: RadioErrorCode, message: &'static str) -> RadioError {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
-    use spacesuit_core::host_control::Id;
+    use spacesuit_core::{configuration::Digest, host_control::Id};
+    use spacesuit_radio::{RadioErrorCode, RadioId};
 
-    use super::environment_credential_ref;
+    use super::{environment_credential_ref, next_lifecycle_profile};
     use crate::commands::Cli;
 
     #[test]
@@ -732,5 +913,113 @@ mod tests {
         assert_eq!(first, same);
         assert_ne!(first, replacement);
         assert!(environment_credential_ref(&environment, 0).is_err());
+    }
+
+    #[test]
+    fn lifecycle_profile_registration_uses_strict_successor_generations() {
+        let project = RadioId::new("project-1").unwrap();
+        let environment = Id::new("environment-1").unwrap();
+        let credential = RadioId::new("credential-1").unwrap();
+        let first_plan = Digest::of_text("plan-1");
+        let second_plan = Digest::of_text("plan-2");
+        let first_resources = Digest::of_text("resources-1");
+        let second_resources = Digest::of_text("resources-2");
+
+        let (expected, first) = next_lifecycle_profile(
+            &project,
+            &environment,
+            &first_plan,
+            &first_resources,
+            &credential,
+            None,
+        )
+        .unwrap();
+        assert_eq!(expected, None);
+        assert_eq!(first.profile_generation, 1);
+
+        let (expected, retry) = next_lifecycle_profile(
+            &project,
+            &environment,
+            &first_plan,
+            &first_resources,
+            &credential,
+            Some(&first),
+        )
+        .unwrap();
+        assert_eq!(expected, Some(1));
+        assert_eq!(retry, first);
+
+        let (expected, successor) = next_lifecycle_profile(
+            &project,
+            &environment,
+            &second_plan,
+            &first_resources,
+            &credential,
+            Some(&first),
+        )
+        .unwrap();
+        assert_eq!(expected, Some(1));
+        assert_eq!(successor.profile_generation, 2);
+        assert_eq!(successor.plan_fingerprint, second_plan);
+        assert_eq!(successor.profile_id, first.profile_id);
+
+        let (_, resource_successor) = next_lifecycle_profile(
+            &project,
+            &environment,
+            &first_plan,
+            &second_resources,
+            &credential,
+            Some(&first),
+        )
+        .unwrap();
+        assert_eq!(resource_successor.profile_generation, 2);
+        assert_eq!(
+            resource_successor.resource_set_fingerprint,
+            second_resources
+        );
+    }
+
+    #[test]
+    fn lifecycle_profile_registration_rejects_identity_changes_and_exhaustion() {
+        let project = RadioId::new("project-1").unwrap();
+        let environment = Id::new("environment-1").unwrap();
+        let credential = RadioId::new("credential-1").unwrap();
+        let plan = Digest::of_text("plan-1");
+        let resources = Digest::of_text("resources-1");
+        let (_, mut current) =
+            next_lifecycle_profile(&project, &environment, &plan, &resources, &credential, None)
+                .unwrap();
+        current.runtime_id = RadioId::new("other-runtime").unwrap();
+        assert_eq!(
+            next_lifecycle_profile(
+                &project,
+                &environment,
+                &plan,
+                &resources,
+                &credential,
+                Some(&current),
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::Conflict
+        );
+
+        let (_, mut current) =
+            next_lifecycle_profile(&project, &environment, &plan, &resources, &credential, None)
+                .unwrap();
+        current.profile_generation = u64::MAX;
+        assert_eq!(
+            next_lifecycle_profile(
+                &project,
+                &environment,
+                &Digest::of_text("changed-plan"),
+                &resources,
+                &credential,
+                Some(&current),
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::Conflict
+        );
     }
 }

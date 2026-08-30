@@ -257,12 +257,23 @@ impl DockerTarget {
         product: DockerProduct,
         context: impl Into<String>,
     ) -> Result<Self, HostControlError> {
-        let context = Id::new(context)?;
         let endpoint_kind = if cfg!(target_os = "windows") {
             DockerEndpointKind::WindowsNamedPipe
         } else {
             DockerEndpointKind::UnixSocket
         };
+        Self::new_for_host_endpoint(product, context, endpoint_kind)
+    }
+
+    /// Reconstruct the logical host target inside a controller container. The
+    /// controller reaches that target through a mounted Unix socket, but its
+    /// ownership identity must remain the host endpoint selected at launch.
+    pub fn new_for_host_endpoint(
+        product: DockerProduct,
+        context: impl Into<String>,
+        endpoint_kind: DockerEndpointKind,
+    ) -> Result<Self, HostControlError> {
+        let context = Id::new(context)?;
         let endpoint_handle = Id::new("selected-backend")?;
         let fingerprint = Digest::of_json(&serde_json::json!({
             "product": product,
@@ -1413,7 +1424,7 @@ mod tests {
     use spacesuit_core::{configuration::Digest, host_control::Id};
 
     use super::{
-        ContainerImage, DevContainerAttachIdentity, DockerEngineAuthorityRequest,
+        ContainerImage, DevContainerAttachIdentity, DockerEndpointKind, DockerEngineAuthorityRequest,
         DockerEngineDurability, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
         DockerGpuVendor, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
         DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
@@ -1431,6 +1442,19 @@ mod tests {
             serde_json::to_string(&DockerProduct::OrbStack).unwrap(),
             "\"orbstack\""
         );
+
+        let host_endpoint = if cfg!(target_os = "windows") {
+            DockerEndpointKind::WindowsNamedPipe
+        } else {
+            DockerEndpointKind::UnixSocket
+        };
+        let reconstructed = DockerTarget::new_for_host_endpoint(
+            DockerProduct::DockerDesktop,
+            "desktop-linux",
+            host_endpoint,
+        )
+        .unwrap();
+        assert_eq!(reconstructed, docker);
     }
 
     #[test]

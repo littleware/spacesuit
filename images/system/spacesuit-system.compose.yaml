@@ -56,7 +56,9 @@ services:
       - --product
       - ${SPACESUIT_DOCKER_PRODUCT:-docker-desktop}
       - --context
-      - default
+      - ${SPACESUIT_DOCKER_CONTEXT:-default}
+      - --endpoint-kind
+      - ${SPACESUIT_DOCKER_ENDPOINT_KIND:-unix-socket}
       - --max-environments
       - ${SPACESUIT_MAX_ENVIRONMENTS:-32}
       - --max-running-environments

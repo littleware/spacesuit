@@ -8,7 +8,7 @@ use spacesuit_core::{
     host_control::{HostControlError, Id},
     runtime_control::RuntimeControllerQuota,
 };
-use spacesuit_provider_docker::DockerProduct;
+use spacesuit_provider_docker::{DockerEndpointKind, DockerProduct};
 
 #[cfg(any(unix, test))]
 use spacesuit_core::runtime_control::{
@@ -51,6 +51,8 @@ enum Command {
         product: String,
         #[arg(long, default_value = "default")]
         context: String,
+        #[arg(long, default_value = "unix-socket")]
+        endpoint_kind: String,
         #[arg(long, default_value_t = 32)]
         max_environments: u32,
         #[arg(long, default_value_t = 16)]
@@ -88,6 +90,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             runtime_id,
             product,
             context,
+            endpoint_kind,
             max_environments,
             max_running_environments,
             socket,
@@ -97,6 +100,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
             runtime_id: Id::new(runtime_id)?,
             product: parse_product(&product)?,
             context,
+            endpoint_kind: parse_endpoint_kind(&endpoint_kind)?,
             quota: RuntimeControllerQuota {
                 max_environments,
                 max_running_environments,
@@ -115,6 +119,7 @@ struct ServeConfiguration {
     runtime_id: Id,
     product: DockerProduct,
     context: String,
+    endpoint_kind: DockerEndpointKind,
     quota: RuntimeControllerQuota,
     socket: PathBuf,
     admin_socket: PathBuf,
@@ -130,6 +135,16 @@ fn parse_product(value: &str) -> Result<DockerProduct, HostControlError> {
     }
 }
 
+fn parse_endpoint_kind(value: &str) -> Result<DockerEndpointKind, HostControlError> {
+    match value {
+        "unix-socket" => Ok(DockerEndpointKind::UnixSocket),
+        "windows-named-pipe" => Ok(DockerEndpointKind::WindowsNamedPipe),
+        _ => Err(HostControlError::invalid(
+            "runtime controller host endpoint kind is unsupported",
+        )),
+    }
+}
+
 #[cfg(unix)]
 fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
     use std::{
@@ -141,8 +156,12 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
         time::Duration,
     };
 
-    let target = DockerTarget::new(configuration.product, configuration.context)?;
-    let mut service = DockerRuntimeControllerService::open(
+    let target = DockerTarget::new_for_host_endpoint(
+        configuration.product,
+        configuration.context,
+        configuration.endpoint_kind,
+    )?;
+    let mut service = DockerRuntimeControllerService::open_mounted_engine(
         configuration.state_root,
         configuration.runtime_id,
         configuration.quota,
@@ -334,6 +353,7 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
         runtime_id,
         product,
         context,
+        endpoint_kind,
         quota,
         socket,
         admin_socket,
@@ -343,6 +363,7 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
         runtime_id,
         product,
         context,
+        endpoint_kind,
         quota,
         socket,
         admin_socket,

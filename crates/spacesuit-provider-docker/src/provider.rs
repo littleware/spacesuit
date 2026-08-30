@@ -844,6 +844,7 @@ fn command_output(outcome: NativeProcessOutcome) -> CommandOutput {
 /// host path, build context, or ambient provider selection.
 pub struct DockerFoundationProvider {
     target: DockerTarget,
+    execution_context: Id,
     runner: Box<dyn CommandRunner>,
     nvidia_gpu_support: Option<bool>,
     workspace_https_credential: Option<WorkspaceHttpsCredential>,
@@ -1230,8 +1231,10 @@ fn drain_admission_output<R: Read + Send + 'static>(mut reader: R) -> thread::Jo
 impl DockerFoundationProvider {
     #[must_use]
     pub fn new(target: DockerTarget) -> Self {
+        let execution_context = Id::new(target.context()).expect("Docker target context is an ID");
         Self {
             target,
+            execution_context,
             runner: Box::new(NativeDockerRunner),
             nvidia_gpu_support: None,
             workspace_https_credential: None,
@@ -1239,6 +1242,15 @@ impl DockerFoundationProvider {
             pending_network_admissions: BTreeMap::new(),
             active_network_admissions: BTreeMap::new(),
         }
+    }
+
+    /// Use a controller-mounted engine socket while retaining the logical
+    /// host target identity embedded in provisioned resources.
+    #[must_use]
+    pub fn new_for_mounted_engine(target: DockerTarget) -> Self {
+        let mut provider = Self::new(target);
+        provider.execution_context = Id::new("default").expect("default is a valid context ID");
+        provider
     }
 
     #[must_use]
@@ -3126,7 +3138,7 @@ impl DockerFoundationProvider {
         let pid = process.pid.ok_or_else(provider_contract)?.to_string();
         let arguments = strings([
             "--context",
-            self.target.context(),
+            self.execution_context.as_str(),
             "container",
             "exec",
             "--interactive",
@@ -3155,8 +3167,10 @@ impl DockerFoundationProvider {
 
     #[cfg(test)]
     fn with_runner(target: DockerTarget, runner: Box<dyn CommandRunner>) -> Self {
+        let execution_context = Id::new(target.context()).expect("Docker target context is an ID");
         Self {
             target,
+            execution_context,
             runner,
             nvidia_gpu_support: None,
             workspace_https_credential: None,
@@ -3167,7 +3181,10 @@ impl DockerFoundationProvider {
     }
 
     fn docker(&mut self, arguments: Vec<String>) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         self.runner.run(&exact).map_err(|()| ProviderFailure {
             retryable: true,
@@ -3180,7 +3197,10 @@ impl DockerFoundationProvider {
         arguments: Vec<String>,
         repository: &RepositoryIdentity,
     ) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let handle = repository
             .credential_handle()
@@ -3238,7 +3258,10 @@ impl DockerFoundationProvider {
         arguments: Vec<String>,
         secret: SecretBytes,
     ) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let outcome = self
             .runner
@@ -3257,7 +3280,10 @@ impl DockerFoundationProvider {
         environment: &[ProjectionEnvironment],
         may_have_mutated: bool,
     ) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let outcome = self
             .runner
@@ -3282,7 +3308,10 @@ impl DockerFoundationProvider {
         input: Vec<u8>,
         may_have_mutated: bool,
     ) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let outcome = self
             .runner
@@ -3308,7 +3337,10 @@ impl DockerFoundationProvider {
         environment: &[ProjectionEnvironment],
         may_have_mutated: bool,
     ) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let outcome = self
             .runner
@@ -3366,7 +3398,7 @@ impl DockerFoundationProvider {
         let mut command = NativeCommand::new("docker").map_err(|_| provider_contract())?;
         command = command.args([
             "--context",
-            self.target.context(),
+            self.execution_context.as_str(),
             "container",
             "exec",
             "--interactive",
@@ -4626,7 +4658,10 @@ impl DockerFoundationProvider {
             target_name.as_str(),
             suffix.as_str(),
         ]);
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let mut outcome = self
             .runner

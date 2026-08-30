@@ -111,6 +111,16 @@ impl RadioLaunchStatus {
             Err(error) => Self::unavailable(Some(&error)),
         }
     }
+
+    fn from_registration_with_optional_lifecycle(
+        result: Result<(), CommandError>,
+        lifecycle: impl FnOnce() -> Result<(), CommandError>,
+    ) -> Self {
+        if result.is_ok() {
+            let _ = lifecycle();
+        }
+        Self::from_registration(result)
+    }
 }
 
 fn stable_radio_error_code(error: &CommandError) -> Option<&'static str> {
@@ -306,17 +316,20 @@ pub(crate) fn activate_prepared_project(
         RadioPreparation::Disabled => RadioLaunchStatus::disabled(),
         RadioPreparation::Unavailable(status) => status,
         RadioPreparation::Ready(credential) => {
-            RadioLaunchStatus::from_registration(radio::register_environment(
-                &credential,
-                &project,
-                &active.resources.environment_id,
-                active.environment_generation(),
-                active.plan_fingerprint(),
-                &runtime,
-                &process,
-                &ready,
-                active.environment_instance_id().is_primary(),
-            ))
+            RadioLaunchStatus::from_registration_with_optional_lifecycle(
+                radio::register_environment(
+                    &credential,
+                    &project,
+                    &active.resources.environment_id,
+                    active.environment_generation(),
+                    active.plan_fingerprint(),
+                    &runtime,
+                    &process,
+                    &ready,
+                    active.environment_instance_id().is_primary(),
+                ),
+                || radio::register_remote_lifecycle_profile(&credential, &project, &active),
+            )
         }
     };
     Ok(LaunchedProject {
@@ -372,6 +385,17 @@ mod tests {
                 "state": "unavailable",
                 "errorCode": "OPS_BACKEND_FAILURE"
             })
+        );
+    }
+
+    #[test]
+    fn optional_lifecycle_failure_does_not_change_ready_radio_status() {
+        let status = RadioLaunchStatus::from_registration_with_optional_lifecycle(Ok(()), || {
+            Err(CommandError::from(HostControlError::backend_failure(false)))
+        });
+        assert_eq!(
+            serde_json::to_value(status).unwrap(),
+            json!({ "state": "ready" })
         );
     }
 }

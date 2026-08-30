@@ -129,6 +129,7 @@ pub struct HubLifecycleProfile {
     pub profile_generation: u64,
     pub primary_environment_id: RadioId,
     pub plan_fingerprint: Digest,
+    pub resource_set_fingerprint: Digest,
     pub environment_credential_ref: RadioId,
 }
 
@@ -370,10 +371,10 @@ impl HubState {
                     "lifecycle profile replacement is stale or changes immutable identity",
                 ));
             }
-        } else if expected_profile_generation.is_some() {
+        } else if expected_profile_generation.is_some() || profile.profile_generation != 1 {
             return Err(error(
                 RadioErrorCode::Conflict,
-                "lifecycle profile projection is missing",
+                "initial lifecycle profile projection must start at generation one",
             ));
         } else if self.lifecycle_profiles.len() == MAX_PROJECTS {
             return Err(error(
@@ -1524,6 +1525,7 @@ mod tests {
             profile_generation: generation,
             primary_environment_id: id(format!("environment-{project}")),
             plan_fingerprint: Digest::of_text(&format!("plan-{generation}")),
+            resource_set_fingerprint: Digest::of_text(&format!("resources-{generation}")),
             environment_credential_ref: id(format!("credential-{project}-{generation}")),
         }
     }
@@ -1717,6 +1719,54 @@ mod tests {
 
         let restored = HubState::restore(&state.bytes().unwrap()).unwrap();
         assert_eq!(restored.lifecycle_profile(&id("p1")), Some(&second));
+    }
+
+    #[test]
+    fn lifecycle_resource_fingerprint_changes_require_one_successor_generation() {
+        let mut state = populated();
+        let first = lifecycle_profile("p1", 1);
+        state
+            .register_lifecycle_profile(None, first.clone())
+            .unwrap();
+
+        let mut changed = first.clone();
+        changed.resource_set_fingerprint = Digest::of_text("changed-resources");
+        assert_eq!(
+            state
+                .register_lifecycle_profile(Some(1), changed.clone())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        changed.profile_generation = 2;
+        assert!(
+            state
+                .register_lifecycle_profile(Some(1), changed.clone())
+                .unwrap()
+        );
+        assert_eq!(state.lifecycle_profile(&id("p1")), Some(&changed));
+
+        let mut invalid_durable_state: serde_json::Value =
+            serde_json::from_slice(&state.bytes().unwrap()).unwrap();
+        invalid_durable_state["lifecycleProfiles"]["p1"]
+            .as_object_mut()
+            .unwrap()
+            .remove("resourceSetFingerprint");
+        assert_eq!(
+            HubState::restore(&serde_json::to_vec(&invalid_durable_state).unwrap())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Integrity
+        );
+
+        let initial_at_two = lifecycle_profile("p2", 2);
+        assert_eq!(
+            state
+                .register_lifecycle_profile(None, initial_at_two)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
     }
 
     #[test]

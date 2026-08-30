@@ -17,13 +17,19 @@ use spacesuit_core::{
 };
 use zeroize::Zeroizing;
 
-use crate::{DockerControllerAdminRequest, DockerControllerAdminResponse, DockerTarget};
+use crate::{
+    DockerControllerAdminRequest, DockerControllerAdminResponse, DockerEndpointKind, DockerProduct,
+    DockerTarget,
+};
 
 const SYSTEM_PROJECT: &str = "spacesuit-system";
 const HUB_CONTAINER: &str = "spacesuit-radio-hub";
 const RUNTIME_CONTROLLER_CONTAINER: &str = "spacesuit-runtime-controller";
 const REMOTE_LIFECYCLE_PROFILE: &str = "remote-lifecycle";
 const RUNTIME_CONTROLLER_IMAGE_ENV: &str = "SPACESUIT_RUNTIME_CONTROLLER_IMAGE";
+const RUNTIME_CONTROLLER_PRODUCT_ENV: &str = "SPACESUIT_DOCKER_PRODUCT";
+const RUNTIME_CONTROLLER_CONTEXT_ENV: &str = "SPACESUIT_DOCKER_CONTEXT";
+const RUNTIME_CONTROLLER_ENDPOINT_KIND_ENV: &str = "SPACESUIT_DOCKER_ENDPOINT_KIND";
 const COMPOSE_FILE: &str = "spacesuit-system.compose.yaml";
 const COMPOSE_BYTES: &[u8] = include_bytes!("../../../images/system/spacesuit-system.compose.yaml");
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
@@ -118,7 +124,17 @@ impl DockerRadioSystem {
     /// The Compose profile is activated only by this explicit lifecycle call.
     pub fn ensure_runtime_controller(&self, image: Option<&str>) -> Result<(), HostControlError> {
         validate_image_reference(image, "Runtime Controller")?;
-        let mut command = self.compose_command(RUNTIME_CONTROLLER_UP_ARGUMENTS)?;
+        let mut command = self
+            .compose_command(RUNTIME_CONTROLLER_UP_ARGUMENTS)?
+            .env(
+                RUNTIME_CONTROLLER_PRODUCT_ENV,
+                docker_product_name(self.target.product()),
+            )
+            .env(RUNTIME_CONTROLLER_CONTEXT_ENV, self.target.context())
+            .env(
+                RUNTIME_CONTROLLER_ENDPOINT_KIND_ENV,
+                docker_endpoint_kind_name(self.target.endpoint_kind()),
+            );
         if let Some(image) = image {
             command = command.env(RUNTIME_CONTROLLER_IMAGE_ENV, image);
         }
@@ -281,6 +297,20 @@ impl DockerRadioSystem {
             }
         }
         Ok(command)
+    }
+}
+
+const fn docker_product_name(product: DockerProduct) -> &'static str {
+    match product {
+        DockerProduct::DockerDesktop => "docker-desktop",
+        DockerProduct::OrbStack => "orbstack",
+    }
+}
+
+const fn docker_endpoint_kind_name(kind: DockerEndpointKind) -> &'static str {
+    match kind {
+        DockerEndpointKind::UnixSocket => "unix-socket",
+        DockerEndpointKind::WindowsNamedPipe => "windows-named-pipe",
     }
 }
 

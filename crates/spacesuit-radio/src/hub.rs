@@ -2493,6 +2493,7 @@ mod tests {
             profile_generation: generation,
             primary_environment_id: RadioId::new("environment-1").unwrap(),
             plan_fingerprint: Digest::of_text(&format!("lifecycle-plan-{generation}")),
+            resource_set_fingerprint: Digest::of_text(&format!("lifecycle-resources-{generation}")),
             environment_credential_ref: RadioId::new("ssh-credential-1").unwrap(),
         }
     }
@@ -2802,6 +2803,19 @@ mod tests {
             .is_err()
         );
         install_environment_credential(&config);
+        let mut missing_fingerprint = register_first.clone();
+        missing_fingerprint["profile"]
+            .as_object_mut()
+            .unwrap()
+            .remove("resourceSetFingerprint");
+        assert!(
+            apply_json(
+                &mut runtime,
+                AdminAction::RegisterLaunchProfile,
+                &missing_fingerprint,
+            )
+            .is_err()
+        );
         apply_json(
             &mut runtime,
             AdminAction::RegisterLaunchProfile,
