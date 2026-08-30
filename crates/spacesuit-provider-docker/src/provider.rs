@@ -1127,7 +1127,7 @@ fn declared_dns_destination(policy: &NetworkPolicyPlan, destination: &DnsName) -
 }
 
 fn start_admission_heartbeat(
-    target: &DockerTarget,
+    execution_context: &str,
     container_name: &str,
     private_engine_name: Option<&str>,
     epoch: &str,
@@ -1136,7 +1136,7 @@ fn start_admission_heartbeat(
 ) -> Result<ActiveNetworkAdmission, ProviderFailure> {
     let arguments = strings([
         "--context",
-        target.context(),
+        execution_context,
         "container",
         "attach",
         "--sig-proxy=false",
@@ -1159,7 +1159,7 @@ fn start_admission_heartbeat(
     let worker_permit = permit.clone();
     let worker_epoch = epoch.to_owned();
     let private_engine_name = private_engine_name.map(str::to_owned);
-    let target = target.clone();
+    let execution_context = execution_context.to_owned();
     let worker = thread::spawn(move || {
         let stdout_reader = drain_admission_output(stdout);
         let stderr_reader = drain_admission_output(stderr);
@@ -1194,7 +1194,7 @@ fn start_admission_heartbeat(
         if let Some(private_engine_name) = private_engine_name {
             let arguments = strings([
                 "--context",
-                target.context(),
+                execution_context.as_str(),
                 "container",
                 "stop",
                 "--time",
@@ -1602,7 +1602,7 @@ impl DockerFoundationProvider {
             .open(operation_id, now.to_string(), &current, &evidence, journal)
             .map_err(|_| provider_contract())?;
         let active = start_admission_heartbeat(
-            &self.target,
+            self.execution_context.as_str(),
             &observed.container_name,
             observed
                 .private_engine
@@ -11596,7 +11596,7 @@ mod tests {
     };
 
     use crate::{
-        ContainerImage, DevContainerAttachIdentity, DockerCleanupScope,
+        ContainerImage, DevContainerAttachIdentity, DockerCleanupScope, DockerEndpointKind,
         DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationRequest,
         DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
         DockerGpuVendor, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
@@ -11616,6 +11616,20 @@ mod tests {
         recorded_dev_container_attach_matches, remote_ref_name, restricted_radio_authorized_key,
         same_engine_platform,
     };
+
+    #[test]
+    fn mounted_engine_preserves_logical_target_and_uses_local_context() {
+        let target = DockerTarget::new_for_host_endpoint(
+            DockerProduct::DockerDesktop,
+            "desktop-linux",
+            DockerEndpointKind::WindowsNamedPipe,
+        )
+        .unwrap();
+        let provider = DockerFoundationProvider::new_for_mounted_engine(target.clone());
+
+        assert_eq!(provider.target(), &target);
+        assert_eq!(provider.execution_context.as_str(), "default");
+    }
 
     #[test]
     fn radio_result_paths_and_provider_records_are_closed() {
