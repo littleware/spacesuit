@@ -114,11 +114,23 @@ pub fn parse_slack_attachment_text(
 }
 
 fn parse_control(command: &str) -> Result<InboundAction, RadioError> {
+    if let Some(text) = required_text_argument(command, "new") {
+        return text.map(|text| InboundAction::NewThread { text });
+    }
     if command == "status" {
         return Ok(InboundAction::Status);
     }
     if command == "interrupt" {
         return Ok(InboundAction::interrupt());
+    }
+    if command == "archive" {
+        return Ok(InboundAction::ArchiveThread);
+    }
+    if command == "delete" {
+        return Ok(InboundAction::DeleteThread);
+    }
+    if command == "models" {
+        return Ok(InboundAction::ListModels);
     }
     if let Some(text) = command.strip_prefix("steer") {
         if !text
@@ -133,26 +145,58 @@ fn parse_control(command: &str) -> Result<InboundAction, RadioError> {
             .map(InboundAction::steer)
             .map_err(|_| malformed_control());
     }
-    if let Some(job_id) = command.strip_prefix("cancel") {
-        if !job_id
+    if let Some(job_id) = single_id_argument(command, "cancel") {
+        return job_id
+            .map(InboundAction::cancel)
+            .map_err(|_| malformed_control());
+    }
+    if let Some(model_id) = single_id_argument(command, "model") {
+        return model_id
+            .map(|model_id| InboundAction::SetModel { model_id })
+            .map_err(|_| malformed_control());
+    }
+    if let Some(effort) = single_id_argument(command, "effort") {
+        return effort
+            .map(|effort| InboundAction::SetEffort { effort })
+            .map_err(|_| malformed_control());
+    }
+    Err(malformed_control())
+}
+
+fn required_text_argument(command: &str, verb: &str) -> Option<Result<BoundedText, RadioError>> {
+    let argument = command.strip_prefix(verb)?;
+    Some((|| {
+        if !argument
             .chars()
             .next()
             .is_some_and(|character| character.is_ascii_whitespace())
         {
             return Err(malformed_control());
         }
-        let job_id = job_id.trim_matches(|character: char| character.is_ascii_whitespace());
-        if job_id
+        let argument = argument.trim_matches(|character: char| character.is_ascii_whitespace());
+        BoundedText::new(argument.to_owned()).map_err(|_| malformed_control())
+    })())
+}
+
+fn single_id_argument(command: &str, verb: &str) -> Option<Result<RadioId, RadioError>> {
+    let argument = command.strip_prefix(verb)?;
+    Some((|| {
+        if !argument
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_ascii_whitespace())
+        {
+            return Err(malformed_control());
+        }
+        let argument = argument.trim_matches(|character: char| character.is_ascii_whitespace());
+        if argument
             .chars()
             .any(|character| character.is_ascii_whitespace())
         {
             return Err(malformed_control());
         }
-        return RadioId::new(job_id.to_owned())
-            .map(InboundAction::cancel)
-            .map_err(|_| malformed_control());
-    }
-    Err(malformed_control())
+        RadioId::new(argument.to_owned()).map_err(|_| malformed_control())
+    })())
 }
 
 fn malformed_control() -> RadioError {
@@ -242,9 +286,17 @@ mod tests {
         for text in [
             "<@B012345>",
             "<@B012345> status now",
+            "<@B012345> new",
             "<@B012345> steer",
             "<@B012345> cancel",
             "<@B012345> cancel job-1 job-2",
+            "<@B012345> archive now",
+            "<@B012345> delete now",
+            "<@B012345> models now",
+            "<@B012345> model",
+            "<@B012345> model gpt-5 extra",
+            "<@B012345> effort",
+            "<@B012345> effort high extra",
             "<@B012345> unknown",
         ] {
             assert!(
@@ -261,6 +313,54 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn explicit_new_preserves_its_prompt_as_a_closed_control() {
+        let (source, action) = parse_slack_message(
+            SlackEventKind::AppMention,
+            "<@B012345> new investigate the failing build",
+            &bot(),
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(source, ActionSource::LeadingAppMention);
+        assert!(matches!(
+            action,
+            InboundAction::NewThread { text }
+                if text.as_str() == "investigate the failing build"
+        ));
+    }
+
+    #[test]
+    fn current_thread_and_selection_controls_use_the_closed_grammar() {
+        for (command, expected) in [
+            ("archive", InboundAction::ArchiveThread),
+            ("delete", InboundAction::DeleteThread),
+            ("models", InboundAction::ListModels),
+            (
+                "model gpt-5.6-codex",
+                InboundAction::SetModel {
+                    model_id: RadioId::new("gpt-5.6-codex").unwrap(),
+                },
+            ),
+            (
+                "effort xhigh",
+                InboundAction::SetEffort {
+                    effort: RadioId::new("xhigh").unwrap(),
+                },
+            ),
+        ] {
+            let (source, action) = parse_slack_message(
+                SlackEventKind::AppMention,
+                &format!("<@B012345> {command}"),
+                &bot(),
+                vec![],
+            )
+            .unwrap();
+            assert_eq!(source, ActionSource::LeadingAppMention);
+            assert_eq!(action, expected);
+        }
     }
 
     #[test]

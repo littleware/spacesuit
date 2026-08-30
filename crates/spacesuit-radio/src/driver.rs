@@ -1,37 +1,30 @@
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    io::{self, Read, Write},
+    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{ChildStdin, ChildStdout},
-    sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
-    thread::{self, JoinHandle},
+    thread,
     time::{Duration, Instant},
 };
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
+use spacesuit_agent_session::AgentSessionIdentity;
 use spacesuit_core::configuration::{Digest, StatuslineConfiguration};
-use spacesuit_provider_docker::{
-    AppServerProcess, DockerFoundationProvider, DockerProxyConnection, DockerResourceSet,
-};
-use tungstenite::{
-    Error as WebSocketError, Message, client::client_with_config, protocol::WebSocketConfig,
-};
 
 use crate::{
     AcceptedDriverCompatibility, ApprovalDecision, BoundedText, CollectedResultFile,
-    DriverAttachmentInput, DriverCommand, DriverCommandEnvelope, DriverControlState, DriverEvent,
-    DriverEventEnvelope, DriverPreflightErrorCode, DriverPreflightRejection, DriverQuestionAnswer,
-    DriverServerRequestState, DriverTerminalErrorCode, DriverTerminalOutcome, DriverThreadBinding,
-    InteractiveQuestion, MediaClass, OpaqueRef, OutboundAttachment, QuestionResponseMode,
-    RadioError, RadioErrorCode, RadioId, RadioTimestamp, RequestUserInputCapability,
-    ResultArtifactSource, TurnTarget, result::ResultStaging,
+    DriverAttachmentInput, DriverBinding, DriverCommand, DriverCommandEnvelope, DriverControlState,
+    DriverEvent, DriverEventEnvelope, DriverModelOption, DriverOperationState,
+    DriverPreflightErrorCode, DriverPreflightRejection, DriverQuestionAnswer, DriverRouteBinding,
+    DriverSelectionKind, DriverServerRequestState, DriverTerminalErrorCode, DriverTerminalOutcome,
+    DriverThreadOperation, DriverThreadRecord, DriverThreadState, EnvironmentAppServerPoll,
+    EnvironmentSession, InteractiveQuestion, MediaClass, OpaqueRef, OutboundAttachment,
+    QuestionResponseMode, RadioError, RadioErrorCode, RadioId, RadioTimestamp,
+    RequestUserInputCapability, ResultArtifactSource, TurnTarget, result::ResultStaging,
 };
 
-const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const ENVIRONMENT_ATTACHMENT_ROOT: &str = "/run/spacesuit/radio/inbox/";
-const ENVIRONMENT_RESULT_ROOT: &str = "/run/spacesuit/radio/outbox/";
 const MAX_STATUSLINE_ITEMS: usize = 32;
 const MAX_STATUS_VALUE_CHARACTERS: usize = 128;
 
@@ -167,6 +160,158 @@ fn optional_status_text(value: Option<&Value>) -> Result<Option<String>, RadioEr
         ));
     }
     Ok(Some(value.to_owned()))
+}
+
+fn bounded_status_string(value: Option<&Value>, field: &'static str) -> Result<String, RadioError> {
+    let value = value.and_then(Value::as_str).ok_or_else(|| {
+        driver_error(
+            RadioErrorCode::DriverSession,
+            false,
+            match field {
+                "thread cwd" => "thread response omitted its working directory",
+                _ => "thread response omitted its approval policy",
+            },
+        )
+    })?;
+    if value.is_empty() || value.chars().count() > 4096 || value.chars().any(char::is_control) {
+        return Err(driver_error(
+            RadioErrorCode::DriverSession,
+            false,
+            "thread status value is outside its bound",
+        ));
+    }
+    Ok(value.to_owned())
+}
+
+fn bounded_status_json(value: Option<&Value>, _field: &'static str) -> Result<String, RadioError> {
+    let value = value.ok_or_else(|| {
+        driver_error(
+            RadioErrorCode::DriverSession,
+            false,
+            "thread response omitted its sandbox policy",
+        )
+    })?;
+    let encoded = serde_json::to_string(value).map_err(|_| {
+        driver_error(
+            RadioErrorCode::DriverSession,
+            false,
+            "thread sandbox policy could not be represented",
+        )
+    })?;
+    if encoded.len() > 4096 {
+        return Err(driver_error(
+            RadioErrorCode::DriverSession,
+            false,
+            "thread sandbox policy exceeds its bound",
+        ));
+    }
+    Ok(encoded)
+}
+
+fn format_token_usage(value: &Value) -> Result<String, RadioError> {
+    let total = value
+        .get("total")
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "token-usage notification omitted its total breakdown",
+            )
+        })?;
+    let number = |field: &'static str| -> Result<u64, RadioError> {
+        total.get(field).and_then(Value::as_u64).ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "token-usage notification contains a malformed count",
+            )
+        })
+    };
+    let context = match value.get("modelContextWindow") {
+        None | Some(Value::Null) => "unknown".to_owned(),
+        Some(value) => value
+            .as_u64()
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "token-usage notification contains a malformed context window",
+                )
+            })?
+            .to_string(),
+    };
+    Ok(format!(
+        "{} total ({} input, {} cached, {} output, {} reasoning); context {}",
+        number("totalTokens")?,
+        number("inputTokens")?,
+        number("cachedInputTokens")?,
+        number("outputTokens")?,
+        number("reasoningOutputTokens")?,
+        context,
+    ))
+}
+
+fn format_rate_limits(value: &Value) -> Result<String, RadioError> {
+    let limits = value
+        .get("rateLimits")
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "rate-limit response omitted its snapshot",
+            )
+        })?;
+    let mut rendered = Vec::new();
+    for (name, label) in [("primary", "primary"), ("secondary", "secondary")] {
+        let Some(window) = limits.get(name).filter(|value| !value.is_null()) else {
+            continue;
+        };
+        let window = window.as_object().ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "rate-limit window is malformed",
+            )
+        })?;
+        let used = window
+            .get("usedPercent")
+            .and_then(Value::as_number)
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "rate-limit window omitted its usage",
+                )
+            })?;
+        let duration = window
+            .get("windowDurationMins")
+            .filter(|value| !value.is_null())
+            .and_then(Value::as_u64)
+            .map_or_else(|| "unknown".to_owned(), |value| format!("{value}m"));
+        let reset = window
+            .get("resetsAt")
+            .filter(|value| !value.is_null())
+            .and_then(Value::as_u64)
+            .map_or_else(|| "unknown".to_owned(), |value| value.to_string());
+        rendered.push(format!("{label} {}% used/{duration}, resets {reset}", used));
+    }
+    if rendered.is_empty() {
+        Ok("unavailable".to_owned())
+    } else {
+        Ok(rendered.join("; "))
+    }
+}
+
+fn canonical_selection_id(value: &str) -> Result<RadioId, RadioError> {
+    RadioId::new(value.to_owned()).map_err(|_| {
+        driver_error(
+            RadioErrorCode::DriverIncompatible,
+            false,
+            "app-server selection identity is outside the Radio grammar",
+        )
+    })
 }
 
 fn parse_statusline_items(items: &[Value]) -> Result<Vec<String>, RadioError> {
@@ -326,21 +471,7 @@ fn validate_environment_attachment_path(path: &str) -> Result<(), RadioError> {
     }
 }
 
-fn environment_attachment_path(owned_ref: &OpaqueRef) -> Result<String, RadioError> {
-    let digest = Digest::of_text(owned_ref.as_str());
-    let component = digest.as_str().strip_prefix("sha256:").ok_or_else(|| {
-        driver_error(
-            RadioErrorCode::DriverAuthority,
-            false,
-            "attachment identity digest is invalid",
-        )
-    })?;
-    let path = format!("{ENVIRONMENT_ATTACHMENT_ROOT}{component}");
-    validate_environment_attachment_path(&path)?;
-    Ok(path)
-}
-
-fn environment_result_path(
+fn result_drop_owned_id(
     job_id: &RadioId,
     binding_id: &RadioId,
     plan_fingerprint: &Digest,
@@ -357,14 +488,7 @@ fn environment_result_path(
             "result-drop identity could not be canonicalized",
         )
     })?;
-    let component = digest.as_str().strip_prefix("sha256:").ok_or_else(|| {
-        driver_error(
-            RadioErrorCode::DriverAuthority,
-            false,
-            "result-drop identity digest is invalid",
-        )
-    })?;
-    Ok(format!("{ENVIRONMENT_RESULT_ROOT}{component}"))
+    Ok(digest.to_string())
 }
 
 enum WirePoll {
@@ -379,12 +503,11 @@ trait AppServerWire: Send {
 
     fn stage_attachment(
         &mut self,
-        _host_staging_root: &Path,
         _source_path: &Path,
-        _target_path: &str,
+        _owned_id: &str,
         _expected_digest: &Digest,
         _expected_byte_length: u64,
-    ) -> Result<(), RadioError> {
+    ) -> Result<String, RadioError> {
         Err(driver_error(
             RadioErrorCode::DriverIncompatible,
             false,
@@ -392,11 +515,11 @@ trait AppServerWire: Send {
         ))
     }
 
-    fn remove_attachment(&mut self, _target_path: &str) -> Result<(), RadioError> {
+    fn remove_attachment(&mut self, _owned_id: &str) -> Result<(), RadioError> {
         Ok(())
     }
 
-    fn prepare_result_drop(&mut self, _target_path: &str) -> Result<(), RadioError> {
+    fn prepare_result_drop(&mut self, _owned_id: &str) -> Result<String, RadioError> {
         Err(driver_error(
             RadioErrorCode::DriverIncompatible,
             false,
@@ -406,7 +529,7 @@ trait AppServerWire: Send {
 
     fn collect_result_files(
         &mut self,
-        _target_path: &str,
+        _owned_id: &str,
     ) -> Result<Vec<CollectedResultFile>, RadioError> {
         Err(driver_error(
             RadioErrorCode::DriverIncompatible,
@@ -415,408 +538,68 @@ trait AppServerWire: Send {
         ))
     }
 
-    fn remove_result_drop(&mut self, _target_path: &str) -> Result<(), RadioError> {
+    fn remove_result_drop(&mut self, _owned_id: &str) -> Result<(), RadioError> {
         Ok(())
     }
 }
 
-struct DockerAppServerWire {
-    provider: DockerFoundationProvider,
-    resources: DockerResourceSet,
-    socket: tungstenite::WebSocket<ProxyStream>,
-    connection: DockerProxyConnection,
-    stdout_worker: Option<JoinHandle<()>>,
-    stderr_worker: Option<JoinHandle<()>>,
+struct SessionAppServerWire<R, W> {
+    session: EnvironmentSession<R, W>,
 }
 
-impl DockerAppServerWire {
+impl<R: Read, W: Write> SessionAppServerWire<R, W> {
     fn connect(
-        mut provider: DockerFoundationProvider,
-        resources: &DockerResourceSet,
-        process: &AppServerProcess,
+        input: R,
+        output: W,
+        expected_identity: AgentSessionIdentity,
     ) -> Result<Self, RadioError> {
-        let mut connection =
-            provider
-                .open_app_server_proxy(resources, process)
-                .map_err(|failure| {
-                    driver_error(
-                        RadioErrorCode::DriverSession,
-                        failure.retryable,
-                        "app-server exec/attach bridge could not open",
-                    )
-                })?;
-        let stdin = connection.take_stdin().ok_or_else(|| {
-            driver_error(
-                RadioErrorCode::DriverSession,
-                true,
-                "app-server proxy stdin is unavailable",
-            )
-        })?;
-        let stdout = connection.take_stdout().ok_or_else(|| {
-            driver_error(
-                RadioErrorCode::DriverSession,
-                true,
-                "app-server proxy stdout is unavailable",
-            )
-        })?;
-        let stderr = connection.take_stderr().ok_or_else(|| {
-            driver_error(
-                RadioErrorCode::DriverSession,
-                true,
-                "app-server proxy stderr is unavailable",
-            )
-        })?;
-        let (sender, receiver) = mpsc::sync_channel(8);
-        let stdout_worker = thread::Builder::new()
-            .name("spacesuit-radio-app-server-output".to_owned())
-            .spawn(move || read_chunks(stdout, sender))
-            .map_err(|_| {
-                driver_error(
-                    RadioErrorCode::DriverSession,
-                    true,
-                    "app-server output worker could not start",
-                )
-            })?;
-        let stderr_worker = thread::Builder::new()
-            .name("spacesuit-radio-app-server-errors".to_owned())
-            .spawn(move || drain(stderr))
-            .map_err(|_| {
-                driver_error(
-                    RadioErrorCode::DriverSession,
-                    true,
-                    "app-server error worker could not start",
-                )
-            })?;
-        let stream = ProxyStream::new(stdin, receiver);
-        let (mut socket, _) = client_with_config(
-            "ws://spacesuit-app-server/",
-            stream,
-            Some(websocket_config()),
-        )
-        .map_err(|_| {
-            driver_error(
-                RadioErrorCode::DriverSession,
-                true,
-                "app-server proxy WebSocket handshake failed",
-            )
-        })?;
-        socket.get_mut().set_nonblocking();
-        Ok(Self {
-            provider,
-            resources: resources.clone(),
-            socket,
-            connection,
-            stdout_worker: Some(stdout_worker),
-            stderr_worker: Some(stderr_worker),
-        })
+        EnvironmentSession::connect(input, output, expected_identity)
+            .map(|session| Self { session })
     }
 }
 
-impl AppServerWire for DockerAppServerWire {
+impl<R: Read + Send, W: Write + Send> AppServerWire for SessionAppServerWire<R, W> {
     fn send(&mut self, value: &Value) -> Result<(), RadioError> {
-        let payload = serde_json::to_string(value).map_err(|_| {
-            driver_error(
-                RadioErrorCode::DriverSession,
-                false,
-                "app-server request could not be encoded",
-            )
-        })?;
-        if payload.len() > MAX_FRAME_BYTES {
-            return Err(driver_error(
-                RadioErrorCode::DriverSession,
-                false,
-                "app-server request exceeds its frame bound",
-            ));
-        }
-        self.socket
-            .send(Message::Text(payload.into()))
-            .map_err(|_| {
-                driver_error(
-                    RadioErrorCode::DriverSession,
-                    true,
-                    "app-server request could not be sent",
-                )
-            })
+        self.session.send_app_server(value)
     }
 
     fn poll(&mut self) -> Result<WirePoll, RadioError> {
-        match self.socket.read() {
-            Ok(Message::Text(text)) => {
-                if text.len() > MAX_FRAME_BYTES {
-                    return Err(driver_error(
-                        RadioErrorCode::DriverSession,
-                        false,
-                        "app-server response exceeds its frame bound",
-                    ));
-                }
-                serde_json::from_str(text.as_str())
-                    .map(WirePoll::Message)
-                    .map_err(|_| {
-                        driver_error(
-                            RadioErrorCode::DriverSession,
-                            false,
-                            "app-server response is not valid JSON",
-                        )
-                    })
-            }
-            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {
-                self.socket.flush().map_err(|_| {
-                    driver_error(
-                        RadioErrorCode::DriverSession,
-                        true,
-                        "app-server control frame could not be flushed",
-                    )
-                })?;
-                Ok(WirePoll::Idle)
-            }
-            Ok(Message::Binary(_)) => Err(driver_error(
-                RadioErrorCode::DriverSession,
-                false,
-                "app-server sent an unsupported binary frame",
-            )),
-            Ok(Message::Close(_))
-            | Err(WebSocketError::ConnectionClosed | WebSocketError::AlreadyClosed) => {
-                Ok(WirePoll::Closed)
-            }
-            Err(WebSocketError::Io(error))
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                if self
-                    .connection
-                    .try_wait()
-                    .map_err(|_| {
-                        driver_error(
-                            RadioErrorCode::DriverSession,
-                            true,
-                            "app-server proxy process state is unavailable",
-                        )
-                    })?
-                    .is_some()
-                {
-                    Ok(WirePoll::Closed)
-                } else {
-                    Ok(WirePoll::Idle)
-                }
-            }
-            Err(_) => Err(driver_error(
-                RadioErrorCode::DriverSession,
-                true,
-                "app-server transport failed",
-            )),
+        match self.session.poll_app_server()? {
+            EnvironmentAppServerPoll::Message(value) => Ok(WirePoll::Message(value)),
+            EnvironmentAppServerPoll::Idle => Ok(WirePoll::Idle),
+            EnvironmentAppServerPoll::Closed => Ok(WirePoll::Closed),
         }
     }
 
     fn stage_attachment(
         &mut self,
-        host_staging_root: &Path,
         source_path: &Path,
-        target_path: &str,
+        owned_id: &str,
         expected_digest: &Digest,
         expected_byte_length: u64,
-    ) -> Result<(), RadioError> {
-        self.provider
-            .publish_controller_data_file(
-                &self.resources,
-                host_staging_root,
-                source_path,
-                target_path,
-                expected_digest,
-                expected_byte_length,
-            )
-            .map_err(|failure| {
-                driver_error(
-                    RadioErrorCode::DriverEnforcement,
-                    failure.retryable,
-                    "controller attachment could not be staged in the managed environment",
-                )
-            })
+    ) -> Result<String, RadioError> {
+        self.session
+            .stage_attachment(owned_id, source_path, expected_digest, expected_byte_length)
     }
 
-    fn remove_attachment(&mut self, target_path: &str) -> Result<(), RadioError> {
-        self.provider
-            .remove_controller_data_file(&self.resources, target_path)
-            .map_err(|failure| {
-                driver_error(
-                    RadioErrorCode::DriverEnforcement,
-                    failure.retryable,
-                    "controller attachment could not be removed from the managed environment",
-                )
-            })
+    fn remove_attachment(&mut self, owned_id: &str) -> Result<(), RadioError> {
+        self.session.remove_attachment(owned_id)
     }
 
-    fn prepare_result_drop(&mut self, target_path: &str) -> Result<(), RadioError> {
-        self.provider
-            .prepare_controller_result_drop(&self.resources, target_path)
-            .map_err(|failure| {
-                driver_error(
-                    RadioErrorCode::DriverEnforcement,
-                    failure.retryable,
-                    "controller result drop could not be prepared in the managed environment",
-                )
-            })
+    fn prepare_result_drop(&mut self, owned_id: &str) -> Result<String, RadioError> {
+        self.session.prepare_result_drop(owned_id)
     }
 
     fn collect_result_files(
         &mut self,
-        target_path: &str,
+        owned_id: &str,
     ) -> Result<Vec<CollectedResultFile>, RadioError> {
-        self.provider
-            .collect_controller_result_files(
-                &self.resources,
-                target_path,
-                crate::MAX_RESULT_FILES,
-                crate::MAX_RESULT_FILE_BYTES,
-                crate::MAX_AGGREGATE_RESULT_BYTES,
-            )
-            .map_err(|failure| {
-                driver_error(
-                    RadioErrorCode::ProviderAttachment,
-                    failure.retryable,
-                    "controller result drop failed bounded validation",
-                )
-            })
-            .map(|files| {
-                files
-                    .into_iter()
-                    .map(|file| CollectedResultFile {
-                        display_name: file.display_name,
-                        bytes: file.bytes,
-                        content_digest: file.content_digest,
-                    })
-                    .collect()
-            })
+        self.session.collect_result_files(owned_id)
     }
 
-    fn remove_result_drop(&mut self, target_path: &str) -> Result<(), RadioError> {
-        self.provider
-            .remove_controller_result_drop(&self.resources, target_path)
-            .map_err(|failure| {
-                driver_error(
-                    RadioErrorCode::DriverEnforcement,
-                    failure.retryable,
-                    "controller result drop could not be removed",
-                )
-            })
+    fn remove_result_drop(&mut self, owned_id: &str) -> Result<(), RadioError> {
+        self.session.remove_result_drop(owned_id)
     }
-}
-
-impl Drop for DockerAppServerWire {
-    fn drop(&mut self) {
-        let _ = self.socket.close(None);
-        self.connection.terminate();
-        if let Some(worker) = self.stdout_worker.take() {
-            let _ = worker.join();
-        }
-        if let Some(worker) = self.stderr_worker.take() {
-            let _ = worker.join();
-        }
-    }
-}
-
-fn read_chunks(mut input: ChildStdout, sender: SyncSender<Result<Vec<u8>, ()>>) {
-    loop {
-        let mut chunk = vec![0_u8; 8192];
-        match input.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(count) => {
-                chunk.truncate(count);
-                if sender.send(Ok(chunk)).is_err() {
-                    break;
-                }
-            }
-        }
-    }
-}
-
-fn drain(mut input: impl Read) {
-    let mut buffer = [0_u8; 8192];
-    while input.read(&mut buffer).is_ok_and(|count| count != 0) {}
-}
-
-struct ProxyStream {
-    stdin: ChildStdin,
-    stdout: Receiver<Result<Vec<u8>, ()>>,
-    buffered: Vec<u8>,
-    offset: usize,
-    nonblocking: bool,
-}
-
-impl ProxyStream {
-    fn new(stdin: ChildStdin, stdout: Receiver<Result<Vec<u8>, ()>>) -> Self {
-        Self {
-            stdin,
-            stdout,
-            buffered: Vec::new(),
-            offset: 0,
-            nonblocking: false,
-        }
-    }
-
-    fn set_nonblocking(&mut self) {
-        self.nonblocking = true;
-    }
-
-    fn receive_chunk(&mut self) -> io::Result<bool> {
-        let received = if self.nonblocking {
-            match self.stdout.try_recv() {
-                Ok(value) => Some(value),
-                Err(TryRecvError::Empty) => {
-                    return Err(io::Error::from(io::ErrorKind::WouldBlock));
-                }
-                Err(TryRecvError::Disconnected) => None,
-            }
-        } else {
-            self.stdout.recv().ok()
-        };
-        match received {
-            Some(Ok(chunk)) => {
-                self.buffered = chunk;
-                self.offset = 0;
-                Ok(true)
-            }
-            Some(Err(())) => Err(io::Error::other("app-server proxy read failed")),
-            None => Ok(false),
-        }
-    }
-}
-
-impl Read for ProxyStream {
-    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
-        if output.is_empty() {
-            return Ok(0);
-        }
-        if self.offset == self.buffered.len() && !self.receive_chunk()? {
-            return Ok(0);
-        }
-        let available = &self.buffered[self.offset..];
-        let count = available.len().min(output.len());
-        output[..count].copy_from_slice(&available[..count]);
-        self.offset += count;
-        if self.offset == self.buffered.len() {
-            self.buffered.clear();
-            self.offset = 0;
-        }
-        Ok(count)
-    }
-}
-
-impl Write for ProxyStream {
-    fn write(&mut self, input: &[u8]) -> io::Result<usize> {
-        self.stdin.write(input)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.stdin.flush()
-    }
-}
-
-fn websocket_config() -> WebSocketConfig {
-    WebSocketConfig::default()
-        .max_message_size(Some(MAX_FRAME_BYTES))
-        .max_frame_size(Some(MAX_FRAME_BYTES))
 }
 
 #[derive(Clone)]
@@ -848,23 +631,132 @@ struct SeenCommand {
     immediate_events: Vec<DriverEventEnvelope>,
 }
 
+#[derive(Clone)]
+struct PreparedResultDrop {
+    owned_id: String,
+    environment_path: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct ThreadSelection {
+    model: Option<RadioId>,
+    effort: Option<RadioId>,
+}
+
+#[derive(Clone, Debug)]
+enum ObservedThreadStatus {
+    NotLoaded,
+    Idle,
+    SystemError,
+    Active(Vec<String>),
+}
+
+impl ObservedThreadStatus {
+    fn parse(value: &Value) -> Result<Self, RadioError> {
+        let status_type = value.get("type").and_then(Value::as_str).ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "app-server thread status omitted its type",
+            )
+        })?;
+        match status_type {
+            "notLoaded" => Ok(Self::NotLoaded),
+            "idle" => Ok(Self::Idle),
+            "systemError" => Ok(Self::SystemError),
+            "active" => {
+                let flags = value
+                    .get("activeFlags")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| {
+                        driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "active app-server thread status omitted its flags",
+                        )
+                    })?;
+                if flags.len() > 2 {
+                    return Err(driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "app-server thread status has too many active flags",
+                    ));
+                }
+                let mut parsed = Vec::with_capacity(flags.len());
+                for flag in flags {
+                    let flag = flag.as_str().ok_or_else(|| {
+                        driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "app-server thread active flag is malformed",
+                        )
+                    })?;
+                    if !matches!(flag, "waitingOnApproval" | "waitingOnUserInput")
+                        || parsed.iter().any(|existing| existing == flag)
+                    {
+                        return Err(driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "app-server thread active flag is unsupported or repeated",
+                        ));
+                    }
+                    parsed.push(flag.to_owned());
+                }
+                Ok(Self::Active(parsed))
+            }
+            _ => Err(driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "app-server thread status is unsupported",
+            )),
+        }
+    }
+
+    const fn is_active(&self) -> bool {
+        matches!(self, Self::Active(_))
+    }
+
+    fn display(&self) -> String {
+        match self {
+            Self::NotLoaded => "not loaded".to_owned(),
+            Self::Idle => "idle".to_owned(),
+            Self::SystemError => "system error".to_owned(),
+            Self::Active(flags) if flags.is_empty() => "active".to_owned(),
+            Self::Active(flags) => format!("active ({})", flags.join(", ")),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ThreadRuntimeSnapshot {
+    selection: ThreadSelection,
+    status: ObservedThreadStatus,
+    cwd: String,
+    approval_policy: String,
+    sandbox_policy: String,
+    token_usage: Option<String>,
+}
+
 /// The native trusted-host client for the pinned official app-server. Raw
 /// frames remain transient and private to this type.
 pub struct NativeCodexDriver {
     wire: Box<dyn AppServerWire>,
     compatibility: AcceptedDriverCompatibility,
-    compatibility_digest: Digest,
-    process: AppServerProcess,
-    resources: DockerResourceSet,
+    route: DriverRouteBinding,
     attachments: Box<dyn StagedAttachmentResolver>,
     result_staging: ResultStaging,
-    result_drops: BTreeMap<RadioId, String>,
+    result_drops: BTreeMap<RadioId, PreparedResultDrop>,
     next_request_id: u64,
     active: Option<ActiveDriverTurn>,
     pending: BTreeMap<OpaqueRef, PendingRequest>,
     buffered_events: VecDeque<DriverEventEnvelope>,
     seen_commands: BTreeMap<RadioId, SeenCommand>,
     status_handshake: Option<DriverStatusHandshake>,
+    default_selection: ThreadSelection,
+    thread_runtime: BTreeMap<OpaqueRef, ThreadRuntimeSnapshot>,
+    attached_thread: Option<(OpaqueRef, u64)>,
+    model_catalog: BTreeMap<RadioId, DriverModelOption>,
+    thread_generations: BTreeMap<OpaqueRef, u64>,
     #[cfg(test)]
     test_result_root: Option<PathBuf>,
 }
@@ -883,36 +775,28 @@ impl NativeCodexDriver {
         self.status_handshake.as_ref()
     }
 
+    #[must_use]
+    pub const fn route_binding(&self) -> &DriverRouteBinding {
+        &self.route
+    }
+
     pub fn stage_attachment(
         &mut self,
         source: &Path,
         descriptor: &DriverAttachmentInput,
     ) -> Result<(), RadioError> {
-        let host_staging_root = source
-            .parent()
-            .and_then(Path::parent)
-            .filter(|root| root.is_absolute())
-            .ok_or_else(|| {
-                driver_error(
-                    RadioErrorCode::DriverAuthority,
-                    false,
-                    "host attachment source is outside its staging layout",
-                )
-            })?;
-        let environment_path = environment_attachment_path(&descriptor.owned_ref)?;
-        self.wire.stage_attachment(
-            host_staging_root,
+        let environment_path = self.wire.stage_attachment(
             source,
-            &environment_path,
+            descriptor.owned_ref.as_str(),
             &descriptor.content_digest,
             descriptor.byte_length,
         )?;
+        validate_environment_attachment_path(&environment_path)?;
         self.attachments.bind(descriptor.clone(), environment_path)
     }
 
     pub fn remove_staged_attachment(&mut self, owned_ref: &OpaqueRef) -> Result<(), RadioError> {
-        let environment_path = environment_attachment_path(owned_ref)?;
-        self.wire.remove_attachment(&environment_path)?;
+        self.wire.remove_attachment(owned_ref.as_str())?;
         self.attachments.remove(owned_ref);
         Ok(())
     }
@@ -924,9 +808,9 @@ impl NativeCodexDriver {
         binding_id: &RadioId,
         plan_fingerprint: &Digest,
     ) -> Result<(), RadioError> {
-        let target = environment_result_path(job_id, binding_id, plan_fingerprint)?;
+        let owned_id = result_drop_owned_id(job_id, binding_id, plan_fingerprint)?;
         if let Some(existing) = self.result_drops.get(command_id) {
-            return if existing == &target {
+            return if existing.owned_id == owned_id {
                 Ok(())
             } else {
                 Err(driver_error(
@@ -936,8 +820,14 @@ impl NativeCodexDriver {
                 ))
             };
         }
-        self.wire.prepare_result_drop(&target)?;
-        self.result_drops.insert(command_id.clone(), target);
+        let environment_path = self.wire.prepare_result_drop(&owned_id)?;
+        self.result_drops.insert(
+            command_id.clone(),
+            PreparedResultDrop {
+                owned_id,
+                environment_path,
+            },
+        );
         Ok(())
     }
 
@@ -946,14 +836,14 @@ impl NativeCodexDriver {
         command_id: &RadioId,
         job_id: &RadioId,
     ) -> Result<Vec<OutboundAttachment>, RadioError> {
-        let Some(target) = self.result_drops.get(command_id).cloned() else {
+        let Some(drop) = self.result_drops.get(command_id).cloned() else {
             return Ok(Vec::new());
         };
         let result = self
             .wire
-            .collect_result_files(&target)
+            .collect_result_files(&drop.owned_id)
             .and_then(|files| self.result_staging.store(job_id, files));
-        let cleanup = self.wire.remove_result_drop(&target);
+        let cleanup = self.wire.remove_result_drop(&drop.owned_id);
         self.result_drops.remove(command_id);
         match (result, cleanup) {
             (Ok(files), Ok(())) => Ok(files),
@@ -966,10 +856,10 @@ impl NativeCodexDriver {
     }
 
     pub fn discard_result_drop(&mut self, command_id: &RadioId) -> Result<(), RadioError> {
-        let Some(target) = self.result_drops.remove(command_id) else {
+        let Some(drop) = self.result_drops.remove(command_id) else {
             return Ok(());
         };
-        self.wire.remove_result_drop(&target)
+        self.wire.remove_result_drop(&drop.owned_id)
     }
 
     pub fn result_artifact_sources(
@@ -996,33 +886,41 @@ impl NativeCodexDriver {
         self.result_staging.reconcile(retained)
     }
 
-    pub fn connect_docker(
-        provider: DockerFoundationProvider,
-        resources: DockerResourceSet,
-        process: AppServerProcess,
+    pub fn connect_environment_session<R, W>(
+        input: R,
+        output: W,
+        expected_identity: AgentSessionIdentity,
+        route: crate::PendingDriverRouteBinding,
         compatibility: AcceptedDriverCompatibility,
         attachments: Box<dyn StagedAttachmentResolver>,
         result_staging_root: PathBuf,
-    ) -> Result<Self, RadioError> {
-        if compatibility.runtime_digest != process.runtime_digest
-            || !process.running
-            || process.process_generation == 0
-            || process.primary_container_id != resources.container_ownership.resource_id
+    ) -> Result<Self, RadioError>
+    where
+        R: Read + Send + 'static,
+        W: Write + Send + 'static,
+    {
+        let compatibility_digest = compatibility.digest()?;
+        if route.project_id.as_str() != expected_identity.project_id.as_str()
+            || route.environment_id.as_str() != expected_identity.environment_id.as_str()
+            || route.environment_generation != expected_identity.environment_generation
+            || route.app_server_instance_id.as_str() != expected_identity.app_server_id.as_str()
+            || route.driver_compatibility_digest != compatibility_digest
         {
             return Err(driver_error(
                 RadioErrorCode::DriverIncompatible,
                 false,
-                "app-server process does not match accepted driver compatibility",
+                "driver route does not match the expected environment session",
             ));
         }
-        let compatibility_digest = compatibility.digest()?;
-        let wire = DockerAppServerWire::connect(provider, &resources, &process)?;
+        let wire = SessionAppServerWire::connect(input, output, expected_identity)?;
+        // Connection generation is assigned by the authenticated endpoint for
+        // this byte stream. It is deliberately not guessed or reused from
+        // durable Hub state; all stable route identity was checked above.
+        let route = route.bind_connection(wire.session.connection_generation())?;
         let mut value = Self {
             wire: Box::new(wire),
             compatibility,
-            compatibility_digest,
-            process,
-            resources,
+            route,
             attachments,
             result_staging: ResultStaging::open(result_staging_root)?,
             result_drops: BTreeMap::new(),
@@ -1032,6 +930,11 @@ impl NativeCodexDriver {
             buffered_events: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
+            default_selection: ThreadSelection::default(),
+            thread_runtime: BTreeMap::new(),
+            attached_thread: None,
+            model_catalog: BTreeMap::new(),
+            thread_generations: BTreeMap::new(),
             #[cfg(test)]
             test_result_root: None,
         };
@@ -1073,10 +976,21 @@ impl NativeCodexDriver {
             "config/read",
             json!({"includeLayers": false, "cwd": "/workspace"}),
         )?;
-        self.status_handshake = Some(DriverStatusHandshake::from_config_read(
+        let handshake = DriverStatusHandshake::from_config_read(
             &config,
             self.compatibility.runtime_version.clone(),
-        )?);
+        )?;
+        self.default_selection.model = handshake
+            .model
+            .as_deref()
+            .map(canonical_selection_id)
+            .transpose()?;
+        self.default_selection.effort = handshake
+            .reasoning_effort
+            .as_deref()
+            .map(canonical_selection_id)
+            .transpose()?;
+        self.status_handshake = Some(handshake);
         Ok(())
     }
 
@@ -1107,11 +1021,42 @@ impl NativeCodexDriver {
             };
         }
         self.validate_binding(&envelope.binding)?;
+        if matches!(envelope.binding, DriverBinding::Existing(_))
+            && !matches!(envelope.command, DriverCommand::ResumeTurn { .. })
+        {
+            self.ensure_attached(&envelope)?;
+        }
         let idempotency_key = envelope.idempotency_key.clone();
         let content_digest = envelope.content_digest.clone();
         let events = match &envelope.command {
             DriverCommand::StartTurn { .. } => self.start_or_resume(&envelope, true)?,
             DriverCommand::ResumeTurn { .. } => self.start_or_resume(&envelope, false)?,
+            DriverCommand::ForkThread => vec![self.fork_thread(&envelope)?],
+            DriverCommand::ListThreads => vec![self.list_threads(&envelope)?],
+            DriverCommand::ReadThread => vec![self.thread_operation(
+                &envelope,
+                DriverThreadOperation::Read,
+                "thread/read",
+            )?],
+            DriverCommand::ReconcileThread => vec![self.thread_operation(
+                &envelope,
+                DriverThreadOperation::Reconcile,
+                "thread/read",
+            )?],
+            DriverCommand::ArchiveThread => vec![self.thread_operation(
+                &envelope,
+                DriverThreadOperation::Archive,
+                "thread/archive",
+            )?],
+            DriverCommand::DeleteThread => vec![self.thread_operation(
+                &envelope,
+                DriverThreadOperation::Delete,
+                "thread/delete",
+            )?],
+            DriverCommand::Status => vec![self.status(&envelope)?],
+            DriverCommand::ListModels => vec![self.list_models(&envelope)?],
+            DriverCommand::SetModel { model_id } => vec![self.set_model(&envelope, model_id)?],
+            DriverCommand::SetEffort { effort } => vec![self.set_effort(&envelope, effort)?],
             DriverCommand::SteerTurn { target, text } => {
                 vec![self.steer(&envelope.command_id, target, text)?]
             }
@@ -1146,16 +1091,8 @@ impl NativeCodexDriver {
         Ok(events)
     }
 
-    fn validate_binding(&self, binding: &DriverThreadBinding) -> Result<(), RadioError> {
-        binding.controller_lease().validate()?;
-        if binding.compatibility_digest() != &self.compatibility_digest
-            || binding.app_server_process_generation() != self.process.process_generation
-            || binding.app_server_instance_id().as_str()
-                != self.process.app_server_instance_id.as_str()
-            || binding.environment_id().as_str() != self.resources.environment_id.as_str()
-            || binding.primary_container_id().as_str()
-                != self.resources.container_ownership.resource_id.as_str()
-        {
+    fn validate_binding(&self, binding: &DriverBinding) -> Result<(), RadioError> {
+        if binding.route() != self.route {
             return Err(driver_error(
                 RadioErrorCode::DriverIncompatible,
                 false,
@@ -1165,19 +1102,237 @@ impl NativeCodexDriver {
         Ok(())
     }
 
+    fn ensure_attached(&mut self, envelope: &DriverCommandEnvelope) -> Result<(), RadioError> {
+        let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
+        if self
+            .attached_thread
+            .as_ref()
+            .is_some_and(|attached| attached == &(thread_ref.clone(), thread_generation))
+        {
+            return Ok(());
+        }
+        if self.active.is_some() || !self.pending.is_empty() {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "an active turn or server request prevents attaching another thread",
+            ));
+        }
+
+        // Read first so an in-flight turn can be reconstructed before
+        // thread/resume replays any still-pending server requests.
+        let read = self.request(
+            "thread/read",
+            json!({"threadId": thread_ref.as_str(), "includeTurns": true}),
+        )?;
+        self.validate_thread_identity(&read, &thread_ref, "thread/read")?;
+        self.recover_active_turn(&read, &thread_ref, thread_generation, &envelope.command_id)?;
+
+        let expected_selection = self
+            .thread_runtime
+            .get(&thread_ref)
+            .map(|runtime| runtime.selection.clone());
+        let resumed = self.resume_thread(&thread_ref, expected_selection.as_ref())?;
+        self.update_runtime_from_thread_response(
+            &thread_ref,
+            resumed,
+            expected_selection.as_ref(),
+        )?;
+        self.thread_generations
+            .insert(thread_ref.clone(), thread_generation);
+        self.attached_thread = Some((thread_ref, thread_generation));
+        Ok(())
+    }
+
+    fn resume_thread(
+        &mut self,
+        thread_ref: &OpaqueRef,
+        selection: Option<&ThreadSelection>,
+    ) -> Result<Value, RadioError> {
+        let mut params = serde_json::Map::from_iter([
+            ("threadId".to_owned(), json!(thread_ref.as_str())),
+            ("cwd".to_owned(), json!("/workspace")),
+            ("approvalPolicy".to_owned(), json!("never")),
+            ("sandbox".to_owned(), json!("danger-full-access")),
+        ]);
+        if let Some(model) = selection.and_then(|value| value.model.as_ref()) {
+            params.insert("model".to_owned(), json!(model.as_str()));
+        }
+        if let Some(effort) = selection.and_then(|value| value.effort.as_ref()) {
+            params.insert(
+                "config".to_owned(),
+                json!({"model_reasoning_effort": effort.as_str()}),
+            );
+        }
+        self.request("thread/resume", Value::Object(params))
+    }
+
+    fn validate_thread_identity(
+        &self,
+        response: &Value,
+        expected: &OpaqueRef,
+        operation: &'static str,
+    ) -> Result<(), RadioError> {
+        let observed = opaque_at(
+            response,
+            "/thread/id",
+            "app-server thread response omitted its thread identity",
+        )?;
+        if observed == *expected {
+            Ok(())
+        } else {
+            Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                match operation {
+                    "thread/read" => "thread/read returned a different thread identity",
+                    _ => "thread/resume returned a different thread identity",
+                },
+            ))
+        }
+    }
+
+    fn recover_active_turn(
+        &mut self,
+        response: &Value,
+        thread_ref: &OpaqueRef,
+        thread_generation: u64,
+        command_id: &RadioId,
+    ) -> Result<(), RadioError> {
+        let status =
+            ObservedThreadStatus::parse(response.pointer("/thread/status").ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "thread response omitted its runtime status",
+                )
+            })?)?;
+        let active_turn = response
+            .pointer("/thread/turns")
+            .and_then(Value::as_array)
+            .and_then(|turns| {
+                turns
+                    .iter()
+                    .rev()
+                    .find(|turn| turn.get("status").and_then(Value::as_str) == Some("inProgress"))
+            });
+        match (status.is_active(), active_turn) {
+            (false, None) => Ok(()),
+            (true, Some(turn)) => {
+                let turn_ref = opaque_at(
+                    turn,
+                    "/id",
+                    "active thread omitted its in-progress turn identity",
+                )?;
+                self.active = Some(ActiveDriverTurn {
+                    command_id: command_id.clone(),
+                    thread_ref: thread_ref.clone(),
+                    thread_generation,
+                    target: TurnTarget::new(turn_ref, thread_generation)?,
+                    next_event_sequence: 0,
+                });
+                Ok(())
+            }
+            _ => Err(driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "thread runtime status and in-progress turn disagree",
+            )),
+        }
+    }
+
+    fn update_runtime_from_thread_response(
+        &mut self,
+        thread_ref: &OpaqueRef,
+        response: Value,
+        expected_selection: Option<&ThreadSelection>,
+    ) -> Result<(), RadioError> {
+        self.validate_thread_identity(&response, thread_ref, "thread/resume")?;
+        let model =
+            canonical_selection_id(response.get("model").and_then(Value::as_str).ok_or_else(
+                || {
+                    driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "thread/resume omitted its effective model",
+                    )
+                },
+            )?)?;
+        let effort = response
+            .get("reasoningEffort")
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                value.as_str().ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "thread/resume reasoning effort is malformed",
+                    )
+                })
+            })
+            .transpose()?
+            .map(canonical_selection_id)
+            .transpose()?;
+        let selection = ThreadSelection {
+            model: Some(model),
+            effort,
+        };
+        if let Some(expected) = expected_selection
+            && &selection != expected
+        {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "thread/resume did not apply the selected model and effort",
+            ));
+        }
+        let status =
+            ObservedThreadStatus::parse(response.pointer("/thread/status").ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "thread/resume omitted its runtime status",
+                )
+            })?)?;
+        let cwd = bounded_status_string(response.get("cwd"), "thread cwd")?;
+        let approval_policy =
+            bounded_status_string(response.get("approvalPolicy"), "thread approval policy")?;
+        let sandbox_policy = bounded_status_json(response.get("sandbox"), "thread sandbox")?;
+        let token_usage = self
+            .thread_runtime
+            .get(thread_ref)
+            .and_then(|runtime| runtime.token_usage.clone());
+        self.thread_runtime.insert(
+            thread_ref.clone(),
+            ThreadRuntimeSnapshot {
+                selection: selection.clone(),
+                status,
+                cwd,
+                approval_policy,
+                sandbox_policy,
+                token_usage,
+            },
+        );
+        if let Some(handshake) = self.status_handshake.as_mut() {
+            handshake.model = selection.model.map(|value| value.as_str().to_owned());
+            handshake.reasoning_effort = selection.effort.map(|value| value.as_str().to_owned());
+        }
+        Ok(())
+    }
+
     fn start_or_resume(
         &mut self,
         envelope: &DriverCommandEnvelope,
         start: bool,
     ) -> Result<Vec<DriverEventEnvelope>, RadioError> {
-        if self.active.is_some() || !self.pending.is_empty() {
-            return Err(driver_error(
-                RadioErrorCode::DriverConflict,
-                false,
-                "a driver turn or server request is already active",
-            ));
-        }
         let thread_ref = if start {
+            if self.active.is_some() || !self.pending.is_empty() {
+                return Err(driver_error(
+                    RadioErrorCode::DriverConflict,
+                    false,
+                    "a driver turn or server request is already active",
+                ));
+            }
             let response = self.request(
                 "thread/start",
                 json!({
@@ -1187,42 +1342,47 @@ impl NativeCodexDriver {
                     "ephemeral": false
                 }),
             )?;
-            opaque_at(
+            let thread_ref = opaque_at(
                 &response,
                 "/thread/id",
                 "thread/start omitted its thread identity",
-            )?
+            )?;
+            self.update_runtime_from_thread_response(&thread_ref, response, None)?;
+            thread_ref
         } else {
-            let expected = envelope.binding.thread_ref().ok_or_else(|| {
-                driver_error(
-                    RadioErrorCode::DriverConflict,
-                    false,
-                    "resume command omitted its thread identity",
-                )
-            })?;
-            let response = self.request(
-                "thread/resume",
-                json!({
-                    "threadId": expected.as_str(),
-                    "cwd": "/workspace",
-                    "approvalPolicy": "never",
-                    "sandbox": "danger-full-access"
-                }),
-            )?;
-            let observed = opaque_at(
-                &response,
-                "/thread/id",
-                "thread/resume omitted its thread identity",
-            )?;
-            if &observed != expected {
+            let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
+            let already_attached = self
+                .attached_thread
+                .as_ref()
+                .is_some_and(|attached| attached == &(thread_ref.clone(), thread_generation));
+            self.ensure_attached(envelope)?;
+            if self.active.is_some() || !self.pending.is_empty() {
                 return Err(driver_error(
                     RadioErrorCode::DriverConflict,
                     false,
-                    "thread/resume returned a different thread identity",
+                    "a driver turn or server request is already active",
                 ));
             }
-            observed
+            if already_attached {
+                let selection = self
+                    .thread_runtime
+                    .get(&thread_ref)
+                    .map(|runtime| runtime.selection.clone());
+                let response = self.resume_thread(&thread_ref, selection.as_ref())?;
+                self.update_runtime_from_thread_response(
+                    &thread_ref,
+                    response,
+                    selection.as_ref(),
+                )?;
+            }
+            thread_ref
         };
+
+        let selection = self
+            .thread_runtime
+            .get(&thread_ref)
+            .map(|runtime| runtime.selection.clone())
+            .unwrap_or_else(|| self.default_selection.clone());
 
         let input = self.turn_input(&envelope.command_id, &envelope.command)?;
         let response = self.request(
@@ -1232,6 +1392,8 @@ impl NativeCodexDriver {
                 "clientUserMessageId": envelope.command_id.as_str(),
                 "input": input,
                 "cwd": "/workspace",
+                "model": selection.model.as_ref().map(RadioId::as_str),
+                "effort": selection.effort.as_ref().map(RadioId::as_str),
                 "approvalPolicy": "never",
                 "sandboxPolicy": {
                     "type": "dangerFullAccess"
@@ -1254,6 +1416,12 @@ impl NativeCodexDriver {
                 )
             })?;
         let target = TurnTarget::new(turn_ref, generation)?;
+        self.thread_generations
+            .insert(thread_ref.clone(), generation);
+        self.attached_thread = Some((thread_ref.clone(), generation));
+        if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+            runtime.status = ObservedThreadStatus::Active(Vec::new());
+        }
         self.active = Some(ActiveDriverTurn {
             command_id: envelope.command_id.clone(),
             thread_ref: thread_ref.clone(),
@@ -1264,6 +1432,529 @@ impl NativeCodexDriver {
         Ok(vec![self.event_for_active(DriverEvent::Accepted {
             turn: target,
         })?])
+    }
+
+    fn bound_thread(envelope: &DriverCommandEnvelope) -> Result<(OpaqueRef, u64), RadioError> {
+        let thread_ref = envelope.binding.thread_ref().cloned().ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "thread-scoped driver command omitted its thread identity",
+            )
+        })?;
+        let generation = envelope.binding.thread_generation();
+        if generation == 0 {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "thread-scoped driver command omitted its thread generation",
+            ));
+        }
+        Ok((thread_ref, generation))
+    }
+
+    fn fork_thread(
+        &mut self,
+        envelope: &DriverCommandEnvelope,
+    ) -> Result<DriverEventEnvelope, RadioError> {
+        if self.active.is_some() || !self.pending.is_empty() {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "an active turn or server request prevents thread forking",
+            ));
+        }
+        let (source_ref, _) = Self::bound_thread(envelope)?;
+        let response = self.request(
+            "thread/fork",
+            json!({
+                "threadId": source_ref.as_str(),
+                "cwd": "/workspace",
+                "approvalPolicy": "never",
+                "sandbox": "danger-full-access",
+                "ephemeral": false,
+                "excludeTurns": true
+            }),
+        )?;
+        let thread_ref = opaque_at(
+            &response,
+            "/thread/id",
+            "thread/fork omitted its new thread identity",
+        )?;
+        if thread_ref == source_ref || self.thread_generations.contains_key(&thread_ref) {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "thread/fork returned a reused thread identity",
+            ));
+        }
+        self.update_runtime_from_thread_response(&thread_ref, response, None)?;
+        let thread_generation = 1;
+        self.thread_generations
+            .insert(thread_ref.clone(), thread_generation);
+        DriverEventEnvelope::new_thread(
+            envelope.command_id.clone(),
+            0,
+            &self.route,
+            thread_ref.clone(),
+            thread_generation,
+            DriverEvent::ThreadResult {
+                operation: DriverThreadOperation::Fork,
+                state: DriverOperationState::Applied,
+                thread_ref,
+                thread_generation,
+            },
+            now(),
+        )
+    }
+
+    fn list_threads(
+        &mut self,
+        envelope: &DriverCommandEnvelope,
+    ) -> Result<DriverEventEnvelope, RadioError> {
+        let mut threads = Vec::new();
+        for archived in [false, true] {
+            let mut cursor: Option<String> = None;
+            loop {
+                let response = self.request(
+                    "thread/list",
+                    json!({
+                        "cursor": cursor,
+                        "limit": 100,
+                        "sortKey": "updated_at",
+                        "sortDirection": "desc",
+                        "archived": archived,
+                        "cwd": "/workspace"
+                    }),
+                )?;
+                let data = response
+                    .get("data")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| {
+                        driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "thread/list omitted its thread page",
+                        )
+                    })?;
+                if threads.len().saturating_add(data.len()) > 1000 {
+                    return Err(driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "thread/list exceeds the Radio catalog bound",
+                    ));
+                }
+                for value in data {
+                    threads.push(self.thread_record(value, archived)?);
+                }
+                cursor = optional_cursor(&response, "nextCursor")?;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+        }
+        DriverEventEnvelope::new_route(
+            envelope.command_id.clone(),
+            0,
+            &self.route,
+            DriverEvent::ThreadList {
+                threads,
+                complete: true,
+                next_cursor: None,
+            },
+            now(),
+        )
+    }
+
+    fn thread_record(
+        &mut self,
+        value: &Value,
+        archived: bool,
+    ) -> Result<DriverThreadRecord, RadioError> {
+        let thread_ref = opaque_at(value, "/id", "thread/list item omitted its identity")?;
+        let thread_generation = *self
+            .thread_generations
+            .entry(thread_ref.clone())
+            .or_insert(1);
+        let updated_at = value
+            .get("updatedAt")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "thread/list item omitted its update time",
+                )
+            })?;
+        let updated_at = Timestamp::new(updated_at, 0)
+            .map_err(|_| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "thread/list item has an invalid update time",
+                )
+            })?
+            .to_string();
+        let title = value
+            .get("name")
+            .and_then(Value::as_str)
+            .or_else(|| value.get("preview").and_then(Value::as_str))
+            .filter(|text| !text.is_empty())
+            .map(bounded_title)
+            .transpose()?;
+        Ok(DriverThreadRecord {
+            thread_ref,
+            thread_generation,
+            state: if archived {
+                DriverThreadState::Archived
+            } else {
+                DriverThreadState::Active
+            },
+            title,
+            updated_at: RadioTimestamp::new(updated_at)?,
+        })
+    }
+
+    fn thread_operation(
+        &mut self,
+        envelope: &DriverCommandEnvelope,
+        operation: DriverThreadOperation,
+        method: &'static str,
+    ) -> Result<DriverEventEnvelope, RadioError> {
+        let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
+        if matches!(
+            operation,
+            DriverThreadOperation::Archive | DriverThreadOperation::Delete
+        ) && self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.thread_ref == thread_ref)
+        {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "an active turn prevents this thread lifecycle operation",
+            ));
+        }
+        let params = if matches!(
+            operation,
+            DriverThreadOperation::Read | DriverThreadOperation::Reconcile
+        ) {
+            json!({"threadId": thread_ref.as_str(), "includeTurns": false})
+        } else {
+            json!({"threadId": thread_ref.as_str()})
+        };
+        let response = self.request(method, params)?;
+        if matches!(
+            operation,
+            DriverThreadOperation::Read | DriverThreadOperation::Reconcile
+        ) {
+            let observed = opaque_at(
+                &response,
+                "/thread/id",
+                "thread/read omitted its thread identity",
+            )?;
+            if observed != thread_ref {
+                return Err(driver_error(
+                    RadioErrorCode::DriverConflict,
+                    false,
+                    "thread/read returned a different thread identity",
+                ));
+            }
+        }
+        self.thread_generations
+            .insert(thread_ref.clone(), thread_generation);
+        let event = DriverEvent::ThreadResult {
+            operation,
+            state: DriverOperationState::Applied,
+            thread_ref: thread_ref.clone(),
+            thread_generation,
+        };
+        let event = DriverEventEnvelope::new_thread(
+            envelope.command_id.clone(),
+            0,
+            &self.route,
+            thread_ref.clone(),
+            thread_generation,
+            event,
+            now(),
+        )?;
+        if operation == DriverThreadOperation::Delete {
+            self.thread_generations.remove(&thread_ref);
+            self.thread_runtime.remove(&thread_ref);
+            if self
+                .attached_thread
+                .as_ref()
+                .is_some_and(|(attached, _)| attached == &thread_ref)
+            {
+                self.attached_thread = None;
+            }
+        }
+        Ok(event)
+    }
+
+    fn status(
+        &mut self,
+        envelope: &DriverCommandEnvelope,
+    ) -> Result<DriverEventEnvelope, RadioError> {
+        let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
+        let response = self.request(
+            "thread/read",
+            json!({"threadId": thread_ref.as_str(), "includeTurns": false}),
+        )?;
+        self.validate_thread_identity(&response, &thread_ref, "thread/read")?;
+        let status =
+            ObservedThreadStatus::parse(response.pointer("/thread/status").ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "status read omitted the thread runtime status",
+                )
+            })?)?;
+        self.thread_runtime
+            .get_mut(&thread_ref)
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "status requested an unattached thread",
+                )
+            })?
+            .status = status;
+
+        let config = self.request(
+            "config/read",
+            json!({"includeLayers": false, "cwd": "/workspace"}),
+        )?;
+        let handshake = DriverStatusHandshake::from_config_read(
+            &config,
+            self.compatibility.runtime_version.clone(),
+        )?;
+        let limits = self.request("account/rateLimits/read", Value::Null)?;
+        let limits = format_rate_limits(&limits)?;
+
+        let runtime = self.thread_runtime.get(&thread_ref).ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "status requested an unattached thread",
+            )
+        })?;
+        let active_turn = runtime.status.is_active();
+        let model_id = runtime.selection.model.clone();
+        let effort = runtime.selection.effort.clone();
+        let text = BoundedText::new(format!(
+            "Codex {}\nThread: {}\nState: {}\nModel: {}\nEffort: {}\nDirectory: {}\nApproval: {}\nSandbox: {}\nTokens: {}\nLimits: {}",
+            handshake.codex_release,
+            thread_ref.as_str(),
+            runtime.status.display(),
+            model_id.as_ref().map_or("default", RadioId::as_str),
+            effort.as_ref().map_or("default", RadioId::as_str),
+            runtime.cwd,
+            runtime.approval_policy,
+            runtime.sandbox_policy,
+            runtime.token_usage.as_deref().unwrap_or("unavailable"),
+            limits,
+        ))?;
+        let mut handshake = handshake;
+        handshake.model = model_id.as_ref().map(|value| value.as_str().to_owned());
+        handshake.reasoning_effort = effort.as_ref().map(|value| value.as_str().to_owned());
+        handshake.approval_policy = Some(runtime.approval_policy.clone());
+        handshake.sandbox_mode = Some(runtime.sandbox_policy.clone());
+        self.status_handshake = Some(handshake);
+        DriverEventEnvelope::new_thread(
+            envelope.command_id.clone(),
+            0,
+            &self.route,
+            thread_ref,
+            thread_generation,
+            DriverEvent::Status {
+                text,
+                active_turn,
+                model_id,
+                effort,
+            },
+            now(),
+        )
+    }
+
+    fn list_models(
+        &mut self,
+        envelope: &DriverCommandEnvelope,
+    ) -> Result<DriverEventEnvelope, RadioError> {
+        let models = self.refresh_model_catalog()?;
+        DriverEventEnvelope::new_route(
+            envelope.command_id.clone(),
+            0,
+            &self.route,
+            DriverEvent::ModelCatalog { models },
+            now(),
+        )
+    }
+
+    fn refresh_model_catalog(&mut self) -> Result<Vec<DriverModelOption>, RadioError> {
+        let mut cursor: Option<String> = None;
+        let mut models = Vec::new();
+        loop {
+            let response = self.request(
+                "model/list",
+                json!({"cursor": cursor, "limit": 100, "includeHidden": false}),
+            )?;
+            let data = response
+                .get("data")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "model/list omitted its model page",
+                    )
+                })?;
+            if models.len().saturating_add(data.len()) > 1000 {
+                return Err(driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "model/list exceeds the Radio catalog bound",
+                ));
+            }
+            for value in data {
+                models.push(parse_model_option(value)?);
+            }
+            cursor = optional_cursor(&response, "nextCursor")?;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        let mut catalog = BTreeMap::new();
+        for model in &models {
+            if catalog
+                .insert(model.model_id.clone(), model.clone())
+                .is_some()
+            {
+                return Err(driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "model/list returned duplicate model identities",
+                ));
+            }
+        }
+        self.model_catalog = catalog;
+        Ok(models)
+    }
+
+    fn ensure_model_catalog(&mut self) -> Result<(), RadioError> {
+        if self.model_catalog.is_empty() {
+            self.refresh_model_catalog()?;
+        }
+        Ok(())
+    }
+
+    fn set_model(
+        &mut self,
+        envelope: &DriverCommandEnvelope,
+        model_id: &RadioId,
+    ) -> Result<DriverEventEnvelope, RadioError> {
+        let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
+        self.ensure_model_catalog()?;
+        let model = self.model_catalog.get(model_id).cloned().ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverIncompatible,
+                false,
+                "requested model is absent from the app-server catalog",
+            )
+        })?;
+        let runtime = self.thread_runtime.get_mut(&thread_ref).ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "model selection requested an unattached thread",
+            )
+        })?;
+        runtime.selection.model = Some(model_id.clone());
+        if runtime
+            .selection
+            .effort
+            .as_ref()
+            .is_none_or(|effort| !model.efforts.contains(effort))
+        {
+            runtime.selection.effort = model.default_effort;
+        }
+        if let Some(handshake) = self.status_handshake.as_mut() {
+            handshake.model = Some(model_id.as_str().to_owned());
+            handshake.reasoning_effort = runtime
+                .selection
+                .effort
+                .as_ref()
+                .map(|value| value.as_str().to_owned());
+        }
+        DriverEventEnvelope::new_thread(
+            envelope.command_id.clone(),
+            0,
+            &self.route,
+            thread_ref,
+            thread_generation,
+            DriverEvent::SelectionResult {
+                selection: DriverSelectionKind::Model,
+                selected_value: model_id.clone(),
+                state: DriverOperationState::Applied,
+            },
+            now(),
+        )
+    }
+
+    fn set_effort(
+        &mut self,
+        envelope: &DriverCommandEnvelope,
+        effort: &RadioId,
+    ) -> Result<DriverEventEnvelope, RadioError> {
+        let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
+        self.ensure_model_catalog()?;
+        let model_id = self
+            .thread_runtime
+            .get(&thread_ref)
+            .and_then(|runtime| runtime.selection.model.as_ref())
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverIncompatible,
+                    false,
+                    "reasoning effort cannot be selected before a model",
+                )
+            })?;
+        let model = self.model_catalog.get(model_id).ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverIncompatible,
+                false,
+                "selected model is absent from the app-server catalog",
+            )
+        })?;
+        if !model.efforts.contains(effort) {
+            return Err(driver_error(
+                RadioErrorCode::DriverIncompatible,
+                false,
+                "requested effort is not supported by the selected model",
+            ));
+        }
+        self.thread_runtime
+            .get_mut(&thread_ref)
+            .expect("attached runtime was validated above")
+            .selection
+            .effort = Some(effort.clone());
+        if let Some(handshake) = self.status_handshake.as_mut() {
+            handshake.reasoning_effort = Some(effort.as_str().to_owned());
+        }
+        DriverEventEnvelope::new_thread(
+            envelope.command_id.clone(),
+            0,
+            &self.route,
+            thread_ref,
+            thread_generation,
+            DriverEvent::SelectionResult {
+                selection: DriverSelectionKind::Effort,
+                selected_value: effort.clone(),
+                state: DriverOperationState::Applied,
+            },
+            now(),
+        )
     }
 
     fn turn_input(
@@ -1300,9 +1991,10 @@ impl NativeCodexDriver {
                 }
             }
         }
-        if let Some(path) = self.result_drops.get(command_id) {
+        if let Some(drop) = self.result_drops.get(command_id) {
             let note = format!(
-                "Spacesuit controller result drop: only when the owner requests file artifacts, write direct regular files (no directories or links) beneath `{path}`. Limits: 10 files, 100 MiB each, 250 MiB total. This controller-selected path grants no other authority."
+                "Spacesuit controller result drop: only when the owner requests file artifacts, write direct regular files (no directories or links) beneath `{}`. Limits: 10 files, 100 MiB each, 250 MiB total. This controller-selected path grants no other authority.",
+                drop.environment_path
             );
             input.push(json!({ "type": "text", "text": BoundedText::new(note)?.as_str() }));
         }
@@ -1378,6 +2070,7 @@ impl NativeCodexDriver {
             )
             .is_ok()
         {
+            self.pending.clear();
             DriverControlState::Applied
         } else {
             DriverControlState::Refused
@@ -1581,6 +2274,74 @@ impl NativeCodexDriver {
         };
         let params = value.get("params").cloned().unwrap_or(Value::Null);
         match method {
+            "thread/status/changed" => {
+                let Some(thread_ref) = self.attached_notification_thread(&params)? else {
+                    return Ok(None);
+                };
+                let status =
+                    ObservedThreadStatus::parse(params.get("status").ok_or_else(|| {
+                        driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "thread status notification omitted its status",
+                        )
+                    })?)?;
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                    runtime.status = status;
+                }
+                Ok(None)
+            }
+            "thread/tokenUsage/updated" => {
+                let Some(thread_ref) = self.attached_notification_thread(&params)? else {
+                    return Ok(None);
+                };
+                let turn_id = params
+                    .get("turnId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "token-usage notification omitted its turn identity",
+                        )
+                    })?;
+                OpaqueRef::new(turn_id.to_owned()).map_err(|_| {
+                    driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "token-usage notification turn identity is malformed",
+                    )
+                })?;
+                let usage = format_token_usage(params.get("tokenUsage").ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "token-usage notification omitted its usage",
+                    )
+                })?)?;
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                    runtime.token_usage = Some(usage);
+                }
+                Ok(None)
+            }
+            "serverRequest/resolved" => {
+                let Some(_) = self.attached_notification_thread(&params)? else {
+                    return Ok(None);
+                };
+                let request_id = params.get("requestId").ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "server-request resolution omitted its request identity",
+                    )
+                })?;
+                if let Some(request_ref) = self.pending.iter().find_map(|(request_ref, pending)| {
+                    (&pending.upstream_id == request_id).then(|| request_ref.clone())
+                }) {
+                    self.pending.remove(&request_ref);
+                }
+                Ok(None)
+            }
             "item/agentMessage/delta" => {
                 self.require_active_identity(&params)?;
                 let delta = params.get("delta").and_then(Value::as_str).ok_or_else(|| {
@@ -1619,6 +2380,12 @@ impl NativeCodexDriver {
                     error_code: Some(DriverTerminalErrorCode::Terminal),
                 })?;
                 self.active = None;
+                self.pending.clear();
+                if let Some((thread_ref, _)) = &self.attached_thread
+                    && let Some(runtime) = self.thread_runtime.get_mut(thread_ref)
+                {
+                    runtime.status = ObservedThreadStatus::SystemError;
+                }
                 Ok(Some(event))
             }
             _ => Ok(None),
@@ -1687,7 +2454,40 @@ impl NativeCodexDriver {
         })?;
         self.active = None;
         self.pending.clear();
+        if let Some((thread_ref, _)) = &self.attached_thread
+            && let Some(runtime) = self.thread_runtime.get_mut(thread_ref)
+        {
+            runtime.status = ObservedThreadStatus::Idle;
+        }
         Ok(event)
+    }
+
+    fn attached_notification_thread(
+        &self,
+        params: &Value,
+    ) -> Result<Option<OpaqueRef>, RadioError> {
+        let thread_id = params
+            .get("threadId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "app-server thread notification omitted its identity",
+                )
+            })?;
+        let thread_ref = OpaqueRef::new(thread_id.to_owned()).map_err(|_| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "app-server thread notification identity is malformed",
+            )
+        })?;
+        Ok(self
+            .attached_thread
+            .as_ref()
+            .is_some_and(|(attached, _)| attached == &thread_ref)
+            .then_some(thread_ref))
     }
 
     fn process_server_request(&mut self, value: Value) -> Result<DriverEventEnvelope, RadioError> {
@@ -1954,6 +2754,12 @@ impl NativeCodexDriver {
             error_code: Some(DriverTerminalErrorCode::Unsupported),
         })?;
         self.active = None;
+        self.pending.clear();
+        if let Some((thread_ref, _)) = &self.attached_thread
+            && let Some(runtime) = self.thread_runtime.get_mut(thread_ref)
+        {
+            runtime.status = ObservedThreadStatus::Idle;
+        }
         Ok(event)
     }
 
@@ -2031,6 +2837,7 @@ impl NativeCodexDriver {
         command_id: RadioId,
         event: DriverEvent,
     ) -> Result<DriverEventEnvelope, RadioError> {
+        let route = self.route.clone();
         let active = self.active.as_mut().ok_or_else(|| {
             driver_error(
                 RadioErrorCode::StaleTurn,
@@ -2047,9 +2854,10 @@ impl NativeCodexDriver {
                     "driver event sequence overflowed",
                 )
             })?;
-        DriverEventEnvelope::new(
+        DriverEventEnvelope::new_thread(
             command_id,
             sequence,
+            &route,
             active.thread_ref.clone(),
             active.thread_generation,
             event,
@@ -2134,9 +2942,7 @@ impl NativeCodexDriver {
     fn with_wire(
         wire: Box<dyn AppServerWire>,
         compatibility: AcceptedDriverCompatibility,
-        compatibility_digest: Digest,
-        process: AppServerProcess,
-        resources: DockerResourceSet,
+        route: DriverRouteBinding,
         attachments: Box<dyn StagedAttachmentResolver>,
     ) -> Self {
         let mut random = [0_u8; 8];
@@ -2148,9 +2954,7 @@ impl NativeCodexDriver {
         Self {
             wire,
             compatibility,
-            compatibility_digest,
-            process,
-            resources,
+            route,
             attachments,
             result_staging: ResultStaging::open(test_result_root.join("results"))
                 .expect("test result staging"),
@@ -2161,6 +2965,11 @@ impl NativeCodexDriver {
             buffered_events: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
+            default_selection: ThreadSelection::default(),
+            thread_runtime: BTreeMap::new(),
+            attached_thread: None,
+            model_catalog: BTreeMap::new(),
+            thread_generations: BTreeMap::new(),
             test_result_root: Some(test_result_root),
         }
     }
@@ -2183,6 +2992,90 @@ fn opaque_at(value: &Value, pointer: &str, message: &'static str) -> Result<Opaq
             .ok_or_else(|| driver_error(RadioErrorCode::DriverSession, false, message))?
             .to_owned(),
     )
+}
+
+fn optional_cursor(value: &Value, field: &str) -> Result<Option<String>, RadioError> {
+    match value.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(cursor))
+            if !cursor.is_empty()
+                && cursor.chars().count() <= 4096
+                && !cursor.chars().any(char::is_control) =>
+        {
+            Ok(Some(cursor.clone()))
+        }
+        Some(_) => Err(driver_error(
+            RadioErrorCode::DriverSession,
+            false,
+            "app-server pagination cursor is malformed",
+        )),
+    }
+}
+
+fn bounded_title(value: &str) -> Result<BoundedText, RadioError> {
+    let value = value.chars().take(512).collect::<String>();
+    BoundedText::new(value)
+}
+
+fn parse_model_option(value: &Value) -> Result<DriverModelOption, RadioError> {
+    let model_id = value
+        .get("model")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "model/list item omitted its selectable model",
+            )
+        })
+        .and_then(canonical_selection_id)?;
+    let display_name = value
+        .get("displayName")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "model/list item omitted its display name",
+            )
+        })
+        .and_then(bounded_title)?;
+    let efforts = value
+        .get("supportedReasoningEfforts")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "model/list item omitted its reasoning efforts",
+            )
+        })?
+        .iter()
+        .map(|effort| {
+            effort
+                .get("reasoningEffort")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "model/list reasoning effort is malformed",
+                    )
+                })
+                .and_then(canonical_selection_id)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let default_effort = value
+        .get("defaultReasoningEffort")
+        .and_then(Value::as_str)
+        .map(canonical_selection_id)
+        .transpose()?;
+    Ok(DriverModelOption {
+        model_id,
+        display_name,
+        efforts,
+        default_effort,
+    })
 }
 
 fn opaque_request_ref(
@@ -2260,26 +3153,23 @@ fn preflight_rejection(command_id: RadioId, error: &RadioError) -> DriverPreflig
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::io::Cursor;
     use std::sync::{Arc, Mutex};
 
     use serde_json::{Value, json};
-    use spacesuit_core::{
-        configuration::Digest,
-        host_control::{Id, OwnershipProof},
+    use spacesuit_agent_session::{
+        AgentSessionIdentity, Digest as SessionDigest, FrameWriter, Identifier,
     };
-    use spacesuit_provider_docker::{
-        AppServerProcess, ContainerImage, DockerEngineAuthorityRequest, DockerResourceSet,
-    };
+    use spacesuit_core::configuration::Digest;
 
     use super::{
         AppServerWire, MappedAttachmentResolver, NativeCodexDriver, StagedAttachmentResolver,
         StatuslineConfiguration, WirePoll,
     };
     use crate::{
-        AcceptedDriverCompatibility, BoundedText, DriverArchitecture, DriverCommand,
-        DriverCommandEnvelope, DriverControllerLease, DriverEvent, DriverThreadBinding,
-        NewDriverThreadBinding, OpaqueRef, RadioError, RadioId, RadioTimestamp,
-        RequestUserInputCapability,
+        AcceptedDriverCompatibility, BoundedText, DriverArchitecture, DriverBinding, DriverCommand,
+        DriverCommandEnvelope, DriverEvent, DriverRouteBinding, NewDriverThreadBinding, OpaqueRef,
+        PendingDriverRouteBinding, RadioError, RadioId, RequestUserInputCapability, WriterLease,
     };
 
     #[derive(Default)]
@@ -2321,76 +3211,96 @@ mod tests {
             digest("runtime"),
             DriverArchitecture::LinuxAmd64,
             RequestUserInputCapability::UnsupportedFailVisible,
-            RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
         )
         .unwrap()
     }
 
-    fn ownership(id: &str) -> OwnershipProof {
-        OwnershipProof {
-            owner_id: Id::new("owner-1").unwrap(),
-            resource_id: Id::new(id).unwrap(),
-            provider_id: Id::new("docker-provider-1").unwrap(),
-            creation_nonce: Id::new("creation-1").unwrap(),
-            receipt_digest: digest(id),
-        }
-    }
-
-    fn resources() -> DockerResourceSet {
-        DockerResourceSet {
-            target_fingerprint: digest("target"),
-            owner_id: Id::new("owner-1").unwrap(),
-            environment_id: Id::new("environment-1").unwrap(),
-            workspace_id: Id::new("workspace-1").unwrap(),
-            creation_nonce: Id::new("creation-1").unwrap(),
-            image: ContainerImage::new(format!("example.invalid/image@sha256:{}", "a".repeat(64)))
-                .unwrap(),
-            runtime_user: Id::new("1000:1000").unwrap(),
-            engine_authority: DockerEngineAuthorityRequest::strict(),
-            network_access: Default::default(),
-            runtime_security: Default::default(),
-            runtime_resources: None,
-            gpus: vec![],
-            projection_mounts: vec![],
-            projection_environment: vec![],
-            volume_name: "spacesuit-volume".to_owned(),
-            codex_session_volume_name: "spacesuit-codex-session".to_owned(),
-            container_name: "spacesuit-container".to_owned(),
-            volume_ownership: ownership("volume-1"),
-            codex_session_volume_ownership: ownership("codex-session-volume-1"),
-            container_ownership: ownership("container-1"),
-            network_name: None,
-            network_ownership: None,
-            private_engine: None,
-            running: true,
-        }
-    }
-
-    fn process() -> AppServerProcess {
-        AppServerProcess {
-            app_server_instance_id: Id::new("app-server-1").unwrap(),
-            process_generation: 1,
-            primary_container_id: Id::new("container-1").unwrap(),
-            socket_path: "/workspace/.codex/app-server.sock".to_owned(),
-            pid: Some(42),
-            running: true,
-            runtime_digest: digest("runtime"),
-        }
-    }
-
-    fn binding(compatibility: &AcceptedDriverCompatibility) -> NewDriverThreadBinding {
-        NewDriverThreadBinding::new(
-            id("binding-1"),
+    fn route(compatibility: &AcceptedDriverCompatibility) -> DriverRouteBinding {
+        DriverRouteBinding::new(
+            id("driver-route-1"),
             id("project-1"),
             id("environment-1"),
-            id("container-1"),
+            1,
+            id("agent-session-1"),
+            1,
             id("app-server-1"),
             1,
             digest("plan"),
             compatibility.digest().unwrap(),
-            DriverControllerLease::radio(id("lease-1"), 1).unwrap(),
         )
         .unwrap()
+    }
+
+    fn pending_route(compatibility: &AcceptedDriverCompatibility) -> PendingDriverRouteBinding {
+        PendingDriverRouteBinding::new(
+            id("driver-route-1"),
+            id("project-1"),
+            id("environment-1"),
+            1,
+            id("agent-session-1"),
+            id("app-server-1"),
+            1,
+            digest("plan"),
+            compatibility.digest().unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn binding(compatibility: &AcceptedDriverCompatibility) -> NewDriverThreadBinding {
+        NewDriverThreadBinding::new(
+            route(compatibility),
+            WriterLease::radio(id("lease-1"), 1).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn existing_binding(
+        compatibility: &AcceptedDriverCompatibility,
+    ) -> crate::ExistingDriverThreadBinding {
+        crate::ExistingDriverThreadBinding::from_new(
+            binding(compatibility),
+            OpaqueRef::new("019c1234-1234-7000-8000-123456789abc").unwrap(),
+            1,
+        )
+        .unwrap()
+    }
+
+    fn session_identity(generation: u64) -> AgentSessionIdentity {
+        AgentSessionIdentity::new(
+            Identifier::new("project-1").unwrap(),
+            Identifier::new("environment-1").unwrap(),
+            Identifier::new("app-server-1").unwrap(),
+            generation,
+        )
+        .unwrap()
+    }
+
+    fn session_frame(header: Value, body: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        FrameWriter::new(&mut bytes)
+            .write(
+                &header,
+                body,
+                body.len() as u64,
+                spacesuit_agent_session::RESPONSE_BODY_MAX,
+            )
+            .unwrap();
+        bytes
+    }
+
+    fn session_reply(request: u64, body: Option<Value>) -> Vec<u8> {
+        let body = body.map(|value| serde_json::to_vec(&value).unwrap());
+        let bytes = body.as_deref().unwrap_or_default();
+        session_frame(
+            json!({
+                "kind":"session-response",
+                "requestId":format!("request-{request}"),
+                "outcome":"succeeded",
+                "bodyLength":bytes.len(),
+                "contentDigest":(!bytes.is_empty()).then(|| SessionDigest::of(bytes))
+            }),
+            bytes,
+        )
     }
 
     fn driver(
@@ -2410,9 +3320,7 @@ mod tests {
         let driver = NativeCodexDriver::with_wire(
             wire,
             compatibility.clone(),
-            compatibility.digest().unwrap(),
-            process(),
-            resources(),
+            route(&compatibility),
             Box::<MappedAttachmentResolver>::default() as Box<dyn StagedAttachmentResolver>,
         );
         (driver, state, binding)
@@ -2486,11 +3394,99 @@ mod tests {
         assert_eq!(sent[2]["params"]["includeLayers"], false);
     }
 
+    #[test]
+    fn authenticated_session_generation_is_adopted_after_stable_identity_matches() {
+        let identity = session_identity(1);
+        let mut inbound = session_frame(
+            json!({
+                "kind":"session-accepted",
+                "contractVersion":"1.0.0",
+                "identity":identity,
+                "connectionGeneration":9
+            }),
+            &[],
+        );
+        inbound.extend(session_reply(1, None));
+        inbound.extend(session_reply(
+            2,
+            Some(json!({
+                "id":"spacesuit-radio-1",
+                "result":{
+                    "userAgent":"codex_cli_rs/0.150.0",
+                    "codexHome":"/workspace/.codex",
+                    "platformFamily":"unix",
+                    "platformOs":"linux"
+                }
+            })),
+        ));
+        inbound.extend(session_reply(3, None));
+        inbound.extend(session_reply(4, None));
+        inbound.extend(session_reply(
+            5,
+            Some(json!({
+                "id":"spacesuit-radio-2",
+                "result":{
+                    "config":{
+                        "model":"gpt-test",
+                        "model_reasoning_effort":"high",
+                        "approval_policy":"never",
+                        "sandbox_mode":"danger-full-access"
+                    },
+                    "origins":{}
+                }
+            })),
+        ));
+        let compatibility = compatibility();
+        let route = pending_route(&compatibility);
+        let root = std::env::temp_dir().join("spacesuit-radio-session-adoption-test");
+        let _ = std::fs::remove_dir_all(&root);
+        let driver = NativeCodexDriver::connect_environment_session(
+            Cursor::new(inbound),
+            Vec::new(),
+            identity,
+            route,
+            compatibility,
+            Box::<MappedAttachmentResolver>::default(),
+            root.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            driver.route_binding().agent_session_connection_generation,
+            9
+        );
+        drop(driver);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn stale_environment_generation_fails_before_session_handshake() {
+        let compatibility = compatibility();
+        let route = pending_route(&compatibility);
+        let result = NativeCodexDriver::connect_environment_session(
+            Cursor::new(Vec::<u8>::new()),
+            Vec::new(),
+            session_identity(2),
+            route,
+            compatibility,
+            Box::<MappedAttachmentResolver>::default(),
+            std::env::temp_dir().join("spacesuit-radio-stale-session-test"),
+        );
+        let error = match result {
+            Ok(_) => panic!("stale environment generation was accepted"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, crate::RadioErrorCode::DriverIncompatible);
+    }
+
     // TC-ACC-CODEX-002: direct start, progress, and terminal correlation.
     #[test]
     fn starts_turn_and_normalizes_progress_and_terminal() {
         let inbound = vec![
-            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":"019c1234-1234-7000-8000-123456789abc"}}}),
+            json!({"id":"spacesuit-radio-1","result":{
+                "thread":{"id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
             json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
             json!({"method":"item/agentMessage/delta","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turnId":"019c1234-1234-7000-8000-abcdefabcdef","itemId":"item-1","delta":"working"}}),
             json!({"method":"turn/completed","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef","status":"completed","items":[{"type":"agentMessage","id":"item-2","text":"done"}]}}}),
@@ -2500,7 +3496,7 @@ mod tests {
             id("command-1"),
             id("idempotency-1"),
             0,
-            DriverThreadBinding::New(binding),
+            DriverBinding::New(binding),
             DriverCommand::start(Some(BoundedText::new("hello").unwrap()), vec![]).unwrap(),
         )
         .unwrap();
@@ -2521,9 +3517,233 @@ mod tests {
     }
 
     #[test]
+    fn status_uses_documented_thread_settings_usage_and_rate_limits() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let resume = json!({
+            "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+            "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+            "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+        });
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-2","result":resume}),
+            json!({"id":"spacesuit-radio-3","result":{"thread":{"id":thread,"status":{"type":"idle"}}}}),
+            json!({"method":"thread/tokenUsage/updated","params":{
+                "threadId":thread,"turnId":"019c1234-1234-7000-8000-abcdefabcdef",
+                "tokenUsage":{
+                    "total":{"totalTokens":1200,"inputTokens":900,"cachedInputTokens":400,
+                        "cacheWriteInputTokens":0,"outputTokens":300,"reasoningOutputTokens":100},
+                    "last":{"totalTokens":100,"inputTokens":80,"cachedInputTokens":20,
+                        "cacheWriteInputTokens":0,"outputTokens":20,"reasoningOutputTokens":10},
+                    "modelContextWindow":200000
+                }
+            }}),
+            json!({"id":"spacesuit-radio-4","result":{"config":{
+                "model":"config-default","model_reasoning_effort":"medium",
+                "approval_policy":"on-request","sandbox_mode":"workspace-write"
+            },"origins":{}}}),
+            json!({"id":"spacesuit-radio-5","result":{"rateLimits":{
+                "primary":{"usedPercent":25.5,"windowDurationMins":300,"resetsAt":1800000000},
+                "secondary":null,"credits":null
+            },"rateLimitsByLimitId":null,"rateLimitResetCredits":null}}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        let compatibility = compatibility();
+        let envelope = DriverCommandEnvelope::new(
+            id("command-status"),
+            id("idempotency-status"),
+            0,
+            DriverBinding::Existing(existing_binding(&compatibility)),
+            DriverCommand::Status,
+        )
+        .unwrap();
+        let events = driver.dispatch(envelope).unwrap();
+        let DriverEvent::Status {
+            text,
+            active_turn,
+            model_id,
+            effort,
+        } = &events[0].event
+        else {
+            panic!("expected status event");
+        };
+        assert!(!active_turn);
+        assert_eq!(model_id.as_ref().unwrap().as_str(), "gpt-test");
+        assert_eq!(effort.as_ref().unwrap().as_str(), "high");
+        assert!(text.as_str().contains("State: idle"));
+        assert!(text.as_str().contains("1200 total"));
+        assert!(text.as_str().contains("primary 25.5% used/300m"));
+        let sent = &state.lock().unwrap().outbound;
+        assert_eq!(
+            sent.iter()
+                .map(|value| value["method"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec![
+                "thread/read",
+                "thread/resume",
+                "thread/read",
+                "config/read",
+                "account/rateLimits/read"
+            ]
+        );
+    }
+
+    #[test]
+    fn stable_model_and_effort_selection_apply_to_the_next_resumed_turn() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let runtime = |model: &str, effort: &str| {
+            json!({
+                "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                "model":model,"reasoningEffort":effort,"cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            })
+        };
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-2","result":runtime("gpt-old","medium")}),
+            json!({"id":"spacesuit-radio-3","result":{"data":[{
+                "id":"picker-gpt-new","model":"gpt-new","displayName":"GPT New",
+                "supportedReasoningEfforts":[
+                    {"reasoningEffort":"medium"},{"reasoningEffort":"high"}
+                ],"defaultReasoningEffort":"medium"
+            }],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-4","result":runtime("gpt-new","high")}),
+            json!({"id":"spacesuit-radio-5","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        let compatibility = compatibility();
+        let existing = existing_binding(&compatibility);
+        for (command_id, idempotency, command) in [
+            (
+                "command-model",
+                "idempotency-model",
+                DriverCommand::SetModel {
+                    model_id: id("gpt-new"),
+                },
+            ),
+            (
+                "command-effort",
+                "idempotency-effort",
+                DriverCommand::SetEffort { effort: id("high") },
+            ),
+        ] {
+            driver
+                .dispatch(
+                    DriverCommandEnvelope::new(
+                        id(command_id),
+                        id(idempotency),
+                        0,
+                        DriverBinding::Existing(existing.clone()),
+                        command,
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+        driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-resume"),
+                    id("idempotency-resume"),
+                    0,
+                    DriverBinding::Existing(existing),
+                    DriverCommand::resume(Some(BoundedText::new("continue").unwrap()), vec![])
+                        .unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let sent = &state.lock().unwrap().outbound;
+        assert_eq!(sent[3]["method"], "thread/resume");
+        assert_eq!(sent[3]["params"]["model"], "gpt-new");
+        assert_eq!(
+            sent[3]["params"]["config"]["model_reasoning_effort"],
+            "high"
+        );
+        assert_eq!(sent[4]["method"], "turn/start");
+        assert_eq!(sent[4]["params"]["model"], "gpt-new");
+        assert_eq!(sent[4]["params"]["effort"], "high");
+    }
+
+    #[test]
+    fn reconnect_recovers_the_active_turn_and_resolution_invalidates_approval() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{
+                "id":thread,"status":{"type":"active","activeFlags":["waitingOnApproval"]},
+                "turns":[{"id":turn,"status":"inProgress"}]
+            }}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"active","activeFlags":["waitingOnApproval"]},"turns":[]},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-3","result":{"thread":{"id":thread,"status":{"type":"active","activeFlags":["waitingOnApproval"]}}}}),
+            json!({"id":77,"method":"item/commandExecution/requestApproval","params":{
+                "threadId":thread,"turnId":turn,"reason":"approve?"
+            }}),
+            json!({"method":"serverRequest/resolved","params":{"threadId":thread,"requestId":77}}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        let compatibility = compatibility();
+        let existing = existing_binding(&compatibility);
+        driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-read"),
+                    id("idempotency-read"),
+                    0,
+                    DriverBinding::Existing(existing.clone()),
+                    DriverCommand::ReadThread,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let request = driver.poll_event().unwrap().unwrap();
+        let DriverEvent::InnerApprovalRequest {
+            target,
+            request_ref,
+            ..
+        } = request.event
+        else {
+            panic!("expected replayed approval request");
+        };
+        assert!(driver.poll_event().unwrap().is_none());
+        let result = driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-resolve"),
+                    id("idempotency-resolve"),
+                    1,
+                    DriverBinding::Existing(existing),
+                    DriverCommand::ResolveInnerApproval {
+                        target,
+                        request_ref,
+                        decision: crate::ApprovalDecision::ApproveWithinFrozenPlan,
+                    },
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert!(matches!(
+            result[0].event,
+            DriverEvent::ServerRequestResult {
+                state: crate::DriverServerRequestState::Stale,
+                ..
+            }
+        ));
+        assert_eq!(state.lock().unwrap().outbound.len(), 3);
+    }
+
+    #[test]
     fn stale_control_never_reaches_app_server() {
         let inbound = vec![
-            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":"019c1234-1234-7000-8000-123456789abc"}}}),
+            json!({"id":"spacesuit-radio-1","result":{
+                "thread":{"id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
             json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
         ];
         let (mut driver, state, binding) = driver(inbound);
@@ -2531,7 +3751,7 @@ mod tests {
             id("command-1"),
             id("idempotency-1"),
             0,
-            DriverThreadBinding::New(binding.clone()),
+            DriverBinding::New(binding.clone()),
             DriverCommand::start(Some(BoundedText::new("hello").unwrap()), vec![]).unwrap(),
         )
         .unwrap();
@@ -2551,7 +3771,7 @@ mod tests {
             id("command-2"),
             id("idempotency-2"),
             1,
-            DriverThreadBinding::Existing(existing),
+            DriverBinding::Existing(existing),
             DriverCommand::SteerTurn {
                 target: stale,
                 text: BoundedText::new("steer").unwrap(),
@@ -2572,7 +3792,11 @@ mod tests {
     #[test]
     fn unqualified_request_user_input_fails_visible_and_interrupts() {
         let inbound = vec![
-            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":"019c1234-1234-7000-8000-123456789abc"}}}),
+            json!({"id":"spacesuit-radio-1","result":{
+                "thread":{"id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
             json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
             json!({
                 "id": 77,
@@ -2596,7 +3820,7 @@ mod tests {
             id("command-1"),
             id("idempotency-1"),
             0,
-            DriverThreadBinding::New(binding),
+            DriverBinding::New(binding),
             DriverCommand::start(Some(BoundedText::new("hello").unwrap()), vec![]).unwrap(),
         )
         .unwrap();

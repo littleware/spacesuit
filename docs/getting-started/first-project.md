@@ -2,7 +2,7 @@
 
 This journey creates one managed project environment, opens the official
 native Codex experience, attaches VS Code to the same workstation, and
-optionally binds Slack Radio.
+optionally registers the project with Slack Radio.
 
 ## 1. Check the host
 
@@ -192,16 +192,15 @@ the accepted plan.
 
 ## 9. Add Radio
 
-Set `radio.enabled: true`, create the workspace-local Slack app,
-and complete the local enable, start, pairing, and binding sequence in [Radio
-and Slack](../guides/radio-and-slack.md).
+Set `radio.enabled: true`, create the workspace-local Slack app, enable the
+installation-scoped Hub, and register the provider and project channel as
+described in [Radio and Slack](../guides/radio-and-slack.md). `spacesuit launch`
+then registers the running environment with the Hub.
 
-Send an ordinary message in the bot-created thread. Radio acknowledges the
-stable job and starts or resumes the official app-server thread directly inside
-this environment. Radio works without Codex Remote and uses app-server standard
-input and output over backend exec/attach without a listener in that mode.
-Slack receives progress and the final result; the next ordinary reply is the
-next turn.
+Send an ordinary top-level message in the registered project channel. Radio
+attaches it to a new official app-server thread in the default running
+environment. Slack receives progress and the final result; replies continue
+that exact thread automatically.
 
 If you later open official Codex Remote, it can continue the same app-server
 thread. Spacesuit allows handoff only with no active turn or pending app-server

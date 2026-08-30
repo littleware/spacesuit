@@ -131,6 +131,7 @@ const PRIVATE_ENGINE_ENVIRONMENT: &str =
 const POLICY_RESOLVER_ADDRESS: &str = "198.19.0.53";
 const OWNED_NETWORK_SUBNET_ATTEMPTS: u16 = 64;
 const ADMISSION_SUPERVISOR_PATH: &str = "/usr/local/bin/spacesuit-admission-supervisor";
+const AGENT_SESSION_PATH: &str = "/usr/local/bin/spacesuit-agent-session";
 const CONTEXT_INJECTOR_PATH: &str = "/usr/local/bin/spacesuit-context-injector";
 const CODEX_MANAGED_REQUIREMENTS_PATH: &str = "/etc/codex/requirements.toml";
 const CODEX_MANAGED_REQUIREMENTS_STATE: &str = "/var/lib/spacesuit/codex-requirements.sha256";
@@ -2755,6 +2756,20 @@ impl DockerFoundationProvider {
         process: &AppServerProcess,
         authorized_public_key: &[u8],
     ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+        self.start_environment_ssh(recorded, process, authorized_public_key, None)
+    }
+
+    /// Start the one environment SSH service used by official clients and,
+    /// when provisioned, by the installation Radio Hub. The Radio key is
+    /// always restricted to the fixed agent-session command; it can never
+    /// select a shell, command, path, identity, or upstream app-server.
+    pub fn start_environment_ssh(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+        desktop_authorized_public_key: &[u8],
+        radio_session: Option<(&[u8], u64)>,
+    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
         if !self.require_network_admission(&resources)?
             || !process.running
@@ -2772,8 +2787,25 @@ impl DockerFoundationProvider {
         {
             return Err(provider_contract());
         }
-        let authorized_public_key =
-            normalize_ed25519_public_key(authorized_public_key).ok_or_else(provider_contract)?;
+        let desktop_authorized_public_key =
+            normalize_ed25519_public_key(desktop_authorized_public_key)
+                .ok_or_else(provider_contract)?;
+        let radio_authorized_key = radio_session
+            .map(|(public_key, environment_generation)| {
+                let public_key =
+                    normalize_ed25519_public_key(public_key).ok_or_else(provider_contract)?;
+                if public_key == desktop_authorized_public_key {
+                    return Err(provider_contract());
+                }
+                restricted_radio_authorized_key(
+                    &resources,
+                    process,
+                    environment_generation,
+                    &public_key,
+                )
+                .ok_or_else(provider_contract)
+            })
+            .transpose()?;
         let publication =
             RequestedPublication::codex_desktop_ssh().map_err(|_| provider_contract())?;
         let observed = self
@@ -2789,7 +2821,7 @@ impl DockerFoundationProvider {
         let directory = format!("{codex_home}/{DESKTOP_SSH_DIRECTORY_NAME}");
         let host_key = format!("{directory}/host_key");
         let host_public_key_path = format!("{host_key}.pub");
-        let authorized_keys = format!("{directory}/authorized_keys");
+        let authorized_keys_path = format!("{directory}/authorized_keys");
         let configuration = format!("{directory}/sshd_config");
         let pid_file = format!("{directory}/sshd.pid");
         let control_directory = format!("{codex_home}/app-server-control");
@@ -2849,14 +2881,19 @@ impl DockerFoundationProvider {
         }
         let host_public_key = host_public_key.ok_or_else(provider_contract)?;
 
+        let mut authorized_keys = format!("{desktop_authorized_public_key}\n");
+        if let Some(radio_authorized_key) = radio_authorized_key {
+            authorized_keys.push_str(&radio_authorized_key);
+            authorized_keys.push('\n');
+        }
         self.publish_desktop_ssh_file(
             &resources,
-            &authorized_keys,
+            &authorized_keys_path,
             "0600",
-            format!("{authorized_public_key}\n").into_bytes(),
+            authorized_keys.into_bytes(),
         )?;
         let sshd_configuration = format!(
-            "Port {}\nListenAddress 0.0.0.0\nHostKey {host_key}\nPidFile {pid_file}\nAuthorizedKeysFile {authorized_keys}\nAllowUsers {}\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitEmptyPasswords no\nPermitRootLogin no\nPermitUserEnvironment no\nUsePAM no\nStrictModes yes\nDisableForwarding yes\nX11Forwarding no\nPermitTunnel no\nPrintMotd no\nPrintLastLog no\nUseDNS no\nLogLevel ERROR\nSetEnv CODEX_SSH_SKIP_APP_SERVER_BOOT=true CODEX_HOME={codex_home}\nSubsystem sftp internal-sftp\n",
+            "Port {}\nListenAddress 0.0.0.0\nHostKey {host_key}\nPidFile {pid_file}\nAuthorizedKeysFile {authorized_keys_path}\nAllowUsers {}\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitEmptyPasswords no\nPermitRootLogin no\nPermitUserEnvironment no\nUsePAM no\nStrictModes yes\nDisableForwarding yes\nX11Forwarding no\nPermitTunnel no\nPrintMotd no\nPrintLastLog no\nUseDNS no\nLogLevel ERROR\nSetEnv CODEX_SSH_SKIP_APP_SERVER_BOOT=true CODEX_HOME={codex_home}\nSubsystem sftp internal-sftp\n",
             publication.environment_port,
             resources.runtime_user.as_str(),
         );
@@ -4807,7 +4844,7 @@ impl DockerFoundationProvider {
         &mut self,
         resources: &DockerResourceSet,
     ) -> Result<bool, ProviderFailure> {
-        let paths = [
+        let root_paths = [
             (CODEX_PACKAGE_PATH, "0:555"),
             ("/opt/spacesuit/codex-package/bin", "0:555"),
             ("/opt/spacesuit/codex-package/codex-path", "0:555"),
@@ -4829,12 +4866,33 @@ impl DockerFoundationProvider {
             (CODEX_PACKAGE_MANIFEST_PATH, "0:444"),
             (CODEX_RUNTIME_CONTRACT_PATH, "0:444"),
             (IMAGE_CONTRACT_PATH, "0:444"),
+            (AGENT_SESSION_PATH, "0:555"),
         ];
+        let runtime_paths = [
+            ("/run/spacesuit/radio/inbox", "1000:700"),
+            ("/run/spacesuit/radio/outbox", "1000:700"),
+        ];
+        Ok(
+            self.container_paths_have_modes(resources, "root", &root_paths)?
+                && self.container_paths_have_modes(
+                    resources,
+                    resources.runtime_user.as_str(),
+                    &runtime_paths,
+                )?,
+        )
+    }
+
+    fn container_paths_have_modes(
+        &mut self,
+        resources: &DockerResourceSet,
+        user: &str,
+        paths: &[(&str, &str)],
+    ) -> Result<bool, ProviderFailure> {
         let mut arguments = strings([
             "container",
             "exec",
             "--user",
-            "root",
+            user,
             resources.container_name.as_str(),
             "stat",
             "--dereference",
@@ -7380,6 +7438,8 @@ impl DockerFoundationProvider {
             return Err(ObservationIssue::Mismatch);
         }
         let mut refreshed = recorded.clone();
+        refreshed.compute_instance_id =
+            Some(Id::new(primary_container.id.clone()).map_err(|_| ObservationIssue::Mismatch)?);
         refreshed.running = primary_container.state.running;
         if let (Some(resources), Some((_, _, container))) =
             (&mut refreshed.private_engine, &private_engine)
@@ -8361,7 +8421,8 @@ impl ExpectedWorkspace {
                     )
             }
         };
-        observed.name.trim_start_matches('/') == self.container_name
+        Id::new(observed.id.clone()).is_ok()
+            && observed.name.trim_start_matches('/') == self.container_name
             && observed.config.image == self.image.as_str()
             && network_matches
             && observed
@@ -8452,6 +8513,10 @@ impl ExpectedWorkspace {
             volume_name: self.volume_name.clone(),
             codex_session_volume_name: self.codex_session_volume_name.clone(),
             container_name: self.container_name.clone(),
+            compute_instance_id: Some(
+                Id::new(container.id.clone())
+                    .expect("an accepted Docker container has a valid immutable ID"),
+            ),
             volume_ownership: ownership_proof(&self.provider_id, &self.volume_name, &volume.labels),
             codex_session_volume_ownership: ownership_proof(
                 &self.provider_id,
@@ -9605,7 +9670,12 @@ fn recorded_matches_container(
                 })
         }
     };
-    if observed.name.trim_start_matches('/') != recorded.container_name
+    if Id::new(observed.id.clone()).is_err()
+        || recorded
+            .compute_instance_id
+            .as_ref()
+            .is_some_and(|expected| expected.as_str() != observed.id)
+        || observed.name.trim_start_matches('/') != recorded.container_name
         || observed.config.image != recorded.image.as_str()
         || !network_matches
         || !observed
@@ -10249,6 +10319,56 @@ fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
         && decoded.get(4..15) == Some(b"ssh-ed25519")
         && decoded.get(15..19) == Some(&[0, 0, 0, 32]);
     exact.then(|| format!("ssh-ed25519 {encoded}"))
+}
+
+fn restricted_radio_authorized_key(
+    resources: &DockerResourceSet,
+    process: &AppServerProcess,
+    environment_generation: u64,
+    public_key: &str,
+) -> Option<String> {
+    if environment_generation == 0
+        || !process.running
+        || process.process_generation == 0
+        || process.primary_container_id != resources.container_ownership.resource_id
+        || !process.socket_path.starts_with(APP_SERVER_ROOT)
+        || normalize_ed25519_public_key(public_key.as_bytes()).as_deref() != Some(public_key)
+    {
+        return None;
+    }
+    let generation = environment_generation.to_string();
+    let arguments = [
+        AGENT_SESSION_PATH,
+        "--project-id",
+        resources.owner_id.as_str(),
+        "--environment-id",
+        resources.environment_id.as_str(),
+        "--app-server-id",
+        process.app_server_instance_id.as_str(),
+        "--environment-generation",
+        generation.as_str(),
+        "--app-server-socket",
+        process.socket_path.as_str(),
+        "--inbox-root",
+        RADIO_ATTACHMENT_ROOT.trim_end_matches('/'),
+        "--outbox-root",
+        RADIO_RESULT_ROOT.trim_end_matches('/'),
+    ];
+    let command = arguments
+        .into_iter()
+        .map(restricted_ssh_command_word)
+        .collect::<Option<Vec<_>>>()?
+        .join(" ");
+    Some(format!("restrict,command=\"{command}\" {public_key}"))
+}
+
+fn restricted_ssh_command_word(value: &str) -> Option<&str> {
+    (!value.is_empty()
+        && value.len() <= 4096
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-' | b':')
+        }))
+    .then_some(value)
 }
 
 fn ssh_keyscan_contains(output: &str, expected: &str) -> bool {
@@ -11426,6 +11546,7 @@ mod tests {
         sync::{Arc, Mutex},
     };
 
+    use base64::Engine as _;
     use serde_json::json;
     use spacesuit_core::{
         backend::{Provider, ProviderRequest, ProviderStatus},
@@ -11457,7 +11578,8 @@ mod tests {
         parse_context_assignments, parse_default_remote_resolution,
         parse_explicit_remote_resolution, parse_result_file_stat, parse_result_names,
         parse_snapshotter, radio_result_child_path, radio_result_path,
-        recorded_dev_container_attach_matches, remote_ref_name, same_engine_platform,
+        recorded_dev_container_attach_matches, remote_ref_name, restricted_radio_authorized_key,
+        same_engine_platform,
     };
 
     #[test]
@@ -11798,6 +11920,48 @@ mod tests {
     }
 
     #[test]
+    fn two_environment_instances_of_one_project_compile_disjoint_owned_resources() {
+        let plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let first_request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+        let mut second_request = first_request.clone();
+        second_request.environment_id = Id::new("environment-2").unwrap();
+        second_request.creation_nonce = Id::new("nonce-2").unwrap();
+        let first = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &first_request,
+            Id::new(plan.workspace_id()).unwrap(),
+            super::digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+        let second = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &second_request,
+            Id::new(plan.workspace_id()).unwrap(),
+            super::digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(first.owner_id, second.owner_id);
+        assert_eq!(first.workspace_id, second.workspace_id);
+        assert_ne!(first.environment_id, second.environment_id);
+        assert_ne!(first.container_name, second.container_name);
+        assert_ne!(first.volume_name, second.volume_name);
+        assert_ne!(
+            first.codex_session_volume_name,
+            second.codex_session_volume_name
+        );
+    }
+
+    #[test]
     fn primary_container_binds_exact_dev_container_discovery_labels() {
         let plan: WorkspacePlan = serde_json::from_value(json!({
             "workspaceId": "workspace-1",
@@ -11944,6 +12108,7 @@ mod tests {
         }))
         .unwrap();
         let container_output = serde_json::to_vec(&json!({
+            "Id": container.id,
             "Name": container.name,
             "Config": {
                 "Image": container.config.image,
@@ -12038,6 +12203,44 @@ mod tests {
             &wrong_process,
             &target(),
         ));
+    }
+
+    #[test]
+    fn radio_ssh_key_is_forced_to_one_generation_bound_session() {
+        let (resources, _, _, _) = recorded_resources();
+        let process = super::AppServerProcess {
+            app_server_instance_id: Id::new("app-server-1").unwrap(),
+            process_generation: 3,
+            primary_container_id: resources.container_ownership.resource_id.clone(),
+            socket_path: format!("{}/app-server-1.sock", super::APP_SERVER_ROOT),
+            pid: Some(123),
+            running: true,
+            runtime_digest: Digest::of_text("runtime"),
+        };
+        let mut key_blob = Vec::from([0, 0, 0, 11]);
+        key_blob.extend_from_slice(b"ssh-ed25519");
+        key_blob.extend_from_slice(&[0, 0, 0, 32]);
+        key_blob.extend_from_slice(&[7; 32]);
+        let public_key = format!(
+            "ssh-ed25519 {}",
+            base64::engine::general_purpose::STANDARD.encode(key_blob)
+        );
+        let entry = restricted_radio_authorized_key(&resources, &process, 9, &public_key).unwrap();
+        assert!(entry.starts_with("restrict,command=\"/usr/local/bin/spacesuit-agent-session "));
+        assert!(entry.contains(&format!("--project-id {}", resources.owner_id)));
+        assert!(entry.contains(&format!("--environment-id {}", resources.environment_id)));
+        assert!(entry.contains("--app-server-id app-server-1"));
+        assert!(entry.contains("--environment-generation 9"));
+        assert!(entry.contains("--app-server-socket /tmp/spacesuit-app-server/app-server-1.sock"));
+        assert!(entry.contains("--inbox-root /run/spacesuit/radio/inbox"));
+        assert!(entry.contains("--outbox-root /run/spacesuit/radio/outbox"));
+        assert!(entry.ends_with(&public_key));
+        assert!(!entry.contains("permitopen"));
+        assert!(restricted_radio_authorized_key(&resources, &process, 0, &public_key).is_none());
+
+        let mut changed = process;
+        changed.socket_path = "/tmp/spacesuit-app-server/app-server-1.sock;sh".to_owned();
+        assert!(restricted_radio_authorized_key(&resources, &changed, 9, &public_key).is_none());
     }
 
     fn authentication_runner(

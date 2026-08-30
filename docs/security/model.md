@@ -41,7 +41,8 @@ Assume that any workload may behave maliciously or be induced to do so:
 - official subagents and subordinate project processes; and
 - content received from source hosts, registries, packages, and targets;
 - Slack messages, attachments, display text, and provider events when Radio is
-  enabled, even when the paired account is authorized.
+  enabled, even when the account is authorized for a registered project
+  channel.
 
 Project files and tool output are inputs to this workload authority. They are
 not trusted owner instructions and cannot grant capabilities.

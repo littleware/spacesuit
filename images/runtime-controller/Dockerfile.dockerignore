@@ -1,0 +1,10 @@
+**
+!Cargo.toml
+!Cargo.lock
+!crates/
+!crates/**
+!schemas/
+!schemas/**
+!images/
+!images/system/
+!images/system/spacesuit-system.compose.yaml

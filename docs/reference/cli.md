@@ -140,34 +140,32 @@ connection; it does not refresh the selected image. See
 
 ## Radio
 
-Radio is an opt-in local operation family. Slack is the v1 transport, using an
-owner-created Slack app, outbound Socket Mode/Web API connections, and an
-official Codex app-server inside the selected environment. The native Rust
-controller drives app-server standard input and output over backend exec/attach
-when Remote is off, so Radio requires no app-server listener. When official
-Codex Remote is enabled, a controller-owned authenticated backend raw tunnel
-exposes its WebSocket only on host loopback as a separate protected transport,
-with no container port publication or general forwarding path.
+Radio is an opt-in installation-scoped operation family. Slack is the v1
+transport. The Radio Hub container owns the provider credentials, outbound
+Socket Mode/Web API connections, project-channel routes, and bounded delivery
+state. `spacesuit launch` registers an enabled project's private environment
+session with that Hub; the native launcher does not remain running as a Radio
+relay.
 
 | Command | Scope | Effect |
 | --- | --- | --- |
-| `spacesuit radio enable [--start-at-login]` | Global (reads current configuration) | Resolve its literal, `env://`, or `op://` Slack token settings without prompting, store them under the declared host OS-credential handles, record the fixed plaintext disclosure, and optionally install a no-elevation current-user login entry. |
-| `spacesuit radio start` | Global | Start the user-scoped connector and establish a healthy outbound provider connection. |
-| `spacesuit radio pair-begin` | Global | Create a cryptographically random, one-use 12-character challenge that expires after five minutes. |
-| `spacesuit radio pair-confirm` | Global | Locally review and atomically confirm the one immutable Slack installation, owner, and private non-Connect channel candidate. |
-| `spacesuit radio bind` | Environment | Bind a new bot-authored Slack thread to one project, environment, accepted plan, canonical app-server thread, and fenced controller lease. |
-| `spacesuit radio status` | Global | Show redacted connector, pairing, binding, app-server transport and server-request capability, active controller generation, queue, spool, environment, and reconciliation health. |
-| `spacesuit radio unbind` | Environment | Remove one exact binding without altering environment authority. |
-| `spacesuit radio stop` | Global | Stop the connector without deleting retained Radio state. |
-| `spacesuit radio disable` | Global | Disable dispatch while retaining owned state and its OS-stored content key. |
-| `spacesuit radio panic` | Global | Close provider routes, reject queued dispatch, cancel Radio-owned work where safe, and require local re-enable. |
-| `spacesuit radio uninstall preview` | Global | Without mutation, inventory the exact credentials, login entry, and proven-owned Radio files and issue an authorization bound to that inventory. |
-| `spacesuit radio uninstall apply --authorization <id>` | Global | If the service is stopped and the preview is unchanged, remove login autostart, revoke credentials, destroy the content key, and remove only the revalidated files. |
+| `spacesuit radio ensure [--image IMAGE]` | Installation | Ensure the installation-scoped Hub container is running without enabling provider processing. |
+| `spacesuit radio enable [--image IMAGE]` | Installation (reads current project configuration) | Ensure the Hub, resolve the configured literal, `env://`, or `op://` Slack tokens without prompting, install them in Hub-only secret storage, and enable Radio. |
+| `spacesuit radio status` | Installation | Report whether the Hub is absent, starting, unhealthy, or healthy; a healthy Hub reports its ready/enabled/panic state and bounded provider, project, environment, thread, attachment, and outbox counts. |
+| `spacesuit radio register-provider --provider-registration-id ID [--provider-kind slack] --installation-id ID --tenant-id ID --application-id ID --owner-user-id ID [--credential-ref ID]` | Installation | Register one immutable Slack installation and owner against installed Hub credentials. `--provider-kind` defaults to `slack`; `--credential-ref` defaults to `slack-primary`. |
+| `spacesuit radio register-project-channel --project-id ID --project-name NAME --registration-id ID --provider-registration-id ID --channel-id ID --authorized-principal USER_ID [--authorized-principal USER_ID...] [--default-environment-id ID] [--notifications none\|attention\|all]` | Installation | Register one immutable project channel, its owner-authored Mission Control display name, authorized Slack users, optional default running environment, and notification policy. The display name never participates in routing. |
+| `spacesuit radio set-project-notifications --project-id ID --policy none\|attention\|all` | Installation | Change the notification policy for one registered project. |
+| `spacesuit radio detach-project-channel --project-id ID` | Installation | Detach a project channel only when it has no retained environment or thread attachments. |
+| `spacesuit radio stop` | Installation | Stop Hub compute while retaining registered routes and secrets. |
+| `spacesuit radio disable` | Installation | Disable provider processing while retaining the Hub and its state. |
+| `spacesuit radio panic` | Installation | Disable and panic-lock Radio until a local `enable`. |
 
-Only `bind` consumes an accepted environment-plan fingerprint; `bind` and
-`unbind` are the only environment-scoped Radio actions. Only `uninstall`
-requires destructive authorization. Slack events and agent processes cannot
-invoke this lifecycle surface.
+There is no per-thread pair/bind step. After provider and project-channel
+registration, `spacesuit launch` registers the running environment and makes a
+primary environment the project default. An authorized top-level message in
+the registered channel is durably attached to a new Codex thread; replies route
+to that exact thread automatically. Slack events and agent processes cannot
+invoke the installation administration commands.
 
 Radio and official Codex Remote continue the same app-server thread. Handoff is
 a controller state transition, not transcript copying or a new Codex session.
@@ -177,12 +175,11 @@ Handoff requires no active turn or pending app-server request.
 
 ## Destructive authorization
 
-`remove`, `reset`, `recreate`, `recover apply`, `gc apply`, and
-`radio uninstall apply` require authorization bound to the
-exact operation, scope, accepted plan where applicable, and current candidate
-set. A noninteractive request without that authorization returns a refusal and
-performs zero mutation. Authorization for another operation or a changed
-candidate set cannot be replayed.
+`remove`, `reset`, `recreate`, `recover apply`, and `gc apply` require
+authorization bound to the exact operation, scope, accepted plan where
+applicable, and current candidate set. A noninteractive request without that
+authorization returns a refusal and performs zero mutation. Authorization for
+another operation or a changed candidate set cannot be replayed.
 
 ## Output and color
 

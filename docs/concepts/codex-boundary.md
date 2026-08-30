@@ -99,23 +99,23 @@ backpressure outcome.
 
 ## Radio interaction
 
-The native Rust Radio controller talks directly to the verified official
-app-server inside the selected environment. It starts or resumes the bound
-thread, streams bounded progress and final output, and invokes accepted
-steering and interruption methods. Native inner approval is a required G1R
-capability and stays inside the frozen outer plan. Experimental
+The Radio Hub controller talks to the verified official app-server through the
+private environment session registered by `spacesuit launch`. It starts or
+resumes the attached thread, streams bounded progress and final output, and
+invokes accepted steering and interruption methods. Native inner approval is a
+required G1R capability and stays inside the frozen outer plan. Experimental
 `requestUserInput` questions are represented only when the image-owned app-server
 advertises the operation and its G1R fixtures pass. With Remote disabled, this
 uses the app-server standard-input/output transport and opens no listener.
 
-The trusted host Radio controller holds Slack credentials and outer authority;
+The trusted Radio Hub holds Slack credentials and outer authority;
 the app-server holds neither. Spacesuit does not rebuild session context from
 Slack history. It translates authenticated Radio actions only into the closed,
 versioned public app-server operations accepted for that exact release.
 
 ## Same-thread handoff
 
-One local binding maps the Slack provider thread to one canonical app-server
+One Hub attachment maps the Slack provider thread to one canonical app-server
 thread. Official Codex Remote can attach to that same thread, and Radio can
 continue it after the terminal detaches. No prompt replay, transcript import,
 or conversation fork is used for handoff.

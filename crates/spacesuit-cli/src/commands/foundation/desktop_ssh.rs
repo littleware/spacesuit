@@ -8,7 +8,9 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
-use spacesuit_core::{host_control::HostControlError, process::NativeCommand};
+use spacesuit_core::{
+    environment::EnvironmentInstanceId, host_control::HostControlError, process::NativeCommand,
+};
 use spacesuit_provider_docker::{DockerDesktopSshEndpoint, DockerDesktopSshReady};
 
 use crate::commands::CommandError;
@@ -32,7 +34,8 @@ impl DesktopSshRegistration {
 }
 
 pub(crate) struct DesktopSshIdentity {
-    project: String,
+    key_id: String,
+    host_alias: String,
     directory: PathBuf,
     public_key: Vec<u8>,
 }
@@ -43,7 +46,11 @@ impl DesktopSshIdentity {
     }
 }
 
-pub(crate) fn prepare_identity(project: &str) -> Result<DesktopSshIdentity, CommandError> {
+pub(crate) fn prepare_identity(
+    project: &str,
+    environment_instance: &EnvironmentInstanceId,
+    environment_id: &spacesuit_core::host_control::Id,
+) -> Result<DesktopSshIdentity, CommandError> {
     if project.is_empty()
         || project.len() > 64
         || !project
@@ -60,27 +67,42 @@ pub(crate) fn prepare_identity(project: &str) -> Result<DesktopSshIdentity, Comm
     ensure_directory(&directory, true)?;
     ensure_include(&ssh.join("config"))?;
 
-    let private_key = directory.join(format!("{project}.key"));
-    let public_key_path = directory.join(format!("{project}.key.pub"));
-    let public_key = ensure_key_pair(&private_key, &public_key_path, project)?;
+    let (key_id, host_alias) = identity_names(project, environment_instance, environment_id);
+    let private_key = directory.join(format!("{key_id}.key"));
+    let public_key_path = directory.join(format!("{key_id}.key.pub"));
+    let public_key = ensure_key_pair(&private_key, &public_key_path, &key_id)?;
     Ok(DesktopSshIdentity {
-        project: project.to_owned(),
+        key_id,
+        host_alias,
         directory,
         public_key: format!("{public_key}\n").into_bytes(),
     })
+}
+
+fn identity_names(
+    project: &str,
+    environment_instance: &EnvironmentInstanceId,
+    environment_id: &spacesuit_core::host_control::Id,
+) -> (String, String) {
+    if environment_instance.is_primary() {
+        (project.to_owned(), format!("spacesuit-{project}"))
+    } else {
+        (
+            environment_id.to_string(),
+            format!("spacesuit-{project}-{}", environment_instance.as_str()),
+        )
+    }
 }
 
 pub(crate) fn register(
     identity: &DesktopSshIdentity,
     ready: DockerDesktopSshReady,
 ) -> Result<DesktopSshRegistration, CommandError> {
-    let alias = format!("spacesuit-{}", identity.project);
+    let alias = identity.host_alias.clone();
     let known_hosts = identity
         .directory
-        .join(format!("{}.known_hosts", identity.project));
-    let registration = identity
-        .directory
-        .join(format!("{}.conf", identity.project));
+        .join(format!("{}.known_hosts", identity.key_id));
+    let registration = identity.directory.join(format!("{}.conf", identity.key_id));
     let known_host = format!(
         "[{}]:{} {}\n",
         ready.endpoint.host_address, ready.endpoint.host_port, ready.host_public_key
@@ -91,8 +113,8 @@ pub(crate) fn register(
         ready.endpoint.host_address,
         ready.endpoint.host_port,
         ready.endpoint.runtime_user,
-        identity.project,
-        identity.project,
+        identity.key_id,
+        identity.key_id,
     );
     replace_file(&registration, configuration.as_bytes(), Some(0o600))?;
     Ok(DesktopSshRegistration {
@@ -373,4 +395,40 @@ fn set_private_permissions(path: &Path, mode: u32) -> Result<(), CommandError> {
 #[cfg(not(unix))]
 fn set_private_permissions(_path: &Path, _mode: u32) -> Result<(), CommandError> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use spacesuit_core::{environment::EnvironmentInstanceId, host_control::Id};
+
+    use super::identity_names;
+
+    #[test]
+    fn primary_ssh_names_remain_compatible_and_named_instances_are_disjoint() {
+        let project = "project-a";
+        let primary = identity_names(
+            project,
+            &EnvironmentInstanceId::default(),
+            &Id::new("env-primary").unwrap(),
+        );
+        let isolated = identity_names(
+            project,
+            &EnvironmentInstanceId::new("review-a").unwrap(),
+            &Id::new("env-review-a").unwrap(),
+        );
+        let other = identity_names(
+            project,
+            &EnvironmentInstanceId::new("review-b").unwrap(),
+            &Id::new("env-review-b").unwrap(),
+        );
+
+        assert_eq!(
+            primary,
+            ("project-a".to_owned(), "spacesuit-project-a".to_owned())
+        );
+        assert_ne!(primary, isolated);
+        assert_ne!(isolated, other);
+        assert_eq!(isolated.0, "env-review-a");
+        assert_eq!(isolated.1, "spacesuit-project-a-review-a");
+    }
 }

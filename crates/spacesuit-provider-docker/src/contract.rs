@@ -1277,6 +1277,11 @@ pub struct DockerResourceSet {
     pub volume_name: String,
     pub codex_session_volume_name: String,
     pub container_name: String,
+    /// The provider-observed immutable compute object. This is an observation,
+    /// not Spacesuit identity; local control uses changes here only to advance
+    /// the stable environment generation after actual compute replacement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_instance_id: Option<Id>,
     pub volume_ownership: OwnershipProof,
     pub codex_session_volume_ownership: OwnershipProof,
     pub container_ownership: OwnershipProof,

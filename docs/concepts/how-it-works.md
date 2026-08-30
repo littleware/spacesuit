@@ -132,7 +132,7 @@ managed filesystem, so editor changes, Codex changes, the Git index, tools,
 services, and tests are immediately consistent.
 
 Slack and official Codex Remote can also continue the same app-server thread.
-The host controller records the provider-thread mapping and serializes active
+The Radio Hub records the provider-thread attachment and serializes active
 turns, pending app-server requests, steering, interruption, and cancellation
 through one fenced controller lease. Handoff occurs only while quiescent and
 changes the active control surface, not the Codex conversation or workspace.

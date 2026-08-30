@@ -2,8 +2,8 @@
 
 Slack is the first Radio transport. You use the ordinary Slack client on your
 phone, tablet, Mac, Windows PC, or the web. A small workspace-local Slack app
-is the integration identity that lets the trusted Spacesuit controller receive
-and post messages; it is not a replacement Slack client.
+is the integration identity that lets the installation-scoped Radio Hub
+receive and post messages; it is not a replacement Slack client.
 
 Radio uses Slack’s cloud service exactly for the problem it solves well:
 addressability, thread presentation, attachments, and native notifications
@@ -12,8 +12,8 @@ machine, and Slack is not the canonical conversation store.
 
 ## Connection model
 
-The Radio controller initiates both connections from the supported Spacesuit
-host:
+The Radio Hub container initiates both connections from the supported
+Spacesuit host:
 
 - outbound DNS plus TCP 443 to open and maintain Slack Socket Mode WSS;
 - outbound DNS plus TCP 443 to Slack Web API HTTPS for history, messages, and
@@ -29,14 +29,12 @@ Slack documents this topology in [Using Socket Mode](https://docs.slack.dev/apis
 Socket Mode apps cannot be listed in the public Slack Marketplace, so each v1
 owner creates and installs a workspace-local app from the reusable manifest.
 
-The Slack connection is independent of Codex Remote. The native Rust Radio
-controller starts or attaches to the official Codex app-server inside the
-selected environment through backend exec/attach. When Remote is off, the
-app-server uses standard input and output and opens no listener. When Remote is
-enabled, a controller-owned authenticated backend raw tunnel exposes its
-WebSocket only on host loopback, without a container port publication or
-general forwarding path. That local product transport is not the Slack Socket
-Mode connection.
+The Slack connection is independent of Codex Remote. `spacesuit launch`
+registers a generation-fenced private session from the Hub to the official
+Codex app-server inside the selected environment. The Hub uses that route to
+start or resume turns; `spacesuit.exe` exits after the launch operation and is
+not a long-running relay. That private environment route is distinct from the
+Slack Socket Mode connection.
 
 ## Prerequisites
 
@@ -48,7 +46,7 @@ You need:
 - a selected Spacesuit project with `radio.enabled` set to `true`; and
 - Slack app-level and bot token settings in
   `.devcontainer/spacesuit.yaml`, preferably as
-  environment or 1Password references, plus host-local OS credential handles.
+  environment or 1Password references.
 
 Official Codex Remote is not a prerequisite.
 
@@ -97,62 +95,69 @@ must already be installed and authenticated. A correctly typed `xapp-` or
 before canonical configuration output, configuration identity, or resolved
 plan construction.
 
-Enable the disclosed provider boundary and start the opt-in Radio service.
-These are global host operations; they do not require a selected project or
-environment:
+`enable` ensures the installation-scoped Hub container, resolves the two
+configured values without prompting, installs them in Hub-only secret storage,
+and enables provider processing. `ensure` is available when you want the Hub
+running but still disabled:
 
 ```console
-spacesuit radio enable \
-  --app-credential-handle-id slack-radio-app \
-  --bot-credential-handle-id slack-radio-bot \
-  --disclosure-version slack-radio-plaintext-v1 \
-  --start-at-login
-spacesuit radio start
+spacesuit radio ensure
+spacesuit radio enable
+spacesuit radio status
 ```
 
-`enable` reads and resolves the two configured values without prompting,
-stores the resolved tokens under the two declared native credential handles,
-and records acceptance of the Slack plaintext boundary. Running `enable`
-again synchronizes rotated configured values. `start` launches the user service; `radio status`
-reports `connecting`, `online`, `rate-limited`, `reconciling`, `degraded-gap`,
-`unauthorized`, or `offline` as the service proves and maintains the exact
-connection and token contract. The optional `--start-at-login` flag installs only a
-current-user Windows Run entry or macOS LaunchAgent and requires no elevation.
-Omit it for manual startup. Login autostart is an explicit owner choice;
-ordinary Spacesuit use remains daemonless when Radio is disabled.
+Running `enable` again synchronizes rotated configured values and clears a
+local panic lock. `radio status` reports whether the Hub is absent, starting,
+unhealthy, or healthy. A healthy Hub returns its ready/enabled/panic state and
+bounded provider, project, environment, thread, attachment, and outbox counts.
 
-## Pair the owner and bind a thread
+## Register the provider and project channel
 
-Pairing proves the immutable Slack workspace, app, user, and private channel
-locally before a message can control work.
+Register the immutable Slack installation and owner against the installed
+credential, then register one project channel and its authorized Slack user
+IDs. The registration IDs are stable local IDs; the tenant, application, user,
+and channel values are immutable Slack IDs rather than display names.
 
 ```console
-spacesuit radio pair-begin
+spacesuit radio register-provider \
+  --provider-registration-id slack-primary \
+  --installation-id <installation-id> \
+  --tenant-id <workspace-id> \
+  --application-id <application-id> \
+  --owner-user-id <owner-user-id>
 ```
-
-The command returns a twelve-character, one-use challenge and an intent ID.
-The challenge expires after five minutes. Post it as an original message in
-the intended private channel, then confirm the one observed candidate locally:
 
 ```console
-spacesuit radio pair-confirm --pairing-intent-id <intent-id>
+spacesuit radio register-project-channel \
+  --project-id <project-id> \
+  --project-name <project-name> \
+  --registration-id project-main-channel \
+  --provider-registration-id slack-primary \
+  --channel-id <channel-id> \
+  --authorized-principal <owner-user-id> \
+  --notifications attention
 ```
 
-Review the immutable workspace, app, owner-user, and channel identifiers, not
-display names or email addresses. The result returns a pairing ID. Select the
-intended project and environment, then bind that pairing to a stable binding
-ID:
+`--project-name` is display-only; immutable IDs still select every route.
+`--authorized-principal` may be repeated. `--notifications` accepts `none`,
+`attention`, or `all` and defaults to `attention`. You may supply
+`--default-environment-id`; otherwise `spacesuit launch` registers the running
+environment and makes the primary environment the project default.
+
+Change a registered project's notification policy without replacing its
+channel registration:
 
 ```console
-spacesuit radio bind \
-  --pairing-id <pairing-id> \
-  --binding-id project-main
+spacesuit radio set-project-notifications \
+  --project-id <project-id> \
+  --policy attention
 ```
 
-Spacesuit creates the bot-authored root message. Only original messages from
-the paired owner in that exact thread are eligible. The first successful Codex
-turn establishes the canonical app-server thread reference; later messages
-resume it rather than reconstructing context from Slack history.
+There is no per-thread pairing or binding exchange. An authorized top-level
+message in the registered project channel is durably attached to a new Codex
+thread in the default running environment. Replies automatically route to that
+exact app-server thread; a reply with no retained attachment is rejected rather
+than reconstructed from Slack history.
 
 The durable local mapping from Slack thread to app-server thread, Radio state,
 and controller journal are authoritative for authorization, ordering,
@@ -163,7 +168,7 @@ accepted local work.
 
 ## Talk to Codex
 
-Send an ordinary message in the bound thread:
+Send an ordinary top-level message in the registered project channel:
 
 ```text
 Find the cause of the failing checkout integration test and propose a fix.
@@ -177,7 +182,7 @@ diagnostics when named cancellation needs one. If that final prose
 asks a question, an ordinary reply is the next resumed turn. Native inner
 approval requests are required by G1R. Experimental `requestUserInput`
 questions are available only when the exact pinned method is advertised and
-its G1R fixtures pass. The host controller renders inner approvals as signed
+its G1R fixtures pass. The Hub controller renders inner approvals as signed
 Block Kit actions and accepted `requestUserInput` questions as signed modals.
 Each single-use correlation is bound to the owner, thread, turn, request,
 controller generation, expiry, and frozen outer plan. Ordinary text remains a
@@ -247,7 +252,7 @@ controller.
 
 ## Attachments and results
 
-Inbound Slack files are downloaded by the trusted host controller. It checks
+Inbound Slack files are downloaded by the trusted Hub. It checks
 provider hosts and redirects, size and count bounds, content type, safe names,
 regular-file ownership, archives, and staging paths before exposing verified
 bytes read-only to the selected job. Slack tokens, private URLs, raw provider
@@ -285,44 +290,34 @@ the app-server thread or prove that a local mutation was accepted. Expired work
 is reported rather than executed unexpectedly.
 
 A sleeping or offline host cannot compute. Messages may wait in Slack, but live
-execution, steering, and interruption require the host controller and selected
+execution, steering, and interruption require the Hub and selected
 environment to be reachable.
 
-## Stop, disable, and panic
+## Stop, detach, disable, and panic
 
 ```console
 spacesuit radio status
 spacesuit radio stop
-spacesuit radio unbind --binding-id project-main
+spacesuit radio set-project-notifications --project-id <project-id> --policy attention
+spacesuit radio detach-project-channel --project-id <project-id>
 spacesuit radio disable
 spacesuit radio panic
-spacesuit radio uninstall preview
-spacesuit radio uninstall apply --authorization radio-uninstall:<preview-digest>
 ```
 
-`stop` closes the active connector without deleting the binding. `unbind`
-removes the selected project-thread association. `disable` closes Radio and
-prevents dispatch while leaving ordinary local Spacesuit operation intact.
-`panic` is the high-priority local containment path: it closes connectors,
-rejects pending dispatch, requests cancellation of Radio-owned work, and locks
-Radio until local recovery.
-
-`uninstall preview` performs no mutation and returns an authorization bound to
-the exact credential handles, autostart entry, and owned-file inventory.
-`uninstall apply` accepts only that unchanged authorization, requires the
-service to be stopped, removes login autostart, revokes provider credentials,
-deletes the OS-stored Radio content key, and then removes the individually
-revalidated owned files. It refuses unknown or changed files and makes no
-storage-media secure-erase claim.
+`stop` stops Hub compute while retaining routes and secrets; `ensure` or
+`enable` starts it again. `detach-project-channel` removes only an unused
+project route and refuses one that still has environments or thread
+attachments. `disable` stops provider processing while retaining the Hub.
+`panic` additionally records a panic lock; a later local `enable` clears it.
 
 Revoke or rotate both Slack tokens when credential exposure is suspected.
 
 ## Security boundary
 
 Radio does not provide end-to-end encryption. Slack can process and retain the
-messages, files, responses, and metadata sent through it. A compromised paired
-Slack account can submit the closed Radio action set and cause bounded work or
-denial of service; it cannot change the resolved plan, add a route or mount,
+messages, files, responses, and metadata sent through it. A compromised
+authorized Slack account can submit the closed Radio action set and cause
+bounded work or denial of service; it cannot change the resolved plan, add a route or mount,
 approve escalation, select an environment, or obtain the host-only Slack
 tokens through the agent environment.
 

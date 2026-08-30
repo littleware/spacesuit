@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use spacesuit_core::configuration::Digest;
 
@@ -6,7 +8,7 @@ use crate::{
     MAX_ATTACHMENTS, MediaClass, OpaqueRef, RadioError, RadioErrorCode, RadioId, RadioTimestamp,
 };
 
-pub const DRIVER_CONTRACT_VERSION: &str = "3.0.0";
+pub const DRIVER_CONTRACT_VERSION: &str = "4.0.0";
 
 fn invalid(code: RadioErrorCode, message: &'static str) -> RadioError {
     RadioError::new(code, false, message)
@@ -30,38 +32,38 @@ pub enum DriverArchitecture {
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AcceptedAppServerTransports {
-    radio_only: RadioOnlyTransport,
+    radio_only: EnvironmentSessionTransport,
     remote_enabled: RemoteEnabledTransport,
 }
 
 impl Default for AcceptedAppServerTransports {
     fn default() -> Self {
         Self {
-            radio_only: RadioOnlyTransport,
+            radio_only: EnvironmentSessionTransport,
             remote_enabled: RemoteEnabledTransport,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct RadioOnlyTransport;
+struct EnvironmentSessionTransport;
 
-impl Serialize for RadioOnlyTransport {
+impl Serialize for EnvironmentSessionTransport {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
     {
-        serializer.serialize_str("stdio-no-listener")
+        serializer.serialize_str("authenticated-environment-session")
     }
 }
 
-impl<'de> Deserialize<'de> for RadioOnlyTransport {
+impl<'de> Deserialize<'de> for EnvironmentSessionTransport {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
         match String::deserialize(deserializer)?.as_str() {
-            "stdio-no-listener" => Ok(Self),
+            "authenticated-environment-session" => Ok(Self),
             _ => Err(serde::de::Error::custom(
                 "unsupported Radio-only app-server transport",
             )),
@@ -100,6 +102,16 @@ impl<'de> Deserialize<'de> for RemoteEnabledTransport {
 pub struct AcceptedDriverCapabilities {
     pub start: bool,
     pub resume: bool,
+    pub fork: bool,
+    pub list_threads: bool,
+    pub read_thread: bool,
+    pub reconcile_thread: bool,
+    pub archive_thread: bool,
+    pub delete_thread: bool,
+    pub status: bool,
+    pub model_catalog: bool,
+    pub set_model: bool,
+    pub set_effort: bool,
     pub steer: bool,
     pub interrupt: bool,
     pub attachments: bool,
@@ -118,6 +130,16 @@ impl AcceptedDriverCapabilities {
         Self {
             start: true,
             resume: true,
+            fork: true,
+            list_threads: true,
+            read_thread: true,
+            reconcile_thread: true,
+            archive_thread: true,
+            delete_thread: true,
+            status: true,
+            model_catalog: true,
+            set_model: true,
+            set_effort: true,
             steer: true,
             interrupt: true,
             attachments: true,
@@ -134,6 +156,16 @@ impl AcceptedDriverCapabilities {
     pub(crate) fn validate(&self) -> Result<(), RadioError> {
         if self.start
             && self.resume
+            && self.fork
+            && self.list_threads
+            && self.read_thread
+            && self.reconcile_thread
+            && self.archive_thread
+            && self.delete_thread
+            && self.status
+            && self.model_catalog
+            && self.set_model
+            && self.set_effort
             && self.steer
             && self.interrupt
             && self.attachments
@@ -165,13 +197,12 @@ pub struct AcceptedDriverCompatibility {
     contract_version: DriverContractVersion,
     driver_kind: OfficialCodexAppServer,
     client_implementation: NativeRust,
-    client_location: TrustedHostController,
+    client_location: InstallationRadioHub,
     pub runtime_version: String,
     pub runtime_digest: Digest,
     pub architecture: DriverArchitecture,
     pub transports: AcceptedAppServerTransports,
     pub capabilities: AcceptedDriverCapabilities,
-    pub accepted_at: RadioTimestamp,
 }
 
 impl AcceptedDriverCompatibility {
@@ -180,19 +211,17 @@ impl AcceptedDriverCompatibility {
         runtime_digest: Digest,
         architecture: DriverArchitecture,
         request_user_input: RequestUserInputCapability,
-        accepted_at: RadioTimestamp,
     ) -> Result<Self, RadioError> {
         let value = Self {
             contract_version: DriverContractVersion,
             driver_kind: OfficialCodexAppServer,
             client_implementation: NativeRust,
-            client_location: TrustedHostController,
+            client_location: InstallationRadioHub,
             runtime_version: runtime_version.into(),
             runtime_digest,
             architecture,
             transports: AcceptedAppServerTransports::default(),
             capabilities: AcceptedDriverCapabilities::accepted(request_user_input),
-            accepted_at,
         };
         value.validate()?;
         Ok(value)
@@ -225,13 +254,7 @@ impl AcceptedDriverCompatibility {
     }
 
     pub(crate) fn validate(&self) -> Result<(), RadioError> {
-        if self.runtime_version.is_empty()
-            || self.runtime_version.len() > 64
-            || !self
-                .runtime_version
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'))
-        {
+        if self.runtime_version.is_empty() || self.runtime_version.chars().count() > 128 {
             return Err(invalid(
                 RadioErrorCode::DriverIncompatible,
                 "driver runtime version is outside its bound",
@@ -259,7 +282,6 @@ pub fn accepted_driver_compatibility(
         runtime_digest.clone(),
         architecture,
         RequestUserInputCapability::UnsupportedFailVisible,
-        RadioTimestamp::new("2026-08-23T00:00:00Z")?,
     )
 }
 
@@ -294,57 +316,224 @@ macro_rules! fixed_string {
     };
 }
 
-fixed_string!(DriverContractVersion, "3.0.0");
+fixed_string!(DriverContractVersion, "4.0.0");
 fixed_string!(OfficialCodexAppServer, "official-codex-app-server");
 fixed_string!(NativeRust, "native-rust");
-fixed_string!(TrustedHostController, "trusted-host-controller");
+fixed_string!(InstallationRadioHub, "installation-radio-hub");
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum DriverControllerOwner {
+pub enum WriterOwner {
+    None,
+    RemoteTui,
+    Desktop,
     Radio,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum DriverControllerPhase {
+pub enum WriterPhase {
     Controlling,
+    Quiescing,
+    Quiescent,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DriverControllerLease {
+pub struct WriterLease {
     pub lease_id: RadioId,
     pub fencing_token: u64,
-    pub owner: DriverControllerOwner,
-    pub phase: DriverControllerPhase,
+    pub owner: WriterOwner,
+    pub phase: WriterPhase,
     pub remote_tui_connected: bool,
     pub desktop_connected: bool,
 }
 
-impl DriverControllerLease {
+impl WriterLease {
     pub fn radio(lease_id: RadioId, fencing_token: u64) -> Result<Self, RadioError> {
-        if fencing_token == 0 {
-            return Err(invalid(
+        let lease = Self {
+            lease_id,
+            fencing_token,
+            owner: WriterOwner::Radio,
+            phase: WriterPhase::Controlling,
+            remote_tui_connected: false,
+            desktop_connected: false,
+        };
+        lease.validate_radio()?;
+        Ok(lease)
+    }
+
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, RadioError> {
+        let lease: Self = serde_json::from_value(value.clone()).map_err(|_| {
+            invalid(
                 RadioErrorCode::DriverHandoff,
-                "driver fencing token must be positive",
+                "writer lease record is malformed",
+            )
+        })?;
+        lease.validate()?;
+        Ok(lease)
+    }
+
+    fn validate(&self) -> Result<(), RadioError> {
+        if self.fencing_token == 0 {
+            Err(invalid(
+                RadioErrorCode::DriverHandoff,
+                "writer fencing token must be positive",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn validate_radio(&self) -> Result<(), RadioError> {
+        self.validate()?;
+        if self.owner != WriterOwner::Radio
+            || self.phase != WriterPhase::Controlling
+            || self.remote_tui_connected
+            || self.desktop_connected
+        {
+            Err(invalid(
+                RadioErrorCode::DriverHandoff,
+                "Radio does not hold the exclusive controlling writer lease",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DriverRouteBinding {
+    contract_version: DriverContractVersion,
+    pub driver_route_id: RadioId,
+    pub project_id: RadioId,
+    pub environment_id: RadioId,
+    pub environment_generation: u64,
+    pub agent_session_id: RadioId,
+    pub agent_session_connection_generation: u64,
+    pub app_server_instance_id: RadioId,
+    pub app_server_process_generation: u64,
+    pub plan_fingerprint: Digest,
+    pub driver_compatibility_digest: Digest,
+}
+
+/// Stable route facts available before an authenticated environment-session
+/// connection assigns its fresh connection generation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingDriverRouteBinding {
+    pub driver_route_id: RadioId,
+    pub project_id: RadioId,
+    pub environment_id: RadioId,
+    pub environment_generation: u64,
+    pub agent_session_id: RadioId,
+    pub app_server_instance_id: RadioId,
+    pub app_server_process_generation: u64,
+    pub plan_fingerprint: Digest,
+    pub driver_compatibility_digest: Digest,
+}
+
+impl PendingDriverRouteBinding {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        driver_route_id: RadioId,
+        project_id: RadioId,
+        environment_id: RadioId,
+        environment_generation: u64,
+        agent_session_id: RadioId,
+        app_server_instance_id: RadioId,
+        app_server_process_generation: u64,
+        plan_fingerprint: Digest,
+        driver_compatibility_digest: Digest,
+    ) -> Result<Self, RadioError> {
+        if environment_generation == 0 || app_server_process_generation == 0 {
+            return Err(invalid(
+                RadioErrorCode::DriverSession,
+                "pending driver route generations must be positive",
             ));
         }
         Ok(Self {
-            lease_id,
-            fencing_token,
-            owner: DriverControllerOwner::Radio,
-            phase: DriverControllerPhase::Controlling,
-            remote_tui_connected: false,
-            desktop_connected: false,
+            driver_route_id,
+            project_id,
+            environment_id,
+            environment_generation,
+            agent_session_id,
+            app_server_instance_id,
+            app_server_process_generation,
+            plan_fingerprint,
+            driver_compatibility_digest,
         })
     }
 
-    pub(crate) fn validate(&self) -> Result<(), RadioError> {
-        if self.fencing_token == 0 || self.remote_tui_connected || self.desktop_connected {
+    pub fn bind_connection(
+        self,
+        connection_generation: u64,
+    ) -> Result<DriverRouteBinding, RadioError> {
+        DriverRouteBinding::new(
+            self.driver_route_id,
+            self.project_id,
+            self.environment_id,
+            self.environment_generation,
+            self.agent_session_id,
+            connection_generation,
+            self.app_server_instance_id,
+            self.app_server_process_generation,
+            self.plan_fingerprint,
+            self.driver_compatibility_digest,
+        )
+    }
+}
+
+impl DriverRouteBinding {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        driver_route_id: RadioId,
+        project_id: RadioId,
+        environment_id: RadioId,
+        environment_generation: u64,
+        agent_session_id: RadioId,
+        agent_session_connection_generation: u64,
+        app_server_instance_id: RadioId,
+        app_server_process_generation: u64,
+        plan_fingerprint: Digest,
+        driver_compatibility_digest: Digest,
+    ) -> Result<Self, RadioError> {
+        let binding = Self {
+            contract_version: DriverContractVersion,
+            driver_route_id,
+            project_id,
+            environment_id,
+            environment_generation,
+            agent_session_id,
+            agent_session_connection_generation,
+            app_server_instance_id,
+            app_server_process_generation,
+            plan_fingerprint,
+            driver_compatibility_digest,
+        };
+        binding.validate()?;
+        Ok(binding)
+    }
+
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, RadioError> {
+        let binding: Self = serde_json::from_value(value.clone()).map_err(|_| {
+            invalid(
+                RadioErrorCode::DriverConflict,
+                "driver route binding is malformed",
+            )
+        })?;
+        binding.validate()?;
+        Ok(binding)
+    }
+
+    fn validate(&self) -> Result<(), RadioError> {
+        if self.environment_generation == 0
+            || self.agent_session_connection_generation == 0
+            || self.app_server_process_generation == 0
+        {
             Err(invalid(
-                RadioErrorCode::DriverHandoff,
-                "Radio does not hold an exclusive controlling lease",
+                RadioErrorCode::DriverSession,
+                "driver route generations must be positive",
             ))
         } else {
             Ok(())
@@ -356,74 +545,90 @@ impl DriverControllerLease {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewDriverThreadBinding {
     contract_version: DriverContractVersion,
-    pub binding_id: RadioId,
+    pub driver_route_id: RadioId,
     pub project_id: RadioId,
     pub environment_id: RadioId,
-    pub primary_container_id: RadioId,
+    pub environment_generation: u64,
+    pub agent_session_id: RadioId,
+    pub agent_session_connection_generation: u64,
     pub app_server_instance_id: RadioId,
     pub app_server_process_generation: u64,
     pub plan_fingerprint: Digest,
     pub driver_compatibility_digest: Digest,
-    pub controller_lease: DriverControllerLease,
+    pub writer_lease: WriterLease,
+}
+
+impl NewDriverThreadBinding {
+    pub fn new(route: DriverRouteBinding, writer_lease: WriterLease) -> Result<Self, RadioError> {
+        route.validate()?;
+        writer_lease.validate_radio()?;
+        Ok(Self {
+            contract_version: DriverContractVersion,
+            driver_route_id: route.driver_route_id,
+            project_id: route.project_id,
+            environment_id: route.environment_id,
+            environment_generation: route.environment_generation,
+            agent_session_id: route.agent_session_id,
+            agent_session_connection_generation: route.agent_session_connection_generation,
+            app_server_instance_id: route.app_server_instance_id,
+            app_server_process_generation: route.app_server_process_generation,
+            plan_fingerprint: route.plan_fingerprint,
+            driver_compatibility_digest: route.driver_compatibility_digest,
+            writer_lease,
+        })
+    }
+
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, RadioError> {
+        let binding: Self = serde_json::from_value(value.clone()).map_err(|_| {
+            invalid(
+                RadioErrorCode::DriverConflict,
+                "new driver thread binding is malformed",
+            )
+        })?;
+        binding.validate()?;
+        Ok(binding)
+    }
+
+    #[must_use]
+    pub fn route(&self) -> DriverRouteBinding {
+        DriverRouteBinding {
+            contract_version: DriverContractVersion,
+            driver_route_id: self.driver_route_id.clone(),
+            project_id: self.project_id.clone(),
+            environment_id: self.environment_id.clone(),
+            environment_generation: self.environment_generation,
+            agent_session_id: self.agent_session_id.clone(),
+            agent_session_connection_generation: self.agent_session_connection_generation,
+            app_server_instance_id: self.app_server_instance_id.clone(),
+            app_server_process_generation: self.app_server_process_generation,
+            plan_fingerprint: self.plan_fingerprint.clone(),
+            driver_compatibility_digest: self.driver_compatibility_digest.clone(),
+        }
+    }
+
+    fn validate(&self) -> Result<(), RadioError> {
+        self.route().validate()?;
+        self.writer_lease.validate_radio()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExistingDriverThreadBinding {
     contract_version: DriverContractVersion,
-    pub binding_id: RadioId,
+    pub driver_route_id: RadioId,
     pub project_id: RadioId,
     pub environment_id: RadioId,
-    pub primary_container_id: RadioId,
+    pub environment_generation: u64,
+    pub agent_session_id: RadioId,
+    pub agent_session_connection_generation: u64,
     pub app_server_instance_id: RadioId,
     pub app_server_process_generation: u64,
     pub plan_fingerprint: Digest,
     pub driver_compatibility_digest: Digest,
     pub thread_ref: OpaqueRef,
     pub thread_generation: u64,
-    pub controller_lease: DriverControllerLease,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(untagged)]
-pub enum DriverThreadBinding {
-    New(NewDriverThreadBinding),
-    Existing(ExistingDriverThreadBinding),
-}
-
-impl NewDriverThreadBinding {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        binding_id: RadioId,
-        project_id: RadioId,
-        environment_id: RadioId,
-        primary_container_id: RadioId,
-        app_server_instance_id: RadioId,
-        app_server_process_generation: u64,
-        plan_fingerprint: Digest,
-        driver_compatibility_digest: Digest,
-        controller_lease: DriverControllerLease,
-    ) -> Result<Self, RadioError> {
-        if app_server_process_generation == 0 {
-            return Err(invalid(
-                RadioErrorCode::DriverSession,
-                "app-server process generation must be positive",
-            ));
-        }
-        controller_lease.validate()?;
-        Ok(Self {
-            contract_version: DriverContractVersion,
-            binding_id,
-            project_id,
-            environment_id,
-            primary_container_id,
-            app_server_instance_id,
-            app_server_process_generation,
-            plan_fingerprint,
-            driver_compatibility_digest,
-            controller_lease,
-        })
-    }
+    pub writer_lease: WriterLease,
 }
 
 impl ExistingDriverThreadBinding {
@@ -432,6 +637,7 @@ impl ExistingDriverThreadBinding {
         thread_ref: OpaqueRef,
         thread_generation: u64,
     ) -> Result<Self, RadioError> {
+        binding.validate()?;
         if thread_generation == 0 {
             return Err(invalid(
                 RadioErrorCode::DriverConflict,
@@ -440,84 +646,243 @@ impl ExistingDriverThreadBinding {
         }
         Ok(Self {
             contract_version: DriverContractVersion,
-            binding_id: binding.binding_id,
+            driver_route_id: binding.driver_route_id,
             project_id: binding.project_id,
             environment_id: binding.environment_id,
-            primary_container_id: binding.primary_container_id,
+            environment_generation: binding.environment_generation,
+            agent_session_id: binding.agent_session_id,
+            agent_session_connection_generation: binding.agent_session_connection_generation,
             app_server_instance_id: binding.app_server_instance_id,
             app_server_process_generation: binding.app_server_process_generation,
             plan_fingerprint: binding.plan_fingerprint,
             driver_compatibility_digest: binding.driver_compatibility_digest,
             thread_ref,
             thread_generation,
-            controller_lease: binding.controller_lease,
+            writer_lease: binding.writer_lease,
         })
+    }
+
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, RadioError> {
+        let binding: Self = serde_json::from_value(value.clone()).map_err(|_| {
+            invalid(
+                RadioErrorCode::DriverConflict,
+                "existing driver thread binding is malformed",
+            )
+        })?;
+        binding.validate()?;
+        Ok(binding)
+    }
+
+    #[must_use]
+    pub fn route(&self) -> DriverRouteBinding {
+        DriverRouteBinding {
+            contract_version: DriverContractVersion,
+            driver_route_id: self.driver_route_id.clone(),
+            project_id: self.project_id.clone(),
+            environment_id: self.environment_id.clone(),
+            environment_generation: self.environment_generation,
+            agent_session_id: self.agent_session_id.clone(),
+            agent_session_connection_generation: self.agent_session_connection_generation,
+            app_server_instance_id: self.app_server_instance_id.clone(),
+            app_server_process_generation: self.app_server_process_generation,
+            plan_fingerprint: self.plan_fingerprint.clone(),
+            driver_compatibility_digest: self.driver_compatibility_digest.clone(),
+        }
+    }
+
+    fn validate(&self) -> Result<(), RadioError> {
+        self.route().validate()?;
+        if self.thread_generation == 0 {
+            return Err(invalid(
+                RadioErrorCode::DriverConflict,
+                "existing thread generation must be positive",
+            ));
+        }
+        self.writer_lease.validate_radio()
     }
 }
 
-impl DriverThreadBinding {
-    #[must_use]
-    pub const fn app_server_process_generation(&self) -> u64 {
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum DriverBinding {
+    Route(DriverRouteBinding),
+    New(NewDriverThreadBinding),
+    Existing(ExistingDriverThreadBinding),
+}
+
+impl DriverBinding {
+    fn validate(&self) -> Result<(), RadioError> {
         match self {
-            Self::New(value) => value.app_server_process_generation,
-            Self::Existing(value) => value.app_server_process_generation,
+            Self::Route(value) => value.validate(),
+            Self::New(value) => value.validate(),
+            Self::Existing(value) => value.validate(),
         }
     }
 
     #[must_use]
-    pub fn app_server_instance_id(&self) -> &RadioId {
+    pub fn route(&self) -> DriverRouteBinding {
         match self {
-            Self::New(value) => &value.app_server_instance_id,
-            Self::Existing(value) => &value.app_server_instance_id,
-        }
-    }
-
-    #[must_use]
-    pub fn environment_id(&self) -> &RadioId {
-        match self {
-            Self::New(value) => &value.environment_id,
-            Self::Existing(value) => &value.environment_id,
-        }
-    }
-
-    #[must_use]
-    pub fn primary_container_id(&self) -> &RadioId {
-        match self {
-            Self::New(value) => &value.primary_container_id,
-            Self::Existing(value) => &value.primary_container_id,
-        }
-    }
-
-    #[must_use]
-    pub fn compatibility_digest(&self) -> &Digest {
-        match self {
-            Self::New(value) => &value.driver_compatibility_digest,
-            Self::Existing(value) => &value.driver_compatibility_digest,
-        }
-    }
-
-    #[must_use]
-    pub fn controller_lease(&self) -> &DriverControllerLease {
-        match self {
-            Self::New(value) => &value.controller_lease,
-            Self::Existing(value) => &value.controller_lease,
+            Self::Route(value) => value.clone(),
+            Self::New(value) => value.route(),
+            Self::Existing(value) => value.route(),
         }
     }
 
     #[must_use]
     pub const fn thread_generation(&self) -> u64 {
         match self {
-            Self::New(_) => 0,
             Self::Existing(value) => value.thread_generation,
+            Self::Route(_) | Self::New(_) => 0,
         }
     }
 
     #[must_use]
     pub fn thread_ref(&self) -> Option<&OpaqueRef> {
         match self {
-            Self::New(_) => None,
             Self::Existing(value) => Some(&value.thread_ref),
+            Self::Route(_) | Self::New(_) => None,
         }
+    }
+
+    #[must_use]
+    pub fn writer_lease(&self) -> Option<&WriterLease> {
+        match self {
+            Self::New(value) => Some(&value.writer_lease),
+            Self::Existing(value) => Some(&value.writer_lease),
+            Self::Route(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WriterHandoffTarget {
+    RemoteTui,
+    Desktop,
+    Radio,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WriterHandoffOutcome {
+    Accepted,
+    RejectedActiveTurn,
+    RejectedPendingRequest,
+    RejectedTuiConnected,
+    RejectedDesktopConnected,
+    RejectedStaleLease,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WriterHandoff {
+    contract_version: DriverContractVersion,
+    pub handoff_id: RadioId,
+    pub project_id: RadioId,
+    pub environment_id: RadioId,
+    pub environment_generation: u64,
+    pub agent_session_id: RadioId,
+    pub agent_session_connection_generation: u64,
+    pub app_server_instance_id: RadioId,
+    pub app_server_process_generation: u64,
+    pub thread_ref: OpaqueRef,
+    pub from: WriterOwner,
+    pub to: WriterHandoffTarget,
+    pub prior_fencing_token: u64,
+    pub next_fencing_token: u64,
+    pub active_turn: bool,
+    pub pending_server_requests: u64,
+    pub remote_tui_connected: bool,
+    pub desktop_connected: bool,
+    pub outcome: WriterHandoffOutcome,
+    pub observed_at: RadioTimestamp,
+}
+
+impl WriterHandoff {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        handoff_id: RadioId,
+        route: &DriverRouteBinding,
+        thread_ref: OpaqueRef,
+        from: WriterOwner,
+        to: WriterHandoffTarget,
+        prior_fencing_token: u64,
+        next_fencing_token: u64,
+        active_turn: bool,
+        pending_server_requests: u64,
+        remote_tui_connected: bool,
+        desktop_connected: bool,
+        outcome: WriterHandoffOutcome,
+        observed_at: RadioTimestamp,
+    ) -> Result<Self, RadioError> {
+        route.validate()?;
+        let handoff = Self {
+            contract_version: DriverContractVersion,
+            handoff_id,
+            project_id: route.project_id.clone(),
+            environment_id: route.environment_id.clone(),
+            environment_generation: route.environment_generation,
+            agent_session_id: route.agent_session_id.clone(),
+            agent_session_connection_generation: route.agent_session_connection_generation,
+            app_server_instance_id: route.app_server_instance_id.clone(),
+            app_server_process_generation: route.app_server_process_generation,
+            thread_ref,
+            from,
+            to,
+            prior_fencing_token,
+            next_fencing_token,
+            active_turn,
+            pending_server_requests,
+            remote_tui_connected,
+            desktop_connected,
+            outcome,
+            observed_at,
+        };
+        handoff.validate()?;
+        Ok(handoff)
+    }
+
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, RadioError> {
+        let handoff: Self = serde_json::from_value(value.clone()).map_err(|_| {
+            invalid(
+                RadioErrorCode::DriverHandoff,
+                "writer handoff record is malformed",
+            )
+        })?;
+        handoff.validate()?;
+        Ok(handoff)
+    }
+
+    fn validate(&self) -> Result<(), RadioError> {
+        if self.environment_generation == 0
+            || self.agent_session_connection_generation == 0
+            || self.app_server_process_generation == 0
+            || self.prior_fencing_token == 0
+            || self.next_fencing_token != self.prior_fencing_token.checked_add(1).unwrap_or(0)
+        {
+            return Err(invalid(
+                RadioErrorCode::DriverHandoff,
+                "writer handoff generations or fence transition are invalid",
+            ));
+        }
+        if self.outcome == WriterHandoffOutcome::Accepted
+            && (self.active_turn || self.pending_server_requests != 0)
+        {
+            return Err(invalid(
+                RadioErrorCode::DriverHandoff,
+                "accepted writer handoff is not quiescent",
+            ));
+        }
+        if self.outcome == WriterHandoffOutcome::Accepted
+            && self.to == WriterHandoffTarget::Radio
+            && (self.remote_tui_connected || self.desktop_connected)
+        {
+            return Err(invalid(
+                RadioErrorCode::DriverHandoff,
+                "accepted Radio handoff retains a writable official client",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -613,6 +978,20 @@ pub enum DriverCommand {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<DriverAttachmentInput>,
     },
+    ForkThread,
+    ListThreads,
+    ReadThread,
+    ReconcileThread,
+    ArchiveThread,
+    DeleteThread,
+    Status,
+    ListModels,
+    SetModel {
+        model_id: RadioId,
+    },
+    SetEffort {
+        effort: RadioId,
+    },
     SteerTurn {
         target: TurnTarget,
         text: BoundedText,
@@ -686,7 +1065,7 @@ impl DriverCommand {
             | Self::InterruptTurn { target }
             | Self::ResolveInnerApproval { target, .. }
             | Self::ResolveRequestUserInput { target, .. } => Some(target),
-            Self::StartTurn { .. } | Self::ResumeTurn { .. } => None,
+            _ => None,
         }
     }
 
@@ -709,7 +1088,7 @@ pub struct DriverCommandEnvelope {
     pub idempotency_key: RadioId,
     pub expected_thread_generation: u64,
     pub sequence: u64,
-    pub binding: DriverThreadBinding,
+    pub binding: DriverBinding,
     pub command: DriverCommand,
     pub content_digest: Digest,
 }
@@ -719,18 +1098,23 @@ impl DriverCommandEnvelope {
         command_id: RadioId,
         idempotency_key: RadioId,
         sequence: u64,
-        binding: DriverThreadBinding,
+        binding: DriverBinding,
         command: DriverCommand,
     ) -> Result<Self, RadioError> {
+        binding.validate()?;
         command.validate()?;
         let expected_thread_generation = binding.thread_generation();
-        let start = matches!(command, DriverCommand::StartTurn { .. });
-        if start != matches!(binding, DriverThreadBinding::New(_))
-            || (!start && matches!(binding, DriverThreadBinding::New(_)))
-        {
+        let valid_binding = match &command {
+            DriverCommand::StartTurn { .. } => matches!(binding, DriverBinding::New(_)),
+            DriverCommand::ListThreads | DriverCommand::ListModels => {
+                matches!(binding, DriverBinding::Route(_))
+            }
+            _ => matches!(binding, DriverBinding::Existing(_)),
+        };
+        if !valid_binding {
             return Err(invalid(
                 RadioErrorCode::DriverConflict,
-                "driver command and thread binding disagree",
+                "driver command and binding scope disagree",
             ));
         }
         let content_digest = Digest::of_json(&serde_json::json!({
@@ -773,10 +1157,12 @@ impl DriverCommandEnvelope {
             decoded.binding.clone(),
             decoded.command.clone(),
         )?;
-        if rebuilt.content_digest != decoded.content_digest {
+        if rebuilt.expected_thread_generation != decoded.expected_thread_generation
+            || rebuilt.content_digest != decoded.content_digest
+        {
             return Err(invalid(
                 RadioErrorCode::DriverConflict,
-                "driver command content digest does not match",
+                "driver command generation or content digest does not match",
             ));
         }
         Ok(decoded)
@@ -813,10 +1199,16 @@ pub enum DriverTerminalOutcome {
 pub enum DriverTerminalErrorCode {
     #[serde(rename = "RAD_DRIVER_SESSION")]
     Session,
+    #[serde(rename = "RAD_DRIVER_STALE_ENVIRONMENT")]
+    StaleEnvironment,
+    #[serde(rename = "RAD_DRIVER_STALE_TURN")]
+    StaleTurn,
     #[serde(rename = "RAD_DRIVER_UNSUPPORTED")]
     Unsupported,
     #[serde(rename = "RAD_DRIVER_AUTHORITY")]
     Authority,
+    #[serde(rename = "RAD_DRIVER_CONFLICT")]
+    Conflict,
     #[serde(rename = "RAD_DRIVER_TERMINAL")]
     Terminal,
     #[serde(rename = "RAD_DRIVER_ENFORCEMENT")]
@@ -843,6 +1235,99 @@ pub struct InteractiveQuestion {
     pub options: Vec<BoundedText>,
 }
 
+impl InteractiveQuestion {
+    fn validate(&self) -> Result<(), RadioError> {
+        let choice = matches!(
+            self.response_mode,
+            QuestionResponseMode::SingleChoice | QuestionResponseMode::MultipleChoice
+        );
+        if (choice && !(1..=20).contains(&self.options.len()))
+            || (!choice && !self.options.is_empty())
+        {
+            return Err(invalid(
+                RadioErrorCode::DriverAuthority,
+                "driver interactive question options do not match its response mode",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DriverThreadState {
+    Active,
+    Archived,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DriverThreadRecord {
+    pub thread_ref: OpaqueRef,
+    pub thread_generation: u64,
+    pub state: DriverThreadState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<BoundedText>,
+    pub updated_at: RadioTimestamp,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DriverThreadOperation {
+    Fork,
+    Read,
+    Reconcile,
+    Archive,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DriverOperationState {
+    Applied,
+    Refused,
+    Stale,
+    Unsupported,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DriverModelOption {
+    pub model_id: RadioId,
+    pub display_name: BoundedText,
+    pub efforts: Vec<RadioId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<RadioId>,
+}
+
+impl DriverModelOption {
+    fn validate(&self) -> Result<(), RadioError> {
+        let unique = self.efforts.iter().collect::<BTreeSet<_>>();
+        if !(1..=16).contains(&self.efforts.len()) || unique.len() != self.efforts.len() {
+            return Err(invalid(
+                RadioErrorCode::DriverTerminal,
+                "driver model effort catalog is outside its bound",
+            ));
+        }
+        if let Some(default) = &self.default_effort
+            && !self.efforts.contains(default)
+        {
+            return Err(invalid(
+                RadioErrorCode::DriverTerminal,
+                "driver default effort is absent from its model catalog",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DriverSelectionKind {
+    Model,
+    Effort,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DriverEvent {
@@ -863,6 +1348,34 @@ pub enum DriverEvent {
         request_ref: OpaqueRef,
         questions: Vec<InteractiveQuestion>,
     },
+    ThreadList {
+        threads: Vec<DriverThreadRecord>,
+        complete: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        next_cursor: Option<OpaqueRef>,
+    },
+    ThreadResult {
+        operation: DriverThreadOperation,
+        state: DriverOperationState,
+        thread_ref: OpaqueRef,
+        thread_generation: u64,
+    },
+    Status {
+        text: BoundedText,
+        active_turn: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model_id: Option<RadioId>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<RadioId>,
+    },
+    ModelCatalog {
+        models: Vec<DriverModelOption>,
+    },
+    SelectionResult {
+        selection: DriverSelectionKind,
+        selected_value: RadioId,
+        state: DriverOperationState,
+    },
     ControlResult {
         target: TurnTarget,
         state: DriverControlState,
@@ -881,64 +1394,182 @@ pub enum DriverEvent {
     },
 }
 
+impl DriverEvent {
+    fn is_route_scoped(&self) -> bool {
+        matches!(self, Self::ThreadList { .. } | Self::ModelCatalog { .. })
+    }
+
+    fn matches_thread_identity(&self, thread_ref: &OpaqueRef, thread_generation: u64) -> bool {
+        match self {
+            Self::ThreadResult {
+                thread_ref: result_ref,
+                thread_generation: result_generation,
+                ..
+            } => result_ref == thread_ref && *result_generation == thread_generation,
+            _ => true,
+        }
+    }
+
+    fn validate(&self) -> Result<(), RadioError> {
+        match self {
+            Self::RequestUserInput { questions, .. } => {
+                if !(1..=32).contains(&questions.len()) {
+                    return Err(invalid(
+                        RadioErrorCode::DriverAuthority,
+                        "driver interactive question count is outside its bound",
+                    ));
+                }
+                questions.iter().try_for_each(InteractiveQuestion::validate)
+            }
+            Self::ThreadList {
+                threads,
+                complete,
+                next_cursor,
+            } => {
+                if threads.len() > 1000
+                    || threads.iter().any(|thread| thread.thread_generation == 0)
+                    || (*complete == next_cursor.is_some())
+                {
+                    return Err(invalid(
+                        RadioErrorCode::DriverTerminal,
+                        "driver thread list is outside its bound or pagination is inconsistent",
+                    ));
+                }
+                Ok(())
+            }
+            Self::ThreadResult {
+                thread_generation, ..
+            } if *thread_generation == 0 => Err(invalid(
+                RadioErrorCode::DriverTerminal,
+                "driver thread result generation must be positive",
+            )),
+            Self::ModelCatalog { models } => {
+                if !(1..=256).contains(&models.len()) {
+                    return Err(invalid(
+                        RadioErrorCode::DriverTerminal,
+                        "driver model catalog is outside its bound",
+                    ));
+                }
+                models.iter().try_for_each(DriverModelOption::validate)
+            }
+            Self::Terminal {
+                outcome,
+                error_code,
+                ..
+            } if ((*outcome == DriverTerminalOutcome::Failed) != error_code.is_some()) => {
+                Err(invalid(
+                    RadioErrorCode::DriverTerminal,
+                    "driver terminal error code does not match outcome",
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DriverEventEnvelope {
     contract_version: DriverContractVersion,
     pub command_id: RadioId,
     pub sequence: u64,
-    pub thread_ref: OpaqueRef,
-    pub thread_generation: u64,
+    pub driver_route_id: RadioId,
+    pub project_id: RadioId,
+    pub environment_id: RadioId,
+    pub environment_generation: u64,
+    pub agent_session_id: RadioId,
+    pub agent_session_connection_generation: u64,
+    pub app_server_instance_id: RadioId,
+    pub app_server_process_generation: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_ref: Option<OpaqueRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_generation: Option<u64>,
     pub event: DriverEvent,
     pub content_digest: Digest,
     pub observed_at: RadioTimestamp,
 }
 
 impl DriverEventEnvelope {
-    pub fn new(
+    pub fn new_route(
         command_id: RadioId,
         sequence: u64,
+        route: &DriverRouteBinding,
+        event: DriverEvent,
+        observed_at: RadioTimestamp,
+    ) -> Result<Self, RadioError> {
+        if !event.is_route_scoped() {
+            return Err(invalid(
+                RadioErrorCode::DriverConflict,
+                "thread-bound driver event omitted its thread identity",
+            ));
+        }
+        Self::build(command_id, sequence, route, None, None, event, observed_at)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_thread(
+        command_id: RadioId,
+        sequence: u64,
+        route: &DriverRouteBinding,
         thread_ref: OpaqueRef,
         thread_generation: u64,
         event: DriverEvent,
         observed_at: RadioTimestamp,
     ) -> Result<Self, RadioError> {
-        if thread_generation == 0 {
-            return Err(invalid(
-                RadioErrorCode::DriverConflict,
-                "driver event thread generation must be positive",
-            ));
-        }
-        if let DriverEvent::Terminal {
-            outcome,
-            error_code,
-            ..
-        } = &event
-            && ((*outcome == DriverTerminalOutcome::Failed) != error_code.is_some())
+        if event.is_route_scoped()
+            || thread_generation == 0
+            || !event.matches_thread_identity(&thread_ref, thread_generation)
         {
             return Err(invalid(
-                RadioErrorCode::DriverTerminal,
-                "driver terminal error code does not match outcome",
+                RadioErrorCode::DriverConflict,
+                "driver event thread scope is invalid",
             ));
         }
-        let content_digest = Digest::of_json(&serde_json::json!({
-            "commandId": &command_id,
-            "sequence": sequence,
-            "threadRef": &thread_ref,
-            "threadGeneration": thread_generation,
-            "event": &event,
-            "observedAt": &observed_at,
-        }))
-        .map_err(|_| {
-            invalid(
-                RadioErrorCode::DriverTerminal,
-                "driver event could not be canonicalized",
-            )
-        })?;
+        Self::build(
+            command_id,
+            sequence,
+            route,
+            Some(thread_ref),
+            Some(thread_generation),
+            event,
+            observed_at,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        command_id: RadioId,
+        sequence: u64,
+        route: &DriverRouteBinding,
+        thread_ref: Option<OpaqueRef>,
+        thread_generation: Option<u64>,
+        event: DriverEvent,
+        observed_at: RadioTimestamp,
+    ) -> Result<Self, RadioError> {
+        route.validate()?;
+        event.validate()?;
+        let content_digest = event_digest(
+            &command_id,
+            sequence,
+            route,
+            thread_ref.as_ref(),
+            thread_generation,
+            &event,
+            &observed_at,
+        )?;
         Ok(Self {
             contract_version: DriverContractVersion,
             command_id,
             sequence,
+            driver_route_id: route.driver_route_id.clone(),
+            project_id: route.project_id.clone(),
+            environment_id: route.environment_id.clone(),
+            environment_generation: route.environment_generation,
+            agent_session_id: route.agent_session_id.clone(),
+            agent_session_connection_generation: route.agent_session_connection_generation,
+            app_server_instance_id: route.app_server_instance_id.clone(),
+            app_server_process_generation: route.app_server_process_generation,
             thread_ref,
             thread_generation,
             event,
@@ -946,6 +1577,141 @@ impl DriverEventEnvelope {
             observed_at,
         })
     }
+
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, RadioError> {
+        let decoded: Self = serde_json::from_value(value.clone()).map_err(|_| {
+            invalid(
+                RadioErrorCode::DriverConflict,
+                "driver event envelope is malformed",
+            )
+        })?;
+        if decoded.environment_generation == 0
+            || decoded.agent_session_connection_generation == 0
+            || decoded.app_server_process_generation == 0
+        {
+            return Err(invalid(
+                RadioErrorCode::DriverConflict,
+                "driver event route generations must be positive",
+            ));
+        }
+        decoded.event.validate()?;
+        let route_scoped = decoded.event.is_route_scoped();
+        if decoded.thread_ref.is_some() != decoded.thread_generation.is_some()
+            || route_scoped != (decoded.thread_ref.is_none() && decoded.thread_generation.is_none())
+            || decoded.thread_generation == Some(0)
+        {
+            return Err(invalid(
+                RadioErrorCode::DriverConflict,
+                "driver event identity does not match its scope",
+            ));
+        }
+        if let (Some(thread_ref), Some(thread_generation)) =
+            (&decoded.thread_ref, decoded.thread_generation)
+            && !decoded
+                .event
+                .matches_thread_identity(thread_ref, thread_generation)
+        {
+            return Err(invalid(
+                RadioErrorCode::DriverConflict,
+                "driver event payload disagrees with its thread identity",
+            ));
+        }
+        let content_digest = event_digest_fields(
+            &decoded.command_id,
+            decoded.sequence,
+            &decoded.driver_route_id,
+            &decoded.project_id,
+            &decoded.environment_id,
+            decoded.environment_generation,
+            &decoded.agent_session_id,
+            decoded.agent_session_connection_generation,
+            &decoded.app_server_instance_id,
+            decoded.app_server_process_generation,
+            decoded.thread_ref.as_ref(),
+            decoded.thread_generation,
+            &decoded.event,
+            &decoded.observed_at,
+        )?;
+        if content_digest != decoded.content_digest {
+            return Err(invalid(
+                RadioErrorCode::DriverConflict,
+                "driver event content digest does not match",
+            ));
+        }
+        Ok(decoded)
+    }
+}
+
+fn event_digest(
+    command_id: &RadioId,
+    sequence: u64,
+    route: &DriverRouteBinding,
+    thread_ref: Option<&OpaqueRef>,
+    thread_generation: Option<u64>,
+    event: &DriverEvent,
+    observed_at: &RadioTimestamp,
+) -> Result<Digest, RadioError> {
+    event_digest_fields(
+        command_id,
+        sequence,
+        &route.driver_route_id,
+        &route.project_id,
+        &route.environment_id,
+        route.environment_generation,
+        &route.agent_session_id,
+        route.agent_session_connection_generation,
+        &route.app_server_instance_id,
+        route.app_server_process_generation,
+        thread_ref,
+        thread_generation,
+        event,
+        observed_at,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn event_digest_fields(
+    command_id: &RadioId,
+    sequence: u64,
+    driver_route_id: &RadioId,
+    project_id: &RadioId,
+    environment_id: &RadioId,
+    environment_generation: u64,
+    agent_session_id: &RadioId,
+    agent_session_connection_generation: u64,
+    app_server_instance_id: &RadioId,
+    app_server_process_generation: u64,
+    thread_ref: Option<&OpaqueRef>,
+    thread_generation: Option<u64>,
+    event: &DriverEvent,
+    observed_at: &RadioTimestamp,
+) -> Result<Digest, RadioError> {
+    let mut value = serde_json::json!({
+        "commandId": command_id,
+        "sequence": sequence,
+        "driverRouteId": driver_route_id,
+        "projectId": project_id,
+        "environmentId": environment_id,
+        "environmentGeneration": environment_generation,
+        "agentSessionId": agent_session_id,
+        "agentSessionConnectionGeneration": agent_session_connection_generation,
+        "appServerInstanceId": app_server_instance_id,
+        "appServerProcessGeneration": app_server_process_generation,
+        "event": event,
+        "observedAt": observed_at,
+    });
+    if let Some(reference) = thread_ref {
+        value["threadRef"] = serde_json::json!(reference);
+    }
+    if let Some(generation) = thread_generation {
+        value["threadGeneration"] = serde_json::json!(generation);
+    }
+    Digest::of_json(&value).map_err(|_| {
+        invalid(
+            RadioErrorCode::DriverTerminal,
+            "driver event could not be canonicalized",
+        )
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -954,6 +1720,10 @@ pub enum DriverPreflightErrorCode {
     Incompatible,
     #[serde(rename = "RAD_DRIVER_SESSION")]
     Session,
+    #[serde(rename = "RAD_DRIVER_STALE_ENVIRONMENT")]
+    StaleEnvironment,
+    #[serde(rename = "RAD_DRIVER_STALE_TURN")]
+    StaleTurn,
     #[serde(rename = "RAD_DRIVER_UNSUPPORTED")]
     Unsupported,
     #[serde(rename = "RAD_DRIVER_AUTHORITY")]
@@ -1005,6 +1775,28 @@ impl DriverPreflightRejection {
             observed_at,
         })
     }
+
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, RadioError> {
+        let decoded: Self = serde_json::from_value(value.clone()).map_err(|_| {
+            invalid(
+                RadioErrorCode::DriverConflict,
+                "driver preflight rejection is malformed",
+            )
+        })?;
+        let rebuilt = Self::new(
+            decoded.command_id.clone(),
+            decoded.error_code,
+            decoded.text.clone(),
+            decoded.observed_at.clone(),
+        )?;
+        if rebuilt.content_digest != decoded.content_digest {
+            return Err(invalid(
+                RadioErrorCode::DriverConflict,
+                "driver preflight rejection content digest does not match",
+            ));
+        }
+        Ok(decoded)
+    }
 }
 
 #[cfg(test)]
@@ -1013,11 +1805,12 @@ mod tests {
     use spacesuit_core::configuration::Digest;
 
     use super::{
-        AcceptedDriverCompatibility, DriverArchitecture, DriverCommand, DriverCommandEnvelope,
-        DriverControllerLease, DriverThreadBinding, NewDriverThreadBinding,
-        RequestUserInputCapability, accepted_driver_compatibility,
+        AcceptedDriverCompatibility, DriverArchitecture, DriverBinding, DriverCommand,
+        DriverCommandEnvelope, DriverEvent, DriverEventEnvelope, DriverModelOption,
+        DriverRouteBinding, ExistingDriverThreadBinding, NewDriverThreadBinding,
+        RequestUserInputCapability, WriterLease,
     };
-    use crate::{BoundedText, RadioErrorCode, RadioId, RadioTimestamp};
+    use crate::{BoundedText, OpaqueRef, RadioErrorCode, RadioId, RadioTimestamp};
 
     fn id(value: &str) -> RadioId {
         RadioId::new(value).unwrap()
@@ -1027,38 +1820,65 @@ mod tests {
         Digest::of_json(&json!(seed)).unwrap()
     }
 
+    fn opaque(value: &str) -> OpaqueRef {
+        OpaqueRef::new(value).unwrap()
+    }
+
     fn compatibility() -> AcceptedDriverCompatibility {
         AcceptedDriverCompatibility::new(
             "0.150.0",
             digest("runtime"),
             DriverArchitecture::LinuxAmd64,
             RequestUserInputCapability::UnsupportedFailVisible,
-            RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
         )
         .unwrap()
     }
 
-    fn binding() -> NewDriverThreadBinding {
-        let compatibility = compatibility();
-        NewDriverThreadBinding::new(
-            id("binding-1"),
+    fn route() -> DriverRouteBinding {
+        DriverRouteBinding::new(
+            id("route-1"),
             id("project-1"),
             id("environment-1"),
-            id("container-1"),
+            3,
+            id("session-1"),
+            7,
             id("app-server-1"),
-            1,
+            11,
             digest("plan"),
-            compatibility.digest().unwrap(),
-            DriverControllerLease::radio(id("lease-1"), 1).unwrap(),
+            compatibility().digest().unwrap(),
         )
         .unwrap()
+    }
+
+    fn new_binding() -> NewDriverThreadBinding {
+        NewDriverThreadBinding::new(route(), WriterLease::radio(id("lease-1"), 13).unwrap())
+            .unwrap()
+    }
+
+    fn existing_binding() -> ExistingDriverThreadBinding {
+        ExistingDriverThreadBinding::from_new(new_binding(), opaque("thread-reference-1"), 17)
+            .unwrap()
+    }
+
+    #[test]
+    fn compatibility_is_v4_hub_session_contract() {
+        let value = serde_json::to_value(compatibility()).unwrap();
+        assert_eq!(value["contractVersion"], "4.0.0");
+        assert_eq!(value["clientLocation"], "installation-radio-hub");
+        assert_eq!(
+            value["transports"]["radioOnly"],
+            "authenticated-environment-session"
+        );
+        assert_eq!(value["capabilities"]["fork"], true);
+        assert_eq!(value["capabilities"]["listThreads"], true);
+        assert_eq!(value["capabilities"]["modelCatalog"], true);
     }
 
     #[test]
     fn compatibility_rejects_missing_required_capability() {
         let value = serde_json::to_value(compatibility()).unwrap();
         let mut changed = value;
-        changed["capabilities"]["steer"] = json!(false);
+        changed["capabilities"]["reconcileThread"] = json!(false);
         assert_eq!(
             AcceptedDriverCompatibility::from_json(&changed)
                 .unwrap_err()
@@ -1068,41 +1888,118 @@ mod tests {
     }
 
     #[test]
-    fn behavior_compatible_runtime_is_not_exact_version_or_architecture_pinned() {
-        let runtime = Digest::try_from(
-            "sha256:f0222a59e7d06f7b97014fb672731285b453b945fc0f0aab36c89278dec36e14".to_owned(),
+    fn route_binding_has_only_generation_fenced_driver_identity() {
+        let value = serde_json::to_value(route()).unwrap();
+        assert_eq!(value["driverRouteId"], "route-1");
+        assert_eq!(value["environmentGeneration"], 3);
+        assert_eq!(value["agentSessionId"], "session-1");
+        assert_eq!(value["agentSessionConnectionGeneration"], 7);
+        assert_eq!(value["appServerProcessGeneration"], 11);
+        assert!(value.get("writerLease").is_none());
+        assert!(value.get("threadRef").is_none());
+    }
+
+    #[test]
+    fn command_binding_scope_and_expected_generation_are_exact() {
+        let start = DriverCommandEnvelope::new(
+            id("command-start"),
+            id("idempotency-start"),
+            0,
+            DriverBinding::New(new_binding()),
+            DriverCommand::start(Some(BoundedText::new("hello").unwrap()), vec![]).unwrap(),
         )
         .unwrap();
-        let accepted =
-            accepted_driver_compatibility("0.151.0", &runtime, DriverArchitecture::LinuxAmd64)
-                .unwrap();
-        assert_eq!(
-            accepted.request_user_input_capability(),
-            RequestUserInputCapability::UnsupportedFailVisible
-        );
+        assert_eq!(start.expected_thread_generation, 0);
+
+        let list = DriverCommandEnvelope::new(
+            id("command-list"),
+            id("idempotency-list"),
+            1,
+            DriverBinding::Route(route()),
+            DriverCommand::ListThreads,
+        )
+        .unwrap();
+        assert_eq!(list.expected_thread_generation, 0);
+
+        let resume = DriverCommandEnvelope::new(
+            id("command-resume"),
+            id("idempotency-resume"),
+            2,
+            DriverBinding::Existing(existing_binding()),
+            DriverCommand::resume(Some(BoundedText::new("continue").unwrap()), vec![]).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resume.expected_thread_generation, 17);
+
         assert!(
-            accepted_driver_compatibility("0.151.0", &runtime, DriverArchitecture::LinuxArm64)
-                .is_ok()
+            DriverCommandEnvelope::new(
+                id("wrong-command"),
+                id("wrong-idempotency"),
+                3,
+                DriverBinding::Route(route()),
+                DriverCommand::Status,
+            )
+            .is_err()
         );
     }
 
     #[test]
-    fn start_requires_new_binding_and_digest_is_verified() {
-        let command =
-            DriverCommand::start(Some(BoundedText::new("hello").unwrap()), vec![]).unwrap();
+    fn command_digest_detects_changed_idempotent_reuse() {
         let envelope = DriverCommandEnvelope::new(
             id("command-1"),
             id("idempotency-1"),
-            0,
-            DriverThreadBinding::New(binding()),
-            command,
+            9,
+            DriverBinding::New(new_binding()),
+            DriverCommand::start(Some(BoundedText::new("hello").unwrap()), vec![]).unwrap(),
         )
         .unwrap();
         let mut value = serde_json::to_value(envelope).unwrap();
-        value["sequence"] = json!(1);
+        value["sequence"] = json!(10);
         assert_eq!(
             DriverCommandEnvelope::from_json(&value).unwrap_err().code,
             RadioErrorCode::DriverConflict
         );
+    }
+
+    #[test]
+    fn route_and_thread_events_have_exact_identity_scope() {
+        let route = route();
+        let route_event = DriverEventEnvelope::new_route(
+            id("command-models"),
+            0,
+            &route,
+            DriverEvent::ModelCatalog {
+                models: vec![DriverModelOption {
+                    model_id: id("gpt-5"),
+                    display_name: BoundedText::new("GPT-5").unwrap(),
+                    efforts: vec![id("high")],
+                    default_effort: Some(id("high")),
+                }],
+            },
+            RadioTimestamp::new("2026-08-29T18:01:00Z").unwrap(),
+        )
+        .unwrap();
+        let route_value = serde_json::to_value(&route_event).unwrap();
+        assert!(route_value.get("threadRef").is_none());
+        assert!(DriverEventEnvelope::from_json(&route_value).is_ok());
+
+        let thread_event = DriverEventEnvelope::new_thread(
+            id("command-status"),
+            0,
+            &route,
+            opaque("thread-reference-1"),
+            17,
+            DriverEvent::Status {
+                text: BoundedText::new("ready").unwrap(),
+                active_turn: false,
+                model_id: Some(id("gpt-5")),
+                effort: Some(id("high")),
+            },
+            RadioTimestamp::new("2026-08-29T18:02:00Z").unwrap(),
+        )
+        .unwrap();
+        let thread_value = serde_json::to_value(&thread_event).unwrap();
+        assert_eq!(thread_value["threadGeneration"], 17);
+        assert!(DriverEventEnvelope::from_json(&thread_value).is_ok());
     }
 }

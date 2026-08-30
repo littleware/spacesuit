@@ -396,7 +396,7 @@ pub struct AcceptedProviderCapabilities {
     contract_version: &'static str,
     pub provider: ProviderIdentity,
     transport: &'static str,
-    actions: [ActionKind; 7],
+    actions: [ActionKind; 13],
     interactive_components: &'static str,
     history_reconciliation: bool,
     attachments: bool,
@@ -413,7 +413,13 @@ impl AcceptedProviderCapabilities {
             transport: "provider-outbound-session",
             actions: [
                 ActionKind::Message,
+                ActionKind::NewThread,
                 ActionKind::Status,
+                ActionKind::ArchiveThread,
+                ActionKind::DeleteThread,
+                ActionKind::ListModels,
+                ActionKind::SetModel,
+                ActionKind::SetEffort,
                 ActionKind::Steer,
                 ActionKind::Interrupt,
                 ActionKind::Cancel,
@@ -680,7 +686,19 @@ pub enum InboundAction {
         #[serde(skip_serializing_if = "Option::is_none")]
         attachments: Option<Vec<InboundAttachment>>,
     },
+    NewThread {
+        text: BoundedText,
+    },
     Status,
+    ArchiveThread,
+    DeleteThread,
+    ListModels,
+    SetModel {
+        model_id: RadioId,
+    },
+    SetEffort {
+        effort: RadioId,
+    },
     Steer {
         text: BoundedText,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -707,7 +725,13 @@ pub enum InboundAction {
 #[serde(rename_all = "kebab-case")]
 pub enum ActionKind {
     Message,
+    NewThread,
     Status,
+    ArchiveThread,
+    DeleteThread,
+    ListModels,
+    SetModel,
+    SetEffort,
     Steer,
     Interrupt,
     Cancel,
@@ -767,7 +791,13 @@ impl InboundAction {
     pub const fn kind(&self) -> ActionKind {
         match self {
             Self::Message { .. } => ActionKind::Message,
+            Self::NewThread { .. } => ActionKind::NewThread,
             Self::Status => ActionKind::Status,
+            Self::ArchiveThread => ActionKind::ArchiveThread,
+            Self::DeleteThread => ActionKind::DeleteThread,
+            Self::ListModels => ActionKind::ListModels,
+            Self::SetModel { .. } => ActionKind::SetModel,
+            Self::SetEffort { .. } => ActionKind::SetEffort,
             Self::Steer { .. } => ActionKind::Steer,
             Self::Interrupt { .. } => ActionKind::Interrupt,
             Self::Cancel { .. } => ActionKind::Cancel,
@@ -779,6 +809,7 @@ impl InboundAction {
     pub fn text(&self) -> Option<&BoundedText> {
         match self {
             Self::Message { text, .. } => text.as_ref(),
+            Self::NewThread { text } => Some(text),
             Self::Steer { text, .. } => Some(text),
             _ => None,
         }
@@ -1083,6 +1114,7 @@ impl OutboundPresentation {
             Self::Progress { .. }
                 | Self::Final { .. }
                 | Self::Failure { .. }
+                | Self::Status { .. }
                 | Self::ActiveTurn { .. }
                 | Self::InnerApproval { .. }
                 | Self::RequestUserInput { .. }

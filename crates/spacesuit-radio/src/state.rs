@@ -40,7 +40,7 @@ impl ControllerLease {
 pub struct LocalBindingTarget {
     pub project_id: RadioId,
     pub environment_id: RadioId,
-    pub primary_container_id: RadioId,
+    pub environment_generation: u64,
     pub stable_app_server_id: RadioId,
     pub app_server_process_generation: u64,
     pub plan_fingerprint: Digest,
@@ -52,7 +52,6 @@ impl LocalBindingTarget {
     pub fn same_stable_target(&self, other: &Self) -> bool {
         self.project_id == other.project_id
             && self.environment_id == other.environment_id
-            && self.primary_container_id == other.primary_container_id
             && self.stable_app_server_id == other.stable_app_server_id
             && self.plan_fingerprint == other.plan_fingerprint
             && self.driver_compatibility_key == other.driver_compatibility_key
@@ -99,7 +98,10 @@ impl RadioBinding {
     }
 
     fn validate(&self) -> Result<(), RadioError> {
-        if self.target.app_server_process_generation == 0 || self.lease.fence == 0 {
+        if self.target.environment_generation == 0
+            || self.target.app_server_process_generation == 0
+            || self.lease.fence == 0
+        {
             return Err(binding_error(
                 "binding generations and controller fence must be positive",
             ));
@@ -144,6 +146,11 @@ impl From<&ActiveTurn> for TargetedControl {
 pub enum AuthorizedAction {
     Message,
     Status,
+    ArchiveThread,
+    DeleteThread,
+    ListModels,
+    SetModel,
+    SetEffort,
     Steer(TargetedControl),
     Interrupt(TargetedControl),
     CancelQueued {
@@ -493,6 +500,11 @@ impl RadioCore {
             | AuthorizedAction::RequestUserInputResponse { target, .. } => Some(target.clone()),
             AuthorizedAction::Message
             | AuthorizedAction::Status
+            | AuthorizedAction::ArchiveThread
+            | AuthorizedAction::DeleteThread
+            | AuthorizedAction::ListModels
+            | AuthorizedAction::SetModel
+            | AuthorizedAction::SetEffort
             | AuthorizedAction::CancelQueued { .. } => None,
         };
         let interaction_request_ref = match &action {
@@ -510,7 +522,8 @@ impl RadioCore {
                 job.transition(JobState::Queued)?;
                 self.insert_fifo(&job);
             }
-            AuthorizedAction::Status | AuthorizedAction::CancelQueued { .. } => {
+            AuthorizedAction::Status => {}
+            AuthorizedAction::CancelQueued { .. } => {
                 job.transition(JobState::Succeeded)?;
             }
             _ => {}
@@ -783,7 +796,31 @@ impl RadioCore {
         }
         match action {
             InboundAction::Message { .. } => Ok(AuthorizedAction::Message),
+            InboundAction::NewThread { .. } => {
+                if self.binding.codex_thread_ref.is_some() {
+                    Err(RadioError::new(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "new requires an unattached Slack root",
+                    ))
+                } else {
+                    Ok(AuthorizedAction::Message)
+                }
+            }
             InboundAction::Status => Ok(AuthorizedAction::Status),
+            InboundAction::ArchiveThread => {
+                self.authorize_bound_thread_action(AuthorizedAction::ArchiveThread)
+            }
+            InboundAction::DeleteThread => {
+                self.authorize_bound_thread_action(AuthorizedAction::DeleteThread)
+            }
+            InboundAction::ListModels => Ok(AuthorizedAction::ListModels),
+            InboundAction::SetModel { .. } => {
+                self.authorize_bound_thread_action(AuthorizedAction::SetModel)
+            }
+            InboundAction::SetEffort { .. } => {
+                self.authorize_bound_thread_action(AuthorizedAction::SetEffort)
+            }
             InboundAction::Steer {
                 interaction_correlation_ref: Some(correlation),
                 ..
@@ -819,6 +856,22 @@ impl RadioCore {
                 observed_at,
             ),
         }
+    }
+
+    fn authorize_bound_thread_action(
+        &self,
+        action: AuthorizedAction,
+    ) -> Result<AuthorizedAction, RadioError> {
+        self.binding.codex_thread_ref.as_ref().map_or_else(
+            || {
+                Err(RadioError::new(
+                    RadioErrorCode::DriverConflict,
+                    false,
+                    "Radio action requires a Codex thread on the current attachment",
+                ))
+            },
+            |_| Ok(action),
+        )
     }
 
     fn authorize_workload_admission(&self) -> Result<(), RadioError> {
@@ -1742,9 +1795,20 @@ impl RadioCore {
     }
 
     pub fn next_authorized_driver_job_id(&self) -> Option<&RadioId> {
+        self.next_authorized_driver_job(false)
+    }
+
+    pub fn next_authorized_status_job_id(&self) -> Option<&RadioId> {
+        self.next_authorized_driver_job(true)
+    }
+
+    fn next_authorized_driver_job(&self, status_only: bool) -> Option<&RadioId> {
         self.jobs
             .values()
-            .filter(|job| job.state == JobState::Authorized)
+            .filter(|job| {
+                job.state == JobState::Authorized
+                    && (!status_only || job.action_kind == ActionKind::Status)
+            })
             .min_by(|left, right| {
                 (left.provider_timestamp.instant(), &left.message_id)
                     .cmp(&(right.provider_timestamp.instant(), &right.message_id))
@@ -1849,7 +1913,7 @@ mod tests {
             LocalBindingTarget {
                 project_id: id("project-1"),
                 environment_id: id("environment-1"),
-                primary_container_id: id("container-1"),
+                environment_generation: 1,
                 stable_app_server_id: id("app-server-1"),
                 app_server_process_generation: 1,
                 plan_fingerprint: Digest::of_text("plan-1"),

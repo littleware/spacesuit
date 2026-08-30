@@ -9,9 +9,10 @@ use crate::contract::MAX_TEXT_CHARACTERS;
 use crate::state::{AttachmentIntentDisposition, AttachmentIntentStatus};
 use crate::{
     AcknowledgementDisposition, AcquiredAttachment, ActiveTurn, AttachmentAcquisition, BoundedText,
-    DeliveryState, DriverAttachmentInput, DriverCommand, DriverCommandEnvelope, DriverControlState,
-    DriverEvent, DriverEventEnvelope, DriverPreflightRejection, DriverQuestionAnswer,
-    DriverServerRequestState, DriverTerminalOutcome, DriverThreadBinding,
+    DeliveryState, DriverAttachmentInput, DriverBinding, DriverCommand, DriverCommandEnvelope,
+    DriverControlState, DriverEvent, DriverEventEnvelope, DriverModelOption, DriverOperationState,
+    DriverPreflightRejection, DriverQuestionAnswer, DriverRouteBinding, DriverSelectionKind,
+    DriverServerRequestState, DriverTerminalOutcome, DriverThreadOperation,
     ExistingDriverThreadBinding, InboundAction, InboundAttachment, IngestDisposition,
     JOB_ADMISSION_TTL_SECONDS, JobState, MAX_INGRESS_RETENTION_SECONDS,
     MAX_PENDING_OUTBOUND_RETENTION_SECONDS, MAX_STAGING_RETENTION_SECONDS, NativeCodexDriver,
@@ -20,11 +21,13 @@ use crate::{
     ProviderDeliveryReceipt, ProviderInboundEnvelope, ProviderInteractiveQuestion,
     ProviderOutboundEnvelope, ProviderQuestionResponseMode, ProviderWatermark,
     QuestionResponseMode, RadioCore, RadioError, RadioErrorCode, RadioId, RadioStateStore,
-    RadioTimestamp, ResultArtifactSource, SpoolRecordIdentity, SpoolScope, TurnTarget,
+    RadioTimestamp, ResultArtifactSource, SpoolRecordIdentity, SpoolScope, TurnTarget, WriterLease,
 };
 
 pub trait CodexDriverPort {
     fn request_user_input_qualified(&self) -> bool;
+
+    fn route_binding(&self) -> &DriverRouteBinding;
 
     fn dispatch(
         &mut self,
@@ -125,6 +128,10 @@ impl CodexDriverPort for NativeCodexDriver {
         Self::request_user_input_qualified(self)
     }
 
+    fn route_binding(&self) -> &DriverRouteBinding {
+        Self::route_binding(self)
+    }
+
     fn dispatch(
         &mut self,
         envelope: DriverCommandEnvelope,
@@ -220,6 +227,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         attachment_staging_root: impl Into<PathBuf>,
         driver: D,
     ) -> Result<Self, RadioError> {
+        validate_controller_route(&core, driver.route_binding())?;
         state_store.write(&core)?;
         Ok(Self {
             core,
@@ -246,6 +254,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                 "Radio state has not been initialized",
             )
         })?;
+        validate_controller_route(&core, driver.route_binding())?;
         Ok(Self {
             core,
             state_store,
@@ -327,14 +336,15 @@ impl<D: CodexDriverPort> RadioController<D> {
             &[active.job_id.as_str(), active.turn_ref.as_str(), &fence],
         )?;
         let sequence = self.core.reserve_controller_driver_sequence()?;
+        let command = DriverCommand::InterruptTurn {
+            target: target.clone(),
+        };
         let envelope = DriverCommandEnvelope::new(
             command_id,
             idempotency_key,
             sequence,
-            self.driver_binding()?,
-            DriverCommand::InterruptTurn {
-                target: target.clone(),
-            },
+            self.driver_binding(&command)?,
+            command,
         )?;
         self.state_store.write(&self.core)?;
         let applied = self
@@ -408,16 +418,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                     _ => None,
                 };
                 match action {
-                    crate::AuthorizedAction::Status => outbound.push(self.stage_presentation(
-                        &envelope,
-                        None,
-                        OutboundPresentation::Status {
-                            text: self.status_text()?,
-                        },
-                        NotificationHint::Normal,
-                        &acknowledged_at,
-                        "status",
-                    )?),
+                    crate::AuthorizedAction::Status => {}
                     crate::AuthorizedAction::CancelQueued { target_job_id } => {
                         outbound.push(self.stage_presentation(
                             &envelope,
@@ -834,10 +835,14 @@ impl<D: CodexDriverPort> RadioController<D> {
         observed_at: RadioTimestamp,
     ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
         let mut outbound = Vec::new();
+        while let Some(job_id) = if self.core.workload_admission_open() {
+            self.core.next_authorized_driver_job_id().cloned()
+        } else {
+            self.core.next_authorized_status_job_id().cloned()
+        } {
+            outbound.extend(self.dispatch_job(job_id, &observed_at)?);
+        }
         if self.core.workload_admission_open() {
-            while let Some(job_id) = self.core.next_authorized_driver_job_id().cloned() {
-                outbound.extend(self.dispatch_job(job_id, &observed_at)?);
-            }
             let next_queued = self.core.queued_job_ids().next().cloned();
             if self.core.active_turn().is_none()
                 && let Some(job_id) = next_queued
@@ -969,7 +974,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         let sequence = self
             .core
             .assign_driver_command(&job_id, command_id.clone())?;
-        let binding = self.driver_binding()?;
+        let binding = self.driver_binding(&command)?;
         let driver_envelope = DriverCommandEnvelope::new(
             command_id.clone(),
             stable_id("idempotency", &[job_id.as_str()])?,
@@ -1046,13 +1051,16 @@ impl<D: CodexDriverPort> RadioController<D> {
         match &event.event {
             DriverEvent::Accepted { turn } => {
                 accepted = true;
-                if turn.turn_generation != event.thread_generation {
+                if event.thread_generation != Some(turn.turn_generation) {
                     return Err(integrity(
                         "driver accepted event has contradictory generation",
                     ));
                 }
+                let thread_ref = event.thread_ref.clone().ok_or_else(|| {
+                    integrity("driver accepted event omitted its thread identity")
+                })?;
                 self.core.register_driver_turn(
-                    event.thread_ref.clone(),
+                    thread_ref,
                     ActiveTurn {
                         job_id: command_job.job_id.clone(),
                         turn_ref: turn.turn_ref.clone(),
@@ -1167,6 +1175,108 @@ impl<D: CodexDriverPort> RadioController<D> {
                     },
                     NotificationHint::Attention,
                     "request-user-input",
+                ));
+            }
+            DriverEvent::ThreadList {
+                threads, complete, ..
+            } => {
+                command_complete = true;
+                self.core
+                    .complete_driver_command(&command_job.job_id, *complete)?;
+                output = Some((
+                    OutboundPresentation::Status {
+                        text: BoundedText::new(format!(
+                            "Codex returned {} thread{}{}.",
+                            threads.len(),
+                            if threads.len() == 1 { "" } else { "s" },
+                            if *complete { "" } else { " (more available)" }
+                        ))?,
+                    },
+                    NotificationHint::None,
+                    "thread-list",
+                ));
+            }
+            DriverEvent::ThreadResult {
+                operation, state, ..
+            } => {
+                command_complete = true;
+                let applied = *state == DriverOperationState::Applied;
+                self.core
+                    .complete_driver_command(&command_job.job_id, applied)?;
+                output = Some((
+                    if applied {
+                        OutboundPresentation::Status {
+                            text: BoundedText::new(format!(
+                                "Codex {} the thread.",
+                                thread_operation_verb(*operation)
+                            ))?,
+                        }
+                    } else {
+                        OutboundPresentation::Failure {
+                            text: bounded("Codex refused the thread operation.")?,
+                        }
+                    },
+                    if applied {
+                        NotificationHint::None
+                    } else {
+                        NotificationHint::Attention
+                    },
+                    "thread-operation",
+                ));
+            }
+            DriverEvent::Status { text, .. } => {
+                command_complete = true;
+                self.core
+                    .complete_driver_command(&command_job.job_id, true)?;
+                output = Some((
+                    OutboundPresentation::Status {
+                        text: self.text_with_statusline(text.as_str().to_owned())?,
+                    },
+                    NotificationHint::None,
+                    "codex-status",
+                ));
+            }
+            DriverEvent::ModelCatalog { models } => {
+                command_complete = true;
+                self.core
+                    .complete_driver_command(&command_job.job_id, true)?;
+                output = Some((
+                    OutboundPresentation::Status {
+                        text: model_catalog_text(models)?,
+                    },
+                    NotificationHint::None,
+                    "model-catalog",
+                ));
+            }
+            DriverEvent::SelectionResult {
+                selection,
+                selected_value,
+                state,
+            } => {
+                command_complete = true;
+                let applied = *state == DriverOperationState::Applied;
+                self.core
+                    .complete_driver_command(&command_job.job_id, applied)?;
+                output = Some((
+                    if applied {
+                        OutboundPresentation::Status {
+                            text: BoundedText::new(format!(
+                                "Codex {} is now {}.",
+                                selection_label(*selection),
+                                selected_value
+                            ))?,
+                        }
+                    } else {
+                        OutboundPresentation::Failure {
+                            text: bounded("Codex refused the selection change.")?,
+                        }
+                    },
+                    if applied {
+                        NotificationHint::None
+                    } else {
+                        NotificationHint::Attention
+                    },
+                    "selection-result",
                 ));
             }
             DriverEvent::ControlResult { target, state } => {
@@ -1421,6 +1531,16 @@ impl<D: CodexDriverPort> RadioController<D> {
                     DriverCommand::start(action.text().cloned(), attachments)
                 }
             }
+            InboundAction::NewThread { text } => {
+                if self.core.binding().codex_thread_ref.is_some() {
+                    return Err(RadioError::new(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "new requires an unattached Slack root",
+                    ));
+                }
+                DriverCommand::start(Some(text.clone()), Vec::new())
+            }
             InboundAction::Steer { text, .. } => Ok(DriverCommand::SteerTurn {
                 target: target()?,
                 text: text.clone(),
@@ -1460,11 +1580,16 @@ impl<D: CodexDriverPort> RadioController<D> {
                         .collect(),
                 })
             }
-            InboundAction::Status => Err(RadioError::new(
-                RadioErrorCode::InvalidState,
-                false,
-                "status does not create a Codex driver command",
-            )),
+            InboundAction::Status => Ok(DriverCommand::Status),
+            InboundAction::ArchiveThread => Ok(DriverCommand::ArchiveThread),
+            InboundAction::DeleteThread => Ok(DriverCommand::DeleteThread),
+            InboundAction::ListModels => Ok(DriverCommand::ListModels),
+            InboundAction::SetModel { model_id } => Ok(DriverCommand::SetModel {
+                model_id: model_id.clone(),
+            }),
+            InboundAction::SetEffort { effort } => Ok(DriverCommand::SetEffort {
+                effort: effort.clone(),
+            }),
         }
     }
 
@@ -1505,32 +1630,33 @@ impl<D: CodexDriverPort> RadioController<D> {
         self.attachment_staging.cleanup_refs(refs.iter())
     }
 
-    fn driver_binding(&self) -> Result<DriverThreadBinding, RadioError> {
+    fn driver_binding(&self, command: &DriverCommand) -> Result<DriverBinding, RadioError> {
+        if matches!(
+            command,
+            DriverCommand::ListThreads | DriverCommand::ListModels
+        ) {
+            return Ok(DriverBinding::Route(self.driver.route_binding().clone()));
+        }
         let binding = self.core.binding();
-        let lease = crate::DriverControllerLease::radio(
+        let lease = WriterLease::radio(
             stable_id("lease", &[binding.binding_id.as_str()])?,
             binding.lease.fence,
         )?;
-        let new = NewDriverThreadBinding::new(
-            binding.binding_id.clone(),
-            binding.target.project_id.clone(),
-            binding.target.environment_id.clone(),
-            binding.target.primary_container_id.clone(),
-            binding.target.stable_app_server_id.clone(),
-            binding.target.app_server_process_generation,
-            binding.target.plan_fingerprint.clone(),
-            binding.target.driver_compatibility_key.clone(),
-            lease,
-        )?;
-        match &binding.codex_thread_ref {
-            Some(thread_ref) => Ok(DriverThreadBinding::Existing(
+        let new = NewDriverThreadBinding::new(self.driver.route_binding().clone(), lease)?;
+        match (&binding.codex_thread_ref, command) {
+            (_, DriverCommand::StartTurn { .. }) => Ok(DriverBinding::New(new)),
+            (Some(thread_ref), _) => Ok(DriverBinding::Existing(
                 ExistingDriverThreadBinding::from_new(
                     new,
                     thread_ref.clone(),
                     self.core.thread_generation(),
                 )?,
             )),
-            None => Ok(DriverThreadBinding::New(new)),
+            (None, _) => Err(RadioError::new(
+                RadioErrorCode::DriverConflict,
+                false,
+                "driver command requires a Codex thread on the current attachment",
+            )),
         }
     }
 
@@ -1697,40 +1823,6 @@ impl<D: CodexDriverPort> RadioController<D> {
         }
     }
 
-    fn status_text(&self) -> Result<BoundedText, RadioError> {
-        let admission = if self.core.workload_admission_open() {
-            "open"
-        } else {
-            "closed"
-        };
-        let queued_job_ids = self
-            .core
-            .queued_job_ids()
-            .map(RadioId::as_str)
-            .collect::<Vec<_>>();
-        let queued = queued_job_ids.len();
-        let queued_detail = if queued_job_ids.is_empty() {
-            String::new()
-        } else {
-            format!(" Queued job IDs: {}.", queued_job_ids.join(", "))
-        };
-        if self.core.reconciliation_gap() {
-            return self.text_with_statusline(format!(
-                "Radio has an unresolved provider history gap; workload admission is closed. Codex queued jobs: {queued}.{queued_detail}"
-            ));
-        }
-        let text = match self.core.active_turn() {
-            Some(active) => format!(
-                "Radio is healthy; workload admission is {admission}. Codex is working on job {}; queued jobs: {queued}.{queued_detail}",
-                active.job_id,
-            ),
-            None => format!(
-                "Radio is healthy; workload admission is {admission}. Codex is idle; queued jobs: {queued}.{queued_detail}"
-            ),
-        };
-        self.text_with_statusline(text)
-    }
-
     fn text_with_statusline(&self, mut text: String) -> Result<BoundedText, RadioError> {
         if let Some(statusline) = &self.statusline {
             text.push('\n');
@@ -1894,6 +1986,80 @@ fn bounded(value: &'static str) -> Result<BoundedText, RadioError> {
     BoundedText::new(value)
 }
 
+fn validate_controller_route(
+    core: &RadioCore,
+    route: &DriverRouteBinding,
+) -> Result<(), RadioError> {
+    let target = &core.binding().target;
+    if route.project_id != target.project_id
+        || route.environment_id != target.environment_id
+        || route.app_server_instance_id != target.stable_app_server_id
+        || route.app_server_process_generation != target.app_server_process_generation
+        || route.plan_fingerprint != target.plan_fingerprint
+        || route.driver_compatibility_digest != target.driver_compatibility_key
+    {
+        Err(RadioError::new(
+            RadioErrorCode::PlanDrift,
+            false,
+            "Radio state does not match the authenticated driver route",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+const fn thread_operation_verb(operation: DriverThreadOperation) -> &'static str {
+    match operation {
+        DriverThreadOperation::Fork => "forked",
+        DriverThreadOperation::Read => "read",
+        DriverThreadOperation::Reconcile => "reconciled",
+        DriverThreadOperation::Archive => "archived",
+        DriverThreadOperation::Delete => "deleted",
+    }
+}
+
+const fn selection_label(selection: DriverSelectionKind) -> &'static str {
+    match selection {
+        DriverSelectionKind::Model => "model",
+        DriverSelectionKind::Effort => "reasoning effort",
+    }
+}
+
+fn model_catalog_text(models: &[DriverModelOption]) -> Result<BoundedText, RadioError> {
+    const TRUNCATION_NOTICE: &str = "\n… catalog truncated to the Radio output limit.";
+
+    let mut text = format!("Available Codex models ({}):", models.len());
+    let full_body_limit = MAX_TEXT_CHARACTERS - TRUNCATION_NOTICE.chars().count();
+    for model in models {
+        let efforts = model
+            .efforts
+            .iter()
+            .map(|effort| {
+                if model.default_effort.as_ref() == Some(effort) {
+                    format!("{effort} (default)")
+                } else {
+                    effort.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let line = format!(
+            "\n- {} — {} | efforts: {efforts}",
+            model.model_id,
+            model.display_name.as_str()
+        );
+        let remaining = full_body_limit.saturating_sub(text.chars().count());
+        if line.chars().count() <= remaining {
+            text.push_str(&line);
+            continue;
+        }
+        text.extend(line.chars().take(remaining));
+        text.push_str(TRUNCATION_NOTICE);
+        break;
+    }
+    BoundedText::new(text)
+}
+
 fn storage(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::Storage, true, message)
 }
@@ -1917,17 +2083,54 @@ mod tests {
 
     use spacesuit_core::configuration::Digest;
 
-    use super::{CodexDriverPort, RadioController};
+    use super::{CodexDriverPort, RadioController, model_catalog_text};
     use crate::{
-        AcknowledgementDisposition, ActionSource, BoundedText, ContentKeyStore, ControllerLease,
-        ControllerRole, DeliveryState, DriverCommand, DriverCommandEnvelope, DriverControlState,
-        DriverEvent, DriverEventEnvelope, DriverPreflightRejection, DriverTerminalOutcome,
+        AcknowledgementDisposition, ActionKind, ActionSource, BoundedText, ContentKeyStore,
+        ControllerLease, ControllerRole, DeliveryState, DriverBinding, DriverCommand,
+        DriverCommandEnvelope, DriverControlState, DriverEvent, DriverEventEnvelope,
+        DriverModelOption, DriverPreflightRejection, DriverRouteBinding, DriverTerminalOutcome,
         EncryptedSpool, InboundAction, JobState, LocalBindingTarget, NotificationHint, OpaqueRef,
         OutboundAttachment, OutboundPresentation, ProviderConversation, ProviderDeliveryReceipt,
         ProviderIdentity, ProviderInboundEnvelope, ProviderOutboundEnvelope, RadioBinding,
-        RadioError, RadioErrorCode, RadioId, RadioStateStore, RadioTimestamp, RemotePrincipal,
-        ResultArtifactSource, SpoolScope, TurnTarget,
+        RadioError, RadioErrorCode, RadioId, RadioJob, RadioStateStore, RadioTimestamp,
+        RemotePrincipal, ResultArtifactSource, SpoolScope, TurnTarget,
     };
+
+    #[test]
+    fn model_catalog_lists_model_names_ids_and_efforts() {
+        let text = model_catalog_text(&[DriverModelOption {
+            model_id: RadioId::new("gpt-5.6-sol").unwrap(),
+            display_name: BoundedText::new("GPT-5.6 Sol").unwrap(),
+            efforts: vec![
+                RadioId::new("medium").unwrap(),
+                RadioId::new("high").unwrap(),
+            ],
+            default_effort: Some(RadioId::new("medium").unwrap()),
+        }])
+        .unwrap();
+
+        assert_eq!(
+            text.as_str(),
+            "Available Codex models (1):\n- gpt-5.6-sol — GPT-5.6 Sol | efforts: medium (default), high"
+        );
+    }
+
+    #[test]
+    fn model_catalog_truncates_visibly_at_the_radio_text_bound() {
+        let text = model_catalog_text(&[DriverModelOption {
+            model_id: RadioId::new("model-1").unwrap(),
+            display_name: BoundedText::new("x".repeat(super::MAX_TEXT_CHARACTERS)).unwrap(),
+            efforts: vec![RadioId::new("medium").unwrap()],
+            default_effort: Some(RadioId::new("medium").unwrap()),
+        }])
+        .unwrap();
+
+        assert_eq!(text.as_str().chars().count(), super::MAX_TEXT_CHARACTERS);
+        assert!(
+            text.as_str()
+                .ends_with("\n… catalog truncated to the Radio output limit.")
+        );
+    }
 
     struct MemoryKeyStore(Mutex<Option<Vec<u8>>>);
 
@@ -1954,6 +2157,7 @@ mod tests {
     }
 
     struct FakeDriver {
+        route: DriverRouteBinding,
         pending: VecDeque<DriverEventEnvelope>,
         complete_immediately: bool,
     }
@@ -1961,6 +2165,7 @@ mod tests {
     impl FakeDriver {
         fn new() -> Self {
             Self {
+                route: driver_route(),
                 pending: VecDeque::new(),
                 complete_immediately: true,
             }
@@ -1968,6 +2173,7 @@ mod tests {
 
         fn active() -> Self {
             Self {
+                route: driver_route(),
                 pending: VecDeque::new(),
                 complete_immediately: false,
             }
@@ -1979,17 +2185,49 @@ mod tests {
             true
         }
 
+        fn route_binding(&self) -> &DriverRouteBinding {
+            &self.route
+        }
+
         fn dispatch(
             &mut self,
             envelope: DriverCommandEnvelope,
         ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
+            if matches!(envelope.command, DriverCommand::Status) {
+                let thread_ref = envelope
+                    .binding
+                    .thread_ref()
+                    .expect("status is thread bound")
+                    .clone();
+                return Ok(vec![
+                    DriverEventEnvelope::new_thread(
+                        envelope.command_id,
+                        0,
+                        &self.route,
+                        thread_ref,
+                        envelope.expected_thread_generation,
+                        DriverEvent::Status {
+                            text: BoundedText::new(
+                                "Codex 0.150.1\nThread: exact-thread\nState: idle\nModel: gpt-test\nEffort: high",
+                            )
+                            .unwrap(),
+                            active_turn: false,
+                            model_id: Some(id("gpt-test")),
+                            effort: Some(id("high")),
+                        },
+                        timestamp(),
+                    )
+                    .unwrap(),
+                ]);
+            }
             let thread_ref = opaque("codex-thread-reference-0001");
             let turn = TurnTarget::new(opaque("codex-turn-reference-00001"), 1).unwrap();
             if matches!(envelope.command, DriverCommand::InterruptTurn { .. }) {
                 return Ok(vec![
-                    DriverEventEnvelope::new(
+                    DriverEventEnvelope::new_thread(
                         envelope.command_id,
                         0,
+                        &self.route,
                         thread_ref,
                         1,
                         DriverEvent::ControlResult {
@@ -2001,9 +2239,10 @@ mod tests {
                     .unwrap(),
                 ]);
             }
-            let accepted = DriverEventEnvelope::new(
+            let accepted = DriverEventEnvelope::new_thread(
                 envelope.command_id.clone(),
                 0,
+                &self.route,
                 thread_ref.clone(),
                 1,
                 DriverEvent::Accepted { turn: turn.clone() },
@@ -2012,9 +2251,10 @@ mod tests {
             .unwrap();
             if self.complete_immediately {
                 self.pending.push_back(
-                    DriverEventEnvelope::new(
+                    DriverEventEnvelope::new_thread(
                         envelope.command_id,
                         1,
+                        &self.route,
                         thread_ref,
                         1,
                         DriverEvent::Terminal {
@@ -2078,6 +2318,10 @@ mod tests {
     impl CodexDriverPort for ResultDriver {
         fn request_user_input_qualified(&self) -> bool {
             self.inner.request_user_input_qualified()
+        }
+
+        fn route_binding(&self) -> &DriverRouteBinding {
+            self.inner.route_binding()
         }
 
         fn dispatch(
@@ -2167,6 +2411,22 @@ mod tests {
         RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap()
     }
 
+    fn driver_route() -> DriverRouteBinding {
+        DriverRouteBinding::new(
+            id("driver-route-1"),
+            id("project-1"),
+            id("environment-1"),
+            1,
+            id("agent-session-1"),
+            1,
+            id("app-server-1"),
+            1,
+            Digest::of_text("plan"),
+            Digest::of_text("compatibility"),
+        )
+        .unwrap()
+    }
+
     fn binding() -> RadioBinding {
         RadioBinding::new(
             id("binding-1"),
@@ -2177,7 +2437,7 @@ mod tests {
             LocalBindingTarget {
                 project_id: id("project-1"),
                 environment_id: id("environment-1"),
-                primary_container_id: id("container-1"),
+                environment_generation: 1,
                 stable_app_server_id: id("app-server-1"),
                 app_server_process_generation: 1,
                 plan_fingerprint: Digest::of_text("plan"),
@@ -2209,6 +2469,203 @@ mod tests {
             Digest::of_text("do the work"),
         )
         .unwrap()
+    }
+
+    fn authorized_job(action_kind: ActionKind) -> RadioJob {
+        RadioJob {
+            job_id: id("job-control"),
+            message_id: id("message-control"),
+            correlation_id: Some(id("correlation-control")),
+            provider_timestamp: timestamp(),
+            action_kind,
+            state: JobState::Authorized,
+            command_id: None,
+            driver_sequence: None,
+            control_target: None,
+            interaction_request_ref: None,
+            attachment_refs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn current_attachment_actions_map_to_exact_driver_commands_and_bindings() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(opaque("codex-thread-reference-0001"));
+        let controller = RadioController::create(
+            crate::RadioCore::new(binding),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::new(),
+        )
+        .unwrap();
+
+        for (action, expected) in [
+            (InboundAction::ArchiveThread, DriverCommand::ArchiveThread),
+            (InboundAction::DeleteThread, DriverCommand::DeleteThread),
+            (InboundAction::ListModels, DriverCommand::ListModels),
+            (
+                InboundAction::SetModel {
+                    model_id: id("gpt-5.6-codex"),
+                },
+                DriverCommand::SetModel {
+                    model_id: id("gpt-5.6-codex"),
+                },
+            ),
+            (
+                InboundAction::SetEffort {
+                    effort: id("xhigh"),
+                },
+                DriverCommand::SetEffort {
+                    effort: id("xhigh"),
+                },
+            ),
+        ] {
+            let command = controller
+                .build_command(&authorized_job(action.kind()), &action)
+                .unwrap();
+            assert_eq!(command, expected);
+            if matches!(command, DriverCommand::ListModels) {
+                assert!(matches!(
+                    controller.driver_binding(&command).unwrap(),
+                    DriverBinding::Route(_)
+                ));
+            } else {
+                assert!(matches!(
+                    controller.driver_binding(&command).unwrap(),
+                    DriverBinding::Existing(_)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_new_starts_only_from_an_unattached_slack_root() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("new-state")).unwrap(),
+            EncryptedSpool::open(root.path().join("new-spool"), &keys, true).unwrap(),
+            root.path().join("new-staging"),
+            FakeDriver::new(),
+        )
+        .unwrap();
+        let explicit_new = ProviderInboundEnvelope::new(
+            id("job-new"),
+            id("delivery-new"),
+            id("message-new"),
+            id("correlation-new"),
+            timestamp(),
+            timestamp(),
+            RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            ActionSource::LeadingAppMention,
+            InboundAction::NewThread {
+                text: BoundedText::new("start explicit work").unwrap(),
+            },
+            Digest::of_text("new explicit work"),
+        )
+        .unwrap();
+
+        let (acknowledgement, immediate) = controller.ingest(explicit_new, timestamp()).unwrap();
+        assert_eq!(
+            acknowledgement.disposition,
+            AcknowledgementDisposition::Persisted
+        );
+        assert!(immediate.is_empty());
+        controller.pump(timestamp()).unwrap();
+        assert_eq!(
+            controller.core().binding().codex_thread_ref,
+            Some(opaque("codex-thread-reference-0001"))
+        );
+
+        let attached_new = ProviderInboundEnvelope::new(
+            id("job-new-again"),
+            id("delivery-new-again"),
+            id("message-new-again"),
+            id("correlation-new-again"),
+            timestamp(),
+            timestamp(),
+            RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            ProviderConversation::private(
+                binding.provider,
+                binding.conversation_id,
+                binding.provider_thread_id,
+            ),
+            ActionSource::LeadingAppMention,
+            InboundAction::NewThread {
+                text: BoundedText::new("must not remap this root").unwrap(),
+            },
+            Digest::of_text("new attached work"),
+        )
+        .unwrap();
+        let (rejected, output) = controller.ingest(attached_new, timestamp()).unwrap();
+        assert_eq!(
+            rejected.disposition,
+            AcknowledgementDisposition::PermanentlyRejected
+        );
+        assert!(matches!(
+            &output[0].presentation,
+            OutboundPresentation::Rejection { text }
+                if text.as_str().contains("unattached Slack root")
+        ));
+        assert_eq!(
+            controller.core().binding().codex_thread_ref,
+            Some(opaque("codex-thread-reference-0001"))
+        );
+    }
+
+    #[test]
+    fn bound_thread_actions_are_rejected_before_dispatch_when_attachment_is_empty() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::new(),
+        )
+        .unwrap();
+        let action = InboundAction::ArchiveThread;
+        let envelope = ProviderInboundEnvelope::new(
+            id("job-archive"),
+            id("delivery-archive"),
+            id("message-archive"),
+            id("correlation-archive"),
+            timestamp(),
+            timestamp(),
+            RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            ActionSource::LeadingAppMention,
+            action,
+            Digest::of_text("archive"),
+        )
+        .unwrap();
+
+        let (acknowledgement, outbound) = controller.ingest(envelope, timestamp()).unwrap();
+        assert_eq!(
+            acknowledgement.disposition,
+            AcknowledgementDisposition::PermanentlyRejected
+        );
+        assert!(matches!(
+            &outbound[0].presentation,
+            OutboundPresentation::Rejection { text }
+                if text.as_str().contains(RadioErrorCode::DriverConflict.as_str())
+        ));
     }
 
     #[test]
@@ -2298,9 +2755,10 @@ mod tests {
     fn configured_statusline_is_included_in_slack_status() {
         let root = TestRoot::new();
         let keys = MemoryKeyStore::new();
-        let binding = binding();
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(opaque("codex-thread-reference-0001"));
         let mut controller = RadioController::create(
-            crate::RadioCore::new(binding),
+            crate::RadioCore::new(binding.clone()),
             RadioStateStore::open(root.path().join("state")).unwrap(),
             EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
             root.path().join("staging"),
@@ -2311,13 +2769,33 @@ mod tests {
             BoundedText::new("gpt-test high · /workspace").unwrap(),
         ));
 
-        assert!(
-            controller
-                .status_text()
-                .unwrap()
-                .as_str()
-                .ends_with("\ngpt-test high · /workspace")
-        );
+        let status = ProviderInboundEnvelope::new(
+            id("job-status"),
+            id("delivery-status"),
+            id("message-status"),
+            id("correlation-status"),
+            timestamp(),
+            timestamp(),
+            RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            ActionSource::LeadingAppMention,
+            InboundAction::Status,
+            Digest::of_text("status"),
+        )
+        .unwrap();
+        let (_, immediate) = controller.ingest(status, timestamp()).unwrap();
+        assert!(immediate.is_empty());
+        let output = controller.pump(timestamp()).unwrap();
+        assert!(matches!(
+            &output[0].presentation,
+            OutboundPresentation::Status { text }
+                if text.as_str().contains("Codex 0.150.1")
+                    && text.as_str().ends_with("\ngpt-test high · /workspace")
+        ));
     }
 
     #[test]
@@ -2336,10 +2814,9 @@ mod tests {
         controller.ingest(ingress(&binding), timestamp()).unwrap();
         assert!(
             controller
-                .status_text()
-                .unwrap()
-                .as_str()
-                .contains("Queued job IDs: job-1.")
+                .core()
+                .queued_job_ids()
+                .any(|job| job == &id("job-1"))
         );
 
         let cancel_job_id = id("job-cancel");
@@ -2460,11 +2937,13 @@ mod tests {
         let command_id = job.command_id.unwrap();
         let thread_ref = opaque("codex-thread-reference-0001");
         let target = TurnTarget::new(opaque("codex-turn-reference-00001"), 1).unwrap();
+        let route = controller.driver.route.clone();
         for (sequence, text) in [(1, "working "), (2, "carefully")] {
             controller.driver.pending.push_back(
-                DriverEventEnvelope::new(
+                DriverEventEnvelope::new_thread(
                     command_id.clone(),
                     sequence,
+                    &route,
                     thread_ref.clone(),
                     1,
                     DriverEvent::Progress {
@@ -2491,9 +2970,10 @@ mod tests {
         ));
 
         controller.driver.pending.push_back(
-            DriverEventEnvelope::new(
+            DriverEventEnvelope::new_thread(
                 command_id.clone(),
                 3,
+                &route,
                 thread_ref.clone(),
                 1,
                 DriverEvent::Progress {
@@ -2522,9 +3002,10 @@ mod tests {
         ));
 
         controller.driver.pending.push_back(
-            DriverEventEnvelope::new(
+            DriverEventEnvelope::new_thread(
                 command_id,
                 4,
+                &route,
                 thread_ref,
                 1,
                 DriverEvent::Terminal {

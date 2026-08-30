@@ -1,0 +1,606 @@
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+    process::Command,
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use serde_json::json;
+use spacesuit_agent_session::{
+    APP_SERVER_FRAME_MAX, AgentSessionIdentity, AppServerPoll, AppServerPort, CONTRACT_VERSION,
+    Digest, FrameReader, FrameWriter, HEADER_MAX, Identifier, Operation, OwnedFileStore,
+    REPLAY_RESPONSE_COUNT_MAX, REQUEST_BODY_MAX, ResponseOutcome, SessionAccepted, SessionEngine,
+    SessionError, SessionErrorCode, SessionHello, SessionRequest, SessionResponse,
+};
+
+static TEMP_ID: AtomicU64 = AtomicU64::new(1);
+
+struct TestRoots {
+    root: PathBuf,
+    inbox: PathBuf,
+    outbox: PathBuf,
+}
+
+impl TestRoots {
+    fn new() -> Self {
+        let serial = TEMP_ID.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-agent-session-test-{}-{serial}",
+            std::process::id()
+        ));
+        let inbox = root.join("inbox");
+        let outbox = root.join("outbox");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&inbox).unwrap();
+        fs::create_dir(&outbox).unwrap();
+        Self {
+            root,
+            inbox,
+            outbox,
+        }
+    }
+
+    fn store(&self) -> OwnedFileStore {
+        OwnedFileStore::open(&self.inbox, &self.outbox).unwrap()
+    }
+}
+
+impl Drop for TestRoots {
+    fn drop(&mut self) {
+        assert!(self.root.starts_with(std::env::temp_dir()));
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[derive(Default)]
+struct FakeState {
+    sent: Vec<Vec<u8>>,
+    polls: VecDeque<AppServerPoll>,
+}
+
+#[derive(Clone, Default)]
+struct FakePort(Rc<RefCell<FakeState>>);
+
+impl AppServerPort for FakePort {
+    fn send(&mut self, frame: &[u8]) -> Result<(), SessionError> {
+        self.0.borrow_mut().sent.push(frame.to_vec());
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Result<AppServerPoll, SessionError> {
+        Ok(self
+            .0
+            .borrow_mut()
+            .polls
+            .pop_front()
+            .unwrap_or(AppServerPoll::Idle))
+    }
+}
+
+fn identifier(value: &str) -> Identifier {
+    Identifier::new(value).unwrap()
+}
+
+fn identity(generation: u64) -> AgentSessionIdentity {
+    AgentSessionIdentity::new(
+        identifier("project-1"),
+        identifier("environment-1"),
+        identifier("app-server-1"),
+        generation,
+    )
+    .unwrap()
+}
+
+fn request(
+    id: &str,
+    operation: Operation,
+    metadata: Option<serde_json::Value>,
+    body: &[u8],
+) -> SessionRequest {
+    SessionRequest::new(identifier(id), operation, metadata, body).unwrap()
+}
+
+fn encode_session(hello: &SessionHello, requests: &[(SessionRequest, Vec<u8>)]) -> Vec<u8> {
+    let mut writer = FrameWriter::new(Vec::new());
+    writer.write(hello, &[], 0, 0).unwrap();
+    for (header, body) in requests {
+        writer
+            .write(header, body, header.body_length, REQUEST_BODY_MAX)
+            .unwrap();
+    }
+    writer.into_inner()
+}
+
+fn decode_session(output: Vec<u8>) -> (SessionAccepted, Vec<(SessionResponse, Vec<u8>)>) {
+    let mut reader = FrameReader::new(Cursor::new(output));
+    let accepted = reader.read_header::<SessionAccepted>().unwrap().unwrap();
+    let mut responses = Vec::new();
+    while let Some(response) = reader.read_header::<SessionResponse>().unwrap() {
+        let body = reader
+            .read_body(
+                response.body_length,
+                spacesuit_agent_session::RESPONSE_BODY_MAX,
+            )
+            .unwrap();
+        responses.push((response, body));
+    }
+    (accepted, responses)
+}
+
+#[test]
+fn framing_round_trips_and_rejects_unknown_fields() {
+    let hello = SessionHello::new(identity(1));
+    let mut writer = FrameWriter::new(Vec::new());
+    writer.write(&hello, &[], 0, 0).unwrap();
+    let bytes = writer.into_inner();
+    assert_eq!(
+        FrameReader::new(Cursor::new(bytes))
+            .read_header::<SessionHello>()
+            .unwrap(),
+        Some(hello)
+    );
+
+    let malformed = format!(
+        "{{\"kind\":\"session-hello\",\"contractVersion\":\"{CONTRACT_VERSION}\",\"expectedIdentity\":{{\"projectId\":\"p\",\"environmentId\":\"e\",\"appServerId\":\"a\",\"environmentGeneration\":1}},\"unexpected\":true}}"
+    );
+    let mut bytes = (malformed.len() as u32).to_be_bytes().to_vec();
+    bytes.extend_from_slice(malformed.as_bytes());
+    let error = FrameReader::new(Cursor::new(bytes))
+        .read_header::<SessionHello>()
+        .unwrap_err();
+    assert_eq!(error.code(), SessionErrorCode::Frame);
+
+    let duplicate = format!(
+        "{{\"kind\":\"session-hello\",\"kind\":\"session-hello\",\"contractVersion\":\"{CONTRACT_VERSION}\",\"expectedIdentity\":{{\"projectId\":\"p\",\"environmentId\":\"e\",\"appServerId\":\"a\",\"environmentGeneration\":1}}}}"
+    );
+    let mut bytes = (duplicate.len() as u32).to_be_bytes().to_vec();
+    bytes.extend_from_slice(duplicate.as_bytes());
+    assert_eq!(
+        FrameReader::new(Cursor::new(bytes))
+            .read_header::<SessionHello>()
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Frame
+    );
+}
+
+#[test]
+fn framing_rejects_header_body_limits_and_truncation_before_allocation() {
+    let mut oversized = ((HEADER_MAX + 1) as u32).to_be_bytes().to_vec();
+    oversized.push(b'{');
+    assert_eq!(
+        FrameReader::new(Cursor::new(oversized))
+            .read_header::<SessionHello>()
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Limit
+    );
+
+    let mut truncated_header = 5_u32.to_be_bytes().to_vec();
+    truncated_header.extend_from_slice(b"{}");
+    assert_eq!(
+        FrameReader::new(Cursor::new(truncated_header))
+            .read_header::<SessionHello>()
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Frame
+    );
+
+    let mut reader = FrameReader::new(Cursor::new(vec![1, 2]));
+    assert_eq!(
+        reader.read_body(3, REQUEST_BODY_MAX).unwrap_err().code(),
+        SessionErrorCode::Frame
+    );
+    assert_eq!(
+        FrameReader::new(Cursor::new(Vec::<u8>::new()))
+            .read_body((REQUEST_BODY_MAX + 1) as u64, REQUEST_BODY_MAX)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Limit
+    );
+}
+
+#[test]
+fn handshake_requires_exact_version_identity_and_positive_generations() {
+    assert_eq!(
+        AgentSessionIdentity::new(identifier("p"), identifier("e"), identifier("a"), 0)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Identity
+    );
+
+    let roots = TestRoots::new();
+    let port = FakePort::default();
+    let mut engine = SessionEngine::new(identity(1), 9, port, roots.store()).unwrap();
+    let wrong_identity = encode_session(&SessionHello::new(identity(2)), &[]);
+    let mut output = Vec::new();
+    assert_eq!(
+        engine
+            .serve(Cursor::new(wrong_identity), &mut output)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Identity
+    );
+    assert!(output.is_empty());
+
+    let roots = TestRoots::new();
+    let mut wrong_version = SessionHello::new(identity(1));
+    wrong_version.contract_version = "2.0.0".to_owned();
+    let mut engine =
+        SessionEngine::new(identity(1), 10, FakePort::default(), roots.store()).unwrap();
+    assert_eq!(
+        engine
+            .serve(Cursor::new(encode_session(&wrong_version, &[])), Vec::new())
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Version
+    );
+
+    let roots = TestRoots::new();
+    assert_eq!(
+        SessionEngine::new(identity(1), 0, FakePort::default(), roots.store())
+            .err()
+            .unwrap()
+            .code(),
+        SessionErrorCode::Identity
+    );
+}
+
+#[test]
+fn app_server_send_poll_and_duplicate_replay_are_exact() {
+    let roots = TestRoots::new();
+    let port = FakePort::default();
+    port.0
+        .borrow_mut()
+        .polls
+        .push_back(AppServerPoll::Message(br#"{"event":"ready"}"#.to_vec()));
+    let sent = br#"{"method":"thread/list"}"#.to_vec();
+    let send = request("1", Operation::AppServerSend, None, &sent);
+    let poll = request("2", Operation::AppServerPoll, None, &[]);
+    let input = encode_session(
+        &SessionHello::new(identity(1)),
+        &[
+            (send.clone(), sent.clone()),
+            (send, sent.clone()),
+            (poll, Vec::new()),
+        ],
+    );
+    let mut output = Vec::new();
+    let mut engine = SessionEngine::new(identity(1), 7, port.clone(), roots.store()).unwrap();
+    engine.serve(Cursor::new(input), &mut output).unwrap();
+    let (accepted, responses) = decode_session(output);
+    assert_eq!(accepted.connection_generation, 7);
+    assert_eq!(port.0.borrow().sent, vec![sent]);
+    assert_eq!(responses.len(), 3);
+    assert_eq!(responses[0], responses[1]);
+    assert_eq!(responses[2].0.outcome, ResponseOutcome::Succeeded);
+    assert_eq!(responses[2].1, br#"{"event":"ready"}"#);
+}
+
+#[test]
+fn changed_duplicate_is_a_hard_conflict() {
+    let roots = TestRoots::new();
+    let port = FakePort::default();
+    let first_body = br#"{"method":"one"}"#.to_vec();
+    let changed_body = br#"{"method":"two"}"#.to_vec();
+    let input = encode_session(
+        &SessionHello::new(identity(1)),
+        &[
+            (
+                request("same", Operation::AppServerSend, None, &first_body),
+                first_body,
+            ),
+            (
+                request("same", Operation::AppServerSend, None, &changed_body),
+                changed_body,
+            ),
+        ],
+    );
+    let mut output = Vec::new();
+    let mut engine = SessionEngine::new(identity(1), 1, port.clone(), roots.store()).unwrap();
+    assert_eq!(
+        engine
+            .serve(Cursor::new(input), &mut output)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Conflict
+    );
+    let (_, responses) = decode_session(output);
+    assert_eq!(responses.len(), 2);
+    assert_eq!(responses[1].0.error_code, Some(SessionErrorCode::Conflict));
+    assert_eq!(port.0.borrow().sent.len(), 1);
+}
+
+#[test]
+fn reconnect_starts_a_fresh_duplicate_domain_without_replay() {
+    let roots = TestRoots::new();
+    let port = FakePort::default();
+    for (generation, body) in [
+        (1, br#"{"method":"one"}"#.as_slice()),
+        (2, br#"{"method":"two"}"#.as_slice()),
+    ] {
+        let input = encode_session(
+            &SessionHello::new(identity(1)),
+            &[(
+                request("same", Operation::AppServerSend, None, body),
+                body.to_vec(),
+            )],
+        );
+        SessionEngine::new(identity(1), generation, port.clone(), roots.store())
+            .unwrap()
+            .serve(Cursor::new(input), Vec::new())
+            .unwrap();
+    }
+    assert_eq!(port.0.borrow().sent.len(), 2);
+}
+
+#[test]
+fn connection_local_replay_retention_has_a_hard_entry_bound() {
+    let roots = TestRoots::new();
+    let mut requests = Vec::with_capacity(REPLAY_RESPONSE_COUNT_MAX + 1);
+    for index in 0..=REPLAY_RESPONSE_COUNT_MAX {
+        requests.push((
+            request(
+                &format!("request-{index}"),
+                Operation::AppServerPoll,
+                None,
+                &[],
+            ),
+            Vec::new(),
+        ));
+    }
+    let input = encode_session(&SessionHello::new(identity(1)), &requests);
+    let mut output = Vec::new();
+    let mut engine =
+        SessionEngine::new(identity(1), 1, FakePort::default(), roots.store()).unwrap();
+    assert_eq!(
+        engine
+            .serve(Cursor::new(input), &mut output)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Limit
+    );
+    let (_, responses) = decode_session(output);
+    assert_eq!(responses.len(), REPLAY_RESPONSE_COUNT_MAX + 1);
+    assert_eq!(
+        responses.last().unwrap().0.error_code,
+        Some(SessionErrorCode::Limit)
+    );
+}
+
+#[test]
+fn app_server_frame_limit_and_json_are_enforced_without_upstream_send() {
+    let roots = TestRoots::new();
+    let port = FakePort::default();
+    let oversized = vec![b' '; APP_SERVER_FRAME_MAX + 1];
+    let input = encode_session(
+        &SessionHello::new(identity(1)),
+        &[(
+            request("1", Operation::AppServerSend, None, &oversized),
+            oversized,
+        )],
+    );
+    let mut output = Vec::new();
+    SessionEngine::new(identity(1), 1, port.clone(), roots.store())
+        .unwrap()
+        .serve(Cursor::new(input), &mut output)
+        .unwrap();
+    let (_, responses) = decode_session(output);
+    assert_eq!(responses[0].0.error_code, Some(SessionErrorCode::Limit));
+    assert!(port.0.borrow().sent.is_empty());
+
+    let roots = TestRoots::new();
+    let bad_json = b"not-json".to_vec();
+    let input = encode_session(
+        &SessionHello::new(identity(1)),
+        &[(
+            request("2", Operation::AppServerSend, None, &bad_json),
+            bad_json,
+        )],
+    );
+    let mut output = Vec::new();
+    SessionEngine::new(identity(1), 2, port.clone(), roots.store())
+        .unwrap()
+        .serve(Cursor::new(input), &mut output)
+        .unwrap();
+    let (_, responses) = decode_session(output);
+    assert_eq!(responses[0].0.error_code, Some(SessionErrorCode::Frame));
+    assert!(port.0.borrow().sent.is_empty());
+}
+
+#[test]
+fn attachment_paths_are_derived_and_publication_checks_digest_and_collision() {
+    assert!(Identifier::new("../escape").is_err());
+    assert!(Identifier::new("path/escape").is_err());
+    let roots = TestRoots::new();
+    let store = roots.store();
+    let attachment = identifier("attachment:1");
+    let body = b"hello";
+    assert_eq!(
+        store
+            .stage_attachment(&attachment, body.len() as u64, Digest::of(b"wrong"), body)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::File
+    );
+    let path = store
+        .stage_attachment(&attachment, body.len() as u64, Digest::of(body), body)
+        .unwrap();
+    let canonical_inbox = fs::canonicalize(&roots.inbox).unwrap();
+    assert_eq!(path.parent(), Some(canonical_inbox.as_path()));
+    assert_eq!(fs::read(path).unwrap(), body);
+    assert_eq!(
+        store
+            .stage_attachment(&attachment, body.len() as u64, Digest::of(body), body)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::File
+    );
+}
+
+#[test]
+fn result_collection_checks_manifest_digest_count_size_and_collisions() {
+    let roots = TestRoots::new();
+    let store = roots.store();
+    let drop_id = identifier("drop-1");
+    let drop = store.prepare_result_drop(&drop_id).unwrap();
+    fs::write(drop.join("a.txt"), b"alpha").unwrap();
+    fs::write(drop.join("b.bin"), b"beta").unwrap();
+    let collected = store.collect_result_files(&drop_id).unwrap();
+    assert_eq!(collected.files.len(), 2);
+    assert_eq!(collected.body, b"alphabeta");
+    assert_eq!(collected.files[0].content_digest, Digest::of(b"alpha"));
+    assert_eq!(collected.files[1].offset, 5);
+
+    let many_id = identifier("drop-many");
+    let many = store.prepare_result_drop(&many_id).unwrap();
+    for index in 0..11 {
+        fs::write(many.join(format!("{index}.txt")), []).unwrap();
+    }
+    assert_eq!(
+        store.collect_result_files(&many_id).unwrap_err().code(),
+        SessionErrorCode::Limit
+    );
+
+    let large_id = identifier("drop-large");
+    let large = store.prepare_result_drop(&large_id).unwrap();
+    fs::File::create(large.join("large.bin"))
+        .unwrap()
+        .set_len((100 * 1024 * 1024) + 1)
+        .unwrap();
+    assert_eq!(
+        store.collect_result_files(&large_id).unwrap_err().code(),
+        SessionErrorCode::Limit
+    );
+}
+
+#[test]
+fn symlink_entries_and_roots_are_rejected() {
+    let roots = TestRoots::new();
+    let linked_root = roots.root.join("linked-inbox");
+    symlink_directory(&roots.inbox, &linked_root);
+    assert_eq!(
+        OwnedFileStore::open(&linked_root, &roots.outbox)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::File
+    );
+
+    let store = roots.store();
+    let drop_id = identifier("drop-links");
+    let drop = store.prepare_result_drop(&drop_id).unwrap();
+    let outside = roots.root.join("outside.txt");
+    fs::write(&outside, b"outside").unwrap();
+    symlink_file(&outside, &drop.join("linked.txt"));
+    assert_eq!(
+        store.collect_result_files(&drop_id).unwrap_err().code(),
+        SessionErrorCode::File
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn case_folded_result_collisions_are_rejected() {
+    let roots = TestRoots::new();
+    let store = roots.store();
+    let collision_id = identifier("drop-collision");
+    let collision = store.prepare_result_drop(&collision_id).unwrap();
+    fs::write(collision.join("A.txt"), b"one").unwrap();
+    fs::write(collision.join("a.txt"), b"two").unwrap();
+    assert_eq!(
+        store
+            .collect_result_files(&collision_id)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::File
+    );
+}
+
+#[cfg(unix)]
+fn symlink_directory(source: &Path, destination: &Path) {
+    std::os::unix::fs::symlink(source, destination).unwrap();
+}
+
+#[cfg(unix)]
+fn symlink_file(source: &Path, destination: &Path) {
+    std::os::unix::fs::symlink(source, destination).unwrap();
+}
+
+#[cfg(windows)]
+fn symlink_directory(source: &Path, destination: &Path) {
+    std::os::windows::fs::symlink_dir(source, destination).unwrap();
+}
+
+#[cfg(windows)]
+fn symlink_file(source: &Path, destination: &Path) {
+    std::os::windows::fs::symlink_file(source, destination).unwrap();
+}
+
+#[test]
+fn operation_metadata_is_strict() {
+    let roots = TestRoots::new();
+    let body = b"payload".to_vec();
+    let metadata = json!({
+        "attachmentId": "attachment-1",
+        "length": body.len(),
+        "fileDigest": Digest::of(&body),
+        "unexpected": true
+    });
+    let input = encode_session(
+        &SessionHello::new(identity(1)),
+        &[(
+            request("1", Operation::StageAttachment, Some(metadata), &body),
+            body,
+        )],
+    );
+    let mut output = Vec::new();
+    SessionEngine::new(identity(1), 1, FakePort::default(), roots.store())
+        .unwrap()
+        .serve(Cursor::new(input), &mut output)
+        .unwrap();
+    let (_, responses) = decode_session(output);
+    assert_eq!(responses[0].0.error_code, Some(SessionErrorCode::Frame));
+}
+
+#[test]
+fn owned_roots_must_be_absolute_directories() {
+    let roots = TestRoots::new();
+    assert_eq!(
+        OwnedFileStore::open(Path::new("relative"), &roots.outbox)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::File
+    );
+}
+
+#[test]
+fn forced_command_surface_never_echoes_args_paths_or_requested_command() {
+    let roots = TestRoots::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_spacesuit-agent-session"))
+        .args([
+            "--project-id",
+            "project-1",
+            "--environment-id",
+            "environment-1",
+            "--app-server-id",
+            "app-server-1",
+            "--environment-generation",
+            "1",
+            "--app-server-socket",
+            roots.root.join("private.sock").to_str().unwrap(),
+            "--inbox-root",
+            roots.inbox.to_str().unwrap(),
+            "--outbox-root",
+            roots.outbox.to_str().unwrap(),
+        ])
+        .env("SSH_ORIGINAL_COMMAND", "echo DO-NOT-RUN-OR-ECHO")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"SES_FRAME\n");
+}

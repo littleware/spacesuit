@@ -11,7 +11,10 @@ use spacesuit_provider_docker::{RemoteTunnel, run_native_remote_client};
 
 use crate::commands::CommandError;
 
-use super::{ProjectOverrideArguments, activate_prepared_project, controller, prepare_project};
+use super::{
+    EnvironmentInstanceArguments, ProjectOverrideArguments, activate_prepared_project, controller,
+    prepare_project,
+};
 
 struct InstalledNativeCodex {
     path: PathBuf,
@@ -31,6 +34,9 @@ pub struct ConnectCommand {
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
 
+    #[command(flatten)]
+    environment: EnvironmentInstanceArguments,
+
     /// Arguments passed unchanged to the official native Codex client.
     #[arg(last = true, allow_hyphen_values = true)]
     codex_arguments: Vec<OsString>,
@@ -41,6 +47,7 @@ impl Default for ConnectCommand {
         Self {
             project_root: PathBuf::from("."),
             overrides: ProjectOverrideArguments::default(),
+            environment: EnvironmentInstanceArguments::default(),
             codex_arguments: Vec::new(),
         }
     }
@@ -51,6 +58,7 @@ pub struct ConnectRequest {
     pub project_root: PathBuf,
     pub overrides: ProjectConfigurationOverrides,
     pub codex_arguments: Vec<OsString>,
+    pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
 }
 
 impl ConnectCommand {
@@ -61,6 +69,7 @@ impl ConnectCommand {
             project_root: self.project_root,
             overrides,
             codex_arguments: self.codex_arguments,
+            environment_instance: self.environment.selected().clone(),
         }
     }
 
@@ -73,7 +82,12 @@ impl ConnectCommand {
             &request.codex_arguments,
         )?;
         if prepared.configuration.network_control_enabled() {
-            let controller = controller::ensure(&prepared, &request.overrides, false)?;
+            let controller = controller::ensure(
+                &prepared,
+                &request.overrides,
+                &request.environment_instance,
+                false,
+            )?;
             let exit = run_native_remote_client(
                 &native.path,
                 controller.remote_endpoint(),
@@ -88,7 +102,8 @@ impl ConnectCommand {
         }
 
         let host_workspace = prepared.canonical_root.clone();
-        let mut launched = activate_prepared_project(prepared, false)?;
+        let mut launched =
+            activate_prepared_project(prepared, &request.environment_instance, false)?;
         let tunnel = RemoteTunnel::start(
             launched.active.take_session_provider(),
             launched.active.resources.clone(),

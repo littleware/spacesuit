@@ -264,6 +264,11 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         (self.controller, self.provider)
     }
 
+    #[must_use]
+    pub const fn controller(&self) -> &RadioController<D> {
+        &self.controller
+    }
+
     pub fn set_controller_enabled(&mut self, enabled: bool) -> Result<(), RadioError> {
         self.controller.set_enabled(enabled)
     }
@@ -329,7 +334,7 @@ mod tests {
         collections::VecDeque,
         fs,
         path::{Path, PathBuf},
-        sync::Mutex,
+        sync::{Mutex, OnceLock},
     };
 
     use spacesuit_core::configuration::Digest;
@@ -341,12 +346,13 @@ mod tests {
     use crate::{
         AcquiredAttachment, ActionSource, AttachmentAcquisition, BoundedText, CodexDriverPort,
         ContentKeyStore, ControllerLease, ControllerRole, DeliveryState, DriverAttachmentInput,
-        DriverCommandEnvelope, DriverEvent, DriverEventEnvelope, DriverPreflightRejection,
-        EncryptedSpool, InboundAction, JobState, LocalBindingTarget, MediaClass, OpaqueRef,
-        ProviderAttachmentIntent, ProviderAttachmentMetadata, ProviderConversation,
-        ProviderDeliveryReceipt, ProviderIdentity, ProviderInboundEnvelope,
-        ProviderOutboundEnvelope, ProviderWatermark, RadioBinding, RadioController, RadioCore,
-        RadioError, RadioId, RadioStateStore, RadioTimestamp, RemotePrincipal, TurnTarget,
+        DriverCommand, DriverCommandEnvelope, DriverEvent, DriverEventEnvelope,
+        DriverPreflightRejection, DriverRouteBinding, EncryptedSpool, InboundAction, JobState,
+        LocalBindingTarget, MediaClass, OpaqueRef, ProviderAttachmentIntent,
+        ProviderAttachmentMetadata, ProviderConversation, ProviderDeliveryReceipt,
+        ProviderIdentity, ProviderInboundEnvelope, ProviderOutboundEnvelope, ProviderWatermark,
+        RadioBinding, RadioController, RadioCore, RadioError, RadioId, RadioStateStore,
+        RadioTimestamp, RemotePrincipal, TurnTarget,
     };
 
     struct NoopDriver;
@@ -356,11 +362,36 @@ mod tests {
             false
         }
 
+        fn route_binding(&self) -> &DriverRouteBinding {
+            driver_route()
+        }
+
         fn dispatch(
             &mut self,
             envelope: DriverCommandEnvelope,
         ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
-            panic!("status must not dispatch command {}", envelope.command_id)
+            assert!(matches!(envelope.command, DriverCommand::Status));
+            Ok(vec![
+                DriverEventEnvelope::new_thread(
+                    envelope.command_id,
+                    0,
+                    driver_route(),
+                    envelope
+                        .binding
+                        .thread_ref()
+                        .expect("status is thread bound")
+                        .clone(),
+                    envelope.expected_thread_generation,
+                    DriverEvent::Status {
+                        text: BoundedText::new("Codex exact status").unwrap(),
+                        active_turn: false,
+                        model_id: None,
+                        effort: None,
+                    },
+                    timestamp(),
+                )
+                .unwrap(),
+            ])
         }
 
         fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
@@ -473,14 +504,19 @@ mod tests {
             false
         }
 
+        fn route_binding(&self) -> &DriverRouteBinding {
+            driver_route()
+        }
+
         fn dispatch(
             &mut self,
             envelope: DriverCommandEnvelope,
         ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
             Ok(vec![
-                DriverEventEnvelope::new(
+                DriverEventEnvelope::new_thread(
                     envelope.command_id,
                     0,
+                    driver_route(),
                     OpaqueRef::new("codex-thread-attachment-test").unwrap(),
                     1,
                     DriverEvent::Accepted {
@@ -571,7 +607,7 @@ mod tests {
             LocalBindingTarget {
                 project_id: id("project-1"),
                 environment_id: id("environment-1"),
-                primary_container_id: id("container-1"),
+                environment_generation: 1,
                 stable_app_server_id: id("app-server-1"),
                 app_server_process_generation: 1,
                 plan_fingerprint: Digest::of_text("plan"),
@@ -581,6 +617,25 @@ mod tests {
             ControllerLease::new(ControllerRole::Radio, 1).unwrap(),
         )
         .unwrap()
+    }
+
+    fn driver_route() -> &'static DriverRouteBinding {
+        static ROUTE: OnceLock<DriverRouteBinding> = OnceLock::new();
+        ROUTE.get_or_init(|| {
+            DriverRouteBinding::new(
+                id("driver-route-1"),
+                id("project-1"),
+                id("environment-1"),
+                1,
+                id("agent-session-1"),
+                1,
+                id("app-server-1"),
+                1,
+                Digest::of_text("plan"),
+                Digest::of_text("compatibility"),
+            )
+            .unwrap()
+        })
     }
 
     fn status(binding: &RadioBinding) -> ProviderInboundEnvelope {
@@ -666,7 +721,8 @@ mod tests {
     #[test]
     fn durable_ingress_precedes_ack_and_provider_delivery_is_recorded() {
         let root = TestRoot::new();
-        let binding = binding();
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(OpaqueRef::new("codex-thread-status").unwrap());
         let state = RadioStateStore::open(root.path().join("state")).unwrap();
         let spool = EncryptedSpool::open(
             root.path().join("spool"),

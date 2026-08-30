@@ -24,8 +24,8 @@ workspace are distinct operations with distinct authority.
 
 Workspace, Codex-session, and controller-journal disposition defaults to
 durable in a dedicated environment. Retention is not deletion authority.
-`reset`, `remove`, `recreate`, garbage collection, and Radio uninstall each
-require exact scope, ownership proof, preview, and the applicable authorization.
+`reset`, `remove`, `recreate`, and garbage collection each require exact scope,
+ownership proof, preview, and the applicable authorization.
 
 The controller journal remains on the trusted host. It is never delegated to a
 Docker volume, agent process, or provider destructive scope.
@@ -45,9 +45,9 @@ conventions. Literal host paths are not a portable public contract; use typed
 current installation's owned scopes and safe references.
 
 `.devcontainer/spacesuit.yaml` holds project intent. Provider-owned state may live in runtime
-storage, but the host journal records immutable receipts. Secret material and
-the Radio content-encryption key use the current user's OS-protected credential
-store and are not mixed with caches, project files, or ordinary logs.
+storage, but the host journal records immutable receipts. Radio provider
+credentials and content-encryption keys live only in the Hub's protected secret
+storage and are not mixed with caches, project files, or ordinary logs.
 
 The host operations root retains bounded, digest-addressed typed provider
 records referenced by environment state. Lifecycle mutations reuse only those
@@ -93,7 +93,7 @@ Radio data is user content, not logs or evidence:
 
 - `codex-session` is the canonical app-server conversation state used by Radio
   and optional official Codex Remote;
-- `radio-state` and the host controller journal are canonical for accepted
+- `radio-state` and the Hub controller journal are canonical for accepted
   provider commands, authorization, ordering, delivery, controller handoff,
   and recovery;
 - Slack messages and files are a provider projection and input surface, not a
@@ -118,12 +118,10 @@ older than 24 hours is never newly dispatched; ingress and staging have a
 Unneeded ingress, normalized input, and staging bytes are deleted promptly
 within those ceilings.
 
-`radio stop` stops the connector. `radio disable` retains owned state and the
-OS-stored content key so an explicit re-enable can recover it. Destructively
-authorized `radio uninstall` revokes provider credentials, deletes the content
-key first, then removes only proven-owned ciphertext and state. Spacesuit makes
-no physical secure-erase claim. A missing or corrupt key fails closed and is
-never regenerated over retained ciphertext.
+`radio stop` stops Hub compute while retaining routes, state, and secrets.
+`radio disable` retains the Hub and its state while blocking provider
+processing; an explicit `radio enable` resumes it. A missing or corrupt content
+key fails closed and is never regenerated over retained ciphertext.
 
 ## Ownership
 

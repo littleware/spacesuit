@@ -9,11 +9,18 @@ mod contract;
 mod controller;
 mod driver;
 mod driver_contract;
+mod environment_session;
 mod error;
+mod hub;
+#[cfg(unix)]
+mod hub_ssh;
+mod hub_state;
 mod lifecycle;
+#[cfg(unix)]
+mod mission_control;
 mod result;
+mod runtime_controller_client;
 mod service;
-mod setup;
 mod slack;
 mod slack_transport;
 mod spool;
@@ -44,34 +51,54 @@ pub use driver::{
 };
 pub use driver_contract::{
     AcceptedAppServerTransports, AcceptedDriverCapabilities, AcceptedDriverCompatibility,
-    DRIVER_CONTRACT_VERSION, DriverArchitecture, DriverAttachmentInput, DriverCommand,
-    DriverCommandEnvelope, DriverControlState, DriverControllerLease, DriverControllerOwner,
-    DriverControllerPhase, DriverEvent, DriverEventEnvelope, DriverPreflightErrorCode,
-    DriverPreflightRejection, DriverQuestionAnswer, DriverServerRequestState,
-    DriverTerminalErrorCode, DriverTerminalOutcome, DriverThreadBinding,
-    ExistingDriverThreadBinding, InnerApprovalCapability, InteractiveQuestion,
-    NewDriverThreadBinding, QuestionResponseMode, RequestUserInputCapability, TurnTarget,
-    accepted_driver_compatibility,
+    DRIVER_CONTRACT_VERSION, DriverArchitecture, DriverAttachmentInput, DriverBinding,
+    DriverCommand, DriverCommandEnvelope, DriverControlState, DriverEvent, DriverEventEnvelope,
+    DriverModelOption, DriverOperationState, DriverPreflightErrorCode, DriverPreflightRejection,
+    DriverQuestionAnswer, DriverRouteBinding, DriverSelectionKind, DriverServerRequestState,
+    DriverTerminalErrorCode, DriverTerminalOutcome, DriverThreadOperation, DriverThreadRecord,
+    DriverThreadState, ExistingDriverThreadBinding, InnerApprovalCapability, InteractiveQuestion,
+    NewDriverThreadBinding, PendingDriverRouteBinding, QuestionResponseMode,
+    RequestUserInputCapability, TurnTarget, WriterHandoff, WriterHandoffOutcome,
+    WriterHandoffTarget, WriterLease, WriterOwner, WriterPhase, accepted_driver_compatibility,
 };
+pub use environment_session::{EnvironmentAppServerPoll, EnvironmentSession};
 pub use error::{RadioError, RadioErrorCode};
+pub use hub::{
+    HubAdminFailure, HubAdminResponse, HubAdminResult, HubConfig, HubRuntimeError, HubStatus,
+    MAX_HUB_ADMIN_BODY_BYTES, invoke_hub_admin, run_hub,
+};
+#[cfg(unix)]
+pub use hub::{
+    HubRadioService, HubSlackPumpStep, HubSlackRoutePort, HubSlackRouter, connect_hub_slack_router,
+    open_hub_radio_service, select_hub_slack_binding,
+};
+#[cfg(unix)]
+pub use hub_ssh::{HubSshConnection, HubSshCredentialStore, HubSshReader, HubSshWriter};
+pub use hub_state::{
+    HUB_STATE_VERSION, HubAttachmentTarget, HubEnvironmentRoute, HubEnvironmentSessionRoute,
+    HubOutboxMetadata, HubProjectRoute, HubProviderAttachment, HubProviderRegistration,
+    HubRadioMode, HubState, HubStateStore, HubThreadRoute, MAX_HUB_EVENT_DEDUP,
+    MAX_HUB_OUTBOX_METADATA, ProjectNotificationPolicy,
+};
 pub use lifecycle::{RadioUninstallInventory, RadioUninstallPreview, RadioUninstallScope};
 pub use result::{CollectedResultFile, ResultArtifactSource};
+pub use runtime_controller_client::{
+    DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET, RuntimeControllerClient,
+    RuntimeControllerClientError, RuntimeControllerClientErrorCode,
+};
 pub use service::{
     ProviderHistoryItem, ProviderPoll, ProviderReconciliation, RadioProviderPort, RadioService,
     RadioServiceStep,
-};
-pub use setup::{
-    RadioHostConfiguration, RadioPairing, RadioPairingCandidate, RadioPairingIntent,
-    RadioServiceState, RadioSetupStore, SLACK_DISCLOSURE_VERSION,
 };
 pub use slack::{
     APP_TOKEN_SCOPES, BOT_TOKEN_SCOPES, SlackEventKind, escape_slack_text,
     parse_slack_attachment_text, parse_slack_message, validate_slack_scopes,
 };
 pub use slack_transport::{
-    OsSlackCredentialStore, SlackAuthIdentity, SlackConnection, SlackCredentialStore,
-    SlackCredentials, SlackPairingObservation, SlackPairingPoll, SlackReceive, SlackSocket,
-    SlackSocketDelivery, SlackSocketFrame, SlackSocketPayloadKind, SlackTransport,
+    OsSlackCredentialStore, ProviderRouteCandidate, SlackAppHomeOpened, SlackAuthIdentity,
+    SlackConnection, SlackCredentialStore, SlackCredentials, SlackReceive, SlackRoutableDelivery,
+    SlackRouteReceive, SlackSocket, SlackSocketDelivery, SlackSocketFrame, SlackSocketPayloadKind,
+    SlackTransport,
 };
 pub use spool::{
     ContentKeyStore, EncryptedSpool, OsContentKeyStore, SpoolRecordIdentity, SpoolScope,

@@ -8,8 +8,8 @@ Start with the narrowest read-only evidence:
    verdict.
 3. `spacesuit policy` for requested, effective, realized, verified, suppressed,
    and residual authority.
-4. `spacesuit radio status` for the optional connector, binding, queue,
-   app-server transport, controller lease, provider, and reconciliation path.
+4. `spacesuit radio status` for Hub lifecycle, enabled/panic state, and bounded
+   route counts.
 5. `spacesuit logs` for bounded metadata-only lifecycle records around the
    operation.
 
@@ -144,17 +144,15 @@ address, and the environment has the required engine and network grants.
 Start with `spacesuit radio status`. Check, in order:
 
 - `radio.enabled` in the unchanged project configuration and accepted plan;
-- user-service state and outbound DNS/TCP 443 access to Slack Socket Mode and
-  Web API endpoints;
-- host-only app/bot credential availability and exact Slack scope equality;
-- paired installation, exact owner, private non-Connect channel, bound thread,
-  environment identity, plan fingerprint, fenced controller lease, and active
-  controller generation;
-- public app-server compatibility, backend exec/attach and
-  standard-input/output state, optional Remote raw-tunnel and
-  loopback-WebSocket state, and selected environment health; and
-- queue/spool limits, pending attachments/results, provider rate limits,
-  history watermark, retention gap, and last reconciliation.
+- Hub container health and whether Radio is enabled or panic-locked;
+- Hub-only app/bot credential availability, outbound DNS/TCP 443 access to
+  Slack Socket Mode and Web API endpoints, and exact Slack scope equality;
+- the immutable provider registration, project channel, authorized Slack user
+  ID, and default running environment;
+- the generation-fenced private environment session registered by
+  `spacesuit launch` and the selected app-server health; and
+- retained thread attachments, outbox pressure, provider rate limits, history
+  watermark, retention gap, and last reconciliation where available.
 
 The required app-level scope set is exactly `connections:write`. The bot scope
 set is exactly `groups:history`, `app_mentions:read`, `chat:write`,
@@ -177,12 +175,13 @@ dispatched.
 
 Slack history is only a provider projection. Do not use it to rebuild an
 app-server thread, infer that a local command was accepted, or resolve an
-uncertain Slack-to-Remote handoff. The local binding, journal, spool, app-server
-thread, lease, and controller generation decide those outcomes.
+uncertain Slack-to-Remote handoff. The Hub route and thread attachment,
+controller journal, spool, app-server thread, lease, and controller generation
+decide those outcomes.
 
 If identity, plan, lease, or provider state may be compromised, run
-`spacesuit radio panic` locally. It closes routes, rejects queued dispatch, and
-cancels Radio-owned work where safe without changing unrelated environments.
+`spacesuit radio panic` locally. It disables provider routing and records a
+panic lock without changing unrelated environments.
 
 ## Interrupted operations
 

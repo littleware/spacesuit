@@ -63,15 +63,15 @@ data-loss prevention.
 
 Radio intentionally sends selected prompts, attachments, progress, and results
 through Slack. Slack can process and retain that plaintext content and its
-metadata, and workspace administrators or a compromised paired account remain
-provider-side risks. V1 does not add end-to-end encryption. Radio also cannot
+metadata, and workspace administrators or a compromised authorized account
+remain provider-side risks. V1 does not add end-to-end encryption. Radio also cannot
 make a sleeping or offline host execute or guarantee that Slack displayed a
 notification.
 
-A compromised paired Slack account can submit a valid supported inner approval
-and cause work within the already frozen outer plan. Signed controller-authored
-actions prevent model markup or ordinary text from becoming an approval, but
-they do not make the paired owner account trustworthy after compromise. Slack
+A compromised authorized Slack account can submit a valid supported inner
+approval and cause work within the already frozen outer plan. Signed
+controller-authored actions prevent model markup or ordinary text from becoming an approval, but
+they do not make the authorized owner account trustworthy after compromise. Slack
 can never use that path to expand Spacesuit configuration, capabilities,
 lifecycle, host authority, or destructive authorization.
 

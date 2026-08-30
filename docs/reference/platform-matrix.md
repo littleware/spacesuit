@@ -64,7 +64,7 @@ rejection for each mechanism.
 
 ## Radio and Slack clients
 
-Radio qualification runs on every local-runtime row. The host controller uses
+Radio qualification runs on every local-runtime row. The Radio Hub uses
 ordinary DNS plus outbound Socket Mode WSS and Slack Web API HTTPS on TCP 443.
 There is no public inbound Spacesuit listener, callback, VPN, port forward,
 Spacesuit relay, or Spacesuit-hosted cloud endpoint. The exact accepted

@@ -11,7 +11,7 @@ pub(crate) const CODEX_RUNTIME_CONTRACT_PATH: &str =
     "/opt/spacesuit/codex-package/.spacesuit-runtime.json";
 const CODEX_RUNTIME_CONTRACT_VERSION: u8 = 1;
 
-const REQUIRED_FEATURES: [&str; 3] = ["app-server", "network-control", "ssh"];
+const REQUIRED_FEATURES: [&str; 4] = ["app-server", "network-control", "radio-session", "ssh"];
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -133,7 +133,7 @@ mod tests {
             "release":"0.150.0",
             "environmentPlatform":"linux",
             "architecture":"amd64",
-            "features":["ssh","network-control","app-server"]
+            "features":["ssh","network-control","radio-session","app-server"]
         }"#;
         let contract = ImageContract::parse(bytes, DockerHostArchitecture::Amd64).unwrap();
         assert_eq!(contract.release, "0.150.0");
@@ -147,7 +147,7 @@ mod tests {
             "release":"0.150.0",
             "environmentPlatform":"linux",
             "architecture":"amd64",
-            "features":["app-server","ssh"]
+            "features":["app-server","network-control","ssh"]
         }"#;
         assert!(ImageContract::parse(bytes, DockerHostArchitecture::Amd64).is_err());
     }

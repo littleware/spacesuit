@@ -248,7 +248,7 @@ mod tests {
             LocalBindingTarget {
                 project_id: id("project-1"),
                 environment_id: id("environment-1"),
-                primary_container_id: id("container-1"),
+                environment_generation: 1,
                 stable_app_server_id: id("server-1"),
                 app_server_process_generation: 1,
                 plan_fingerprint: Digest::of_text("plan-1"),

@@ -95,15 +95,13 @@ turning Spacesuit into a replacement agent UI or hosted service.
 
 ### Radio
 
-- One allowlisted owner, one workspace-local Slack app, one private
-  non-Slack-Connect project channel and bot-created thread, and one selected
-  environment.
+- One installation-scoped Hub, registered workspace-local Slack installations,
+  private non-Slack-Connect project channels, authorized users, and automatic
+  root-message-to-Codex-thread attachments in default running environments.
 - Slack Socket Mode and Web API over host-initiated outbound DNS and TCP 443;
   no public callback, VPN, or Spacesuit cloud endpoint.
-- Host-only Slack credentials and a native Rust controller that talks directly
-  to the official Codex app-server inside the environment. Radio-only operation
-  uses standard input and output over backend exec/attach and creates no
-  app-server listener.
+- Hub-only Slack credentials and a Rust Hub controller that talks to the
+  official Codex app-server over a registered private environment session.
 - Ordinary message turns, final-response follow-up, coalesced progress,
   bounded attachments, native Slack notifications, status, steer, interrupt,
   cancellation, reconnect, and visible delivery uncertainty. Required native

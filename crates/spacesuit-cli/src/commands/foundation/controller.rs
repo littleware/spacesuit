@@ -15,6 +15,7 @@ use getrandom::getrandom;
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     configuration::{Digest, ProjectConfigurationOverrides},
+    environment::EnvironmentInstanceId,
     host_control::HostControlError,
 };
 use spacesuit_provider_docker::{
@@ -24,8 +25,8 @@ use spacesuit_provider_docker::{
 use crate::commands::{CommandError, runtime};
 
 use super::{
-    PreparedProject, ProjectOverrideArguments, activate_prepared_project, desktop_ssh,
-    prepare_project,
+    EnvironmentInstanceArguments, PreparedProject, ProjectOverrideArguments, RadioLaunchStatus,
+    activate_prepared_project, desktop_ssh, prepare_project,
 };
 
 const CONTROLLER_CONTRACT_VERSION: &str = "1.0.0";
@@ -44,6 +45,9 @@ pub(crate) struct NetworkControllerCommand {
 
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
+
+    #[command(flatten)]
+    environment: EnvironmentInstanceArguments,
 }
 
 impl NetworkControllerCommand {
@@ -56,7 +60,7 @@ impl NetworkControllerCommand {
             )
             .into());
         }
-        run_controller(prepared, self.rebuild)
+        run_controller(prepared, self.environment.selected(), self.rebuild)
     }
 }
 
@@ -67,6 +71,10 @@ struct ControllerRecord {
     controller_release: String,
     project_root: PathBuf,
     configuration_digest: Digest,
+    #[serde(default)]
+    environment_instance_id: EnvironmentInstanceId,
+    #[serde(default = "initial_environment_generation")]
+    environment_generation: u64,
     process_id: u32,
     control_endpoint: String,
     control_token: String,
@@ -79,6 +87,12 @@ struct ControllerRecord {
     codex_update: Option<runtime::CodexUpdateResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     desktop_ssh: Option<desktop_ssh::DesktopSshRegistration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    radio: Option<RadioLaunchStatus>,
+}
+
+const fn initial_environment_generation() -> u64 {
+    1
 }
 
 pub(crate) struct ControllerHandle {
@@ -102,11 +116,31 @@ impl ControllerHandle {
         self.record.codex_update.as_ref()
     }
 
+    pub(crate) fn environment_instance_id(&self) -> &EnvironmentInstanceId {
+        &self.record.environment_instance_id
+    }
+
+    pub(crate) const fn environment_generation(&self) -> u64 {
+        self.record.environment_generation
+    }
+
     pub(crate) fn desktop_ssh(&self) -> &desktop_ssh::DesktopSshRegistration {
         self.record
             .desktop_ssh
             .as_ref()
             .expect("a matched controller record has Desktop SSH registration")
+    }
+
+    pub(crate) fn radio_status(&self, configured: bool) -> RadioLaunchStatus {
+        self.record.radio.clone().unwrap_or_else(|| {
+            // Before this field existed, a controller record could be published
+            // only after an enabled Radio route registered successfully.
+            if configured {
+                RadioLaunchStatus::ready()
+            } else {
+                RadioLaunchStatus::disabled()
+            }
+        })
     }
 
     pub(crate) fn remote_endpoint(&self) -> &str {
@@ -160,15 +194,16 @@ struct ControllerPaths {
 pub(crate) fn ensure(
     prepared: &PreparedProject,
     overrides: &ProjectConfigurationOverrides,
+    environment_instance: &EnvironmentInstanceId,
     rebuild: bool,
 ) -> Result<ControllerHandle, CommandError> {
-    let paths = controller_paths(&prepared.canonical_root)?;
+    let paths = controller_paths(&prepared.canonical_root, environment_instance)?;
     ensure_private_directory(&paths.root)?;
     let _lock = acquire_lock(&paths.lock)?;
 
     if let Some(record) = read_record(&paths.record)? {
         if !rebuild
-            && record_matches(&record, prepared)
+            && record_matches(&record, prepared, environment_instance)
             && send_control(
                 &record,
                 ControlRequest {
@@ -191,11 +226,16 @@ pub(crate) fn ensure(
         remove_regular_file_if_present(&paths.record)?;
     }
 
-    spawn_controller(&prepared.canonical_root, overrides, rebuild)?;
+    spawn_controller(
+        &prepared.canonical_root,
+        overrides,
+        environment_instance,
+        rebuild,
+    )?;
     let deadline = Instant::now() + CONTROLLER_START_TIMEOUT;
     while Instant::now() < deadline {
         if let Some(record) = read_record(&paths.record)?
-            && record_matches(&record, prepared)
+            && record_matches(&record, prepared, environment_instance)
             && send_control(
                 &record,
                 ControlRequest {
@@ -212,12 +252,16 @@ pub(crate) fn ensure(
     Err(HostControlError::backend_failure(true).into())
 }
 
-fn run_controller(prepared: PreparedProject, rebuild: bool) -> Result<(), CommandError> {
-    let paths = controller_paths(&prepared.canonical_root)?;
+fn run_controller(
+    prepared: PreparedProject,
+    environment_instance: &EnvironmentInstanceId,
+    rebuild: bool,
+) -> Result<(), CommandError> {
+    let paths = controller_paths(&prepared.canonical_root, environment_instance)?;
     ensure_private_directory(&paths.root)?;
     let configuration_digest = prepared.configuration.configuration_digest().clone();
     let canonical_root = prepared.canonical_root.clone();
-    let mut launched = activate_prepared_project(prepared, rebuild)?;
+    let mut launched = activate_prepared_project(prepared, environment_instance, rebuild)?;
     let tunnel = RemoteTunnel::start(
         launched.active.take_session_provider(),
         launched.active.resources.clone(),
@@ -240,6 +284,8 @@ fn run_controller(prepared: PreparedProject, rebuild: bool) -> Result<(), Comman
         controller_release: env!("CARGO_PKG_VERSION").to_owned(),
         project_root: canonical_root,
         configuration_digest,
+        environment_instance_id: launched.active.environment_instance_id().clone(),
+        environment_generation: launched.active.environment_generation(),
         process_id: std::process::id(),
         control_endpoint,
         control_token,
@@ -250,6 +296,7 @@ fn run_controller(prepared: PreparedProject, rebuild: bool) -> Result<(), Comman
         app_server: launched.process.clone(),
         codex_update,
         desktop_ssh: Some(launched.desktop_ssh.clone()),
+        radio: Some(launched.radio.clone()),
     };
     write_record(&paths.record, &record)?;
 
@@ -367,11 +414,17 @@ fn write_control_response(stream: &mut TcpStream) -> Result<(), CommandError> {
         .map_err(|_| HostControlError::backend_failure(true).into())
 }
 
-fn record_matches(record: &ControllerRecord, prepared: &PreparedProject) -> bool {
+fn record_matches(
+    record: &ControllerRecord,
+    prepared: &PreparedProject,
+    environment_instance: &EnvironmentInstanceId,
+) -> bool {
     record.contract_version == CONTROLLER_CONTRACT_VERSION
         && record.controller_release == env!("CARGO_PKG_VERSION")
         && record.project_root == prepared.canonical_root
         && record.configuration_digest == *prepared.configuration.configuration_digest()
+        && &record.environment_instance_id == environment_instance
+        && record.environment_generation > 0
         && record.process_id != 0
         && record.resources.running
         && record.app_server.running
@@ -381,6 +434,7 @@ fn record_matches(record: &ControllerRecord, prepared: &PreparedProject) -> bool
 fn spawn_controller(
     project_root: &Path,
     overrides: &ProjectConfigurationOverrides,
+    environment_instance: &EnvironmentInstanceId,
     rebuild: bool,
 ) -> Result<u32, CommandError> {
     let executable = std::env::current_exe()
@@ -389,6 +443,8 @@ fn spawn_controller(
         OsString::from("__network-controller"),
         OsString::from("--project-root"),
         project_root.as_os_str().to_owned(),
+        OsString::from("--environment"),
+        OsString::from(environment_instance.as_str()),
     ];
     if rebuild {
         arguments.push(OsString::from("--rebuild"));
@@ -436,12 +492,18 @@ fn spawn_controller(
         .map_err(|_| HostControlError::backend_failure(true).into())
 }
 
-fn controller_paths(project_root: &Path) -> Result<ControllerPaths, CommandError> {
+fn controller_paths(
+    project_root: &Path,
+    environment_instance: &EnvironmentInstanceId,
+) -> Result<ControllerPaths, CommandError> {
     let root = dirs::data_local_dir()
         .ok_or_else(|| HostControlError::invalid("the per-user data directory is unavailable"))?
         .join("spacesuit")
         .join("controllers");
-    let digest = Digest::of_text(&project_root.to_string_lossy());
+    let digest = Digest::of_json(&serde_json::json!({
+        "projectRoot": project_root.to_string_lossy(),
+        "environmentInstance": environment_instance,
+    }))?;
     let key = digest.as_str().trim_start_matches("sha256:");
     Ok(ControllerPaths {
         record: root.join(format!("{key}.json")),

@@ -1,0 +1,1556 @@
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+use spacesuit_agent_session::decode_strict_json;
+use spacesuit_core::configuration::{Digest, canonical_json_bytes};
+
+use crate::{AcceptedDriverCompatibility, RadioError, RadioErrorCode, RadioId};
+
+pub const HUB_STATE_VERSION: &str = "1.0.0";
+pub const MAX_HUB_EVENT_DEDUP: usize = 4_096;
+pub const MAX_HUB_OUTBOX_METADATA: usize = 1_024;
+const MAX_PROJECTS: usize = 64;
+const MAX_PROVIDERS: usize = 8;
+const MAX_ENVIRONMENTS: usize = 256;
+const MAX_THREADS: usize = 4_096;
+const MAX_ATTACHMENTS: usize = 8_192;
+const MAX_ACL_PRINCIPALS: usize = 32;
+const MAX_STATE_BYTES: u64 = 4 * 1024 * 1024;
+const STATE_FILE: &str = "hub-state.json";
+
+fn error(code: RadioErrorCode, message: &'static str) -> RadioError {
+    RadioError::new(
+        code,
+        matches!(
+            code,
+            RadioErrorCode::Storage | RadioErrorCode::Lease | RadioErrorCode::QueueFull
+        ),
+        message,
+    )
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectNotificationPolicy {
+    #[serde(alias = "none")]
+    Off,
+    #[default]
+    #[serde(alias = "attention")]
+    NeedsAttention,
+    #[serde(alias = "all")]
+    NeedsAttentionAndCompletion,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubRadioMode {
+    enabled: bool,
+    panic_locked: bool,
+}
+
+impl HubRadioMode {
+    #[must_use]
+    pub const fn enabled(self) -> bool {
+        self.enabled
+    }
+
+    #[must_use]
+    pub const fn panic_locked(self) -> bool {
+        self.panic_locked
+    }
+}
+
+/// Immutable installation identity and a Hub-only reference to its protected credentials.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubProviderRegistration {
+    pub provider_registration_id: RadioId,
+    pub provider_kind: RadioId,
+    pub installation_id: RadioId,
+    pub tenant_id: RadioId,
+    pub application_id: RadioId,
+    pub owner_user_id: RadioId,
+    pub credential_ref: RadioId,
+}
+
+/// One locally registered project channel. Provider coordinates are opaque route data.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubProjectRoute {
+    pub project_id: RadioId,
+    /// Owner-authored presentation label only. Routing always uses `project_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    pub project_channel_registration_id: RadioId,
+    pub provider_registration_id: RadioId,
+    pub conversation_id: RadioId,
+    pub default_environment_id: Option<RadioId>,
+    pub notification_policy: ProjectNotificationPolicy,
+    pub authorized_principals: BTreeSet<RadioId>,
+}
+
+/// Hub-only reference to a generation-bound private SSH forced-command session.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubEnvironmentSessionRoute {
+    pub host: RadioId,
+    pub port: u16,
+    pub user: RadioId,
+    pub credential_ref: RadioId,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubEnvironmentRoute {
+    pub project_id: RadioId,
+    pub environment_id: RadioId,
+    pub route_generation: u64,
+    pub environment_generation: u64,
+    pub app_server_instance_id: RadioId,
+    pub app_server_process_generation: u64,
+    pub plan_fingerprint: Digest,
+    pub driver_compatibility: AcceptedDriverCompatibility,
+    pub session: HubEnvironmentSessionRoute,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubThreadRoute {
+    pub project_id: RadioId,
+    pub environment_id: RadioId,
+    pub codex_thread_id: RadioId,
+    pub driver_route_id: RadioId,
+    pub environment_route_generation: u64,
+    pub route_generation: u64,
+    pub thread_generation: u64,
+    pub writer_fence: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum HubAttachmentTarget {
+    Reserved { environment_route_generation: u64 },
+    Attached { codex_thread_id: RadioId },
+}
+
+/// Normalized routing identities only; never a provider wire object or credential.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubProviderAttachment {
+    pub provider_attachment_id: RadioId,
+    pub project_id: RadioId,
+    pub environment_id: RadioId,
+    pub provider_registration_id: RadioId,
+    pub conversation_id: RadioId,
+    pub provider_thread_id: RadioId,
+    pub principal_id: RadioId,
+    pub target: HubAttachmentTarget,
+}
+
+/// Delivery bookkeeping only; encrypted presentation content stays in the bounded spool.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubOutboxMetadata {
+    pub presentation_id: RadioId,
+    pub provider_attachment_id: RadioId,
+    pub environment_route_generation: u64,
+    pub thread_route_generation: u64,
+    pub delivery_attempts: u32,
+    pub delivery_unknown: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EventReceipt {
+    provider_registration_id: RadioId,
+    conversation_id: RadioId,
+    event_id: RadioId,
+    content_digest: Digest,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubState {
+    version: String,
+    mode: HubRadioMode,
+    providers: BTreeMap<RadioId, HubProviderRegistration>,
+    projects: BTreeMap<RadioId, HubProjectRoute>,
+    environments: BTreeMap<RadioId, HubEnvironmentRoute>,
+    threads: BTreeMap<RadioId, HubThreadRoute>,
+    attachments: BTreeMap<RadioId, HubProviderAttachment>,
+    event_dedup: VecDeque<EventReceipt>,
+    outbox: BTreeMap<RadioId, HubOutboxMetadata>,
+}
+
+impl Default for HubState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HubState {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            version: HUB_STATE_VERSION.into(),
+            mode: HubRadioMode::default(),
+            providers: BTreeMap::new(),
+            projects: BTreeMap::new(),
+            environments: BTreeMap::new(),
+            threads: BTreeMap::new(),
+            attachments: BTreeMap::new(),
+            event_dedup: VecDeque::new(),
+            outbox: BTreeMap::new(),
+        }
+    }
+
+    pub fn local_enable(&mut self) {
+        self.mode = HubRadioMode {
+            enabled: true,
+            panic_locked: false,
+        };
+    }
+
+    pub fn local_disable(&mut self) {
+        self.mode.enabled = false;
+    }
+
+    pub fn local_panic(&mut self) {
+        self.mode = HubRadioMode {
+            enabled: false,
+            panic_locked: true,
+        };
+    }
+
+    #[must_use]
+    pub const fn mode(&self) -> HubRadioMode {
+        self.mode
+    }
+
+    pub fn register_provider(
+        &mut self,
+        registration: HubProviderRegistration,
+    ) -> Result<(), RadioError> {
+        if self
+            .providers
+            .contains_key(&registration.provider_registration_id)
+            || self.providers.values().any(|old| {
+                old.provider_kind == registration.provider_kind
+                    && old.installation_id == registration.installation_id
+                    && old.tenant_id == registration.tenant_id
+                    && old.application_id == registration.application_id
+                    || old.credential_ref == registration.credential_ref
+            })
+        {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "provider registration conflicts",
+            ));
+        }
+        if self.providers.len() == MAX_PROVIDERS {
+            return Err(error(RadioErrorCode::QueueFull, "provider bound is full"));
+        }
+        self.providers
+            .insert(registration.provider_registration_id.clone(), registration);
+        Ok(())
+    }
+
+    pub fn register_project(&mut self, route: HubProjectRoute) -> Result<(), RadioError> {
+        if !self.providers.contains_key(&route.provider_registration_id)
+            || route.authorized_principals.is_empty()
+            || route.authorized_principals.len() > MAX_ACL_PRINCIPALS
+            || route.display_name.as_deref().is_none_or(|name| {
+                !(1..=150).contains(&name.chars().count()) || name.chars().any(char::is_control)
+            })
+        {
+            return Err(error(RadioErrorCode::Authority, "project ACL is invalid"));
+        }
+        if self.projects.contains_key(&route.project_id)
+            || self.projects.values().any(|old| {
+                old.project_channel_registration_id == route.project_channel_registration_id
+                    || (old.provider_registration_id == route.provider_registration_id
+                        && old.conversation_id == route.conversation_id)
+            })
+        {
+            return Err(error(RadioErrorCode::Conflict, "project route conflicts"));
+        }
+        if self.projects.len() == MAX_PROJECTS {
+            return Err(error(RadioErrorCode::QueueFull, "project bound is full"));
+        }
+        self.projects.insert(route.project_id.clone(), route);
+        Ok(())
+    }
+
+    pub fn detach_project(&mut self, project_id: &RadioId) -> Result<(), RadioError> {
+        if !self.projects.contains_key(project_id) {
+            return Err(error(RadioErrorCode::Binding, "project is not registered"));
+        }
+        if self
+            .environments
+            .values()
+            .any(|route| &route.project_id == project_id)
+            || self
+                .threads
+                .values()
+                .any(|route| &route.project_id == project_id)
+            || self
+                .attachments
+                .values()
+                .any(|route| &route.project_id == project_id)
+            || self.outbox.values().any(|item| {
+                self.attachments
+                    .get(&item.provider_attachment_id)
+                    .is_some_and(|route| &route.project_id == project_id)
+            })
+        {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "project still owns routes or delivery state",
+            ));
+        }
+        self.projects.remove(project_id);
+        Ok(())
+    }
+
+    pub fn set_notification_policy(
+        &mut self,
+        project_id: &RadioId,
+        policy: ProjectNotificationPolicy,
+    ) -> Result<(), RadioError> {
+        self.projects
+            .get_mut(project_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "project is not registered"))?
+            .notification_policy = policy;
+        Ok(())
+    }
+
+    pub fn set_default_environment(
+        &mut self,
+        project_id: &RadioId,
+        environment_id: &RadioId,
+    ) -> Result<(), RadioError> {
+        if self
+            .environments
+            .get(environment_id)
+            .is_none_or(|route| &route.project_id != project_id)
+        {
+            return Err(error(
+                RadioErrorCode::Binding,
+                "default environment is invalid",
+            ));
+        }
+        self.projects
+            .get_mut(project_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "project is not registered"))?
+            .default_environment_id = Some(environment_id.clone());
+        Ok(())
+    }
+
+    pub fn project_for_channel(
+        &self,
+        provider_registration_id: &RadioId,
+        conversation_id: &RadioId,
+        principal_id: &RadioId,
+    ) -> Result<&HubProjectRoute, RadioError> {
+        let route = self
+            .projects
+            .values()
+            .find(|route| {
+                &route.provider_registration_id == provider_registration_id
+                    && &route.conversation_id == conversation_id
+            })
+            .ok_or_else(|| error(RadioErrorCode::Binding, "project channel is not routed"))?;
+        if !route.authorized_principals.contains(principal_id) {
+            return Err(error(
+                RadioErrorCode::Authority,
+                "principal is not authorized",
+            ));
+        }
+        Ok(route)
+    }
+
+    pub fn bind_environment(
+        &mut self,
+        expected: Option<u64>,
+        route: HubEnvironmentRoute,
+    ) -> Result<(), RadioError> {
+        if !self.projects.contains_key(&route.project_id)
+            || route.route_generation == 0
+            || route.environment_generation == 0
+            || route.app_server_process_generation == 0
+            || route.session.port == 0
+        {
+            return Err(error(
+                RadioErrorCode::Binding,
+                "environment route is invalid",
+            ));
+        }
+        let key = route.environment_id.clone();
+        if self.environments.iter().any(|(id, old)| {
+            id != &key
+                && (old.app_server_instance_id == route.app_server_instance_id
+                    || old.session.credential_ref == route.session.credential_ref)
+        }) {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "environment route identity conflicts",
+            ));
+        }
+        if let Some(old) = self.environments.get(&key) {
+            if old.project_id != route.project_id {
+                return Err(error(
+                    RadioErrorCode::Conflict,
+                    "environment identity cannot move between projects",
+                ));
+            }
+            if expected != Some(old.route_generation)
+                || route.route_generation <= old.route_generation
+                || route.environment_generation < old.environment_generation
+                || (route.environment_generation == old.environment_generation
+                    && route.app_server_process_generation < old.app_server_process_generation)
+            {
+                return Err(error(
+                    RadioErrorCode::Conflict,
+                    "environment route is stale",
+                ));
+            }
+        } else if expected.is_some() {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "environment route is missing",
+            ));
+        } else if self.environments.len() == MAX_ENVIRONMENTS {
+            return Err(error(
+                RadioErrorCode::QueueFull,
+                "environment bound is full",
+            ));
+        }
+        self.environments.insert(key, route);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn bind_thread(
+        &mut self,
+        project_id: RadioId,
+        environment_id: RadioId,
+        codex_thread_id: RadioId,
+        driver_route_id: RadioId,
+        expected: Option<u64>,
+        route_generation: u64,
+        thread_generation: u64,
+        writer_fence: u64,
+    ) -> Result<(), RadioError> {
+        let environment = self
+            .environments
+            .get(&environment_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "thread environment is missing"))?;
+        if environment.project_id != project_id
+            || route_generation == 0
+            || thread_generation == 0
+            || writer_fence == 0
+        {
+            return Err(error(RadioErrorCode::Binding, "thread route is invalid"));
+        }
+        if self
+            .threads
+            .iter()
+            .any(|(id, route)| id != &codex_thread_id && route.driver_route_id == driver_route_id)
+        {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "driver route belongs to another thread",
+            ));
+        }
+        if let Some(old) = self.threads.get(&codex_thread_id) {
+            if old.project_id != project_id || old.environment_id != environment_id {
+                return Err(error(
+                    RadioErrorCode::Conflict,
+                    "thread identity cannot move between environments",
+                ));
+            }
+            if expected != Some(old.route_generation)
+                || route_generation <= old.route_generation
+                || thread_generation < old.thread_generation
+                || writer_fence < old.writer_fence
+            {
+                return Err(error(RadioErrorCode::Conflict, "thread route is stale"));
+            }
+        } else if expected.is_some() {
+            return Err(error(RadioErrorCode::Conflict, "thread route is missing"));
+        } else if self.threads.len() == MAX_THREADS {
+            return Err(error(RadioErrorCode::QueueFull, "thread bound is full"));
+        }
+        self.threads.insert(
+            codex_thread_id.clone(),
+            HubThreadRoute {
+                project_id,
+                environment_id,
+                codex_thread_id,
+                driver_route_id,
+                environment_route_generation: environment.route_generation,
+                route_generation,
+                thread_generation,
+                writer_fence,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn reserve_provider_attachment(
+        &mut self,
+        attachment: HubProviderAttachment,
+    ) -> Result<(), RadioError> {
+        if self
+            .attachments
+            .contains_key(&attachment.provider_attachment_id)
+            || self.attachments.values().any(|old| {
+                old.provider_registration_id == attachment.provider_registration_id
+                    && old.conversation_id == attachment.conversation_id
+                    && old.provider_thread_id == attachment.provider_thread_id
+            })
+        {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "attachment route conflicts",
+            ));
+        }
+        if self.attachments.len() == MAX_ATTACHMENTS {
+            return Err(error(RadioErrorCode::QueueFull, "attachment bound is full"));
+        }
+        let HubAttachmentTarget::Reserved {
+            environment_route_generation,
+        } = attachment.target
+        else {
+            return Err(error(
+                RadioErrorCode::Binding,
+                "new attachment is not a reservation",
+            ));
+        };
+        let project = self.projects.get(&attachment.project_id);
+        let environment = self.environments.get(&attachment.environment_id);
+        if project.is_none_or(|route| {
+            route.provider_registration_id != attachment.provider_registration_id
+                || route.conversation_id != attachment.conversation_id
+                || !route
+                    .authorized_principals
+                    .contains(&attachment.principal_id)
+        }) || environment.is_none_or(|route| {
+            route.project_id != attachment.project_id
+                || route.route_generation != environment_route_generation
+        }) {
+            return Err(error(
+                RadioErrorCode::Authority,
+                "attachment reservation is unauthorized",
+            ));
+        }
+        self.attachments
+            .insert(attachment.provider_attachment_id.clone(), attachment);
+        Ok(())
+    }
+
+    pub fn finalize_provider_attachment(
+        &mut self,
+        attachment_id: &RadioId,
+        codex_thread_id: &RadioId,
+        expected_thread_route: u64,
+    ) -> Result<(), RadioError> {
+        let attachment = self
+            .attachments
+            .get_mut(attachment_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "attachment reservation is missing"))?;
+        let HubAttachmentTarget::Reserved {
+            environment_route_generation,
+        } = attachment.target
+        else {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "attachment was already finalized",
+            ));
+        };
+        let thread = self.threads.get(codex_thread_id);
+        if thread.is_none_or(|route| {
+            route.project_id != attachment.project_id
+                || route.environment_id != attachment.environment_id
+                || route.environment_route_generation != environment_route_generation
+                || route.route_generation != expected_thread_route
+        }) {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "attachment finalization is stale",
+            ));
+        }
+        attachment.target = HubAttachmentTarget::Attached {
+            codex_thread_id: codex_thread_id.clone(),
+        };
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn provider(&self, id: &RadioId) -> Option<&HubProviderRegistration> {
+        self.providers.get(id)
+    }
+
+    #[must_use]
+    pub fn project(&self, id: &RadioId) -> Option<&HubProjectRoute> {
+        self.projects.get(id)
+    }
+
+    #[must_use]
+    pub fn environment(&self, id: &RadioId) -> Option<&HubEnvironmentRoute> {
+        self.environments.get(id)
+    }
+
+    #[must_use]
+    pub fn thread(&self, id: &RadioId) -> Option<&HubThreadRoute> {
+        self.threads.get(id)
+    }
+
+    #[must_use]
+    pub fn provider_attachment(&self, id: &RadioId) -> Option<&HubProviderAttachment> {
+        self.attachments.get(id)
+    }
+
+    #[must_use]
+    pub fn provider_attachment_for_thread(
+        &self,
+        provider_registration_id: &RadioId,
+        conversation_id: &RadioId,
+        provider_thread_id: &RadioId,
+    ) -> Option<&HubProviderAttachment> {
+        self.attachments.values().find(|attachment| {
+            &attachment.provider_registration_id == provider_registration_id
+                && &attachment.conversation_id == conversation_id
+                && &attachment.provider_thread_id == provider_thread_id
+        })
+    }
+
+    pub fn project_routes(&self) -> impl Iterator<Item = &HubProjectRoute> {
+        self.projects.values()
+    }
+
+    pub fn provider_registrations(&self) -> impl Iterator<Item = &HubProviderRegistration> {
+        self.providers.values()
+    }
+
+    pub fn environment_routes(&self) -> impl Iterator<Item = &HubEnvironmentRoute> {
+        self.environments.values()
+    }
+
+    pub fn thread_routes(&self) -> impl Iterator<Item = &HubThreadRoute> {
+        self.threads.values()
+    }
+
+    pub fn provider_attachments(&self) -> impl Iterator<Item = &HubProviderAttachment> {
+        self.attachments.values()
+    }
+
+    pub fn pending_outbound(&self) -> impl Iterator<Item = &HubOutboxMetadata> {
+        self.outbox.values()
+    }
+
+    #[must_use]
+    pub fn provider_count(&self) -> usize {
+        self.providers.len()
+    }
+
+    #[must_use]
+    pub fn project_count(&self) -> usize {
+        self.projects.len()
+    }
+
+    #[must_use]
+    pub fn environment_count(&self) -> usize {
+        self.environments.len()
+    }
+
+    #[must_use]
+    pub fn thread_count(&self) -> usize {
+        self.threads.len()
+    }
+
+    #[must_use]
+    pub fn attachment_count(&self) -> usize {
+        self.attachments.len()
+    }
+
+    #[must_use]
+    pub fn outbox_count(&self) -> usize {
+        self.outbox.len()
+    }
+
+    pub fn remember_event(
+        &mut self,
+        provider_registration_id: &RadioId,
+        conversation_id: &RadioId,
+        event_id: RadioId,
+        content_digest: Digest,
+    ) -> Result<bool, RadioError> {
+        if !self.projects.values().any(|route| {
+            &route.provider_registration_id == provider_registration_id
+                && &route.conversation_id == conversation_id
+        }) {
+            return Err(error(
+                RadioErrorCode::Binding,
+                "event channel is not routed",
+            ));
+        }
+        if let Some(old) = self.event_dedup.iter().find(|old| {
+            &old.provider_registration_id == provider_registration_id
+                && &old.conversation_id == conversation_id
+                && old.event_id == event_id
+        }) {
+            return if old.content_digest == content_digest {
+                Ok(false)
+            } else {
+                Err(error(RadioErrorCode::Conflict, "event identity was reused"))
+            };
+        }
+        if self.event_dedup.len() == MAX_HUB_EVENT_DEDUP {
+            self.event_dedup.pop_front();
+        }
+        self.event_dedup.push_back(EventReceipt {
+            provider_registration_id: provider_registration_id.clone(),
+            conversation_id: conversation_id.clone(),
+            event_id,
+            content_digest,
+        });
+        Ok(true)
+    }
+
+    pub fn queue_outbound(&mut self, item: HubOutboxMetadata) -> Result<(), RadioError> {
+        if item.delivery_attempts != 0 || item.delivery_unknown {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "new outbox item has delivery history",
+            ));
+        }
+        self.validate_outbox(&item)?;
+        if let Some(old) = self.outbox.get(&item.presentation_id) {
+            return if old == &item {
+                Ok(())
+            } else {
+                Err(error(
+                    RadioErrorCode::Conflict,
+                    "presentation ID was reused",
+                ))
+            };
+        }
+        if self.outbox.len() == MAX_HUB_OUTBOX_METADATA {
+            return Err(error(RadioErrorCode::QueueFull, "outbox bound is full"));
+        }
+        self.outbox.insert(item.presentation_id.clone(), item);
+        Ok(())
+    }
+
+    pub fn record_delivery_attempt(
+        &mut self,
+        presentation_id: &RadioId,
+        delivery_unknown: bool,
+    ) -> Result<(), RadioError> {
+        let item = self
+            .outbox
+            .get_mut(presentation_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "presentation is not queued"))?;
+        item.delivery_attempts = item.delivery_attempts.checked_add(1).ok_or_else(|| {
+            error(
+                RadioErrorCode::Conflict,
+                "delivery attempt count overflowed",
+            )
+        })?;
+        item.delivery_unknown = delivery_unknown;
+        Ok(())
+    }
+
+    pub fn complete_outbound(&mut self, presentation_id: &RadioId) -> Result<(), RadioError> {
+        self.outbox
+            .remove(presentation_id)
+            .map(|_| ())
+            .ok_or_else(|| error(RadioErrorCode::Binding, "presentation is not queued"))
+    }
+
+    fn validate_outbox(&self, item: &HubOutboxMetadata) -> Result<(), RadioError> {
+        let attachment = self
+            .attachments
+            .get(&item.provider_attachment_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "outbox attachment is missing"))?;
+        let HubAttachmentTarget::Attached { codex_thread_id } = &attachment.target else {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "outbox attachment is not finalized",
+            ));
+        };
+        if self
+            .environments
+            .get(&attachment.environment_id)
+            .is_none_or(|route| route.route_generation != item.environment_route_generation)
+            || self.threads.get(codex_thread_id).is_none_or(|route| {
+                route.environment_route_generation != item.environment_route_generation
+                    || route.route_generation != item.thread_route_generation
+            })
+        {
+            return Err(error(RadioErrorCode::Conflict, "outbox route is stale"));
+        }
+        Ok(())
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, RadioError> {
+        self.validate()?;
+        let value = serde_json::to_value(self)
+            .map_err(|_| error(RadioErrorCode::Integrity, "Hub state is not serializable"))?;
+        canonical_json_bytes(&value)
+            .map_err(|_| error(RadioErrorCode::Integrity, "Hub state is not canonical"))
+    }
+
+    fn restore(bytes: &[u8]) -> Result<Self, RadioError> {
+        let state: Self = decode_strict_json(bytes)
+            .map_err(|_| error(RadioErrorCode::Integrity, "Hub state JSON is not strict"))?;
+        state.validate()?;
+        Ok(state)
+    }
+
+    fn validate(&self) -> Result<(), RadioError> {
+        let invalid = self.version != HUB_STATE_VERSION
+            || (self.mode.enabled && self.mode.panic_locked)
+            || self.providers.len() > MAX_PROVIDERS
+            || self.projects.len() > MAX_PROJECTS
+            || self.environments.len() > MAX_ENVIRONMENTS
+            || self.threads.len() > MAX_THREADS
+            || self.attachments.len() > MAX_ATTACHMENTS
+            || self.event_dedup.len() > MAX_HUB_EVENT_DEDUP
+            || self.outbox.len() > MAX_HUB_OUTBOX_METADATA
+            || self
+                .providers
+                .iter()
+                .any(|(id, registration)| id != &registration.provider_registration_id)
+            || provider_registrations_collide(self.providers.values())
+            || self.projects.iter().any(|(id, route)| {
+                id != &route.project_id
+                    || !self.providers.contains_key(&route.provider_registration_id)
+                    || route.authorized_principals.is_empty()
+                    || route.authorized_principals.len() > MAX_ACL_PRINCIPALS
+                    || route.display_name.as_deref().is_some_and(|name| {
+                        !(1..=150).contains(&name.chars().count())
+                            || name.chars().any(char::is_control)
+                    })
+                    || route
+                        .default_environment_id
+                        .as_ref()
+                        .is_some_and(|environment_id| {
+                            self.environments
+                                .get(environment_id)
+                                .is_none_or(|environment| {
+                                    environment.project_id != route.project_id
+                                })
+                        })
+            })
+            || project_routes_collide(self.projects.values())
+            || self.environments.iter().any(|(id, route)| {
+                id != &route.environment_id
+                    || route.route_generation == 0
+                    || route.environment_generation == 0
+                    || route.app_server_process_generation == 0
+                    || route.session.port == 0
+                    || route.driver_compatibility.validate().is_err()
+                    || !self.projects.contains_key(&route.project_id)
+            })
+            || environment_routes_collide(self.environments.values())
+            || self.threads.iter().any(|(id, route)| {
+                id != &route.codex_thread_id
+                    || route.route_generation == 0
+                    || route.thread_generation == 0
+                    || route.writer_fence == 0
+                    || self
+                        .environments
+                        .get(&route.environment_id)
+                        .is_none_or(|environment| {
+                            environment.project_id != route.project_id
+                                || route.environment_route_generation > environment.route_generation
+                        })
+            })
+            || thread_routes_collide(self.threads.values())
+            || self.attachments.iter().any(|(id, attachment)| {
+                id != &attachment.provider_attachment_id || !attachment_matches(self, attachment)
+            })
+            || attachment_routes_collide(self.attachments.values())
+            || self.event_dedup.iter().any(|receipt| {
+                !self.projects.values().any(|route| {
+                    route.provider_registration_id == receipt.provider_registration_id
+                        && route.conversation_id == receipt.conversation_id
+                })
+            })
+            || event_receipts_collide(&self.event_dedup)
+            || self.outbox.iter().any(|(id, item)| {
+                id != &item.presentation_id
+                    || item.environment_route_generation == 0
+                    || item.thread_route_generation == 0
+                    || self
+                        .attachments
+                        .get(&item.provider_attachment_id)
+                        .is_none_or(|attachment| {
+                            !matches!(attachment.target, HubAttachmentTarget::Attached { .. })
+                        })
+            });
+        if invalid {
+            Err(error(
+                RadioErrorCode::Integrity,
+                "Hub state is inconsistent",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn project_routes_collide<'a>(routes: impl Iterator<Item = &'a HubProjectRoute>) -> bool {
+    let mut registrations = BTreeSet::new();
+    let mut channels = BTreeSet::new();
+    routes.into_iter().any(|route| {
+        !registrations.insert(&route.project_channel_registration_id)
+            || !channels.insert((&route.provider_registration_id, &route.conversation_id))
+    })
+}
+
+fn provider_registrations_collide<'a>(
+    registrations: impl Iterator<Item = &'a HubProviderRegistration>,
+) -> bool {
+    let mut identities = BTreeSet::new();
+    let mut credentials = BTreeSet::new();
+    registrations.into_iter().any(|registration| {
+        !identities.insert((
+            &registration.provider_kind,
+            &registration.installation_id,
+            &registration.tenant_id,
+            &registration.application_id,
+        )) || !credentials.insert(&registration.credential_ref)
+    })
+}
+
+fn environment_routes_collide<'a>(
+    environments: impl Iterator<Item = &'a HubEnvironmentRoute>,
+) -> bool {
+    let mut app_servers = BTreeSet::new();
+    let mut credentials = BTreeSet::new();
+    environments.into_iter().any(|environment| {
+        !app_servers.insert(&environment.app_server_instance_id)
+            || !credentials.insert(&environment.session.credential_ref)
+    })
+}
+
+fn thread_routes_collide<'a>(threads: impl Iterator<Item = &'a HubThreadRoute>) -> bool {
+    let mut driver_routes = BTreeSet::new();
+    threads
+        .into_iter()
+        .any(|thread| !driver_routes.insert(&thread.driver_route_id))
+}
+
+fn attachment_matches(state: &HubState, attachment: &HubProviderAttachment) -> bool {
+    let project_matches = state
+        .projects
+        .get(&attachment.project_id)
+        .is_some_and(|project| {
+            project.provider_registration_id == attachment.provider_registration_id
+                && project.conversation_id == attachment.conversation_id
+                && project
+                    .authorized_principals
+                    .contains(&attachment.principal_id)
+        });
+    let environment_matches = state
+        .environments
+        .get(&attachment.environment_id)
+        .is_some_and(|environment| {
+            environment.project_id == attachment.project_id
+                && match &attachment.target {
+                    HubAttachmentTarget::Reserved {
+                        environment_route_generation,
+                    } => *environment_route_generation > 0,
+                    HubAttachmentTarget::Attached { .. } => true,
+                }
+        });
+    let thread_matches = match &attachment.target {
+        HubAttachmentTarget::Reserved { .. } => true,
+        HubAttachmentTarget::Attached { codex_thread_id } => {
+            state.threads.get(codex_thread_id).is_some_and(|thread| {
+                thread.project_id == attachment.project_id
+                    && thread.environment_id == attachment.environment_id
+            })
+        }
+    };
+    project_matches && environment_matches && thread_matches
+}
+
+fn attachment_routes_collide<'a>(
+    attachments: impl Iterator<Item = &'a HubProviderAttachment>,
+) -> bool {
+    let mut coordinates = BTreeSet::new();
+    attachments.into_iter().any(|attachment| {
+        !coordinates.insert((
+            &attachment.provider_registration_id,
+            &attachment.conversation_id,
+            &attachment.provider_thread_id,
+        ))
+    })
+}
+
+fn event_receipts_collide(receipts: &VecDeque<EventReceipt>) -> bool {
+    let mut identities = BTreeSet::new();
+    receipts.iter().any(|receipt| {
+        !identities.insert((
+            &receipt.provider_registration_id,
+            &receipt.conversation_id,
+            &receipt.event_id,
+        ))
+    })
+}
+
+#[derive(Debug)]
+pub struct HubStateStore(PathBuf);
+
+impl HubStateStore {
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self, RadioError> {
+        let root = root.into();
+        if !root.is_absolute() || !safe_directory(&root)? {
+            return Err(error(RadioErrorCode::Storage, "Hub state root is unsafe"));
+        }
+        Ok(Self(root))
+    }
+
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn write(&self, state: &HubState) -> Result<(), RadioError> {
+        fs::create_dir_all(&self.0).map_err(|_| storage("Hub state root cannot be created"))?;
+        if !safe_directory(&self.0)? {
+            return Err(error(RadioErrorCode::Integrity, "Hub state root is unsafe"));
+        }
+        let paths = StatePaths::new(&self.0);
+        let lock = acquire_lock(&paths.lock)?;
+        recover(&paths)?;
+        let bytes = state.bytes()?;
+        if bytes.len() as u64 > MAX_STATE_BYTES {
+            return Err(error(RadioErrorCode::QueueFull, "Hub state is too large"));
+        }
+        reject_existing(&paths.stage)?;
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&paths.stage)
+            .map_err(|_| storage("Hub state stage cannot be created"))?;
+        file.write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|_| storage("Hub state stage cannot be written"))?;
+        if paths.current.exists() {
+            fs::rename(&paths.current, &paths.previous)
+                .map_err(|_| storage("Hub state backup failed"))?;
+        }
+        fs::rename(&paths.stage, &paths.current)
+            .map_err(|_| storage("Hub state publish failed"))?;
+        sync_directory(&self.0);
+        remove_file(&paths.previous)?;
+        File::unlock(&lock).map_err(|_| storage("Hub state unlock failed"))
+    }
+
+    pub fn read(&self) -> Result<Option<HubState>, RadioError> {
+        if !self.0.exists() {
+            return Ok(None);
+        }
+        let paths = StatePaths::new(&self.0);
+        let lock = acquire_lock(&paths.lock)?;
+        recover(&paths)?;
+        let mut file = match File::open(&paths.current) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(storage("Hub state cannot be read")),
+        };
+        if file
+            .metadata()
+            .map_err(|_| storage("Hub state cannot be inspected"))?
+            .len()
+            > MAX_STATE_BYTES
+        {
+            return Err(error(RadioErrorCode::Integrity, "Hub state is too large"));
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|_| storage("Hub state cannot be read"))?;
+        let state = HubState::restore(&bytes)?;
+        File::unlock(&lock).map_err(|_| storage("Hub state unlock failed"))?;
+        Ok(Some(state))
+    }
+}
+
+struct StatePaths {
+    current: PathBuf,
+    stage: PathBuf,
+    previous: PathBuf,
+    lock: PathBuf,
+}
+
+impl StatePaths {
+    fn new(root: &Path) -> Self {
+        Self {
+            current: root.join(STATE_FILE),
+            stage: root.join("hub-state.json.new"),
+            previous: root.join("hub-state.json.previous"),
+            lock: root.join("hub-state.lock"),
+        }
+    }
+}
+
+fn storage(message: &'static str) -> RadioError {
+    error(RadioErrorCode::Storage, message)
+}
+
+fn safe_directory(path: &Path) -> Result<bool, RadioError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.is_dir() && !metadata.file_type().is_symlink()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(_) => Err(storage("Hub state root cannot be inspected")),
+    }
+}
+
+fn reject_existing(path: &Path) -> Result<(), RadioError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(error(
+            RadioErrorCode::Integrity,
+            "Hub state path already exists",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(storage("Hub state path cannot be inspected")),
+    }
+}
+
+fn acquire_lock(path: &Path) -> Result<File, RadioError> {
+    if path
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        return Err(error(RadioErrorCode::Integrity, "Hub state lock is unsafe"));
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|_| storage("Hub state lock cannot be opened"))?;
+    file.try_lock()
+        .map_err(|_| error(RadioErrorCode::Lease, "Hub state is locked"))?;
+    Ok(file)
+}
+
+fn recover(paths: &StatePaths) -> Result<(), RadioError> {
+    for path in [&paths.current, &paths.stage, &paths.previous] {
+        if path
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.file_type().is_symlink() || !metadata.is_file())
+        {
+            return Err(error(RadioErrorCode::Integrity, "Hub state path is unsafe"));
+        }
+    }
+    if paths.current.exists() {
+        remove_file(&paths.stage)?;
+        remove_file(&paths.previous)
+    } else if paths.previous.exists() {
+        fs::rename(&paths.previous, &paths.current)
+            .map_err(|_| storage("Hub state recovery failed"))?;
+        remove_file(&paths.stage)
+    } else {
+        remove_file(&paths.stage)
+    }
+}
+
+fn remove_file(path: &Path) -> Result<(), RadioError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(storage("Hub state cleanup failed")),
+    }
+}
+
+fn sync_directory(path: &Path) {
+    if let Ok(directory) = File::open(path) {
+        let _ = directory.sync_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(value: impl Into<String>) -> RadioId {
+        RadioId::new(value).unwrap()
+    }
+
+    fn project(name: &str) -> HubProjectRoute {
+        HubProjectRoute {
+            project_id: id(name),
+            display_name: Some(format!("Project {name}")),
+            project_channel_registration_id: id(format!("channel-route-{name}")),
+            provider_registration_id: id("provider-1"),
+            conversation_id: id(format!("channel-{name}")),
+            default_environment_id: None,
+            notification_policy: ProjectNotificationPolicy::NeedsAttention,
+            authorized_principals: BTreeSet::from([id("owner")]),
+        }
+    }
+
+    fn session(environment: &str) -> HubEnvironmentSessionRoute {
+        HubEnvironmentSessionRoute {
+            host: id("environment.internal"),
+            port: 22,
+            user: id("spacesuit"),
+            credential_ref: id(format!("credential-{environment}")),
+        }
+    }
+
+    fn provider() -> HubProviderRegistration {
+        HubProviderRegistration {
+            provider_registration_id: id("provider-1"),
+            provider_kind: id("slack"),
+            installation_id: id("installation-1"),
+            tenant_id: id("tenant-1"),
+            application_id: id("application-1"),
+            owner_user_id: id("owner"),
+            credential_ref: id("provider-credential-1"),
+        }
+    }
+
+    fn compatibility() -> AcceptedDriverCompatibility {
+        AcceptedDriverCompatibility::new(
+            "0.150.0",
+            Digest::of_text("runtime"),
+            crate::DriverArchitecture::LinuxAmd64,
+            crate::RequestUserInputCapability::UnsupportedFailVisible,
+        )
+        .unwrap()
+    }
+
+    fn environment(project: &str, environment: &str, generation: u64) -> HubEnvironmentRoute {
+        HubEnvironmentRoute {
+            project_id: id(project),
+            environment_id: id(environment),
+            route_generation: generation,
+            environment_generation: generation,
+            app_server_instance_id: id(format!("app-{environment}")),
+            app_server_process_generation: generation,
+            plan_fingerprint: Digest::of_text("plan"),
+            driver_compatibility: compatibility(),
+            session: session(environment),
+        }
+    }
+
+    fn reservation(name: &str, project: &str, environment: &str) -> HubProviderAttachment {
+        HubProviderAttachment {
+            provider_attachment_id: id(name),
+            project_id: id(project),
+            environment_id: id(environment),
+            provider_registration_id: id("provider-1"),
+            conversation_id: id(format!("channel-{project}")),
+            provider_thread_id: id(format!("provider-thread-{name}")),
+            principal_id: id("owner"),
+            target: HubAttachmentTarget::Reserved {
+                environment_route_generation: 1,
+            },
+        }
+    }
+
+    fn populated() -> HubState {
+        let mut state = HubState::new();
+        state.register_provider(provider()).unwrap();
+        for project_id in ["p1", "p2"] {
+            state.register_project(project(project_id)).unwrap();
+            let environment_id = format!("environment-{project_id}");
+            state
+                .bind_environment(None, environment(project_id, &environment_id, 1))
+                .unwrap();
+            state
+                .set_default_environment(&id(project_id), &id(&environment_id))
+                .unwrap();
+            for number in 1..=3 {
+                state
+                    .bind_thread(
+                        id(project_id),
+                        id(&environment_id),
+                        id(format!("thread-{project_id}-{number}")),
+                        id(format!("driver-{project_id}-{number}")),
+                        None,
+                        1,
+                        1,
+                        1,
+                    )
+                    .unwrap();
+            }
+        }
+        for (name, project_id) in [("a1", "p1"), ("a2", "p2")] {
+            state
+                .reserve_provider_attachment(reservation(
+                    name,
+                    project_id,
+                    &format!("environment-{project_id}"),
+                ))
+                .unwrap();
+            state
+                .finalize_provider_attachment(&id(name), &id(format!("thread-{project_id}-1")), 1)
+                .unwrap();
+        }
+        state
+    }
+
+    #[test]
+    fn two_projects_and_six_threads_never_cross_routes() {
+        let mut state = populated();
+        assert_eq!(
+            state
+                .project_for_channel(&id("provider-1"), &id("channel-p1"), &id("owner"))
+                .unwrap()
+                .project_id,
+            id("p1")
+        );
+        assert_eq!(
+            state
+                .project_for_channel(&id("provider-1"), &id("channel-p2"), &id("owner"))
+                .unwrap()
+                .project_id,
+            id("p2")
+        );
+        assert_eq!(
+            state
+                .project_for_channel(&id("provider-1"), &id("channel-p1"), &id("intruder"))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Authority
+        );
+        let mut crossing = reservation("bad", "p2", "environment-p2");
+        crossing.conversation_id = id("channel-p1");
+        assert_eq!(
+            state
+                .reserve_provider_attachment(crossing)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Authority
+        );
+        let mut duplicate = reservation("other", "p1", "environment-p1");
+        duplicate.provider_thread_id = id("provider-thread-a1");
+        assert_eq!(
+            state
+                .reserve_provider_attachment(duplicate)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+    }
+
+    #[test]
+    fn notification_policy_uses_canonical_names_and_reads_previous_dev_names() {
+        for (canonical, legacy, expected) in [
+            ("off", "none", ProjectNotificationPolicy::Off),
+            (
+                "needs-attention",
+                "attention",
+                ProjectNotificationPolicy::NeedsAttention,
+            ),
+            (
+                "needs-attention-and-completion",
+                "all",
+                ProjectNotificationPolicy::NeedsAttentionAndCompletion,
+            ),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<ProjectNotificationPolicy>(&format!("\"{legacy}\""))
+                    .unwrap(),
+                expected
+            );
+            assert_eq!(
+                serde_json::to_string(&expected).unwrap(),
+                format!("\"{canonical}\"")
+            );
+        }
+    }
+
+    #[test]
+    fn root_reservation_finalizes_once_to_the_exact_thread() {
+        let mut state = populated();
+        state
+            .reserve_provider_attachment(reservation("new", "p1", "environment-p1"))
+            .unwrap();
+        state
+            .finalize_provider_attachment(&id("new"), &id("thread-p1-2"), 1)
+            .unwrap();
+        assert_eq!(
+            state
+                .finalize_provider_attachment(&id("new"), &id("thread-p1-2"), 1)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        state.local_panic();
+        assert!(!state.mode().enabled() && state.mode().panic_locked());
+        state.local_disable();
+        assert!(state.mode().panic_locked());
+        state.local_enable();
+        assert!(state.mode().enabled() && !state.mode().panic_locked());
+    }
+
+    #[test]
+    fn restart_roundtrip_is_atomic_strict_and_canonical() {
+        let root = std::env::temp_dir().join(format!("spacesuit-hub-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let store = HubStateStore::open(&root).unwrap();
+        let expected = populated();
+        store.write(&expected).unwrap();
+        assert_eq!(store.read().unwrap(), Some(expected));
+        let path = root.join(STATE_FILE);
+        let previous = root.join("hub-state.json.previous");
+        let stage = root.join("hub-state.json.new");
+        fs::rename(&path, &previous).unwrap();
+        fs::write(&stage, b"partial").unwrap();
+        assert!(store.read().unwrap().is_some());
+        assert!(!stage.exists() && !previous.exists());
+        let bytes = fs::read(path).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(bytes, canonical_json_bytes(&value).unwrap());
+        assert_eq!(
+            HubStateStore::open("relative").unwrap_err().code,
+            RadioErrorCode::Storage
+        );
+        let mut invalid = value;
+        invalid["unknown"] = serde_json::json!(true);
+        assert!(HubState::restore(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn dedup_digest_and_outbox_bounds_fail_closed() {
+        let mut state = populated();
+        let digest = Digest::of_text("same");
+        assert!(
+            state
+                .remember_event(
+                    &id("provider-1"),
+                    &id("channel-p1"),
+                    id("message"),
+                    digest.clone(),
+                )
+                .unwrap()
+        );
+        assert!(
+            !state
+                .remember_event(&id("provider-1"), &id("channel-p1"), id("message"), digest,)
+                .unwrap()
+        );
+        assert_eq!(
+            state
+                .remember_event(
+                    &id("provider-1"),
+                    &id("channel-p1"),
+                    id("message"),
+                    Digest::of_text("changed"),
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        for number in 0..=MAX_HUB_EVENT_DEDUP {
+            state
+                .remember_event(
+                    &id("provider-1"),
+                    &id("channel-p1"),
+                    id(format!("message-{number}")),
+                    Digest::of_text(&format!("digest-{number}")),
+                )
+                .unwrap();
+        }
+        assert_eq!(state.event_dedup.len(), MAX_HUB_EVENT_DEDUP);
+        for number in 0..MAX_HUB_OUTBOX_METADATA {
+            state
+                .queue_outbound(HubOutboxMetadata {
+                    presentation_id: id(format!("out-{number}")),
+                    provider_attachment_id: id("a1"),
+                    environment_route_generation: 1,
+                    thread_route_generation: 1,
+                    delivery_attempts: 0,
+                    delivery_unknown: false,
+                })
+                .unwrap();
+        }
+        let mut overflow = state.outbox.get(&id("out-0")).unwrap().clone();
+        overflow.presentation_id = id("overflow");
+        assert_eq!(
+            state.queue_outbound(overflow).unwrap_err().code,
+            RadioErrorCode::QueueFull
+        );
+        state.record_delivery_attempt(&id("out-0"), true).unwrap();
+        assert_eq!(state.outbox.get(&id("out-0")).unwrap().delivery_attempts, 1);
+        state.complete_outbound(&id("out-0")).unwrap();
+    }
+
+    #[test]
+    fn stale_environment_thread_and_writer_generations_are_fenced() {
+        let mut state = populated();
+        assert_eq!(
+            state
+                .bind_environment(Some(9), environment("p1", "environment-p1", 2))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(
+            state
+                .bind_thread(
+                    id("p1"),
+                    id("environment-p1"),
+                    id("thread-p1-1"),
+                    id("driver-p1-new"),
+                    Some(1),
+                    2,
+                    1,
+                    0,
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Binding
+        );
+        state
+            .bind_environment(Some(1), environment("p1", "environment-p1", 2))
+            .unwrap();
+        let stale = HubOutboxMetadata {
+            presentation_id: id("stale"),
+            provider_attachment_id: id("a1"),
+            environment_route_generation: 2,
+            thread_route_generation: 1,
+            delivery_attempts: 0,
+            delivery_unknown: false,
+        };
+        assert_eq!(
+            state.queue_outbound(stale).unwrap_err().code,
+            RadioErrorCode::Conflict
+        );
+        state
+            .bind_thread(
+                id("p1"),
+                id("environment-p1"),
+                id("thread-p1-1"),
+                id("driver-p1-new"),
+                Some(1),
+                2,
+                1,
+                2,
+            )
+            .unwrap();
+        assert_eq!(
+            state
+                .thread(&id("thread-p1-1"))
+                .unwrap()
+                .environment_route_generation,
+            2
+        );
+    }
+}

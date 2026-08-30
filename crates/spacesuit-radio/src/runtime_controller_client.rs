@@ -1,0 +1,364 @@
+use std::{fmt, path::PathBuf};
+
+#[cfg(any(unix, test))]
+use spacesuit_core::runtime_control::{
+    RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerControlFailure,
+    RuntimeControllerControlResponse, RuntimeControllerReceipt, RuntimeControllerRequest,
+};
+
+#[cfg(unix)]
+use spacesuit_core::runtime_control::RuntimeControllerControlRequest;
+
+#[cfg(unix)]
+use std::{net::Shutdown, os::unix::net::UnixStream, time::Duration};
+
+#[cfg(unix)]
+use spacesuit_core::runtime_control::{
+    read_runtime_controller_frame, write_runtime_controller_frame,
+};
+
+pub const DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET: &str =
+    "/run/spacesuit/runtime-controller/control.sock";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RuntimeControllerClientErrorCode {
+    Configuration,
+    Unavailable,
+    Protocol,
+    Rejected,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RuntimeControllerClientError {
+    pub code: RuntimeControllerClientErrorCode,
+    pub retryable: bool,
+    message: &'static str,
+}
+
+impl RuntimeControllerClientError {
+    const fn new(
+        code: RuntimeControllerClientErrorCode,
+        retryable: bool,
+        message: &'static str,
+    ) -> Self {
+        Self {
+            code,
+            retryable,
+            message,
+        }
+    }
+
+    #[must_use]
+    pub const fn message(&self) -> &'static str {
+        self.message
+    }
+}
+
+impl fmt::Display for RuntimeControllerClientError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.message)
+    }
+}
+
+impl std::error::Error for RuntimeControllerClientError {}
+
+/// Client for the provider-neutral Runtime Controller control endpoint shared
+/// privately by Hub and Controller. It has no profile-registration authority.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RuntimeControllerClient {
+    socket: PathBuf,
+}
+
+impl RuntimeControllerClient {
+    pub fn new(socket: impl Into<PathBuf>) -> Result<Self, RuntimeControllerClientError> {
+        let socket = socket.into();
+        if !socket.is_absolute() || socket.as_os_str().len() > 4_096 {
+            return Err(RuntimeControllerClientError::new(
+                RuntimeControllerClientErrorCode::Configuration,
+                false,
+                "Runtime Controller socket path is invalid",
+            ));
+        }
+        Ok(Self { socket })
+    }
+
+    #[must_use]
+    pub fn socket(&self) -> &std::path::Path {
+        &self.socket
+    }
+
+    /// Confirms that the endpoint speaks this binary's exact provider-neutral
+    /// control contract.
+    #[cfg(unix)]
+    pub fn health(&self) -> Result<(), RuntimeControllerClientError> {
+        validate_health_response(self.exchange(&RuntimeControllerControlRequest::Health)?)
+    }
+
+    /// Sends one closed lifecycle request and rejects crossed, stale, or
+    /// operation-mismatched receipts before returning them to Hub.
+    #[cfg(unix)]
+    pub fn request(
+        &self,
+        request: RuntimeControllerRequest,
+    ) -> Result<RuntimeControllerReceipt, RuntimeControllerClientError> {
+        request.validate().map_err(|_| invalid_contract())?;
+        let response = self.exchange(&RuntimeControllerControlRequest::Runtime {
+            request: Box::new(request.clone()),
+        })?;
+        validate_runtime_response(&request, response)
+    }
+
+    #[cfg(unix)]
+    fn exchange(
+        &self,
+        request: &RuntimeControllerControlRequest,
+    ) -> Result<RuntimeControllerControlResponse, RuntimeControllerClientError> {
+        let mut stream = UnixStream::connect(&self.socket).map_err(|_| unavailable())?;
+        let timeout = Some(Duration::from_secs(5));
+        stream
+            .set_read_timeout(timeout)
+            .map_err(|_| unavailable())?;
+        stream
+            .set_write_timeout(timeout)
+            .map_err(|_| unavailable())?;
+        write_runtime_controller_frame(&mut stream, request).map_err(|_| unavailable())?;
+        stream
+            .shutdown(Shutdown::Write)
+            .map_err(|_| unavailable())?;
+        read_runtime_controller_frame(&mut stream).map_err(|_| {
+            RuntimeControllerClientError::new(
+                RuntimeControllerClientErrorCode::Protocol,
+                true,
+                "Runtime Controller returned an invalid response",
+            )
+        })
+    }
+}
+
+#[cfg(any(unix, test))]
+fn validate_health_response(
+    response: RuntimeControllerControlResponse,
+) -> Result<(), RuntimeControllerClientError> {
+    match response {
+        RuntimeControllerControlResponse::Healthy { contract_version }
+            if contract_version == RUNTIME_CONTROLLER_CONTRACT_VERSION =>
+        {
+            Ok(())
+        }
+        RuntimeControllerControlResponse::Failed { failure } => Err(rejected(failure)),
+        RuntimeControllerControlResponse::Healthy { .. }
+        | RuntimeControllerControlResponse::Runtime { .. } => {
+            Err(RuntimeControllerClientError::new(
+                RuntimeControllerClientErrorCode::Protocol,
+                false,
+                "Runtime Controller health contract is incompatible",
+            ))
+        }
+    }
+}
+
+#[cfg(any(unix, test))]
+fn validate_runtime_response(
+    request: &RuntimeControllerRequest,
+    response: RuntimeControllerControlResponse,
+) -> Result<RuntimeControllerReceipt, RuntimeControllerClientError> {
+    match response {
+        RuntimeControllerControlResponse::Runtime { receipt } => {
+            receipt
+                .validate_for_request(request)
+                .map_err(|_| invalid_contract())?;
+            Ok(receipt)
+        }
+        RuntimeControllerControlResponse::Failed { failure } => Err(rejected(failure)),
+        RuntimeControllerControlResponse::Healthy { .. } => Err(RuntimeControllerClientError::new(
+            RuntimeControllerClientErrorCode::Protocol,
+            false,
+            "Runtime Controller returned the wrong response kind",
+        )),
+    }
+}
+
+#[cfg(any(unix, test))]
+const fn invalid_contract() -> RuntimeControllerClientError {
+    RuntimeControllerClientError::new(
+        RuntimeControllerClientErrorCode::Protocol,
+        false,
+        "Runtime Controller response does not match its request",
+    )
+}
+
+#[cfg(any(unix, test))]
+const fn unavailable() -> RuntimeControllerClientError {
+    RuntimeControllerClientError::new(
+        RuntimeControllerClientErrorCode::Unavailable,
+        true,
+        "Runtime Controller is unavailable",
+    )
+}
+
+#[cfg(any(unix, test))]
+const fn rejected(failure: RuntimeControllerControlFailure) -> RuntimeControllerClientError {
+    match failure {
+        RuntimeControllerControlFailure::Invalid => RuntimeControllerClientError::new(
+            RuntimeControllerClientErrorCode::Rejected,
+            false,
+            "Runtime Controller rejected the request",
+        ),
+        RuntimeControllerControlFailure::Unavailable => unavailable(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use spacesuit_core::{
+        configuration::Digest,
+        host_control::Id,
+        runtime_control::{
+            RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation,
+            RuntimeControllerOutcome,
+        },
+    };
+
+    use super::*;
+
+    fn id(value: &str) -> Id {
+        Id::new(value).unwrap()
+    }
+
+    fn request() -> RuntimeControllerRequest {
+        RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: RuntimeControllerOperation::LaunchRegisteredEnvironment,
+            runtime_id: id("runtime-1"),
+            project_id: Some(id("project-1")),
+            environment_id: id("environment-1"),
+            profile_generation: Some(1),
+            expected_environment_generation: None,
+            idempotency_key: id("launch-1"),
+            approved_ref: Some("branch:main".to_owned()),
+            resources: None,
+            retain_state: None,
+        }
+    }
+
+    fn receipt() -> RuntimeControllerReceipt {
+        RuntimeControllerReceipt {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            idempotency_key: id("launch-1"),
+            outcome: RuntimeControllerOutcome::Launched,
+            runtime_id: id("runtime-1"),
+            project_id: Some(id("project-1")),
+            environment_id: id("environment-1"),
+            environment_generation: Some(1),
+            running: Some(true),
+            retained_workspace: Some(true),
+            retained_codex_home: Some(true),
+            ownership_fingerprint: Some(Digest::of_text("owned")),
+            error_code: None,
+            retryable: None,
+        }
+    }
+
+    #[test]
+    fn health_requires_the_exact_contract_version_and_response_kind() {
+        assert!(
+            validate_health_response(RuntimeControllerControlResponse::Healthy {
+                contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            })
+            .is_ok()
+        );
+        assert!(
+            validate_health_response(RuntimeControllerControlResponse::Healthy {
+                contract_version: "2.0.0".to_owned(),
+            })
+            .is_err()
+        );
+        assert!(
+            validate_health_response(RuntimeControllerControlResponse::Runtime {
+                receipt: receipt(),
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn runtime_response_must_be_bound_to_the_exact_request() {
+        let request = request();
+        assert!(
+            validate_runtime_response(
+                &request,
+                RuntimeControllerControlResponse::Runtime { receipt: receipt() },
+            )
+            .is_ok()
+        );
+
+        let mut crossed = receipt();
+        crossed.idempotency_key = id("other-request");
+        let error = validate_runtime_response(
+            &request,
+            RuntimeControllerControlResponse::Runtime { receipt: crossed },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, RuntimeControllerClientErrorCode::Protocol);
+    }
+
+    #[test]
+    fn remote_control_client_rejects_relative_socket_paths() {
+        assert!(RuntimeControllerClient::new("relative.sock").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_client_exchanges_health_and_exact_runtime_receipt() {
+        use std::{
+            fs,
+            os::unix::net::UnixListener,
+            sync::atomic::{AtomicU64, Ordering},
+            thread,
+        };
+
+        static NEXT_SOCKET: AtomicU64 = AtomicU64::new(1);
+        let socket = std::env::temp_dir().join(format!(
+            "spacesuit-runtime-controller-client-{}-{}.sock",
+            std::process::id(),
+            NEXT_SOCKET.fetch_add(1, Ordering::Relaxed)
+        ));
+        let listener = UnixListener::bind(&socket).unwrap();
+        let expected_request = request();
+        let server_request = expected_request.clone();
+        let server = thread::spawn(move || {
+            let (mut health, _) = listener.accept().unwrap();
+            let health_request: RuntimeControllerControlRequest =
+                read_runtime_controller_frame(&mut health).unwrap();
+            assert_eq!(health_request, RuntimeControllerControlRequest::Health);
+            write_runtime_controller_frame(
+                &mut health,
+                &RuntimeControllerControlResponse::Healthy {
+                    contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                },
+            )
+            .unwrap();
+
+            let (mut runtime, _) = listener.accept().unwrap();
+            let runtime_request: RuntimeControllerControlRequest =
+                read_runtime_controller_frame(&mut runtime).unwrap();
+            assert_eq!(
+                runtime_request,
+                RuntimeControllerControlRequest::Runtime {
+                    request: Box::new(server_request),
+                }
+            );
+            write_runtime_controller_frame(
+                &mut runtime,
+                &RuntimeControllerControlResponse::Runtime { receipt: receipt() },
+            )
+            .unwrap();
+        });
+
+        let client = RuntimeControllerClient::new(&socket).unwrap();
+        client.health().unwrap();
+        assert_eq!(client.request(expected_request).unwrap(), receipt());
+        server.join().unwrap();
+        fs::remove_file(socket).unwrap();
+    }
+}

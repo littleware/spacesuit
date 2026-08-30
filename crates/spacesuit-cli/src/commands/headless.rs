@@ -21,7 +21,7 @@ use spacesuit_core::{
 use spacesuit_provider_docker::CapturedExecResult;
 
 use crate::commands::{
-    foundation::{ProjectOverrideArguments, prepare_project},
+    foundation::{EnvironmentInstanceArguments, ProjectOverrideArguments, prepare_project},
     runtime,
 };
 
@@ -64,6 +64,9 @@ pub struct CodexCommand {
 
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
+
+    #[command(flatten)]
+    environment: EnvironmentInstanceArguments,
 
     #[command(subcommand)]
     action: Option<CodexAction>,
@@ -153,10 +156,12 @@ impl CodexCommand {
     pub fn run(self) -> Result<(), crate::commands::CommandError> {
         let project_root = self.project_root.clone();
         let overrides = self.overrides.resolve(&project_root);
+        let environment_instance = self.environment.selected().clone();
         if let Some(action) = self.action {
             return match action {
                 CodexAction::Update => {
-                    let mut active = activate_project(&project_root, &overrides)?;
+                    let mut active =
+                        activate_project(&project_root, &overrides, &environment_instance)?;
                     let result = active.update_codex_runtime_explicit()?;
                     serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|_| {
                         HostControlError::invalid("Codex update result could not be rendered")
@@ -182,7 +187,7 @@ impl CodexCommand {
             None
         };
         let request = self.normalize(stdin)?;
-        let mut active = activate_project(&project_root, &overrides)?;
+        let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
         let runtime = active.activate_codex_runtime()?;
         let started_at = jiff::Timestamp::now().to_string();
         let run_digest = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
@@ -253,6 +258,9 @@ pub struct ExecCommand {
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
 
+    #[command(flatten)]
+    environment: EnvironmentInstanceArguments,
+
     /// Select one terminal JSON value or one terminal JSONL record.
     #[arg(long, value_enum, default_value_t = OutputFormat::Json)]
     format: OutputFormat,
@@ -321,8 +329,9 @@ impl ExecCommand {
     pub fn run(self) -> Result<(), crate::commands::CommandError> {
         let project_root = self.project_root.clone();
         let overrides = self.overrides.resolve(&project_root);
+        let environment_instance = self.environment.selected().clone();
         let request = self.normalize()?;
-        let mut active = activate_project(&project_root, &overrides)?;
+        let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
         let child = active
             .provider
             .spawn_tty_free_exec(&active.resources, &request.argv)
@@ -370,11 +379,13 @@ impl ExecCommand {
 fn activate_project(
     project_root: &std::path::Path,
     overrides: &spacesuit_core::configuration::ProjectConfigurationOverrides,
+    environment_instance: &spacesuit_core::environment::EnvironmentInstanceId,
 ) -> Result<runtime::ActiveDockerEnvironment, crate::commands::CommandError> {
     let prepared = prepare_project(project_root, overrides)?;
-    runtime::activate_persistent_for_project_with_configuration(
+    runtime::activate_persistent_for_project_instance_with_configuration(
         &prepared.canonical_root,
         prepared.configuration,
+        environment_instance,
         false,
     )
 }
