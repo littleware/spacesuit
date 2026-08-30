@@ -406,7 +406,7 @@ pub(crate) fn register_environment(
     Ok(())
 }
 
-/// Project the already-provisioned primary environment into the optional
+/// Project an already-provisioned environment into the optional
 /// Runtime Controller. The controller is an opt-in installation service, so a
 /// stopped or absent controller leaves the normal launch path unchanged.
 pub(crate) fn register_remote_lifecycle_profile(
@@ -495,7 +495,7 @@ pub(crate) fn register_remote_lifecycle_profile(
     )?;
     let app_server_process_generation = readiness.app_server_process_generation;
     let response =
-        system.controller_admin(&DockerControllerAdminRequest::ImportPrimaryEnvironment {
+        system.controller_admin(&DockerControllerAdminRequest::ImportEnvironment {
             profile,
             realization,
             environment_generation: active.environment_generation(),

@@ -30,10 +30,10 @@ pub const DOCKER_RUNTIME_REALIZATION_VERSION: &str = "1.0.0";
 
 const BACKEND_STATE_VERSION: &str = "2.0.0";
 const MAX_BACKEND_STATE_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_REALIZATIONS: usize = 256;
 const MAX_ENVIRONMENTS: usize = 4_096;
+const MAX_REALIZATIONS: usize = MAX_ENVIRONMENTS;
 
-/// Exact, non-secret identity of an already provisioned primary environment.
+/// Exact, non-secret identity of an already provisioned environment.
 /// The controller can start or stop that retained environment; this record is
 /// deliberately not a second provisioning plan.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -584,7 +584,7 @@ impl DockerRuntimeBackend {
         })
     }
 
-    pub fn import_primary_environment(
+    pub fn import_environment(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
         realization: DockerRuntimeRealization,
@@ -606,7 +606,7 @@ impl DockerRuntimeBackend {
                 .is_some_and(|reference| !profile.allowed_refs.contains(reference))
         {
             return Err(HostControlError::invalid(
-                "imported Docker primary environment is invalid or outside its profile",
+                "imported Docker environment is invalid or outside its profile",
             ));
         }
         let request = observation_request(profile, &resources.environment_id)
@@ -619,7 +619,7 @@ impl DockerRuntimeBackend {
             || !realization.accepts_resources(&observed)
         {
             return Err(HostControlError::invalid(
-                "Docker primary environment observation does not match its registration",
+                "Docker environment observation does not match its registration",
             ));
         }
         readiness.validate_for_resources(&observed)?;
@@ -655,7 +655,7 @@ impl DockerRuntimeBackend {
                 .is_err()
             {
                 return Err(HostControlError::invalid(
-                    "imported Docker primary environment changes retained ownership",
+                    "imported Docker environment changes retained ownership",
                 ));
             }
         } else if self.state.environments.len() >= MAX_ENVIRONMENTS {
@@ -1194,7 +1194,7 @@ impl DockerRuntimeControllerService {
         })
     }
 
-    pub fn import_primary_environment(
+    pub fn import_environment(
         &mut self,
         profile: RegisteredEnvironmentProfile,
         realization: DockerRuntimeRealization,
@@ -1203,7 +1203,22 @@ impl DockerRuntimeControllerService {
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<(), HostControlError> {
-        let environment = self.backend.import_primary_environment(
+        let registration = RuntimeEnvironmentRecord {
+            runtime_id: profile.runtime_id.clone(),
+            project_id: profile.project_id.clone(),
+            environment_id: resources.environment_id.clone(),
+            profile_id: profile.profile_id.clone(),
+            profile_generation: profile.generation,
+            environment_generation,
+            app_server_process_generation: readiness.app_server_process_generation,
+            running: resources.running,
+            retained_workspace: true,
+            retained_codex_home: true,
+            ownership: resources.container_ownership.clone(),
+        };
+        self.controller
+            .validate_imported_environment_registration(&profile, &registration)?;
+        let environment = self.backend.import_environment(
             &profile,
             realization,
             environment_generation,
@@ -1211,6 +1226,11 @@ impl DockerRuntimeControllerService {
             readiness,
             resources,
         )?;
+        if environment != registration {
+            return Err(HostControlError::invalid(
+                "Docker environment registration changed during import",
+            ));
+        }
         self.controller
             .register_imported_environment(profile, environment)
     }
@@ -1226,7 +1246,8 @@ impl DockerRuntimeControllerService {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminRequest {
-    ImportPrimaryEnvironment {
+    #[serde(alias = "import-primary-environment")]
+    ImportEnvironment {
         profile: RegisteredEnvironmentProfile,
         realization: DockerRuntimeRealization,
         environment_generation: u64,
@@ -1444,7 +1465,7 @@ fn storage_failure(error: &std::io::Error) -> HostControlError {
 #[cfg(test)]
 mod tests {
     use std::{
-        collections::BTreeSet,
+        collections::{BTreeMap, BTreeSet},
         sync::{Arc, Mutex},
     };
 
@@ -1667,8 +1688,8 @@ mod tests {
     #[derive(Default)]
     struct FakeDockerState {
         calls: Vec<&'static str>,
-        current: Option<DockerResourceSet>,
-        app_server: Option<AppServerProcess>,
+        environments: BTreeMap<Id, DockerResourceSet>,
+        app_servers: BTreeMap<Id, AppServerProcess>,
         fail_next_inspect: bool,
         fail_next_ssh: bool,
     }
@@ -1693,7 +1714,11 @@ mod tests {
             let payload = match payload {
                 DockerFoundationRequest::Inspect(recorded) => {
                     state.calls.push("inspect");
-                    let observed = state.current.clone().unwrap();
+                    let observed = state
+                        .environments
+                        .get(&recorded.environment_id)
+                        .cloned()
+                        .unwrap();
                     let mut normalized_recorded = recorded;
                     normalized_recorded.compute_instance_id = observed.compute_instance_id.clone();
                     if observed != normalized_recorded || state.fail_next_inspect {
@@ -1704,22 +1729,33 @@ mod tests {
                 }
                 DockerFoundationRequest::Start(mut recorded) => {
                     state.calls.push("start");
-                    assert_eq!(state.current.as_ref(), Some(&recorded));
+                    assert_eq!(
+                        state.environments.get(&recorded.environment_id),
+                        Some(&recorded)
+                    );
                     recorded.running = true;
-                    state.current = Some(recorded.clone());
+                    state
+                        .environments
+                        .insert(recorded.environment_id.clone(), recorded.clone());
                     DockerFoundationResponse::Workspace(Box::new(recorded))
                 }
                 DockerFoundationRequest::Stop(mut recorded) => {
                     state.calls.push("stop");
-                    assert_eq!(state.current.as_ref(), Some(&recorded));
+                    assert_eq!(
+                        state.environments.get(&recorded.environment_id),
+                        Some(&recorded)
+                    );
                     recorded.running = false;
-                    state.current = Some(recorded.clone());
-                    state.app_server = None;
+                    state
+                        .environments
+                        .insert(recorded.environment_id.clone(), recorded.clone());
+                    state.app_servers.remove(&recorded.environment_id);
                     DockerFoundationResponse::Workspace(Box::new(recorded))
                 }
                 DockerFoundationRequest::InspectAppServer(request) => {
                     state.calls.push("inspect-app");
-                    if let Some(process) = &state.app_server {
+                    if let Some(process) = state.app_servers.get(&request.resources.environment_id)
+                    {
                         DockerFoundationResponse::AppServer(process.clone())
                     } else {
                         DockerFoundationResponse::AppServer(fake_app_server(&request, false))
@@ -1727,9 +1763,14 @@ mod tests {
                 }
                 DockerFoundationRequest::StartAppServer(request) => {
                     state.calls.push("start-app");
-                    assert_eq!(state.current.as_ref(), Some(&request.resources));
+                    assert_eq!(
+                        state.environments.get(&request.resources.environment_id),
+                        Some(&request.resources)
+                    );
                     let process = fake_app_server(&request, true);
-                    state.app_server = Some(process.clone());
+                    state
+                        .app_servers
+                        .insert(request.resources.environment_id.clone(), process.clone());
                     DockerFoundationResponse::AppServer(process)
                 }
                 _ => panic!("runtime backend emitted an unapproved Docker operation"),
@@ -1752,8 +1793,14 @@ mod tests {
         ) -> Result<DockerDesktopSshReady, ProviderFailure> {
             let mut state = self.state.lock().unwrap();
             state.calls.push("restore-ssh");
-            assert_eq!(state.current.as_ref(), Some(resources));
-            assert_eq!(state.app_server.as_ref(), Some(process));
+            assert_eq!(
+                state.environments.get(&resources.environment_id),
+                Some(resources)
+            );
+            assert_eq!(
+                state.app_servers.get(&resources.environment_id),
+                Some(process)
+            );
             if state.fail_next_ssh {
                 state.fail_next_ssh = false;
                 return Err(ProviderFailure {
@@ -1784,8 +1831,17 @@ mod tests {
     }
 
     fn fake_resources(target: &DockerTarget, running: bool) -> DockerResourceSet {
-        let environment_id = Id::new("env-project-1").unwrap();
-        let creation_nonce = Id::new("imported-primary-1").unwrap();
+        fake_resources_for(target, "env-project-1", "imported-environment-1", running)
+    }
+
+    fn fake_resources_for(
+        target: &DockerTarget,
+        environment: &str,
+        nonce: &str,
+        running: bool,
+    ) -> DockerResourceSet {
+        let environment_id = Id::new(environment).unwrap();
+        let creation_nonce = Id::new(nonce).unwrap();
         let provider_id = Id::new("docker-provider-1").unwrap();
         let project_id = Id::new("project-1").unwrap();
         let proof = |kind: &str| OwnershipProof {
@@ -1865,18 +1921,28 @@ mod tests {
         resources: &DockerResourceSet,
         process_generation: u64,
     ) -> DockerEnvironmentReadinessRegistration {
+        readiness_for(resources, process_generation, 1, 22022)
+    }
+
+    fn readiness_for(
+        resources: &DockerResourceSet,
+        process_generation: u64,
+        key_seed: u8,
+        port: u16,
+    ) -> DockerEnvironmentReadinessRegistration {
         DockerEnvironmentReadinessRegistration {
-            app_server_instance_id: Id::new("app-server-primary-v1").unwrap(),
+            app_server_instance_id: Id::new(format!("app-server-{}", resources.environment_id))
+                .unwrap(),
             app_server_process_generation: process_generation,
             app_server_runtime_digest: Digest::of_text("codex-runtime-1"),
             ssh_endpoint: DockerDesktopSshEndpoint {
                 host_address: "127.0.0.1".to_owned(),
-                host_port: 22022,
+                host_port: port,
                 runtime_user: resources.runtime_user.clone(),
             },
-            ssh_host_public_key: public_key(1),
-            desktop_authorized_public_key: public_key(2),
-            radio_authorized_public_key: public_key(3),
+            ssh_host_public_key: public_key(key_seed),
+            desktop_authorized_public_key: public_key(key_seed.saturating_add(1)),
+            radio_authorized_public_key: public_key(key_seed.saturating_add(2)),
         }
     }
 
@@ -1893,7 +1959,10 @@ mod tests {
         let realization = realization(&target, &imported_resources);
         let readiness = readiness(&imported_resources, 3);
         let fake = Arc::new(Mutex::new(FakeDockerState {
-            current: Some(imported_resources.clone()),
+            environments: BTreeMap::from([(
+                imported_resources.environment_id.clone(),
+                imported_resources.clone(),
+            )]),
             ..FakeDockerState::default()
         }));
         let backend = DockerRuntimeBackend::open_with_provider(
@@ -1917,7 +1986,7 @@ mod tests {
             backend,
         };
         service
-            .import_primary_environment(
+            .import_environment(
                 profile(&target, &imported_resources),
                 realization,
                 1,
@@ -1996,9 +2065,18 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(missing.outcome, RuntimeControllerOutcome::Failed);
-        let mut foreign = fake.lock().unwrap().current.clone().unwrap();
+        let mut foreign = fake
+            .lock()
+            .unwrap()
+            .environments
+            .get(&Id::new("env-project-1").unwrap())
+            .cloned()
+            .unwrap();
         foreign.container_ownership.resource_id = Id::new("foreign-primary").unwrap();
-        fake.lock().unwrap().current = Some(foreign);
+        fake.lock()
+            .unwrap()
+            .environments
+            .insert(Id::new("env-project-1").unwrap(), foreign);
         let changed = service
             .handle(request(
                 RuntimeControllerOperation::RestartEnvironment,
@@ -2017,6 +2095,147 @@ mod tests {
     }
 
     #[test]
+    fn same_project_environments_keep_independent_docker_resources_and_lifecycle() {
+        let target = target();
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-docker-runtime-multiple-environments-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        fs::create_dir_all(&root).unwrap();
+
+        let first_resources =
+            fake_resources_for(&target, "env-project-1", "imported-environment-1", false);
+        let second_resources =
+            fake_resources_for(&target, "env-project-2", "imported-environment-2", false);
+        let first_realization = realization(&target, &first_resources);
+        let first_profile = profile(&target, &first_resources);
+        let mut second_realization = realization(&target, &second_resources);
+        second_realization.profile_id = Id::new("profile-2").unwrap();
+        let mut second_profile = profile(&target, &second_resources);
+        second_profile.profile_id = second_realization.profile_id.clone();
+        second_profile.realization_digest = second_realization.digest().unwrap();
+        let first_readiness = readiness_for(&first_resources, 3, 1, 22022);
+        let second_readiness = readiness_for(&second_resources, 5, 4, 22023);
+        assert_ne!(
+            first_resources.container_name,
+            second_resources.container_name
+        );
+        assert_ne!(first_resources.volume_name, second_resources.volume_name);
+        assert_ne!(
+            first_resources.codex_session_volume_name,
+            second_resources.codex_session_volume_name
+        );
+        assert_ne!(first_readiness.ssh_endpoint, second_readiness.ssh_endpoint);
+
+        let fake = Arc::new(Mutex::new(FakeDockerState {
+            environments: BTreeMap::from([
+                (
+                    first_resources.environment_id.clone(),
+                    first_resources.clone(),
+                ),
+                (
+                    second_resources.environment_id.clone(),
+                    second_resources.clone(),
+                ),
+            ]),
+            ..FakeDockerState::default()
+        }));
+        let backend = DockerRuntimeBackend::open_with_provider(
+            root.join("docker"),
+            target,
+            Box::new(FakeDockerLifecycle {
+                state: Arc::clone(&fake),
+            }),
+        )
+        .unwrap();
+        let mut service = DockerRuntimeControllerService {
+            controller: RuntimeController::open(
+                root.join("controller"),
+                Id::new("runtime-1").unwrap(),
+                RuntimeControllerQuota {
+                    max_environments: 2,
+                    max_running_environments: 2,
+                },
+            )
+            .unwrap(),
+            backend,
+        };
+        service
+            .import_environment(
+                first_profile,
+                first_realization,
+                1,
+                None,
+                first_readiness,
+                first_resources.clone(),
+            )
+            .unwrap();
+        service
+            .import_environment(
+                second_profile,
+                second_realization,
+                1,
+                None,
+                second_readiness,
+                second_resources.clone(),
+            )
+            .unwrap();
+        let third_resources = fake_resources_for(
+            &service.backend.state.target,
+            "env-project-3",
+            "imported-environment-3",
+            false,
+        );
+        let mut third_realization = realization(&service.backend.state.target, &third_resources);
+        third_realization.profile_id = Id::new("profile-3").unwrap();
+        let mut third_profile = profile(&service.backend.state.target, &third_resources);
+        third_profile.profile_id = third_realization.profile_id.clone();
+        third_profile.realization_digest = third_realization.digest().unwrap();
+        assert!(
+            service
+                .import_environment(
+                    third_profile,
+                    third_realization,
+                    1,
+                    None,
+                    readiness_for(&third_resources, 7, 7, 22024),
+                    third_resources,
+                )
+                .is_err()
+        );
+        assert_eq!(service.backend.state.environments.len(), 2);
+        assert_eq!(service.backend.state.realizations.len(), 2);
+
+        let mut launch_second = request(
+            RuntimeControllerOperation::LaunchRegisteredEnvironment,
+            "launch-environment-2",
+            None,
+        );
+        launch_second.environment_id = second_resources.environment_id.clone();
+        let launched = service.handle(launch_second).unwrap();
+        assert_eq!(launched.outcome, RuntimeControllerOutcome::Launched);
+        assert_eq!(launched.environment_id, second_resources.environment_id);
+        let state = fake.lock().unwrap();
+        assert!(
+            state
+                .environments
+                .get(&second_resources.environment_id)
+                .unwrap()
+                .running
+        );
+        assert!(
+            !state
+                .environments
+                .get(&first_resources.environment_id)
+                .unwrap()
+                .running
+        );
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn registration_persists_only_public_exact_readiness_and_rejects_strong_network() {
         let target = target();
         let root = std::env::temp_dir().join(format!(
@@ -2028,7 +2247,7 @@ mod tests {
         let resources = fake_resources(&target, false);
         let readiness = readiness(&resources, 7);
         let fake = Arc::new(Mutex::new(FakeDockerState {
-            current: Some(resources.clone()),
+            environments: BTreeMap::from([(resources.environment_id.clone(), resources.clone())]),
             ..FakeDockerState::default()
         }));
         let mut backend = DockerRuntimeBackend::open_with_provider(
@@ -2040,7 +2259,7 @@ mod tests {
         )
         .unwrap();
         backend
-            .import_primary_environment(
+            .import_environment(
                 &profile(&target, &resources),
                 realization(&target, &resources),
                 1,
@@ -2065,7 +2284,7 @@ mod tests {
         strong_readiness.ssh_endpoint.runtime_user = strong_resources.runtime_user.clone();
         assert!(
             backend
-                .import_primary_environment(
+                .import_environment(
                     &profile(&target, &strong_resources),
                     realization(&target, &strong_resources),
                     1,

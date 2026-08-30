@@ -22,8 +22,8 @@ const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_JOURNAL_RECORDS: usize = 32_768;
 const MAX_JOURNAL_RECORD_BYTES: u64 = 2 * 1024;
-const MAX_PROFILES: usize = 256;
 const MAX_ENVIRONMENTS: usize = 4_096;
+const MAX_PROFILES: usize = MAX_ENVIRONMENTS;
 const MAX_RECEIPTS: usize = 16_384;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -81,23 +81,35 @@ impl DurableControllerState {
                 "runtime-controller state is invalid or exceeds its bound",
             ));
         }
-        for (project_id, profile) in &self.profiles {
+        let mut project_quotas = BTreeMap::new();
+        for (profile_id, profile) in &self.profiles {
             profile.validate()?;
-            if project_id != &profile.project_id || profile.runtime_id != self.runtime_id {
+            if profile_id != &profile.profile_id || profile.runtime_id != self.runtime_id {
                 return Err(HostControlError::invalid(
                     "runtime-controller profile identity is inconsistent",
                 ));
             }
+            if project_quotas
+                .insert(profile.project_id.clone(), profile.project_quota)
+                .is_some_and(|quota| quota != profile.project_quota)
+            {
+                return Err(HostControlError::invalid(
+                    "runtime-controller project profiles disagree on quota",
+                ));
+            }
         }
+        let mut project_environment_counts = BTreeMap::<Id, usize>::new();
+        let mut project_running_counts = BTreeMap::<Id, usize>::new();
+        let mut installation_running = 0_usize;
         for (environment_id, environment) in &self.environments {
             environment.validate()?;
             if environment_id != &environment.environment_id
                 || environment.runtime_id != self.runtime_id
                 || self
                     .profiles
-                    .get(&environment.project_id)
+                    .get(&environment.profile_id)
                     .is_none_or(|profile| {
-                        profile.profile_id != environment.profile_id
+                        profile.project_id != environment.project_id
                             || profile.generation != environment.profile_generation
                     })
             {
@@ -105,6 +117,40 @@ impl DurableControllerState {
                     "runtime-controller environment identity is inconsistent",
                 ));
             }
+            let count = project_environment_counts
+                .entry(environment.project_id.clone())
+                .or_default();
+            *count = count.saturating_add(1);
+            if project_quotas
+                .get(&environment.project_id)
+                .is_none_or(|quota| *count > quota.max_environments as usize)
+            {
+                return Err(HostControlError::invalid(
+                    "runtime-controller project environment quota is exceeded",
+                ));
+            }
+            if environment.running {
+                installation_running = installation_running.saturating_add(1);
+                let running = project_running_counts
+                    .entry(environment.project_id.clone())
+                    .or_default();
+                *running = running.saturating_add(1);
+                if project_quotas
+                    .get(&environment.project_id)
+                    .is_none_or(|quota| *running > quota.max_running_environments as usize)
+                {
+                    return Err(HostControlError::invalid(
+                        "runtime-controller project running quota is exceeded",
+                    ));
+                }
+            }
+        }
+        if self.environments.len() > self.installation_quota.max_environments as usize
+            || installation_running > self.installation_quota.max_running_environments as usize
+        {
+            return Err(HostControlError::invalid(
+                "runtime-controller installation environment quota is exceeded",
+            ));
         }
         for (idempotency_key, stored) in &self.receipts {
             stored.receipt.validate()?;
@@ -137,8 +183,38 @@ impl DurableControllerState {
         self.receipts.contains_key(key) || self.receipts.len() < MAX_RECEIPTS
     }
 
-    pub fn has_capacity_for_profile(&self, project_id: &Id) -> bool {
-        self.profiles.contains_key(project_id) || self.profiles.len() < MAX_PROFILES
+    pub fn has_capacity_for_profile(&self, profile_id: &Id) -> bool {
+        self.profiles.contains_key(profile_id) || self.profiles.len() < MAX_PROFILES
+    }
+
+    fn normalize_profile_keys(&mut self) -> Result<bool, HostControlError> {
+        if self
+            .profiles
+            .iter()
+            .all(|(key, profile)| key == &profile.profile_id)
+        {
+            return Ok(false);
+        }
+
+        let profiles = std::mem::take(&mut self.profiles);
+        let mut normalized = BTreeMap::new();
+        for (key, profile) in profiles {
+            if key != profile.project_id && key != profile.profile_id {
+                return Err(HostControlError::invalid(
+                    "runtime-controller profile key is neither its legacy project identity nor its profile identity",
+                ));
+            }
+            if normalized
+                .insert(profile.profile_id.clone(), profile)
+                .is_some()
+            {
+                return Err(HostControlError::invalid(
+                    "runtime-controller profile identity is duplicated",
+                ));
+            }
+        }
+        self.profiles = normalized;
+        Ok(true)
     }
 }
 
@@ -183,11 +259,12 @@ impl RuntimeControllerStore {
 
         let state_path = root.join("controller-state.json");
         recover_replace(&state_path)?;
-        let state = if state_path.exists() {
+        let mut state = if state_path.exists() {
             read_state(&state_path)?
         } else {
             DurableControllerState::new(runtime_id.clone(), installation_quota)
         };
+        let normalized_profile_keys = state.normalize_profile_keys()?;
         state.validate()?;
         if state.runtime_id != runtime_id || state.installation_quota != installation_quota {
             return Err(HostControlError::invalid(
@@ -203,15 +280,16 @@ impl RuntimeControllerStore {
                 "runtime-controller journal exceeds its record bound",
             ));
         }
-        Ok((
-            Self {
-                root,
-                state_path,
-                journal,
-                _lock: lock,
-            },
-            state,
-        ))
+        let store = Self {
+            root,
+            state_path,
+            journal,
+            _lock: lock,
+        };
+        if normalized_profile_keys {
+            store.save(&state)?;
+        }
+        Ok((store, state))
     }
 
     pub fn save(&self, state: &DurableControllerState) -> Result<(), HostControlError> {

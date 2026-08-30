@@ -316,7 +316,7 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                 }
             };
         let response = match request {
-            DockerControllerAdminRequest::ImportPrimaryEnvironment {
+            DockerControllerAdminRequest::ImportEnvironment {
                 profile,
                 realization,
                 environment_generation,
@@ -327,7 +327,7 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                 let profile_id = profile.profile_id.clone();
                 let profile_generation = profile.generation;
                 let app_server_process_generation = readiness.app_server_process_generation;
-                match service.import_primary_environment(
+                match service.import_environment(
                     profile,
                     realization,
                     environment_generation,

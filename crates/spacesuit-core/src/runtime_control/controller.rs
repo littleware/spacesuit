@@ -32,10 +32,10 @@ impl RuntimeController {
         Ok(Self { store, state })
     }
 
-    pub fn register_imported_environment(
-        &mut self,
-        profile: RegisteredEnvironmentProfile,
-        environment: RuntimeEnvironmentRecord,
+    pub fn validate_imported_environment_registration(
+        &self,
+        profile: &RegisteredEnvironmentProfile,
+        environment: &RuntimeEnvironmentRecord,
     ) -> Result<(), HostControlError> {
         profile.validate()?;
         environment.validate()?;
@@ -53,15 +53,24 @@ impl RuntimeController {
                 > self.state.installation_quota.max_environments
             || profile.project_quota.max_running_environments
                 > self.state.installation_quota.max_running_environments
-            || !self.state.has_capacity_for_profile(&profile.project_id)
+            || !self.state.has_capacity_for_profile(&profile.profile_id)
         {
             return Err(HostControlError::invalid(
                 "runtime profile does not fit this controller registration",
             ));
         }
-        if let Some(current) = self.state.profiles.get(&profile.project_id)
-            && current != &profile
-            && (profile.profile_id != current.profile_id
+        if self.state.profiles.values().any(|current| {
+            current.profile_id != profile.profile_id
+                && current.project_id == profile.project_id
+                && current.project_quota != profile.project_quota
+        }) {
+            return Err(HostControlError::invalid(
+                "runtime profiles for one project must share one project quota",
+            ));
+        }
+        if let Some(current) = self.state.profiles.get(&profile.profile_id)
+            && current != profile
+            && (profile.project_id != current.project_id
                 || profile.backend_kind != current.backend_kind
                 || current
                     .generation
@@ -72,8 +81,17 @@ impl RuntimeController {
                 "runtime profile replacement is stale or changes immutable identity",
             ));
         }
+        if self.state.environments.values().any(|current| {
+            current.profile_id == profile.profile_id
+                && current.environment_id != environment.environment_id
+        }) {
+            return Err(HostControlError::invalid(
+                "runtime profile is already bound to another environment",
+            ));
+        }
         if let Some(current) = self.state.environments.get(&environment.environment_id) {
             if current.project_id != environment.project_id
+                || current.profile_id != environment.profile_id
                 || current.environment_generation != environment.environment_generation
                 || require_exact_ownership(&current.ownership, &environment.ownership).is_err()
             {
@@ -81,15 +99,50 @@ impl RuntimeController {
                     "imported runtime environment changes its retained identity",
                 ));
             }
-        } else if self.state.environments.len()
-            >= self.state.installation_quota.max_environments as usize
-        {
-            return Err(HostControlError::invalid(
-                "runtime environment does not fit this controller registration",
-            ));
+        } else {
+            let project_environments = self
+                .state
+                .environments
+                .values()
+                .filter(|current| current.project_id == profile.project_id)
+                .count();
+            if self.state.environments.len()
+                >= self.state.installation_quota.max_environments as usize
+                || project_environments >= profile.project_quota.max_environments as usize
+            {
+                return Err(HostControlError::invalid(
+                    "runtime environment does not fit this controller registration",
+                ));
+            }
         }
+        if environment.running {
+            let other_running = self.state.environments.values().filter(|current| {
+                current.environment_id != environment.environment_id && current.running
+            });
+            let installation_running = other_running.clone().count();
+            let project_running = other_running
+                .filter(|current| current.project_id == profile.project_id)
+                .count();
+            if installation_running
+                >= self.state.installation_quota.max_running_environments as usize
+                || project_running >= profile.project_quota.max_running_environments as usize
+            {
+                return Err(HostControlError::invalid(
+                    "running runtime environment does not fit this controller registration",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn register_imported_environment(
+        &mut self,
+        profile: RegisteredEnvironmentProfile,
+        environment: RuntimeEnvironmentRecord,
+    ) -> Result<(), HostControlError> {
+        self.validate_imported_environment_registration(&profile, &environment)?;
         let mut next = self.state.clone();
-        next.profiles.insert(profile.project_id.clone(), profile);
+        next.profiles.insert(profile.profile_id.clone(), profile);
         next.environments
             .insert(environment.environment_id.clone(), environment);
         self.store.save(&next)?;
@@ -98,8 +151,8 @@ impl RuntimeController {
     }
 
     #[must_use]
-    pub fn profile(&self, project_id: &Id) -> Option<&RegisteredEnvironmentProfile> {
-        self.state.profiles.get(project_id)
+    pub fn profile(&self, profile_id: &Id) -> Option<&RegisteredEnvironmentProfile> {
+        self.state.profiles.get(profile_id)
     }
 
     #[must_use]
@@ -303,7 +356,7 @@ impl RuntimeController {
             receipt.validate()?;
             return Ok(receipt);
         };
-        let Some(profile) = self.state.profiles.get(&recorded.project_id).cloned() else {
+        let Some(profile) = self.state.profiles.get(&recorded.profile_id).cloned() else {
             return validated_failure(
                 request,
                 RuntimeControllerError::new(RuntimeControllerErrorCode::Profile, false),
@@ -398,14 +451,29 @@ impl RuntimeController {
         let project_id = request.project_id.as_ref().ok_or_else(|| {
             RuntimeControllerError::new(RuntimeControllerErrorCode::Forbidden, false)
         })?;
-        let profile = self
+        let recorded = self
             .state
-            .profiles
-            .get(project_id)
-            .cloned()
-            .ok_or_else(|| {
-                RuntimeControllerError::new(RuntimeControllerErrorCode::Profile, false)
-            })?;
+            .environments
+            .get(&request.environment_id)
+            .cloned();
+        let profile = if let Some(environment) = &recorded {
+            self.state.profiles.get(&environment.profile_id).cloned()
+        } else {
+            None
+        };
+        let Some(profile) = profile else {
+            let code = if self
+                .state
+                .profiles
+                .values()
+                .any(|profile| &profile.project_id == project_id)
+            {
+                RuntimeControllerErrorCode::Ownership
+            } else {
+                RuntimeControllerErrorCode::Profile
+            };
+            return Err(RuntimeControllerError::new(code, false));
+        };
         if request.profile_generation != Some(profile.generation) {
             return Err(RuntimeControllerError::new(
                 RuntimeControllerErrorCode::Profile,
@@ -428,11 +496,6 @@ impl RuntimeController {
                 true,
             ));
         }
-        let recorded = self
-            .state
-            .environments
-            .get(&request.environment_id)
-            .cloned();
         match request.operation {
             RuntimeControllerOperation::LaunchRegisteredEnvironment => {
                 let environment = recorded.as_ref().ok_or_else(|| {
@@ -518,14 +581,21 @@ impl RuntimeController {
         let project_id = pending.request.project_id.as_ref().ok_or_else(|| {
             HostControlError::invalid("pending runtime mutation has no project identity")
         })?;
-        let Some(profile) = self.state.profiles.get(project_id).cloned() else {
-            return Ok(None);
-        };
         let recorded = self
             .state
             .environments
             .get(&pending.request.environment_id)
             .cloned();
+        let Some(profile) = recorded
+            .as_ref()
+            .and_then(|environment| self.state.profiles.get(&environment.profile_id))
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        if &profile.project_id != project_id {
+            return Ok(None);
+        }
         let observation =
             match backend.observe(&profile, &pending.request.environment_id, recorded.as_ref()) {
                 Ok(observation) => observation,
@@ -942,6 +1012,31 @@ mod tests {
         controller
     }
 
+    fn imported_environment(
+        profile: &RegisteredEnvironmentProfile,
+        environment_id: &str,
+    ) -> RuntimeEnvironmentRecord {
+        RuntimeEnvironmentRecord {
+            runtime_id: profile.runtime_id.clone(),
+            project_id: profile.project_id.clone(),
+            environment_id: id(environment_id),
+            profile_id: profile.profile_id.clone(),
+            profile_generation: profile.generation,
+            environment_generation: 1,
+            app_server_process_generation: 1,
+            running: false,
+            retained_workspace: true,
+            retained_codex_home: true,
+            ownership: ownership(environment_id),
+        }
+    }
+
+    fn launch_environment(environment_id: &str, key: &str) -> RuntimeControllerRequest {
+        let mut request = launch(key);
+        request.environment_id = id(environment_id);
+        request
+    }
+
     #[test]
     fn strict_request_shape_rejects_unknown_and_cross_operation_fields() {
         let mut value = serde_json::to_value(launch("key-1")).unwrap();
@@ -1024,6 +1119,87 @@ mod tests {
             Some(RuntimeControllerErrorCode::Ownership)
         );
         assert_eq!(backend.launches, 0);
+    }
+
+    #[test]
+    fn same_project_environments_use_distinct_profiles_and_enforce_project_quota() {
+        let directory = TestDirectory::new();
+        let mut controller = RuntimeController::open(
+            directory.path().join("controller"),
+            id("runtime-1"),
+            quota(),
+        )
+        .unwrap();
+        let mut first_profile = profile();
+        first_profile.project_quota = RuntimeControllerQuota {
+            max_environments: 2,
+            max_running_environments: 2,
+        };
+        let mut second_profile = first_profile.clone();
+        second_profile.profile_id = id("profile-2");
+        second_profile.realization_digest = Digest::of_text("realization-2");
+
+        controller
+            .register_imported_environment(
+                first_profile.clone(),
+                imported_environment(&first_profile, "environment-1"),
+            )
+            .unwrap();
+        controller
+            .register_imported_environment(
+                second_profile.clone(),
+                imported_environment(&second_profile, "environment-2"),
+            )
+            .unwrap();
+        assert_eq!(
+            controller
+                .environment(&id("environment-1"))
+                .unwrap()
+                .profile_id,
+            first_profile.profile_id
+        );
+        assert_eq!(
+            controller
+                .environment(&id("environment-2"))
+                .unwrap()
+                .profile_id,
+            second_profile.profile_id
+        );
+
+        let mut third_profile = first_profile.clone();
+        third_profile.profile_id = id("profile-3");
+        third_profile.realization_digest = Digest::of_text("realization-3");
+        assert!(
+            controller
+                .register_imported_environment(
+                    third_profile.clone(),
+                    imported_environment(&third_profile, "environment-3"),
+                )
+                .is_err()
+        );
+
+        let mut backend = FakeBackend::default();
+        assert_eq!(
+            controller
+                .handle(
+                    launch_environment("environment-1", "launch-environment-1"),
+                    &mut backend,
+                )
+                .unwrap()
+                .outcome,
+            RuntimeControllerOutcome::Launched
+        );
+        assert_eq!(
+            controller
+                .handle(
+                    launch_environment("environment-2", "launch-environment-2"),
+                    &mut backend,
+                )
+                .unwrap()
+                .outcome,
+            RuntimeControllerOutcome::Launched
+        );
+        assert_eq!(backend.launches, 2);
     }
 
     #[test]
@@ -1132,6 +1308,29 @@ mod tests {
         fs::rename(&state, root.join("controller-state.json.previous")).unwrap();
         fs::write(root.join("controller-state.json.new"), b"partial").unwrap();
         let recovered = RuntimeController::open(root, id("runtime-1"), quota()).unwrap();
-        assert!(recovered.profile(&id("project-1")).is_some());
+        assert!(recovered.profile(&id("profile-1")).is_some());
+    }
+
+    #[test]
+    fn existing_project_keyed_profile_state_is_normalized_without_data_loss() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("controller");
+        let controller = controller(&directory);
+        drop(controller);
+
+        let state_path = root.join("controller-state.json");
+        let mut state: serde_json::Value =
+            serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+        let profiles = state["profiles"].as_object_mut().unwrap();
+        let stored = profiles.remove("profile-1").unwrap();
+        profiles.insert("project-1".to_owned(), stored);
+        fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+
+        let recovered = RuntimeController::open(root, id("runtime-1"), quota()).unwrap();
+        assert!(recovered.profile(&id("profile-1")).is_some());
+        drop(recovered);
+        let normalized: serde_json::Value =
+            serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+        assert!(normalized["profiles"].get("profile-1").is_some());
     }
 }
