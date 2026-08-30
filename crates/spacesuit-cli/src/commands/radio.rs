@@ -18,8 +18,8 @@ use spacesuit_core::{
 use spacesuit_provider_docker::{
     AppServerProcess, CodexRuntimeIdentity, DOCKER_RUNTIME_BACKEND_KIND,
     DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,
-    DockerControllerAdminResponse, DockerDesktopSshReady, DockerHostArchitecture,
-    DockerRadioHubStatus, DockerRadioSystem, DockerRuntimeRealization,
+    DockerControllerAdminResponse, DockerDesktopSshReady, DockerEnvironmentReadinessRegistration,
+    DockerHostArchitecture, DockerRadioHubStatus, DockerRadioSystem, DockerRuntimeRealization,
 };
 use spacesuit_radio::{
     DriverArchitecture, HubAdminResponse, HubAdminResult, HubEnvironmentRoute,
@@ -413,6 +413,9 @@ pub(crate) fn register_remote_lifecycle_profile(
     credential: &RadioEnvironmentCredential,
     project_id: &str,
     active: &runtime::ActiveDockerEnvironment,
+    process: &AppServerProcess,
+    desktop_authorized_public_key: &[u8],
+    ssh: &DockerDesktopSshReady,
 ) -> Result<(), CommandError> {
     if !active.environment_instance_id().is_primary() {
         return Ok(());
@@ -484,20 +487,30 @@ pub(crate) fn register_remote_lifecycle_profile(
             max_running_environments: 1,
         },
     };
+    let readiness = DockerEnvironmentReadinessRegistration::new(
+        process,
+        ssh,
+        desktop_authorized_public_key,
+        &credential.public_key,
+    )?;
+    let app_server_process_generation = readiness.app_server_process_generation;
     let response =
         system.controller_admin(&DockerControllerAdminRequest::ImportPrimaryEnvironment {
             profile,
             realization,
             environment_generation: active.environment_generation(),
             approved_ref: None,
+            readiness,
             resources: Box::new(active.resources.clone()),
         })?;
     match response {
         DockerControllerAdminResponse::Registered {
             profile_id,
             profile_generation,
+            app_server_process_generation: registered_process_generation,
         } if profile_id == core_profile_id
-            && profile_generation == hub_profile.profile_generation => {}
+            && profile_generation == hub_profile.profile_generation
+            && registered_process_generation == app_server_process_generation => {}
         DockerControllerAdminResponse::Registered { .. }
         | DockerControllerAdminResponse::Failed { .. } => {
             return Err(HostControlError::backend_failure(false).into());

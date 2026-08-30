@@ -328,7 +328,16 @@ pub(crate) fn activate_prepared_project(
                     &ready,
                     active.environment_instance_id().is_primary(),
                 ),
-                || radio::register_remote_lifecycle_profile(&credential, &project, &active),
+                || {
+                    radio::register_remote_lifecycle_profile(
+                        &credential,
+                        &project,
+                        &active,
+                        &process,
+                        identity.public_key(),
+                        &ready,
+                    )
+                },
             )
         }
     };

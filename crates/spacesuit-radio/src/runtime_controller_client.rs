@@ -1,5 +1,7 @@
 use std::{fmt, path::PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 #[cfg(any(unix, test))]
 use spacesuit_core::runtime_control::{
     RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerControlFailure,
@@ -20,7 +22,8 @@ use spacesuit_core::runtime_control::{
 pub const DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET: &str =
     "/run/spacesuit/runtime-controller/control.sock";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum RuntimeControllerClientErrorCode {
     Configuration,
     Unavailable,
@@ -250,6 +253,7 @@ mod tests {
             project_id: Some(id("project-1")),
             environment_id: id("env-project-1"),
             environment_generation: Some(1),
+            app_server_process_generation: Some(1),
             running: Some(true),
             retained_workspace: Some(true),
             retained_codex_home: Some(true),

@@ -321,20 +321,24 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                 realization,
                 environment_generation,
                 approved_ref,
+                readiness,
                 resources,
             } => {
                 let profile_id = profile.profile_id.clone();
                 let profile_generation = profile.generation;
+                let app_server_process_generation = readiness.app_server_process_generation;
                 match service.import_primary_environment(
                     profile,
                     realization,
                     environment_generation,
                     approved_ref,
+                    readiness,
                     *resources,
                 ) {
                     Ok(()) => DockerControllerAdminResponse::Registered {
                         profile_id,
                         profile_generation,
+                        app_server_process_generation,
                     },
                     Err(error) => DockerControllerAdminResponse::Failed {
                         failure: classify_error(&error),

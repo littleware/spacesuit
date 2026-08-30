@@ -292,6 +292,7 @@ impl RuntimeController {
                 project_id: None,
                 environment_id: request.environment_id.clone(),
                 environment_generation: None,
+                app_server_process_generation: None,
                 running: Some(false),
                 retained_workspace: None,
                 retained_codex_home: None,
@@ -327,6 +328,7 @@ impl RuntimeController {
         };
         let RuntimeEnvironmentObservation::Present {
             environment_generation,
+            app_server_process_generation,
             running,
             retained_workspace,
             retained_codex_home,
@@ -347,6 +349,7 @@ impl RuntimeController {
             );
         }
         let mut observed = recorded;
+        observed.app_server_process_generation = app_server_process_generation;
         observed.running = running;
         observed.retained_workspace = retained_workspace;
         observed.retained_codex_home = retained_codex_home;
@@ -370,6 +373,7 @@ impl RuntimeController {
             project_id: Some(observed.project_id),
             environment_id: request.environment_id.clone(),
             environment_generation: Some(environment_generation),
+            app_server_process_generation: Some(app_server_process_generation),
             running: Some(running),
             retained_workspace: Some(retained_workspace),
             retained_codex_home: Some(retained_codex_home),
@@ -603,6 +607,7 @@ fn evaluate_mutation(
 ) -> Result<(RuntimeControllerReceipt, RuntimeEnvironmentRecord), RuntimeControllerError> {
     let RuntimeEnvironmentObservation::Present {
         environment_generation,
+        app_server_process_generation,
         running,
         retained_workspace,
         retained_codex_home,
@@ -642,7 +647,10 @@ fn evaluate_mutation(
     }
     let outcome = match request.operation {
         RuntimeControllerOperation::LaunchRegisteredEnvironment
-            if running && retained_workspace && retained_codex_home =>
+            if app_server_process_generation > 0
+                && running
+                && retained_workspace
+                && retained_codex_home =>
         {
             RuntimeControllerOutcome::Launched
         }
@@ -656,6 +664,7 @@ fn evaluate_mutation(
         }
         RuntimeControllerOperation::RestartEnvironment
             if request.expected_environment_generation == Some(environment_generation)
+                && app_server_process_generation > 0
                 && running
                 && retained_workspace
                 && retained_codex_home =>
@@ -676,6 +685,7 @@ fn evaluate_mutation(
         profile_id: profile.profile_id.clone(),
         profile_generation: profile.generation,
         environment_generation,
+        app_server_process_generation,
         running,
         retained_workspace,
         retained_codex_home,
@@ -692,6 +702,7 @@ fn evaluate_mutation(
         project_id: request.project_id.clone(),
         environment_id: request.environment_id.clone(),
         environment_generation: Some(environment_generation),
+        app_server_process_generation: Some(app_server_process_generation),
         running: Some(running),
         retained_workspace: Some(retained_workspace),
         retained_codex_home: Some(retained_codex_home),
@@ -770,6 +781,7 @@ mod tests {
             self.launches += 1;
             self.observation = Some(RuntimeEnvironmentObservation::Present {
                 environment_generation: recorded.environment_generation,
+                app_server_process_generation: 1,
                 running: true,
                 retained_workspace: true,
                 retained_codex_home: true,
@@ -794,6 +806,7 @@ mod tests {
             self.stops += 1;
             self.observation = Some(RuntimeEnvironmentObservation::Present {
                 environment_generation: recorded.environment_generation,
+                app_server_process_generation: recorded.app_server_process_generation,
                 running: false,
                 retained_workspace: true,
                 retained_codex_home: true,
@@ -811,6 +824,7 @@ mod tests {
             self.restarts += 1;
             self.observation = Some(RuntimeEnvironmentObservation::Present {
                 environment_generation: recorded.environment_generation,
+                app_server_process_generation: recorded.app_server_process_generation,
                 running: true,
                 retained_workspace: true,
                 retained_codex_home: true,
@@ -846,6 +860,7 @@ mod tests {
     ) -> RuntimeEnvironmentObservation {
         RuntimeEnvironmentObservation::Present {
             environment_generation: generation,
+            app_server_process_generation: 1,
             running,
             retained_workspace: true,
             retained_codex_home: true,
@@ -916,6 +931,7 @@ mod tests {
                     profile_id: profile.profile_id.clone(),
                     profile_generation: profile.generation,
                     environment_generation: 1,
+                    app_server_process_generation: 1,
                     running: false,
                     retained_workspace: true,
                     retained_codex_home: true,

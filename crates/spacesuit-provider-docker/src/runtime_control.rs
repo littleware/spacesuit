@@ -11,23 +11,24 @@ use spacesuit_core::{
     configuration::Digest,
     host_control::{HostControlError, Id, require_exact_ownership},
     runtime_control::{
-        RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeController,
-        RuntimeControllerControlFailure, RuntimeControllerOperation, RuntimeControllerQuota,
-        RuntimeControllerReceipt, RuntimeControllerRequest, RuntimeEnvironmentObservation,
-        RuntimeEnvironmentRecord,
+        RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
+        RuntimeBackendFailure, RuntimeController, RuntimeControllerControlFailure,
+        RuntimeControllerOperation, RuntimeControllerQuota, RuntimeControllerReceipt,
+        RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
     },
     workspace::{WorkspaceRef, WorkspaceRefKind},
 };
 
 use crate::{
-    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse, DockerResourceSet,
-    DockerTarget,
+    AppServerProcess, AppServerRequest, DockerDesktopSshEndpoint, DockerDesktopSshReady,
+    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse,
+    DockerNetworkAccess, DockerResourceSet, DockerTarget, provider::normalize_ed25519_public_key,
 };
 
 pub const DOCKER_RUNTIME_BACKEND_KIND: &str = "docker-v1";
 pub const DOCKER_RUNTIME_REALIZATION_VERSION: &str = "1.0.0";
 
-const BACKEND_STATE_VERSION: &str = "1.0.0";
+const BACKEND_STATE_VERSION: &str = "2.0.0";
 const MAX_BACKEND_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_REALIZATIONS: usize = 256;
 const MAX_ENVIRONMENTS: usize = 4_096;
@@ -126,12 +127,150 @@ impl DockerRuntimeRealization {
     }
 }
 
+/// Public, non-secret identities needed to restore one registered
+/// environment's exact app-server and SSH readiness. The host private key
+/// remains in retained CODEX_HOME and neither process IDs nor commands are
+/// recorded here.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerEnvironmentReadinessRegistration {
+    pub app_server_instance_id: Id,
+    pub app_server_process_generation: u64,
+    pub app_server_runtime_digest: Digest,
+    pub ssh_endpoint: DockerDesktopSshEndpoint,
+    pub ssh_host_public_key: String,
+    pub desktop_authorized_public_key: String,
+    pub radio_authorized_public_key: String,
+}
+
+impl DockerEnvironmentReadinessRegistration {
+    pub fn new(
+        process: &AppServerProcess,
+        ssh: &DockerDesktopSshReady,
+        desktop_authorized_public_key: &[u8],
+        radio_authorized_public_key: &[u8],
+    ) -> Result<Self, HostControlError> {
+        let desktop_authorized_public_key =
+            normalize_ed25519_public_key(desktop_authorized_public_key).ok_or_else(|| {
+                HostControlError::invalid("desktop SSH public key is not an exact Ed25519 key")
+            })?;
+        let radio_authorized_public_key = normalize_ed25519_public_key(radio_authorized_public_key)
+            .ok_or_else(|| {
+                HostControlError::invalid("Radio SSH public key is not an exact Ed25519 key")
+            })?;
+        let registration = Self {
+            app_server_instance_id: process.app_server_instance_id.clone(),
+            app_server_process_generation: process.process_generation,
+            app_server_runtime_digest: process.runtime_digest.clone(),
+            ssh_endpoint: ssh.endpoint.clone(),
+            ssh_host_public_key: ssh.host_public_key.clone(),
+            desktop_authorized_public_key,
+            radio_authorized_public_key,
+        };
+        if !process.running {
+            return Err(HostControlError::invalid(
+                "readiness registration requires an observed running app-server",
+            ));
+        }
+        registration.validate()?;
+        Ok(registration)
+    }
+
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        let host_address_is_loopback = self
+            .ssh_endpoint
+            .host_address
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback());
+        let exact_host_key = normalize_ed25519_public_key(self.ssh_host_public_key.as_bytes())
+            .as_deref()
+            == Some(self.ssh_host_public_key.as_str());
+        let exact_desktop_key =
+            normalize_ed25519_public_key(self.desktop_authorized_public_key.as_bytes()).as_deref()
+                == Some(self.desktop_authorized_public_key.as_str());
+        let exact_radio_key =
+            normalize_ed25519_public_key(self.radio_authorized_public_key.as_bytes()).as_deref()
+                == Some(self.radio_authorized_public_key.as_str());
+        if self.app_server_process_generation == 0
+            || self.ssh_endpoint.host_port == 0
+            || !host_address_is_loopback
+            || !exact_host_key
+            || !exact_desktop_key
+            || !exact_radio_key
+            || self.desktop_authorized_public_key == self.radio_authorized_public_key
+            || self.ssh_host_public_key == self.desktop_authorized_public_key
+            || self.ssh_host_public_key == self.radio_authorized_public_key
+        {
+            return Err(HostControlError::invalid(
+                "Docker environment readiness registration is invalid",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_for_resources(
+        &self,
+        resources: &DockerResourceSet,
+    ) -> Result<(), HostControlError> {
+        self.validate()?;
+        if self.ssh_endpoint.runtime_user != resources.runtime_user
+            || resources.network_access != DockerNetworkAccess::Unrestricted
+            || resources.network_name.is_some()
+            || resources.network_ownership.is_some()
+        {
+            return Err(HostControlError::invalid(
+                "Docker lifecycle readiness excludes strong-network resources until Phase 8",
+            ));
+        }
+        Ok(())
+    }
+
+    fn app_server_request(
+        &self,
+        resources: DockerResourceSet,
+        process_generation: u64,
+    ) -> Result<AppServerRequest, HostControlError> {
+        AppServerRequest::new(
+            resources,
+            self.app_server_instance_id.clone(),
+            process_generation,
+            self.app_server_runtime_digest.clone(),
+        )
+    }
+
+    fn matches_process(
+        &self,
+        resources: &DockerResourceSet,
+        process: &AppServerProcess,
+        process_generation: u64,
+    ) -> bool {
+        process.running && self.matches_process_identity(resources, process, process_generation)
+    }
+
+    fn matches_process_identity(
+        &self,
+        resources: &DockerResourceSet,
+        process: &AppServerProcess,
+        process_generation: u64,
+    ) -> bool {
+        process.app_server_instance_id == self.app_server_instance_id
+            && process.process_generation == process_generation
+            && process.primary_container_id == resources.container_ownership.resource_id
+            && process.runtime_digest == self.app_server_runtime_digest
+    }
+
+    fn matches_ssh(&self, ssh: &DockerDesktopSshReady) -> bool {
+        ssh.endpoint == self.ssh_endpoint && ssh.host_public_key == self.ssh_host_public_key
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DockerEnvironmentState {
     realization_digest: Digest,
     environment_generation: u64,
     approved_ref: Option<String>,
+    readiness: DockerEnvironmentReadinessRegistration,
     resources: DockerResourceSet,
 }
 
@@ -142,6 +281,7 @@ struct PendingDockerMutation {
     creation_nonce: Id,
     realization_digest: Digest,
     environment_generation: u64,
+    target_app_server_process_generation: u64,
     approved_ref: Option<String>,
     prior: Option<DockerResourceSet>,
     resources: Option<DockerResourceSet>,
@@ -194,6 +334,7 @@ impl DockerRuntimeBackendState {
                 HostControlError::invalid("pending Docker runtime request is invalid")
             })?;
             let realization = self.realizations.get(&pending.realization_digest);
+            let registered = self.environments.get(&pending.request.environment_id);
             let operation_shape = match pending.request.operation {
                 RuntimeControllerOperation::LaunchRegisteredEnvironment => pending.prior.is_some(),
                 RuntimeControllerOperation::RestartEnvironment => {
@@ -214,6 +355,16 @@ impl DockerRuntimeBackendState {
             };
             if pending.request.environment_id.as_str().is_empty()
                 || pending.environment_generation == 0
+                || pending.target_app_server_process_generation == 0
+                || registered.is_none_or(|environment| {
+                    environment.environment_generation != pending.environment_generation
+                        || environment.realization_digest != pending.realization_digest
+                        || environment
+                            .readiness
+                            .app_server_process_generation
+                            .checked_add(1)
+                            != Some(pending.target_app_server_process_generation)
+                })
                 || realization.is_none_or(|realization| {
                     pending.request.runtime_id != realization.runtime_id
                         || pending.request.project_id.as_ref() != Some(&realization.project_id)
@@ -253,6 +404,7 @@ fn validate_environment_state(
 ) -> Result<(), HostControlError> {
     let resources = &environment.resources;
     let realization = state.realizations.get(&environment.realization_digest);
+    environment.readiness.validate_for_resources(resources)?;
     if environment.environment_generation == 0
         || environment_id != &resources.environment_id
         || resources.target_fingerprint != *state.target.fingerprint()
@@ -348,6 +500,14 @@ trait DockerLifecycle: Send {
         &mut self,
         request: ProviderRequest<DockerFoundationRequest>,
     ) -> Result<ProviderResponse<DockerFoundationResponse>, ProviderFailure>;
+
+    fn restore_environment_ssh(
+        &mut self,
+        resources: &DockerResourceSet,
+        process: &AppServerProcess,
+        readiness: &DockerEnvironmentReadinessRegistration,
+        environment_generation: u64,
+    ) -> Result<DockerDesktopSshReady, ProviderFailure>;
 }
 
 impl DockerLifecycle for DockerFoundationProvider {
@@ -356,6 +516,24 @@ impl DockerLifecycle for DockerFoundationProvider {
         request: ProviderRequest<DockerFoundationRequest>,
     ) -> Result<ProviderResponse<DockerFoundationResponse>, ProviderFailure> {
         Provider::invoke(self, request)
+    }
+
+    fn restore_environment_ssh(
+        &mut self,
+        resources: &DockerResourceSet,
+        process: &AppServerProcess,
+        readiness: &DockerEnvironmentReadinessRegistration,
+        environment_generation: u64,
+    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+        DockerFoundationProvider::restore_environment_ssh(
+            self,
+            resources,
+            process,
+            readiness.desktop_authorized_public_key.as_bytes(),
+            readiness.radio_authorized_public_key.as_bytes(),
+            environment_generation,
+            &readiness.ssh_host_public_key,
+        )
     }
 }
 
@@ -412,9 +590,11 @@ impl DockerRuntimeBackend {
         realization: DockerRuntimeRealization,
         environment_generation: u64,
         approved_ref: Option<String>,
+        readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
         realization.validate_for(profile, &self.state.target)?;
+        readiness.validate_for_resources(&resources)?;
         let digest = realization.digest()?;
         if self.state.pending.is_some()
             || environment_generation == 0
@@ -442,6 +622,22 @@ impl DockerRuntimeBackend {
                 "Docker primary environment observation does not match its registration",
             ));
         }
+        readiness.validate_for_resources(&observed)?;
+        if observed.running {
+            self.inspect_registered_app_server(
+                &request,
+                &observed,
+                &readiness,
+                readiness.app_server_process_generation,
+            )
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+            .ok_or_else(|| {
+                HostControlError::invalid(
+                    "running Docker registration lacks its exact app-server readiness",
+                )
+            })?;
+        }
+        let app_server_process_generation = readiness.app_server_process_generation;
         if !self.state.realizations.contains_key(&digest)
             && self.state.realizations.len() >= MAX_REALIZATIONS
         {
@@ -451,6 +647,7 @@ impl DockerRuntimeBackend {
         }
         if let Some(current) = self.state.environments.get(&observed.environment_id) {
             if current.environment_generation != environment_generation
+                || current.readiness != readiness
                 || require_exact_ownership(
                     &current.resources.container_ownership,
                     &observed.container_ownership,
@@ -470,6 +667,7 @@ impl DockerRuntimeBackend {
             realization_digest: digest.clone(),
             environment_generation,
             approved_ref,
+            readiness,
             resources: observed,
         };
         let mut next = self.state.clone();
@@ -487,6 +685,7 @@ impl DockerRuntimeBackend {
             profile_id: profile.profile_id.clone(),
             profile_generation: profile.generation,
             environment_generation,
+            app_server_process_generation,
             running: environment.resources.running,
             retained_workspace: true,
             retained_codex_home: true,
@@ -532,18 +731,30 @@ impl DockerRuntimeBackend {
     fn finish_pending(
         &mut self,
         resources: DockerResourceSet,
+        app_server_process_generation: u64,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
         let pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
+        let mut readiness = self
+            .state
+            .environments
+            .get(&pending.request.environment_id)
+            .map(|environment| environment.readiness.clone())
+            .ok_or_else(definitive_failure)?;
         let environment_generation = match pending.request.operation {
             RuntimeControllerOperation::LaunchRegisteredEnvironment
             | RuntimeControllerOperation::RestartEnvironment => pending.environment_generation,
             RuntimeControllerOperation::ObserveEnvironment
             | RuntimeControllerOperation::StopEnvironment => return Err(definitive_failure()),
         };
+        if app_server_process_generation != pending.target_app_server_process_generation {
+            return Err(definitive_failure());
+        }
+        readiness.app_server_process_generation = pending.target_app_server_process_generation;
         let environment = DockerEnvironmentState {
             realization_digest: pending.realization_digest,
             environment_generation,
             approved_ref: pending.approved_ref,
+            readiness,
             resources,
         };
         let mut next = self.state.clone();
@@ -552,7 +763,7 @@ impl DockerRuntimeBackend {
         next.pending = None;
         self.store.save(&next).map_err(|_| uncertain_failure())?;
         self.state = next;
-        Ok(observation(&environment))
+        Ok(observation(&environment, app_server_process_generation))
     }
 
     fn provider_request(
@@ -618,12 +829,86 @@ impl DockerRuntimeBackend {
         }
     }
 
+    fn inspect_registered_app_server(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        resources: &DockerResourceSet,
+        readiness: &DockerEnvironmentReadinessRegistration,
+        process_generation: u64,
+    ) -> Result<Option<AppServerProcess>, RuntimeBackendFailure> {
+        let app_server_request = readiness
+            .app_server_request(resources.clone(), process_generation)
+            .map_err(|_| definitive_failure())?;
+        match self.provider_request(
+            request,
+            DockerFoundationRequest::InspectAppServer(app_server_request),
+        )? {
+            DockerFoundationResponse::AppServer(process)
+                if readiness.matches_process_identity(resources, &process, process_generation) =>
+            {
+                Ok(process.running.then_some(process))
+            }
+            _ => Err(definitive_failure()),
+        }
+    }
+
+    fn restore_registered_readiness(
+        &mut self,
+        request: &RuntimeControllerRequest,
+        resources: &DockerResourceSet,
+        readiness: &DockerEnvironmentReadinessRegistration,
+        environment_generation: u64,
+        process_generation: u64,
+    ) -> Result<u64, RuntimeBackendFailure> {
+        readiness
+            .validate_for_resources(resources)
+            .map_err(|_| definitive_failure())?;
+        let process = match self.inspect_registered_app_server(
+            request,
+            resources,
+            readiness,
+            process_generation,
+        )? {
+            Some(process) => process,
+            None => {
+                let app_server_request = readiness
+                    .app_server_request(resources.clone(), process_generation)
+                    .map_err(|_| definitive_failure())?;
+                match self.provider_request(
+                    request,
+                    DockerFoundationRequest::StartAppServer(app_server_request),
+                )? {
+                    DockerFoundationResponse::AppServer(process)
+                        if readiness.matches_process(resources, &process, process_generation) =>
+                    {
+                        process
+                    }
+                    _ => return Err(uncertain_failure()),
+                }
+            }
+        };
+        let ssh = self
+            .provider
+            .restore_environment_ssh(resources, &process, readiness, environment_generation)
+            .map_err(|_| uncertain_failure())?;
+        if !readiness.matches_ssh(&ssh) {
+            return Err(uncertain_failure());
+        }
+        Ok(process.process_generation)
+    }
+
     fn ensure_pending(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
         let pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
         let realization = self.realization(profile)?;
+        let readiness = self
+            .state
+            .environments
+            .get(&pending.request.environment_id)
+            .map(|environment| environment.readiness.clone())
+            .ok_or_else(definitive_failure)?;
         let resources = if let Some(resources) = pending.resources {
             self.inspect(&pending.request, resources)?
         } else {
@@ -653,7 +938,28 @@ impl DockerRuntimeBackend {
             self.start(&pending.request, resources)
                 .map_err(|_| uncertain_failure())?
         };
-        self.finish_pending(resources)
+        if self
+            .state
+            .pending
+            .as_ref()
+            .and_then(|pending| pending.resources.as_ref())
+            != Some(&resources)
+        {
+            let mut updated = self.state.pending.clone().ok_or_else(definitive_failure)?;
+            updated.resources = Some(resources.clone());
+            self.save_pending(updated)
+                .map_err(|_| uncertain_failure())?;
+        }
+        let app_server_process_generation = self
+            .restore_registered_readiness(
+                &pending.request,
+                &resources,
+                &readiness,
+                pending.environment_generation,
+                pending.target_app_server_process_generation,
+            )
+            .map_err(|_| uncertain_failure())?;
+        self.finish_pending(resources, app_server_process_generation)
     }
 }
 
@@ -689,13 +995,22 @@ impl RuntimeBackend for DockerRuntimeBackend {
         };
         let request = observation_request(profile, environment_id)?;
         let resources = self.inspect(&request, environment.resources)?;
+        if resources.running {
+            let _ = self.inspect_registered_app_server(
+                &request,
+                &resources,
+                &environment.readiness,
+                environment.readiness.app_server_process_generation,
+            )?;
+        }
+        let app_server_process_generation = environment.readiness.app_server_process_generation;
         let mut next = self.state.clone();
         let updated = next
             .environments
             .get_mut(environment_id)
             .ok_or_else(definitive_failure)?;
         updated.resources = resources;
-        let observation = observation(updated);
+        let observation = observation(updated, app_server_process_generation);
         self.store.save(&next).map_err(|_| unavailable_failure())?;
         self.state = next;
         Ok(observation)
@@ -717,6 +1032,10 @@ impl RuntimeBackend for DockerRuntimeBackend {
             .get(&request.environment_id)
             .cloned()
             .ok_or_else(definitive_failure)?;
+        environment
+            .readiness
+            .validate_for_resources(&environment.resources)
+            .map_err(|_| definitive_failure())?;
         if environment.environment_generation != recorded.environment_generation
             || environment.realization_digest != profile.realization_digest
             || require_exact_ownership(
@@ -727,11 +1046,17 @@ impl RuntimeBackend for DockerRuntimeBackend {
         {
             return Err(definitive_failure());
         }
+        let target_app_server_process_generation = environment
+            .readiness
+            .app_server_process_generation
+            .checked_add(1)
+            .ok_or_else(definitive_failure)?;
         self.save_pending(PendingDockerMutation {
             request: request.clone(),
             creation_nonce: environment.resources.creation_nonce.clone(),
             realization_digest: profile.realization_digest.clone(),
             environment_generation: environment.environment_generation,
+            target_app_server_process_generation,
             approved_ref: environment.approved_ref,
             prior: Some(environment.resources),
             resources: None,
@@ -771,7 +1096,8 @@ impl RuntimeBackend for DockerRuntimeBackend {
             .get_mut(&request.environment_id)
             .ok_or_else(definitive_failure)?;
         updated.resources = resources;
-        let observation = observation(updated);
+        let app_server_process_generation = updated.readiness.app_server_process_generation;
+        let observation = observation(updated, app_server_process_generation);
         self.store.save(&next).map_err(|_| uncertain_failure())?;
         self.state = next;
         Ok(observation)
@@ -793,6 +1119,10 @@ impl RuntimeBackend for DockerRuntimeBackend {
             .get(&request.environment_id)
             .cloned()
             .ok_or_else(definitive_failure)?;
+        environment
+            .readiness
+            .validate_for_resources(&environment.resources)
+            .map_err(|_| definitive_failure())?;
         if environment.environment_generation != recorded.environment_generation
             || environment.resources.container_ownership != recorded.ownership
             || environment.realization_digest != profile.realization_digest
@@ -803,11 +1133,17 @@ impl RuntimeBackend for DockerRuntimeBackend {
         {
             return Err(definitive_failure());
         }
+        let target_app_server_process_generation = environment
+            .readiness
+            .app_server_process_generation
+            .checked_add(1)
+            .ok_or_else(definitive_failure)?;
         self.save_pending(PendingDockerMutation {
             request: request.clone(),
             creation_nonce: environment.resources.creation_nonce.clone(),
             realization_digest: profile.realization_digest.clone(),
             environment_generation: environment.environment_generation,
+            target_app_server_process_generation,
             approved_ref: environment.approved_ref,
             prior: Some(environment.resources),
             resources: None,
@@ -864,6 +1200,7 @@ impl DockerRuntimeControllerService {
         realization: DockerRuntimeRealization,
         environment_generation: u64,
         approved_ref: Option<String>,
+        readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<(), HostControlError> {
         let environment = self.backend.import_primary_environment(
@@ -871,6 +1208,7 @@ impl DockerRuntimeControllerService {
             realization,
             environment_generation,
             approved_ref,
+            readiness,
             resources,
         )?;
         self.controller
@@ -894,6 +1232,7 @@ pub enum DockerControllerAdminRequest {
         environment_generation: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         approved_ref: Option<String>,
+        readiness: DockerEnvironmentReadinessRegistration,
         resources: Box<DockerResourceSet>,
     },
 }
@@ -904,15 +1243,20 @@ pub enum DockerControllerAdminResponse {
     Registered {
         profile_id: Id,
         profile_generation: u64,
+        app_server_process_generation: u64,
     },
     Failed {
         failure: RuntimeControllerControlFailure,
     },
 }
 
-fn observation(environment: &DockerEnvironmentState) -> RuntimeEnvironmentObservation {
+fn observation(
+    environment: &DockerEnvironmentState,
+    app_server_process_generation: u64,
+) -> RuntimeEnvironmentObservation {
     RuntimeEnvironmentObservation::Present {
         environment_generation: environment.environment_generation,
+        app_server_process_generation,
         running: environment.resources.running,
         retained_workspace: true,
         retained_codex_home: true,
@@ -931,7 +1275,7 @@ fn observation_request(
     }))
     .map_err(|_| definitive_failure())?;
     Ok(RuntimeControllerRequest {
-        contract_version: "1.0.0".to_owned(),
+        contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
         operation: RuntimeControllerOperation::ObserveEnvironment,
         runtime_id: profile.runtime_id.clone(),
         project_id: None,
@@ -1104,6 +1448,7 @@ mod tests {
         sync::{Arc, Mutex},
     };
 
+    use base64::{Engine as _, engine::general_purpose};
     use spacesuit_core::{
         environment::ResourceLimits,
         host_control::OwnershipProof,
@@ -1149,7 +1494,7 @@ mod tests {
     ) -> RegisteredEnvironmentProfile {
         let realization = realization(target, resources);
         RegisteredEnvironmentProfile {
-            contract_version: "1.0.0".to_owned(),
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             profile_id: realization.profile_id.clone(),
             runtime_id: Id::new("runtime-1").unwrap(),
             project_id: Id::new("project-1").unwrap(),
@@ -1323,7 +1668,9 @@ mod tests {
     struct FakeDockerState {
         calls: Vec<&'static str>,
         current: Option<DockerResourceSet>,
+        app_server: Option<AppServerProcess>,
         fail_next_inspect: bool,
+        fail_next_ssh: bool,
     }
 
     struct FakeDockerLifecycle {
@@ -1367,7 +1714,23 @@ mod tests {
                     assert_eq!(state.current.as_ref(), Some(&recorded));
                     recorded.running = false;
                     state.current = Some(recorded.clone());
+                    state.app_server = None;
                     DockerFoundationResponse::Workspace(Box::new(recorded))
+                }
+                DockerFoundationRequest::InspectAppServer(request) => {
+                    state.calls.push("inspect-app");
+                    if let Some(process) = &state.app_server {
+                        DockerFoundationResponse::AppServer(process.clone())
+                    } else {
+                        DockerFoundationResponse::AppServer(fake_app_server(&request, false))
+                    }
+                }
+                DockerFoundationRequest::StartAppServer(request) => {
+                    state.calls.push("start-app");
+                    assert_eq!(state.current.as_ref(), Some(&request.resources));
+                    let process = fake_app_server(&request, true);
+                    state.app_server = Some(process.clone());
+                    DockerFoundationResponse::AppServer(process)
                 }
                 _ => panic!("runtime backend emitted an unapproved Docker operation"),
             };
@@ -1378,6 +1741,45 @@ mod tests {
                 receipt_digest: Some(Digest::of_text("fake-docker-receipt")),
                 payload,
             })
+        }
+
+        fn restore_environment_ssh(
+            &mut self,
+            resources: &DockerResourceSet,
+            process: &AppServerProcess,
+            readiness: &DockerEnvironmentReadinessRegistration,
+            _environment_generation: u64,
+        ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("restore-ssh");
+            assert_eq!(state.current.as_ref(), Some(resources));
+            assert_eq!(state.app_server.as_ref(), Some(process));
+            if state.fail_next_ssh {
+                state.fail_next_ssh = false;
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: true,
+                });
+            }
+            Ok(DockerDesktopSshReady {
+                endpoint: readiness.ssh_endpoint.clone(),
+                host_public_key: readiness.ssh_host_public_key.clone(),
+            })
+        }
+    }
+
+    fn fake_app_server(request: &AppServerRequest, running: bool) -> AppServerProcess {
+        AppServerProcess {
+            app_server_instance_id: request.instance_id.clone(),
+            process_generation: request.process_generation,
+            primary_container_id: request.resources.container_ownership.resource_id.clone(),
+            socket_path: format!(
+                "/run/spacesuit/app-server/fake-{}.sock",
+                request.process_generation
+            ),
+            pid: running.then_some(42),
+            running,
+            runtime_digest: request.runtime_digest.clone(),
         }
     }
 
@@ -1435,7 +1837,7 @@ mod tests {
         expected_generation: Option<u64>,
     ) -> RuntimeControllerRequest {
         RuntimeControllerRequest {
-            contract_version: "1.0.0".to_owned(),
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             operation,
             runtime_id: Id::new("runtime-1").unwrap(),
             project_id: Some(Id::new("project-1").unwrap()),
@@ -1450,6 +1852,34 @@ mod tests {
         }
     }
 
+    fn public_key(seed: u8) -> String {
+        let mut blob = Vec::with_capacity(51);
+        blob.extend_from_slice(&11_u32.to_be_bytes());
+        blob.extend_from_slice(b"ssh-ed25519");
+        blob.extend_from_slice(&32_u32.to_be_bytes());
+        blob.extend_from_slice(&[seed; 32]);
+        format!("ssh-ed25519 {}", general_purpose::STANDARD.encode(blob))
+    }
+
+    fn readiness(
+        resources: &DockerResourceSet,
+        process_generation: u64,
+    ) -> DockerEnvironmentReadinessRegistration {
+        DockerEnvironmentReadinessRegistration {
+            app_server_instance_id: Id::new("app-server-primary-v1").unwrap(),
+            app_server_process_generation: process_generation,
+            app_server_runtime_digest: Digest::of_text("codex-runtime-1"),
+            ssh_endpoint: DockerDesktopSshEndpoint {
+                host_address: "127.0.0.1".to_owned(),
+                host_port: 22022,
+                runtime_user: resources.runtime_user.clone(),
+            },
+            ssh_host_public_key: public_key(1),
+            desktop_authorized_public_key: public_key(2),
+            radio_authorized_public_key: public_key(3),
+        }
+    }
+
     #[test]
     fn closed_backend_launch_stop_restart_is_idempotent_and_retains_state() {
         let target = target();
@@ -1461,6 +1891,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let imported_resources = fake_resources(&target, false);
         let realization = realization(&target, &imported_resources);
+        let readiness = readiness(&imported_resources, 3);
         let fake = Arc::new(Mutex::new(FakeDockerState {
             current: Some(imported_resources.clone()),
             ..FakeDockerState::default()
@@ -1491,6 +1922,7 @@ mod tests {
                 realization,
                 1,
                 Some("branch:main".to_owned()),
+                readiness,
                 imported_resources,
             )
             .unwrap();
@@ -1505,6 +1937,7 @@ mod tests {
         let launched = service.handle(launch.clone()).unwrap();
         assert_eq!(launched.outcome, RuntimeControllerOutcome::Launched);
         assert_eq!(launched.environment_generation, Some(1));
+        assert_eq!(launched.app_server_process_generation, Some(4));
         assert_eq!(service.handle(launch).unwrap(), launched);
 
         let stopped = service
@@ -1517,7 +1950,9 @@ mod tests {
         assert_eq!(stopped.outcome, RuntimeControllerOutcome::StoppedRetained);
         assert_eq!(stopped.retained_workspace, Some(true));
         assert_eq!(stopped.retained_codex_home, Some(true));
+        assert_eq!(stopped.app_server_process_generation, Some(4));
 
+        fake.lock().unwrap().fail_next_ssh = true;
         let restarted = service
             .handle(request(
                 RuntimeControllerOperation::RestartEnvironment,
@@ -1527,6 +1962,18 @@ mod tests {
             .unwrap();
         assert_eq!(restarted.outcome, RuntimeControllerOutcome::Restarted);
         assert_eq!(restarted.environment_generation, Some(1));
+        assert_eq!(restarted.app_server_process_generation, Some(5));
+        assert_eq!(
+            service
+                .backend
+                .state
+                .environments
+                .get(&Id::new("env-project-1").unwrap())
+                .unwrap()
+                .readiness
+                .app_server_process_generation,
+            5
+        );
 
         let stopped_again = service
             .handle(request(
@@ -1539,6 +1986,7 @@ mod tests {
             stopped_again.outcome,
             RuntimeControllerOutcome::StoppedRetained
         );
+        assert_eq!(stopped_again.app_server_process_generation, Some(5));
         fake.lock().unwrap().fail_next_inspect = true;
         let missing = service
             .handle(request(
@@ -1559,12 +2007,73 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(changed.outcome, RuntimeControllerOutcome::Failed);
+        let calls = fake.lock().unwrap().calls.clone();
+        assert_eq!(calls.iter().filter(|call| **call == "start-app").count(), 2);
         assert_eq!(
-            fake.lock().unwrap().calls,
-            [
-                "inspect", "inspect", "start", "stop", "inspect", "start", "stop", "inspect",
-                "inspect"
-            ]
+            calls.iter().filter(|call| **call == "restore-ssh").count(),
+            3
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn registration_persists_only_public_exact_readiness_and_rejects_strong_network() {
+        let target = target();
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-docker-runtime-registration-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let resources = fake_resources(&target, false);
+        let readiness = readiness(&resources, 7);
+        let fake = Arc::new(Mutex::new(FakeDockerState {
+            current: Some(resources.clone()),
+            ..FakeDockerState::default()
+        }));
+        let mut backend = DockerRuntimeBackend::open_with_provider(
+            root.join("docker"),
+            target.clone(),
+            Box::new(FakeDockerLifecycle {
+                state: Arc::clone(&fake),
+            }),
+        )
+        .unwrap();
+        backend
+            .import_primary_environment(
+                &profile(&target, &resources),
+                realization(&target, &resources),
+                1,
+                None,
+                readiness.clone(),
+                resources.clone(),
+            )
+            .unwrap();
+        let persisted = fs::read_to_string(root.join("docker/docker-runtime-state.json")).unwrap();
+        assert!(persisted.contains("\"appServerProcessGeneration\":7"));
+        assert!(persisted.contains(&readiness.ssh_host_public_key));
+        assert!(persisted.contains(&readiness.desktop_authorized_public_key));
+        assert!(persisted.contains(&readiness.radio_authorized_public_key));
+        assert!(!persisted.contains("\"pid\""));
+        assert!(!persisted.contains("socketPath"));
+        assert!(!persisted.contains("privateKey"));
+        assert!(!persisted.contains("command"));
+
+        let mut strong_resources = resources;
+        strong_resources.network_access = DockerNetworkAccess::Isolated;
+        let mut strong_readiness = readiness;
+        strong_readiness.ssh_endpoint.runtime_user = strong_resources.runtime_user.clone();
+        assert!(
+            backend
+                .import_primary_environment(
+                    &profile(&target, &strong_resources),
+                    realization(&target, &strong_resources),
+                    1,
+                    None,
+                    strong_readiness,
+                    strong_resources,
+                )
+                .is_err()
         );
         fs::remove_dir_all(root).unwrap();
     }

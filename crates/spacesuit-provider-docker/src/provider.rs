@@ -2782,6 +2782,23 @@ impl DockerFoundationProvider {
         desktop_authorized_public_key: &[u8],
         radio_session: Option<(&[u8], u64)>,
     ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+        self.ensure_environment_ssh(
+            recorded,
+            process,
+            desktop_authorized_public_key,
+            radio_session,
+            None,
+        )
+    }
+
+    fn ensure_environment_ssh(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+        desktop_authorized_public_key: &[u8],
+        radio_session: Option<(&[u8], u64)>,
+        expected_host_public_key: Option<&str>,
+    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
         if !self.require_network_admission(&resources)?
             || !process.running
@@ -2839,12 +2856,6 @@ impl DockerFoundationProvider {
         let control_directory = format!("{codex_home}/app-server-control");
         let control_socket = format!("{control_directory}/app-server-control.sock");
 
-        self.container_exec(
-            &resources,
-            resources.runtime_user.as_str(),
-            ["mkdir", "--parents", "--mode", "0700", directory.as_str()],
-            true,
-        )?;
         let mut host_public_key = self
             .container_read_file(
                 &resources,
@@ -2853,7 +2864,19 @@ impl DockerFoundationProvider {
                 1024,
             )?
             .and_then(|bytes| normalize_ed25519_public_key(&bytes));
-        if host_public_key.is_none() {
+        if let Some(expected) = expected_host_public_key {
+            if normalize_ed25519_public_key(expected.as_bytes()).as_deref() != Some(expected)
+                || host_public_key.as_deref() != Some(expected)
+            {
+                return Err(provider_contract());
+            }
+        } else if host_public_key.is_none() {
+            self.container_exec(
+                &resources,
+                resources.runtime_user.as_str(),
+                ["mkdir", "--parents", "--mode", "0700", directory.as_str()],
+                true,
+            )?;
             self.container_exec(
                 &resources,
                 resources.runtime_user.as_str(),
@@ -2892,6 +2915,12 @@ impl DockerFoundationProvider {
                 .and_then(|bytes| normalize_ed25519_public_key(&bytes));
         }
         let host_public_key = host_public_key.ok_or_else(provider_contract)?;
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["mkdir", "--parents", "--mode", "0700", directory.as_str()],
+            true,
+        )?;
 
         let mut authorized_keys = format!("{desktop_authorized_public_key}\n");
         if let Some(radio_authorized_key) = radio_authorized_key {
@@ -2985,6 +3014,24 @@ impl DockerFoundationProvider {
             }
             thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    pub(crate) fn restore_environment_ssh(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+        desktop_authorized_public_key: &[u8],
+        radio_authorized_public_key: &[u8],
+        environment_generation: u64,
+        expected_host_public_key: &str,
+    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+        self.ensure_environment_ssh(
+            recorded,
+            process,
+            desktop_authorized_public_key,
+            Some((radio_authorized_public_key, environment_generation)),
+            Some(expected_host_public_key),
+        )
     }
 
     fn publish_desktop_ssh_file(
@@ -10335,7 +10382,7 @@ fn desktop_ssh_endpoint(
     })
 }
 
-fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
+pub(crate) fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
     if bytes.is_empty() || bytes.len() > 1024 {
         return None;
     }
@@ -11719,6 +11766,14 @@ mod tests {
         secret_inputs: Arc<Mutex<Vec<Vec<u8>>>>,
     }
 
+    struct SshRestorePreflightRunner {
+        calls: Arc<Mutex<Vec<Vec<String>>>>,
+        volume_output: Vec<u8>,
+        codex_session_volume_output: Vec<u8>,
+        container_output: Vec<u8>,
+        retained_host_public_key: Option<Vec<u8>>,
+    }
+
     impl CommandRunner for SshRunner {
         fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
             self.calls.lock().unwrap().push(arguments.to_vec());
@@ -11742,6 +11797,69 @@ mod tests {
             Ok(CommandOutput {
                 exit_code: Some(0),
                 stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+
+    impl CommandRunner for SshRestorePreflightRunner {
+        fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+            self.calls.lock().unwrap().push(arguments.to_vec());
+            let mut exit_code = Some(0);
+            let stdout = if arguments.windows(2).any(|pair| pair == ["volume", "ls"])
+                || arguments.windows(2).any(|pair| pair == ["container", "ls"])
+            {
+                let name = arguments
+                    .iter()
+                    .find_map(|argument| {
+                        argument
+                            .strip_prefix("name=^/")
+                            .or_else(|| argument.strip_prefix("name=^"))
+                            .and_then(|value| value.strip_suffix('$'))
+                    })
+                    .ok_or(())?;
+                format!("{}\n", serde_json::to_string(name).map_err(|_| ())?).into_bytes()
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["volume", "inspect"])
+            {
+                if arguments
+                    .last()
+                    .is_some_and(|name| name.contains("codex-session"))
+                {
+                    self.codex_session_volume_output.clone()
+                } else {
+                    self.volume_output.clone()
+                }
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["container", "inspect"])
+            {
+                self.container_output.clone()
+            } else if arguments.iter().any(|argument| argument == "pid,args") {
+                b"  41 /opt/spacesuit/codex app-server --listen unix:///tmp/spacesuit-app-server/app-server-1.sock\n"
+                    .to_vec()
+            } else if arguments.iter().any(|argument| argument == "test")
+                && arguments.iter().any(|argument| argument == "-S")
+            {
+                Vec::new()
+            } else if arguments.iter().any(|argument| argument == "cat")
+                && arguments
+                    .last()
+                    .is_some_and(|path| path.ends_with("/host_key.pub"))
+            {
+                if let Some(public_key) = &self.retained_host_public_key {
+                    public_key.clone()
+                } else {
+                    exit_code = Some(1);
+                    Vec::new()
+                }
+            } else {
+                return Err(());
+            };
+            Ok(CommandOutput {
+                exit_code,
+                stdout,
                 stderr: Vec::new(),
             })
         }
@@ -12290,6 +12408,80 @@ mod tests {
         let mut changed = process;
         changed.socket_path = "/tmp/spacesuit-app-server/app-server-1.sock;sh".to_owned();
         assert!(restricted_radio_authorized_key(&resources, &changed, 9, &public_key).is_none());
+    }
+
+    fn ed25519_public_key(seed: u8) -> String {
+        let mut blob = Vec::with_capacity(51);
+        blob.extend_from_slice(&11_u32.to_be_bytes());
+        blob.extend_from_slice(b"ssh-ed25519");
+        blob.extend_from_slice(&32_u32.to_be_bytes());
+        blob.extend_from_slice(&[seed; 32]);
+        format!(
+            "ssh-ed25519 {}",
+            base64::engine::general_purpose::STANDARD.encode(blob)
+        )
+    }
+
+    #[test]
+    fn ssh_restore_rejects_missing_or_changed_host_key_before_any_mutation() {
+        let expected_host_public_key = ed25519_public_key(1);
+        let desktop_authorized_public_key = ed25519_public_key(2);
+        let radio_authorized_public_key = ed25519_public_key(3);
+
+        for retained_host_public_key in [None, Some(ed25519_public_key(4).into_bytes())] {
+            let (resources, volume_output, codex_session_volume_output, container_output) =
+                recorded_resources();
+            let mut observed: serde_json::Value =
+                serde_json::from_slice(&container_output).unwrap();
+            observed["NetworkSettings"]["Ports"]["2222/tcp"] = json!([{
+                "HostIp": "127.0.0.1",
+                "HostPort": "22022"
+            }]);
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(SshRestorePreflightRunner {
+                    calls: Arc::clone(&calls),
+                    volume_output,
+                    codex_session_volume_output,
+                    container_output: serde_json::to_vec(&observed).unwrap(),
+                    retained_host_public_key,
+                }),
+            );
+            let process = super::AppServerProcess {
+                app_server_instance_id: Id::new("app-server-1").unwrap(),
+                process_generation: 4,
+                primary_container_id: resources.container_ownership.resource_id.clone(),
+                socket_path: format!("{}/app-server-1.sock", super::APP_SERVER_ROOT),
+                pid: Some(41),
+                running: true,
+                runtime_digest: Digest::of_text("runtime"),
+            };
+
+            let failure = provider
+                .restore_environment_ssh(
+                    &resources,
+                    &process,
+                    desktop_authorized_public_key.as_bytes(),
+                    radio_authorized_public_key.as_bytes(),
+                    9,
+                    &expected_host_public_key,
+                )
+                .unwrap_err();
+            assert!(!failure.may_have_mutated);
+            let calls = calls.lock().unwrap();
+            assert!(calls.iter().any(|call| {
+                call.iter().any(|argument| argument == "cat")
+                    && call
+                        .last()
+                        .is_some_and(|path| path.ends_with("/host_key.pub"))
+            }));
+            assert!(calls.iter().all(|call| {
+                !call.iter().any(|argument| {
+                    matches!(argument.as_str(), "mkdir" | "rm" | "/usr/bin/ssh-keygen")
+                })
+            }));
+        }
     }
 
     fn authentication_runner(

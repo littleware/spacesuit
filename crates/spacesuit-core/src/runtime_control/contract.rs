@@ -7,7 +7,7 @@ use crate::{
     host_control::{HostControlError, Id, OwnershipProof},
 };
 
-pub const RUNTIME_CONTROLLER_CONTRACT_VERSION: &str = "1.0.0";
+pub const RUNTIME_CONTROLLER_CONTRACT_VERSION: &str = "1.1.0";
 
 /// Provider-neutral wire request accepted by a Runtime Controller's private
 /// control endpoint. Provider-specific registration remains on its separate
@@ -245,6 +245,8 @@ pub struct RuntimeControllerReceipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment_generation: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_server_process_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retained_workspace: Option<bool>,
@@ -263,6 +265,7 @@ impl RuntimeControllerReceipt {
         let no_error = self.error_code.is_none() && self.retryable.is_none();
         let present = self.project_id.is_some()
             && self.environment_generation.is_some()
+            && self.app_server_process_generation.is_some()
             && self.retained_workspace.is_some()
             && self.retained_codex_home.is_some()
             && self.ownership_fingerprint.is_some();
@@ -271,6 +274,7 @@ impl RuntimeControllerReceipt {
                 no_error
                     && ((self.project_id.is_none()
                         && self.environment_generation.is_none()
+                        && self.app_server_process_generation.is_none()
                         && self.running == Some(false)
                         && self.retained_workspace.is_none()
                         && self.retained_codex_home.is_none()
@@ -296,6 +300,7 @@ impl RuntimeControllerReceipt {
                     .is_some_and(|code| code != RuntimeControllerErrorCode::Uncertain)
                     && self.retryable.is_some()
                     && self.running.is_none()
+                    && self.app_server_process_generation.is_none()
                     && self.retained_workspace.is_none()
                     && self.retained_codex_home.is_none()
                     && self.ownership_fingerprint.is_none()
@@ -304,6 +309,7 @@ impl RuntimeControllerReceipt {
                 self.error_code == Some(RuntimeControllerErrorCode::Uncertain)
                     && self.retryable.is_some()
                     && self.running.is_none()
+                    && self.app_server_process_generation.is_none()
                     && self.retained_workspace.is_none()
                     && self.retained_codex_home.is_none()
                     && self.ownership_fingerprint.is_none()
@@ -311,6 +317,7 @@ impl RuntimeControllerReceipt {
         };
         if self.contract_version == RUNTIME_CONTROLLER_CONTRACT_VERSION
             && self.environment_generation != Some(0)
+            && self.app_server_process_generation != Some(0)
             && state_shape
         {
             Ok(())
@@ -415,6 +422,7 @@ impl RuntimeControllerReceipt {
             environment_generation: request
                 .expected_environment_generation
                 .filter(|generation| *generation > 0),
+            app_server_process_generation: None,
             running: None,
             retained_workspace: None,
             retained_codex_home: None,
@@ -546,6 +554,7 @@ pub struct RuntimeEnvironmentRecord {
     pub profile_id: Id,
     pub profile_generation: u64,
     pub environment_generation: u64,
+    pub app_server_process_generation: u64,
     pub running: bool,
     pub retained_workspace: bool,
     pub retained_codex_home: bool,
@@ -556,6 +565,7 @@ impl RuntimeEnvironmentRecord {
     pub fn validate(&self) -> Result<(), HostControlError> {
         if self.profile_generation == 0
             || self.environment_generation == 0
+            || self.app_server_process_generation == 0
             || !self.retained_workspace
             || !self.retained_codex_home
             || self.ownership.owner_id != self.project_id
@@ -581,6 +591,7 @@ pub enum RuntimeEnvironmentObservation {
     Absent,
     Present {
         environment_generation: u64,
+        app_server_process_generation: u64,
         running: bool,
         retained_workspace: bool,
         retained_codex_home: bool,
@@ -660,6 +671,7 @@ mod tests {
             project_id: Some(id("project-1")),
             environment_id: id("env-project-1"),
             environment_generation: Some(1),
+            app_server_process_generation: Some(1),
             running: Some(true),
             retained_workspace: Some(true),
             retained_codex_home: Some(true),
@@ -686,5 +698,18 @@ mod tests {
         let mut absent_generation = launched_receipt();
         absent_generation.environment_generation = None;
         assert!(absent_generation.validate_for_request(&request).is_err());
+    }
+
+    #[test]
+    fn stopped_receipt_requires_the_last_app_server_process_generation() {
+        let mut receipt = launched_receipt();
+        receipt.outcome = RuntimeControllerOutcome::StoppedRetained;
+        receipt.running = Some(false);
+        assert!(receipt.validate().is_ok());
+
+        receipt.app_server_process_generation = None;
+        assert!(receipt.validate().is_err());
+        receipt.app_server_process_generation = Some(0);
+        assert!(receipt.validate().is_err());
     }
 }
