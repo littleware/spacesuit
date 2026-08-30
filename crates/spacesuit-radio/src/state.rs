@@ -28,6 +28,14 @@ pub enum ThreadLifecycle {
     Deleted,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ThreadForkTransition {
+    source_thread_ref: OpaqueRef,
+    fork_thread_ref: OpaqueRef,
+    fork_thread_generation: u64,
+}
+
 impl ThreadLifecycle {
     #[must_use]
     pub const fn is_terminal(self) -> bool {
@@ -161,6 +169,7 @@ impl From<&ActiveTurn> for TargetedControl {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AuthorizedAction {
     Message,
+    ForkThread,
     Status,
     ArchiveThread,
     DeleteThread,
@@ -373,6 +382,8 @@ struct RadioCoreSnapshot {
     thread_generation: u64,
     #[serde(default)]
     thread_lifecycle: ThreadLifecycle,
+    #[serde(default)]
+    last_thread_fork: Option<ThreadForkTransition>,
     next_driver_sequence: u64,
     pending_interactions: Vec<PendingInteractionRecord>,
     pending_outbound: Vec<PendingOutbound>,
@@ -397,6 +408,7 @@ pub struct RadioCore {
     active_turn: Option<ActiveTurn>,
     thread_generation: u64,
     thread_lifecycle: ThreadLifecycle,
+    last_thread_fork: Option<ThreadForkTransition>,
     next_driver_sequence: u64,
     pending_interactions: BTreeMap<OpaqueRef, PendingInteraction>,
     pending_outbound: BTreeMap<RadioId, PendingOutbound>,
@@ -420,6 +432,7 @@ impl RadioCore {
             active_turn: None,
             thread_generation,
             thread_lifecycle: ThreadLifecycle::Active,
+            last_thread_fork: None,
             next_driver_sequence: 0,
             pending_interactions: BTreeMap::new(),
             pending_outbound: BTreeMap::new(),
@@ -519,6 +532,7 @@ impl RadioCore {
             | AuthorizedAction::InnerApprovalResponse { target, .. }
             | AuthorizedAction::RequestUserInputResponse { target, .. } => Some(target.clone()),
             AuthorizedAction::Message
+            | AuthorizedAction::ForkThread
             | AuthorizedAction::Status
             | AuthorizedAction::ArchiveThread
             | AuthorizedAction::DeleteThread
@@ -837,6 +851,20 @@ impl RadioCore {
                     Ok(AuthorizedAction::Message)
                 }
             }
+            InboundAction::ForkThread => {
+                if self.thread_lifecycle != ThreadLifecycle::Active
+                    || self.active_turn.is_some()
+                    || !self.queue.is_empty()
+                    || !self.pending_outbound.is_empty()
+                {
+                    return Err(RadioError::new(
+                        RadioErrorCode::InvalidState,
+                        false,
+                        "fork requires an active, idle Codex thread with no queued work",
+                    ));
+                }
+                self.authorize_bound_thread_action(AuthorizedAction::ForkThread)
+            }
             InboundAction::Status => Ok(AuthorizedAction::Status),
             InboundAction::ArchiveThread => {
                 self.authorize_bound_thread_action(AuthorizedAction::ArchiveThread)
@@ -894,13 +922,15 @@ impl RadioCore {
     ) -> Result<AuthorizedAction, RadioError> {
         if matches!(
             action,
-            AuthorizedAction::ArchiveThread | AuthorizedAction::DeleteThread
-        ) && self.active_turn.is_some()
+            AuthorizedAction::ForkThread
+                | AuthorizedAction::ArchiveThread
+                | AuthorizedAction::DeleteThread
+        ) && (self.active_turn.is_some() || self.terminal_thread_operation_pending())
         {
             return Err(RadioError::new(
                 RadioErrorCode::InvalidState,
                 false,
-                "thread archive or delete requires an idle Codex thread",
+                "thread fork, archive, or delete requires an idle Codex thread",
             ));
         }
         self.binding.codex_thread_ref.as_ref().map_or_else(
@@ -1112,8 +1142,15 @@ impl RadioCore {
         self.jobs.values().any(|job| {
             matches!(
                 job.action_kind,
-                ActionKind::ArchiveThread | ActionKind::DeleteThread
+                ActionKind::ForkThread | ActionKind::ArchiveThread | ActionKind::DeleteThread
             ) && matches!(job.state, JobState::Authorized | JobState::Dispatched)
+        })
+    }
+
+    pub(crate) fn stranded_fork_job_ids(&self) -> impl Iterator<Item = &RadioId> {
+        self.jobs.values().filter_map(|job| {
+            (job.action_kind == ActionKind::ForkThread && job.state == JobState::Dispatched)
+                .then_some(&job.job_id)
         })
     }
 
@@ -1257,6 +1294,39 @@ impl RadioCore {
         }
         self.thread_lifecycle = lifecycle;
         Ok(true)
+    }
+
+    pub(crate) fn apply_thread_fork(
+        &mut self,
+        fork_thread_ref: OpaqueRef,
+        fork_thread_generation: u64,
+    ) -> Result<(), RadioError> {
+        let source_thread_ref = self.binding.codex_thread_ref.clone().ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "thread fork requires a bound Codex thread",
+            )
+        })?;
+        if self.thread_lifecycle != ThreadLifecycle::Active
+            || self.active_turn.is_some()
+            || fork_thread_generation != 1
+            || fork_thread_ref == source_thread_ref
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "driver returned an invalid Codex fork identity",
+            ));
+        }
+        self.binding.codex_thread_ref = Some(fork_thread_ref.clone());
+        self.thread_generation = fork_thread_generation;
+        self.last_thread_fork = Some(ThreadForkTransition {
+            source_thread_ref,
+            fork_thread_ref,
+            fork_thread_generation,
+        });
+        Ok(())
     }
 
     #[cfg(unix)]
@@ -1727,6 +1797,7 @@ impl RadioCore {
             active_turn: self.active_turn.clone(),
             thread_generation: self.thread_generation,
             thread_lifecycle: self.thread_lifecycle,
+            last_thread_fork: self.last_thread_fork.clone(),
             next_driver_sequence: self.next_driver_sequence,
             pending_interactions: self
                 .pending_interactions
@@ -1831,6 +1902,16 @@ impl RadioCore {
                 "Radio thread lifecycle is inconsistent with its binding",
             ));
         }
+        if snapshot.last_thread_fork.as_ref().is_some_and(|fork| {
+            fork.source_thread_ref == fork.fork_thread_ref
+                || fork.fork_thread_generation == 0
+                || fork.fork_thread_generation > snapshot.thread_generation
+                || snapshot.binding.codex_thread_ref.as_ref() != Some(&fork.fork_thread_ref)
+        }) {
+            return Err(state_integrity(
+                "Radio thread fork transition is inconsistent with its binding",
+            ));
+        }
         let assigned_sequences: BTreeSet<_> = jobs
             .values()
             .filter_map(|job| job.driver_sequence)
@@ -1909,6 +1990,7 @@ impl RadioCore {
             active_turn: snapshot.active_turn,
             thread_generation: snapshot.thread_generation,
             thread_lifecycle: snapshot.thread_lifecycle,
+            last_thread_fork: snapshot.last_thread_fork,
             next_driver_sequence: snapshot.next_driver_sequence,
             pending_interactions,
             pending_outbound,
@@ -2003,6 +2085,13 @@ impl RadioCore {
     #[must_use]
     pub const fn thread_lifecycle(&self) -> ThreadLifecycle {
         self.thread_lifecycle
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn last_thread_fork(&self) -> Option<(&OpaqueRef, &OpaqueRef)> {
+        self.last_thread_fork
+            .as_ref()
+            .map(|fork| (&fork.source_thread_ref, &fork.fork_thread_ref))
     }
 
     pub fn pending_outbound(&self) -> impl Iterator<Item = &PendingOutbound> {
@@ -2477,5 +2566,23 @@ mod tests {
                 .unwrap(),
             IngestDisposition::Accepted { .. }
         ));
+    }
+
+    #[test]
+    fn applied_thread_fork_switches_the_exact_binding_and_survives_restart() {
+        let source = OpaqueRef::new("thread-reference-source").unwrap();
+        let fork = OpaqueRef::new("thread-reference-fork").unwrap();
+        let mut bound = binding();
+        bound.codex_thread_ref = Some(source.clone());
+        let mut core = RadioCore::new(bound);
+
+        core.apply_thread_fork(fork.clone(), 1).unwrap();
+        assert_eq!(core.binding().codex_thread_ref.as_ref(), Some(&fork));
+        assert_eq!(core.thread_generation(), 1);
+        assert_eq!(core.last_thread_fork(), Some((&source, &fork)));
+
+        let restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(restored.binding().codex_thread_ref.as_ref(), Some(&fork));
+        assert_eq!(restored.last_thread_fork(), Some((&source, &fork)));
     }
 }

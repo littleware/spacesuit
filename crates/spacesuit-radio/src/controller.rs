@@ -933,6 +933,44 @@ impl<D: CodexDriverPort> RadioController<D> {
         Ok(outbound)
     }
 
+    /// A fork may have reached the app-server before a crash even when its
+    /// result was not persisted. Never replay that non-idempotent operation:
+    /// keep the attachment on its source thread and make the uncertain outcome
+    /// visible before admitting later work.
+    pub fn recover_uncertain_forks(
+        &mut self,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        let job_ids = self
+            .core
+            .stranded_fork_job_ids()
+            .cloned()
+            .collect::<Vec<_>>();
+        for job_id in job_ids {
+            let ingress = self.read_ingress(&job_id, observed_at)?;
+            let command_id = self
+                .core
+                .job(&job_id)
+                .and_then(|job| job.command_id.clone())
+                .ok_or_else(|| integrity("dispatched fork has no driver command"))?;
+            self.core.complete_driver_command(&job_id, false)?;
+            self.stage_presentation(
+                &ingress,
+                Some(command_id),
+                OutboundPresentation::Failure {
+                    text: bounded(
+                        "Fork outcome is uncertain after interruption. This Slack thread remains attached to the source Codex thread, and the fork was not replayed.",
+                    )?,
+                },
+                NotificationHint::Attention,
+                observed_at,
+                "fork-outcome-uncertain",
+            )?;
+            self.release_ingress(&job_id)?;
+        }
+        Ok(())
+    }
+
     pub fn record_delivery(&mut self, receipt: &ProviderDeliveryReceipt) -> Result<(), RadioError> {
         let pending = self
             .core
@@ -1245,12 +1283,24 @@ impl<D: CodexDriverPort> RadioController<D> {
             DriverEvent::ThreadResult {
                 operation,
                 state,
+                thread_ref,
                 thread_generation,
-                ..
             } => {
                 command_complete = true;
                 let applied = *state == DriverOperationState::Applied;
                 let lifecycle = match operation {
+                    DriverThreadOperation::Fork => {
+                        if command_job.action_kind != crate::ActionKind::ForkThread {
+                            return Err(integrity(
+                                "driver fork result does not match its Radio command",
+                            ));
+                        }
+                        if applied {
+                            self.core
+                                .apply_thread_fork(thread_ref.clone(), *thread_generation)?;
+                        }
+                        None
+                    }
                     DriverThreadOperation::Archive => {
                         if command_job.action_kind != crate::ActionKind::ArchiveThread {
                             return Err(integrity(
@@ -1653,6 +1703,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                 })
             }
             InboundAction::Status => Ok(DriverCommand::Status),
+            InboundAction::ForkThread => Ok(DriverCommand::ForkThread),
             InboundAction::ArchiveThread => Ok(DriverCommand::ArchiveThread),
             InboundAction::DeleteThread => Ok(DriverCommand::DeleteThread),
             InboundAction::ListModels => Ok(DriverCommand::ListModels),
@@ -2315,27 +2366,33 @@ mod tests {
                 ]);
             }
             let operation = match envelope.command {
+                DriverCommand::ForkThread => Some(DriverThreadOperation::Fork),
                 DriverCommand::ArchiveThread => Some(DriverThreadOperation::Archive),
                 DriverCommand::DeleteThread => Some(DriverThreadOperation::Delete),
                 _ => None,
             };
             if let Some(operation) = operation {
-                let thread_ref = envelope
+                let source_thread_ref = envelope
                     .binding
                     .thread_ref()
                     .expect("thread operation is thread bound")
                     .clone();
+                let (thread_ref, thread_generation) = if operation == DriverThreadOperation::Fork {
+                    (opaque("codex-fork-thread-reference-0001"), 1)
+                } else {
+                    (source_thread_ref, envelope.expected_thread_generation)
+                };
                 let event = DriverEventEnvelope::new_thread(
                     envelope.command_id,
                     0,
                     &self.route,
                     thread_ref.clone(),
-                    envelope.expected_thread_generation,
+                    thread_generation,
                     DriverEvent::ThreadResult {
                         operation,
                         state: self.thread_operation_state,
                         thread_ref,
-                        thread_generation: envelope.expected_thread_generation,
+                        thread_generation,
                     },
                     timestamp(),
                 )
@@ -2346,9 +2403,13 @@ mod tests {
                 self.pending.push_back(event);
                 return Ok(Vec::new());
             }
-            let thread_ref = opaque("codex-thread-reference-0001");
-            let turn = TurnTarget::new(opaque("codex-turn-reference-00001"), 1).unwrap();
             if matches!(envelope.command, DriverCommand::InterruptTurn { .. }) {
+                let thread_ref = envelope
+                    .binding
+                    .thread_ref()
+                    .expect("interrupt is thread bound")
+                    .clone();
+                let turn = TurnTarget::new(opaque("codex-turn-reference-00001"), 1).unwrap();
                 return Ok(vec![
                     DriverEventEnvelope::new_thread(
                         envelope.command_id,
@@ -2365,12 +2426,20 @@ mod tests {
                     .unwrap(),
                 ]);
             }
+            let thread_ref = envelope
+                .binding
+                .thread_ref()
+                .cloned()
+                .unwrap_or_else(|| opaque("codex-thread-reference-0001"));
+            let turn_generation = envelope.expected_thread_generation + 1;
+            let turn =
+                TurnTarget::new(opaque("codex-turn-reference-00001"), turn_generation).unwrap();
             let accepted = DriverEventEnvelope::new_thread(
                 envelope.command_id.clone(),
                 0,
                 &self.route,
                 thread_ref.clone(),
-                1,
+                turn_generation,
                 DriverEvent::Accepted { turn: turn.clone() },
                 timestamp(),
             )
@@ -2379,7 +2448,7 @@ mod tests {
                 self.pending.push_back(
                     DriverEventEnvelope::new_thread(
                         envelope.command_id,
-                        1,
+                        turn_generation,
                         &self.route,
                         thread_ref,
                         1,
@@ -2399,6 +2468,32 @@ mod tests {
 
         fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
             Ok(self.pending.pop_front())
+        }
+    }
+
+    struct LostForkResultDriver {
+        route: DriverRouteBinding,
+    }
+
+    impl CodexDriverPort for LostForkResultDriver {
+        fn request_user_input_qualified(&self) -> bool {
+            true
+        }
+
+        fn route_binding(&self) -> &DriverRouteBinding {
+            &self.route
+        }
+
+        fn dispatch(
+            &mut self,
+            envelope: DriverCommandEnvelope,
+        ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
+            assert!(matches!(envelope.command, DriverCommand::ForkThread));
+            Ok(Vec::new())
+        }
+
+        fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
+            Ok(None)
         }
     }
 
@@ -2658,6 +2753,7 @@ mod tests {
         .unwrap();
 
         for (action, expected) in [
+            (InboundAction::ForkThread, DriverCommand::ForkThread),
             (InboundAction::ArchiveThread, DriverCommand::ArchiveThread),
             (InboundAction::DeleteThread, DriverCommand::DeleteThread),
             (InboundAction::ListModels, DriverCommand::ListModels),
@@ -2694,6 +2790,127 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn applied_fork_switches_the_same_attachment_to_the_new_thread() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(opaque("codex-thread-reference-0001"));
+        let state_path = root.path().join("state");
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::thread_operation(DriverOperationState::Applied),
+        )
+        .unwrap();
+
+        controller
+            .ingest(
+                action_ingress(&binding, "fork", InboundAction::ForkThread),
+                timestamp(),
+            )
+            .unwrap();
+        let output = controller.pump(timestamp()).unwrap();
+        assert!(matches!(
+            &output[0].presentation,
+            OutboundPresentation::Status { text } if text.as_str().contains("forked")
+        ));
+        let fork = opaque("codex-fork-thread-reference-0001");
+        assert_eq!(
+            controller.core().binding().codex_thread_ref.as_ref(),
+            Some(&fork)
+        );
+        assert_eq!(controller.core().thread_generation(), 1);
+
+        let restored = RadioStateStore::open(&state_path)
+            .unwrap()
+            .read()
+            .unwrap()
+            .unwrap();
+        assert_eq!(restored.binding().codex_thread_ref.as_ref(), Some(&fork));
+        assert_eq!(
+            restored.last_thread_fork(),
+            Some((
+                &opaque("codex-thread-reference-0001"),
+                &opaque("codex-fork-thread-reference-0001")
+            ))
+        );
+    }
+
+    #[test]
+    fn restart_terminalizes_an_uncertain_fork_without_replaying_it() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut binding = binding();
+        let source_thread = opaque("codex-thread-reference-0001");
+        binding.codex_thread_ref = Some(source_thread.clone());
+        let state_path = root.path().join("uncertain-fork-state");
+        let spool_path = root.path().join("uncertain-fork-spool");
+        let staging_path = root.path().join("uncertain-fork-staging");
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+            &staging_path,
+            LostForkResultDriver {
+                route: driver_route(),
+            },
+        )
+        .unwrap();
+        let fork_job_id = id("job-uncertain-fork");
+
+        controller
+            .ingest(
+                action_ingress(&binding, "uncertain-fork", InboundAction::ForkThread),
+                timestamp(),
+            )
+            .unwrap();
+        assert!(controller.pump(timestamp()).unwrap().is_empty());
+        assert_eq!(
+            controller.core().job(&fork_job_id).unwrap().state,
+            JobState::Dispatched
+        );
+        drop(controller);
+
+        let mut restored = RadioController::restore(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            FakeDriver::new(),
+        )
+        .unwrap();
+        restored.recover_uncertain_forks(&timestamp()).unwrap();
+        let recovered = restored.recover_pending_outbound(&timestamp()).unwrap();
+
+        assert_eq!(
+            restored.core().job(&fork_job_id).unwrap().state,
+            JobState::Failed
+        );
+        assert_eq!(
+            restored.core().binding().codex_thread_ref.as_ref(),
+            Some(&source_thread)
+        );
+        assert!(restored.core().last_thread_fork().is_none());
+        assert_eq!(recovered.len(), 1);
+        assert!(matches!(
+            &recovered[0].presentation,
+            OutboundPresentation::Failure { text }
+                if text.as_str().contains("outcome is uncertain")
+                    && text.as_str().contains("was not replayed")
+        ));
+
+        restored.recover_uncertain_forks(&timestamp()).unwrap();
+        restored
+            .ingest(
+                action_ingress(&binding, "after-uncertain-fork", InboundAction::Status),
+                timestamp(),
+            )
+            .unwrap();
+        assert!(!restored.pump(timestamp()).unwrap().is_empty());
     }
 
     #[test]
@@ -3020,6 +3237,76 @@ mod tests {
                 .unwrap_err()
                 .code,
             RadioErrorCode::Integrity
+        );
+    }
+
+    #[test]
+    fn queued_continuation_runs_on_the_fork_after_its_result_is_applied() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(opaque("codex-thread-reference-0001"));
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("fork-queue-state")).unwrap(),
+            EncryptedSpool::open(root.path().join("fork-queue-spool"), &keys, true).unwrap(),
+            root.path().join("fork-queue-staging"),
+            FakeDriver::pending_thread_operation(DriverOperationState::Applied),
+        )
+        .unwrap();
+        controller
+            .ingest(
+                action_ingress(&binding, "fork-then-continue", InboundAction::ForkThread),
+                timestamp(),
+            )
+            .unwrap();
+        controller
+            .ingest(
+                action_ingress(
+                    &binding,
+                    "continuation-after-fork",
+                    InboundAction::message(
+                        Some(BoundedText::new("continue in the fork").unwrap()),
+                        Vec::new(),
+                    )
+                    .unwrap(),
+                ),
+                timestamp(),
+            )
+            .unwrap();
+
+        let fork_output = controller.pump(timestamp()).unwrap();
+        assert!(matches!(
+            &fork_output[0].presentation,
+            OutboundPresentation::Status { text } if text.as_str().contains("forked")
+        ));
+        let fork_thread = opaque("codex-fork-thread-reference-0001");
+        assert_eq!(
+            controller.core().binding().codex_thread_ref.as_ref(),
+            Some(&fork_thread)
+        );
+        assert_eq!(
+            controller
+                .core()
+                .job(&id("job-continuation-after-fork"))
+                .unwrap()
+                .state,
+            JobState::Queued
+        );
+
+        assert!(!controller.pump(timestamp()).unwrap().is_empty());
+        assert_eq!(
+            controller
+                .core()
+                .job(&id("job-continuation-after-fork"))
+                .unwrap()
+                .state,
+            JobState::Running
+        );
+        assert!(controller.core().active_turn().is_some());
+        assert_eq!(
+            controller.core().binding().codex_thread_ref.as_ref(),
+            Some(&fork_thread)
         );
     }
 

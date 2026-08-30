@@ -140,6 +140,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     /// Re-post only the durable undelivered outbox after connecting.
     pub fn recover(&mut self, observed_at: RadioTimestamp) -> Result<usize, RadioError> {
         self.controller.reconcile_ingress(&observed_at)?;
+        self.controller.recover_uncertain_forks(&observed_at)?;
         let pending = self.controller.recover_pending_outbound(&observed_at)?;
         let mut presentations = self.deliver(pending, &observed_at)?;
         for acquisition in self
@@ -197,6 +198,17 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     /// The 250 ms provider poll bound keeps terminal results moving even when
     /// no new Slack message arrives.
     pub fn step(&mut self, observed_at: RadioTimestamp) -> Result<RadioServiceStep, RadioError> {
+        self.step_with_pre_delivery(observed_at, |_, _| Ok(()))
+    }
+
+    pub(crate) fn step_with_pre_delivery<F>(
+        &mut self,
+        observed_at: RadioTimestamp,
+        before_driver_delivery: F,
+    ) -> Result<RadioServiceStep, RadioError>
+    where
+        F: FnOnce(&RadioController<D>, &[ProviderOutboundEnvelope]) -> Result<(), RadioError>,
+    {
         let binding = self.controller.core().binding().clone();
         let mut presentations = 0;
         match self.provider.poll(&binding, observed_at.clone())? {
@@ -251,6 +263,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
             ProviderPoll::Idle => {}
         }
         let driver_output = self.controller.pump(observed_at.clone())?;
+        before_driver_delivery(&self.controller, &driver_output)?;
         presentations += self.deliver(driver_output, &observed_at)?;
         if presentations == 0 {
             Ok(RadioServiceStep::Idle)
@@ -351,8 +364,8 @@ mod tests {
         LocalBindingTarget, MediaClass, OpaqueRef, ProviderAttachmentIntent,
         ProviderAttachmentMetadata, ProviderConversation, ProviderDeliveryReceipt,
         ProviderIdentity, ProviderInboundEnvelope, ProviderOutboundEnvelope, ProviderWatermark,
-        RadioBinding, RadioController, RadioCore, RadioError, RadioId, RadioStateStore,
-        RadioTimestamp, RemotePrincipal, TurnTarget,
+        RadioBinding, RadioController, RadioCore, RadioError, RadioErrorCode, RadioId,
+        RadioStateStore, RadioTimestamp, RemotePrincipal, TurnTarget,
     };
 
     struct NoopDriver;
@@ -758,6 +771,47 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    #[test]
+    fn pre_delivery_commit_failure_keeps_driver_output_durable_and_unpublished() {
+        let root = TestRoot::new();
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(OpaqueRef::new("codex-thread-status").unwrap());
+        let controller = RadioController::create(
+            RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(
+                root.path().join("spool"),
+                &MemoryKeyStore(Mutex::new(None)),
+                true,
+            )
+            .unwrap(),
+            root.path().join("staging"),
+            NoopDriver,
+        )
+        .unwrap();
+        let mut provider = FakeProvider::default();
+        provider
+            .polls
+            .push_back(ProviderPoll::Delivery(Box::new(status(&binding))));
+        let mut service = RadioService::new(controller, provider);
+
+        let error = service
+            .step_with_pre_delivery(timestamp(), |_controller, output| {
+                assert_eq!(output.len(), 1);
+                Err(RadioError::new(
+                    RadioErrorCode::Storage,
+                    true,
+                    "simulated Hub commit failure",
+                ))
+            })
+            .unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::Storage);
+        let (controller, provider) = service.into_parts();
+        assert_eq!(provider.acknowledged, [id("delivery-status")]);
+        assert!(provider.presented.is_empty());
+        assert_eq!(controller.core().pending_outbound().count(), 1);
     }
 
     #[test]

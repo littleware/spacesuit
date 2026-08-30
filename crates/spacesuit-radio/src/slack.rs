@@ -117,6 +117,9 @@ fn parse_control(command: &str) -> Result<InboundAction, RadioError> {
     if let Some(text) = required_text_argument(command, "new") {
         return text.map(|text| InboundAction::NewThread { text });
     }
+    if command == "fork" {
+        return Ok(InboundAction::ForkThread);
+    }
     if command == "status" {
         return Ok(InboundAction::Status);
     }
@@ -290,6 +293,7 @@ mod tests {
             "<@B012345> steer",
             "<@B012345> cancel",
             "<@B012345> cancel job-1 job-2",
+            "<@B012345> fork now",
             "<@B012345> archive now",
             "<@B012345> delete now",
             "<@B012345> models now",
@@ -335,6 +339,7 @@ mod tests {
     #[test]
     fn current_thread_and_selection_controls_use_the_closed_grammar() {
         for (command, expected) in [
+            ("fork", InboundAction::ForkThread),
             ("archive", InboundAction::ArchiveThread),
             ("delete", InboundAction::DeleteThread),
             ("models", InboundAction::ListModels),

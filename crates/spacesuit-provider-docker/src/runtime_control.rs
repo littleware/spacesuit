@@ -9,24 +9,20 @@ use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::Digest,
-    environment::ResourceLimits,
-    host_control::{HostControlError, Id},
+    environment::PRIMARY_ENVIRONMENT_INSTANCE,
+    host_control::{HostControlError, Id, require_exact_ownership},
     runtime_control::{
         RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeController,
         RuntimeControllerControlFailure, RuntimeControllerOperation, RuntimeControllerQuota,
         RuntimeControllerReceipt, RuntimeControllerRequest, RuntimeEnvironmentObservation,
         RuntimeEnvironmentRecord,
     },
-    workspace::{
-        GitRemote, GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, WorkspaceRef,
-        WorkspaceRefKind,
-    },
+    workspace::{WorkspaceRef, WorkspaceRefKind},
 };
 
 use crate::{
-    ContainerImage, DockerEngineAuthorityRequest, DockerFoundationProvider,
-    DockerFoundationRequest, DockerFoundationResponse, DockerNetworkAccess, DockerResourceSet,
-    DockerRuntimeSecurityIntent, DockerTarget, EnsureWorkspaceRequest,
+    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse, DockerResourceSet,
+    DockerTarget,
 };
 
 pub const DOCKER_RUNTIME_BACKEND_KIND: &str = "docker-v1";
@@ -37,131 +33,9 @@ const MAX_BACKEND_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_REALIZATIONS: usize = 256;
 const MAX_ENVIRONMENTS: usize = 4_096;
 
-/// A locally registered repository selector. Remote controller requests can
-/// choose only an allowed ref; they cannot replace this repository.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum DockerRegisteredRepository {
-    PublicHttps {
-        url: String,
-        shallow: bool,
-        depth: u32,
-        submodules: bool,
-        lfs: bool,
-    },
-}
-
-impl DockerRegisteredRepository {
-    fn workspace(
-        &self,
-        environment_id: &Id,
-        approved_ref: Option<&str>,
-    ) -> Result<PreparedWorkspace, HostControlError> {
-        let (url, shallow, depth, submodules, lfs) = match self {
-            Self::PublicHttps {
-                url,
-                shallow,
-                depth,
-                submodules,
-                lfs,
-            } => (url, *shallow, *depth, *submodules, *lfs),
-        };
-        let remote = GitRemote::parse(GitRemoteKind::Https, url.clone())
-            .map_err(|_| HostControlError::invalid("registered Docker repository is invalid"))?;
-        let reference = approved_ref.map(parse_approved_ref).transpose()?;
-        let intent = RemoteWorkspaceIntent::new(
-            environment_id.as_str(),
-            remote,
-            None,
-            reference,
-            submodules,
-            lfs,
-        )
-        .and_then(|intent| intent.with_clone_depth(shallow, depth))
-        .map_err(|_| HostControlError::invalid("registered Docker workspace is invalid"))?;
-        Ok(PreparedWorkspace::Remote(intent))
-    }
-
-    fn validate(&self) -> Result<(), HostControlError> {
-        match self {
-            Self::PublicHttps { url, depth, .. } => {
-                GitRemote::parse(GitRemoteKind::Https, url.clone()).map_err(|_| {
-                    HostControlError::invalid("registered Docker repository is invalid")
-                })?;
-                if *depth == 0 {
-                    return Err(HostControlError::invalid(
-                        "registered Docker clone depth must be positive",
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Fixed resource values used when a registered launch omits an override.
-/// Process and storage limits are never remotely changeable.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DockerRegisteredResourceDefaults {
-    pub cpu_milli: u64,
-    pub memory_bytes: u64,
-    pub process_limit: u64,
-    pub storage_bytes: u64,
-}
-
-impl DockerRegisteredResourceDefaults {
-    fn validate(&self) -> Result<(), HostControlError> {
-        if self.cpu_milli == 0
-            || self.memory_bytes == 0
-            || self.process_limit == 0
-            || self.storage_bytes == 0
-        {
-            Err(HostControlError::invalid(
-                "registered Docker resource defaults must be positive",
-            ))
-        } else {
-            Ok(())
-        }
-    }
-
-    fn resolve(
-        &self,
-        request: &RuntimeControllerRequest,
-    ) -> Result<ResourceLimits, HostControlError> {
-        let mut cpu_milli = self.cpu_milli;
-        let mut memory_bytes = self.memory_bytes;
-        if let Some(overrides) = &request.resources {
-            if overrides.gpu_enabled == Some(true) {
-                return Err(HostControlError::invalid(
-                    "this registered Docker realization does not authorize a GPU",
-                ));
-            }
-            if let Some(cpus) = overrides.cpus {
-                let milli = (cpus * 1_000.0).ceil();
-                if !milli.is_finite() || milli <= 0.0 || milli > u64::MAX as f64 {
-                    return Err(HostControlError::invalid(
-                        "Docker CPU override cannot be represented exactly",
-                    ));
-                }
-                cpu_milli = milli as u64;
-            }
-            if let Some(memory) = overrides.memory_bytes {
-                memory_bytes = memory;
-            }
-        }
-        Ok(ResourceLimits {
-            cpu_milli,
-            memory_bytes,
-            process_limit: self.process_limit,
-            storage_bytes: self.storage_bytes,
-        })
-    }
-}
-
-/// The complete immutable Docker launch plan accepted at local registration.
-/// It intentionally has no command, mount, network, privilege, device, or
-/// purge fields. A runtime request names only this plan's digest.
+/// Exact, non-secret identity of an already provisioned primary environment.
+/// The controller can start or stop that retained environment; this record is
+/// deliberately not a second provisioning plan.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DockerRuntimeRealization {
@@ -171,10 +45,8 @@ pub struct DockerRuntimeRealization {
     pub profile_id: Id,
     pub profile_generation: u64,
     pub target_fingerprint: Digest,
-    pub image: ContainerImage,
-    pub runtime_user: Id,
-    pub repository: DockerRegisteredRepository,
-    pub resources: DockerRegisteredResourceDefaults,
+    pub plan_fingerprint: Digest,
+    pub resource_set_fingerprint: Digest,
 }
 
 impl DockerRuntimeRealization {
@@ -201,15 +73,6 @@ impl DockerRuntimeRealization {
             || profile.backend_kind != backend_kind
             || self.target_fingerprint != *target.fingerprint()
             || profile.realization_digest != self.digest()?
-            || profile.resource_ceiling.gpu_enabled
-            || profile
-                .resource_ceiling
-                .cpus
-                .is_some_and(|maximum| (self.resources.cpu_milli as f64 / 1_000.0) > maximum)
-            || profile
-                .resource_ceiling
-                .memory_bytes
-                .is_some_and(|maximum| self.resources.memory_bytes > maximum)
             || profile
                 .allowed_refs
                 .iter()
@@ -223,15 +86,8 @@ impl DockerRuntimeRealization {
     }
 
     fn validate(&self) -> Result<(), HostControlError> {
-        self.repository.validate()?;
-        self.resources.validate()?;
-        let image = ContainerImage::new(self.image.as_str())?;
-        let valid_user = Id::new(self.runtime_user.as_str())?;
         if self.contract_version != DOCKER_RUNTIME_REALIZATION_VERSION
             || self.profile_generation == 0
-            || image != self.image
-            || valid_user != self.runtime_user
-            || self.runtime_user.as_str().contains(['.', ':'])
         {
             return Err(HostControlError::invalid(
                 "Docker runtime realization is invalid or unsupported",
@@ -240,70 +96,35 @@ impl DockerRuntimeRealization {
         Ok(())
     }
 
-    fn ensure_request(
-        &self,
-        profile: &RegisteredEnvironmentProfile,
-        request: &RuntimeControllerRequest,
-        creation_nonce: &Id,
-        approved_ref: Option<&str>,
-        resources: Option<ResourceLimits>,
-        prior: Option<&DockerResourceSet>,
-    ) -> Result<EnsureWorkspaceRequest, HostControlError> {
-        let workspace = self
-            .repository
-            .workspace(&request.environment_id, approved_ref)?;
-        let mut ensure = EnsureWorkspaceRequest::new(
-            profile.project_id.clone(),
-            request.environment_id.clone(),
-            creation_nonce.clone(),
-            self.image.clone(),
-            self.runtime_user.as_str(),
-            workspace,
-        )?
-        .with_unrestricted_network()
-        .with_runtime_security(DockerRuntimeSecurityIntent::restrictive())?
-        .with_runtime_resources(resources.unwrap_or(self.resources.resolve(request)?))?;
-        if let Some(prior) = prior {
-            ensure =
-                ensure.with_prior_replaceable_compute_ownership(prior.container_ownership.clone());
+    /// Fingerprint every provisioned Docker identity and policy field while
+    /// ignoring only observations that legitimately change across start/stop.
+    pub fn fingerprint_imported_resources(
+        resources: &DockerResourceSet,
+    ) -> Result<Digest, HostControlError> {
+        let mut value = serde_json::to_value(resources).map_err(|_| {
+            HostControlError::invalid("imported Docker resources cannot be serialized")
+        })?;
+        let object = value.as_object_mut().ok_or_else(|| {
+            HostControlError::invalid("imported Docker resources are not an object")
+        })?;
+        object.remove("running");
+        object.remove("computeInstanceId");
+        if let Some(private_engine) = object
+            .get_mut("privateEngine")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            private_engine.remove("running");
         }
-        Ok(ensure)
+        Digest::of_json(&value)
+            .map_err(|_| HostControlError::invalid("imported Docker resources are not canonical"))
     }
 
-    fn realized_resources_are_closed(&self, resources: &DockerResourceSet) -> bool {
-        let provider_id = &resources.container_ownership.provider_id;
-        resources.owner_id == self.project_id
-            && resources.workspace_id == resources.environment_id
-            && resources.image == self.image
-            && resources.runtime_user == self.runtime_user
-            && resources.engine_authority == DockerEngineAuthorityRequest::strict()
-            && resources.network_access == DockerNetworkAccess::Unrestricted
-            && resources.runtime_security == DockerRuntimeSecurityIntent::restrictive()
-            && resources.gpus.is_empty()
-            && resources.projection_mounts.is_empty()
-            && resources.projection_environment.is_empty()
-            && resources.network_name.is_none()
-            && resources.network_ownership.is_none()
-            && resources.private_engine.is_none()
-            && resources.volume_ownership.owner_id == self.project_id
-            && resources.volume_ownership.resource_id.as_str() == resources.volume_name
-            && resources.volume_ownership.provider_id == *provider_id
-            && resources.codex_session_volume_ownership.owner_id == self.project_id
-            && resources
-                .codex_session_volume_ownership
-                .resource_id
-                .as_str()
-                == resources.codex_session_volume_name
-            && resources.codex_session_volume_ownership.provider_id == *provider_id
-            && resources.container_ownership.owner_id == self.project_id
-            && resources.container_ownership.resource_id.as_str() == resources.container_name
-            && resources.container_ownership.creation_nonce == resources.creation_nonce
-            && resources.runtime_resources.as_ref().is_some_and(|limits| {
-                limits.cpu_milli > 0
-                    && limits.memory_bytes > 0
-                    && limits.process_limit == self.resources.process_limit
-                    && limits.storage_bytes == self.resources.storage_bytes
-            })
+    fn accepts_resources(&self, resources: &DockerResourceSet) -> bool {
+        resources.environment_id.as_str() == PRIMARY_ENVIRONMENT_INSTANCE
+            && resources.owner_id == self.project_id
+            && resources.target_fingerprint == self.target_fingerprint
+            && Self::fingerprint_imported_resources(resources)
+                .is_ok_and(|fingerprint| fingerprint == self.resource_set_fingerprint)
     }
 }
 
@@ -376,9 +197,7 @@ impl DockerRuntimeBackendState {
             })?;
             let realization = self.realizations.get(&pending.realization_digest);
             let operation_shape = match pending.request.operation {
-                RuntimeControllerOperation::LaunchRegisteredEnvironment => {
-                    pending.environment_generation == 1 && pending.prior.is_none()
-                }
+                RuntimeControllerOperation::LaunchRegisteredEnvironment => pending.prior.is_some(),
                 RuntimeControllerOperation::RestartEnvironment => {
                     pending.request.expected_environment_generation
                         == Some(pending.environment_generation)
@@ -392,7 +211,7 @@ impl DockerRuntimeBackendState {
                     resources.environment_id == pending.request.environment_id
                         && resources.owner_id == realization.project_id
                         && resources.target_fingerprint == *self.target.fingerprint()
-                        && realization.realized_resources_are_closed(resources)
+                        && realization.accepts_resources(resources)
                 })
             };
             if pending.request.environment_id.as_str().is_empty()
@@ -409,10 +228,10 @@ impl DockerRuntimeBackendState {
                     .as_deref()
                     .is_some_and(|reference| parse_approved_ref(reference).is_err())
                 || pending.resources.as_ref().is_some_and(|resources| {
-                    (resources.creation_nonce != pending.creation_nonce
-                        && pending.prior.as_ref().is_none_or(|prior| {
+                    resources.creation_nonce != pending.creation_nonce
+                        || pending.prior.as_ref().is_none_or(|prior| {
                             resources.container_ownership != prior.container_ownership
-                        }))
+                        })
                         || !resources_are_valid(resources)
                 })
                 || pending
@@ -444,7 +263,7 @@ fn validate_environment_state(
         || realization.is_none_or(|realization| {
             realization.project_id != resources.owner_id
                 || realization.target_fingerprint != resources.target_fingerprint
-                || !realization.realized_resources_are_closed(resources)
+                || !realization.accepts_resources(resources)
         })
         || environment
             .approved_ref
@@ -574,26 +393,94 @@ impl DockerRuntimeBackend {
         })
     }
 
-    pub fn register_realization(
+    pub fn import_primary_environment(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
         realization: DockerRuntimeRealization,
-    ) -> Result<(), HostControlError> {
+        environment_generation: u64,
+        approved_ref: Option<String>,
+        resources: DockerResourceSet,
+    ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
         realization.validate_for(profile, &self.state.target)?;
         let digest = realization.digest()?;
-        if self.state.realizations.get(&digest) == Some(&realization) {
-            return Ok(());
+        if self.state.pending.is_some()
+            || resources.environment_id.as_str() != PRIMARY_ENVIRONMENT_INSTANCE
+            || environment_generation == 0
+            || resources.owner_id != profile.project_id
+            || resources.target_fingerprint != *self.state.target.fingerprint()
+            || !realization.accepts_resources(&resources)
+            || approved_ref
+                .as_ref()
+                .is_some_and(|reference| !profile.allowed_refs.contains(reference))
+        {
+            return Err(HostControlError::invalid(
+                "imported Docker primary environment is invalid or outside its profile",
+            ));
         }
-        if self.state.realizations.len() >= MAX_REALIZATIONS {
+        let request = observation_request(profile, &resources.environment_id)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        let observed = self
+            .inspect(&request, resources)
+            .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
+        if observed.environment_id.as_str() != PRIMARY_ENVIRONMENT_INSTANCE
+            || observed.owner_id != profile.project_id
+            || observed.target_fingerprint != *self.state.target.fingerprint()
+            || !realization.accepts_resources(&observed)
+        {
+            return Err(HostControlError::invalid(
+                "Docker primary environment observation does not match its registration",
+            ));
+        }
+        if !self.state.realizations.contains_key(&digest)
+            && self.state.realizations.len() >= MAX_REALIZATIONS
+        {
             return Err(HostControlError::invalid(
                 "Docker runtime realization registry is full",
             ));
         }
+        if let Some(current) = self.state.environments.get(&observed.environment_id) {
+            if current.environment_generation != environment_generation
+                || require_exact_ownership(
+                    &current.resources.container_ownership,
+                    &observed.container_ownership,
+                )
+                .is_err()
+            {
+                return Err(HostControlError::invalid(
+                    "imported Docker primary environment changes retained ownership",
+                ));
+            }
+        } else if self.state.environments.len() >= MAX_ENVIRONMENTS {
+            return Err(HostControlError::invalid(
+                "Docker runtime environment registry is full",
+            ));
+        }
+        let environment = DockerEnvironmentState {
+            realization_digest: digest.clone(),
+            environment_generation,
+            approved_ref,
+            resources: observed,
+        };
         let mut next = self.state.clone();
         next.realizations.insert(digest, realization);
+        next.environments.insert(
+            environment.resources.environment_id.clone(),
+            environment.clone(),
+        );
         self.store.save(&next)?;
         self.state = next;
-        Ok(())
+        Ok(RuntimeEnvironmentRecord {
+            runtime_id: profile.runtime_id.clone(),
+            project_id: profile.project_id.clone(),
+            environment_id: environment.resources.environment_id,
+            profile_id: profile.profile_id.clone(),
+            profile_generation: profile.generation,
+            environment_generation,
+            running: environment.resources.running,
+            retained_workspace: true,
+            retained_codex_home: true,
+            ownership: environment.resources.container_ownership,
+        })
     }
 
     fn realization(
@@ -637,28 +524,8 @@ impl DockerRuntimeBackend {
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
         let pending = self.state.pending.clone().ok_or_else(definitive_failure)?;
         let environment_generation = match pending.request.operation {
-            RuntimeControllerOperation::LaunchRegisteredEnvironment => {
-                pending.environment_generation
-            }
-            RuntimeControllerOperation::RestartEnvironment => {
-                let current_instance = resources
-                    .compute_instance_id
-                    .as_ref()
-                    .ok_or_else(definitive_failure)?;
-                if pending
-                    .prior
-                    .as_ref()
-                    .and_then(|prior| prior.compute_instance_id.as_ref())
-                    .is_some_and(|prior_instance| prior_instance != current_instance)
-                {
-                    pending
-                        .environment_generation
-                        .checked_add(1)
-                        .ok_or_else(definitive_failure)?
-                } else {
-                    pending.environment_generation
-                }
-            }
+            RuntimeControllerOperation::LaunchRegisteredEnvironment
+            | RuntimeControllerOperation::RestartEnvironment => pending.environment_generation,
             RuntimeControllerOperation::ObserveEnvironment
             | RuntimeControllerOperation::StopEnvironment => return Err(definitive_failure()),
         };
@@ -749,45 +616,20 @@ impl DockerRuntimeBackend {
         let resources = if let Some(resources) = pending.resources {
             self.inspect(&pending.request, resources)?
         } else {
-            let previous_limits = pending
-                .prior
-                .as_ref()
-                .and_then(|resources| resources.runtime_resources.clone());
-            let retained = if matches!(
-                pending.request.operation,
-                RuntimeControllerOperation::RestartEnvironment
-            ) {
-                let prior = pending.prior.clone().ok_or_else(definitive_failure)?;
-                match self.inspect(&pending.request, prior) {
-                    Ok(resources) => Some(resources),
-                    Err(failure) if !failure.retryable && !failure.may_have_mutated => None,
-                    Err(failure) => return Err(failure),
-                }
-            } else {
-                None
-            };
-            let resources = if let Some(resources) = retained {
-                resources
-            } else {
-                let ensure = realization
-                    .ensure_request(
-                        profile,
-                        &pending.request,
-                        &pending.creation_nonce,
-                        pending.approved_ref.as_deref(),
-                        previous_limits,
-                        pending.prior.as_ref(),
-                    )
-                    .map_err(|_| definitive_failure())?;
-                let response = self.provider_request(
-                    &pending.request,
-                    DockerFoundationRequest::EnsureWorkspace(ensure),
-                )?;
-                let DockerFoundationResponse::Workspace(resources) = response else {
-                    return Err(definitive_failure());
-                };
-                *resources
-            };
+            let prior = pending.prior.clone().ok_or_else(definitive_failure)?;
+            let mut resources = self.inspect(&pending.request, prior)?;
+            if resources.environment_id != pending.request.environment_id
+                || resources.owner_id != realization.project_id
+                || resources.creation_nonce != pending.creation_nonce
+                || !realization.accepts_resources(&resources)
+            {
+                return Err(definitive_failure());
+            }
+            if pending.request.operation == RuntimeControllerOperation::RestartEnvironment
+                && resources.running
+            {
+                resources = self.stop(&pending.request, resources)?;
+            }
             let mut updated = pending.clone();
             updated.resources = Some(resources.clone());
             self.save_pending(updated)
@@ -851,25 +693,36 @@ impl RuntimeBackend for DockerRuntimeBackend {
     fn launch_registered(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
         request: &RuntimeControllerRequest,
-        creation_nonce: &Id,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
         self.realization(profile)?;
-        if self.state.pending.is_some()
-            || self
-                .state
-                .environments
-                .contains_key(&request.environment_id)
+        if self.state.pending.is_some() {
+            return Err(definitive_failure());
+        }
+        let environment = self
+            .state
+            .environments
+            .get(&request.environment_id)
+            .cloned()
+            .ok_or_else(definitive_failure)?;
+        if environment.environment_generation != recorded.environment_generation
+            || environment.realization_digest != profile.realization_digest
+            || require_exact_ownership(
+                &recorded.ownership,
+                &environment.resources.container_ownership,
+            )
+            .is_err()
         {
             return Err(definitive_failure());
         }
         self.save_pending(PendingDockerMutation {
             request: request.clone(),
-            creation_nonce: creation_nonce.clone(),
+            creation_nonce: environment.resources.creation_nonce.clone(),
             realization_digest: profile.realization_digest.clone(),
-            environment_generation: 1,
-            approved_ref: request.approved_ref.clone(),
-            prior: None,
+            environment_generation: environment.environment_generation,
+            approved_ref: environment.approved_ref,
+            prior: Some(environment.resources),
             resources: None,
         })?;
         match self.ensure_pending(profile) {
@@ -918,7 +771,6 @@ impl RuntimeBackend for DockerRuntimeBackend {
         profile: &RegisteredEnvironmentProfile,
         recorded: &RuntimeEnvironmentRecord,
         request: &RuntimeControllerRequest,
-        creation_nonce: &Id,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
         self.realization(profile)?;
         if self.state.pending.is_some() {
@@ -942,7 +794,7 @@ impl RuntimeBackend for DockerRuntimeBackend {
         }
         self.save_pending(PendingDockerMutation {
             request: request.clone(),
-            creation_nonce: creation_nonce.clone(),
+            creation_nonce: environment.resources.creation_nonce.clone(),
             realization_digest: profile.realization_digest.clone(),
             environment_generation: environment.environment_generation,
             approved_ref: environment.approved_ref,
@@ -981,13 +833,23 @@ impl DockerRuntimeControllerService {
         })
     }
 
-    pub fn register_profile(
+    pub fn import_primary_environment(
         &mut self,
         profile: RegisteredEnvironmentProfile,
         realization: DockerRuntimeRealization,
+        environment_generation: u64,
+        approved_ref: Option<String>,
+        resources: DockerResourceSet,
     ) -> Result<(), HostControlError> {
-        self.backend.register_realization(&profile, realization)?;
-        self.controller.register_profile(profile)
+        let environment = self.backend.import_primary_environment(
+            &profile,
+            realization,
+            environment_generation,
+            approved_ref,
+            resources,
+        )?;
+        self.controller
+            .register_imported_environment(profile, environment)
     }
 
     pub fn handle(
@@ -1001,9 +863,13 @@ impl DockerRuntimeControllerService {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminRequest {
-    RegisterProfile {
+    ImportPrimaryEnvironment {
         profile: RegisteredEnvironmentProfile,
         realization: DockerRuntimeRealization,
+        environment_generation: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approved_ref: Option<String>,
+        resources: Box<DockerResourceSet>,
     },
 }
 
@@ -1214,6 +1080,7 @@ mod tests {
     };
 
     use spacesuit_core::{
+        environment::ResourceLimits,
         host_control::OwnershipProof,
         runtime_control::{
             RuntimeControllerOutcome, RuntimeControllerQuota, RuntimeResourceCeiling,
@@ -1221,13 +1088,21 @@ mod tests {
     };
 
     use super::*;
-    use crate::DockerProduct;
+    use crate::{
+        ContainerImage, DockerEngineAuthorityRequest, DockerEngineDurability, DockerGpuFunction,
+        DockerGpuIntent, DockerGpuSelection, DockerGpuVendor, DockerNetworkAccess,
+        DockerPrivateEnginePlan, DockerPrivateEngineResources, DockerProduct,
+        DockerProjectionMountRecord, DockerRuntimeSecurityIntent,
+    };
 
     fn target() -> DockerTarget {
         DockerTarget::new(DockerProduct::DockerDesktop, "default").unwrap()
     }
 
-    fn realization(target: &DockerTarget) -> DockerRuntimeRealization {
+    fn realization(
+        target: &DockerTarget,
+        resources: &DockerResourceSet,
+    ) -> DockerRuntimeRealization {
         DockerRuntimeRealization {
             contract_version: DOCKER_RUNTIME_REALIZATION_VERSION.to_owned(),
             runtime_id: Id::new("runtime-1").unwrap(),
@@ -1235,26 +1110,19 @@ mod tests {
             profile_id: Id::new("profile-1").unwrap(),
             profile_generation: 1,
             target_fingerprint: target.fingerprint().clone(),
-            image: ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
-            runtime_user: Id::new("spacesuit").unwrap(),
-            repository: DockerRegisteredRepository::PublicHttps {
-                url: "https://example.test/owner/project.git".to_owned(),
-                shallow: true,
-                depth: 1,
-                submodules: false,
-                lfs: false,
-            },
-            resources: DockerRegisteredResourceDefaults {
-                cpu_milli: 1_000,
-                memory_bytes: 1_073_741_824,
-                process_limit: 512,
-                storage_bytes: 10_737_418_240,
-            },
+            plan_fingerprint: Digest::of_text("resolved-project-plan-1"),
+            resource_set_fingerprint: DockerRuntimeRealization::fingerprint_imported_resources(
+                resources,
+            )
+            .unwrap(),
         }
     }
 
-    fn profile(target: &DockerTarget) -> RegisteredEnvironmentProfile {
-        let realization = realization(target);
+    fn profile(
+        target: &DockerTarget,
+        resources: &DockerResourceSet,
+    ) -> RegisteredEnvironmentProfile {
+        let realization = realization(target, resources);
         RegisteredEnvironmentProfile {
             contract_version: "1.0.0".to_owned(),
             profile_id: realization.profile_id.clone(),
@@ -1277,22 +1145,113 @@ mod tests {
     }
 
     #[test]
-    fn realization_is_exactly_bound_to_profile_target_image_and_typed_refs() {
+    fn realization_is_exactly_bound_to_profile_target_resources_and_typed_refs() {
         let target = target();
-        let profile = profile(&target);
-        assert!(realization(&target).validate_for(&profile, &target).is_ok());
+        let resources = fake_resources(&target, false);
+        let profile = profile(&target, &resources);
+        assert!(
+            realization(&target, &resources)
+                .validate_for(&profile, &target)
+                .is_ok()
+        );
 
-        let mut changed = realization(&target);
-        changed.resources.process_limit += 1;
+        let mut changed = realization(&target, &resources);
+        changed.resource_set_fingerprint = Digest::of_text("other-resources");
         assert!(changed.validate_for(&profile, &target).is_err());
 
         let mut bad_ref = profile.clone();
         bad_ref.allowed_refs = BTreeSet::from(["main".to_owned()]);
         assert!(
-            realization(&target)
+            realization(&target, &resources)
                 .validate_for(&bad_ref, &target)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn imported_resource_fingerprint_ignores_only_lifecycle_observations() {
+        let target = target();
+        let mut resources = fake_resources(&target, false);
+        let private_proof = |name: &str| OwnershipProof {
+            owner_id: resources.owner_id.clone(),
+            resource_id: Id::new(name).unwrap(),
+            provider_id: resources.container_ownership.provider_id.clone(),
+            creation_nonce: resources.creation_nonce.clone(),
+            receipt_digest: Digest::of_text(name),
+        };
+        resources.private_engine = Some(DockerPrivateEngineResources {
+            plan: DockerPrivateEnginePlan::docker_desktop_rootless_dind(
+                ContainerImage::new(format!("sha256:{}", "b".repeat(64))).unwrap(),
+                "overlay2",
+                None,
+            )
+            .unwrap(),
+            durability: DockerEngineDurability::Durable,
+            container_name: "private-engine-primary-v1".to_owned(),
+            state_volume_name: "private-engine-state-primary-v1".to_owned(),
+            socket_volume_name: "private-engine-socket-primary-v1".to_owned(),
+            container_ownership: private_proof("private-engine-primary-v1"),
+            state_volume_ownership: private_proof("private-engine-state-primary-v1"),
+            socket_volume_ownership: private_proof("private-engine-socket-primary-v1"),
+            running: false,
+        });
+        let fingerprint =
+            DockerRuntimeRealization::fingerprint_imported_resources(&resources).unwrap();
+
+        let mut lifecycle_changed = resources.clone();
+        lifecycle_changed.running = true;
+        lifecycle_changed.compute_instance_id = Some(Id::new("replacement-compute").unwrap());
+        lifecycle_changed.private_engine.as_mut().unwrap().running = true;
+        assert_eq!(
+            DockerRuntimeRealization::fingerprint_imported_resources(&lifecycle_changed).unwrap(),
+            fingerprint
+        );
+
+        let mut policy_changed = resources.clone();
+        policy_changed.network_access = DockerNetworkAccess::Isolated;
+        assert_ne!(
+            DockerRuntimeRealization::fingerprint_imported_resources(&policy_changed).unwrap(),
+            fingerprint
+        );
+        let mut ownership_changed = resources;
+        ownership_changed.container_ownership.resource_id =
+            Id::new("different-owned-container").unwrap();
+        assert_ne!(
+            DockerRuntimeRealization::fingerprint_imported_resources(&ownership_changed).unwrap(),
+            fingerprint
+        );
+    }
+
+    #[test]
+    fn realization_accepts_the_exact_provisioned_security_mount_and_gpu_configuration() {
+        let target = target();
+        let mut resources = fake_resources(&target, false);
+        resources.network_access = DockerNetworkAccess::Isolated;
+        resources.gpus.push(DockerGpuIntent {
+            grant_id: Id::new("project-gpu-1").unwrap(),
+            vendor: DockerGpuVendor::Nvidia,
+            selection: DockerGpuSelection::All,
+            functions: BTreeSet::from([DockerGpuFunction::Compute]),
+        });
+        resources
+            .projection_mounts
+            .push(DockerProjectionMountRecord {
+                projection_id: Id::new("project-context-1").unwrap(),
+                target_claim_id_digest: Digest::of_text("context-target"),
+                source_path_digest: Digest::of_text("context-source"),
+                target_path: "/workspace/.spacesuit-context-unique.md".to_owned(),
+                writable: false,
+            });
+        let realization = realization(&target, &resources);
+        let profile = profile(&target, &resources);
+        assert!(realization.validate_for(&profile, &target).is_ok());
+        assert!(realization.accepts_resources(&resources));
+
+        let mut changed_after_registration = resources;
+        changed_after_registration.gpus[0]
+            .functions
+            .insert(DockerGpuFunction::Utility);
+        assert!(!realization.accepts_resources(&changed_after_registration));
     }
 
     #[test]
@@ -1303,7 +1262,7 @@ mod tests {
                 "contractVersion": "1.0.0",
                 "operation": "observe-environment",
                 "runtimeId": "runtime-1",
-                "environmentId": "environment-1",
+                "environmentId": "primary-v1",
                 "idempotencyKey": "observe-1",
                 "image": "arbitrary:latest"
             }
@@ -1314,25 +1273,6 @@ mod tests {
             >(request,)
             .is_err()
         );
-    }
-
-    #[test]
-    fn backend_registry_survives_an_atomic_reopen() {
-        let target = target();
-        let root = std::env::temp_dir().join(format!(
-            "spacesuit-docker-runtime-test-{}-{}",
-            std::process::id(),
-            jiff::Timestamp::now().as_nanosecond()
-        ));
-        fs::create_dir_all(&root).unwrap();
-        let mut backend = DockerRuntimeBackend::open(&root, target.clone()).unwrap();
-        backend
-            .register_realization(&profile(&target), realization(&target))
-            .unwrap();
-        drop(backend);
-        let reopened = DockerRuntimeBackend::open(&root, target).unwrap();
-        assert_eq!(reopened.state.realizations.len(), 1);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1358,11 +1298,10 @@ mod tests {
     struct FakeDockerState {
         calls: Vec<&'static str>,
         current: Option<DockerResourceSet>,
-        replace_on_next_inspect: bool,
+        fail_next_inspect: bool,
     }
 
     struct FakeDockerLifecycle {
-        target: DockerTarget,
         state: Arc<Mutex<FakeDockerState>>,
     }
 
@@ -1380,20 +1319,13 @@ mod tests {
             let mut state = self.state.lock().unwrap();
             let mut status = ProviderStatus::Succeeded;
             let payload = match payload {
-                DockerFoundationRequest::EnsureWorkspace(ensure) => {
-                    state.calls.push("ensure");
-                    let resources = fake_resources(&self.target, &ensure);
-                    state.current = Some(resources.clone());
-                    DockerFoundationResponse::Workspace(Box::new(resources))
-                }
                 DockerFoundationRequest::Inspect(recorded) => {
                     state.calls.push("inspect");
                     let observed = state.current.clone().unwrap();
                     let mut normalized_recorded = recorded;
                     normalized_recorded.compute_instance_id = observed.compute_instance_id.clone();
-                    assert_eq!(observed, normalized_recorded);
-                    if state.replace_on_next_inspect {
-                        state.replace_on_next_inspect = false;
+                    if observed != normalized_recorded || state.fail_next_inspect {
+                        state.fail_next_inspect = false;
                         status = ProviderStatus::Failed;
                     }
                     DockerFoundationResponse::Workspace(Box::new(observed))
@@ -1424,41 +1356,43 @@ mod tests {
         }
     }
 
-    fn fake_resources(
-        target: &DockerTarget,
-        request: &EnsureWorkspaceRequest,
-    ) -> DockerResourceSet {
+    fn fake_resources(target: &DockerTarget, running: bool) -> DockerResourceSet {
+        let environment_id = Id::new(PRIMARY_ENVIRONMENT_INSTANCE).unwrap();
+        let creation_nonce = Id::new("imported-primary-1").unwrap();
         let provider_id = Id::new("docker-provider-1").unwrap();
+        let project_id = Id::new("project-1").unwrap();
         let proof = |kind: &str| OwnershipProof {
-            owner_id: request.owner_id.clone(),
-            resource_id: Id::new(format!("{kind}-{}", request.environment_id)).unwrap(),
+            owner_id: project_id.clone(),
+            resource_id: Id::new(format!("{kind}-{environment_id}")).unwrap(),
             provider_id: provider_id.clone(),
-            creation_nonce: request.creation_nonce.clone(),
-            receipt_digest: Digest::of_text(&format!(
-                "{kind}-{}-{}",
-                request.environment_id, request.creation_nonce
-            )),
+            creation_nonce: creation_nonce.clone(),
+            receipt_digest: Digest::of_text(&format!("{kind}-{environment_id}-{creation_nonce}")),
         };
         DockerResourceSet {
             target_fingerprint: target.fingerprint().clone(),
-            owner_id: request.owner_id.clone(),
-            environment_id: request.environment_id.clone(),
-            workspace_id: Id::new(request.workspace.workspace_id()).unwrap(),
-            creation_nonce: request.creation_nonce.clone(),
-            image: request.image.clone(),
-            runtime_user: request.runtime_user.clone(),
-            engine_authority: request.engine_authority.clone(),
-            network_access: request.network_access,
-            runtime_security: request.runtime_security.clone(),
-            runtime_resources: request.runtime_resources.clone(),
-            gpus: request.gpus.clone(),
+            owner_id: project_id.clone(),
+            environment_id: environment_id.clone(),
+            workspace_id: environment_id.clone(),
+            creation_nonce: creation_nonce.clone(),
+            image: ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+            runtime_user: Id::new("spacesuit").unwrap(),
+            engine_authority: DockerEngineAuthorityRequest::strict(),
+            network_access: DockerNetworkAccess::Unrestricted,
+            runtime_security: DockerRuntimeSecurityIntent::restrictive(),
+            runtime_resources: Some(ResourceLimits {
+                cpu_milli: 1_000,
+                memory_bytes: 1_073_741_824,
+                process_limit: 512,
+                storage_bytes: 10_737_418_240,
+            }),
+            gpus: Vec::new(),
             projection_mounts: Vec::new(),
             projection_environment: Vec::new(),
-            volume_name: format!("workspace-{}", request.environment_id),
-            codex_session_volume_name: format!("codex-{}", request.environment_id),
-            container_name: format!("environment-{}", request.environment_id),
+            volume_name: format!("workspace-{environment_id}"),
+            codex_session_volume_name: format!("codex-{environment_id}"),
+            container_name: format!("environment-{environment_id}"),
             compute_instance_id: Some(
-                Id::new(format!("compute-instance-{}", request.creation_nonce)).unwrap(),
+                Id::new(format!("compute-instance-{creation_nonce}")).unwrap(),
             ),
             volume_ownership: proof("workspace"),
             codex_session_volume_ownership: proof("codex"),
@@ -1466,7 +1400,7 @@ mod tests {
             network_name: None,
             network_ownership: None,
             private_engine: None,
-            running: false,
+            running,
         }
     }
 
@@ -1480,15 +1414,11 @@ mod tests {
             operation,
             runtime_id: Id::new("runtime-1").unwrap(),
             project_id: Some(Id::new("project-1").unwrap()),
-            environment_id: Id::new("environment-1").unwrap(),
+            environment_id: Id::new(PRIMARY_ENVIRONMENT_INSTANCE).unwrap(),
             profile_generation: Some(1),
             expected_environment_generation: expected_generation,
             idempotency_key: Id::new(idempotency_key).unwrap(),
-            approved_ref: matches!(
-                operation,
-                RuntimeControllerOperation::LaunchRegisteredEnvironment
-            )
-            .then(|| "branch:main".to_owned()),
+            approved_ref: None,
             resources: None,
             retain_state: matches!(operation, RuntimeControllerOperation::StopEnvironment)
                 .then_some(true),
@@ -1504,12 +1434,16 @@ mod tests {
             jiff::Timestamp::now().as_nanosecond()
         ));
         fs::create_dir_all(&root).unwrap();
-        let fake = Arc::new(Mutex::new(FakeDockerState::default()));
+        let imported_resources = fake_resources(&target, false);
+        let realization = realization(&target, &imported_resources);
+        let fake = Arc::new(Mutex::new(FakeDockerState {
+            current: Some(imported_resources.clone()),
+            ..FakeDockerState::default()
+        }));
         let backend = DockerRuntimeBackend::open_with_provider(
             root.join("docker"),
             target.clone(),
             Box::new(FakeDockerLifecycle {
-                target: target.clone(),
                 state: Arc::clone(&fake),
             }),
         )
@@ -1527,8 +1461,16 @@ mod tests {
             backend,
         };
         service
-            .register_profile(profile(&target), realization(&target))
+            .import_primary_environment(
+                profile(&target, &imported_resources),
+                realization,
+                1,
+                Some("branch:main".to_owned()),
+                imported_resources,
+            )
             .unwrap();
+        assert_eq!(service.backend.state.realizations.len(), 1);
+        assert_eq!(service.backend.state.environments.len(), 1);
 
         let launch = request(
             RuntimeControllerOperation::LaunchRegisteredEnvironment,
@@ -1551,16 +1493,6 @@ mod tests {
         assert_eq!(stopped.retained_workspace, Some(true));
         assert_eq!(stopped.retained_codex_home, Some(true));
 
-        let mut legacy = service.backend.state.clone();
-        legacy
-            .environments
-            .get_mut(&Id::new("environment-1").unwrap())
-            .unwrap()
-            .resources
-            .compute_instance_id = None;
-        service.backend.store.save(&legacy).unwrap();
-        service.backend.state = legacy;
-
         let restarted = service
             .handle(request(
                 RuntimeControllerOperation::RestartEnvironment,
@@ -1582,20 +1514,31 @@ mod tests {
             stopped_again.outcome,
             RuntimeControllerOutcome::StoppedRetained
         );
-        fake.lock().unwrap().replace_on_next_inspect = true;
-        let replaced = service
+        fake.lock().unwrap().fail_next_inspect = true;
+        let missing = service
             .handle(request(
                 RuntimeControllerOperation::RestartEnvironment,
-                "restart-replaced-1",
+                "restart-missing-1",
                 Some(1),
             ))
             .unwrap();
-        assert_eq!(replaced.outcome, RuntimeControllerOutcome::Restarted);
-        assert_eq!(replaced.environment_generation, Some(2));
+        assert_eq!(missing.outcome, RuntimeControllerOutcome::Failed);
+        let mut foreign = fake.lock().unwrap().current.clone().unwrap();
+        foreign.container_ownership.resource_id = Id::new("foreign-primary").unwrap();
+        fake.lock().unwrap().current = Some(foreign);
+        let changed = service
+            .handle(request(
+                RuntimeControllerOperation::RestartEnvironment,
+                "restart-foreign-1",
+                Some(1),
+            ))
+            .unwrap();
+        assert_eq!(changed.outcome, RuntimeControllerOutcome::Failed);
         assert_eq!(
             fake.lock().unwrap().calls,
             [
-                "ensure", "start", "stop", "inspect", "start", "stop", "inspect", "ensure", "start"
+                "inspect", "inspect", "start", "stop", "inspect", "start", "stop", "inspect",
+                "inspect"
             ]
         );
         fs::remove_dir_all(root).unwrap();

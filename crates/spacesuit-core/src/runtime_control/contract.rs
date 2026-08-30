@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     configuration::Digest,
+    environment::PRIMARY_ENVIRONMENT_INSTANCE,
     host_control::{HostControlError, Id, OwnershipProof},
 };
 
@@ -129,7 +130,8 @@ impl RuntimeControllerRequest {
 
         let valid = match self.operation {
             RuntimeControllerOperation::ObserveEnvironment => {
-                self.project_id.is_none()
+                self.environment_id.as_str() == PRIMARY_ENVIRONMENT_INSTANCE
+                    && self.project_id.is_none()
                     && self.profile_generation.is_none()
                     && self.expected_environment_generation.is_none()
                     && self.approved_ref.is_none()
@@ -137,13 +139,17 @@ impl RuntimeControllerRequest {
                     && self.retain_state.is_none()
             }
             RuntimeControllerOperation::LaunchRegisteredEnvironment => {
-                self.project_id.is_some()
+                self.environment_id.as_str() == PRIMARY_ENVIRONMENT_INSTANCE
+                    && self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_none()
+                    && self.approved_ref.is_none()
+                    && self.resources.is_none()
                     && self.retain_state.is_none()
             }
             RuntimeControllerOperation::StopEnvironment => {
-                self.project_id.is_some()
+                self.environment_id.as_str() == PRIMARY_ENVIRONMENT_INSTANCE
+                    && self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
                     && self.approved_ref.is_none()
@@ -151,7 +157,8 @@ impl RuntimeControllerRequest {
                     && self.retain_state == Some(true)
             }
             RuntimeControllerOperation::RestartEnvironment => {
-                self.project_id.is_some()
+                self.environment_id.as_str() == PRIMARY_ENVIRONMENT_INSTANCE
+                    && self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
                     && self.approved_ref.is_none()
@@ -349,18 +356,13 @@ impl RuntimeControllerReceipt {
                 self.project_id == request.project_id
             };
         let generation_matches = match self.outcome {
-            RuntimeControllerOutcome::Launched => self.environment_generation == Some(1),
+            RuntimeControllerOutcome::Launched => self.environment_generation.is_some(),
             RuntimeControllerOutcome::StoppedRetained => {
                 self.environment_generation == request.expected_environment_generation
             }
-            RuntimeControllerOutcome::Restarted => request
-                .expected_environment_generation
-                .is_some_and(|generation| {
-                    self.environment_generation == Some(generation)
-                        || generation
-                            .checked_add(1)
-                            .is_some_and(|next| self.environment_generation == Some(next))
-                }),
+            RuntimeControllerOutcome::Restarted => {
+                self.environment_generation == request.expected_environment_generation
+            }
             RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain => {
                 self.environment_generation == request.expected_environment_generation
             }
@@ -611,8 +613,8 @@ pub trait RuntimeBackend {
     fn launch_registered(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
         request: &RuntimeControllerRequest,
-        creation_nonce: &Id,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
 
     fn stop_retained(
@@ -627,7 +629,6 @@ pub trait RuntimeBackend {
         profile: &RegisteredEnvironmentProfile,
         recorded: &RuntimeEnvironmentRecord,
         request: &RuntimeControllerRequest,
-        creation_nonce: &Id,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
 }
 
@@ -645,11 +646,11 @@ mod tests {
             operation: RuntimeControllerOperation::LaunchRegisteredEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id("environment-1"),
+            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
             profile_generation: Some(1),
             expected_environment_generation: None,
             idempotency_key: id("launch-1"),
-            approved_ref: Some("branch:main".to_owned()),
+            approved_ref: None,
             resources: None,
             retain_state: None,
         }
@@ -662,7 +663,7 @@ mod tests {
             outcome: RuntimeControllerOutcome::Launched,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id("environment-1"),
+            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
             environment_generation: Some(1),
             running: Some(true),
             retained_workspace: Some(true),
@@ -687,8 +688,8 @@ mod tests {
         wrong_outcome.outcome = RuntimeControllerOutcome::Restarted;
         assert!(wrong_outcome.validate_for_request(&request).is_err());
 
-        let mut wrong_generation = launched_receipt();
-        wrong_generation.environment_generation = Some(2);
-        assert!(wrong_generation.validate_for_request(&request).is_err());
+        let mut absent_generation = launched_receipt();
+        absent_generation.environment_generation = None;
+        assert!(absent_generation.validate_for_request(&request).is_err());
     }
 }

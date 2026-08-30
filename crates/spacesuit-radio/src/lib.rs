@@ -76,9 +76,9 @@ pub use hub::{
 pub use hub_ssh::{HubSshConnection, HubSshCredentialStore, HubSshReader, HubSshWriter};
 pub use hub_state::{
     HUB_STATE_VERSION, HubAttachmentTarget, HubEnvironmentRoute, HubEnvironmentSessionRoute,
-    HubOutboxMetadata, HubProjectRoute, HubProviderAttachment, HubProviderRegistration,
-    HubRadioMode, HubState, HubStateStore, HubThreadRoute, MAX_HUB_EVENT_DEDUP,
-    MAX_HUB_OUTBOX_METADATA, ProjectNotificationPolicy,
+    HubLifecycleProfile, HubOutboxMetadata, HubProjectRoute, HubProviderAttachment,
+    HubProviderRegistration, HubRadioMode, HubState, HubStateStore, HubThreadRoute,
+    MAX_HUB_EVENT_DEDUP, MAX_HUB_OUTBOX_METADATA, ProjectNotificationPolicy,
 };
 pub use lifecycle::{RadioUninstallInventory, RadioUninstallPreview, RadioUninstallScope};
 pub use result::{CollectedResultFile, ResultArtifactSource};

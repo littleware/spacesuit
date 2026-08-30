@@ -297,13 +297,22 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                 }
             };
         let response = match request {
-            DockerControllerAdminRequest::RegisterProfile {
+            DockerControllerAdminRequest::ImportPrimaryEnvironment {
                 profile,
                 realization,
+                environment_generation,
+                approved_ref,
+                resources,
             } => {
                 let profile_id = profile.profile_id.clone();
                 let profile_generation = profile.generation;
-                match service.register_profile(profile, realization) {
+                match service.import_primary_environment(
+                    profile,
+                    realization,
+                    environment_generation,
+                    approved_ref,
+                    *resources,
+                ) {
                     Ok(()) => DockerControllerAdminResponse::Registered {
                         profile_id,
                         profile_generation,

@@ -212,6 +212,7 @@ const fn rejected(failure: RuntimeControllerControlFailure) -> RuntimeController
 mod tests {
     use spacesuit_core::{
         configuration::Digest,
+        environment::PRIMARY_ENVIRONMENT_INSTANCE,
         host_control::Id,
         runtime_control::{
             RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerOperation,
@@ -231,11 +232,11 @@ mod tests {
             operation: RuntimeControllerOperation::LaunchRegisteredEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id("environment-1"),
+            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
             profile_generation: Some(1),
             expected_environment_generation: None,
             idempotency_key: id("launch-1"),
-            approved_ref: Some("branch:main".to_owned()),
+            approved_ref: None,
             resources: None,
             retain_state: None,
         }
@@ -248,7 +249,7 @@ mod tests {
             outcome: RuntimeControllerOutcome::Launched,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id("environment-1"),
+            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
             environment_generation: Some(1),
             running: Some(true),
             retained_workspace: Some(true),

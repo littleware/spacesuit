@@ -382,7 +382,22 @@ mod tests {
             .remove(0);
         let source = staging.resolve(&descriptor).unwrap();
         assert!(!source.host_path.to_string_lossy().contains("report.txt"));
-        fs::write(&source.host_path, b"changed").unwrap_err();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mut permissions = fs::metadata(&source.host_path).unwrap().permissions();
+            assert_eq!(permissions.mode() & 0o777, 0o400);
+            permissions.set_mode(0o600);
+            fs::set_permissions(&source.host_path, permissions).unwrap();
+            fs::write(&source.host_path, b"changed").unwrap();
+            assert!(staging.resolve(&descriptor).is_err());
+        }
+        #[cfg(windows)]
+        {
+            let permissions = fs::metadata(&source.host_path).unwrap().permissions();
+            assert!(permissions.readonly());
+            fs::write(&source.host_path, b"changed").unwrap_err();
+        }
         staging.cleanup([&descriptor]).unwrap();
     }
 

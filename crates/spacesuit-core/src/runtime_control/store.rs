@@ -96,7 +96,10 @@ impl DurableControllerState {
                 || self
                     .profiles
                     .get(&environment.project_id)
-                    .is_none_or(|profile| profile.profile_id != environment.profile_id)
+                    .is_none_or(|profile| {
+                        profile.profile_id != environment.profile_id
+                            || profile.generation != environment.profile_generation
+                    })
             {
                 return Err(HostControlError::invalid(
                     "runtime-controller environment identity is inconsistent",
@@ -120,11 +123,7 @@ impl DurableControllerState {
             if !pending.request.is_mutation()
                 || pending.request.runtime_id != self.runtime_id
                 || pending.request.digest()? != pending.request_digest
-                || (matches!(
-                    pending.request.operation,
-                    super::RuntimeControllerOperation::LaunchRegisteredEnvironment
-                        | super::RuntimeControllerOperation::RestartEnvironment
-                ) != pending.creation_nonce.is_some())
+                || pending.creation_nonce.is_some()
             {
                 return Err(HostControlError::invalid(
                     "runtime-controller pending intent is inconsistent",

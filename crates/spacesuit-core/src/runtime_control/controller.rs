@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crate::{
     configuration::Digest,
+    environment::PRIMARY_ENVIRONMENT_INSTANCE,
     host_control::{
         HostControlError, Id, JournalEvent, ProviderDisposition, TerminalDisposition,
         require_exact_ownership,
@@ -32,17 +33,24 @@ impl RuntimeController {
         Ok(Self { store, state })
     }
 
-    pub fn register_profile(
+    pub fn register_imported_environment(
         &mut self,
         profile: RegisteredEnvironmentProfile,
+        environment: RuntimeEnvironmentRecord,
     ) -> Result<(), HostControlError> {
         profile.validate()?;
+        environment.validate()?;
         if self.state.pending.is_some() {
             return Err(HostControlError::invalid(
                 "a runtime profile cannot change while a mutation is pending",
             ));
         }
         if profile.runtime_id != self.state.runtime_id
+            || environment.environment_id.as_str() != PRIMARY_ENVIRONMENT_INSTANCE
+            || environment.runtime_id != profile.runtime_id
+            || environment.project_id != profile.project_id
+            || environment.profile_id != profile.profile_id
+            || environment.profile_generation != profile.generation
             || profile.project_quota.max_environments
                 > self.state.installation_quota.max_environments
             || profile.project_quota.max_running_environments
@@ -53,24 +61,39 @@ impl RuntimeController {
                 "runtime profile does not fit this controller registration",
             ));
         }
-        if let Some(current) = self.state.profiles.get(&profile.project_id) {
-            if current == &profile {
-                return Ok(());
-            }
-            if profile.profile_id != current.profile_id
+        if let Some(current) = self.state.profiles.get(&profile.project_id)
+            && current != &profile
+            && (profile.profile_id != current.profile_id
                 || profile.backend_kind != current.backend_kind
                 || current
                     .generation
                     .checked_add(1)
-                    .is_none_or(|next| next != profile.generation)
+                    .is_none_or(|next| next != profile.generation))
+        {
+            return Err(HostControlError::invalid(
+                "runtime profile replacement is stale or changes immutable identity",
+            ));
+        }
+        if let Some(current) = self.state.environments.get(&environment.environment_id) {
+            if current.project_id != environment.project_id
+                || current.environment_generation != environment.environment_generation
+                || require_exact_ownership(&current.ownership, &environment.ownership).is_err()
             {
                 return Err(HostControlError::invalid(
-                    "runtime profile replacement is stale or changes immutable identity",
+                    "imported runtime environment changes its retained identity",
                 ));
             }
+        } else if self.state.environments.len()
+            >= self.state.installation_quota.max_environments as usize
+        {
+            return Err(HostControlError::invalid(
+                "runtime environment does not fit this controller registration",
+            ));
         }
         let mut next = self.state.clone();
         next.profiles.insert(profile.project_id.clone(), profile);
+        next.environments
+            .insert(environment.environment_id.clone(), environment);
         self.store.save(&next)?;
         self.state = next;
         Ok(())
@@ -163,17 +186,11 @@ impl RuntimeController {
         };
         self.store.ensure_append_capacity(3)?;
         let operation_id = operation_id(&request_digest)?;
-        let creation_nonce = match request.operation {
-            RuntimeControllerOperation::LaunchRegisteredEnvironment
-            | RuntimeControllerOperation::RestartEnvironment => Some(new_creation_nonce()?),
-            RuntimeControllerOperation::StopEnvironment => None,
-            RuntimeControllerOperation::ObserveEnvironment => unreachable!(),
-        };
         let pending = PendingMutation {
             operation_id: operation_id.clone(),
             request_digest: request_digest.clone(),
             request: request.clone(),
-            creation_nonce,
+            creation_nonce: None,
         };
         let mut intended = self.state.clone();
         intended.pending = Some(pending);
@@ -188,12 +205,10 @@ impl RuntimeController {
         let result = match request.operation {
             RuntimeControllerOperation::LaunchRegisteredEnvironment => backend.launch_registered(
                 &profile,
-                &request,
-                self.state
-                    .pending
+                recorded
                     .as_ref()
-                    .and_then(|pending| pending.creation_nonce.as_ref())
-                    .expect("launch intent has a creation nonce"),
+                    .expect("admission requires a recorded launch target"),
+                &request,
             ),
             RuntimeControllerOperation::StopEnvironment => backend.stop_retained(
                 &profile,
@@ -208,11 +223,6 @@ impl RuntimeController {
                     .as_ref()
                     .expect("admission requires a recorded restart target"),
                 &request,
-                self.state
-                    .pending
-                    .as_ref()
-                    .and_then(|pending| pending.creation_nonce.as_ref())
-                    .expect("restart intent has a creation nonce"),
             ),
             RuntimeControllerOperation::ObserveEnvironment => {
                 unreachable!("observations return before mutation admission")
@@ -220,16 +230,8 @@ impl RuntimeController {
         };
         match result {
             Ok(observation) => {
-                let evaluated = evaluate_mutation(
-                    &request,
-                    &profile,
-                    recorded.as_ref(),
-                    self.state
-                        .pending
-                        .as_ref()
-                        .and_then(|pending| pending.creation_nonce.as_ref()),
-                    observation,
-                );
+                let evaluated =
+                    evaluate_mutation(&request, &profile, recorded.as_ref(), observation);
                 match evaluated {
                     Ok((receipt, environment)) => self.finalize(
                         receipt,
@@ -431,23 +433,20 @@ impl RuntimeController {
             .cloned();
         match request.operation {
             RuntimeControllerOperation::LaunchRegisteredEnvironment => {
-                if recorded.is_some() {
+                let environment = recorded.as_ref().ok_or_else(|| {
+                    RuntimeControllerError::new(RuntimeControllerErrorCode::Ownership, false)
+                })?;
+                if &environment.project_id != project_id
+                    || environment.runtime_id != request.runtime_id
+                    || environment.profile_id != profile.profile_id
+                    || environment.profile_generation != profile.generation
+                {
                     return Err(RuntimeControllerError::new(
                         RuntimeControllerErrorCode::Conflict,
                         false,
                     ));
                 }
-                let project_environments = self
-                    .state
-                    .environments
-                    .values()
-                    .filter(|environment| &environment.project_id == project_id)
-                    .count();
-                if self.state.environments.len()
-                    >= self.state.installation_quota.max_environments as usize
-                    || project_environments >= profile.project_quota.max_environments as usize
-                    || !self.running_capacity_available(&profile)
-                {
+                if !environment.running && !self.running_capacity_available(&profile) {
                     return Err(RuntimeControllerError::new(
                         RuntimeControllerErrorCode::Quota,
                         true,
@@ -461,6 +460,8 @@ impl RuntimeController {
                 })?;
                 if &environment.project_id != project_id
                     || environment.runtime_id != request.runtime_id
+                    || environment.profile_id != profile.profile_id
+                    || environment.profile_generation != profile.generation
                     || request.expected_environment_generation
                         != Some(environment.environment_generation)
                 {
@@ -528,13 +529,7 @@ impl RuntimeController {
                 Ok(observation) => observation,
                 Err(_) => return Ok(None),
             };
-        match evaluate_mutation(
-            &pending.request,
-            &profile,
-            recorded.as_ref(),
-            pending.creation_nonce.as_ref(),
-            observation,
-        ) {
+        match evaluate_mutation(&pending.request, &profile, recorded.as_ref(), observation) {
             Ok((receipt, environment)) => self
                 .finalize(
                     receipt,
@@ -606,7 +601,6 @@ fn evaluate_mutation(
     request: &RuntimeControllerRequest,
     profile: &RegisteredEnvironmentProfile,
     recorded: Option<&RuntimeEnvironmentRecord>,
-    creation_nonce: Option<&Id>,
     observation: RuntimeEnvironmentObservation,
 ) -> Result<(RuntimeControllerReceipt, RuntimeEnvironmentRecord), RuntimeControllerError> {
     let RuntimeEnvironmentObservation::Present {
@@ -634,34 +628,11 @@ fn evaluate_mutation(
     }
     match request.operation {
         RuntimeControllerOperation::LaunchRegisteredEnvironment
-            if creation_nonce != Some(&ownership.creation_nonce) =>
-        {
-            return Err(RuntimeControllerError::new(
-                RuntimeControllerErrorCode::Ownership,
-                false,
-            ));
-        }
-        RuntimeControllerOperation::StopEnvironment
+        | RuntimeControllerOperation::StopEnvironment
+        | RuntimeControllerOperation::RestartEnvironment
             if recorded.is_none_or(|recorded| {
-                require_exact_ownership(&recorded.ownership, &ownership).is_err()
-            }) =>
-        {
-            return Err(RuntimeControllerError::new(
-                RuntimeControllerErrorCode::Ownership,
-                false,
-            ));
-        }
-        RuntimeControllerOperation::RestartEnvironment
-            if recorded.is_none_or(|recorded| {
-                let retained = environment_generation == recorded.environment_generation
-                    && require_exact_ownership(&recorded.ownership, &ownership).is_ok();
-                let replaced = recorded
-                    .environment_generation
-                    .checked_add(1)
-                    .is_some_and(|generation| generation == environment_generation)
-                    && creation_nonce == Some(&ownership.creation_nonce)
-                    && recorded.ownership.provider_id == ownership.provider_id;
-                !retained && !replaced
+                environment_generation != recorded.environment_generation
+                    || require_exact_ownership(&recorded.ownership, &ownership).is_err()
             }) =>
         {
             return Err(RuntimeControllerError::new(
@@ -673,10 +644,7 @@ fn evaluate_mutation(
     }
     let outcome = match request.operation {
         RuntimeControllerOperation::LaunchRegisteredEnvironment
-            if environment_generation == 1
-                && running
-                && retained_workspace
-                && retained_codex_home =>
+            if running && retained_workspace && retained_codex_home =>
         {
             RuntimeControllerOutcome::Launched
         }
@@ -689,12 +657,7 @@ fn evaluate_mutation(
             RuntimeControllerOutcome::StoppedRetained
         }
         RuntimeControllerOperation::RestartEnvironment
-            if request
-                .expected_environment_generation
-                .is_some_and(|generation| {
-                    generation == environment_generation
-                        || generation.checked_add(1) == Some(environment_generation)
-                })
+            if request.expected_environment_generation == Some(environment_generation)
                 && running
                 && retained_workspace
                 && retained_codex_home =>
@@ -750,17 +713,6 @@ fn operation_id(request_digest: &Digest) -> Result<Id, HostControlError> {
     ))
 }
 
-fn new_creation_nonce() -> Result<Id, HostControlError> {
-    let mut bytes = [0_u8; 16];
-    getrandom::getrandom(&mut bytes).map_err(|_| HostControlError::backend_failure(true))?;
-    let mut value = String::from("rtc-nonce-");
-    for byte in bytes {
-        use std::fmt::Write as _;
-        write!(&mut value, "{byte:02x}").expect("writing to String cannot fail");
-    }
-    Id::new(value)
-}
-
 fn validated_failure(
     request: &RuntimeControllerRequest,
     error: RuntimeControllerError,
@@ -778,7 +730,7 @@ mod tests {
     use crate::{
         configuration::Digest,
         host_control::{OwnershipProof, test_support::TestDirectory},
-        runtime_control::{RuntimeResourceCeiling, RuntimeResourceOverrides},
+        runtime_control::RuntimeResourceCeiling,
     };
 
     #[derive(Default)]
@@ -787,7 +739,6 @@ mod tests {
         launches: usize,
         stops: usize,
         restarts: usize,
-        replace_on_restart: bool,
         uncertain_launch: bool,
         observe_unavailable: bool,
     }
@@ -815,16 +766,17 @@ mod tests {
         fn launch_registered(
             &mut self,
             _profile: &RegisteredEnvironmentProfile,
-            request: &RuntimeControllerRequest,
-            creation_nonce: &Id,
+            recorded: &RuntimeEnvironmentRecord,
+            _request: &RuntimeControllerRequest,
         ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
             self.launches += 1;
-            self.observation = Some(present_with_nonce(
-                1,
-                true,
-                request.environment_id.as_str(),
-                creation_nonce,
-            ));
+            self.observation = Some(RuntimeEnvironmentObservation::Present {
+                environment_generation: recorded.environment_generation,
+                running: true,
+                retained_workspace: true,
+                retained_codex_home: true,
+                ownership: recorded.ownership.clone(),
+            });
             if self.uncertain_launch {
                 Err(RuntimeBackendFailure {
                     retryable: false,
@@ -857,24 +809,14 @@ mod tests {
             _profile: &RegisteredEnvironmentProfile,
             recorded: &RuntimeEnvironmentRecord,
             _request: &RuntimeControllerRequest,
-            creation_nonce: &Id,
         ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
             self.restarts += 1;
-            self.observation = Some(if self.replace_on_restart {
-                present_with_nonce(
-                    recorded.environment_generation + 1,
-                    true,
-                    "compute-restarted",
-                    creation_nonce,
-                )
-            } else {
-                RuntimeEnvironmentObservation::Present {
-                    environment_generation: recorded.environment_generation,
-                    running: true,
-                    retained_workspace: true,
-                    retained_codex_home: true,
-                    ownership: recorded.ownership.clone(),
-                }
+            self.observation = Some(RuntimeEnvironmentObservation::Present {
+                environment_generation: recorded.environment_generation,
+                running: true,
+                retained_workspace: true,
+                retained_codex_home: true,
+                ownership: recorded.ownership.clone(),
             });
             Ok(self.observation.clone().unwrap())
         }
@@ -948,16 +890,12 @@ mod tests {
             operation: RuntimeControllerOperation::LaunchRegisteredEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id("environment-1"),
+            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
             profile_generation: Some(1),
             expected_environment_generation: None,
             idempotency_key: id(key),
-            approved_ref: Some("refs/heads/main".to_owned()),
-            resources: Some(RuntimeResourceOverrides {
-                cpus: Some(2.0),
-                memory_bytes: Some(1024),
-                gpu_enabled: Some(false),
-            }),
+            approved_ref: None,
+            resources: None,
             retain_state: None,
         }
     }
@@ -969,7 +907,24 @@ mod tests {
             quota(),
         )
         .unwrap();
-        controller.register_profile(profile()).unwrap();
+        let profile = profile();
+        controller
+            .register_imported_environment(
+                profile.clone(),
+                RuntimeEnvironmentRecord {
+                    runtime_id: profile.runtime_id.clone(),
+                    project_id: profile.project_id.clone(),
+                    environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
+                    profile_id: profile.profile_id.clone(),
+                    profile_generation: profile.generation,
+                    environment_generation: 1,
+                    running: false,
+                    retained_workspace: true,
+                    retained_codex_home: true,
+                    ownership: ownership(PRIMARY_ENVIRONMENT_INSTANCE),
+                },
+            )
+            .unwrap();
         controller
     }
 
@@ -988,6 +943,26 @@ mod tests {
     }
 
     #[test]
+    fn unregistered_primary_cannot_launch_or_create_compute() {
+        let directory = TestDirectory::new();
+        let mut controller = RuntimeController::open(
+            directory.path().join("controller"),
+            id("runtime-1"),
+            quota(),
+        )
+        .unwrap();
+        let mut backend = FakeBackend::default();
+        let receipt = controller
+            .handle(launch("unregistered"), &mut backend)
+            .unwrap();
+        assert_eq!(
+            receipt.error_code,
+            Some(RuntimeControllerErrorCode::Profile)
+        );
+        assert_eq!(backend.launches, 0);
+    }
+
+    #[test]
     fn duplicate_mutation_is_stable_and_changed_reuse_conflicts() {
         let directory = TestDirectory::new();
         let mut controller = controller(&directory);
@@ -999,7 +974,7 @@ mod tests {
         assert_eq!(backend.launches, 1);
 
         let mut changed = launch("key-1");
-        changed.resources.as_mut().unwrap().cpus = Some(3.0);
+        changed.profile_generation = Some(2);
         let conflict = controller.handle(changed, &mut backend).unwrap();
         assert_eq!(
             conflict.error_code,
@@ -1009,7 +984,7 @@ mod tests {
     }
 
     #[test]
-    fn profile_ref_resource_and_concurrency_limits_fail_before_mutation() {
+    fn only_the_imported_primary_environment_can_launch() {
         let directory = TestDirectory::new();
         let mut controller = controller(&directory);
         let mut backend = FakeBackend::default();
@@ -1022,39 +997,18 @@ mod tests {
         );
 
         let mut forbidden_ref = launch("forbidden-ref");
-        forbidden_ref.approved_ref = Some("refs/heads/unregistered".to_owned());
+        forbidden_ref.approved_ref = Some("refs/heads/main".to_owned());
         assert_eq!(
-            controller
-                .handle(forbidden_ref, &mut backend)
-                .unwrap()
-                .error_code,
-            Some(RuntimeControllerErrorCode::Forbidden)
+            forbidden_ref.validate().unwrap_err().code,
+            RuntimeControllerErrorCode::Forbidden
         );
-
-        let mut excessive = launch("excessive-resource");
-        excessive.resources.as_mut().unwrap().cpus = Some(8.0);
+        let mut another = launch("another-environment");
+        another.environment_id = id("environment-2");
         assert_eq!(
-            controller
-                .handle(excessive, &mut backend)
-                .unwrap()
-                .error_code,
-            Some(RuntimeControllerErrorCode::Quota)
+            another.validate().unwrap_err().code,
+            RuntimeControllerErrorCode::Forbidden
         );
         assert_eq!(backend.launches, 0);
-
-        controller
-            .handle(launch("launch-first"), &mut backend)
-            .unwrap();
-        let mut second = launch("launch-second");
-        second.environment_id = id("environment-2");
-        controller.handle(second, &mut backend).unwrap();
-        let mut third = launch("launch-third");
-        third.environment_id = id("environment-3");
-        assert_eq!(
-            controller.handle(third, &mut backend).unwrap().error_code,
-            Some(RuntimeControllerErrorCode::Quota)
-        );
-        assert_eq!(backend.launches, 2);
     }
 
     #[test]
@@ -1069,7 +1023,7 @@ mod tests {
             operation: RuntimeControllerOperation::StopEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id("environment-1"),
+            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
             idempotency_key: id("stop-1"),
@@ -1085,7 +1039,7 @@ mod tests {
             operation: RuntimeControllerOperation::RestartEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
-            environment_id: id("environment-1"),
+            environment_id: id(PRIMARY_ENVIRONMENT_INSTANCE),
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
             idempotency_key: id("restart-1"),
@@ -1096,34 +1050,6 @@ mod tests {
         let restarted = controller.handle(restart, &mut backend).unwrap();
         assert_eq!(restarted.outcome, RuntimeControllerOutcome::Restarted);
         assert_eq!(restarted.environment_generation, Some(1));
-    }
-
-    #[test]
-    fn replaced_compute_advances_the_environment_generation() {
-        let directory = TestDirectory::new();
-        let mut controller = controller(&directory);
-        let mut backend = FakeBackend {
-            replace_on_restart: true,
-            ..FakeBackend::default()
-        };
-        controller.handle(launch("launch-1"), &mut backend).unwrap();
-
-        let restart = RuntimeControllerRequest {
-            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            operation: RuntimeControllerOperation::RestartEnvironment,
-            runtime_id: id("runtime-1"),
-            project_id: Some(id("project-1")),
-            environment_id: id("environment-1"),
-            profile_generation: Some(1),
-            expected_environment_generation: Some(1),
-            idempotency_key: id("restart-replaced-1"),
-            approved_ref: None,
-            resources: None,
-            retain_state: None,
-        };
-        let restarted = controller.handle(restart, &mut backend).unwrap();
-        assert_eq!(restarted.outcome, RuntimeControllerOutcome::Restarted);
-        assert_eq!(restarted.environment_generation, Some(2));
     }
 
     #[test]
@@ -1171,7 +1097,13 @@ mod tests {
             rejected.error_code,
             Some(RuntimeControllerErrorCode::Ownership)
         );
-        assert!(controller.environment(&id("environment-1")).is_none());
+        assert_eq!(
+            controller
+                .environment(&id(PRIMARY_ENVIRONMENT_INSTANCE))
+                .unwrap()
+                .ownership,
+            ownership(PRIMARY_ENVIRONMENT_INSTANCE)
+        );
         assert_eq!(backend.launches, 1);
     }
 

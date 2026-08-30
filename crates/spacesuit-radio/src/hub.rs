@@ -39,9 +39,9 @@ use crate::{
     ProviderRouteCandidate, ProviderWatermark, RadioBinding, RadioController, RadioCore,
     RadioErrorCode, RadioProviderPort, RadioService, RadioServiceStep, RadioStateStore,
     RadioTimestamp, ResultArtifactSource, SlackAppHomeOpened, SlackConnection, SlackCredentials,
-    SlackReceive, SlackRouteReceive, SlackTransport, ThreadLifecycle,
+    SlackReceive, SlackRouteReceive, SlackTransport,
 };
-use crate::{HubEnvironmentRoute, RadioError, RadioId};
+use crate::{HubEnvironmentRoute, HubLifecycleProfile, RadioError, RadioId};
 
 #[cfg(unix)]
 const MAX_ADMIN_HEADER_BYTES: usize = 512;
@@ -142,6 +142,9 @@ pub enum HubAdminResult {
     EnvironmentRoute {
         route: Option<Box<HubEnvironmentRoute>>,
     },
+    LifecycleProfile {
+        profile: Option<Box<HubLifecycleProfile>>,
+    },
     EnvironmentCredential {
         credential_ref: RadioId,
         public_key: String,
@@ -213,8 +216,10 @@ enum AdminAction {
     EnsureEnvironmentCredential,
     InstallEnvironmentKnownHost,
     GetEnvironment,
+    GetLaunchProfile,
     RegisterProvider,
     RegisterProjectChannel,
+    RegisterLaunchProfile,
     SetProjectNotificationPolicy,
     DetachProjectChannel,
     RegisterEnvironment,
@@ -234,8 +239,10 @@ impl AdminAction {
             "ensure-environment-credential" => Ok(Self::EnsureEnvironmentCredential),
             "install-environment-known-host" => Ok(Self::InstallEnvironmentKnownHost),
             "get-environment" => Ok(Self::GetEnvironment),
+            "get-launch-profile" => Ok(Self::GetLaunchProfile),
             "register-provider" => Ok(Self::RegisterProvider),
             "register-project-channel" => Ok(Self::RegisterProjectChannel),
+            "register-launch-profile" => Ok(Self::RegisterLaunchProfile),
             "set-project-notification-policy" => Ok(Self::SetProjectNotificationPolicy),
             "detach-project-channel" => Ok(Self::DetachProjectChannel),
             "register-environment" => Ok(Self::RegisterEnvironment),
@@ -258,8 +265,10 @@ impl AdminAction {
             Self::EnsureEnvironmentCredential => "ensure-environment-credential",
             Self::InstallEnvironmentKnownHost => "install-environment-known-host",
             Self::GetEnvironment => "get-environment",
+            Self::GetLaunchProfile => "get-launch-profile",
             Self::RegisterProvider => "register-provider",
             Self::RegisterProjectChannel => "register-project-channel",
+            Self::RegisterLaunchProfile => "register-launch-profile",
             Self::SetProjectNotificationPolicy => "set-project-notification-policy",
             Self::DetachProjectChannel => "detach-project-channel",
             Self::RegisterEnvironment => "register-environment",
@@ -274,8 +283,10 @@ impl AdminAction {
                 | Self::EnsureEnvironmentCredential
                 | Self::InstallEnvironmentKnownHost
                 | Self::GetEnvironment
+                | Self::GetLaunchProfile
                 | Self::RegisterProvider
                 | Self::RegisterProjectChannel
+                | Self::RegisterLaunchProfile
                 | Self::SetProjectNotificationPolicy
                 | Self::DetachProjectChannel
                 | Self::RegisterEnvironment
@@ -284,7 +295,10 @@ impl AdminAction {
     }
 
     const fn reconfigures_live_runtime(self) -> bool {
-        !matches!(self, Self::Status | Self::Shutdown | Self::GetEnvironment)
+        !matches!(
+            self,
+            Self::Status | Self::Shutdown | Self::GetEnvironment | Self::GetLaunchProfile
+        )
     }
 }
 
@@ -357,6 +371,14 @@ struct EnvironmentKnownHostBody {
 struct EnvironmentBody {
     expected_route_generation: Option<u64>,
     route: HubEnvironmentRoute,
+}
+
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LifecycleProfileBody {
+    expected_profile_generation: Option<u64>,
+    profile: HubLifecycleProfile,
 }
 
 #[cfg(unix)]
@@ -1017,8 +1039,18 @@ impl HubRadioService {
         &self.provider_attachment_id
     }
 
-    pub fn recover(&mut self, observed_at: RadioTimestamp) -> Result<usize, RadioError> {
-        self.service.recover(observed_at)
+    pub fn recover(
+        &mut self,
+        state: &mut HubState,
+        store: &HubStateStore,
+        observed_at: RadioTimestamp,
+    ) -> Result<usize, RadioError> {
+        self.sync_thread_binding(state, store)?;
+        self.sync_thread_tombstone(state, store)?;
+        let presentations = self.service.recover(observed_at)?;
+        self.sync_thread_binding(state, store)?;
+        self.sync_thread_tombstone(state, store)?;
+        Ok(presentations)
     }
 
     pub fn step(
@@ -1027,10 +1059,22 @@ impl HubRadioService {
         store: &HubStateStore,
         observed_at: RadioTimestamp,
     ) -> Result<RadioServiceStep, RadioError> {
-        let result = self.service.step(observed_at);
+        let provider_attachment_id = self.provider_attachment_id.clone();
+        let result =
+            self.service
+                .step_with_pre_delivery(observed_at, |controller, _driver_output| {
+                    let core = controller.core();
+                    finalize_hub_thread(
+                        state,
+                        store,
+                        &provider_attachment_id,
+                        core.binding(),
+                        core.thread_generation(),
+                        core.last_thread_fork(),
+                    )
+                })?;
+        self.sync_thread_binding(state, store)?;
         self.sync_thread_tombstone(state, store)?;
-        let result = result?;
-        self.finalize_new_thread(state, store)?;
         Ok(result)
     }
 
@@ -1103,7 +1147,7 @@ impl HubRadioService {
         self.service.controller().core().last_reconciled_at()
     }
 
-    fn finalize_new_thread(
+    fn sync_thread_binding(
         &self,
         state: &mut HubState,
         store: &HubStateStore,
@@ -1115,6 +1159,7 @@ impl HubRadioService {
             &self.provider_attachment_id,
             binding,
             self.service.controller().core().thread_generation(),
+            self.service.controller().core().last_thread_fork(),
         )
     }
 }
@@ -1126,6 +1171,7 @@ fn finalize_hub_thread(
     provider_attachment_id: &RadioId,
     binding: &RadioBinding,
     thread_generation: u64,
+    last_thread_fork: Option<(&OpaqueRef, &OpaqueRef)>,
 ) -> Result<(), RadioError> {
     let Some(thread_ref) = &binding.codex_thread_ref else {
         return Ok(());
@@ -1140,15 +1186,41 @@ fn finalize_hub_thread(
             )
         })?;
     if let HubAttachmentTarget::Attached { codex_thread_id } = &attachment.target {
-        return if codex_thread_id.as_str() == thread_ref.as_str() {
-            Ok(())
-        } else {
-            Err(radio_error(
+        if codex_thread_id.as_str() == thread_ref.as_str() {
+            return Ok(());
+        }
+        let Some((source_thread_ref, fork_thread_ref)) = last_thread_fork else {
+            return Err(radio_error(
                 RadioErrorCode::Conflict,
                 false,
                 "Hub attachment changed Codex thread identity",
-            ))
+            ));
         };
+        if codex_thread_id.as_str() != source_thread_ref.as_str() || thread_ref != fork_thread_ref {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "Hub attachment does not match the durable Codex fork transition",
+            ));
+        }
+        let fork_thread_id = RadioId::new(fork_thread_ref.as_str().to_owned())?;
+        let mut next = state.clone();
+        next.reattach_forked_thread(
+            provider_attachment_id,
+            codex_thread_id,
+            &fork_thread_id,
+            thread_generation,
+            binding.lease.fence,
+        )?;
+        store.write(&next)?;
+        *state = next;
+        return harden_state_files(store.root()).map_err(|_| {
+            radio_error(
+                RadioErrorCode::Storage,
+                true,
+                "Hub routing state permissions could not be restricted",
+            )
+        });
     }
     let codex_thread_id = RadioId::new(thread_ref.as_str().to_owned())?;
     let mut next = state.clone();
@@ -1421,7 +1493,7 @@ impl HubLiveSlack {
         Ok(())
     }
 
-    fn ensure_persisted_services(&mut self, runtime: &HubRuntime, config: &HubConfig) {
+    fn ensure_persisted_services(&mut self, runtime: &mut HubRuntime, config: &HubConfig) {
         let attachment = runtime
             .state
             .provider_attachments()
@@ -1446,7 +1518,12 @@ impl HubLiveSlack {
         }
     }
 
-    fn ensure_service(&mut self, runtime: &HubRuntime, config: &HubConfig, binding: RadioBinding) {
+    fn ensure_service(
+        &mut self,
+        runtime: &mut HubRuntime,
+        config: &HubConfig,
+        binding: RadioBinding,
+    ) {
         if self.services.contains_key(&binding.binding_id)
             || self
                 .retry_after
@@ -1472,7 +1549,11 @@ impl HubLiveSlack {
                 )
             })
             .and_then(|mut service| {
-                service.recover(current_radio_timestamp()?)?;
+                service.recover(
+                    &mut runtime.state,
+                    &runtime.store,
+                    current_radio_timestamp()?,
+                )?;
                 Ok(service)
             });
         match result {
@@ -1803,6 +1884,19 @@ impl HubRuntime {
                 false,
             ));
         }
+        if matches!(action, AdminAction::GetLaunchProfile) {
+            let request: ProjectIdBody = decode_body(body)?;
+            return Ok((
+                HubAdminResult::LifecycleProfile {
+                    profile: self
+                        .state
+                        .lifecycle_profile(&request.project_id)
+                        .cloned()
+                        .map(Box::new),
+                },
+                false,
+            ));
+        }
 
         let mut next = self.state.clone();
         match action {
@@ -1833,6 +1927,15 @@ impl HubRuntime {
                     next.register_project(route)?;
                 }
             }
+            AdminAction::RegisterLaunchProfile => {
+                let request: LifecycleProfileBody = decode_body(body)?;
+                self.ssh_credentials
+                    .ensure_complete(&request.profile.environment_credential_ref)?;
+                next.register_lifecycle_profile(
+                    request.expected_profile_generation,
+                    request.profile,
+                )?;
+            }
             AdminAction::SetProjectNotificationPolicy => {
                 let request: ProjectNotificationPolicyBody = decode_body(body)?;
                 next.set_notification_policy(&request.project_id, request.policy)?;
@@ -1861,7 +1964,8 @@ impl HubRuntime {
             | AdminAction::InstallSlackCredentials
             | AdminAction::EnsureEnvironmentCredential
             | AdminAction::InstallEnvironmentKnownHost
-            | AdminAction::GetEnvironment => {
+            | AdminAction::GetEnvironment
+            | AdminAction::GetLaunchProfile => {
                 unreachable!("handled above")
             }
         }
@@ -2381,6 +2485,18 @@ mod tests {
         }
     }
 
+    fn lifecycle_profile(generation: u64) -> HubLifecycleProfile {
+        HubLifecycleProfile {
+            project_id: RadioId::new("project-1").unwrap(),
+            runtime_id: RadioId::new("local-runtime").unwrap(),
+            profile_id: RadioId::new("profile-project-1").unwrap(),
+            profile_generation: generation,
+            primary_environment_id: RadioId::new("environment-1").unwrap(),
+            plan_fingerprint: Digest::of_text(&format!("lifecycle-plan-{generation}")),
+            environment_credential_ref: RadioId::new("ssh-credential-1").unwrap(),
+        }
+    }
+
     fn ssh_public_key() -> String {
         let mut wire = Vec::new();
         wire.extend_from_slice(&11_u32.to_be_bytes());
@@ -2646,6 +2762,118 @@ mod tests {
                 .is_err()
         );
         fs::remove_dir_all(root("routing")).unwrap();
+    }
+
+    #[test]
+    fn launch_profile_admin_is_local_non_secret_idempotent_and_cas_fenced() {
+        let config = config("launch-profile");
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        runtime
+            .apply(AdminAction::InstallSlackCredentials, &credentials())
+            .unwrap();
+        apply_json(&mut runtime, AdminAction::RegisterProvider, &provider()).unwrap();
+        apply_json(
+            &mut runtime,
+            AdminAction::RegisterProjectChannel,
+            &project(),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            apply_json(
+                &mut runtime,
+                AdminAction::GetLaunchProfile,
+                &serde_json::json!({"projectId": "project-1"}),
+            )
+            .unwrap(),
+            HubAdminResult::LifecycleProfile { profile: None }
+        ));
+        let first = lifecycle_profile(1);
+        let register_first = serde_json::json!({
+            "expectedProfileGeneration": null,
+            "profile": &first,
+        });
+        assert!(
+            apply_json(
+                &mut runtime,
+                AdminAction::RegisterLaunchProfile,
+                &register_first,
+            )
+            .is_err()
+        );
+        install_environment_credential(&config);
+        apply_json(
+            &mut runtime,
+            AdminAction::RegisterLaunchProfile,
+            &register_first,
+        )
+        .unwrap();
+        apply_json(
+            &mut runtime,
+            AdminAction::RegisterLaunchProfile,
+            &register_first,
+        )
+        .unwrap();
+        assert!(matches!(
+            apply_json(
+                &mut runtime,
+                AdminAction::GetLaunchProfile,
+                &serde_json::json!({"projectId": "project-1"}),
+            )
+            .unwrap(),
+            HubAdminResult::LifecycleProfile { profile: Some(profile) }
+                if profile.as_ref() == &first
+        ));
+
+        let second = lifecycle_profile(2);
+        apply_json(
+            &mut runtime,
+            AdminAction::RegisterLaunchProfile,
+            &serde_json::json!({
+                "expectedProfileGeneration": 1,
+                "profile": &second,
+            }),
+        )
+        .unwrap();
+        assert!(
+            apply_json(
+                &mut runtime,
+                AdminAction::RegisterLaunchProfile,
+                &serde_json::json!({
+                    "expectedProfileGeneration": 1,
+                    "profile": lifecycle_profile(3),
+                }),
+            )
+            .is_err()
+        );
+        assert!(
+            apply_json(
+                &mut runtime,
+                AdminAction::RegisterLaunchProfile,
+                &serde_json::json!({
+                    "expectedProfileGeneration": 2,
+                    "profile": second,
+                    "privateKey": "must-not-be-accepted",
+                }),
+            )
+            .is_err()
+        );
+        drop(runtime);
+
+        let mut restarted = HubRuntime::open(&config).unwrap();
+        assert!(matches!(
+            apply_json(
+                &mut restarted,
+                AdminAction::GetLaunchProfile,
+                &serde_json::json!({"projectId": "project-1"}),
+            )
+            .unwrap(),
+            HubAdminResult::LifecycleProfile { profile: Some(profile) }
+                if profile.profile_generation == 2
+        ));
+        let encoded = serde_json::to_string(&restarted.state).unwrap();
+        assert!(!encoded.contains("test-private-key"));
+        fs::remove_dir_all(root("launch-profile")).unwrap();
     }
 
     #[test]
@@ -2942,6 +3170,7 @@ mod tests {
             &binding_id,
             &thread_bound,
             1,
+            None,
         )
         .unwrap();
         assert_eq!(restarted.state.thread_count(), 1);
@@ -2976,6 +3205,7 @@ mod tests {
             &second_binding_id,
             &second_thread_bound,
             1,
+            None,
         )
         .unwrap();
 

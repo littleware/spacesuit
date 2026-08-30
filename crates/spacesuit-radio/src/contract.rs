@@ -396,7 +396,7 @@ pub struct AcceptedProviderCapabilities {
     contract_version: &'static str,
     pub provider: ProviderIdentity,
     transport: &'static str,
-    actions: [ActionKind; 13],
+    actions: [ActionKind; 14],
     interactive_components: &'static str,
     history_reconciliation: bool,
     attachments: bool,
@@ -414,6 +414,7 @@ impl AcceptedProviderCapabilities {
             actions: [
                 ActionKind::Message,
                 ActionKind::NewThread,
+                ActionKind::ForkThread,
                 ActionKind::Status,
                 ActionKind::ArchiveThread,
                 ActionKind::DeleteThread,
@@ -689,6 +690,7 @@ pub enum InboundAction {
     NewThread {
         text: BoundedText,
     },
+    ForkThread,
     Status,
     ArchiveThread,
     DeleteThread,
@@ -726,6 +728,7 @@ pub enum InboundAction {
 pub enum ActionKind {
     Message,
     NewThread,
+    ForkThread,
     Status,
     ArchiveThread,
     DeleteThread,
@@ -792,6 +795,7 @@ impl InboundAction {
         match self {
             Self::Message { .. } => ActionKind::Message,
             Self::NewThread { .. } => ActionKind::NewThread,
+            Self::ForkThread => ActionKind::ForkThread,
             Self::Status => ActionKind::Status,
             Self::ArchiveThread => ActionKind::ArchiveThread,
             Self::DeleteThread => ActionKind::DeleteThread,
