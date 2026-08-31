@@ -5,6 +5,7 @@
 //! controller.
 
 mod attachment;
+mod codex_command_catalog;
 mod contract;
 mod controller;
 mod driver;
@@ -18,6 +19,8 @@ mod hub_state;
 mod lifecycle;
 #[cfg(unix)]
 mod mission_control;
+#[cfg(any(unix, test))]
+mod mission_control_correlation;
 mod result;
 mod runtime_controller_client;
 mod service;
@@ -31,6 +34,7 @@ pub use attachment::{
     AcquiredAttachment, AttachmentAcquisition, AttachmentDestination, ProviderAttachmentIntent,
     ProviderAttachmentMetadata,
 };
+pub use codex_command_catalog::PINNED_CODEX_COMMAND_SOURCE_REVISION;
 pub use contract::{
     AcceptedProviderCapabilities, AcknowledgementDisposition, ActionKind, ActionSource,
     ApprovalDecision, BoundedText, DeliveryState, InboundAction, InboundAttachment,
@@ -41,9 +45,9 @@ pub use contract::{
     NotificationHint, OpaqueRef, OutboundAttachment, OutboundPresentation,
     PROGRESS_POST_MINIMUM_INTERVAL_SECONDS, ProviderAcknowledgement, ProviderConversation,
     ProviderDeliveryReceipt, ProviderHealth, ProviderHealthState, ProviderIdentity,
-    ProviderInboundEnvelope, ProviderInteractiveQuestion, ProviderOutboundEnvelope,
-    ProviderQuestionResponseMode, ProviderWatermark, RadioId, RadioTimestamp, RadioV1Limits,
-    RemotePrincipal,
+    ProviderInboundEnvelope, ProviderInteractiveQuestion, ProviderModelOption,
+    ProviderModelServiceTier, ProviderOutboundEnvelope, ProviderQuestionResponseMode,
+    ProviderWatermark, RadioFence, RadioId, RadioTimestamp, RadioV1Limits, RemotePrincipal,
 };
 pub use controller::{CodexDriverPort, RadioController};
 pub use driver::{
@@ -53,13 +57,13 @@ pub use driver_contract::{
     AcceptedAppServerTransports, AcceptedDriverCapabilities, AcceptedDriverCompatibility,
     DRIVER_CONTRACT_VERSION, DriverArchitecture, DriverAttachmentInput, DriverBinding,
     DriverCommand, DriverCommandEnvelope, DriverControlState, DriverEvent, DriverEventEnvelope,
-    DriverModelOption, DriverOperationState, DriverPreflightErrorCode, DriverPreflightRejection,
-    DriverQuestionAnswer, DriverRouteBinding, DriverSelectionKind, DriverServerRequestState,
-    DriverTerminalErrorCode, DriverTerminalOutcome, DriverThreadOperation, DriverThreadRecord,
-    DriverThreadState, ExistingDriverThreadBinding, InnerApprovalCapability, InteractiveQuestion,
-    NewDriverThreadBinding, PendingDriverRouteBinding, QuestionResponseMode,
-    RequestUserInputCapability, TurnTarget, WriterHandoff, WriterHandoffOutcome,
-    WriterHandoffTarget, WriterLease, WriterOwner, WriterPhase, accepted_driver_compatibility,
+    DriverModelOption, DriverModelServiceTier, DriverOperationState, DriverPreflightErrorCode,
+    DriverPreflightRejection, DriverQuestionAnswer, DriverRouteBinding, DriverSelectionKind,
+    DriverServerRequestState, DriverTerminalErrorCode, DriverTerminalOutcome,
+    DriverThreadOperation, DriverThreadRecord, DriverThreadState, ExistingDriverThreadBinding,
+    InnerApprovalCapability, InteractiveQuestion, NewDriverThreadBinding,
+    PendingDriverRouteBinding, QuestionResponseMode, RequestUserInputCapability, TurnTarget,
+    accepted_driver_compatibility,
 };
 pub use environment_session::{EnvironmentAppServerPoll, EnvironmentSession};
 pub use error::{RadioError, RadioErrorCode};
@@ -94,12 +98,13 @@ pub use service::{
 };
 pub use slack::{
     APP_TOKEN_SCOPES, BOT_TOKEN_SCOPES, SlackEventKind, escape_slack_text,
-    parse_slack_attachment_text, parse_slack_hub_lifecycle, parse_slack_message,
-    validate_slack_scopes,
+    parse_slack_attachment_text, parse_slack_hub_lifecycle, parse_slack_hub_resume,
+    parse_slack_message, validate_slack_scopes,
 };
 pub use slack_transport::{
     OsSlackCredentialStore, ProviderRouteCandidate, SlackAppHomeOpened, SlackAuthIdentity,
     SlackConnection, SlackCredentialStore, SlackCredentials, SlackHubLifecycleDelivery,
+    SlackHubResumeDelivery, SlackMissionControlAgentAction, SlackMissionControlAgentControl,
     SlackReceive, SlackRoutableDelivery, SlackRouteReceive, SlackSocket, SlackSocketDelivery,
     SlackSocketFrame, SlackSocketPayloadKind, SlackTransport,
 };
@@ -107,8 +112,7 @@ pub use spool::{
     ContentKeyStore, EncryptedSpool, OsContentKeyStore, SpoolRecordIdentity, SpoolScope,
 };
 pub use state::{
-    ActiveTurn, AuthorizedAction, ControllerLease, ControllerRole, IngestDisposition, JobState,
-    LocalBindingTarget, PendingOutbound, RadioBinding, RadioCore, RadioJob, TargetedControl,
-    ThreadLifecycle,
+    ActiveTurn, AuthorizedAction, IngestDisposition, JobState, LocalBindingTarget, PendingOutbound,
+    RadioBinding, RadioCore, RadioJob, TargetedControl, ThreadLifecycle,
 };
 pub use store::RadioStateStore;

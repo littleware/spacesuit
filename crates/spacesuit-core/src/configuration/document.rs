@@ -1602,7 +1602,7 @@ mod tests {
     fn unsupported_schema_version_is_rejected() {
         let unsupported = MINIMAL.replacen("schemaVersion: \"1\"", "schemaVersion: \"2\"", 1);
         let error = ConfigurationDocument::from_yaml_bytes(unsupported.as_bytes())
-            .expect_err("unknown schema versions must not be migrated silently");
+            .expect_err("unknown schema versions must be rejected");
         assert_eq!(error.code, ErrorCode::SchemaInvalid);
     }
 

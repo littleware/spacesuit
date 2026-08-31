@@ -576,6 +576,7 @@ fn run_destructive(
             configuration,
             &environment_instance,
             false,
+            None,
         )?;
         let codex = active.activate_codex_runtime()?;
         let app_server = active.start_app_server(codex.runtime_digest.clone())?;

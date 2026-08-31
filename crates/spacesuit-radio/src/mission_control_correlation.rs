@@ -1,0 +1,259 @@
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use chacha20poly1305::{
+    KeyInit, XChaCha20Poly1305, XNonce,
+    aead::{AeadInOut as _, Tag},
+};
+use zeroize::Zeroizing;
+
+use crate::{RadioError, RadioErrorCode, RadioId, RadioTimestamp};
+
+const PREFIX: &str = "mcc.";
+const VERSION: u8 = 1;
+const TTL_SECONDS: u64 = 10 * 60;
+const PAYLOAD_BYTES: usize = 1 + 1 + 1 + 8 + 8 + 24 + 16;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MissionControlCorrelationPurpose {
+    Environment = 1,
+    Agent = 2,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) enum MissionControlStaticAction {
+    SelectEnvironment = 1,
+    Status = 2,
+    Fork = 3,
+    Models = 4,
+    Archive = 5,
+}
+
+pub(crate) struct MissionControlCorrelationKey(Zeroizing<[u8; 32]>);
+
+impl MissionControlCorrelationKey {
+    pub(crate) fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn generate() -> Result<Self, RadioError> {
+        let mut bytes = Zeroizing::new([0_u8; 32]);
+        getrandom::getrandom(bytes.as_mut()).map_err(|_| correlation_error())?;
+        Ok(Self(bytes))
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    pub(crate) fn issue(
+        &self,
+        purpose: MissionControlCorrelationPurpose,
+        action: MissionControlStaticAction,
+        claims: &[u8],
+        issued_at: &RadioTimestamp,
+    ) -> Result<RadioId, RadioError> {
+        let issued =
+            u64::try_from(issued_at.instant().as_second()).map_err(|_| correlation_error())?;
+        let expiry = issued
+            .checked_add(TTL_SECONDS)
+            .ok_or_else(correlation_error)?;
+        let mut nonce = [0_u8; 24];
+        getrandom::getrandom(&mut nonce).map_err(|_| correlation_error())?;
+        let mut header = Vec::with_capacity(PAYLOAD_BYTES - 16);
+        header.extend_from_slice(&[VERSION, purpose as u8, action as u8]);
+        header.extend_from_slice(&issued.to_be_bytes());
+        header.extend_from_slice(&expiry.to_be_bytes());
+        header.extend_from_slice(&nonce);
+        let aad = correlation_aad(&header, claims);
+        let cipher =
+            XChaCha20Poly1305::new_from_slice(self.0.as_ref()).map_err(|_| correlation_error())?;
+        let nonce = XNonce::try_from(nonce.as_slice()).map_err(|_| correlation_error())?;
+        let mut empty = [];
+        let tag = cipher
+            .encrypt_inout_detached(&nonce, &aad, (&mut empty[..]).into())
+            .map_err(|_| correlation_error())?;
+        header.extend_from_slice(tag.as_slice());
+        RadioId::new(format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(header)))
+            .map_err(|_| correlation_error())
+    }
+
+    pub(crate) fn authenticates(
+        &self,
+        token: &RadioId,
+        purpose: MissionControlCorrelationPurpose,
+        action: MissionControlStaticAction,
+        claims: &[u8],
+        observed_at: &RadioTimestamp,
+    ) -> Result<bool, RadioError> {
+        let encoded = token
+            .as_str()
+            .strip_prefix(PREFIX)
+            .ok_or_else(correlation_error)?;
+        let payload = URL_SAFE_NO_PAD
+            .decode(encoded)
+            .map_err(|_| correlation_error())?;
+        if payload.len() != PAYLOAD_BYTES
+            || payload[0] != VERSION
+            || payload[1] != purpose as u8
+            || payload[2] != action as u8
+        {
+            return Err(correlation_error());
+        }
+        let issued = u64::from_be_bytes(payload[3..11].try_into().expect("fixed token slice"));
+        let expiry = u64::from_be_bytes(payload[11..19].try_into().expect("fixed token slice"));
+        let observed =
+            u64::try_from(observed_at.instant().as_second()).map_err(|_| correlation_error())?;
+        if expiry
+            != issued
+                .checked_add(TTL_SECONDS)
+                .ok_or_else(correlation_error)?
+            || observed < issued
+            || observed > expiry
+        {
+            return Err(correlation_error());
+        }
+        let nonce = XNonce::try_from(&payload[19..43]).map_err(|_| correlation_error())?;
+        let tag =
+            Tag::<XChaCha20Poly1305>::try_from(&payload[43..]).map_err(|_| correlation_error())?;
+        let aad = correlation_aad(&payload[..43], claims);
+        let cipher =
+            XChaCha20Poly1305::new_from_slice(self.0.as_ref()).map_err(|_| correlation_error())?;
+        let mut empty = [];
+        Ok(cipher
+            .decrypt_inout_detached(&nonce, &aad, (&mut empty[..]).into(), &tag)
+            .is_ok())
+    }
+}
+
+fn correlation_aad(header: &[u8], claims: &[u8]) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(32 + header.len() + claims.len());
+    aad.extend_from_slice(b"spacesuit.mission-control-correlation/v1");
+    aad.extend_from_slice(header);
+    aad.extend_from_slice(claims);
+    aad
+}
+
+fn correlation_error() -> RadioError {
+    RadioError::new(
+        RadioErrorCode::Authority,
+        false,
+        "Mission Control correlation is invalid stale or unauthorized",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        MissionControlCorrelationKey, MissionControlCorrelationPurpose, MissionControlStaticAction,
+    };
+    use crate::{RadioId, RadioTimestamp};
+
+    #[test]
+    fn compact_correlations_authenticate_exact_purpose_action_claims_key_and_time() {
+        let key = MissionControlCorrelationKey::from_bytes([7_u8; 32]);
+        let issued = RadioTimestamp::new("2026-08-30T01:00:00Z").unwrap();
+        let claims = b"exact-provider-project-owner-environment-attachment-thread-fences";
+        let token = key
+            .issue(
+                MissionControlCorrelationPurpose::Agent,
+                MissionControlStaticAction::Status,
+                claims,
+                &issued,
+            )
+            .unwrap();
+        assert!(token.as_str().len() < 128 && !token.as_str().contains("attachment"));
+        assert!(
+            key.authenticates(
+                &token,
+                MissionControlCorrelationPurpose::Agent,
+                MissionControlStaticAction::Status,
+                claims,
+                &issued,
+            )
+            .unwrap()
+        );
+        assert!(
+            !key.authenticates(
+                &token,
+                MissionControlCorrelationPurpose::Agent,
+                MissionControlStaticAction::Status,
+                b"crossed-provider-project-owner-environment-attachment-thread-fences",
+                &issued,
+            )
+            .unwrap()
+        );
+        assert!(
+            !MissionControlCorrelationKey::from_bytes([8_u8; 32])
+                .authenticates(
+                    &token,
+                    MissionControlCorrelationPurpose::Agent,
+                    MissionControlStaticAction::Status,
+                    claims,
+                    &issued,
+                )
+                .unwrap()
+        );
+        for (purpose, action) in [
+            (
+                MissionControlCorrelationPurpose::Environment,
+                MissionControlStaticAction::Status,
+            ),
+            (
+                MissionControlCorrelationPurpose::Agent,
+                MissionControlStaticAction::Fork,
+            ),
+        ] {
+            assert!(
+                key.authenticates(&token, purpose, action, claims, &issued)
+                    .is_err()
+            );
+        }
+        for observed in ["2026-08-30T00:59:59Z", "2026-08-30T01:10:01Z"] {
+            assert!(
+                key.authenticates(
+                    &token,
+                    MissionControlCorrelationPurpose::Agent,
+                    MissionControlStaticAction::Status,
+                    claims,
+                    &RadioTimestamp::new(observed).unwrap(),
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn compact_correlations_reject_bit_flip_truncation_and_wrong_prefix() {
+        let key = MissionControlCorrelationKey::from_bytes([9_u8; 32]);
+        let observed = RadioTimestamp::new("2026-08-30T01:00:00Z").unwrap();
+        let token = key
+            .issue(
+                MissionControlCorrelationPurpose::Environment,
+                MissionControlStaticAction::SelectEnvironment,
+                b"route",
+                &observed,
+            )
+            .unwrap();
+        let mut flipped = token.as_str().to_owned().into_bytes();
+        let last = flipped.last_mut().unwrap();
+        *last = if *last == b'A' { b'B' } else { b'A' };
+        for malformed in [
+            RadioId::new(String::from_utf8(flipped).unwrap()).unwrap(),
+            RadioId::new(token.as_str()[..token.as_str().len() - 1].to_owned()).unwrap(),
+            RadioId::new(token.as_str().replacen("mcc.", "wrong.", 1)).unwrap(),
+        ] {
+            assert!(
+                !key.authenticates(
+                    &malformed,
+                    MissionControlCorrelationPurpose::Environment,
+                    MissionControlStaticAction::SelectEnvironment,
+                    b"route",
+                    &observed,
+                )
+                .unwrap_or(false)
+            );
+        }
+    }
+}

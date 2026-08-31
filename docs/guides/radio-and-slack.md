@@ -185,14 +185,14 @@ questions are available only when the exact pinned method is advertised and
 its G1R fixtures pass. The Hub controller renders inner approvals as signed
 Block Kit actions and accepted `requestUserInput` questions as signed modals.
 Each single-use correlation is bound to the owner, thread, turn, request,
-controller generation, expiry, and frozen outer plan. Ordinary text remains a
+Radio mutation generation, expiry, and frozen outer plan. Ordinary text remains a
 prompt or follow-up and never approves anything. Model-authored Slack markup
 is inert.
 
 While a turn is active, ordinary new messages queue in accepted local order.
 They are never injected into a running terminal process. Fixed
 controller-authored Steer and Interrupt controls target only the exact active
-turn and controller generation. Steer opens a bounded text modal; Interrupt
+turn and Radio mutation generation. Steer opens a bounded text modal; Interrupt
 accepts no caller-supplied payload. Each control is single-use; a stale,
 expired, or replayed click is rejected visibly and cannot target a later turn.
 
@@ -223,7 +223,7 @@ or code remain ordinary prompt content.
 Slack active-turn controls, inner-approval actions, and supported question modals are
 controller-authored controls. Every payload is signed and reauthenticated
 against the immutable owner, workspace, app, channel, thread, action identity,
-expiry, frozen outer plan, and active controller generation. The experimental
+expiry, frozen outer plan, and active Radio mutation generation. The experimental
 `requestUserInput` surface is enabled only when the exact pinned app-server
 advertises it and the G1R corpus passes; otherwise Radio reports a visible
 unsupported failure. Text controls remain available for status, steer,
@@ -234,21 +234,20 @@ that the decision adds no configuration, capability, lifecycle, host,
 destructive, or other outer authority. A request that could cross that boundary
 is denied visibly.
 
-## Continue in official Codex Remote
+## Continue in official Codex clients
 
-Radio and official Codex Remote can use the same canonical app-server thread.
-Opening Remote does not copy Slack messages into a new session. Returning to
-Slack does not replay a terminal transcript. Both resume the recorded upstream
-thread directly.
+Radio and official Codex CLI, Desktop, or Remote can use the same canonical
+app-server thread. Opening an official client does not copy Slack messages into
+a new session. Returning to Slack does not replay a client transcript. Each
+surface resumes the recorded upstream thread directly.
 
-One fenced controller lease serializes turns, accepted questions and inner
-approvals, steer, interrupt, and cancellation. Status reports whether Slack or
-Remote currently owns active control. A handoff requires no active turn or
-pending app-server request, advances the controller generation, and only then
-admits a mutation from the new surface. Read-only presentation may continue on
-both surfaces only when the accepted G1R corpus proves an official read-only
-TUI mode. Otherwise, the Remote TUI disconnects before Radio becomes
-controller.
+V1 handoff is cooperative and sequential. Disconnect the prior official client
+first. Spacesuit reads the exact thread, verifies that it has no active turn or
+pending app-server request, and resumes it through the receiving surface on the
+same app-server process. The controller generation fences Radio turns,
+accepted questions and inner approvals, steer, interrupt, and cancellation; it
+does not enumerate, evict, or exclude official clients. Concurrent
+cross-client control is unsupported.
 
 ## Attachments and results
 

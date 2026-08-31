@@ -41,8 +41,9 @@ One registered Slack installation may serve multiple projects. Each project
 route names one private non-Slack-Connect channel, its authorized Slack user
 IDs, and an optional default running environment. Each authorized top-level
 message is durably attached to one Codex thread; replies resolve that attachment
-automatically. One fenced lease and controller generation prevent overlapping
-writers across Slack and official Codex Remote.
+automatically. A fenced Radio generation rejects replayed or stale Radio
+mutations. Official clients remain upstream-owned and are not enumerated,
+evicted, or locked out by Radio.
 
 The app-server thread is the source of truth for the Codex conversation. The
 durable Hub Radio state and controller journal are the source of truth for
@@ -62,7 +63,7 @@ Interrupt controls target the exact active turn; Steer opens a bounded text
 modal and Interrupt accepts no caller text. The Hub controller renders native
 inner approvals as signed Block Kit actions and G1R-accepted experimental
 `requestUserInput` questions as signed modals. Each single-use correlation is
-bound to the owner, thread, turn, request, controller generation, expiry, and
+bound to the owner, thread, turn, request, Radio mutation generation, expiry, and
 frozen outer plan. Ordinary text remains a prompt or follow-up and never
 approves anything. Model-authored markup never creates a control.
 
@@ -82,13 +83,14 @@ Malformed controls are rejected visibly. Attachments on a control message are
 also rejected rather than ignored or reinterpreted. Model-authored text cannot
 create Slack controls, buttons, mentions, or rich-action payloads.
 
-The owner may hand control to official Codex Remote and later return to Slack.
-Both surfaces resume the same app-server thread. Status shows the current
-active controller. Handoff requires no active turn or pending app-server
-request, persists the journal boundary, then advances the fenced controller
-generation. Unless G1R proves an official read-only TUI mode, the Remote TUI
-disconnects before Radio becomes controller. Handoff never copies a transcript
-or creates a second thread.
+The owner may move cooperatively between official Codex clients and Slack. The
+owner first disconnects the prior official client. Spacesuit then reads the
+exact thread, verifies there is no active turn or pending app-server request,
+and resumes it on the same app-server process. The Radio journal persists its
+boundary and advances its own fence before another Radio mutation. Spacesuit
+does not prevent an official client from reconnecting, so concurrent
+cross-client control is unsupported. Handoff never copies a transcript or
+creates a second thread.
 
 ## Availability and privacy
 

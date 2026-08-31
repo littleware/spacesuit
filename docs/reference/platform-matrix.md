@@ -100,18 +100,19 @@ Steer and Interrupt are available as fixed controller-authored active-turn
 controls as well as through the exact text grammar.
 
 Radio evidence also proves exact owner/workspace/app/private-channel/thread
-binding, one fenced writer lease, retry/deduplication, persistence before Socket
-acknowledgement, asynchronous complete attachment staging, bounded queues and
-retention, reconnect/history-gap behavior, credential revocation, and zero
-Slack-token or user-content bytes in evidence.
+binding, a Radio-local mutation fence, retry/deduplication, persistence before
+Socket acknowledgement, asynchronous complete attachment staging, bounded
+queues and retention, reconnect/history-gap behavior, credential revocation,
+and zero Slack-token or user-content bytes in evidence.
 
-Cross-surface evidence proves Slack-to-Remote and Remote-to-Slack continuation
-of the same app-server thread without prompt replay, transcript import, or
-duplicate work. It covers simultaneous read-only observation where upstream
-supports it, serialized active control, stale controller rejection, quiescent
-handoff, pending app-server-request races, and independent recovery of either
-transport. Slack retention or deletion must not damage canonical app-server
-or local Radio state.
+Cross-surface evidence proves cooperative sequential continuation among Slack,
+CLI, Desktop, and Remote of the same app-server thread without prompt replay,
+transcript import, or duplicate work. It covers explicit prior-client
+disconnect, exact-thread quiescence, pending app-server-request races,
+same-process resume, stale Radio-control rejection, and independent recovery of
+either transport. It makes no official-client exclusion or concurrent-control
+claim. Slack retention or deletion must not damage canonical app-server or
+local Radio state.
 
 ## Agent-driven Kubernetes development
 

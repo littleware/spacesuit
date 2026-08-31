@@ -19,7 +19,8 @@ enum Input {
 }
 
 fn main() {
-    if run().is_err() {
+    if let Err(error) = run() {
+        eprintln!("Spacesuit admission supervisor failed: {error}");
         std::process::exit(70);
     }
 }
@@ -149,5 +150,5 @@ fn write_synced(path: &Path, contents: &[u8]) -> io::Result<()> {
             }
         })?;
     file.write_all(contents)?;
-    file.sync_all()
+    file.flush()
 }

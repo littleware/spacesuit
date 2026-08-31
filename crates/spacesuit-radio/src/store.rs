@@ -204,9 +204,9 @@ mod tests {
 
     use super::RadioStateStore;
     use crate::{
-        ActionSource, BoundedText, ControllerLease, ControllerRole, InboundAction,
-        LocalBindingTarget, ProviderConversation, ProviderIdentity, ProviderInboundEnvelope,
-        RadioBinding, RadioCore, RadioId, RadioTimestamp, RemotePrincipal,
+        ActionSource, BoundedText, InboundAction, LocalBindingTarget, ProviderConversation,
+        ProviderIdentity, ProviderInboundEnvelope, RadioBinding, RadioCore, RadioFence, RadioId,
+        RadioTimestamp, RemotePrincipal,
     };
 
     struct TestRoot(PathBuf);
@@ -255,7 +255,7 @@ mod tests {
                 driver_compatibility_key: Digest::of_text("driver-1"),
             },
             None,
-            ControllerLease::new(ControllerRole::Radio, 1).unwrap(),
+            RadioFence::new(1).unwrap(),
         )
         .unwrap();
         let mut core = RadioCore::new(binding);

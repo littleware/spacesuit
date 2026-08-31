@@ -17,7 +17,7 @@ use spacesuit_core::{
 };
 
 use crate::{
-    AcceptedDriverCompatibility, RadioError, RadioErrorCode, RadioId,
+    AcceptedDriverCompatibility, RadioError, RadioErrorCode, RadioFence, RadioId,
     RuntimeControllerClientErrorCode, ThreadLifecycle,
 };
 
@@ -49,12 +49,9 @@ fn error(code: RadioErrorCode, message: &'static str) -> RadioError {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProjectNotificationPolicy {
-    #[serde(alias = "none")]
     Off,
     #[default]
-    #[serde(alias = "attention")]
     NeedsAttention,
-    #[serde(alias = "all")]
     NeedsAttentionAndCompletion,
 }
 
@@ -139,10 +136,6 @@ pub struct HubLifecycleProfile {
     pub runtime_id: RadioId,
     pub profile_id: RadioId,
     pub profile_generation: u64,
-    // Keep the original wire name until the Hub admin contract is versioned;
-    // older launchers reject unknown response fields. Newer state produced by
-    // the short-lived multi-environment implementation remains readable.
-    #[serde(rename = "primaryEnvironmentId", alias = "environmentId")]
     pub environment_id: RadioId,
     pub plan_fingerprint: Digest,
     pub resource_set_fingerprint: Digest,
@@ -159,7 +152,7 @@ pub struct HubThreadRoute {
     pub environment_route_generation: u64,
     pub route_generation: u64,
     pub thread_generation: u64,
-    pub writer_fence: u64,
+    pub radio_fence: RadioFence,
     #[serde(default)]
     pub lifecycle: ThreadLifecycle,
 }
@@ -203,7 +196,6 @@ pub struct HubOutboxMetadata {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HubLifecycleAction {
-    Launch,
     Stop,
     Restart,
 }
@@ -212,10 +204,7 @@ pub enum HubLifecycleAction {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum HubLifecycleResult {
     Controller {
-        outcome: RuntimeControllerOutcome,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        receipt: Option<RuntimeControllerReceipt>,
-        #[serde(default)]
+        receipt: Box<RuntimeControllerReceipt>,
         recovery_complete: bool,
     },
     ClientFailure {
@@ -254,10 +243,9 @@ impl HubLifecycleJob {
         matches!(
             &self.result,
             Some(HubLifecycleResult::Controller {
-                outcome: RuntimeControllerOutcome::Launched | RuntimeControllerOutcome::Restarted,
-                receipt: Some(_),
+                receipt,
                 recovery_complete: false,
-            })
+            }) if receipt.outcome == RuntimeControllerOutcome::Restarted
         )
     }
 
@@ -284,18 +272,12 @@ impl HubLifecycleJob {
             profile_generation: None,
             expected_environment_generation: None,
             idempotency_key: host_id(&self.derived_id("observe")?)?,
-            approved_ref: None,
-            resources: None,
             retain_state: None,
         })
     }
 
     pub fn mutation_request(&self) -> Result<RuntimeControllerRequest, RadioError> {
         let (operation, retain_state) = match self.action {
-            HubLifecycleAction::Launch => (
-                RuntimeControllerOperation::LaunchRegisteredEnvironment,
-                None,
-            ),
             HubLifecycleAction::Stop => (RuntimeControllerOperation::StopEnvironment, Some(true)),
             HubLifecycleAction::Restart => (RuntimeControllerOperation::RestartEnvironment, None),
         };
@@ -308,8 +290,6 @@ impl HubLifecycleJob {
             profile_generation: Some(self.profile_generation),
             expected_environment_generation: self.expected_environment_generation,
             idempotency_key: host_id(&self.derived_id("mutate")?)?,
-            approved_ref: None,
-            resources: None,
             retain_state,
         };
         request.validate().map_err(|_| {
@@ -573,8 +553,7 @@ impl HubState {
             .iter()
             .any(|(environment_id, current)| {
                 environment_id != &key
-                    && (current.profile_id == profile.profile_id
-                        || current.environment_id == profile.environment_id
+                    && (current.environment_id == profile.environment_id
                         || current.environment_credential_ref == profile.environment_credential_ref)
             })
         {
@@ -794,17 +773,13 @@ impl HubState {
         expected: Option<u64>,
         route_generation: u64,
         thread_generation: u64,
-        writer_fence: u64,
+        radio_fence: RadioFence,
     ) -> Result<(), RadioError> {
         let environment = self
             .environments
             .get(&environment_id)
             .ok_or_else(|| error(RadioErrorCode::Binding, "thread environment is missing"))?;
-        if environment.project_id != project_id
-            || route_generation == 0
-            || thread_generation == 0
-            || writer_fence == 0
-        {
+        if environment.project_id != project_id || route_generation == 0 || thread_generation == 0 {
             return Err(error(RadioErrorCode::Binding, "thread route is invalid"));
         }
         if self
@@ -827,7 +802,7 @@ impl HubState {
             if expected != Some(old.route_generation)
                 || route_generation <= old.route_generation
                 || thread_generation < old.thread_generation
-                || writer_fence < old.writer_fence
+                || radio_fence < old.radio_fence
             {
                 return Err(error(RadioErrorCode::Conflict, "thread route is stale"));
             }
@@ -846,7 +821,7 @@ impl HubState {
                 environment_route_generation: environment.route_generation,
                 route_generation,
                 thread_generation,
-                writer_fence,
+                radio_fence,
                 lifecycle: ThreadLifecycle::Active,
             },
         );
@@ -860,10 +835,10 @@ impl HubState {
         driver_route_id: &RadioId,
         environment_route_generation: u64,
         thread_generation: u64,
-        writer_fence: u64,
+        radio_fence: RadioFence,
         lifecycle: ThreadLifecycle,
     ) -> Result<bool, RadioError> {
-        if !lifecycle.is_terminal() || thread_generation == 0 || writer_fence == 0 {
+        if !lifecycle.is_terminal() || thread_generation == 0 {
             return Err(error(
                 RadioErrorCode::InvalidState,
                 "thread tombstone is invalid",
@@ -881,12 +856,12 @@ impl HubState {
         }
         if environment_route_generation < route.environment_route_generation
             || thread_generation < route.thread_generation
-            || writer_fence < route.writer_fence
+            || radio_fence < route.radio_fence
         {
             return Ok(false);
         }
         if environment_route_generation != route.environment_route_generation
-            || writer_fence != route.writer_fence
+            || radio_fence != route.radio_fence
         {
             return Err(error(
                 RadioErrorCode::Conflict,
@@ -998,114 +973,156 @@ impl HubState {
         Ok(())
     }
 
-    /// Move one Slack attachment to a newly forked Codex thread in the same
-    /// environment. The source thread is removed only from Hub routing; its
-    /// authoritative Codex data is not archived or deleted.
-    pub fn reattach_forked_thread(
+    /// Atomically attach one new provider root to an existing active Codex
+    /// thread in the same current environment route. The caller must have
+    /// discovered the thread through that exact authenticated environment.
+    pub fn attach_existing_provider_root(
         &mut self,
-        attachment_id: &RadioId,
-        source_thread_id: &RadioId,
-        fork_thread_id: &RadioId,
-        thread_generation: u64,
-        writer_fence: u64,
-    ) -> Result<bool, RadioError> {
-        if source_thread_id == fork_thread_id || thread_generation == 0 || writer_fence == 0 {
-            return Err(error(
-                RadioErrorCode::Binding,
-                "fork attachment transition is invalid",
-            ));
-        }
-        let attachment = self
-            .attachments
-            .get(attachment_id)
-            .ok_or_else(|| error(RadioErrorCode::Binding, "fork attachment is missing"))?
-            .clone();
-        let attached_thread_id = match &attachment.target {
-            HubAttachmentTarget::Attached { codex_thread_id } => codex_thread_id,
-            HubAttachmentTarget::Reserved { .. } => {
-                return Err(error(
-                    RadioErrorCode::InvalidState,
-                    "fork attachment is not finalized",
-                ));
-            }
-        };
-        if attached_thread_id == fork_thread_id {
-            let route = self.threads.get(fork_thread_id);
-            return if route.is_some_and(|route| {
-                route.project_id == attachment.project_id
-                    && route.environment_id == attachment.environment_id
-                    && route.driver_route_id == *attachment_id
-                    && route.thread_generation == thread_generation
-                    && route.writer_fence == writer_fence
-            }) {
-                Ok(false)
-            } else {
-                Err(error(
-                    RadioErrorCode::Conflict,
-                    "fork attachment retry contradicts its route",
-                ))
-            };
-        }
-        if attached_thread_id != source_thread_id
-            || self
-                .outbox
-                .values()
-                .any(|item| item.provider_attachment_id == *attachment_id)
-        {
-            return Err(error(
-                RadioErrorCode::InvalidState,
-                "fork attachment is stale or still has pending delivery",
-            ));
-        }
-        let source = self
-            .threads
-            .get(source_thread_id)
-            .filter(|route| {
-                route.project_id == attachment.project_id
-                    && route.environment_id == attachment.environment_id
-                    && route.driver_route_id == *attachment_id
-                    && route.lifecycle == ThreadLifecycle::Active
-                    && route.writer_fence == writer_fence
-            })
-            .cloned()
-            .ok_or_else(|| {
-                error(
-                    RadioErrorCode::Conflict,
-                    "fork source route does not match its attachment",
-                )
-            })?;
-        if self.threads.contains_key(fork_thread_id) {
+        attachment: HubProviderAttachment,
+        codex_thread_id: RadioId,
+        observed_thread_generation: u64,
+    ) -> Result<HubThreadRoute, RadioError> {
+        if observed_thread_generation == 0 {
             return Err(error(
                 RadioErrorCode::Conflict,
-                "fork result thread is already routed",
+                "observed thread generation is invalid",
             ));
         }
-        let route_generation = source
-            .route_generation
-            .checked_add(1)
-            .ok_or_else(|| error(RadioErrorCode::Conflict, "fork route generation overflowed"))?;
-        self.threads.remove(source_thread_id);
-        self.threads.insert(
-            fork_thread_id.clone(),
-            HubThreadRoute {
-                project_id: source.project_id,
-                environment_id: source.environment_id,
-                codex_thread_id: fork_thread_id.clone(),
-                driver_route_id: source.driver_route_id,
-                environment_route_generation: source.environment_route_generation,
-                route_generation,
-                thread_generation,
-                writer_fence,
-                lifecycle: ThreadLifecycle::Active,
-            },
-        );
-        self.attachments
-            .get_mut(attachment_id)
-            .expect("checked fork attachment remains present")
-            .target = HubAttachmentTarget::Attached {
-            codex_thread_id: fork_thread_id.clone(),
+        let already_reserved = if let Some(existing) =
+            self.attachments.get(&attachment.provider_attachment_id)
+        {
+            let same_identity = existing.project_id == attachment.project_id
+                && existing.environment_id == attachment.environment_id
+                && existing.provider_registration_id == attachment.provider_registration_id
+                && existing.conversation_id == attachment.conversation_id
+                && existing.provider_thread_id == attachment.provider_thread_id
+                && existing.principal_id == attachment.principal_id;
+            if !same_identity {
+                return Err(error(
+                    RadioErrorCode::Conflict,
+                    "provider attachment identity was reused",
+                ));
+            }
+            match (&existing.target, &attachment.target) {
+                (
+                    HubAttachmentTarget::Attached {
+                        codex_thread_id: existing_thread_id,
+                    },
+                    _,
+                ) if existing_thread_id == &codex_thread_id => {
+                    return self
+                        .threads
+                        .get(&codex_thread_id)
+                        .filter(|route| {
+                            route.driver_route_id == attachment.provider_attachment_id
+                                && route.lifecycle == ThreadLifecycle::Active
+                        })
+                        .cloned()
+                        .ok_or_else(|| {
+                            error(
+                                RadioErrorCode::Conflict,
+                                "existing provider attachment has no active thread route",
+                            )
+                        });
+                }
+                (HubAttachmentTarget::Reserved { .. }, target) if &existing.target == target => {
+                    true
+                }
+                _ => {
+                    return Err(error(
+                        RadioErrorCode::Conflict,
+                        "provider attachment identity was reused",
+                    ));
+                }
+            }
+        } else {
+            false
         };
-        Ok(true)
+        if self.attachments.values().any(|existing| {
+            matches!(
+                &existing.target,
+                HubAttachmentTarget::Attached {
+                    codex_thread_id: existing_thread_id,
+                } if existing_thread_id == &codex_thread_id
+            )
+        }) {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "Codex thread is already attached to a provider root",
+            ));
+        }
+        let (expected_route, next_route_generation, next_radio_fence) =
+            match self.threads.get(&codex_thread_id) {
+                Some(route) => {
+                    if route.project_id != attachment.project_id
+                        || route.environment_id != attachment.environment_id
+                    {
+                        return Err(error(
+                            RadioErrorCode::Authority,
+                            "Codex thread belongs to another project or environment",
+                        ));
+                    }
+                    if route.lifecycle != ThreadLifecycle::Active {
+                        return Err(error(
+                            RadioErrorCode::InvalidState,
+                            "Codex thread is not active",
+                        ));
+                    }
+                    if self
+                        .environments
+                        .get(&route.environment_id)
+                        .is_none_or(|environment| {
+                            route.environment_route_generation != environment.route_generation
+                        })
+                        || observed_thread_generation < route.thread_generation
+                    {
+                        return Err(error(
+                            RadioErrorCode::Conflict,
+                            "Codex thread attachment observation is stale",
+                        ));
+                    }
+                    (
+                        Some(route.route_generation),
+                        route.route_generation.checked_add(1).ok_or_else(|| {
+                            error(
+                                RadioErrorCode::Conflict,
+                                "thread route generation overflowed",
+                            )
+                        })?,
+                        route.radio_fence.successor()?,
+                    )
+                }
+                None => (None, 1, RadioFence::new(1)?),
+            };
+        let driver_route_id = attachment.provider_attachment_id.clone();
+        let project_id = attachment.project_id.clone();
+        let environment_id = attachment.environment_id.clone();
+        let mut next = self.clone();
+        if !already_reserved {
+            next.reserve_provider_attachment(attachment)?;
+        }
+        next.bind_thread(
+            project_id,
+            environment_id,
+            codex_thread_id.clone(),
+            driver_route_id.clone(),
+            expected_route,
+            next_route_generation,
+            observed_thread_generation,
+            next_radio_fence,
+        )?;
+        next.finalize_provider_attachment(
+            &driver_route_id,
+            &codex_thread_id,
+            next_route_generation,
+        )?;
+        let route = next
+            .threads
+            .get(&codex_thread_id)
+            .expect("newly attached thread route is present")
+            .clone();
+        *self = next;
+        Ok(route)
     }
 
     #[must_use]
@@ -1372,7 +1389,7 @@ impl HubState {
             ));
         }
         let job = self.lifecycle_job_mut(job_id)?;
-        if job.action == HubLifecycleAction::Launch || job.result.is_some() {
+        if job.result.is_some() {
             return Err(error(
                 RadioErrorCode::InvalidState,
                 "lifecycle generation is not expected",
@@ -1411,7 +1428,7 @@ impl HubState {
     }
 
     /// Atomically apply one exact Runtime Controller receipt. Successful
-    /// launch/restart receipts move the environment route and every dependent
+    /// restart receipts move the environment route and every dependent
     /// Hub fence forward together, but deliberately leave the environment
     /// unavailable until the caller proves service recovery.
     pub fn apply_lifecycle_receipt(
@@ -1426,9 +1443,9 @@ impl HubState {
         if let Some(old) = &job.result {
             return match old {
                 HubLifecycleResult::Controller {
-                    receipt: Some(old_receipt),
+                    receipt: old_receipt,
                     ..
-                } if old_receipt == &receipt => Ok(()),
+                } if old_receipt.as_ref() == &receipt => Ok(()),
                 _ => Err(error(
                     RadioErrorCode::Conflict,
                     "lifecycle controller result changed",
@@ -1449,8 +1466,7 @@ impl HubState {
             )
         })?;
         let result = HubLifecycleResult::Controller {
-            outcome: receipt.outcome,
-            receipt: Some(receipt.clone()),
+            receipt: Box::new(receipt.clone()),
             recovery_complete: false,
         };
         if !lifecycle_result_matches(&job, &result) {
@@ -1462,7 +1478,7 @@ impl HubState {
 
         let mut next = self.clone();
         match receipt.outcome {
-            RuntimeControllerOutcome::Launched | RuntimeControllerOutcome::Restarted => {
+            RuntimeControllerOutcome::Restarted => {
                 let mut route = next
                     .environments
                     .get(&job.environment_id)
@@ -1559,8 +1575,7 @@ impl HubState {
             ));
         }
         let HubLifecycleResult::Controller {
-            outcome,
-            receipt: Some(receipt),
+            receipt,
             recovery_complete,
         } = job.result.as_ref().ok_or_else(|| {
             error(
@@ -1577,10 +1592,7 @@ impl HubState {
         if *recovery_complete {
             return Ok(());
         }
-        if !matches!(
-            outcome,
-            RuntimeControllerOutcome::Launched | RuntimeControllerOutcome::Restarted
-        ) {
+        if receipt.outcome != RuntimeControllerOutcome::Restarted {
             return Err(error(
                 RadioErrorCode::InvalidState,
                 "lifecycle recovery is not available",
@@ -1677,7 +1689,6 @@ impl HubState {
         result: HubLifecycleResult,
     ) -> Result<(), RadioError> {
         if let HubLifecycleResult::Controller {
-            outcome,
             receipt,
             recovery_complete,
         } = result
@@ -1688,19 +1699,7 @@ impl HubState {
                     "lifecycle recovery cannot be pre-completed",
                 ));
             }
-            let receipt = receipt.ok_or_else(|| {
-                error(
-                    RadioErrorCode::InvalidState,
-                    "lifecycle controller receipt is missing",
-                )
-            })?;
-            if receipt.outcome != outcome {
-                return Err(error(
-                    RadioErrorCode::Conflict,
-                    "lifecycle controller outcome contradicts its receipt",
-                ));
-            }
-            return self.apply_lifecycle_receipt(job_id, receipt);
+            return self.apply_lifecycle_receipt(job_id, *receipt);
         }
 
         let job = self
@@ -1816,7 +1815,7 @@ impl HubState {
     }
 
     fn validate_new_lifecycle_job(&self, job: &HubLifecycleJob) -> Result<(), RadioError> {
-        let _project = self.projects.get(&job.project_id).ok_or_else(|| {
+        self.projects.get(&job.project_id).ok_or_else(|| {
             error(
                 RadioErrorCode::Binding,
                 "lifecycle project is not registered",
@@ -1928,25 +1927,8 @@ impl HubState {
     }
 
     fn restore(bytes: &[u8]) -> Result<Self, RadioError> {
-        let mut state: Self = decode_strict_json(bytes)
+        let state: Self = decode_strict_json(bytes)
             .map_err(|_| error(RadioErrorCode::Integrity, "Hub state JSON is not strict"))?;
-        let mut lifecycle_profiles = BTreeMap::new();
-        for (stored_key, profile) in std::mem::take(&mut state.lifecycle_profiles) {
-            if stored_key != profile.project_id && stored_key != profile.environment_id {
-                return Err(error(
-                    RadioErrorCode::Integrity,
-                    "Hub lifecycle profile key is inconsistent",
-                ));
-            }
-            let environment_id = profile.environment_id.clone();
-            if lifecycle_profiles.insert(environment_id, profile).is_some() {
-                return Err(error(
-                    RadioErrorCode::Integrity,
-                    "Hub lifecycle profile identity conflicts",
-                ));
-            }
-        }
-        state.lifecycle_profiles = lifecycle_profiles;
         state.validate()?;
         Ok(state)
     }
@@ -2021,7 +2003,6 @@ impl HubState {
                 id != &route.codex_thread_id
                     || route.route_generation == 0
                     || route.thread_generation == 0
-                    || route.writer_fence == 0
                     || self
                         .environments
                         .get(&route.environment_id)
@@ -2070,12 +2051,10 @@ impl HubState {
 }
 
 fn lifecycle_profiles_collide<'a>(profiles: impl Iterator<Item = &'a HubLifecycleProfile>) -> bool {
-    let mut profile_ids = BTreeSet::new();
     let mut environment_ids = BTreeSet::new();
     let mut credential_refs = BTreeSet::new();
     profiles.into_iter().any(|profile| {
-        !profile_ids.insert(&profile.profile_id)
-            || !environment_ids.insert(&profile.environment_id)
+        !environment_ids.insert(&profile.environment_id)
             || !credential_refs.insert(&profile.environment_credential_ref)
     })
 }
@@ -2209,10 +2188,11 @@ fn lifecycle_availability_matches(state: &HubState, job: &HubLifecycleJob) -> bo
     let unavailable = state.unavailable_environments.contains(&job.environment_id);
     match &job.result {
         Some(HubLifecycleResult::Controller {
-            outcome: RuntimeControllerOutcome::Launched | RuntimeControllerOutcome::Restarted,
-            receipt: Some(_),
+            receipt,
             recovery_complete: true,
-        }) => environment_exists && !unavailable,
+        }) if receipt.outcome == RuntimeControllerOutcome::Restarted => {
+            environment_exists && !unavailable
+        }
         Some(HubLifecycleResult::ClientFailure {
             failure: RuntimeControllerClientErrorCode::Rejected,
         }) if job.controller_cycles == 0 && job.expected_environment_generation.is_none() => {
@@ -2233,8 +2213,6 @@ fn lifecycle_job_matches(state: &HubState, job: &HubLifecycleJob) -> bool {
         || job.profile_generation == 0
         || job.controller_cycles > MAX_HUB_LIFECYCLE_CYCLES
         || !lifecycle_availability_matches(state, job)
-        || (job.action == HubLifecycleAction::Launch
-            && job.expected_environment_generation.is_some())
         || (job.result.is_none()
             && (job.delivery_attempts != 0
                 || job.delivery_unknown
@@ -2253,42 +2231,32 @@ fn lifecycle_job_matches(state: &HubState, job: &HubLifecycleJob) -> bool {
 fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) -> bool {
     match result {
         HubLifecycleResult::Controller {
-            outcome,
             receipt,
             recovery_complete,
         } => {
-            receipt.as_ref().is_none_or(|receipt| {
-                receipt.outcome == *outcome
-                    && job
-                        .mutation_request()
-                        .is_ok_and(|request| receipt.validate_for_request(&request).is_ok())
-            }) && matches!(
-                (job.action, outcome),
-                (
-                    HubLifecycleAction::Launch,
-                    &RuntimeControllerOutcome::Launched
-                ) | (
-                    HubLifecycleAction::Stop,
-                    &RuntimeControllerOutcome::StoppedRetained
-                ) | (
-                    HubLifecycleAction::Restart,
-                    &RuntimeControllerOutcome::Restarted
-                ) | (
-                    _,
-                    &RuntimeControllerOutcome::Failed | &RuntimeControllerOutcome::Uncertain
+            job.mutation_request()
+                .is_ok_and(|request| receipt.validate_for_request(&request).is_ok())
+                && matches!(
+                    (job.action, &receipt.outcome),
+                    (
+                        HubLifecycleAction::Stop,
+                        &RuntimeControllerOutcome::StoppedRetained
+                    ) | (
+                        HubLifecycleAction::Restart,
+                        &RuntimeControllerOutcome::Restarted
+                    ) | (
+                        _,
+                        &RuntimeControllerOutcome::Failed | &RuntimeControllerOutcome::Uncertain
+                    )
                 )
-            ) && (!recovery_complete
-                || (receipt.is_some()
-                    && matches!(
-                        (job.action, outcome),
+                && (!recovery_complete
+                    || matches!(
+                        (job.action, &receipt.outcome),
                         (
-                            HubLifecycleAction::Launch,
-                            &RuntimeControllerOutcome::Launched
-                        ) | (
                             HubLifecycleAction::Restart,
                             &RuntimeControllerOutcome::Restarted
                         )
-                    )))
+                    ))
         }
         HubLifecycleResult::ClientFailure { .. } => true,
     }
@@ -2656,7 +2624,7 @@ mod tests {
                         None,
                         1,
                         1,
-                        1,
+                        RadioFence::new(1).unwrap(),
                     )
                     .unwrap();
             }
@@ -2813,41 +2781,6 @@ mod tests {
     }
 
     #[test]
-    fn retained_lifecycle_results_from_initial_contract_remain_readable() {
-        let mut state = lifecycle_state();
-        let job = lifecycle_job(HubLifecycleAction::Stop);
-        state.accept_lifecycle_job(job.clone()).unwrap();
-        state.prepare_lifecycle_generation(&job.job_id, 1).unwrap();
-        let durable = state.lifecycle_job(&job.job_id).unwrap().clone();
-        state
-            .apply_lifecycle_receipt(
-                &job.job_id,
-                controller_receipt(&durable, RuntimeControllerOutcome::StoppedRetained, 1, 1),
-            )
-            .unwrap();
-
-        let mut legacy: serde_json::Value =
-            serde_json::from_slice(&state.bytes().unwrap()).unwrap();
-        legacy["lifecycleJobs"][0]["result"]
-            .as_object_mut()
-            .unwrap()
-            .remove("receipt");
-        legacy["lifecycleJobs"][0]["result"]
-            .as_object_mut()
-            .unwrap()
-            .remove("recoveryComplete");
-        let restored = HubState::restore(&serde_json::to_vec(&legacy).unwrap()).unwrap();
-        assert!(matches!(
-            restored.lifecycle_job(&job.job_id).unwrap().result,
-            Some(HubLifecycleResult::Controller {
-                outcome: RuntimeControllerOutcome::StoppedRetained,
-                receipt: None,
-                recovery_complete: false,
-            })
-        ));
-    }
-
-    #[test]
     fn lifecycle_admission_serializes_mutation_and_recovery_per_environment() {
         let mut state = lifecycle_state();
         let first = lifecycle_job(HubLifecycleAction::Restart);
@@ -2868,7 +2801,7 @@ mod tests {
         state
             .apply_lifecycle_receipt(
                 &first.job_id,
-                controller_receipt(&durable, RuntimeControllerOutcome::Restarted, 1, 2),
+                controller_receipt(&durable, RuntimeControllerOutcome::Restarted, 2, 2),
             )
             .unwrap();
         assert_eq!(
@@ -2891,9 +2824,9 @@ mod tests {
     }
 
     #[test]
-    fn busy_lifecycle_rejection_atomically_reopens_the_unmodified_environment() {
+    fn busy_stop_rejection_atomically_reopens_the_unmodified_environment() {
         let mut state = lifecycle_state();
-        let job = lifecycle_job(HubLifecycleAction::Restart);
+        let job = lifecycle_job(HubLifecycleAction::Stop);
         state.accept_lifecycle_job(job.clone()).unwrap();
         assert!(!state.environment_ready(&job.environment_id));
 
@@ -2925,7 +2858,7 @@ mod tests {
         state.accept_lifecycle_job(job.clone()).unwrap();
         state.prepare_lifecycle_generation(&job.job_id, 1).unwrap();
         let durable_job = state.lifecycle_job(&job.job_id).unwrap().clone();
-        let receipt = controller_receipt(&durable_job, RuntimeControllerOutcome::Restarted, 1, 2);
+        let receipt = controller_receipt(&durable_job, RuntimeControllerOutcome::Restarted, 2, 2);
 
         state
             .apply_lifecycle_receipt(&job.job_id, receipt.clone())
@@ -2933,7 +2866,7 @@ mod tests {
 
         let environment = state.environment(&id("environment-p1")).unwrap();
         assert_eq!(environment.route_generation, 2);
-        assert_eq!(environment.environment_generation, 1);
+        assert_eq!(environment.environment_generation, 2);
         assert_eq!(environment.app_server_process_generation, 2);
         assert!(!state.environment_ready(&id("environment-p1")));
         let thread = state.thread(&id("thread-p1-1")).unwrap();
@@ -2941,7 +2874,7 @@ mod tests {
         assert_eq!(thread.environment_route_generation, 2);
         assert_eq!(thread.route_generation, 2);
         assert_eq!(thread.thread_generation, before_thread.thread_generation);
-        assert_eq!(thread.writer_fence, before_thread.writer_fence);
+        assert_eq!(thread.radio_fence, before_thread.radio_fence);
         assert!(matches!(
             state.provider_attachment(&id("reserved")).unwrap().target,
             HubAttachmentTarget::Reserved {
@@ -2951,10 +2884,9 @@ mod tests {
         assert!(matches!(
             &state.lifecycle_job(&job.job_id).unwrap().result,
             Some(HubLifecycleResult::Controller {
-                outcome: RuntimeControllerOutcome::Restarted,
-                receipt: Some(stored),
+                receipt: stored,
                 recovery_complete: false,
-            }) if stored == &receipt
+            }) if stored.as_ref() == &receipt && stored.outcome == RuntimeControllerOutcome::Restarted
         ));
         assert!(state.lifecycle_job(&job.job_id).unwrap().recovery_pending());
         assert!(
@@ -3003,7 +2935,7 @@ mod tests {
         let mut wrong_identity = controller_receipt(
             crossed.lifecycle_job(&job.job_id).unwrap(),
             RuntimeControllerOutcome::Restarted,
-            1,
+            2,
             2,
         );
         wrong_identity.idempotency_key = HostControlId::new("crossed-receipt").unwrap();
@@ -3020,7 +2952,7 @@ mod tests {
         let valid_but_stale = controller_receipt(
             crossed.lifecycle_job(&job.job_id).unwrap(),
             RuntimeControllerOutcome::Restarted,
-            1,
+            2,
             1,
         );
         let before_stale = crossed.bytes().unwrap();
@@ -3067,7 +2999,7 @@ mod tests {
     #[test]
     fn permanent_lifecycle_presentation_failure_is_terminal_and_collectable() {
         let mut state = lifecycle_state();
-        let ingress = lifecycle_job(HubLifecycleAction::Launch);
+        let ingress = lifecycle_job(HubLifecycleAction::Restart);
         state.accept_lifecycle_job(ingress.clone()).unwrap();
         state
             .complete_lifecycle_controller(
@@ -3114,33 +3046,6 @@ mod tests {
             .set_environment_ready(&id("p1"), &id("environment-p1"), true)
             .unwrap();
         assert!(state.environment_ready(&id("environment-p1")));
-    }
-
-    #[test]
-    fn notification_policy_uses_canonical_names_and_reads_previous_dev_names() {
-        for (canonical, legacy, expected) in [
-            ("off", "none", ProjectNotificationPolicy::Off),
-            (
-                "needs-attention",
-                "attention",
-                ProjectNotificationPolicy::NeedsAttention,
-            ),
-            (
-                "needs-attention-and-completion",
-                "all",
-                ProjectNotificationPolicy::NeedsAttentionAndCompletion,
-            ),
-        ] {
-            assert_eq!(
-                serde_json::from_str::<ProjectNotificationPolicy>(&format!("\"{legacy}\""))
-                    .unwrap(),
-                expected
-            );
-            assert_eq!(
-                serde_json::to_string(&expected).unwrap(),
-                format!("\"{canonical}\"")
-            );
-        }
     }
 
     #[test]
@@ -3197,12 +3102,14 @@ mod tests {
 
         let mut collision = lifecycle_profile("p2", 1);
         collision.profile_id = second.profile_id.clone();
-        assert_eq!(
+        assert!(
             state
-                .register_lifecycle_profile(None, collision)
-                .unwrap_err()
-                .code,
-            RadioErrorCode::Conflict
+                .register_lifecycle_profile(None, collision.clone())
+                .unwrap()
+        );
+        assert_eq!(
+            state.lifecycle_profile(&id("p2"), &id("environment-p2")),
+            Some(&collision)
         );
 
         let restored = HubState::restore(&state.bytes().unwrap()).unwrap();
@@ -3318,35 +3225,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_project_keyed_lifecycle_profile_restores_to_environment_identity() {
-        let mut state = populated();
-        let profile = lifecycle_profile("p1", 1);
-        state
-            .register_lifecycle_profile(None, profile.clone())
-            .unwrap();
-        let mut legacy: serde_json::Value =
-            serde_json::from_slice(&state.bytes().unwrap()).unwrap();
-        let mut encoded_profile = legacy["lifecycleProfiles"]
-            .as_object_mut()
-            .unwrap()
-            .remove("environment-p1")
-            .unwrap();
-        let object = encoded_profile.as_object_mut().unwrap();
-        let environment_id = object.remove("primaryEnvironmentId").unwrap();
-        object.insert("environmentId".to_owned(), environment_id);
-        legacy["lifecycleProfiles"]
-            .as_object_mut()
-            .unwrap()
-            .insert("p1".to_owned(), encoded_profile);
-
-        let restored = HubState::restore(&serde_json::to_vec(&legacy).unwrap()).unwrap();
-        assert_eq!(
-            restored.lifecycle_profile(&id("p1"), &id("environment-p1")),
-            Some(&profile)
-        );
-    }
-
-    #[test]
     fn lifecycle_resource_fingerprint_changes_require_one_successor_generation() {
         let mut state = populated();
         let first = lifecycle_profile("p1", 1);
@@ -3442,70 +3320,115 @@ mod tests {
     }
 
     #[test]
-    fn fork_reattaches_one_root_without_mutating_the_source_thread_upstream() {
-        let mut state = HubState::new();
-        state.register_provider(provider()).unwrap();
-        state.register_project(project("p1")).unwrap();
-        state
-            .bind_environment(None, environment("p1", "environment-p1", 1))
-            .unwrap();
-        state
-            .reserve_provider_attachment(reservation("a1", "p1", "environment-p1"))
-            .unwrap();
-        state
-            .bind_thread(
-                id("p1"),
-                id("environment-p1"),
-                id("thread-source"),
-                id("a1"),
-                None,
-                1,
-                1,
-                1,
-            )
-            .unwrap();
-        state
-            .finalize_provider_attachment(&id("a1"), &id("thread-source"), 1)
-            .unwrap();
-
-        assert!(
-            state
-                .reattach_forked_thread(&id("a1"), &id("thread-source"), &id("thread-fork"), 1, 1,)
-                .unwrap()
-        );
-        assert!(state.thread(&id("thread-source")).is_none());
-        let fork = state.thread(&id("thread-fork")).unwrap();
-        assert_eq!(fork.route_generation, 2);
-        assert_eq!(fork.lifecycle, ThreadLifecycle::Active);
-        assert!(matches!(
-            state.provider_attachment(&id("a1")).unwrap().target,
-            HubAttachmentTarget::Attached { ref codex_thread_id }
-                if codex_thread_id == &id("thread-fork")
-        ));
-        assert!(
-            !state
-                .reattach_forked_thread(&id("a1"), &id("thread-source"), &id("thread-fork"), 1, 1,)
-                .unwrap()
-        );
-
-        let restored = HubState::restore(&state.bytes().unwrap()).unwrap();
-        assert!(restored.thread(&id("thread-source")).is_none());
-        assert!(restored.thread(&id("thread-fork")).is_some());
-    }
-
-    #[test]
-    fn fork_cannot_reuse_a_thread_identity_owned_by_another_project() {
+    fn existing_thread_attachment_is_single_root_scoped_and_generation_fenced() {
         let mut state = populated();
-        let before = state.bytes().unwrap();
-
+        let reserved = reservation("resume", "p1", "environment-p1");
+        state.reserve_provider_attachment(reserved.clone()).unwrap();
+        let route = state
+            .attach_existing_provider_root(reserved.clone(), id("thread-p1-2"), 1)
+            .unwrap();
+        assert_eq!(route.driver_route_id, id("resume"));
+        assert_eq!(route.route_generation, 2);
+        assert_eq!(route.radio_fence.generation(), 2);
+        assert!(matches!(
+            state.provider_attachment(&id("resume")).unwrap().target,
+            HubAttachmentTarget::Attached { ref codex_thread_id }
+                if codex_thread_id == &id("thread-p1-2")
+        ));
+        let after_first_attach = state.bytes().unwrap();
         assert_eq!(
             state
-                .reattach_forked_thread(&id("a1"), &id("thread-p1-1"), &id("thread-p2-1"), 1, 1,)
+                .attach_existing_provider_root(reserved, id("thread-p1-2"), 1)
+                .unwrap(),
+            route
+        );
+        assert_eq!(state.bytes().unwrap(), after_first_attach);
+
+        let before_duplicate = state.bytes().unwrap();
+        assert_eq!(
+            state
+                .attach_existing_provider_root(
+                    reservation("resume-other", "p1", "environment-p1"),
+                    id("thread-p1-2"),
+                    1,
+                )
                 .unwrap_err()
                 .code,
             RadioErrorCode::Conflict
         );
-        assert_eq!(state.bytes().unwrap(), before);
+        assert_eq!(state.bytes().unwrap(), before_duplicate);
+
+        let before_crossed = state.bytes().unwrap();
+        assert_eq!(
+            state
+                .attach_existing_provider_root(
+                    reservation("resume-crossed", "p2", "environment-p2"),
+                    id("thread-p1-3"),
+                    1,
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Authority
+        );
+        assert_eq!(state.bytes().unwrap(), before_crossed);
+
+        state
+            .bind_thread(
+                id("p1"),
+                id("environment-p1"),
+                id("thread-p1-3"),
+                id("driver-p1-3"),
+                Some(1),
+                2,
+                2,
+                RadioFence::new(1).unwrap(),
+            )
+            .unwrap();
+        let before_stale = state.bytes().unwrap();
+        assert_eq!(
+            state
+                .attach_existing_provider_root(
+                    reservation("resume-stale", "p1", "environment-p1"),
+                    id("thread-p1-3"),
+                    1,
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(state.bytes().unwrap(), before_stale);
+    }
+
+    #[test]
+    fn fork_projection_adds_a_distinct_root_without_moving_the_source() {
+        let mut state = populated();
+        let source_route = state.thread(&id("thread-p1-1")).unwrap().clone();
+        let source_attachment = state.provider_attachment(&id("a1")).unwrap().clone();
+
+        let fork_route = state
+            .attach_existing_provider_root(
+                reservation("fork-root", "p1", "environment-p1"),
+                id("thread-p1-fork"),
+                1,
+            )
+            .unwrap();
+        assert_eq!(state.thread(&id("thread-p1-1")), Some(&source_route));
+        assert_eq!(
+            state.provider_attachment(&id("a1")),
+            Some(&source_attachment)
+        );
+        assert_ne!(fork_route.driver_route_id, source_route.driver_route_id);
+        assert_eq!(fork_route.project_id, source_route.project_id);
+        assert_eq!(fork_route.environment_id, source_route.environment_id);
+        assert!(matches!(
+            state.provider_attachment(&id("fork-root")).unwrap().target,
+            HubAttachmentTarget::Attached { ref codex_thread_id }
+                if codex_thread_id == &id("thread-p1-fork")
+        ));
+
+        let restored = HubState::restore(&state.bytes().unwrap()).unwrap();
+        assert_eq!(restored.thread(&id("thread-p1-1")), Some(&source_route));
+        assert_eq!(restored.thread(&id("thread-p1-fork")), Some(&fork_route));
     }
 
     #[test]
@@ -3516,17 +3439,38 @@ mod tests {
 
         assert!(
             state
-                .tombstone_thread(&thread_id, &driver_id, 1, 2, 1, ThreadLifecycle::Archived,)
+                .tombstone_thread(
+                    &thread_id,
+                    &driver_id,
+                    1,
+                    2,
+                    RadioFence::new(1).unwrap(),
+                    ThreadLifecycle::Archived,
+                )
                 .unwrap()
         );
         assert!(
             !state
-                .tombstone_thread(&thread_id, &driver_id, 1, 2, 1, ThreadLifecycle::Archived,)
+                .tombstone_thread(
+                    &thread_id,
+                    &driver_id,
+                    1,
+                    2,
+                    RadioFence::new(1).unwrap(),
+                    ThreadLifecycle::Archived,
+                )
                 .unwrap()
         );
         assert!(
             !state
-                .tombstone_thread(&thread_id, &driver_id, 1, 1, 1, ThreadLifecycle::Deleted,)
+                .tombstone_thread(
+                    &thread_id,
+                    &driver_id,
+                    1,
+                    1,
+                    RadioFence::new(1).unwrap(),
+                    ThreadLifecycle::Deleted,
+                )
                 .unwrap()
         );
         assert_eq!(
@@ -3535,12 +3479,26 @@ mod tests {
         );
         assert!(
             state
-                .tombstone_thread(&thread_id, &driver_id, 1, 2, 1, ThreadLifecycle::Deleted,)
+                .tombstone_thread(
+                    &thread_id,
+                    &driver_id,
+                    1,
+                    2,
+                    RadioFence::new(1).unwrap(),
+                    ThreadLifecycle::Deleted,
+                )
                 .unwrap()
         );
         assert!(
             !state
-                .tombstone_thread(&thread_id, &driver_id, 1, 3, 1, ThreadLifecycle::Archived,)
+                .tombstone_thread(
+                    &thread_id,
+                    &driver_id,
+                    1,
+                    3,
+                    RadioFence::new(1).unwrap(),
+                    ThreadLifecycle::Archived,
+                )
                 .unwrap()
         );
 
@@ -3648,7 +3606,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_environment_thread_and_writer_generations_are_fenced() {
+    fn stale_environment_thread_and_radio_generations_are_fenced() {
         let mut state = populated();
         assert_eq!(
             state
@@ -3657,22 +3615,7 @@ mod tests {
                 .code,
             RadioErrorCode::Conflict
         );
-        assert_eq!(
-            state
-                .bind_thread(
-                    id("p1"),
-                    id("environment-p1"),
-                    id("thread-p1-1"),
-                    id("driver-p1-new"),
-                    Some(1),
-                    2,
-                    1,
-                    0,
-                )
-                .unwrap_err()
-                .code,
-            RadioErrorCode::Binding
-        );
+        assert_eq!(RadioFence::new(0).unwrap_err().code, RadioErrorCode::Lease);
         state
             .bind_environment(Some(1), environment("p1", "environment-p1", 2))
             .unwrap();
@@ -3697,7 +3640,7 @@ mod tests {
                 Some(2),
                 3,
                 1,
-                2,
+                RadioFence::new(2).unwrap(),
             )
             .unwrap();
         assert_eq!(

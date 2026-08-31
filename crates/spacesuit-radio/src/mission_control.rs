@@ -1,12 +1,23 @@
 use serde_json::{Value, json};
 
-use crate::{ProjectNotificationPolicy, RadioError, RadioErrorCode, RadioId, RadioTimestamp};
+use crate::{
+    OpaqueRef, ProjectNotificationPolicy, RadioError, RadioErrorCode, RadioId, RadioTimestamp,
+    slack::{
+        MISSION_CONTROL_ENVIRONMENT_ACTION_ID, MISSION_CONTROL_INTERRUPT_ACTION_ID,
+        MISSION_CONTROL_MORE_ACTION_ID, MISSION_CONTROL_MORE_ARCHIVE, MISSION_CONTROL_MORE_FORK,
+        MISSION_CONTROL_MORE_MODELS, MISSION_CONTROL_STATUS_ACTION_ID,
+        MISSION_CONTROL_STEER_ACTION_ID, escape_slack_text,
+    },
+};
 
 const MAX_VISIBLE_PROJECTS: usize = 12;
 const MAX_VISIBLE_ENVIRONMENTS_PER_PROJECT: usize = 8;
+// Each visible agent consumes two Block Kit blocks. Twenty-four cards leave
+// room for the maximum project summaries and the truncation notice while
+// staying below Slack's 100-block App Home limit.
+const MAX_VISIBLE_AGENTS: usize = 24;
 const MAX_HOME_BLOCKS: usize = 100;
 const MAX_BLOCK_TEXT_CHARACTERS: usize = 3_000;
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct MissionControlThreadCounts {
     pub working: usize,
@@ -46,15 +57,52 @@ pub(crate) enum MissionControlEnvironmentState {
     Stopped,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MissionControlAgentState {
+    Working,
+    Idle,
+    Waiting,
+    Failed,
+    Completed,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MissionControlAgent {
+    pub status_correlation: RadioId,
+    pub fork_correlation: RadioId,
+    pub models_correlation: RadioId,
+    pub archive_correlation: RadioId,
+    pub steer_interaction_correlation_ref: Option<OpaqueRef>,
+    pub interrupt_interaction_correlation_ref: Option<OpaqueRef>,
+    pub environment_id: RadioId,
+    pub codex_thread_id: RadioId,
+    pub shared_environment: bool,
+    pub title: Option<String>,
+    pub state: MissionControlAgentState,
+    pub objective: Option<String>,
+    pub current_step: Option<String>,
+    pub blocker: Option<String>,
+    pub latest: Option<String>,
+    pub next_step: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub updated_at: Option<RadioTimestamp>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MissionControlEnvironment {
     pub environment_id: RadioId,
     pub state: MissionControlEnvironmentState,
     pub is_default: bool,
+    /// Opaque Hub-authored selector for this exact current environment route.
+    /// Absent routes remain visible but cannot become attachment authority.
+    pub chooser_correlation: Option<RadioId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MissionControlProject {
+    pub project_id: RadioId,
     pub display_name: String,
     pub environment_count: usize,
     pub environments: Vec<MissionControlEnvironment>,
@@ -62,6 +110,7 @@ pub(crate) struct MissionControlProject {
     pub live_session_count: usize,
     pub notification_policy: ProjectNotificationPolicy,
     pub threads: MissionControlThreadCounts,
+    pub agents: Vec<MissionControlAgent>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -70,8 +119,8 @@ pub(crate) struct MissionControlSnapshot {
     pub projects: Vec<MissionControlProject>,
 }
 
-/// Render only trusted route/controller facts. Semantic task fields are omitted
-/// until an authoritative bounded source exists for them.
+/// Render trusted route/controller facts plus bounded semantic fields emitted
+/// by the attached app-server. Missing facts remain visibly unavailable.
 pub(crate) fn render_slack_app_home(
     snapshot: &MissionControlSnapshot,
 ) -> Result<Value, RadioError> {
@@ -108,6 +157,7 @@ pub(crate) fn render_slack_app_home(
         }),
     ];
 
+    let mut visible_agents = 0_usize;
     for project in snapshot.projects.iter().take(MAX_VISIBLE_PROJECTS) {
         let session_health = if project.environment_count == 0 {
             "unavailable".to_owned()
@@ -178,6 +228,133 @@ pub(crate) fn render_slack_app_home(
                 )
             }
         }));
+        let environment_options = project
+            .environments
+            .iter()
+            .take(MAX_VISIBLE_ENVIRONMENTS_PER_PROJECT)
+            .filter_map(|environment| {
+                environment.chooser_correlation.as_ref().map(|correlation| {
+                    json!({
+                        "text": {
+                            "type": "plain_text",
+                            "text": prefix_chars(
+                                environment.environment_id.as_str(),
+                                75,
+                            ),
+                            "emoji": false,
+                        },
+                        "value": correlation.as_str(),
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        if !environment_options.is_empty() {
+            blocks.push(json!({
+                "type": "actions",
+                "elements": [{
+                    "type": "static_select",
+                    "action_id": MISSION_CONTROL_ENVIRONMENT_ACTION_ID,
+                    "placeholder": {
+                        "type": "plain_text",
+                        "text": "Open environment",
+                        "emoji": false,
+                    },
+                    "options": environment_options,
+                }]
+            }));
+        }
+        for agent in project
+            .agents
+            .iter()
+            .take(MAX_VISIBLE_AGENTS.saturating_sub(visible_agents))
+        {
+            visible_agents += 1;
+            let title = escaped_or(agent.title.as_deref(), "Untitled Codex thread");
+            let objective = escaped_or(agent.objective.as_deref(), "Unavailable");
+            let current_step = escaped_or(agent.current_step.as_deref(), "Unavailable");
+            let blocker = escaped_or(agent.blocker.as_deref(), "None reported");
+            let latest = escaped_or(agent.latest.as_deref(), "Unavailable");
+            let next_step = escaped_or(agent.next_step.as_deref(), "Unavailable");
+            let model = escaped_or(agent.model.as_deref(), "default");
+            let effort = escaped_or(agent.effort.as_deref(), "default");
+            let updated = agent.updated_at.as_ref().map_or_else(
+                || "Unavailable".to_owned(),
+                |value| value.as_str().to_owned(),
+            );
+            blocks.push(json!({
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": format!(
+                        "*{}* · `{}`\nEnvironment: `{}` · {} · {}\nObjective: {}\nCurrent: {}\nBlocker: {}\nLatest: {}\nNext: {}\nModel: `{}` · effort `{}` · updated {}",
+                        title,
+                        agent.codex_thread_id,
+                        agent.environment_id,
+                        agent_state_label(agent.state),
+                        if agent.shared_environment {
+                            "shared workspace"
+                        } else {
+                            "isolated environment"
+                        },
+                        objective,
+                        current_step,
+                        blocker,
+                        latest,
+                        next_step,
+                        model,
+                        effort,
+                        updated,
+                    )
+                }
+            }));
+            let mut actions = Vec::with_capacity(4);
+            if let Some(correlation) = &agent.steer_interaction_correlation_ref {
+                actions.push(json!({
+                    "type": "button",
+                    "action_id": MISSION_CONTROL_STEER_ACTION_ID,
+                    "text": {"type": "plain_text", "text": "Steer"},
+                    "value": correlation.as_str()
+                }));
+            }
+            if let Some(correlation) = &agent.interrupt_interaction_correlation_ref {
+                actions.push(json!({
+                    "type": "button",
+                    "action_id": MISSION_CONTROL_INTERRUPT_ACTION_ID,
+                    "text": {"type": "plain_text", "text": "Interrupt"},
+                    "style": "danger",
+                    "value": correlation.as_str()
+                }));
+            }
+            actions.push(json!({
+                "type": "button",
+                "action_id": MISSION_CONTROL_STATUS_ACTION_ID,
+                "text": {"type": "plain_text", "text": "Status"},
+                "value": agent.status_correlation.as_str()
+            }));
+            actions.push(json!({
+                "type": "static_select",
+                "action_id": MISSION_CONTROL_MORE_ACTION_ID,
+                "placeholder": {"type": "plain_text", "text": "More"},
+                "options": [
+                    {
+                        "text": {"type": "plain_text", "text": "Fork thread"},
+                        "value": format!("{MISSION_CONTROL_MORE_FORK}|{}", agent.fork_correlation)
+                    },
+                    {
+                        "text": {"type": "plain_text", "text": "List models"},
+                        "value": format!("{MISSION_CONTROL_MORE_MODELS}|{}", agent.models_correlation)
+                    },
+                    {
+                        "text": {"type": "plain_text", "text": "Archive thread"},
+                        "value": format!("{MISSION_CONTROL_MORE_ARCHIVE}|{}", agent.archive_correlation)
+                    }
+                ]
+            }));
+            blocks.push(json!({
+                "type": "actions",
+                "elements": actions
+            }));
+        }
     }
     if snapshot.projects.len() > MAX_VISIBLE_PROJECTS {
         blocks.push(json!({
@@ -219,6 +396,25 @@ fn block_exceeds_text_bound(block: &Value) -> bool {
     }
 }
 
+fn escaped_or(value: Option<&str>, fallback: &str) -> String {
+    value.map_or_else(|| fallback.to_owned(), escape_slack_text)
+}
+
+fn prefix_chars(value: &str, maximum: usize) -> String {
+    value.chars().take(maximum).collect()
+}
+
+const fn agent_state_label(state: MissionControlAgentState) -> &'static str {
+    match state {
+        MissionControlAgentState::Working => "working",
+        MissionControlAgentState::Idle => "idle",
+        MissionControlAgentState::Waiting => "waiting",
+        MissionControlAgentState::Failed => "failed",
+        MissionControlAgentState::Completed => "completed",
+        MissionControlAgentState::Unavailable => "unavailable",
+    }
+}
+
 const fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
@@ -242,11 +438,18 @@ fn malformed_home() -> RadioError {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_HOME_BLOCKS, MissionControlEnvironment, MissionControlEnvironmentState,
-        MissionControlProject, MissionControlSnapshot, MissionControlThreadCounts,
-        render_slack_app_home,
+        MAX_HOME_BLOCKS, MissionControlAgent, MissionControlAgentState, MissionControlEnvironment,
+        MissionControlEnvironmentState, MissionControlProject, MissionControlSnapshot,
+        MissionControlThreadCounts, render_slack_app_home,
     };
-    use crate::{ProjectNotificationPolicy, RadioId};
+    use crate::{
+        OpaqueRef, ProjectNotificationPolicy, RadioId,
+        slack::{
+            MISSION_CONTROL_ENVIRONMENT_ACTION_ID, MISSION_CONTROL_INTERRUPT_ACTION_ID,
+            MISSION_CONTROL_MORE_ACTION_ID, MISSION_CONTROL_STATUS_ACTION_ID,
+            MISSION_CONTROL_STEER_ACTION_ID,
+        },
+    };
     use serde_json::Value;
 
     // Keep this alias local to make the assertion read like the Slack limit it protects.
@@ -263,7 +466,8 @@ mod tests {
 
     #[test]
     fn app_home_is_mobile_bounded_and_contains_only_facts() {
-        let project = MissionControlProject {
+        let mut project = MissionControlProject {
+            project_id: RadioId::new("project-spacesuit").unwrap(),
             display_name: "Spacesuit".to_owned(),
             environment_count: 2,
             environments: vec![
@@ -271,11 +475,13 @@ mod tests {
                     environment_id: RadioId::new("environment-primary").unwrap(),
                     state: MissionControlEnvironmentState::Available,
                     is_default: true,
+                    chooser_correlation: Some(RadioId::new("environment-choice-primary").unwrap()),
                 },
                 MissionControlEnvironment {
                     environment_id: RadioId::new("environment-review").unwrap(),
                     state: MissionControlEnvironmentState::Stopped,
                     is_default: false,
+                    chooser_correlation: None,
                 },
             ],
             last_update: Some(crate::RadioTimestamp::new("2026-08-30T01:02:03Z").unwrap()),
@@ -287,10 +493,35 @@ mod tests {
                 attention: 3,
                 unavailable: 4,
             },
+            agents: vec![MissionControlAgent {
+                status_correlation: RadioId::new("mcc.status-token").unwrap(),
+                fork_correlation: RadioId::new("mcc.fork-token").unwrap(),
+                models_correlation: RadioId::new("mcc.models-token").unwrap(),
+                archive_correlation: RadioId::new("mcc.archive-token").unwrap(),
+                steer_interaction_correlation_ref: Some(
+                    OpaqueRef::new("steer-control-correlation-1").unwrap(),
+                ),
+                interrupt_interaction_correlation_ref: Some(
+                    OpaqueRef::new("interrupt-control-correlation-1").unwrap(),
+                ),
+                environment_id: RadioId::new("environment-primary").unwrap(),
+                codex_thread_id: RadioId::new("thread-1").unwrap(),
+                shared_environment: true,
+                title: Some("Fix <unsafe> & ship".to_owned()),
+                state: MissionControlAgentState::Working,
+                objective: Some("Finish the bounded control plane".to_owned()),
+                current_step: Some("Run Windows qualification".to_owned()),
+                blocker: None,
+                latest: Some("Docker controller is healthy".to_owned()),
+                next_step: Some("Verify restart recovery".to_owned()),
+                model: Some("gpt-5.6-sol".to_owned()),
+                effort: Some("high".to_owned()),
+                updated_at: Some(crate::RadioTimestamp::new("2026-08-30T01:02:03Z").unwrap()),
+            }],
         };
         let snapshot = MissionControlSnapshot {
             radio_enabled: true,
-            projects: vec![project; 64],
+            projects: vec![project.clone(); 64],
         };
         let view = render_slack_app_home(&snapshot).unwrap();
         let blocks = view["blocks"].as_array().unwrap();
@@ -307,9 +538,126 @@ mod tests {
         assert!(text.contains("Spacesuit"));
         assert!(text.contains("`environment-primary` · available · default"));
         assert!(text.contains("`environment-review` · stopped"));
+        assert!(text.contains("Fix &lt;unsafe&gt; &amp; ship"));
+        assert!(text.contains("Objective: Finish the bounded control plane"));
+        assert!(text.contains("Current: Run Windows qualification"));
+        assert!(text.contains("Next: Verify restart recovery"));
         assert!(text.contains("52 additional projects"));
         assert!(!text.contains("sha256:"));
         assert!(!text.contains("app-server"));
         assert!(!text.contains("diff"));
+        assert!(text.contains("Environment: `environment-primary` · working · shared workspace"));
+        let environment_action = blocks
+            .iter()
+            .find(|block| {
+                block["type"] == "actions"
+                    && block["elements"][0]["action_id"] == MISSION_CONTROL_ENVIRONMENT_ACTION_ID
+            })
+            .unwrap();
+        let environment_options = environment_action["elements"][0]["options"]
+            .as_array()
+            .unwrap();
+        assert_eq!(environment_options.len(), 1);
+        assert_eq!(
+            environment_options[0]["text"]["text"],
+            "environment-primary"
+        );
+        assert_eq!(
+            environment_options[0]["value"],
+            "environment-choice-primary"
+        );
+        let agent_actions = blocks
+            .iter()
+            .find(|block| {
+                block["type"] == "actions"
+                    && block["elements"].as_array().is_some_and(|elements| {
+                        elements
+                            .iter()
+                            .any(|element| element["action_id"] == MISSION_CONTROL_STATUS_ACTION_ID)
+                    })
+            })
+            .unwrap();
+        let action_ids = agent_actions["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|element| element["action_id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            action_ids,
+            vec![
+                MISSION_CONTROL_STEER_ACTION_ID,
+                MISSION_CONTROL_INTERRUPT_ACTION_ID,
+                MISSION_CONTROL_STATUS_ACTION_ID,
+                MISSION_CONTROL_MORE_ACTION_ID,
+            ]
+        );
+        assert_eq!(
+            agent_actions["elements"][0]["value"],
+            "steer-control-correlation-1"
+        );
+        assert_eq!(
+            agent_actions["elements"][1]["value"],
+            "interrupt-control-correlation-1"
+        );
+        assert_eq!(agent_actions["elements"][2]["value"], "mcc.status-token");
+        let rendered_values = agent_actions["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|element| {
+                element["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|option| option["value"].as_str())
+                    .chain(element["value"].as_str())
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            rendered_values
+                .iter()
+                .all(|value| !value.contains("attachment-1"))
+        );
+
+        let mut no_active_controls = project.clone();
+        no_active_controls.agents[0].steer_interaction_correlation_ref = None;
+        no_active_controls.agents[0].interrupt_interaction_correlation_ref = None;
+        let idle_view = render_slack_app_home(&MissionControlSnapshot {
+            radio_enabled: true,
+            projects: vec![no_active_controls],
+        })
+        .unwrap();
+        let idle_actions = idle_view["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|block| {
+                block["type"] == "actions"
+                    && block["elements"].as_array().is_some_and(|elements| {
+                        elements
+                            .iter()
+                            .any(|element| element["action_id"] == MISSION_CONTROL_STATUS_ACTION_ID)
+                    })
+            })
+            .unwrap();
+        assert!(
+            idle_actions["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|element| !matches!(
+                    element["action_id"].as_str(),
+                    Some(MISSION_CONTROL_STEER_ACTION_ID | MISSION_CONTROL_INTERRUPT_ACTION_ID)
+                ))
+        );
+
+        project.agents = vec![project.agents[0].clone(); 64];
+        let maximum_view = render_slack_app_home(&MissionControlSnapshot {
+            radio_enabled: true,
+            projects: vec![project; 64],
+        })
+        .unwrap();
+        assert!(maximum_view["blocks"].as_array().unwrap().len() <= MAX_HOME_BLOCKS);
     }
 }

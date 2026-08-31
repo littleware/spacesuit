@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeSet,
     fs,
+    io::Write as _,
     net::TcpStream,
     path::PathBuf,
     process::{Command, Stdio},
@@ -8,7 +9,11 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
+use spacesuit_agent_session::{
+    AgentSessionIdentity, Identifier as SessionIdentifier, SessionClient,
+};
 use spacesuit_core::{
     backend::{ProviderRequest, ProviderStatus, invoke},
     configuration::Digest,
@@ -20,8 +25,8 @@ use spacesuit_core::{
         EffectiveNetworkInput, EnforcementAction, EnforcementPlacement, EnforcementRule,
         GatewayPlan, GovernedOrigin, HostPolicyServices, LocalSingleContainerTopology,
         ManagedCodexRoute, ManagedRoutePurpose, NetworkId, NetworkPolicyPlan, NetworkProvider,
-        OriginClass, OriginIdentityBinding, PublicationPlan, RemoteAppServerTransport, Timestamp,
-        TlsHandling, UnmatchedTrafficDisposition,
+        OriginClass, OriginIdentityBinding, PrivateControlIngress, PublicationPlan,
+        RemoteAppServerTransport, Timestamp, TlsHandling, UnmatchedTrafficDisposition,
     },
     process::{
         CancellationToken, OutputCapacityReason, SupervisedTermination, SupervisionLimits,
@@ -35,19 +40,21 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CapturedExecRequest, ContainerImage, DockerCleanupReceipt,
-    DockerCleanupScope, DockerEngineAuthorityRequest, DockerEngineDurability,
-    DockerFoundationProvider, DockerFoundationRequest, DockerFoundationResponse,
-    DockerHostEngineEndpointIdentity, DockerHostEngineRequest, DockerHostNamespace,
-    DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct, DockerResourceSet,
-    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
-    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, NetworkAdmissionEvidence,
-    RemoteTunnel, RemoveWorkspaceRequest, local_interface_inventory_digest,
+    DockerCleanupScope, DockerDesktopSshReady, DockerEngineAuthorityRequest,
+    DockerEngineDurability, DockerFoundationProvider, DockerFoundationRequest,
+    DockerFoundationResponse, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
+    DockerHostNamespace, DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
+    DockerRadioHubStatus, DockerRadioSystem, DockerResourceSet, DockerRuntimeSecurityIntent,
+    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, NetworkAdmissionEvidence, RemoteTunnel, RemoveWorkspaceRequest,
+    local_interface_inventory_digest,
 };
 use tungstenite::{
     Message,
     client::{IntoClientRequest, client},
     http::HeaderValue,
 };
+use zeroize::Zeroizing;
 
 const TIMESTAMP: &str = "2026-08-22T12:00:00Z";
 
@@ -107,7 +114,8 @@ fn native_docker_foundation_preserves_the_local_workspace() {
                 "developer",
                 PreparedWorkspace::Local(plan.clone()),
             )
-            .unwrap(),
+            .unwrap()
+            .with_unrestricted_network(),
         ),
     );
     let resources = workspace_response(first);
@@ -307,7 +315,8 @@ fn native_docker_foundation_preserves_the_local_workspace() {
                 "developer",
                 PreparedWorkspace::Local(plan),
             )
-            .unwrap(),
+            .unwrap()
+            .with_unrestricted_network(),
         ),
     ));
     assert_eq!(reused.volume_ownership, restarted.volume_ownership);
@@ -336,7 +345,13 @@ fn native_docker_foundation_preserves_the_local_workspace() {
     ));
     assert_eq!(
         receipt.removed_resources,
-        vec![stopped.container_ownership, stopped.volume_ownership]
+        vec![
+            stopped.container_ownership,
+            stopped
+                .network_ownership
+                .expect("the owned environment network is removed"),
+            stopped.volume_ownership,
+        ]
     );
 
     drop(journal);
@@ -871,7 +886,6 @@ fn native_docker_realizes_and_inspects_exact_runtime_security() {
         seccomp: DockerSeccompIntent::Unconfined { acknowledged: true },
         user_namespace: DockerUserNamespaceIntent::Host,
         host_namespaces: BTreeSet::from([
-            DockerHostNamespace::Network,
             DockerHostNamespace::Pid,
             DockerHostNamespace::Ipc,
             DockerHostNamespace::Uts,
@@ -888,6 +902,7 @@ fn native_docker_realizes_and_inspects_exact_runtime_security() {
         PreparedWorkspace::Local(local_plan()),
     )
     .unwrap()
+    .with_unrestricted_network()
     .with_runtime_security(runtime_security.clone())
     .unwrap();
     let mut cleanup = OwnedCleanup::new(context, owner, nonce);
@@ -945,6 +960,7 @@ fn native_docker_exposes_only_explicit_selected_backend_raw_engine() {
         PreparedWorkspace::Local(local_plan()),
     )
     .unwrap()
+    .with_unrestricted_network()
     .with_engine_authority(&target, authority)
     .unwrap();
     let mut cleanup = OwnedCleanup::new(context, owner, nonce);
@@ -1205,7 +1221,7 @@ fn native_docker_runs_one_exact_environment_private_engine() {
 }
 
 #[test]
-#[ignore = "requires one project image and an explicitly selected Docker Desktop context"]
+#[ignore = "requires one project image, the installation Radio Hub, and an explicitly selected Docker Desktop context"]
 fn native_docker_keeps_two_owned_environments_independent() {
     let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT")
         .expect("SPACESUIT_WP005_DOCKER_CONTEXT is required");
@@ -1231,6 +1247,9 @@ fn native_docker_keeps_two_owned_environments_independent() {
         "developer",
         PreparedWorkspace::Local(local_plan_with_id("workspace-a")),
     )
+    .unwrap()
+    .with_unrestricted_network()
+    .with_private_control_ingress(PrivateControlIngress::radio_hub_ssh().unwrap())
     .unwrap();
     let request_b = EnsureWorkspaceRequest::new(
         owner_b.clone(),
@@ -1240,6 +1259,9 @@ fn native_docker_keeps_two_owned_environments_independent() {
         "developer",
         PreparedWorkspace::Local(local_plan_with_id("workspace-b")),
     )
+    .unwrap()
+    .with_unrestricted_network()
+    .with_private_control_ingress(PrivateControlIngress::radio_hub_ssh().unwrap())
     .unwrap();
 
     let temporary = std::env::temp_dir().join(format!("spacesuit-wp013-smoke-{serial}"));
@@ -1247,7 +1269,7 @@ fn native_docker_keeps_two_owned_environments_independent() {
     let mut journal_a = Journal::open(temporary.join("environment-a.jsonl")).unwrap();
     let mut journal_b = Journal::open(temporary.join("environment-b.jsonl")).unwrap();
     let mut provider_a = DockerFoundationProvider::new(target.clone());
-    let mut provider_b = DockerFoundationProvider::new(target);
+    let mut provider_b = DockerFoundationProvider::new(target.clone());
     let mut cleanup_a = OwnedCleanup::new(context.clone(), owner_a.clone(), nonce_a.clone());
     let mut cleanup_b = OwnedCleanup::new(context.clone(), owner_b.clone(), nonce_b.clone());
 
@@ -1256,7 +1278,7 @@ fn native_docker_keeps_two_owned_environments_independent() {
         &mut journal_a,
         "ensure-wp013-a",
         "ensure-wp013-environment-a",
-        DockerFoundationRequest::EnsureWorkspace(request_a),
+        DockerFoundationRequest::EnsureWorkspace(request_a.clone()),
     ));
     cleanup_a.track(&environment_a);
     let environment_b = workspace_response(invoke_operation(
@@ -1264,7 +1286,7 @@ fn native_docker_keeps_two_owned_environments_independent() {
         &mut journal_b,
         "ensure-wp013-b",
         "ensure-wp013-environment-b",
-        DockerFoundationRequest::EnsureWorkspace(request_b),
+        DockerFoundationRequest::EnsureWorkspace(request_b.clone()),
     ));
     cleanup_b.track(&environment_b);
     let environment_a = workspace_response(invoke_operation(
@@ -1292,12 +1314,106 @@ fn native_docker_keeps_two_owned_environments_independent() {
     assert_ne!(a.container_name, b.container_name);
     assert_ne!(a.volume_name, b.volume_name);
     assert_ne!(a.codex_session_volume_name, b.codex_session_volume_name);
+    assert_ne!(a.network_name, b.network_name);
     assert_ne!(a.container_ownership, b.container_ownership);
     assert_ne!(a.volume_ownership, b.volume_ownership);
     assert_ne!(
         a.codex_session_volume_ownership,
         b.codex_session_volume_ownership
     );
+    assert!(a.private_control_ingress.is_some() && b.private_control_ingress.is_some());
+    assert_eq!(
+        network_member_names(&context, a.network_name.as_deref().unwrap()),
+        BTreeSet::from([a.container_name.clone(), "spacesuit-radio-hub".to_owned(),])
+    );
+    assert_eq!(
+        network_member_names(&context, b.network_name.as_deref().unwrap()),
+        BTreeSet::from([b.container_name.clone(), "spacesuit-radio-hub".to_owned(),])
+    );
+    assert_eq!(
+        container_network_gateway_priority(
+            &context,
+            "spacesuit-radio-hub",
+            "spacesuit-radio-system"
+        ),
+        0
+    );
+    for network in [
+        a.network_name.as_deref().unwrap(),
+        b.network_name.as_deref().unwrap(),
+    ] {
+        assert_eq!(
+            container_network_gateway_priority(&context, "spacesuit-radio-hub", network),
+            -1
+        );
+    }
+
+    let hub_image = container_image_reference(&context, "spacesuit-radio-hub");
+    let removed_hub = Command::new("docker")
+        .args([
+            "--context",
+            &context,
+            "container",
+            "rm",
+            "--force",
+            "spacesuit-radio-hub",
+        ])
+        .output()
+        .expect("Radio Hub replacement starts");
+    assert!(
+        removed_hub.status.success(),
+        "Radio Hub replacement failed: {}",
+        String::from_utf8_lossy(&removed_hub.stderr)
+    );
+    let radio_system = DockerRadioSystem::open(target, temporary.join("radio-system")).unwrap();
+    radio_system.ensure_hub(Some(&hub_image)).unwrap();
+    assert_eq!(
+        radio_system.hub_status().unwrap(),
+        DockerRadioHubStatus::Healthy
+    );
+
+    let environment_a = workspace_response(invoke_operation(
+        &mut provider_a,
+        &mut journal_a,
+        "recover-radio-wp013-a",
+        "ensure-wp013-environment-a",
+        DockerFoundationRequest::EnsureWorkspace(request_a),
+    ));
+    let environment_b = workspace_response(invoke_operation(
+        &mut provider_b,
+        &mut journal_b,
+        "recover-radio-wp013-b",
+        "ensure-wp013-environment-b",
+        DockerFoundationRequest::EnsureWorkspace(request_b),
+    ));
+    assert_eq!(environment_a.container_name, a.container_name);
+    assert_eq!(environment_b.container_name, b.container_name);
+    assert!(environment_a.running && environment_b.running);
+    for environment in [&environment_a, &environment_b] {
+        let network = environment.network_name.as_deref().unwrap();
+        assert_eq!(
+            network_member_names(&context, network),
+            BTreeSet::from([
+                environment.container_name.clone(),
+                "spacesuit-radio-hub".to_owned(),
+            ])
+        );
+        assert_eq!(
+            container_network_gateway_priority(&context, "spacesuit-radio-hub", network),
+            -1
+        );
+    }
+    assert_eq!(
+        container_network_gateway_priority(
+            &context,
+            "spacesuit-radio-hub",
+            "spacesuit-radio-system"
+        ),
+        0
+    );
+
+    let a = &environment_a;
+    let b = &environment_b;
 
     for (provider, journal, operation, resources, value) in [
         (
@@ -1381,7 +1497,11 @@ fn native_docker_keeps_two_owned_environments_independent() {
         ),
     ));
     assert_eq!(removed_a.owner_id, owner_a);
-    for kind in [ResourceKind::Container, ResourceKind::Volume] {
+    for kind in [
+        ResourceKind::Container,
+        ResourceKind::Volume,
+        ResourceKind::Network,
+    ] {
         assert!(list_owned(&context, kind, &owner_a, &nonce_a).is_empty());
     }
 
@@ -1429,7 +1549,11 @@ fn native_docker_keeps_two_owned_environments_independent() {
     ));
     assert_eq!(removed_b.owner_id, owner_b);
     for (owner, nonce) in [(&owner_a, &nonce_a), (&owner_b, &nonce_b)] {
-        for kind in [ResourceKind::Container, ResourceKind::Volume] {
+        for kind in [
+            ResourceKind::Container,
+            ResourceKind::Volume,
+            ResourceKind::Network,
+        ] {
             assert!(list_owned(&context, kind, owner, nonce).is_empty());
         }
     }
@@ -1485,7 +1609,8 @@ fn native_docker_publishes_codex_authentication_one_way_and_atomically() {
                 "developer",
                 PreparedWorkspace::Local(local_plan()),
             )
-            .unwrap(),
+            .unwrap()
+            .with_unrestricted_network(),
         ),
     ));
     cleanup.track(&resources);
@@ -1637,7 +1762,8 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
                 "developer",
                 PreparedWorkspace::Local(local_plan()),
             )
-            .unwrap(),
+            .unwrap()
+            .with_unrestricted_network(),
         ),
     ));
     cleanup.track(&resources);
@@ -1751,7 +1877,7 @@ fn native_docker_runs_one_verified_app_server_through_authenticated_loopback() {
 }
 
 #[test]
-#[ignore = "requires one network-capable project image and an explicitly selected local Docker context"]
+#[ignore = "requires one network-capable project image, the installation Radio Hub, and an explicitly selected local Docker context"]
 fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     let context = std::env::var("SPACESUIT_WP010_DOCKER_CONTEXT")
         .expect("SPACESUIT_WP010_DOCKER_CONTEXT is required");
@@ -1780,7 +1906,7 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
     let mut provider = DockerFoundationProvider::new(target.clone());
 
-    let plans = wp010_network_plans(image.digest());
+    let plans = wp010_network_plans(image.digest(), true);
     let policy = plans.policy.clone();
     let services = HostPolicyServices::start(&policy).unwrap();
     assert!(services.is_healthy());
@@ -1814,7 +1940,7 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         Err(_) => workspace_request,
     };
     let request = EnsureNetworkedWorkspaceRequest::new(
-        workspace_request,
+        workspace_request.clone(),
         plans,
         services.binding().clone(),
         NetworkAdmissionEvidence {
@@ -1834,6 +1960,17 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     ));
     cleanup.track(&networked.resources);
     networked.receipt.validate_for(&policy).unwrap();
+    assert_eq!(networked.receipt.realized_private_control_ingress.len(), 1);
+    assert_eq!(
+        network_member_names(
+            &cleanup.context,
+            networked.resources.network_name.as_deref().unwrap()
+        ),
+        BTreeSet::from([
+            networked.resources.container_name.clone(),
+            "spacesuit-radio-hub".to_owned(),
+        ])
+    );
     let repeated = networked_workspace_response(invoke_operation(
         &mut provider,
         &mut journal,
@@ -1842,6 +1979,58 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(request.clone())),
     ));
     assert_eq!(repeated, networked);
+
+    let disabled_request = EnsureNetworkedWorkspaceRequest::new(
+        workspace_request,
+        wp010_network_plans(image.digest(), false),
+        services.binding().clone(),
+        NetworkAdmissionEvidence {
+            admission_nonce_digest: Digest::of_text("wp010-radio-disabled-admission-nonce"),
+            supervisor_identity_digest: image.admission_supervisor_identity(),
+            tls_evidence_id: Id::new("wp010-radio-disabled-tls-evidence").unwrap(),
+            observed_at: Timestamp::new(jiff::Timestamp::now().to_string()).unwrap(),
+        },
+    )
+    .unwrap();
+    let disabled = networked_workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "disable-radio-wp010",
+        "ensure-wp010-networked-workspace",
+        DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(disabled_request)),
+    ));
+    assert!(disabled.resources.private_control_ingress.is_none());
+    assert!(disabled.receipt.realized_private_control_ingress.is_empty());
+    assert_eq!(
+        network_member_names(
+            &cleanup.context,
+            disabled.resources.network_name.as_deref().unwrap()
+        ),
+        BTreeSet::from([disabled.resources.container_name.clone()])
+    );
+
+    let mut reenabled_request = request.clone();
+    reenabled_request.admission.admission_nonce_digest =
+        Digest::of_text("wp010-radio-reenabled-admission-nonce");
+    let networked = networked_workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "reenable-radio-wp010",
+        "ensure-wp010-networked-workspace",
+        DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(reenabled_request)),
+    ));
+    assert!(networked.resources.private_control_ingress.is_some());
+    assert_eq!(networked.receipt.realized_private_control_ingress.len(), 1);
+    assert_eq!(
+        network_member_names(
+            &cleanup.context,
+            networked.resources.network_name.as_deref().unwrap()
+        ),
+        BTreeSet::from([
+            networked.resources.container_name.clone(),
+            "spacesuit-radio-hub".to_owned(),
+        ])
+    );
 
     let stopped = workspace_response(invoke_operation(
         &mut provider,
@@ -1910,6 +2099,25 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     ] {
         assert!(admission.allows(gate));
     }
+    let mut hub_identity_a = HubEphemeralSshIdentity::create(&cleanup.context, serial, "a");
+    let (_app_server_a, ready_a) = start_and_prove_hub_session(
+        &cleanup.context,
+        &mut provider,
+        &mut journal,
+        &networked.resources,
+        &hub_identity_a,
+        "strong-a",
+        1,
+        41,
+    );
+    assert_same_hub_key_rejected_from_non_hub(
+        &cleanup.context,
+        &image,
+        networked.resources.network_name.as_deref().unwrap(),
+        &ready_a,
+        &hub_identity_a,
+        serial,
+    );
     if let Some(private_engine) = &networked.resources.private_engine {
         replay_network_denials_from_private_engine_workload(
             &cleanup.context,
@@ -1952,6 +2160,16 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         ["getent", "ahostsv4", "example.com"],
     );
     assert_ne!(unknown_name.exit_code, Some(0));
+    for denied_name in ["slack.com", "discord.com", "spacesuit-runtime-controller"] {
+        let denied = exec(
+            &mut provider,
+            &mut journal,
+            &format!("deny-name-{}", denied_name.replace('.', "-")),
+            networked.resources.clone(),
+            ["getent", "ahostsv4", denied_name],
+        );
+        assert_ne!(denied.exit_code, Some(0), "{denied_name} resolved");
+    }
     let direct_ip = exec(
         &mut provider,
         &mut journal,
@@ -2067,6 +2285,14 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     assert_ne!(cannot_administer_network.exit_code, Some(0));
     for (operation, path) in [
         ("deny-host-engine-socket", "/var/run/docker.sock"),
+        (
+            "deny-runtime-controller-control",
+            "/run/spacesuit/runtime-controller/control.sock",
+        ),
+        (
+            "deny-runtime-controller-admin",
+            "/run/spacesuit/runtime-controller-admin/admin.sock",
+        ),
         ("deny-tun-device", "/dev/net/tun"),
     ] {
         let absent = exec(
@@ -2111,6 +2337,165 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
     );
     assert!(services.is_healthy());
 
+    let owner_b = Id::new(format!("wp010-smoke-b-{serial}")).unwrap();
+    let environment_b_id = Id::new("environment-b").unwrap();
+    let nonce_b = Id::new("creation-b").unwrap();
+    let plans_b = wp010_network_plans(image.digest(), true);
+    let policy_b = plans_b.policy.clone();
+    let services_b = HostPolicyServices::start(&policy_b).unwrap();
+    let request_b = EnsureNetworkedWorkspaceRequest::new(
+        EnsureWorkspaceRequest::new(
+            owner_b.clone(),
+            environment_b_id,
+            nonce_b.clone(),
+            image.clone(),
+            "developer",
+            PreparedWorkspace::Local(local_plan_with_id("workspace-strong-b")),
+        )
+        .unwrap(),
+        plans_b,
+        services_b.binding().clone(),
+        NetworkAdmissionEvidence {
+            admission_nonce_digest: Digest::of_text("wp010-b-admission-nonce"),
+            supervisor_identity_digest: image.admission_supervisor_identity(),
+            tls_evidence_id: Id::new("wp010-b-tls-evidence").unwrap(),
+            observed_at: Timestamp::new(jiff::Timestamp::now().to_string()).unwrap(),
+        },
+    )
+    .unwrap();
+    let mut cleanup_b = OwnedCleanup::new(cleanup.context.clone(), owner_b, nonce_b);
+    let mut journal_b = Journal::open(temporary.join("environment-b.jsonl")).unwrap();
+    let mut provider_b = DockerFoundationProvider::new(target);
+    let networked_b = networked_workspace_response(invoke_operation(
+        &mut provider_b,
+        &mut journal_b,
+        "ensure-wp010-b",
+        "ensure-wp010-b-networked-workspace",
+        DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(request_b)),
+    ));
+    cleanup_b.track(&networked_b.resources);
+    networked_b.receipt.validate_for(&policy_b).unwrap();
+    assert_ne!(
+        networked.resources.network_name,
+        networked_b.resources.network_name
+    );
+    for environment in [&networked.resources, &networked_b.resources] {
+        assert_eq!(
+            network_member_names(
+                &cleanup.context,
+                environment.network_name.as_deref().unwrap()
+            ),
+            BTreeSet::from([
+                environment.container_name.clone(),
+                "spacesuit-radio-hub".to_owned(),
+            ])
+        );
+    }
+    let mut admission_b = AdmissionSupervisor::from_journal(journal_b.records());
+    provider_b
+        .open_operational_network_admission(
+            Id::new("open-wp010-b-admission").unwrap(),
+            &networked_b,
+            services_b.health_handle(),
+            &mut admission_b,
+            &mut journal_b,
+        )
+        .unwrap();
+    assert!(admission_b.allows(WorkloadGate::Codex));
+    assert!(admission_b.allows(WorkloadGate::Radio));
+    let mut hub_identity_b = HubEphemeralSshIdentity::create(&cleanup.context, serial, "b");
+    let (_app_server_b, _ready_b) = start_and_prove_hub_session(
+        &cleanup.context,
+        &mut provider_b,
+        &mut journal_b,
+        &networked_b.resources,
+        &hub_identity_b,
+        "strong-b",
+        1,
+        42,
+    );
+
+    let a_ipv4 = container_network_ipv4(
+        &cleanup.context,
+        &networked.resources.container_name,
+        networked.resources.network_name.as_deref().unwrap(),
+    );
+    let b_ipv4 = container_network_ipv4(
+        &cleanup.context,
+        &networked_b.resources.container_name,
+        networked_b.resources.network_name.as_deref().unwrap(),
+    );
+    for (provider, journal, operation, source, destination) in [
+        (
+            &mut provider,
+            &mut journal,
+            "deny-strong-a-to-b-ssh",
+            networked.resources.clone(),
+            b_ipv4.as_str(),
+        ),
+        (
+            &mut provider_b,
+            &mut journal_b,
+            "deny-strong-b-to-a-ssh",
+            networked_b.resources.clone(),
+            a_ipv4.as_str(),
+        ),
+    ] {
+        let preflight = exec(
+            provider,
+            journal,
+            &format!("{operation}-tool-preflight"),
+            source.clone(),
+            ["test", "-x", "/usr/bin/ssh-keyscan"],
+        );
+        assert_eq!(preflight.exit_code, Some(0));
+        let denied = exec(
+            provider,
+            journal,
+            operation,
+            source,
+            ["ssh-keyscan", "-T", "2", "-p", "2222", destination],
+        );
+        assert_ne!(denied.exit_code, Some(0));
+        assert!(denied.stdout.is_empty());
+    }
+
+    hub_identity_b.finish();
+    drop(services_b);
+    let stopped_b_deadline = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < stopped_b_deadline
+        && docker_container_running(&cleanup.context, &networked_b.resources.container_name)
+    {
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!docker_container_running(
+        &cleanup.context,
+        &networked_b.resources.container_name
+    ));
+    assert!(!admission_b.allows(WorkloadGate::Codex));
+    cleanup_response(invoke_operation(
+        &mut provider_b,
+        &mut journal_b,
+        "remove-wp010-b",
+        "remove-wp010-b-networked-workspace",
+        DockerFoundationRequest::Remove(
+            RemoveWorkspaceRequest::new(
+                networked_b.resources,
+                Id::new("remove-wp010-b-authorization").unwrap(),
+                [
+                    DockerCleanupScope::Compute,
+                    DockerCleanupScope::Workspace,
+                    DockerCleanupScope::CodexSession,
+                ],
+            )
+            .unwrap(),
+        ),
+    ));
+    drop(provider_b);
+    drop(journal_b);
+    cleanup_b.finish();
+
+    hub_identity_a.finish();
     drop(services);
     let stopped_deadline = Instant::now() + Duration::from_secs(6);
     while Instant::now() < stopped_deadline
@@ -2135,6 +2520,28 @@ fn native_docker_enforces_the_network_policy_in_the_primary_namespace() {
         ));
     }
     assert!(!admission.allows(WorkloadGate::Codex));
+    let mut scopes = vec![
+        DockerCleanupScope::Compute,
+        DockerCleanupScope::Workspace,
+        DockerCleanupScope::CodexSession,
+    ];
+    if networked.resources.private_engine.is_some() {
+        scopes.push(DockerCleanupScope::Engine);
+    }
+    cleanup_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "remove-wp010",
+        "remove-wp010-networked-workspace",
+        DockerFoundationRequest::Remove(
+            RemoveWorkspaceRequest::new(
+                networked.resources,
+                Id::new("remove-wp010-authorization").unwrap(),
+                scopes,
+            )
+            .unwrap(),
+        ),
+    ));
     drop(provider);
     drop(journal);
     cleanup.finish();
@@ -2160,7 +2567,7 @@ fn invoke_operation(
             payload,
         },
     )
-    .unwrap();
+    .unwrap_or_else(|error| panic!("operation {operation} failed before a response: {error:?}"));
     assert_eq!(
         response.status,
         ProviderStatus::Succeeded,
@@ -2204,6 +2611,478 @@ fn app_server_response(
         DockerFoundationResponse::AppServer(process) => process,
         _ => panic!("provider did not return app-server state"),
     }
+}
+
+struct HubEphemeralSshIdentity {
+    context: String,
+    directory: String,
+    public_key: Vec<u8>,
+    finished: bool,
+}
+
+impl HubEphemeralSshIdentity {
+    fn create(context: &str, serial: u128, label: &str) -> Self {
+        let directory = format!("/tmp/spacesuit-phase8-ssh-{serial}-{label}");
+        let created = Command::new("docker")
+            .args([
+                "--context",
+                context,
+                "container",
+                "exec",
+                "--user",
+                "10001:10001",
+                "spacesuit-radio-hub",
+                "mkdir",
+                "--mode",
+                "0700",
+                &directory,
+            ])
+            .output()
+            .expect("Hub SSH identity directory creation starts");
+        assert!(
+            created.status.success(),
+            "Hub SSH identity directory creation failed: {}",
+            String::from_utf8_lossy(&created.stderr)
+        );
+        let private_key = format!("{directory}/id_ed25519");
+        let generated = Command::new("docker")
+            .args([
+                "--context",
+                context,
+                "container",
+                "exec",
+                "--user",
+                "10001:10001",
+                "spacesuit-radio-hub",
+                "/usr/bin/ssh-keygen",
+                "-q",
+                "-t",
+                "ed25519",
+                "-N",
+                "",
+                "-C",
+                "spacesuit-phase8",
+                "-f",
+                &private_key,
+            ])
+            .output()
+            .expect("Hub SSH identity generation starts");
+        assert!(
+            generated.status.success(),
+            "Hub SSH identity generation failed: {}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+        let public = Command::new("docker")
+            .args([
+                "--context",
+                context,
+                "container",
+                "exec",
+                "--user",
+                "10001:10001",
+                "spacesuit-radio-hub",
+                "cat",
+                &format!("{private_key}.pub"),
+            ])
+            .output()
+            .expect("Hub SSH public-key read starts");
+        assert!(
+            public.status.success() && !public.stdout.is_empty(),
+            "Hub SSH public-key read failed: {}",
+            String::from_utf8_lossy(&public.stderr)
+        );
+        Self {
+            context: context.to_owned(),
+            directory,
+            public_key: public.stdout,
+            finished: false,
+        }
+    }
+
+    fn install_known_host(&self, ready: &DockerDesktopSshReady) {
+        let endpoint = ready
+            .radio_endpoint
+            .as_ref()
+            .expect("Radio endpoint is present");
+        let line = format!(
+            "[{}]:{} {}\n",
+            endpoint.host, endpoint.port, ready.host_public_key
+        );
+        let mut command = Command::new("docker");
+        command.args([
+            "--context",
+            &self.context,
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            "10001:10001",
+            "spacesuit-radio-hub",
+            "/bin/sh",
+            "-c",
+            "umask 077; cat > \"$1\"",
+            "spacesuit-phase8-known-host",
+            &format!("{}/known_hosts", self.directory),
+        ]);
+        let written = run_command_with_stdin(command, line.as_bytes());
+        assert!(
+            written.status.success(),
+            "Hub known-host installation failed: {}",
+            String::from_utf8_lossy(&written.stderr)
+        );
+    }
+
+    fn private_key(&self) -> Zeroizing<Vec<u8>> {
+        let output = Command::new("docker")
+            .args([
+                "--context",
+                &self.context,
+                "container",
+                "exec",
+                "--user",
+                "10001:10001",
+                "spacesuit-radio-hub",
+                "cat",
+                &format!("{}/id_ed25519", self.directory),
+            ])
+            .output()
+            .expect("Hub SSH private-key transfer starts");
+        assert!(
+            output.status.success() && !output.stdout.is_empty(),
+            "Hub SSH private-key transfer failed"
+        );
+        Zeroizing::new(output.stdout)
+    }
+
+    fn finish(&mut self) {
+        assert!(self.cleanup(), "ephemeral Hub SSH identity was not removed");
+        self.finished = true;
+    }
+
+    fn cleanup(&self) -> bool {
+        let files = [
+            format!("{}/id_ed25519", self.directory),
+            format!("{}/id_ed25519.pub", self.directory),
+            format!("{}/known_hosts", self.directory),
+        ];
+        let removed = Command::new("docker")
+            .args([
+                "--context",
+                &self.context,
+                "container",
+                "exec",
+                "--user",
+                "10001:10001",
+                "spacesuit-radio-hub",
+                "rm",
+                "--force",
+                &files[0],
+                &files[1],
+                &files[2],
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let directory_removed = Command::new("docker")
+            .args([
+                "--context",
+                &self.context,
+                "container",
+                "exec",
+                "--user",
+                "10001:10001",
+                "spacesuit-radio-hub",
+                "rmdir",
+                &self.directory,
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let absent = Command::new("docker")
+            .args([
+                "--context",
+                &self.context,
+                "container",
+                "exec",
+                "--user",
+                "10001:10001",
+                "spacesuit-radio-hub",
+                "test",
+                "!",
+                "-e",
+                &self.directory,
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        removed.is_ok_and(|status| status.success())
+            && directory_removed.is_ok_and(|status| status.success())
+            && absent.is_ok_and(|status| status.success())
+    }
+}
+
+impl Drop for HubEphemeralSshIdentity {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.cleanup();
+        }
+    }
+}
+
+fn run_command_with_stdin(mut command: Command, input: &[u8]) -> std::process::Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("Docker stdin command starts");
+    child
+        .stdin
+        .take()
+        .expect("Docker stdin is piped")
+        .write_all(input)
+        .expect("Docker stdin write succeeds");
+    child.wait_with_output().expect("Docker command completes")
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the smoke helper keeps each independently varied journey input explicit"
+)]
+fn start_and_prove_hub_session(
+    context: &str,
+    provider: &mut DockerFoundationProvider,
+    journal: &mut Journal,
+    resources: &DockerResourceSet,
+    identity: &HubEphemeralSshIdentity,
+    label: &str,
+    environment_generation: u64,
+    desktop_key_seed: u8,
+) -> (AppServerProcess, DockerDesktopSshReady) {
+    let runtime = match invoke_operation(
+        provider,
+        journal,
+        &format!("inspect-{label}-codex"),
+        &format!("inspect-{label}-codex"),
+        DockerFoundationRequest::InspectCodex(resources.clone()),
+    )
+    .payload
+    {
+        DockerFoundationResponse::CodexRuntime(runtime) => runtime,
+        _ => panic!("provider did not return the image Codex identity"),
+    };
+    let app_server_id = Id::new(format!("app-server-{label}")).unwrap();
+    let request = AppServerRequest::new(
+        resources.clone(),
+        app_server_id.clone(),
+        1,
+        runtime.runtime_digest,
+    )
+    .unwrap();
+    let process = app_server_response(invoke_operation(
+        provider,
+        journal,
+        &format!("start-{label}-app-server"),
+        &format!("start-{label}-app-server"),
+        DockerFoundationRequest::StartAppServer(request),
+    ));
+    let desktop_key = synthetic_ed25519_public_key(desktop_key_seed);
+    let ready = provider
+        .start_environment_ssh(
+            resources,
+            &process,
+            &desktop_key,
+            Some((&identity.public_key, environment_generation)),
+        )
+        .unwrap();
+    identity.install_known_host(&ready);
+
+    let expected = AgentSessionIdentity::new(
+        SessionIdentifier::new(resources.owner_id.as_str().to_owned()).unwrap(),
+        SessionIdentifier::new(resources.environment_id.as_str().to_owned()).unwrap(),
+        SessionIdentifier::new(app_server_id.as_str().to_owned()).unwrap(),
+        environment_generation,
+    )
+    .unwrap();
+    connect_agent_session_from_hub(context, identity, &ready, expected);
+    (process, ready)
+}
+
+fn connect_agent_session_from_hub(
+    context: &str,
+    identity: &HubEphemeralSshIdentity,
+    ready: &DockerDesktopSshReady,
+    expected: AgentSessionIdentity,
+) {
+    let endpoint = ready
+        .radio_endpoint
+        .as_ref()
+        .expect("Radio endpoint is present");
+    let mut child = Command::new("docker")
+        .args([
+            "--context",
+            context,
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            "10001:10001",
+            "spacesuit-radio-hub",
+            "/usr/bin/timeout",
+            "10",
+            "/usr/bin/ssh",
+            "-T",
+            "-F",
+            "/dev/null",
+            "-p",
+        ])
+        .arg(endpoint.port.to_string())
+        .args([
+            "-i",
+            &format!("{}/id_ed25519", identity.directory),
+            "-oBatchMode=yes",
+            "-oIdentitiesOnly=yes",
+            "-oIdentityAgent=none",
+            "-oStrictHostKeyChecking=yes",
+            &format!("-oUserKnownHostsFile={}/known_hosts", identity.directory),
+            "-oGlobalKnownHostsFile=/dev/null",
+            "-oUpdateHostKeys=no",
+            "-oClearAllForwardings=yes",
+            "-oForwardAgent=no",
+            "-oForwardX11=no",
+            "-oRequestTTY=no",
+            "-oConnectTimeout=5",
+            &format!("{}@{}", endpoint.runtime_user, endpoint.host),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("Hub environment SSH starts");
+    let reader = child.stdout.take().expect("Hub SSH stdout is piped");
+    let writer = child.stdin.take().expect("Hub SSH stdin is piped");
+    let session = match SessionClient::connect(reader, writer, expected.clone()) {
+        Ok(session) => session,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("Hub environment session handshake failed: {error:?}");
+        }
+    };
+    assert_eq!(session.identity(), &expected);
+    assert!(session.connection_generation() > 0);
+    drop(session);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && child.try_wait().unwrap().is_none() {
+        thread::sleep(Duration::from_millis(20));
+    }
+    if child.try_wait().unwrap().is_none() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+}
+
+fn assert_same_hub_key_rejected_from_non_hub(
+    context: &str,
+    image: &ContainerImage,
+    network: &str,
+    ready: &DockerDesktopSshReady,
+    identity: &HubEphemeralSshIdentity,
+    serial: u128,
+) {
+    let endpoint = ready
+        .radio_endpoint
+        .as_ref()
+        .expect("Radio endpoint is present");
+    let target_ipv4 = container_network_ipv4(context, &endpoint.host, network);
+    let preflight = Command::new("docker")
+        .args([
+            "--context",
+            context,
+            "container",
+            "run",
+            "--rm",
+            "--pull",
+            "never",
+            "--entrypoint",
+            "/bin/sh",
+            image.as_str(),
+            "-c",
+            "test -x /usr/bin/ssh && test -x /usr/bin/timeout",
+        ])
+        .output()
+        .expect("non-Hub SSH client preflight starts");
+    assert!(
+        preflight.status.success(),
+        "non-Hub SSH client preflight failed: {}",
+        String::from_utf8_lossy(&preflight.stderr)
+    );
+    let helper_name = format!("spacesuit-phase8-non-hub-{serial}");
+    let script = r#"set -eu
+umask 077
+cat > /tmp/id_ed25519
+exec /usr/bin/timeout 6 /usr/bin/ssh -vv -T -F /dev/null -p 2222 -i /tmp/id_ed25519 -oBatchMode=yes -oIdentitiesOnly=yes -oIdentityAgent=none -oStrictHostKeyChecking=no -oUserKnownHostsFile=/dev/null -oGlobalKnownHostsFile=/dev/null -oUpdateHostKeys=no -oClearAllForwardings=yes -oForwardAgent=no -oForwardX11=no -oRequestTTY=no -oConnectTimeout=3 "developer@$1"
+"#;
+    let mut command = Command::new("docker");
+    command.args([
+        "--context",
+        context,
+        "container",
+        "run",
+        "--rm",
+        "--pull",
+        "never",
+        "--name",
+        &helper_name,
+        "--network",
+        network,
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=4m,mode=0700,uid=10001,gid=10001",
+        "--user",
+        "10001:10001",
+        "--env",
+        "HOME=/tmp",
+        "--entrypoint",
+        "/bin/sh",
+        image.as_str(),
+        "-c",
+        script,
+        "spacesuit-phase8-non-hub",
+        &target_ipv4,
+    ]);
+    let private_key = identity.private_key();
+    let attempted = run_command_with_stdin(command, &private_key);
+    let stderr = String::from_utf8_lossy(&attempted.stderr);
+    assert!(
+        !attempted.status.success(),
+        "non-Hub SSH unexpectedly succeeded"
+    );
+    assert!(
+        !stderr.contains("Authenticated to"),
+        "the Hub credential authenticated from a non-Hub source"
+    );
+    assert!(
+        !stderr.contains("Remote protocol version"),
+        "the private SSH listener was reachable from a non-Hub source"
+    );
+    assert_eq!(
+        network_member_names(context, network),
+        BTreeSet::from([endpoint.host.clone(), "spacesuit-radio-hub".to_owned()])
+    );
+}
+
+fn synthetic_ed25519_public_key(seed: u8) -> Vec<u8> {
+    let mut blob = Vec::with_capacity(51);
+    blob.extend_from_slice(&11_u32.to_be_bytes());
+    blob.extend_from_slice(b"ssh-ed25519");
+    blob.extend_from_slice(&32_u32.to_be_bytes());
+    blob.extend_from_slice(&[seed; 32]);
+    format!("ssh-ed25519 {}", STANDARD.encode(blob)).into_bytes()
 }
 
 fn initialize_probe(tunnel: &RemoteTunnel) {
@@ -2343,7 +3222,10 @@ fn trim_exec(result: spacesuit_provider_docker::CapturedExecResult) -> Vec<u8> {
     result.stdout[start..end].to_vec()
 }
 
-fn wp010_network_plans(selected_image_digest: Digest) -> CompiledNetworkControlPlans {
+fn wp010_network_plans(
+    selected_image_digest: Digest,
+    include_private_control_ingress: bool,
+) -> CompiledNetworkControlPlans {
     let origin = NetworkId::new("primary-runtime").unwrap();
     let policy_id = NetworkId::new("wp010-network-policy").unwrap();
     let active_codex_egress = CodexEgressRequirement::active(vec![
@@ -2391,6 +3273,10 @@ fn wp010_network_plans(selected_image_digest: Digest) -> CompiledNetworkControlP
             action: EnforcementAction::DenyDefault,
             route_id: None,
         }],
+        private_control_ingress: include_private_control_ingress
+            .then(|| PrivateControlIngress::radio_hub_ssh().unwrap())
+            .into_iter()
+            .collect(),
         probe_plan: vec![NetworkId::new("wp010-deny-probes").unwrap()],
         interface_inventory_digest: local_interface_inventory_digest(),
         topology: LocalSingleContainerTopology::new(
@@ -2438,6 +3324,108 @@ fn docker_container_running(context: &str, name: &str) -> bool {
         .ok()
         .filter(|output| output.status.success())
         .is_some_and(|output| output.stdout == b"true\n" || output.stdout == b"true\r\n")
+}
+
+fn network_member_names(context: &str, network: &str) -> BTreeSet<String> {
+    let output = Command::new("docker")
+        .args([
+            "--context",
+            context,
+            "network",
+            "inspect",
+            "--format",
+            "{{json .Containers}}",
+            network,
+        ])
+        .output()
+        .expect("Docker network inspection starts");
+    assert!(
+        output.status.success(),
+        "Docker network inspection failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice::<serde_json::Value>(&output.stdout)
+        .unwrap()
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, member)| member.get("Name").and_then(serde_json::Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn container_network_ipv4(context: &str, container: &str, network: &str) -> String {
+    let inspected = Command::new("docker")
+        .args(["--context", context, "container", "inspect", container])
+        .output()
+        .expect("Docker container network inspection starts");
+    assert!(
+        inspected.status.success(),
+        "Docker container network inspection failed: {}",
+        String::from_utf8_lossy(&inspected.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&inspected.stdout).unwrap();
+    value
+        .as_array()
+        .and_then(|values| values.first())
+        .and_then(|value| value.get("NetworkSettings"))
+        .and_then(|value| value.get("Networks"))
+        .and_then(|value| value.get(network))
+        .and_then(|value| value.get("IPAddress"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty())
+        .expect("container has an IPv4 address on the exact owned network")
+        .to_owned()
+}
+
+fn container_network_gateway_priority(context: &str, container: &str, network: &str) -> i64 {
+    let output = Command::new("docker")
+        .args([
+            "--context",
+            context,
+            "container",
+            "inspect",
+            "--format",
+            "{{json .NetworkSettings.Networks}}",
+            container,
+        ])
+        .output()
+        .expect("Docker container network inspection starts");
+    assert!(
+        output.status.success(),
+        "Docker container network inspection failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice::<serde_json::Value>(&output.stdout)
+        .unwrap()
+        .get(network)
+        .and_then(|endpoint| endpoint.get("GwPriority"))
+        .and_then(serde_json::Value::as_i64)
+        .expect("container has the expected network gateway priority")
+}
+
+fn container_image_reference(context: &str, container: &str) -> String {
+    let output = Command::new("docker")
+        .args([
+            "--context",
+            context,
+            "container",
+            "inspect",
+            "--format",
+            "{{.Config.Image}}",
+            container,
+        ])
+        .output()
+        .expect("Docker container image inspection starts");
+    assert!(
+        output.status.success(),
+        "Docker container image inspection failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let image = String::from_utf8(output.stdout).unwrap();
+    let image = image.trim();
+    assert!(!image.is_empty(), "container image reference is nonempty");
+    image.to_owned()
 }
 
 fn replay_network_denials_from_private_engine_workload(
@@ -2739,6 +3727,23 @@ impl OwnedCleanup {
             });
             if !owned {
                 continue;
+            }
+            if *kind == ResourceKind::Network
+                && network_member_names(&self.context, name).contains("spacesuit-radio-hub")
+            {
+                let detached = Command::new("docker")
+                    .args([
+                        "--context",
+                        &self.context,
+                        "network",
+                        "disconnect",
+                        "--force",
+                        name,
+                        "spacesuit-radio-hub",
+                    ])
+                    .status()
+                    .expect("Radio Hub cleanup detachment starts");
+                complete &= detached.success();
             }
             let noun = match kind {
                 ResourceKind::Container => "container",

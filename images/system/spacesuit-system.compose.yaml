@@ -4,6 +4,9 @@ services:
   radio-hub:
     container_name: spacesuit-radio-hub
     image: ${SPACESUIT_RADIO_HUB_IMAGE:-ghcr.io/littleware/spacesuit-radio-hub:latest}
+    labels:
+      dev.spacesuit.system-role: radio-hub
+      dev.spacesuit.system-contract: "1"
     restart: unless-stopped
     read_only: true
     user: "10001:10001"
@@ -20,8 +23,6 @@ services:
       - runtime-controller-control:/run/spacesuit/runtime-controller:ro
     networks:
       - radio-system
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     healthcheck:
       test:
         - CMD

@@ -19,17 +19,19 @@ use spacesuit_core::{
     host_control::HostControlError,
 };
 use spacesuit_provider_docker::{
-    AppServerProcess, CodexRuntimeIdentity, DockerResourceSet, RemoteTunnel,
+    AppServerProcess, CodexRuntimeIdentity, DockerFoundationProvider, DockerResourceSet,
+    RemoteTunnel,
 };
 
 use crate::commands::{CommandError, runtime};
 
+use super::launch::RemoteLifecycleLaunchStatus;
 use super::{
     EnvironmentInstanceArguments, PreparedProject, ProjectOverrideArguments, RadioLaunchStatus,
     activate_prepared_project, desktop_ssh, prepare_project,
 };
 
-const CONTROLLER_CONTRACT_VERSION: &str = "1.0.0";
+const CONTROLLER_CONTRACT_VERSION: &str = "1.1.0";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const MAX_REQUEST_BYTES: usize = 4 * 1024;
 const CONTROLLER_START_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -81,6 +83,8 @@ struct ControllerRecord {
     remote_endpoint: String,
     remote_token: String,
     resources: DockerResourceSet,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    network_admission_epoch: Option<Digest>,
     runtime: CodexRuntimeIdentity,
     app_server: AppServerProcess,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,6 +93,8 @@ struct ControllerRecord {
     desktop_ssh: Option<desktop_ssh::DesktopSshRegistration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     radio: Option<RadioLaunchStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote_lifecycle: Option<RemoteLifecycleLaunchStatus>,
 }
 
 const fn initial_environment_generation() -> u64 {
@@ -100,6 +106,21 @@ pub(crate) struct ControllerHandle {
 }
 
 impl ControllerHandle {
+    pub(crate) fn provider(&self) -> Result<DockerFoundationProvider, CommandError> {
+        let target = runtime::selected_docker_target()?;
+        if target.fingerprint() != &self.record.resources.target_fingerprint {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        let mut provider = DockerFoundationProvider::new(target);
+        provider
+            .borrow_network_admission(
+                &self.record.resources,
+                self.record.network_admission_epoch.as_ref(),
+            )
+            .map_err(runtime::provider_failure)?;
+        Ok(provider)
+    }
+
     pub(crate) fn resources(&self) -> &DockerResourceSet {
         &self.record.resources
     }
@@ -139,6 +160,19 @@ impl ControllerHandle {
                 RadioLaunchStatus::ready()
             } else {
                 RadioLaunchStatus::disabled()
+            }
+        })
+    }
+
+    pub(crate) fn remote_lifecycle_status(
+        &self,
+        radio_configured: bool,
+    ) -> RemoteLifecycleLaunchStatus {
+        self.record.remote_lifecycle.clone().unwrap_or_else(|| {
+            if radio_configured {
+                RemoteLifecycleLaunchStatus::unavailable(None)
+            } else {
+                RemoteLifecycleLaunchStatus::disabled()
             }
         })
     }
@@ -226,7 +260,7 @@ pub(crate) fn ensure(
         remove_regular_file_if_present(&paths.record)?;
     }
 
-    spawn_controller(
+    let mut child = spawn_controller(
         &prepared.canonical_root,
         overrides,
         environment_instance,
@@ -247,6 +281,13 @@ pub(crate) fn ensure(
         {
             return Ok(ControllerHandle { record });
         }
+        if child
+            .try_wait()
+            .map_err(|_| HostControlError::backend_failure(true))?
+            .is_some()
+        {
+            return Err(HostControlError::backend_failure(false).into());
+        }
         thread::sleep(Duration::from_millis(100));
     }
     Err(HostControlError::backend_failure(true).into())
@@ -262,6 +303,12 @@ fn run_controller(
     let configuration_digest = prepared.configuration.configuration_digest().clone();
     let canonical_root = prepared.canonical_root.clone();
     let mut launched = activate_prepared_project(prepared, environment_instance, rebuild)?;
+    let resources = launched.active.resources.clone();
+    let network_admission_epoch = launched
+        .active
+        .provider
+        .active_network_admission_epoch(&resources)
+        .map_err(runtime::provider_failure)?;
     let tunnel = RemoteTunnel::start(
         launched.active.take_session_provider(),
         launched.active.resources.clone(),
@@ -292,11 +339,13 @@ fn run_controller(
         remote_endpoint: tunnel.endpoint().to_owned(),
         remote_token: tunnel.auth_token().to_owned(),
         resources: launched.active.resources.clone(),
+        network_admission_epoch,
         runtime: launched.runtime.clone(),
         app_server: launched.process.clone(),
         codex_update,
         desktop_ssh: Some(launched.desktop_ssh.clone()),
         radio: Some(launched.radio.clone()),
+        remote_lifecycle: Some(launched.remote_lifecycle.clone()),
     };
     write_record(&paths.record, &record)?;
 
@@ -436,7 +485,7 @@ fn spawn_controller(
     overrides: &ProjectConfigurationOverrides,
     environment_instance: &EnvironmentInstanceId,
     rebuild: bool,
-) -> Result<u32, CommandError> {
+) -> Result<std::process::Child, CommandError> {
     let executable = std::env::current_exe()
         .map_err(|_| HostControlError::invalid("the Spacesuit executable is unavailable"))?;
     let mut arguments = vec![
@@ -488,7 +537,6 @@ fn spawn_controller(
     }
     command
         .spawn()
-        .map(|child| child.id())
         .map_err(|_| HostControlError::backend_failure(true).into())
 }
 

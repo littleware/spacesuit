@@ -13,9 +13,9 @@ use super::{
     DnsMode, EffectiveNetworkInput, EnforcementAction, EnforcementPlacement, EnforcementRule,
     GatewayPlan, GovernedOrigin, IcmpProtocol, IcmpRoute, IpAddress, LocalSingleContainerTopology,
     NetworkError, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkRoute,
-    OriginIdentityBinding, PublicationClass, PublicationPlan, PublicationProtocol,
-    RemoteAppServerTransport, RequestedPublication, RoutingMode, TlsHandling, TransportProtocol,
-    TransportRoute, UnmatchedTrafficDisposition,
+    OriginIdentityBinding, PrivateControlIngress, PublicationClass, PublicationPlan,
+    PublicationProtocol, RemoteAppServerTransport, RequestedPublication, RoutingMode, TlsHandling,
+    TransportProtocol, TransportRoute, UnmatchedTrafficDisposition,
 };
 
 pub struct NetworkCompilationInputs<'a> {
@@ -25,6 +25,7 @@ pub struct NetworkCompilationInputs<'a> {
     pub installer_image_digest: Digest,
     pub codex_egress: CodexEgressRequirement,
     pub remote_transport: RemoteAppServerTransport,
+    pub private_control_ingress: Option<PrivateControlIngress>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -167,6 +168,10 @@ pub fn compile_network_control(
         route_id: None,
     });
 
+    let private_control_ingress = inputs
+        .private_control_ingress
+        .into_iter()
+        .collect::<Vec<_>>();
     let mut probe_plan = Vec::new();
     for origin in &origin_ids {
         probe_plan.push(derived_id(
@@ -186,6 +191,16 @@ pub fn compile_network_control(
             .map_err(|_| NetworkError::invalid("/probePlan", "probe identity is not canonical"))?,
         )?);
     }
+    for route in &private_control_ingress {
+        probe_plan.push(derived_id(
+            "allow-private-control-ingress",
+            &Digest::of_json(&json!({
+                "policy": &policy_digest,
+                "route": &route.route_id,
+            }))
+            .map_err(|_| NetworkError::invalid("/probePlan", "probe identity is not canonical"))?,
+        )?);
+    }
 
     let plan = NetworkPolicyPlan {
         policy_id,
@@ -193,6 +208,7 @@ pub fn compile_network_control(
         provider: NetworkProvider::Docker,
         tls_handling: TlsHandling::EndToEndPassThrough,
         rules,
+        private_control_ingress,
         probe_plan,
         interface_inventory_digest: inputs.interface_inventory_digest,
         topology: LocalSingleContainerTopology::new(
@@ -503,7 +519,7 @@ mod tests {
     use crate::configuration::Digest;
     use crate::network_control::{
         CodexEgressRequirement, DnsName, GovernedOrigin, ManagedCodexRoute, ManagedRoutePurpose,
-        NetworkId, NetworkProvider, OriginClass, RemoteAppServerTransport,
+        NetworkId, NetworkProvider, OriginClass, PrivateControlIngress, RemoteAppServerTransport,
     };
 
     fn configuration() -> ConfigurationDocument {
@@ -554,6 +570,7 @@ mod tests {
                     installer_image_digest: Digest::of_text("selected-project-image"),
                     codex_egress: active_egress(),
                     remote_transport: RemoteAppServerTransport::Disabled,
+                    private_control_ingress: Some(PrivateControlIngress::radio_hub_ssh().unwrap()),
                 },
             )
             .unwrap()
@@ -575,6 +592,7 @@ mod tests {
             Some("expanded-authority")
         );
         assert_eq!(left.policy.rules.len(), 2);
+        assert_eq!(left.policy.private_control_ingress.len(), 1);
         assert_eq!(left.gateway.policy_id, left.policy.policy_id);
         assert_eq!(left.publications.policy_id, left.policy.policy_id);
         validate_against_canonical_schema(&left.policy);
@@ -609,6 +627,7 @@ mod tests {
                 installer_image_digest: Digest::of_text("selected-project-image"),
                 codex_egress: active_egress(),
                 remote_transport: RemoteAppServerTransport::Disabled,
+                private_control_ingress: None,
             },
         )
         .unwrap_err();

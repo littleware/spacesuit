@@ -9,7 +9,7 @@ pub use contract::{
     RuntimeControllerControlResponse, RuntimeControllerError, RuntimeControllerErrorCode,
     RuntimeControllerOperation, RuntimeControllerOutcome, RuntimeControllerQuota,
     RuntimeControllerReceipt, RuntimeControllerRequest, RuntimeEnvironmentObservation,
-    RuntimeEnvironmentRecord, RuntimeResourceCeiling, RuntimeResourceOverrides,
+    RuntimeEnvironmentRecord,
 };
 pub use controller::RuntimeController;
 pub use wire::{

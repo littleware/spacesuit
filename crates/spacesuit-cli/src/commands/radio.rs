@@ -12,7 +12,6 @@ use spacesuit_core::{
     },
     runtime_control::{
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeControllerQuota,
-        RuntimeResourceCeiling,
     },
 };
 use spacesuit_provider_docker::{
@@ -32,7 +31,6 @@ use super::{CommandError, runtime};
 
 const CONFIGURATION_PATH: &str = ".devcontainer/spacesuit.yaml";
 const DEFAULT_SLACK_CREDENTIAL_REF: &str = "slack-primary";
-const HUB_ENVIRONMENT_HOST: &str = "host.docker.internal";
 const LOCAL_RUNTIME_ID: &str = "local-runtime";
 const MAX_ADMIN_RESPONSE_BYTES: usize = 1024 * 1024;
 
@@ -119,12 +117,9 @@ struct RegisterProviderCommand {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 enum NotificationPolicyArgument {
-    #[value(alias = "none")]
     Off,
     #[default]
-    #[value(alias = "attention")]
     NeedsAttention,
-    #[value(alias = "all")]
     NeedsAttentionAndCompletion,
 }
 
@@ -189,6 +184,13 @@ pub(crate) struct RadioEnvironmentCredential {
     pub public_key: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RemoteLifecycleRegistration {
+    Disabled,
+    Ready,
+    Unavailable,
+}
+
 impl RadioCommand {
     pub fn run(self) -> Result<(), CommandError> {
         match self.action {
@@ -249,6 +251,13 @@ fn enable(command: EnsureCommand) -> Result<(), CommandError> {
     system.ensure_hub(command.image.as_deref())?;
     install_credentials_and_enable(&system, &configuration)?;
     println!("Radio is enabled.");
+    Ok(())
+}
+
+/// Ensure the fixed installation Hub exists before an environment network is
+/// created, so the provider can attach and admit that one verified peer.
+pub(crate) fn ensure_hub_for_launch() -> Result<(), CommandError> {
+    radio_system()?.ensure_hub(None)?;
     Ok(())
 }
 
@@ -327,11 +336,15 @@ pub(crate) fn register_environment(
         .into());
     }
 
-    let host = RadioId::new(HUB_ENVIRONMENT_HOST.to_owned())?;
-    let user = RadioId::new(ready.endpoint.runtime_user.as_str().to_owned())?;
+    let radio_endpoint = ready
+        .radio_endpoint
+        .as_ref()
+        .ok_or_else(|| HostControlError::invalid("Radio SSH endpoint is unavailable"))?;
+    let host = RadioId::new(radio_endpoint.host.clone())?;
+    let user = RadioId::new(radio_endpoint.runtime_user.as_str().to_owned())?;
     let session = HubEnvironmentSessionRoute {
         host: host.clone(),
-        port: ready.endpoint.host_port,
+        port: radio_endpoint.port,
         user,
         credential_ref: credential.credential_ref.clone(),
     };
@@ -342,7 +355,7 @@ pub(crate) fn register_environment(
         let known_host = json!({
             "credentialRef": &credential.credential_ref,
             "host": &host,
-            "port": ready.endpoint.host_port,
+            "port": radio_endpoint.port,
             "hostPublicKey": &ready.host_public_key,
         });
         admin_json(
@@ -416,19 +429,15 @@ pub(crate) fn register_remote_lifecycle_profile(
     process: &AppServerProcess,
     desktop_authorized_public_key: &[u8],
     ssh: &DockerDesktopSshReady,
-) -> Result<(), CommandError> {
-    let system = match radio_system() {
-        Ok(system) => system,
-        Err(_) => return Ok(()),
-    };
+) -> Result<RemoteLifecycleRegistration, CommandError> {
+    let system = radio_system()?;
     match system.runtime_controller_status() {
         Ok(DockerRadioHubStatus::Healthy) => {}
-        Ok(
-            DockerRadioHubStatus::Absent
-            | DockerRadioHubStatus::Starting
-            | DockerRadioHubStatus::Unhealthy,
-        )
-        | Err(_) => return Ok(()),
+        Ok(DockerRadioHubStatus::Absent) => return Ok(RemoteLifecycleRegistration::Disabled),
+        Ok(DockerRadioHubStatus::Starting | DockerRadioHubStatus::Unhealthy) => {
+            return Ok(RemoteLifecycleRegistration::Unavailable);
+        }
+        Err(error) => return Err(error.into()),
     }
 
     let project_id = RadioId::new(project_id.to_owned())?;
@@ -437,7 +446,7 @@ pub(crate) fn register_remote_lifecycle_profile(
         "projectId": &project_id,
         "environmentId": &environment_id,
     });
-    let current = match admin_json(&system, ["get-launch-profile"], Some(&query))? {
+    let current = match admin_json(&system, ["get-lifecycle-profile"], Some(&query))? {
         HubAdminResponse {
             ok: true,
             result: Some(HubAdminResult::LifecycleProfile { profile }),
@@ -478,12 +487,6 @@ pub(crate) fn register_remote_lifecycle_profile(
         generation: hub_profile.profile_generation,
         backend_kind: Id::new(DOCKER_RUNTIME_BACKEND_KIND)?,
         realization_digest: realization.digest()?,
-        allowed_refs: BTreeSet::new(),
-        resource_ceiling: RuntimeResourceCeiling {
-            cpus: None,
-            memory_bytes: None,
-            gpu_enabled: false,
-        },
         project_quota,
     };
     let readiness = DockerEnvironmentReadinessRegistration::new(
@@ -497,7 +500,6 @@ pub(crate) fn register_remote_lifecycle_profile(
         profile,
         realization,
         environment_generation: active.environment_generation(),
-        approved_ref: None,
         readiness,
         resources: Box::new(active.resources.clone()),
     })?;
@@ -520,14 +522,16 @@ pub(crate) fn register_remote_lifecycle_profile(
         "expectedProfileGeneration": expected_profile_generation,
         "profile": hub_profile,
     });
-    match admin_json(&system, ["register-launch-profile"], Some(&body))? {
+    match admin_json(&system, ["register-lifecycle-profile"], Some(&body))? {
         HubAdminResponse {
             ok: true,
             result: Some(HubAdminResult::Accepted { action }),
             error: None,
-        } if action == "register-launch-profile" => Ok(()),
-        _ => Err(HostControlError::backend_failure(false).into()),
+        } if action == "register-lifecycle-profile" => {}
+        _ => return Err(HostControlError::backend_failure(false).into()),
     }
+
+    Ok(RemoteLifecycleRegistration::Ready)
 }
 
 fn next_lifecycle_profile(
@@ -547,17 +551,12 @@ fn next_lifecycle_profile(
     let canonical_profile_id =
         RadioId::new(format!("runtime-profile-{}", &identity.as_str()[7..31]))?;
     let environment_id = RadioId::new(environment_id.as_str().to_owned())?;
-    // Retain the exact installed profile identity when upgrading a primary
-    // environment registered by the earlier project-keyed implementation.
-    let profile_id = current
-        .map(|profile| profile.profile_id.clone())
-        .unwrap_or(canonical_profile_id);
-
     let (expected_profile_generation, profile_generation) = match current {
         None => (None, 1),
         Some(current)
             if current.project_id == *project_id
                 && current.runtime_id == runtime_id
+                && current.profile_id == canonical_profile_id
                 && current.environment_id == environment_id =>
         {
             let generation = if current.plan_fingerprint == *plan_fingerprint
@@ -587,7 +586,7 @@ fn next_lifecycle_profile(
         HubLifecycleProfile {
             project_id: project_id.clone(),
             runtime_id,
-            profile_id,
+            profile_id: canonical_profile_id,
             profile_generation,
             environment_id,
             plan_fingerprint: plan_fingerprint.clone(),
@@ -927,14 +926,7 @@ mod tests {
             ])
             .is_ok()
         );
-        for policy in [
-            "off",
-            "needs-attention",
-            "needs-attention-and-completion",
-            "none",
-            "attention",
-            "all",
-        ] {
+        for policy in ["off", "needs-attention", "needs-attention-and-completion"] {
             assert!(
                 Cli::try_parse_from([
                     "spacesuit",
@@ -1022,20 +1014,6 @@ mod tests {
         assert_eq!(expected, Some(1));
         assert_eq!(retry, first);
 
-        let mut legacy = first.clone();
-        legacy.profile_id = RadioId::new("runtime-profile-legacy-primary").unwrap();
-        let (_, legacy_successor) = next_lifecycle_profile(
-            &project,
-            &environment,
-            &second_plan,
-            &first_resources,
-            &credential,
-            Some(&legacy),
-        )
-        .unwrap();
-        assert_eq!(legacy_successor.profile_id, legacy.profile_id);
-        assert_eq!(legacy_successor.profile_generation, 2);
-
         let (expected, successor) = next_lifecycle_profile(
             &project,
             &environment,
@@ -1085,6 +1063,24 @@ mod tests {
         let credential = RadioId::new("credential-1").unwrap();
         let plan = Digest::of_text("plan-1");
         let resources = Digest::of_text("resources-1");
+        let (_, mut current) =
+            next_lifecycle_profile(&project, &environment, &plan, &resources, &credential, None)
+                .unwrap();
+        current.profile_id = RadioId::new("other-profile").unwrap();
+        assert_eq!(
+            next_lifecycle_profile(
+                &project,
+                &environment,
+                &plan,
+                &resources,
+                &credential,
+                Some(&current),
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::Conflict
+        );
+
         let (_, mut current) =
             next_lifecycle_profile(&project, &environment, &plan, &resources, &credential, None)
                 .unwrap();

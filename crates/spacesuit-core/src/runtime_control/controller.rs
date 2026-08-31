@@ -14,12 +14,25 @@ use super::{
     RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRequest,
     RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
     contract::RUNTIME_CONTROLLER_CONTRACT_VERSION,
-    store::{DurableControllerState, PendingMutation, RuntimeControllerStore, StoredReceipt},
+    store::{
+        DurableControllerState, MutationJournalProgress, PendingMutation, RuntimeControllerStore,
+        StoredReceipt,
+    },
 };
 
 pub struct RuntimeController {
     store: RuntimeControllerStore,
     state: DurableControllerState,
+    #[cfg(test)]
+    fault_point: Option<RuntimeControllerFaultPoint>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RuntimeControllerFaultPoint {
+    PendingSavedBeforeIntent,
+    ProviderObservedBeforeFinalState,
+    FinalStateSavedBeforeTerminal,
 }
 
 impl RuntimeController {
@@ -29,7 +42,12 @@ impl RuntimeController {
         installation_quota: RuntimeControllerQuota,
     ) -> Result<Self, HostControlError> {
         let (store, state) = RuntimeControllerStore::open(root, runtime_id, installation_quota)?;
-        Ok(Self { store, state })
+        Ok(Self {
+            store,
+            state,
+            #[cfg(test)]
+            fault_point: None,
+        })
     }
 
     pub fn validate_imported_environment_registration(
@@ -246,12 +264,13 @@ impl RuntimeController {
             operation_id: operation_id.clone(),
             request_digest: request_digest.clone(),
             request: request.clone(),
-            creation_nonce: None,
         };
         let mut intended = self.state.clone();
         intended.pending = Some(pending);
         self.store.save(&intended)?;
         self.state = intended;
+        #[cfg(test)]
+        self.trip_fault(RuntimeControllerFaultPoint::PendingSavedBeforeIntent)?;
         self.store.append(JournalEvent::Intent {
             operation_id,
             idempotency_key: request.idempotency_key.clone(),
@@ -259,13 +278,6 @@ impl RuntimeController {
         })?;
 
         let result = match request.operation {
-            RuntimeControllerOperation::LaunchRegisteredEnvironment => backend.launch_registered(
-                &profile,
-                recorded
-                    .as_ref()
-                    .expect("admission requires a recorded launch target"),
-                &request,
-            ),
             RuntimeControllerOperation::StopEnvironment => backend.stop_retained(
                 &profile,
                 recorded
@@ -342,29 +354,15 @@ impl RuntimeController {
             .get(&request.environment_id)
             .cloned()
         else {
-            let receipt = RuntimeControllerReceipt {
-                contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-                idempotency_key: request.idempotency_key.clone(),
-                outcome: RuntimeControllerOutcome::Observed,
-                runtime_id: request.runtime_id.clone(),
-                project_id: None,
-                environment_id: request.environment_id.clone(),
-                environment_generation: None,
-                app_server_process_generation: None,
-                running: Some(false),
-                retained_workspace: None,
-                retained_codex_home: None,
-                ownership_fingerprint: None,
-                error_code: None,
-                retryable: None,
-            };
-            receipt.validate()?;
-            return Ok(receipt);
+            return validated_failure(
+                request,
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Registration, false),
+            );
         };
         let Some(profile) = self.state.profiles.get(&recorded.profile_id).cloned() else {
             return validated_failure(
                 request,
-                RuntimeControllerError::new(RuntimeControllerErrorCode::Profile, false),
+                RuntimeControllerError::new(RuntimeControllerErrorCode::Registration, false),
             );
         };
         let observation = match backend.observe(&profile, &request.environment_id, Some(&recorded))
@@ -399,7 +397,7 @@ impl RuntimeController {
             );
         };
         if environment_generation != recorded.environment_generation
-            || require_exact_ownership(&recorded.ownership, &ownership).is_err()
+            || require_exact_ownership(&recorded.ownership, ownership.as_ref()).is_err()
         {
             return validated_failure(
                 request,
@@ -461,11 +459,10 @@ impl RuntimeController {
             .environments
             .get(&request.environment_id)
             .cloned();
-        let profile = if let Some(environment) = &recorded {
-            self.state.profiles.get(&environment.profile_id).cloned()
-        } else {
-            None
-        };
+        let profile = recorded
+            .as_ref()
+            .and_then(|environment| self.state.profiles.get(&environment.profile_id))
+            .cloned();
         let Some(profile) = profile else {
             let code = if self
                 .state
@@ -475,54 +472,17 @@ impl RuntimeController {
             {
                 RuntimeControllerErrorCode::Ownership
             } else {
-                RuntimeControllerErrorCode::Profile
+                RuntimeControllerErrorCode::Registration
             };
             return Err(RuntimeControllerError::new(code, false));
         };
         if request.profile_generation != Some(profile.generation) {
             return Err(RuntimeControllerError::new(
-                RuntimeControllerErrorCode::Profile,
+                RuntimeControllerErrorCode::Registration,
                 false,
-            ));
-        }
-        if request
-            .approved_ref
-            .as_ref()
-            .is_some_and(|value| !profile.allowed_refs.contains(value))
-        {
-            return Err(RuntimeControllerError::new(
-                RuntimeControllerErrorCode::Forbidden,
-                false,
-            ));
-        }
-        if !profile.resource_ceiling.permits(request.resources.as_ref()) {
-            return Err(RuntimeControllerError::new(
-                RuntimeControllerErrorCode::Quota,
-                true,
             ));
         }
         match request.operation {
-            RuntimeControllerOperation::LaunchRegisteredEnvironment => {
-                let environment = recorded.as_ref().ok_or_else(|| {
-                    RuntimeControllerError::new(RuntimeControllerErrorCode::Ownership, false)
-                })?;
-                if &environment.project_id != project_id
-                    || environment.runtime_id != request.runtime_id
-                    || environment.profile_id != profile.profile_id
-                    || environment.profile_generation != profile.generation
-                {
-                    return Err(RuntimeControllerError::new(
-                        RuntimeControllerErrorCode::Conflict,
-                        false,
-                    ));
-                }
-                if !environment.running && !self.running_capacity_available(&profile) {
-                    return Err(RuntimeControllerError::new(
-                        RuntimeControllerErrorCode::Quota,
-                        true,
-                    ));
-                }
-            }
             RuntimeControllerOperation::StopEnvironment
             | RuntimeControllerOperation::RestartEnvironment => {
                 let environment = recorded.as_ref().ok_or_else(|| {
@@ -534,6 +494,12 @@ impl RuntimeController {
                     || environment.profile_generation != profile.generation
                     || request.expected_environment_generation
                         != Some(environment.environment_generation)
+                    || (request.operation == RuntimeControllerOperation::RestartEnvironment
+                        && (environment.environment_generation.checked_add(1).is_none()
+                            || environment
+                                .app_server_process_generation
+                                .checked_add(1)
+                                .is_none()))
                 {
                     return Err(RuntimeControllerError::new(
                         RuntimeControllerErrorCode::Conflict,
@@ -591,11 +557,11 @@ impl RuntimeController {
             .environments
             .get(&pending.request.environment_id)
             .cloned();
-        let Some(profile) = recorded
+        let profile = recorded
             .as_ref()
             .and_then(|environment| self.state.profiles.get(&environment.profile_id))
-            .cloned()
-        else {
+            .cloned();
+        let Some(profile) = profile else {
             return Ok(None);
         };
         if &profile.project_id != project_id {
@@ -606,6 +572,47 @@ impl RuntimeController {
                 Ok(observation) => observation,
                 Err(_) => return Ok(None),
             };
+        let journal_progress = self.store.mutation_progress(&pending)?;
+        // Backends durably record their own mutation intent before reporting a
+        // possibly-mutated failure. An exact pre-mutation observation therefore
+        // means the controller intent survived but no backend intent or effect
+        // did, so replaying this same durable request/idempotency identity is the
+        // only safe way to cross that crash boundary.
+        let observation = if pending.request.operation
+            == RuntimeControllerOperation::RestartEnvironment
+            && journal_progress == MutationJournalProgress::Intent
+            && recorded
+                .as_ref()
+                .is_some_and(|recorded| observation_matches_recorded(recorded, &observation))
+        {
+            let replayed = backend.restart(
+                &profile,
+                recorded
+                    .as_ref()
+                    .expect("matched restart observation has a recorded environment"),
+                &pending.request,
+            );
+            match replayed {
+                Ok(observation) => observation,
+                Err(failure) if failure.may_have_mutated => return Ok(None),
+                Err(RuntimeBackendFailure { retryable, .. }) => {
+                    let receipt = RuntimeControllerReceipt::failed(
+                        &pending.request,
+                        RuntimeControllerError::new(RuntimeControllerErrorCode::Runtime, retryable),
+                    );
+                    return self
+                        .finalize(
+                            receipt,
+                            None,
+                            ProviderDisposition::Failed,
+                            TerminalDisposition::Failed,
+                        )
+                        .map(Some);
+                }
+            }
+        } else {
+            observation
+        };
         match evaluate_mutation(&pending.request, &profile, recorded.as_ref(), observation) {
             Ok((receipt, environment)) => self
                 .finalize(
@@ -645,11 +652,30 @@ impl RuntimeController {
             ));
         }
         let receipt_digest = receipt.digest()?;
-        self.store.append(JournalEvent::ProviderObserved {
-            operation_id: pending.operation_id.clone(),
-            disposition: provider_disposition,
-            receipt_digest: Some(receipt_digest),
-        })?;
+        match self.store.mutation_progress(&pending)? {
+            MutationJournalProgress::Intent => {
+                self.store.append(JournalEvent::ProviderObserved {
+                    operation_id: pending.operation_id.clone(),
+                    disposition: provider_disposition,
+                    receipt_digest: Some(receipt_digest.clone()),
+                })?;
+                #[cfg(test)]
+                self.trip_fault(RuntimeControllerFaultPoint::ProviderObservedBeforeFinalState)?;
+            }
+            MutationJournalProgress::ProviderObserved {
+                disposition,
+                receipt_digest: observed_receipt_digest,
+            } if disposition == provider_disposition
+                && observed_receipt_digest.as_ref() == Some(&receipt_digest) => {}
+            _ => {
+                return Err(HostControlError::new(
+                    crate::host_control::HostControlErrorCode::PartialState,
+                    crate::host_control::ErrorCategory::Internal,
+                    "runtime-controller state and journal disagree",
+                    false,
+                ));
+            }
+        }
         let mut next = self.state.clone();
         if let Some(environment) = environment {
             environment.validate()?;
@@ -666,11 +692,53 @@ impl RuntimeController {
         next.pending = None;
         self.store.save(&next)?;
         self.state = next;
+        #[cfg(test)]
+        self.trip_fault(RuntimeControllerFaultPoint::FinalStateSavedBeforeTerminal)?;
         self.store.append(JournalEvent::Terminal {
             operation_id: pending.operation_id.clone(),
             disposition: terminal_disposition,
         })?;
         Ok(receipt)
+    }
+
+    #[cfg(test)]
+    fn trip_fault(
+        &mut self,
+        fault_point: RuntimeControllerFaultPoint,
+    ) -> Result<(), HostControlError> {
+        if self.fault_point == Some(fault_point) {
+            self.fault_point = None;
+            Err(HostControlError::invalid(
+                "simulated runtime-controller crash boundary",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn observation_matches_recorded(
+    recorded: &RuntimeEnvironmentRecord,
+    observation: &RuntimeEnvironmentObservation,
+) -> bool {
+    match observation {
+        RuntimeEnvironmentObservation::Present {
+            environment_generation,
+            app_server_process_generation,
+            running,
+            retained_workspace,
+            retained_codex_home,
+            ownership,
+            ..
+        } => {
+            *environment_generation == recorded.environment_generation
+                && *app_server_process_generation == recorded.app_server_process_generation
+                && *running == recorded.running
+                && *retained_workspace == recorded.retained_workspace
+                && *retained_codex_home == recorded.retained_codex_home
+                && ownership.as_ref() == &recorded.ownership
+        }
+        RuntimeEnvironmentObservation::Absent => false,
     }
 }
 
@@ -705,12 +773,24 @@ fn evaluate_mutation(
         ));
     }
     match request.operation {
-        RuntimeControllerOperation::LaunchRegisteredEnvironment
-        | RuntimeControllerOperation::StopEnvironment
-        | RuntimeControllerOperation::RestartEnvironment
+        RuntimeControllerOperation::StopEnvironment
             if recorded.is_none_or(|recorded| {
                 environment_generation != recorded.environment_generation
-                    || require_exact_ownership(&recorded.ownership, &ownership).is_err()
+                    || app_server_process_generation != recorded.app_server_process_generation
+                    || require_exact_ownership(&recorded.ownership, ownership.as_ref()).is_err()
+            }) =>
+        {
+            return Err(RuntimeControllerError::new(
+                RuntimeControllerErrorCode::Ownership,
+                false,
+            ));
+        }
+        RuntimeControllerOperation::RestartEnvironment
+            if recorded.is_none_or(|recorded| {
+                recorded.environment_generation.checked_add(1) != Some(environment_generation)
+                    || recorded.app_server_process_generation.checked_add(1)
+                        != Some(app_server_process_generation)
+                    || !restart_successor_ownership_matches(&recorded.ownership, ownership.as_ref())
             }) =>
         {
             return Err(RuntimeControllerError::new(
@@ -721,16 +801,11 @@ fn evaluate_mutation(
         _ => {}
     }
     let outcome = match request.operation {
-        RuntimeControllerOperation::LaunchRegisteredEnvironment
-            if app_server_process_generation > 0
-                && running
-                && retained_workspace
-                && retained_codex_home =>
-        {
-            RuntimeControllerOutcome::Launched
-        }
         RuntimeControllerOperation::StopEnvironment
             if environment_generation == request.expected_environment_generation.unwrap_or(0)
+                && recorded.is_some_and(|recorded| {
+                    app_server_process_generation == recorded.app_server_process_generation
+                })
                 && !running
                 && retained_workspace
                 && retained_codex_home =>
@@ -738,8 +813,14 @@ fn evaluate_mutation(
             RuntimeControllerOutcome::StoppedRetained
         }
         RuntimeControllerOperation::RestartEnvironment
-            if request.expected_environment_generation == Some(environment_generation)
-                && app_server_process_generation > 0
+            if request
+                .expected_environment_generation
+                .and_then(|generation| generation.checked_add(1))
+                == Some(environment_generation)
+                && recorded.is_some_and(|recorded| {
+                    recorded.app_server_process_generation.checked_add(1)
+                        == Some(app_server_process_generation)
+                })
                 && running
                 && retained_workspace
                 && retained_codex_home =>
@@ -764,7 +845,7 @@ fn evaluate_mutation(
         running,
         retained_workspace,
         retained_codex_home,
-        ownership,
+        ownership: *ownership,
     };
     environment
         .validate()
@@ -790,6 +871,13 @@ fn evaluate_mutation(
     Ok((receipt, environment))
 }
 
+fn restart_successor_ownership_matches(
+    recorded: &crate::host_control::OwnershipProof,
+    observed: &crate::host_control::OwnershipProof,
+) -> bool {
+    recorded == observed
+}
+
 fn operation_id(request_digest: &Digest) -> Result<Id, HostControlError> {
     Id::new(format!(
         "rtc-{}",
@@ -808,22 +896,22 @@ fn validated_failure(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeSet, fs};
+    use std::fs;
 
     use super::*;
     use crate::{
         configuration::Digest,
-        host_control::{OwnershipProof, test_support::TestDirectory},
-        runtime_control::RuntimeResourceCeiling,
+        host_control::{Journal, OwnershipProof, test_support::TestDirectory},
     };
 
     #[derive(Default)]
     struct FakeBackend {
         observation: Option<RuntimeEnvironmentObservation>,
-        launches: usize,
+        observes: usize,
         stops: usize,
         restarts: usize,
-        uncertain_launch: bool,
+        definite_restart_failure: bool,
+        uncertain_restart_without_mutation: bool,
         observe_unavailable: bool,
     }
 
@@ -834,6 +922,7 @@ mod tests {
             _environment_id: &Id,
             _recorded: Option<&RuntimeEnvironmentRecord>,
         ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
+            self.observes += 1;
             if self.observe_unavailable {
                 Err(RuntimeBackendFailure {
                     retryable: true,
@@ -844,31 +933,6 @@ mod tests {
                     .observation
                     .clone()
                     .unwrap_or(RuntimeEnvironmentObservation::Absent))
-            }
-        }
-
-        fn launch_registered(
-            &mut self,
-            _profile: &RegisteredEnvironmentProfile,
-            recorded: &RuntimeEnvironmentRecord,
-            _request: &RuntimeControllerRequest,
-        ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
-            self.launches += 1;
-            self.observation = Some(RuntimeEnvironmentObservation::Present {
-                environment_generation: recorded.environment_generation,
-                app_server_process_generation: 1,
-                running: true,
-                retained_workspace: true,
-                retained_codex_home: true,
-                ownership: recorded.ownership.clone(),
-            });
-            if self.uncertain_launch {
-                Err(RuntimeBackendFailure {
-                    retryable: false,
-                    may_have_mutated: true,
-                })
-            } else {
-                Ok(self.observation.clone().unwrap())
             }
         }
 
@@ -885,7 +949,7 @@ mod tests {
                 running: false,
                 retained_workspace: true,
                 retained_codex_home: true,
-                ownership: recorded.ownership.clone(),
+                ownership: Box::new(recorded.ownership.clone()),
             });
             Ok(self.observation.clone().unwrap())
         }
@@ -897,13 +961,28 @@ mod tests {
             _request: &RuntimeControllerRequest,
         ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure> {
             self.restarts += 1;
+            if self.definite_restart_failure {
+                return Err(RuntimeBackendFailure {
+                    retryable: false,
+                    may_have_mutated: false,
+                });
+            }
+            if self.uncertain_restart_without_mutation {
+                return Err(RuntimeBackendFailure {
+                    retryable: true,
+                    may_have_mutated: true,
+                });
+            }
             self.observation = Some(RuntimeEnvironmentObservation::Present {
-                environment_generation: recorded.environment_generation,
-                app_server_process_generation: recorded.app_server_process_generation,
+                environment_generation: recorded.environment_generation.checked_add(1).unwrap(),
+                app_server_process_generation: recorded
+                    .app_server_process_generation
+                    .checked_add(1)
+                    .unwrap(),
                 running: true,
                 retained_workspace: true,
                 retained_codex_home: true,
-                ownership: recorded.ownership.clone(),
+                ownership: Box::new(recorded.ownership.clone()),
             });
             Ok(self.observation.clone().unwrap())
         }
@@ -939,10 +1018,10 @@ mod tests {
             running,
             retained_workspace: true,
             retained_codex_home: true,
-            ownership: OwnershipProof {
+            ownership: Box::new(OwnershipProof {
                 creation_nonce: creation_nonce.clone(),
                 ..ownership(resource)
-            },
+            }),
         }
     }
 
@@ -962,28 +1041,20 @@ mod tests {
             generation: 1,
             backend_kind: id("fake"),
             realization_digest: Digest::of_text("realization"),
-            allowed_refs: BTreeSet::from(["refs/heads/main".to_owned()]),
-            resource_ceiling: RuntimeResourceCeiling {
-                cpus: Some(4.0),
-                memory_bytes: Some(8 * 1024 * 1024 * 1024),
-                gpu_enabled: false,
-            },
             project_quota: quota(),
         }
     }
 
-    fn launch(key: &str) -> RuntimeControllerRequest {
+    fn restart(key: &str) -> RuntimeControllerRequest {
         RuntimeControllerRequest {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            operation: RuntimeControllerOperation::LaunchRegisteredEnvironment,
+            operation: RuntimeControllerOperation::RestartEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
             environment_id: id("env-project-1"),
             profile_generation: Some(1),
-            expected_environment_generation: None,
+            expected_environment_generation: Some(1),
             idempotency_key: id(key),
-            approved_ref: None,
-            resources: None,
             retain_state: None,
         }
     }
@@ -1007,7 +1078,7 @@ mod tests {
                     profile_generation: profile.generation,
                     environment_generation: 1,
                     app_server_process_generation: 1,
-                    running: false,
+                    running: true,
                     retained_workspace: true,
                     retained_codex_home: true,
                     ownership: ownership("env-project-1"),
@@ -1015,6 +1086,23 @@ mod tests {
             )
             .unwrap();
         controller
+    }
+
+    fn journal_events(root: &std::path::Path) -> Vec<JournalEvent> {
+        Journal::open(root.join("controller-journal.jsonl"))
+            .unwrap()
+            .records()
+            .iter()
+            .map(|record| record.event.clone())
+            .collect()
+    }
+
+    fn assert_one_complete_mutation_journal(root: &std::path::Path) {
+        let events = journal_events(root);
+        assert_eq!(events.len(), 3);
+        assert!(matches!(events[0], JournalEvent::Intent { .. }));
+        assert!(matches!(events[1], JournalEvent::ProviderObserved { .. }));
+        assert!(matches!(events[2], JournalEvent::Terminal { .. }));
     }
 
     #[test]
@@ -1045,26 +1133,26 @@ mod tests {
             profile_generation: profile.generation,
             environment_generation: 1,
             app_server_process_generation: 1,
-            running: false,
+            running: true,
             retained_workspace: true,
             retained_codex_home: true,
             ownership: ownership(environment_id),
         }
     }
 
-    fn launch_environment(environment_id: &str, key: &str) -> RuntimeControllerRequest {
-        let mut request = launch(key);
+    fn restart_environment(environment_id: &str, key: &str) -> RuntimeControllerRequest {
+        let mut request = restart(key);
         request.environment_id = id(environment_id);
         request
     }
 
     #[test]
     fn strict_request_shape_rejects_unknown_and_cross_operation_fields() {
-        let mut value = serde_json::to_value(launch("key-1")).unwrap();
+        let mut value = serde_json::to_value(restart("key-1")).unwrap();
         value["command"] = serde_json::json!(["sh"]);
         assert!(serde_json::from_value::<RuntimeControllerRequest>(value).is_err());
 
-        let mut invalid = launch("key-2");
+        let mut invalid = restart("key-2");
         invalid.retain_state = Some(true);
         assert_eq!(
             invalid.validate().unwrap_err().code,
@@ -1073,7 +1161,7 @@ mod tests {
     }
 
     #[test]
-    fn unregistered_environment_cannot_launch_or_create_compute() {
+    fn absent_environment_restart_fails_closed_without_backend_mutation() {
         let directory = TestDirectory::new();
         let mut controller = RuntimeController::open(
             directory.path().join("controller"),
@@ -1083,13 +1171,45 @@ mod tests {
         .unwrap();
         let mut backend = FakeBackend::default();
         let receipt = controller
-            .handle(launch("unregistered"), &mut backend)
+            .handle(restart("unregistered"), &mut backend)
             .unwrap();
         assert_eq!(
             receipt.error_code,
-            Some(RuntimeControllerErrorCode::Profile)
+            Some(RuntimeControllerErrorCode::Registration)
         );
-        assert_eq!(backend.launches, 0);
+        assert_eq!(backend.restarts, 0);
+    }
+
+    #[test]
+    fn absent_environment_observation_fails_closed_without_backend_access() {
+        let directory = TestDirectory::new();
+        let mut controller = RuntimeController::open(
+            directory.path().join("controller"),
+            id("runtime-1"),
+            quota(),
+        )
+        .unwrap();
+        let request = RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: RuntimeControllerOperation::ObserveEnvironment,
+            runtime_id: id("runtime-1"),
+            project_id: None,
+            environment_id: id("unregistered-environment"),
+            profile_generation: None,
+            expected_environment_generation: None,
+            idempotency_key: id("observe-unregistered"),
+            retain_state: None,
+        };
+        let mut backend = FakeBackend::default();
+
+        let receipt = controller.handle(request, &mut backend).unwrap();
+
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Failed);
+        assert_eq!(
+            receipt.error_code,
+            Some(RuntimeControllerErrorCode::Registration)
+        );
+        assert_eq!(backend.observes, 0);
     }
 
     #[test]
@@ -1097,49 +1217,43 @@ mod tests {
         let directory = TestDirectory::new();
         let mut controller = controller(&directory);
         let mut backend = FakeBackend::default();
-        let request = launch("key-1");
+        let request = restart("key-1");
         let first = controller.handle(request.clone(), &mut backend).unwrap();
         let repeated = controller.handle(request, &mut backend).unwrap();
         assert_eq!(first, repeated);
-        assert_eq!(backend.launches, 1);
+        assert_eq!(backend.restarts, 1);
 
-        let mut changed = launch("key-1");
+        let mut changed = restart("key-1");
         changed.profile_generation = Some(2);
         let conflict = controller.handle(changed, &mut backend).unwrap();
         assert_eq!(
             conflict.error_code,
             Some(RuntimeControllerErrorCode::Conflict)
         );
-        assert_eq!(backend.launches, 1);
+        assert_eq!(backend.restarts, 1);
     }
 
     #[test]
-    fn only_the_exact_imported_environment_can_launch() {
+    fn only_the_exact_imported_environment_can_restart() {
         let directory = TestDirectory::new();
         let mut controller = controller(&directory);
         let mut backend = FakeBackend::default();
 
-        let mut stale = launch("stale-profile");
+        let mut stale = restart("stale-profile");
         stale.profile_generation = Some(2);
         assert_eq!(
             controller.handle(stale, &mut backend).unwrap().error_code,
-            Some(RuntimeControllerErrorCode::Profile)
+            Some(RuntimeControllerErrorCode::Registration)
         );
 
-        let mut forbidden_ref = launch("forbidden-ref");
-        forbidden_ref.approved_ref = Some("refs/heads/main".to_owned());
-        assert_eq!(
-            forbidden_ref.validate().unwrap_err().code,
-            RuntimeControllerErrorCode::Forbidden
-        );
-        let mut another = launch("another-environment");
+        let mut another = restart("another-environment");
         another.environment_id = id("environment-2");
         assert!(another.validate().is_ok());
         assert_eq!(
             controller.handle(another, &mut backend).unwrap().error_code,
             Some(RuntimeControllerErrorCode::Ownership)
         );
-        assert_eq!(backend.launches, 0);
+        assert_eq!(backend.restarts, 0);
     }
 
     #[test]
@@ -1203,32 +1317,31 @@ mod tests {
         assert_eq!(
             controller
                 .handle(
-                    launch_environment("environment-1", "launch-environment-1"),
+                    restart_environment("environment-1", "restart-environment-1"),
                     &mut backend,
                 )
                 .unwrap()
                 .outcome,
-            RuntimeControllerOutcome::Launched
+            RuntimeControllerOutcome::Restarted
         );
         assert_eq!(
             controller
                 .handle(
-                    launch_environment("environment-2", "launch-environment-2"),
+                    restart_environment("environment-2", "restart-environment-2"),
                     &mut backend,
                 )
                 .unwrap()
                 .outcome,
-            RuntimeControllerOutcome::Launched
+            RuntimeControllerOutcome::Restarted
         );
-        assert_eq!(backend.launches, 2);
+        assert_eq!(backend.restarts, 2);
     }
 
     #[test]
-    fn retained_stop_and_restart_are_generation_fenced() {
+    fn retained_stop_and_restart_have_exact_generation_transitions() {
         let directory = TestDirectory::new();
         let mut controller = controller(&directory);
         let mut backend = FakeBackend::default();
-        controller.handle(launch("launch-1"), &mut backend).unwrap();
 
         let stop = RuntimeControllerRequest {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
@@ -1239,67 +1352,198 @@ mod tests {
             profile_generation: Some(1),
             expected_environment_generation: Some(1),
             idempotency_key: id("stop-1"),
-            approved_ref: None,
-            resources: None,
             retain_state: Some(true),
         };
         let stopped = controller.handle(stop, &mut backend).unwrap();
         assert_eq!(stopped.outcome, RuntimeControllerOutcome::StoppedRetained);
+        assert_eq!(stopped.environment_generation, Some(1));
+        assert_eq!(stopped.app_server_process_generation, Some(1));
 
-        let restart = RuntimeControllerRequest {
-            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            operation: RuntimeControllerOperation::RestartEnvironment,
-            runtime_id: id("runtime-1"),
-            project_id: Some(id("project-1")),
-            environment_id: id("env-project-1"),
-            profile_generation: Some(1),
-            expected_environment_generation: Some(1),
-            idempotency_key: id("restart-1"),
-            approved_ref: None,
-            resources: None,
-            retain_state: None,
-        };
-        let restarted = controller.handle(restart, &mut backend).unwrap();
+        let restarted = controller
+            .handle(restart("restart-1"), &mut backend)
+            .unwrap();
         assert_eq!(restarted.outcome, RuntimeControllerOutcome::Restarted);
-        assert_eq!(restarted.environment_generation, Some(1));
+        assert_eq!(restarted.environment_generation, Some(2));
+        assert_eq!(restarted.app_server_process_generation, Some(2));
     }
 
     #[test]
-    fn uncertain_launch_reconciles_after_restart_without_replay() {
+    fn restart_reconciliation_replays_only_an_unchanged_pre_intent_state() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("controller");
+        let mut controller = controller(&directory);
+        let mut backend = FakeBackend::default();
+        let restart = restart("restart-unchanged");
+        backend.uncertain_restart_without_mutation = true;
+        backend.observe_unavailable = true;
+        let uncertain = controller.handle(restart.clone(), &mut backend).unwrap();
+        assert_eq!(
+            uncertain.error_code,
+            Some(RuntimeControllerErrorCode::Uncertain)
+        );
+        assert_eq!(backend.restarts, 1);
+        drop(controller);
+
+        backend.observe_unavailable = false;
+        backend.uncertain_restart_without_mutation = false;
+        backend.observation = Some(present(1, true, "env-project-1"));
+        let mut recovered = RuntimeController::open(root, id("runtime-1"), quota()).unwrap();
+        let restarted = recovered.handle(restart.clone(), &mut backend).unwrap();
+        assert_eq!(restarted.outcome, RuntimeControllerOutcome::Restarted);
+        assert_eq!(restarted.environment_generation, Some(2));
+        assert_eq!(backend.restarts, 2);
+        assert_eq!(recovered.handle(restart, &mut backend).unwrap(), restarted);
+        assert_eq!(backend.restarts, 2);
+        assert_eq!(
+            recovered
+                .environment(&id("env-project-1"))
+                .unwrap()
+                .environment_generation,
+            2
+        );
+    }
+
+    #[test]
+    fn reopen_repairs_intent_missing_after_pending_state_publish() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("controller");
+        let mut controller = controller(&directory);
+        controller.fault_point = Some(RuntimeControllerFaultPoint::PendingSavedBeforeIntent);
+        let request = restart("crash-before-intent");
+        let mut backend = FakeBackend::default();
+
+        assert!(controller.handle(request.clone(), &mut backend).is_err());
+        assert_eq!(backend.restarts, 0);
+        drop(controller);
+
+        let mut recovered = RuntimeController::open(&root, id("runtime-1"), quota()).unwrap();
+        let receipt = recovered.handle(request.clone(), &mut backend).unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Failed);
+        assert_eq!(backend.restarts, 0);
+        assert_eq!(recovered.handle(request, &mut backend).unwrap(), receipt);
+        drop(recovered);
+
+        assert_one_complete_mutation_journal(&root);
+    }
+
+    #[test]
+    fn reopen_does_not_duplicate_or_replay_a_durable_provider_observation() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("controller");
+        let mut controller = controller(&directory);
+        controller.fault_point =
+            Some(RuntimeControllerFaultPoint::ProviderObservedBeforeFinalState);
+        let request = restart("crash-after-provider-observed");
+        let mut backend = FakeBackend::default();
+
+        assert!(controller.handle(request.clone(), &mut backend).is_err());
+        assert_eq!(backend.restarts, 1);
+        drop(controller);
+
+        let mut recovered = RuntimeController::open(&root, id("runtime-1"), quota()).unwrap();
+        let receipt = recovered.handle(request.clone(), &mut backend).unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Restarted);
+        assert_eq!(backend.restarts, 1);
+        assert_eq!(recovered.handle(request, &mut backend).unwrap(), receipt);
+        drop(recovered);
+
+        assert_one_complete_mutation_journal(&root);
+    }
+
+    #[test]
+    fn unreconstructable_provider_receipt_fails_closed_after_reopen() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("controller");
+        let mut controller = controller(&directory);
+        controller.fault_point =
+            Some(RuntimeControllerFaultPoint::ProviderObservedBeforeFinalState);
+        let request = restart("crash-after-failed-provider-observation");
+        let mut backend = FakeBackend {
+            definite_restart_failure: true,
+            ..FakeBackend::default()
+        };
+
+        assert!(controller.handle(request.clone(), &mut backend).is_err());
+        assert_eq!(backend.restarts, 1);
+        drop(controller);
+
+        backend.definite_restart_failure = false;
+        let mut recovered = RuntimeController::open(&root, id("runtime-1"), quota()).unwrap();
+        let error = recovered.handle(request, &mut backend).unwrap_err();
+        assert_eq!(
+            error.code,
+            crate::host_control::HostControlErrorCode::PartialState
+        );
+        assert_eq!(backend.restarts, 1);
+        drop(recovered);
+
+        let events = journal_events(&root);
+        assert_eq!(events.len(), 2);
+        assert!(matches!(events[0], JournalEvent::Intent { .. }));
+        assert!(matches!(events[1], JournalEvent::ProviderObserved { .. }));
+    }
+
+    #[test]
+    fn reopen_repairs_terminal_missing_after_final_state_publish() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("controller");
+        let mut controller = controller(&directory);
+        controller.fault_point = Some(RuntimeControllerFaultPoint::FinalStateSavedBeforeTerminal);
+        let request = restart("crash-before-terminal");
+        let mut backend = FakeBackend::default();
+
+        assert!(controller.handle(request.clone(), &mut backend).is_err());
+        assert_eq!(backend.restarts, 1);
+        drop(controller);
+
+        let mut recovered = RuntimeController::open(&root, id("runtime-1"), quota()).unwrap();
+        let receipt = recovered.handle(request.clone(), &mut backend).unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Restarted);
+        assert_eq!(backend.restarts, 1);
+        assert_eq!(recovered.handle(request, &mut backend).unwrap(), receipt);
+        drop(recovered);
+
+        assert_one_complete_mutation_journal(&root);
+    }
+
+    #[test]
+    fn uncertain_restart_reconciles_after_reopen_without_duplicate_effect() {
         let directory = TestDirectory::new();
         let root = directory.path().join("controller");
         let mut controller = controller(&directory);
         let mut backend = FakeBackend {
-            uncertain_launch: true,
+            uncertain_restart_without_mutation: true,
             observe_unavailable: true,
             ..FakeBackend::default()
         };
-        let request = launch("uncertain-1");
+        let request = restart("uncertain-1");
         let uncertain = controller.handle(request.clone(), &mut backend).unwrap();
         assert_eq!(
             uncertain.error_code,
             Some(RuntimeControllerErrorCode::Uncertain)
         );
-        assert_eq!(backend.launches, 1);
+        assert_eq!(backend.restarts, 1);
         drop(controller);
 
         backend.observe_unavailable = false;
+        backend.uncertain_restart_without_mutation = false;
+        backend.observation = Some(present(1, true, "env-project-1"));
         let mut recovered = RuntimeController::open(root, id("runtime-1"), quota()).unwrap();
         let receipt = recovered.handle(request, &mut backend).unwrap();
-        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Launched);
-        assert_eq!(backend.launches, 1);
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Restarted);
+        assert_eq!(backend.restarts, 2);
     }
 
     #[test]
-    fn foreign_observation_never_resolves_a_pending_launch() {
+    fn foreign_observation_never_resolves_a_pending_restart() {
         let directory = TestDirectory::new();
         let mut controller = controller(&directory);
         let mut backend = FakeBackend {
-            uncertain_launch: true,
+            uncertain_restart_without_mutation: true,
             observe_unavailable: true,
             ..FakeBackend::default()
         };
-        let request = launch("foreign-1");
+        let request = restart("foreign-1");
         controller.handle(request.clone(), &mut backend).unwrap();
         backend.observe_unavailable = false;
         backend.observation = Some(present(1, true, "foreign-compute"));
@@ -1316,7 +1560,7 @@ mod tests {
                 .ownership,
             ownership("env-project-1")
         );
-        assert_eq!(backend.launches, 1);
+        assert_eq!(backend.restarts, 1);
     }
 
     #[test]
@@ -1330,28 +1574,5 @@ mod tests {
         fs::write(root.join("controller-state.json.new"), b"partial").unwrap();
         let recovered = RuntimeController::open(root, id("runtime-1"), quota()).unwrap();
         assert!(recovered.profile(&id("profile-1")).is_some());
-    }
-
-    #[test]
-    fn existing_project_keyed_profile_state_is_normalized_without_data_loss() {
-        let directory = TestDirectory::new();
-        let root = directory.path().join("controller");
-        let controller = controller(&directory);
-        drop(controller);
-
-        let state_path = root.join("controller-state.json");
-        let mut state: serde_json::Value =
-            serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
-        let profiles = state["profiles"].as_object_mut().unwrap();
-        let stored = profiles.remove("profile-1").unwrap();
-        profiles.insert("project-1".to_owned(), stored);
-        fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
-
-        let recovered = RuntimeController::open(root, id("runtime-1"), quota()).unwrap();
-        assert!(recovered.profile(&id("profile-1")).is_some());
-        drop(recovered);
-        let normalized: serde_json::Value =
-            serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
-        assert!(normalized["profiles"].get("profile-1").is_some());
     }
 }

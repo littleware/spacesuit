@@ -18,7 +18,7 @@ pub use contract::{
     DockerNetworkedWorkspace, DockerPrivateEngineAccess, DockerPrivateEnginePlan,
     DockerPrivateEngineRequest, DockerPrivateEngineResources,
     DockerPrivateEngineRuntimeRequirements, DockerProduct, DockerProjectionEnvironmentRecord,
-    DockerProjectionMountRecord, DockerResourceSet, DockerRuntimeIdentity,
+    DockerProjectionMountRecord, DockerRadioSshEndpoint, DockerResourceSet, DockerRuntimeIdentity,
     DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
     EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejection,
     FoundationRejectionCode, NetworkAdmissionEvidence, RemoveWorkspaceRequest,
@@ -32,7 +32,7 @@ pub use provider::{
 pub use radio_system::{DockerRadioHubStatus, DockerRadioSystem};
 pub use runtime_control::{
     DOCKER_RUNTIME_BACKEND_KIND, DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,
-    DockerControllerAdminResponse, DockerEnvironmentReadinessRegistration, DockerRuntimeBackend,
+    DockerControllerAdminResponse, DockerEnvironmentReadinessRegistration,
     DockerRuntimeControllerService, DockerRuntimeRealization,
 };
 pub use tunnel::{REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, run_native_remote_client};

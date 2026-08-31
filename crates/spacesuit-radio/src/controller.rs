@@ -19,10 +19,10 @@ use crate::{
     NewDriverThreadBinding, NotificationHint, OutboundAttachment, OutboundPresentation,
     PROGRESS_POST_MINIMUM_INTERVAL_SECONDS, ProviderAcknowledgement, ProviderAttachmentIntent,
     ProviderDeliveryReceipt, ProviderInboundEnvelope, ProviderInteractiveQuestion,
-    ProviderOutboundEnvelope, ProviderQuestionResponseMode, ProviderWatermark,
-    QuestionResponseMode, RadioBinding, RadioCore, RadioError, RadioErrorCode, RadioId,
-    RadioStateStore, RadioTimestamp, ResultArtifactSource, SpoolRecordIdentity, SpoolScope,
-    ThreadLifecycle, TurnTarget, WriterLease,
+    ProviderModelOption, ProviderModelServiceTier, ProviderOutboundEnvelope,
+    ProviderQuestionResponseMode, ProviderWatermark, QuestionResponseMode, RadioBinding, RadioCore,
+    RadioError, RadioErrorCode, RadioId, RadioStateStore, RadioTimestamp, ResultArtifactSource,
+    SpoolRecordIdentity, SpoolScope, ThreadLifecycle, TurnTarget,
 };
 
 pub trait CodexDriverPort {
@@ -275,6 +275,11 @@ impl<D: CodexDriverPort> RadioController<D> {
         })
     }
 
+    #[cfg(unix)]
+    pub(crate) const fn driver(&self) -> &D {
+        &self.driver
+    }
+
     pub fn restore(
         state_store: RadioStateStore,
         spool: crate::EncryptedSpool,
@@ -454,6 +459,29 @@ impl<D: CodexDriverPort> RadioController<D> {
         &self.core
     }
 
+    #[cfg(any(unix, test))]
+    pub(crate) fn acknowledge_thread_fork_projection(
+        &mut self,
+        source_thread_ref: &crate::OpaqueRef,
+        fork_thread_ref: &crate::OpaqueRef,
+        fork_thread_generation: u64,
+    ) -> Result<bool, RadioError> {
+        let changed = self.core.acknowledge_thread_fork_projection(
+            source_thread_ref,
+            fork_thread_ref,
+            fork_thread_generation,
+        )?;
+        if !changed {
+            return Ok(false);
+        }
+        if let Err(error) = self.state_store.write(&self.core) {
+            self.core
+                .apply_thread_fork(fork_thread_ref.clone(), fork_thread_generation)?;
+            return Err(error);
+        }
+        Ok(true)
+    }
+
     pub fn set_statusline(&mut self, statusline: Option<BoundedText>) {
         self.statusline = statusline;
     }
@@ -531,7 +559,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             return Ok(false);
         };
         let target = TurnTarget::new(active.turn_ref.clone(), active.turn_generation)?;
-        let fence = active.controller_fence.to_string();
+        let fence = active.radio_fence.to_string();
         let command_id = stable_id(
             "panic-command",
             &[active.job_id.as_str(), active.turn_ref.as_str(), &fence],
@@ -1335,7 +1363,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                             .binding()
                             .target
                             .app_server_process_generation,
-                        controller_fence: self.core.binding().lease.fence,
+                        radio_fence: self.core.binding().radio_fence,
                     },
                 )?;
                 let steer_source = crate::OpaqueRef::new(format!(
@@ -1544,8 +1572,28 @@ impl<D: CodexDriverPort> RadioController<D> {
                 self.core
                     .complete_driver_command(&command_job.job_id, true)?;
                 output = Some((
-                    OutboundPresentation::Status {
+                    OutboundPresentation::ModelCatalog {
                         text: model_catalog_text(models)?,
+                        models: models
+                            .iter()
+                            .map(|model| ProviderModelOption {
+                                model_id: model.model_id.clone(),
+                                display_name: model.display_name.clone(),
+                                efforts: model.efforts.clone(),
+                                default_effort: model.default_effort.clone(),
+                                service_tiers: model
+                                    .service_tiers
+                                    .iter()
+                                    .map(|tier| ProviderModelServiceTier {
+                                        tier_id: tier.tier_id.clone(),
+                                        name: tier.name.clone(),
+                                        description: tier.description.clone(),
+                                    })
+                                    .collect(),
+                                default_service_tier: model.default_service_tier.clone(),
+                                is_default: model.is_default,
+                            })
+                            .collect(),
                     },
                     NotificationHint::None,
                     "model-catalog",
@@ -1942,11 +1990,8 @@ impl<D: CodexDriverPort> RadioController<D> {
             return Ok(DriverBinding::Route(self.driver.route_binding().clone()));
         }
         let binding = self.core.binding();
-        let lease = WriterLease::radio(
-            stable_id("lease", &[binding.binding_id.as_str()])?,
-            binding.lease.fence,
-        )?;
-        let new = NewDriverThreadBinding::new(self.driver.route_binding().clone(), lease)?;
+        let new =
+            NewDriverThreadBinding::new(self.driver.route_binding().clone(), binding.radio_fence)?;
         match (&binding.codex_thread_ref, command) {
             (_, DriverCommand::StartTurn { .. }) => Ok(DriverBinding::New(new)),
             (Some(thread_ref), _) => Ok(DriverBinding::Existing(
@@ -2335,6 +2380,7 @@ fn model_catalog_text(models: &[DriverModelOption]) -> Result<BoundedText, Radio
     let mut text = format!("Available Codex models ({}):", models.len());
     let full_body_limit = MAX_TEXT_CHARACTERS - TRUNCATION_NOTICE.chars().count();
     for model in models {
+        let default_model = if model.is_default { " (default)" } else { "" };
         let efforts = model
             .efforts
             .iter()
@@ -2347,8 +2393,30 @@ fn model_catalog_text(models: &[DriverModelOption]) -> Result<BoundedText, Radio
             })
             .collect::<Vec<_>>()
             .join(", ");
+        let service_tiers = if model.service_tiers.is_empty() {
+            "none".to_owned()
+        } else {
+            model
+                .service_tiers
+                .iter()
+                .map(|tier| {
+                    let default = if model.default_service_tier.as_ref() == Some(&tier.tier_id) {
+                        " (default)"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{} [{}]{default}: {}",
+                        tier.name.as_str(),
+                        tier.tier_id,
+                        tier.description.as_str()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         let line = format!(
-            "\n- {} — {} | efforts: {efforts}",
+            "\n- {} — {}{default_model} | efforts: {efforts} | service tiers: {service_tiers}",
             model.model_id,
             model.display_name.as_str()
         );
@@ -2390,15 +2458,15 @@ mod tests {
     use super::{CodexDriverPort, RadioController, model_catalog_text};
     use crate::{
         AcknowledgementDisposition, ActionKind, ActionSource, BoundedText, ContentKeyStore,
-        ControllerLease, ControllerRole, DeliveryState, DriverBinding, DriverCommand,
-        DriverCommandEnvelope, DriverControlState, DriverEvent, DriverEventEnvelope,
-        DriverModelOption, DriverOperationState, DriverPreflightRejection, DriverRouteBinding,
-        DriverTerminalOutcome, DriverThreadOperation, EncryptedSpool, InboundAction, JobState,
-        LocalBindingTarget, NotificationHint, OpaqueRef, OutboundAttachment, OutboundPresentation,
+        DeliveryState, DriverBinding, DriverCommand, DriverCommandEnvelope, DriverControlState,
+        DriverEvent, DriverEventEnvelope, DriverModelOption, DriverModelServiceTier,
+        DriverOperationState, DriverPreflightRejection, DriverRouteBinding, DriverTerminalOutcome,
+        DriverThreadOperation, EncryptedSpool, InboundAction, JobState, LocalBindingTarget,
+        NotificationHint, OpaqueRef, OutboundAttachment, OutboundPresentation,
         ProviderConversation, ProviderDeliveryReceipt, ProviderIdentity, ProviderInboundEnvelope,
-        ProviderOutboundEnvelope, RadioBinding, RadioError, RadioErrorCode, RadioId, RadioJob,
-        RadioStateStore, RadioTimestamp, RemotePrincipal, ResultArtifactSource, SpoolScope,
-        ThreadLifecycle, TurnTarget,
+        ProviderOutboundEnvelope, RadioBinding, RadioError, RadioErrorCode, RadioFence, RadioId,
+        RadioJob, RadioStateStore, RadioTimestamp, RemotePrincipal, ResultArtifactSource,
+        SpoolScope, ThreadLifecycle, TurnTarget,
     };
 
     #[test]
@@ -2411,12 +2479,19 @@ mod tests {
                 RadioId::new("high").unwrap(),
             ],
             default_effort: Some(RadioId::new("medium").unwrap()),
+            service_tiers: vec![DriverModelServiceTier {
+                tier_id: RadioId::new("priority").unwrap(),
+                name: BoundedText::new("Fast").unwrap(),
+                description: BoundedText::new("Fastest inference").unwrap(),
+            }],
+            default_service_tier: Some(RadioId::new("priority").unwrap()),
+            is_default: true,
         }])
         .unwrap();
 
         assert_eq!(
             text.as_str(),
-            "Available Codex models (1):\n- gpt-5.6-sol — GPT-5.6 Sol | efforts: medium (default), high"
+            "Available Codex models (1):\n- gpt-5.6-sol — GPT-5.6 Sol (default) | efforts: medium (default), high | service tiers: Fast [priority] (default): Fastest inference"
         );
     }
 
@@ -2427,6 +2502,9 @@ mod tests {
             display_name: BoundedText::new("x".repeat(super::MAX_TEXT_CHARACTERS)).unwrap(),
             efforts: vec![RadioId::new("medium").unwrap()],
             default_effort: Some(RadioId::new("medium").unwrap()),
+            service_tiers: Vec::new(),
+            default_service_tier: None,
+            is_default: false,
         }])
         .unwrap();
 
@@ -2937,7 +3015,7 @@ mod tests {
                 driver_compatibility_key: Digest::of_text("compatibility"),
             },
             None,
-            ControllerLease::new(ControllerRole::Radio, 1).unwrap(),
+            RadioFence::new(1).unwrap(),
         )
         .unwrap()
     }
@@ -3025,6 +3103,18 @@ mod tests {
         .unwrap();
 
         for (action, expected) in [
+            (
+                InboundAction::message(
+                    Some(BoundedText::new("continue the exact thread").unwrap()),
+                    vec![],
+                )
+                .unwrap(),
+                DriverCommand::resume(
+                    Some(BoundedText::new("continue the exact thread").unwrap()),
+                    vec![],
+                )
+                .unwrap(),
+            ),
             (InboundAction::ForkThread, DriverCommand::ForkThread),
             (InboundAction::ArchiveThread, DriverCommand::ArchiveThread),
             (InboundAction::DeleteThread, DriverCommand::DeleteThread),
@@ -3065,7 +3155,7 @@ mod tests {
     }
 
     #[test]
-    fn applied_fork_switches_the_same_attachment_to_the_new_thread() {
+    fn applied_fork_preserves_the_source_attachment_for_a_new_provider_root() {
         let root = TestRoot::new();
         let keys = MemoryKeyStore::new();
         let mut binding = binding();
@@ -3094,7 +3184,7 @@ mod tests {
         let fork = opaque("codex-fork-thread-reference-0001");
         assert_eq!(
             controller.core().binding().codex_thread_ref.as_ref(),
-            Some(&fork)
+            binding.codex_thread_ref.as_ref()
         );
         assert_eq!(controller.core().thread_generation(), 1);
 
@@ -3103,13 +3193,36 @@ mod tests {
             .read()
             .unwrap()
             .unwrap();
-        assert_eq!(restored.binding().codex_thread_ref.as_ref(), Some(&fork));
+        assert_eq!(
+            restored.binding().codex_thread_ref.as_ref(),
+            binding.codex_thread_ref.as_ref()
+        );
         assert_eq!(
             restored.last_thread_fork(),
             Some((
                 &opaque("codex-thread-reference-0001"),
                 &opaque("codex-fork-thread-reference-0001")
             ))
+        );
+
+        assert!(
+            controller
+                .acknowledge_thread_fork_projection(
+                    &opaque("codex-thread-reference-0001"),
+                    &fork,
+                    1,
+                )
+                .unwrap()
+        );
+        let acknowledged = RadioStateStore::open(&state_path)
+            .unwrap()
+            .read()
+            .unwrap()
+            .unwrap();
+        assert!(acknowledged.last_thread_fork().is_none());
+        assert_eq!(
+            acknowledged.binding().codex_thread_ref.as_ref(),
+            binding.codex_thread_ref.as_ref()
         );
     }
 
@@ -3513,7 +3626,7 @@ mod tests {
     }
 
     #[test]
-    fn queued_continuation_runs_on_the_fork_after_its_result_is_applied() {
+    fn queued_source_continuation_stays_on_the_source_after_a_fork() {
         let root = TestRoot::new();
         let keys = MemoryKeyStore::new();
         let mut binding = binding();
@@ -3538,7 +3651,7 @@ mod tests {
                     &binding,
                     "continuation-after-fork",
                     InboundAction::message(
-                        Some(BoundedText::new("continue in the fork").unwrap()),
+                        Some(BoundedText::new("continue in the source").unwrap()),
                         Vec::new(),
                     )
                     .unwrap(),
@@ -3555,7 +3668,11 @@ mod tests {
         let fork_thread = opaque("codex-fork-thread-reference-0001");
         assert_eq!(
             controller.core().binding().codex_thread_ref.as_ref(),
-            Some(&fork_thread)
+            binding.codex_thread_ref.as_ref()
+        );
+        assert_eq!(
+            controller.core().last_thread_fork(),
+            Some((binding.codex_thread_ref.as_ref().unwrap(), &fork_thread))
         );
         assert_eq!(
             controller
@@ -3578,7 +3695,7 @@ mod tests {
         assert!(controller.core().active_turn().is_some());
         assert_eq!(
             controller.core().binding().codex_thread_ref.as_ref(),
-            Some(&fork_thread)
+            binding.codex_thread_ref.as_ref()
         );
     }
 
@@ -4041,7 +4158,7 @@ mod tests {
             .unwrap();
         let original_thread = controller.core().binding().codex_thread_ref.clone();
         let original_thread_generation = controller.core().thread_generation();
-        let original_fence = controller.core().binding().lease.fence;
+        let original_fence = controller.core().binding().radio_fence;
         let original_command = controller
             .core()
             .job(&id("job-1"))
@@ -4093,7 +4210,7 @@ mod tests {
             restored.core().thread_generation(),
             original_thread_generation
         );
-        assert_eq!(restored.core().binding().lease.fence, original_fence);
+        assert_eq!(restored.core().binding().radio_fence, original_fence);
         assert_eq!(restored.core().binding().target.environment_generation, 2);
         assert_eq!(
             restored

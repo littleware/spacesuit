@@ -9,12 +9,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     configuration::Digest,
-    host_control::{HostControlError, Id, Journal, JournalEvent},
+    host_control::{
+        ErrorCategory, HostControlError, HostControlErrorCode, Id, Journal, JournalEvent,
+        ProviderDisposition, TerminalDisposition,
+    },
 };
 
 use super::{
-    RegisteredEnvironmentProfile, RuntimeControllerQuota, RuntimeControllerReceipt,
-    RuntimeControllerRequest, RuntimeEnvironmentRecord,
+    RegisteredEnvironmentProfile, RuntimeControllerOutcome, RuntimeControllerQuota,
+    RuntimeControllerReceipt, RuntimeControllerRequest, RuntimeEnvironmentRecord,
     contract::RUNTIME_CONTROLLER_CONTRACT_VERSION,
 };
 
@@ -39,8 +42,17 @@ pub(crate) struct PendingMutation {
     pub operation_id: Id,
     pub request_digest: Digest,
     pub request: RuntimeControllerRequest,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub creation_nonce: Option<Id>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum MutationJournalProgress {
+    Absent,
+    Intent,
+    ProviderObserved {
+        disposition: ProviderDisposition,
+        receipt_digest: Option<Digest>,
+    },
+    Terminal,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -169,7 +181,6 @@ impl DurableControllerState {
             if !pending.request.is_mutation()
                 || pending.request.runtime_id != self.runtime_id
                 || pending.request.digest()? != pending.request_digest
-                || pending.creation_nonce.is_some()
             {
                 return Err(HostControlError::invalid(
                     "runtime-controller pending intent is inconsistent",
@@ -185,36 +196,6 @@ impl DurableControllerState {
 
     pub fn has_capacity_for_profile(&self, profile_id: &Id) -> bool {
         self.profiles.contains_key(profile_id) || self.profiles.len() < MAX_PROFILES
-    }
-
-    fn normalize_profile_keys(&mut self) -> Result<bool, HostControlError> {
-        if self
-            .profiles
-            .iter()
-            .all(|(key, profile)| key == &profile.profile_id)
-        {
-            return Ok(false);
-        }
-
-        let profiles = std::mem::take(&mut self.profiles);
-        let mut normalized = BTreeMap::new();
-        for (key, profile) in profiles {
-            if key != profile.project_id && key != profile.profile_id {
-                return Err(HostControlError::invalid(
-                    "runtime-controller profile key is neither its legacy project identity nor its profile identity",
-                ));
-            }
-            if normalized
-                .insert(profile.profile_id.clone(), profile)
-                .is_some()
-            {
-                return Err(HostControlError::invalid(
-                    "runtime-controller profile identity is duplicated",
-                ));
-            }
-        }
-        self.profiles = normalized;
-        Ok(true)
     }
 }
 
@@ -259,12 +240,11 @@ impl RuntimeControllerStore {
 
         let state_path = root.join("controller-state.json");
         recover_replace(&state_path)?;
-        let mut state = if state_path.exists() {
+        let state = if state_path.exists() {
             read_state(&state_path)?
         } else {
             DurableControllerState::new(runtime_id.clone(), installation_quota)
         };
-        let normalized_profile_keys = state.normalize_profile_keys()?;
         state.validate()?;
         if state.runtime_id != runtime_id || state.installation_quota != installation_quota {
             return Err(HostControlError::invalid(
@@ -280,15 +260,13 @@ impl RuntimeControllerStore {
                 "runtime-controller journal exceeds its record bound",
             ));
         }
-        let store = Self {
+        let mut store = Self {
             root,
             state_path,
             journal,
             _lock: lock,
         };
-        if normalized_profile_keys {
-            store.save(&state)?;
-        }
+        store.reconcile_journal(&state)?;
         Ok((store, state))
     }
 
@@ -359,6 +337,202 @@ impl RuntimeControllerStore {
         }
         Ok(())
     }
+
+    pub fn mutation_progress(
+        &self,
+        pending: &PendingMutation,
+    ) -> Result<MutationJournalProgress, HostControlError> {
+        let mut progress = MutationJournalProgress::Absent;
+        let mut last_matching_index = None;
+        for (index, record) in self.journal.records().iter().enumerate() {
+            let event_operation_id = match &record.event {
+                JournalEvent::Intent { operation_id, .. }
+                | JournalEvent::ProviderObserved { operation_id, .. }
+                | JournalEvent::AdmissionNonceConsumed { operation_id, .. }
+                | JournalEvent::Terminal { operation_id, .. } => operation_id,
+            };
+            if event_operation_id != &pending.operation_id {
+                continue;
+            }
+            last_matching_index = Some(index);
+            progress = match (&progress, &record.event) {
+                (
+                    MutationJournalProgress::Absent,
+                    JournalEvent::Intent {
+                        idempotency_key,
+                        intent_digest,
+                        ..
+                    },
+                ) if idempotency_key == &pending.request.idempotency_key
+                    && intent_digest == &pending.request_digest =>
+                {
+                    MutationJournalProgress::Intent
+                }
+                (
+                    MutationJournalProgress::Intent,
+                    JournalEvent::ProviderObserved {
+                        disposition,
+                        receipt_digest,
+                        ..
+                    },
+                ) => MutationJournalProgress::ProviderObserved {
+                    disposition: *disposition,
+                    receipt_digest: receipt_digest.clone(),
+                },
+                (
+                    MutationJournalProgress::ProviderObserved { .. },
+                    JournalEvent::Terminal { .. },
+                ) => MutationJournalProgress::Terminal,
+                _ => return Err(journal_state_mismatch()),
+            };
+        }
+        if !matches!(
+            progress,
+            MutationJournalProgress::Absent | MutationJournalProgress::Terminal
+        ) && last_matching_index != self.journal.records().len().checked_sub(1)
+        {
+            return Err(journal_state_mismatch());
+        }
+        Ok(progress)
+    }
+
+    fn reconcile_journal(
+        &mut self,
+        state: &DurableControllerState,
+    ) -> Result<(), HostControlError> {
+        if let Some(pending) = &state.pending {
+            return match self.mutation_progress(pending)? {
+                MutationJournalProgress::Absent => {
+                    if self.journal.records().last().is_some_and(|record| {
+                        !matches!(record.event, JournalEvent::Terminal { .. })
+                    }) {
+                        return Err(journal_state_mismatch());
+                    }
+                    self.append(JournalEvent::Intent {
+                        operation_id: pending.operation_id.clone(),
+                        idempotency_key: pending.request.idempotency_key.clone(),
+                        intent_digest: pending.request_digest.clone(),
+                    })
+                }
+                MutationJournalProgress::Intent
+                | MutationJournalProgress::ProviderObserved { .. } => Ok(()),
+                MutationJournalProgress::Terminal => Err(journal_state_mismatch()),
+            };
+        }
+
+        let Some(JournalEvent::ProviderObserved {
+            operation_id,
+            disposition,
+            receipt_digest,
+        }) = self
+            .journal
+            .records()
+            .last()
+            .map(|record| record.event.clone())
+        else {
+            return if self.journal.records().last().is_some_and(|record| {
+                matches!(
+                    record.event,
+                    JournalEvent::Intent { .. } | JournalEvent::AdmissionNonceConsumed { .. }
+                )
+            }) {
+                Err(journal_state_mismatch())
+            } else {
+                Ok(())
+            };
+        };
+
+        let mut operation_records =
+            self.journal
+                .records()
+                .iter()
+                .filter(|record| match &record.event {
+                    JournalEvent::Intent {
+                        operation_id: candidate,
+                        ..
+                    }
+                    | JournalEvent::ProviderObserved {
+                        operation_id: candidate,
+                        ..
+                    }
+                    | JournalEvent::AdmissionNonceConsumed {
+                        operation_id: candidate,
+                        ..
+                    }
+                    | JournalEvent::Terminal {
+                        operation_id: candidate,
+                        ..
+                    } => candidate == &operation_id,
+                });
+        let intent_record = operation_records
+            .next()
+            .ok_or_else(journal_state_mismatch)?;
+        let provider_record = operation_records
+            .next()
+            .ok_or_else(journal_state_mismatch)?;
+        if operation_records.next().is_some()
+            || provider_record.sequence != intent_record.sequence.saturating_add(1)
+        {
+            return Err(journal_state_mismatch());
+        }
+        let (idempotency_key, intent_digest) = match &intent_record.event {
+            JournalEvent::Intent {
+                idempotency_key,
+                intent_digest,
+                ..
+            } => (idempotency_key.clone(), intent_digest.clone()),
+            _ => return Err(journal_state_mismatch()),
+        };
+        match &provider_record.event {
+            JournalEvent::ProviderObserved {
+                disposition: recorded_disposition,
+                receipt_digest: recorded_receipt_digest,
+                ..
+            } if *recorded_disposition == disposition
+                && recorded_receipt_digest == &receipt_digest => {}
+            _ => return Err(journal_state_mismatch()),
+        }
+        let stored = state
+            .receipts
+            .get(&idempotency_key)
+            .filter(|stored| stored.request_digest == intent_digest)
+            .ok_or_else(journal_state_mismatch)?;
+        let stored_receipt_digest = stored.receipt.digest()?;
+        if receipt_digest.as_ref() != Some(&stored_receipt_digest) {
+            return Err(journal_state_mismatch());
+        }
+        let terminal_disposition = terminal_disposition(&stored.receipt, disposition)?;
+        self.append(JournalEvent::Terminal {
+            operation_id,
+            disposition: terminal_disposition,
+        })
+    }
+}
+
+fn terminal_disposition(
+    receipt: &RuntimeControllerReceipt,
+    provider_disposition: ProviderDisposition,
+) -> Result<TerminalDisposition, HostControlError> {
+    match (receipt.outcome, provider_disposition) {
+        (
+            RuntimeControllerOutcome::StoppedRetained | RuntimeControllerOutcome::Restarted,
+            ProviderDisposition::Succeeded,
+        ) => Ok(TerminalDisposition::Succeeded),
+        (
+            RuntimeControllerOutcome::Failed,
+            ProviderDisposition::Failed | ProviderDisposition::ContractMismatch,
+        ) => Ok(TerminalDisposition::Failed),
+        _ => Err(journal_state_mismatch()),
+    }
+}
+
+fn journal_state_mismatch() -> HostControlError {
+    HostControlError::new(
+        HostControlErrorCode::PartialState,
+        ErrorCategory::Internal,
+        "runtime-controller state and journal disagree",
+        false,
+    )
 }
 
 fn read_state(path: &Path) -> Result<DurableControllerState, HostControlError> {

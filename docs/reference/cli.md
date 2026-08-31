@@ -175,11 +175,13 @@ the registered channel is durably attached to a new Codex thread; replies route
 to that exact thread automatically. Slack events and agent processes cannot
 invoke the installation administration commands.
 
-Radio and official Codex Remote continue the same app-server thread. Handoff is
-a controller state transition, not transcript copying or a new Codex session.
-The fenced lease serializes active turns, supported app-server questions and
-inner approvals, steer, interrupt, and cancellation across both surfaces.
-Handoff requires no active turn or pending app-server request.
+Radio and official Codex clients continue the same app-server thread. Handoff
+does not copy a transcript or create a new Codex session: the owner disconnects
+the prior official client, Spacesuit verifies the exact thread has no active
+turn or pending app-server request, and the receiving surface resumes it on the
+same app-server process. The Radio fence rejects overlapping or stale Radio
+mutations but does not exclude official clients; concurrent cross-client
+control is unsupported.
 
 ## Destructive authorization
 

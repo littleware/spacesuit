@@ -30,12 +30,12 @@ use spacesuit_core::{
     environment::{EnvironmentInstanceId, Platform, prepare_environment_instance},
     host_control::{
         AdmissionSupervisor, HostControlError, HostControlErrorCode, Id, Journal, JournalEvent,
-        OwnershipProof, ProviderDisposition, TerminalDisposition, WorkloadGate,
+        ProviderDisposition, TerminalDisposition, WorkloadGate,
     },
     network_control::{
         GovernedOrigin, HostPolicyServices, NetworkCompilationInputs, NetworkId, NetworkProvider,
-        OriginClass, RemoteAppServerTransport, Timestamp as NetworkTimestamp,
-        compile_network_control, resolve_active_codex_egress,
+        OriginClass, PrivateControlIngress, RemoteAppServerTransport,
+        Timestamp as NetworkTimestamp, compile_network_control, resolve_active_codex_egress,
     },
     operations::{
         BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
@@ -1247,12 +1247,14 @@ pub(crate) fn activate_persistent_for_project_instance_with_configuration(
     configuration: ConfigurationDocument,
     environment_instance: &EnvironmentInstanceId,
     rebuild: bool,
+    private_control_ingress: Option<PrivateControlIngress>,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
     activate_for_project_with_configuration(
         project_root,
         configuration,
         environment_instance,
         rebuild,
+        private_control_ingress,
     )
 }
 
@@ -1261,6 +1263,7 @@ fn activate_for_project_with_configuration(
     configuration: ConfigurationDocument,
     environment_instance: &EnvironmentInstanceId,
     rebuild: bool,
+    private_control_ingress: Option<PrivateControlIngress>,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
     let strong_network_control = configuration.network_control_enabled();
     let codex_auto_update = configuration.codex_auto_update_enabled();
@@ -1401,12 +1404,6 @@ fn activate_for_project_with_configuration(
     let store = OperationsStore::for_current_user()?;
     let prior_state = store.read_environment(&owner_id, &environment_id)?;
     let prior_operation_record = prior_docker_operation_record(&store, prior_state.as_ref())?;
-    let prior_replaceable_compute = prior_replaceable_compute_ownership(
-        prior_state.as_ref(),
-        &owner_id,
-        &environment_id,
-        &target,
-    );
     let creation_nonce = creation_nonce(
         &owner_id,
         &environment_id,
@@ -1475,6 +1472,7 @@ fn activate_for_project_with_configuration(
                 codex_egress,
                 remote_transport:
                     RemoteAppServerTransport::AuthenticatedHostLoopbackRelayToInContainerLoopback,
+                private_control_ingress: private_control_ingress.clone(),
             },
         )?;
         let services = HostPolicyServices::start(&plans.policy)?;
@@ -1496,16 +1494,15 @@ fn activate_for_project_with_configuration(
     if let Some(resources) = environment.resources() {
         ensure = ensure.with_runtime_resources(resources.clone())?;
     }
-    if let Some(ownership) = prior_replaceable_compute {
-        ensure = ensure.with_prior_replaceable_compute_ownership(ownership);
-    }
     if !strong_network_control {
         ensure = ensure.with_unrestricted_network();
+    }
+    if !strong_network_control && let Some(route) = private_control_ingress.clone() {
+        ensure = ensure.with_private_control_ingress(route)?;
     }
     ensure = ensure.with_runtime_security(runtime_security)?;
     ensure = ensure.with_gpus(configured_gpus(&configuration)?)?;
     ensure = configure_engine_authority(ensure, &configuration, &target, private_engine_plan)?;
-
     let mut journal = store.open_or_create_journal(&owner_id, &environment_id)?;
     let ensure_intent = Digest::of_json(&json!({
         "kind": "ensure-workspace",
@@ -1709,40 +1706,6 @@ fn compose_default_image_reference(project_root: &Path) -> Result<String, HostCo
 
 fn compose_project_image_reference(environment_id: &str) -> String {
     format!("spacesuit-project:{environment_id}")
-}
-
-fn prior_replaceable_compute_ownership(
-    state: Option<&EnvironmentStateRecord>,
-    owner_id: &Id,
-    environment_id: &Id,
-    target: &DockerTarget,
-) -> Option<OwnershipProof> {
-    let state = state?;
-    let backend = state.backend.as_ref()?;
-    if &state.project_id != owner_id
-        || &state.environment_id != environment_id
-        || state.session.is_some()
-        || !matches!(
-            state.lifecycle,
-            LifecycleState::Ready | LifecycleState::Stopped
-        )
-        || backend.provider != "docker"
-        || backend.target_fingerprint != *target.fingerprint()
-    {
-        return None;
-    }
-
-    let mut primary = state.resources.iter().filter(|resource| {
-        resource.resource_kind.as_str() == "primary-container"
-            && resource.durability.scope == DurabilityScope::Compute
-            && resource.durability.disposition == DurabilityDisposition::Replaceable
-            && resource.observed_ownership.as_ref() == Some(&resource.recorded_ownership)
-    });
-    let ownership = primary.next()?.recorded_ownership.clone();
-    if primary.next().is_some() || &ownership.owner_id != owner_id {
-        return None;
-    }
-    Some(ownership)
 }
 
 fn creation_nonce(
@@ -2379,16 +2342,8 @@ fn selected_target(_configuration: &ConfigurationDocument) -> Result<DockerTarge
 }
 
 fn compute_instance_was_reused(previous: &DockerResourceSet, current: &DockerResourceSet) -> bool {
-    match (
-        previous.compute_instance_id.as_ref(),
-        current.compute_instance_id.as_ref(),
-    ) {
-        (Some(previous), Some(current)) => previous == current,
-        // Records written before compute observations were introduced are
-        // migrated without claiming a replacement that cannot be proven.
-        (None, Some(_)) => true,
-        _ => false,
-    }
+    previous.compute_instance_id.is_some()
+        && previous.compute_instance_id == current.compute_instance_id
 }
 
 fn local_environment_generation(
@@ -2419,7 +2374,9 @@ fn next_local_environment_generation(
     if previous_generation == 0 {
         return Err(HostControlError::provider_contract_mismatch());
     }
-    if previous_compute_instance.is_none_or(|previous| previous == current_compute_instance) {
+    let previous_compute_instance =
+        previous_compute_instance.ok_or_else(HostControlError::provider_contract_mismatch)?;
+    if previous_compute_instance == current_compute_instance {
         return Ok(previous_generation);
     }
     previous_generation
@@ -2930,16 +2887,6 @@ mod tests {
             .unwrap(),
             5
         );
-    }
-
-    #[test]
-    fn legacy_compute_observation_migrates_without_inventing_a_replacement() {
-        let observed_compute = Id::new("compute-1").unwrap();
-        assert_eq!(
-            next_local_environment_generation(Some((3, None)), Some(&observed_compute)).unwrap(),
-            3
-        );
-        assert!(next_local_environment_generation(Some((3, None)), None).is_err());
     }
 
     #[test]

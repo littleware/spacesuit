@@ -24,7 +24,6 @@ pub struct RadioUninstallScope {
     pub bot_credential_handle_id: RadioId,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_key_store_id: Option<RadioId>,
-    pub login_autostart: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -36,7 +35,6 @@ pub struct RadioUninstallPreview {
     pub owned_bytes: u64,
     pub provider_credentials_to_revoke: usize,
     pub content_keys_to_destroy: usize,
-    pub login_autostart_to_remove: bool,
     pub inventory_fingerprint: Digest,
     pub destructive_authorization_id: RadioId,
 }
@@ -108,7 +106,6 @@ impl RadioUninstallInventory {
             owned_bytes,
             provider_credentials_to_revoke: 2,
             content_keys_to_destroy: usize::from(scope.content_key_store_id.is_some()),
-            login_autostart_to_remove: scope.login_autostart,
             inventory_fingerprint,
             destructive_authorization_id,
         };
@@ -132,7 +129,6 @@ impl RadioUninstallInventory {
     pub fn apply(
         &self,
         authorization: &RadioId,
-        remove_login_autostart: impl FnOnce() -> Result<(), RadioError>,
         revoke_provider_credentials: impl FnOnce() -> Result<(), RadioError>,
         destroy_content_key: impl FnOnce() -> Result<(), RadioError>,
     ) -> Result<(), RadioError> {
@@ -147,7 +143,6 @@ impl RadioUninstallInventory {
             ));
         }
 
-        remove_login_autostart()?;
         revoke_provider_credentials()?;
         destroy_content_key()?;
         current.remove_owned_files_and_directories()
@@ -547,7 +542,6 @@ mod tests {
             app_credential_handle_id: id("app-handle"),
             bot_credential_handle_id: id("bot-handle"),
             content_key_store_id: Some(id("binding-1")),
-            login_autostart: true,
         }
     }
 
@@ -587,10 +581,6 @@ mod tests {
             .apply(
                 &preview.destructive_authorization_id,
                 || {
-                    order.borrow_mut().push("autostart");
-                    Ok(())
-                },
-                || {
                     order.borrow_mut().push("provider-credentials");
                     Ok(())
                 },
@@ -600,10 +590,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(
-            order.into_inner(),
-            ["autostart", "provider-credentials", "content-key"]
-        );
+        assert_eq!(order.into_inner(), ["provider-credentials", "content-key"]);
         assert!(!root.0.exists());
     }
 
@@ -622,7 +609,6 @@ mod tests {
                     *called.borrow_mut() = true;
                     Ok(())
                 },
-                || Ok(()),
                 || Ok(()),
             )
             .unwrap_err();
@@ -644,7 +630,6 @@ mod tests {
         let error = inventory
             .apply(
                 &authorization,
-                || Ok(()),
                 || {
                     Err(RadioError::new(
                         RadioErrorCode::ProviderUnauthorized,

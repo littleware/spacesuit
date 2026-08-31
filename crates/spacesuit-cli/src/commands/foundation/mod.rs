@@ -12,7 +12,7 @@ use spacesuit_core::{
 };
 
 pub use connect::ConnectCommand;
-pub(crate) use controller::NetworkControllerCommand;
+pub(crate) use controller::{NetworkControllerCommand, ensure as ensure_network_controller};
 pub use init::InitCommand;
 pub use launch::LaunchCommand;
 pub(crate) use launch::{

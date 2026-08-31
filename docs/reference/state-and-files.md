@@ -18,7 +18,7 @@ workspace are distinct operations with distinct authority.
 | `service-state` | durable, replaceable, or ephemeral | Named database, queue, emulator, and service data |
 | `controller-journal` | durable | Host-owned operation intents, progress, and receipts |
 | `engine` | durable, replaceable, or ephemeral | Private-engine images, containers, volumes, and metadata |
-| `radio-state` | durable | Provider-to-app-server mappings, controller generations, bindings, delivery/job state, watermarks, and recovery metadata |
+| `radio-state` | durable | Provider-to-app-server mappings, Radio mutation generations, bindings, delivery/job state, watermarks, and recovery metadata |
 | `radio-spool` | durable with hard TTLs | Encrypted provider ingress and normalized bounded message bodies |
 | `radio-staging` | replaceable or ephemeral | Owned attachment and result staging |
 
@@ -94,13 +94,13 @@ Radio data is user content, not logs or evidence:
 - `codex-session` is the canonical app-server conversation state used by Radio
   and optional official Codex Remote;
 - `radio-state` and the Hub controller journal are canonical for accepted
-  provider commands, authorization, ordering, delivery, controller handoff,
+  provider commands, authorization, ordering, delivery, Radio mutation fences,
   and recovery;
 - Slack messages and files are a provider projection and input surface, not a
   canonical state scope, backup, audit record, or recovery authority;
 - `radio-state` privately retains the immutable IDs and keyed digests needed
-  for authorization, deduplication, ordering, active controller generations,
-  handoff, and recovery;
+  for authorization, deduplication, ordering, Radio mutation generations,
+  cooperative handoff checks, and recovery;
 - `radio-spool` encrypts every record independently with
   XChaCha20-Poly1305, a fresh non-repeating 192-bit nonce, and authenticated
   schema/scope/installation/binding/record identity; and

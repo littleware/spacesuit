@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -29,7 +27,7 @@ pub enum RuntimeControllerControlResponse {
         contract_version: String,
     },
     Runtime {
-        receipt: RuntimeControllerReceipt,
+        receipt: Box<RuntimeControllerReceipt>,
     },
     Failed {
         failure: RuntimeControllerControlFailure,
@@ -49,37 +47,8 @@ pub enum RuntimeControllerControlFailure {
 #[serde(rename_all = "kebab-case")]
 pub enum RuntimeControllerOperation {
     ObserveEnvironment,
-    LaunchRegisteredEnvironment,
     StopEnvironment,
     RestartEnvironment,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RuntimeResourceOverrides {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cpus: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_bytes: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gpu_enabled: Option<bool>,
-}
-
-impl RuntimeResourceOverrides {
-    pub fn validate(&self) -> Result<(), RuntimeControllerError> {
-        if self
-            .cpus
-            .is_some_and(|value| !value.is_finite() || value <= 0.0)
-            || self.memory_bytes == Some(0)
-        {
-            Err(RuntimeControllerError::new(
-                RuntimeControllerErrorCode::Forbidden,
-                false,
-            ))
-        } else {
-            Ok(())
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -91,15 +60,15 @@ pub struct RuntimeControllerRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<Id>,
     pub environment_id: Id,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "registrationGeneration",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub profile_generation: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_environment_generation: Option<u64>,
     pub idempotency_key: Id,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approved_ref: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resources: Option<RuntimeResourceOverrides>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retain_state: Option<bool>,
 }
@@ -109,17 +78,6 @@ impl RuntimeControllerRequest {
         if self.contract_version != RUNTIME_CONTROLLER_CONTRACT_VERSION
             || self.profile_generation == Some(0)
             || self.expected_environment_generation == Some(0)
-            || self.approved_ref.as_deref().is_some_and(|value| {
-                value.is_empty()
-                    || value.len() > 512
-                    || value
-                        .bytes()
-                        .any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
-            })
-            || self
-                .resources
-                .as_ref()
-                .is_some_and(|value| value.validate().is_err())
         {
             return Err(RuntimeControllerError::new(
                 RuntimeControllerErrorCode::Forbidden,
@@ -132,32 +90,18 @@ impl RuntimeControllerRequest {
                 self.project_id.is_none()
                     && self.profile_generation.is_none()
                     && self.expected_environment_generation.is_none()
-                    && self.approved_ref.is_none()
-                    && self.resources.is_none()
-                    && self.retain_state.is_none()
-            }
-            RuntimeControllerOperation::LaunchRegisteredEnvironment => {
-                self.project_id.is_some()
-                    && self.profile_generation.is_some()
-                    && self.expected_environment_generation.is_none()
-                    && self.approved_ref.is_none()
-                    && self.resources.is_none()
                     && self.retain_state.is_none()
             }
             RuntimeControllerOperation::StopEnvironment => {
                 self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
-                    && self.approved_ref.is_none()
-                    && self.resources.is_none()
                     && self.retain_state == Some(true)
             }
             RuntimeControllerOperation::RestartEnvironment => {
                 self.project_id.is_some()
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
-                    && self.approved_ref.is_none()
-                    && self.resources.is_none()
                     && self.retain_state.is_none()
             }
         };
@@ -191,8 +135,8 @@ impl RuntimeControllerRequest {
 pub enum RuntimeControllerErrorCode {
     #[serde(rename = "RTC_AUTH")]
     Auth,
-    #[serde(rename = "RTC_PROFILE")]
-    Profile,
+    #[serde(rename = "RTC_REGISTRATION")]
+    Registration,
     #[serde(rename = "RTC_FORBIDDEN")]
     Forbidden,
     #[serde(rename = "RTC_QUOTA")]
@@ -225,7 +169,6 @@ impl RuntimeControllerError {
 #[serde(rename_all = "kebab-case")]
 pub enum RuntimeControllerOutcome {
     Observed,
-    Launched,
     StoppedRetained,
     Restarted,
     Failed,
@@ -281,7 +224,7 @@ impl RuntimeControllerReceipt {
                         && self.ownership_fingerprint.is_none())
                         || (present && self.running.is_some()))
             }
-            RuntimeControllerOutcome::Launched | RuntimeControllerOutcome::Restarted => {
+            RuntimeControllerOutcome::Restarted => {
                 no_error
                     && present
                     && self.running == Some(true)
@@ -358,12 +301,14 @@ impl RuntimeControllerReceipt {
                 self.project_id == request.project_id
             };
         let generation_matches = match self.outcome {
-            RuntimeControllerOutcome::Launched => self.environment_generation.is_some(),
             RuntimeControllerOutcome::StoppedRetained => {
                 self.environment_generation == request.expected_environment_generation
             }
             RuntimeControllerOutcome::Restarted => {
-                self.environment_generation == request.expected_environment_generation
+                self.environment_generation
+                    == request
+                        .expected_environment_generation
+                        .and_then(|generation| generation.checked_add(1))
             }
             RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain => {
                 self.environment_generation == request.expected_environment_generation
@@ -381,9 +326,6 @@ impl RuntimeControllerReceipt {
             (
                 RuntimeControllerOperation::ObserveEnvironment,
                 RuntimeControllerOutcome::Observed
-            ) | (
-                RuntimeControllerOperation::LaunchRegisteredEnvironment,
-                RuntimeControllerOutcome::Launched
             ) | (
                 RuntimeControllerOperation::StopEnvironment,
                 RuntimeControllerOutcome::StoppedRetained
@@ -433,47 +375,6 @@ impl RuntimeControllerReceipt {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RuntimeResourceCeiling {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cpus: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_bytes: Option<u64>,
-    pub gpu_enabled: bool,
-}
-
-impl RuntimeResourceCeiling {
-    fn validate(&self) -> Result<(), HostControlError> {
-        if self
-            .cpus
-            .is_some_and(|value| !value.is_finite() || value <= 0.0)
-            || self.memory_bytes == Some(0)
-        {
-            Err(HostControlError::invalid(
-                "runtime-controller resource ceiling is invalid",
-            ))
-        } else {
-            Ok(())
-        }
-    }
-
-    #[must_use]
-    pub fn permits(&self, overrides: Option<&RuntimeResourceOverrides>) -> bool {
-        overrides.is_none_or(|overrides| {
-            overrides.validate().is_ok()
-                && overrides
-                    .cpus
-                    .is_none_or(|requested| self.cpus.is_some_and(|maximum| requested <= maximum))
-                && overrides.memory_bytes.is_none_or(|requested| {
-                    self.memory_bytes
-                        .is_some_and(|maximum| requested <= maximum)
-                })
-                && (overrides.gpu_enabled != Some(true) || self.gpu_enabled)
-        })
-    }
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeControllerQuota {
@@ -506,42 +407,19 @@ pub struct RegisteredEnvironmentProfile {
     pub generation: u64,
     pub backend_kind: Id,
     pub realization_digest: Digest,
-    #[serde(default)]
-    pub allowed_refs: BTreeSet<String>,
-    pub resource_ceiling: RuntimeResourceCeiling,
     pub project_quota: RuntimeControllerQuota,
 }
 
 impl RegisteredEnvironmentProfile {
     pub fn validate(&self) -> Result<(), HostControlError> {
-        self.resource_ceiling.validate()?;
         self.project_quota.validate()?;
-        if self.contract_version != RUNTIME_CONTROLLER_CONTRACT_VERSION
-            || self.generation == 0
-            || self.allowed_refs.len() > 128
-            || self.allowed_refs.iter().any(|value| {
-                value.is_empty()
-                    || value.len() > 512
-                    || value
-                        .bytes()
-                        .any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
-            })
-        {
+        if self.contract_version != RUNTIME_CONTROLLER_CONTRACT_VERSION || self.generation == 0 {
             Err(HostControlError::invalid(
                 "registered runtime profile is invalid or unsupported",
             ))
         } else {
             Ok(())
         }
-    }
-
-    #[must_use]
-    pub fn permits(&self, request: &RuntimeControllerRequest) -> bool {
-        request
-            .approved_ref
-            .as_ref()
-            .is_none_or(|value| self.allowed_refs.contains(value))
-            && self.resource_ceiling.permits(request.resources.as_ref())
     }
 }
 
@@ -595,7 +473,7 @@ pub enum RuntimeEnvironmentObservation {
         running: bool,
         retained_workspace: bool,
         retained_codex_home: bool,
-        ownership: OwnershipProof,
+        ownership: Box<OwnershipProof>,
     },
 }
 
@@ -607,20 +485,18 @@ pub struct RuntimeBackendFailure {
 
 /// The complete backend seam. A concrete adapter owns its typed realization
 /// addressed by `RegisteredEnvironmentProfile::realization_digest`; no
-/// provider payload crosses the Runtime Controller request.
+/// provider payload crosses the Runtime Controller request. A mutation backend
+/// must durably record its own intent before its first provider effect or any
+/// possibly-mutated failure, and `observe` must reconcile that intent. If no
+/// backend intent or effect survived, an exact observation of the recorded
+/// pre-mutation state permits the controller to replay the same durable request
+/// and idempotency identity.
 pub trait RuntimeBackend {
     fn observe(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
         environment_id: &Id,
         recorded: Option<&RuntimeEnvironmentRecord>,
-    ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
-
-    fn launch_registered(
-        &mut self,
-        profile: &RegisteredEnvironmentProfile,
-        recorded: &RuntimeEnvironmentRecord,
-        request: &RuntimeControllerRequest,
     ) -> Result<RuntimeEnvironmentObservation, RuntimeBackendFailure>;
 
     fn stop_retained(
@@ -646,32 +522,42 @@ mod tests {
         Id::new(value).unwrap()
     }
 
-    fn launch_request() -> RuntimeControllerRequest {
+    fn restart_request() -> RuntimeControllerRequest {
         RuntimeControllerRequest {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            operation: RuntimeControllerOperation::LaunchRegisteredEnvironment,
+            operation: RuntimeControllerOperation::RestartEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
             environment_id: id("env-project-1"),
             profile_generation: Some(1),
-            expected_environment_generation: None,
-            idempotency_key: id("launch-1"),
-            approved_ref: None,
-            resources: None,
+            expected_environment_generation: Some(1),
+            idempotency_key: id("restart-1"),
             retain_state: None,
         }
     }
 
-    fn launched_receipt() -> RuntimeControllerReceipt {
+    #[test]
+    fn mutation_request_uses_the_canonical_registration_generation_wire_field() {
+        let request = restart_request();
+        let value = serde_json::to_value(&request).unwrap();
+
+        assert_eq!(value["registrationGeneration"], 1);
+        assert_eq!(
+            serde_json::from_value::<RuntimeControllerRequest>(value).unwrap(),
+            request
+        );
+    }
+
+    fn restarted_receipt() -> RuntimeControllerReceipt {
         RuntimeControllerReceipt {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            idempotency_key: id("launch-1"),
-            outcome: RuntimeControllerOutcome::Launched,
+            idempotency_key: id("restart-1"),
+            outcome: RuntimeControllerOutcome::Restarted,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
             environment_id: id("env-project-1"),
-            environment_generation: Some(1),
-            app_server_process_generation: Some(1),
+            environment_generation: Some(2),
+            app_server_process_generation: Some(2),
             running: Some(true),
             retained_workspace: Some(true),
             retained_codex_home: Some(true),
@@ -683,26 +569,38 @@ mod tests {
 
     #[test]
     fn receipt_is_bound_to_request_identity_and_operation() {
-        let request = launch_request();
-        let receipt = launched_receipt();
+        let request = restart_request();
+        let receipt = restarted_receipt();
         assert!(receipt.validate_for_request(&request).is_ok());
 
         let mut crossed = receipt.clone();
-        crossed.idempotency_key = id("launch-2");
+        crossed.idempotency_key = id("restart-2");
         assert!(crossed.validate_for_request(&request).is_err());
 
         let mut wrong_outcome = receipt;
-        wrong_outcome.outcome = RuntimeControllerOutcome::Restarted;
+        wrong_outcome.outcome = RuntimeControllerOutcome::StoppedRetained;
         assert!(wrong_outcome.validate_for_request(&request).is_err());
 
-        let mut absent_generation = launched_receipt();
+        let mut absent_generation = restarted_receipt();
         absent_generation.environment_generation = None;
         assert!(absent_generation.validate_for_request(&request).is_err());
     }
 
     #[test]
+    fn restart_receipt_requires_the_successor_environment_generation() {
+        let request = restart_request();
+
+        let mut receipt = restarted_receipt();
+        receipt.environment_generation = Some(1);
+        assert!(receipt.validate_for_request(&request).is_err());
+
+        receipt.environment_generation = Some(2);
+        assert!(receipt.validate_for_request(&request).is_ok());
+    }
+
+    #[test]
     fn stopped_receipt_requires_the_last_app_server_process_generation() {
-        let mut receipt = launched_receipt();
+        let mut receipt = restarted_receipt();
         receipt.outcome = RuntimeControllerOutcome::StoppedRetained;
         receipt.running = Some(false);
         assert!(receipt.validate().is_ok());

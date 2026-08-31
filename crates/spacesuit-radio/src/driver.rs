@@ -14,12 +14,12 @@ use spacesuit_core::configuration::{Digest, StatuslineConfiguration};
 use crate::{
     AcceptedDriverCompatibility, ApprovalDecision, BoundedText, CollectedResultFile,
     DriverAttachmentInput, DriverBinding, DriverCommand, DriverCommandEnvelope, DriverControlState,
-    DriverEvent, DriverEventEnvelope, DriverModelOption, DriverOperationState,
-    DriverPreflightErrorCode, DriverPreflightRejection, DriverQuestionAnswer, DriverRouteBinding,
-    DriverSelectionKind, DriverServerRequestState, DriverTerminalErrorCode, DriverTerminalOutcome,
-    DriverThreadOperation, DriverThreadRecord, DriverThreadState, EnvironmentAppServerPoll,
-    EnvironmentSession, InteractiveQuestion, MediaClass, OpaqueRef, OutboundAttachment,
-    QuestionResponseMode, RadioError, RadioErrorCode, RadioId, RadioTimestamp,
+    DriverEvent, DriverEventEnvelope, DriverModelOption, DriverModelServiceTier,
+    DriverOperationState, DriverPreflightErrorCode, DriverPreflightRejection, DriverQuestionAnswer,
+    DriverRouteBinding, DriverSelectionKind, DriverServerRequestState, DriverTerminalErrorCode,
+    DriverTerminalOutcome, DriverThreadOperation, DriverThreadRecord, DriverThreadState,
+    EnvironmentAppServerPoll, EnvironmentSession, InteractiveQuestion, MediaClass, OpaqueRef,
+    OutboundAttachment, QuestionResponseMode, RadioError, RadioErrorCode, RadioId, RadioTimestamp,
     RequestUserInputCapability, ResultArtifactSource, TurnTarget, result::ResultStaging,
 };
 
@@ -27,6 +27,57 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const ENVIRONMENT_ATTACHMENT_ROOT: &str = "/run/spacesuit/radio/inbox/";
 const MAX_STATUSLINE_ITEMS: usize = 32;
 const MAX_STATUS_VALUE_CHARACTERS: usize = 128;
+const MAX_MISSION_CONTROL_PLAN_STEPS: usize = 64;
+const MAX_MISSION_CONTROL_SUMMARY_CHARACTERS: usize = 320;
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DriverMissionControlState {
+    Working,
+    Idle,
+    Waiting,
+    Failed,
+    Completed,
+}
+
+#[cfg(unix)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct DriverMissionControlSnapshot {
+    pub title: Option<String>,
+    pub objective: Option<String>,
+    pub state: DriverMissionControlState,
+    pub current_step: Option<String>,
+    pub blocker: Option<String>,
+    pub latest: Option<String>,
+    pub next_step: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub updated_at: Option<RadioTimestamp>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ObservedGoalStatus {
+    Active,
+    Paused,
+    Blocked,
+    UsageLimited,
+    BudgetLimited,
+    Complete,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ObservedPlanStepStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+#[derive(Clone, Debug)]
+struct ObservedPlanStep {
+    step: String,
+    status: ObservedPlanStepStatus,
+}
 
 /// Bounded, non-secret status information read from the running app-server.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -644,6 +695,18 @@ struct ThreadSelection {
 }
 
 #[derive(Clone, Debug)]
+struct PendingSelectionUpdate {
+    command_id: RadioId,
+    thread_ref: OpaqueRef,
+    thread_generation: u64,
+    selection: DriverSelectionKind,
+    selected_value: RadioId,
+    expected: ThreadSelection,
+    acknowledged: bool,
+    observed: bool,
+}
+
+#[derive(Clone, Debug)]
 enum ObservedThreadStatus {
     NotLoaded,
     Idle,
@@ -735,6 +798,13 @@ struct ThreadRuntimeSnapshot {
     approval_policy: String,
     sandbox_policy: String,
     token_usage: Option<String>,
+    title: Option<String>,
+    objective: Option<String>,
+    goal_status: Option<ObservedGoalStatus>,
+    plan: Vec<ObservedPlanStep>,
+    latest: Option<String>,
+    terminal_failed: bool,
+    updated_at: Option<RadioTimestamp>,
 }
 
 /// The native trusted-host client for the pinned official app-server. Raw
@@ -754,6 +824,7 @@ pub struct NativeCodexDriver {
     status_handshake: Option<DriverStatusHandshake>,
     default_selection: ThreadSelection,
     thread_runtime: BTreeMap<OpaqueRef, ThreadRuntimeSnapshot>,
+    pending_selection_update: Option<PendingSelectionUpdate>,
     attached_thread: Option<(OpaqueRef, u64)>,
     model_catalog: BTreeMap<RadioId, DriverModelOption>,
     thread_generations: BTreeMap<OpaqueRef, u64>,
@@ -778,6 +849,71 @@ impl NativeCodexDriver {
     #[must_use]
     pub const fn route_binding(&self) -> &DriverRouteBinding {
         &self.route
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn mission_control_snapshot(&self) -> Option<DriverMissionControlSnapshot> {
+        let (thread_ref, _) = self.attached_thread.as_ref()?;
+        let runtime = self.thread_runtime.get(thread_ref)?;
+        let current_step = runtime
+            .plan
+            .iter()
+            .find(|step| step.status == ObservedPlanStepStatus::InProgress)
+            .map(|step| step.step.clone());
+        let next_step = runtime
+            .plan
+            .iter()
+            .find(|step| step.status == ObservedPlanStepStatus::Pending)
+            .map(|step| step.step.clone());
+        let waiting = matches!(
+            runtime.goal_status,
+            Some(
+                ObservedGoalStatus::Paused
+                    | ObservedGoalStatus::Blocked
+                    | ObservedGoalStatus::UsageLimited
+                    | ObservedGoalStatus::BudgetLimited
+            )
+        );
+        let state = if runtime.status.is_active() {
+            DriverMissionControlState::Working
+        } else if runtime.terminal_failed
+            || matches!(runtime.status, ObservedThreadStatus::SystemError)
+        {
+            DriverMissionControlState::Failed
+        } else if runtime.goal_status == Some(ObservedGoalStatus::Complete) {
+            DriverMissionControlState::Completed
+        } else if waiting {
+            DriverMissionControlState::Waiting
+        } else {
+            DriverMissionControlState::Idle
+        };
+        let blocker = match runtime.goal_status {
+            Some(ObservedGoalStatus::Blocked) => Some("Goal is blocked".to_owned()),
+            Some(ObservedGoalStatus::UsageLimited) => Some("Usage limit reached".to_owned()),
+            Some(ObservedGoalStatus::BudgetLimited) => Some("Goal budget reached".to_owned()),
+            Some(ObservedGoalStatus::Paused) => Some("Goal is paused".to_owned()),
+            _ => None,
+        };
+        Some(DriverMissionControlSnapshot {
+            title: runtime.title.clone(),
+            objective: runtime.objective.clone(),
+            state,
+            current_step,
+            blocker,
+            latest: runtime.latest.clone(),
+            next_step,
+            model: runtime
+                .selection
+                .model
+                .as_ref()
+                .map(|value| value.as_str().to_owned()),
+            effort: runtime
+                .selection
+                .effort
+                .as_ref()
+                .map(|value| value.as_str().to_owned()),
+            updated_at: runtime.updated_at.clone(),
+        })
     }
 
     /// Reattach a newly connected driver to the exact retained Codex thread
@@ -895,12 +1031,8 @@ impl NativeCodexDriver {
             self.pending.clear();
         }
 
-        let expected_selection = self
-            .thread_runtime
-            .get(thread_ref)
-            .map(|runtime| runtime.selection.clone());
-        let resumed = self.resume_thread(thread_ref, expected_selection.as_ref())?;
-        self.update_runtime_from_thread_response(thread_ref, resumed, expected_selection.as_ref())?;
+        let resumed = self.resume_thread(thread_ref)?;
+        self.update_runtime_from_thread_response(thread_ref, resumed)?;
         let resumed_active = self
             .thread_runtime
             .get(thread_ref)
@@ -1155,6 +1287,7 @@ impl NativeCodexDriver {
             status_handshake: None,
             default_selection: ThreadSelection::default(),
             thread_runtime: BTreeMap::new(),
+            pending_selection_update: None,
             attached_thread: None,
             model_catalog: BTreeMap::new(),
             thread_generations: BTreeMap::new(),
@@ -1351,43 +1484,77 @@ impl NativeCodexDriver {
         self.validate_thread_identity(&read, &thread_ref, "thread/read")?;
         self.recover_active_turn(&read, &thread_ref, thread_generation, &envelope.command_id)?;
 
-        let expected_selection = self
-            .thread_runtime
-            .get(&thread_ref)
-            .map(|runtime| runtime.selection.clone());
-        let resumed = self.resume_thread(&thread_ref, expected_selection.as_ref())?;
-        self.update_runtime_from_thread_response(
-            &thread_ref,
-            resumed,
-            expected_selection.as_ref(),
-        )?;
+        let resumed = self.resume_thread(&thread_ref)?;
+        self.update_runtime_from_thread_response(&thread_ref, resumed)?;
         self.thread_generations
             .insert(thread_ref.clone(), thread_generation);
         self.attached_thread = Some((thread_ref, thread_generation));
         Ok(())
     }
 
-    fn resume_thread(
+    fn prepare_cooperative_resume(
         &mut self,
-        thread_ref: &OpaqueRef,
-        selection: Option<&ThreadSelection>,
-    ) -> Result<Value, RadioError> {
-        let mut params = serde_json::Map::from_iter([
-            ("threadId".to_owned(), json!(thread_ref.as_str())),
-            ("cwd".to_owned(), json!("/workspace")),
-            ("approvalPolicy".to_owned(), json!("never")),
-            ("sandbox".to_owned(), json!("danger-full-access")),
-        ]);
-        if let Some(model) = selection.and_then(|value| value.model.as_ref()) {
-            params.insert("model".to_owned(), json!(model.as_str()));
+        envelope: &DriverCommandEnvelope,
+    ) -> Result<OpaqueRef, RadioError> {
+        let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
+        if self.active.is_some() || !self.pending.is_empty() {
+            return Err(driver_error(
+                RadioErrorCode::DriverHandoff,
+                false,
+                "an active turn or server request blocks cooperative continuation",
+            ));
         }
-        if let Some(effort) = selection.and_then(|value| value.effort.as_ref()) {
-            params.insert(
-                "config".to_owned(),
-                json!({"model_reasoning_effort": effort.as_str()}),
-            );
+
+        let read = self.request(
+            "thread/read",
+            json!({"threadId": thread_ref.as_str(), "includeTurns": true}),
+        )?;
+        self.validate_thread_identity(&read, &thread_ref, "thread/read")?;
+        if self
+            .observed_active_turn(&read, thread_generation)?
+            .is_some()
+        {
+            return Err(driver_error(
+                RadioErrorCode::DriverHandoff,
+                false,
+                "thread/read found an active turn during cooperative continuation",
+            ));
         }
-        self.request("thread/resume", Value::Object(params))
+
+        let resumed = self.resume_thread(&thread_ref)?;
+        self.validate_thread_identity(&resumed, &thread_ref, "thread/resume")?;
+        let resumed_status =
+            ObservedThreadStatus::parse(resumed.pointer("/thread/status").ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "thread/resume omitted its runtime status",
+                )
+            })?)?;
+        if resumed_status.is_active() || self.active.is_some() || !self.pending.is_empty() {
+            return Err(driver_error(
+                RadioErrorCode::DriverHandoff,
+                false,
+                "thread/resume found active work during cooperative continuation",
+            ));
+        }
+        self.update_runtime_from_thread_response(&thread_ref, resumed)?;
+        self.thread_generations
+            .insert(thread_ref.clone(), thread_generation);
+        self.attached_thread = Some((thread_ref.clone(), thread_generation));
+        Ok(thread_ref)
+    }
+
+    fn resume_thread(&mut self, thread_ref: &OpaqueRef) -> Result<Value, RadioError> {
+        self.request(
+            "thread/resume",
+            json!({
+                "threadId": thread_ref.as_str(),
+                "cwd": "/workspace",
+                "approvalPolicy": "never",
+                "sandbox": "danger-full-access"
+            }),
+        )
     }
 
     fn validate_thread_identity(
@@ -1491,7 +1658,6 @@ impl NativeCodexDriver {
         &mut self,
         thread_ref: &OpaqueRef,
         response: Value,
-        expected_selection: Option<&ThreadSelection>,
     ) -> Result<(), RadioError> {
         self.validate_thread_identity(&response, thread_ref, "thread/resume")?;
         let model =
@@ -1523,15 +1689,6 @@ impl NativeCodexDriver {
             model: Some(model),
             effort,
         };
-        if let Some(expected) = expected_selection
-            && &selection != expected
-        {
-            return Err(driver_error(
-                RadioErrorCode::DriverConflict,
-                false,
-                "thread/resume did not apply the selected model and effort",
-            ));
-        }
         let status =
             ObservedThreadStatus::parse(response.pointer("/thread/status").ok_or_else(|| {
                 driver_error(
@@ -1544,10 +1701,13 @@ impl NativeCodexDriver {
         let approval_policy =
             bounded_status_string(response.get("approvalPolicy"), "thread approval policy")?;
         let sandbox_policy = bounded_status_json(response.get("sandbox"), "thread sandbox")?;
-        let token_usage = self
-            .thread_runtime
-            .get(thread_ref)
-            .and_then(|runtime| runtime.token_usage.clone());
+        let previous = self.thread_runtime.get(thread_ref).cloned();
+        let title = response
+            .pointer("/thread/name")
+            .and_then(Value::as_str)
+            .or_else(|| response.pointer("/thread/preview").and_then(Value::as_str))
+            .and_then(concise_mission_control_text)
+            .or_else(|| previous.as_ref().and_then(|runtime| runtime.title.clone()));
         self.thread_runtime.insert(
             thread_ref.clone(),
             ThreadRuntimeSnapshot {
@@ -1556,7 +1716,25 @@ impl NativeCodexDriver {
                 cwd,
                 approval_policy,
                 sandbox_policy,
-                token_usage,
+                token_usage: previous
+                    .as_ref()
+                    .and_then(|runtime| runtime.token_usage.clone()),
+                title,
+                objective: previous
+                    .as_ref()
+                    .and_then(|runtime| runtime.objective.clone()),
+                goal_status: previous.as_ref().and_then(|runtime| runtime.goal_status),
+                plan: previous
+                    .as_ref()
+                    .map_or_else(Vec::new, |runtime| runtime.plan.clone()),
+                latest: previous.as_ref().and_then(|runtime| runtime.latest.clone()),
+                terminal_failed: previous
+                    .as_ref()
+                    .is_some_and(|runtime| runtime.terminal_failed),
+                updated_at: previous
+                    .as_ref()
+                    .and_then(|runtime| runtime.updated_at.clone())
+                    .or_else(|| Some(now())),
             },
         );
         if let Some(handshake) = self.status_handshake.as_mut() {
@@ -1593,35 +1771,10 @@ impl NativeCodexDriver {
                 "/thread/id",
                 "thread/start omitted its thread identity",
             )?;
-            self.update_runtime_from_thread_response(&thread_ref, response, None)?;
+            self.update_runtime_from_thread_response(&thread_ref, response)?;
             thread_ref
         } else {
-            let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
-            let already_attached = self
-                .attached_thread
-                .as_ref()
-                .is_some_and(|attached| attached == &(thread_ref.clone(), thread_generation));
-            self.ensure_attached(envelope)?;
-            if self.active.is_some() || !self.pending.is_empty() {
-                return Err(driver_error(
-                    RadioErrorCode::DriverConflict,
-                    false,
-                    "a driver turn or server request is already active",
-                ));
-            }
-            if already_attached {
-                let selection = self
-                    .thread_runtime
-                    .get(&thread_ref)
-                    .map(|runtime| runtime.selection.clone());
-                let response = self.resume_thread(&thread_ref, selection.as_ref())?;
-                self.update_runtime_from_thread_response(
-                    &thread_ref,
-                    response,
-                    selection.as_ref(),
-                )?;
-            }
-            thread_ref
+            self.prepare_cooperative_resume(envelope)?
         };
 
         let selection = self
@@ -1667,6 +1820,10 @@ impl NativeCodexDriver {
         self.attached_thread = Some((thread_ref.clone(), generation));
         if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
             runtime.status = ObservedThreadStatus::Active(Vec::new());
+            runtime.plan.clear();
+            runtime.latest = None;
+            runtime.terminal_failed = false;
+            runtime.updated_at = Some(now());
         }
         self.active = Some(ActiveDriverTurn {
             command_id: envelope.command_id.clone(),
@@ -1734,7 +1891,7 @@ impl NativeCodexDriver {
                 "thread/fork returned a reused thread identity",
             ));
         }
-        self.update_runtime_from_thread_response(&thread_ref, response, None)?;
+        self.update_runtime_from_thread_response(&thread_ref, response)?;
         let thread_generation = 1;
         self.thread_generations
             .insert(thread_ref.clone(), thread_generation);
@@ -2088,20 +2245,13 @@ impl NativeCodexDriver {
         Ok(models)
     }
 
-    fn ensure_model_catalog(&mut self) -> Result<(), RadioError> {
-        if self.model_catalog.is_empty() {
-            self.refresh_model_catalog()?;
-        }
-        Ok(())
-    }
-
     fn set_model(
         &mut self,
         envelope: &DriverCommandEnvelope,
         model_id: &RadioId,
     ) -> Result<DriverEventEnvelope, RadioError> {
         let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
-        self.ensure_model_catalog()?;
+        self.refresh_model_catalog()?;
         let model = self.model_catalog.get(model_id).cloned().ok_or_else(|| {
             driver_error(
                 RadioErrorCode::DriverIncompatible,
@@ -2109,42 +2259,47 @@ impl NativeCodexDriver {
                 "requested model is absent from the app-server catalog",
             )
         })?;
-        let runtime = self.thread_runtime.get_mut(&thread_ref).ok_or_else(|| {
+        let current = self.thread_runtime.get(&thread_ref).ok_or_else(|| {
             driver_error(
                 RadioErrorCode::DriverSession,
                 false,
                 "model selection requested an unattached thread",
             )
         })?;
-        runtime.selection.model = Some(model_id.clone());
-        if runtime
+        let effort = current
             .selection
             .effort
-            .as_ref()
-            .is_none_or(|effort| !model.efforts.contains(effort))
-        {
-            runtime.selection.effort = model.default_effort;
-        }
-        if let Some(handshake) = self.status_handshake.as_mut() {
-            handshake.model = Some(model_id.as_str().to_owned());
-            handshake.reasoning_effort = runtime
-                .selection
-                .effort
-                .as_ref()
-                .map(|value| value.as_str().to_owned());
-        }
-        DriverEventEnvelope::new_thread(
-            envelope.command_id.clone(),
-            0,
-            &self.route,
-            thread_ref,
-            thread_generation,
-            DriverEvent::SelectionResult {
+            .clone()
+            .filter(|effort| model.efforts.contains(effort))
+            .or_else(|| model.default_effort.clone())
+            .or_else(|| model.efforts.first().cloned())
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverIncompatible,
+                    false,
+                    "requested model has no selectable reasoning effort",
+                )
+            })?;
+        let expected = ThreadSelection {
+            model: Some(model_id.clone()),
+            effort: Some(effort.clone()),
+        };
+        self.update_thread_selection(
+            PendingSelectionUpdate {
+                command_id: envelope.command_id.clone(),
+                thread_ref: thread_ref.clone(),
+                thread_generation,
                 selection: DriverSelectionKind::Model,
                 selected_value: model_id.clone(),
-                state: DriverOperationState::Applied,
+                expected,
+                acknowledged: false,
+                observed: false,
             },
-            now(),
+            json!({
+                "threadId": thread_ref.as_str(),
+                "model": model_id.as_str(),
+                "effort": effort.as_str()
+            }),
         )
     }
 
@@ -2154,18 +2309,21 @@ impl NativeCodexDriver {
         effort: &RadioId,
     ) -> Result<DriverEventEnvelope, RadioError> {
         let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
-        self.ensure_model_catalog()?;
-        let model_id = self
-            .thread_runtime
-            .get(&thread_ref)
-            .and_then(|runtime| runtime.selection.model.as_ref())
-            .ok_or_else(|| {
-                driver_error(
-                    RadioErrorCode::DriverIncompatible,
-                    false,
-                    "reasoning effort cannot be selected before a model",
-                )
-            })?;
+        self.refresh_model_catalog()?;
+        let current = self.thread_runtime.get(&thread_ref).ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "reasoning effort selection requested an unattached thread",
+            )
+        })?;
+        let model_id = current.selection.model.as_ref().ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverIncompatible,
+                false,
+                "reasoning effort cannot be selected before a model",
+            )
+        })?;
         let model = self.model_catalog.get(model_id).ok_or_else(|| {
             driver_error(
                 RadioErrorCode::DriverIncompatible,
@@ -2180,27 +2338,156 @@ impl NativeCodexDriver {
                 "requested effort is not supported by the selected model",
             ));
         }
-        self.thread_runtime
-            .get_mut(&thread_ref)
-            .expect("attached runtime was validated above")
-            .selection
-            .effort = Some(effort.clone());
-        if let Some(handshake) = self.status_handshake.as_mut() {
-            handshake.reasoning_effort = Some(effort.as_str().to_owned());
-        }
-        DriverEventEnvelope::new_thread(
-            envelope.command_id.clone(),
-            0,
-            &self.route,
-            thread_ref,
-            thread_generation,
-            DriverEvent::SelectionResult {
+        let expected = ThreadSelection {
+            model: Some(model_id.clone()),
+            effort: Some(effort.clone()),
+        };
+        self.update_thread_selection(
+            PendingSelectionUpdate {
+                command_id: envelope.command_id.clone(),
+                thread_ref: thread_ref.clone(),
+                thread_generation,
                 selection: DriverSelectionKind::Effort,
                 selected_value: effort.clone(),
+                expected,
+                acknowledged: false,
+                observed: false,
+            },
+            json!({
+                "threadId": thread_ref.as_str(),
+                "effort": effort.as_str()
+            }),
+        )
+    }
+
+    fn update_thread_selection(
+        &mut self,
+        pending: PendingSelectionUpdate,
+        params: Value,
+    ) -> Result<DriverEventEnvelope, RadioError> {
+        if self.pending_selection_update.is_some() {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "another thread settings update is awaiting confirmation",
+            ));
+        }
+        self.pending_selection_update = Some(pending);
+        let acknowledgement = match self.request("thread/settings/update", params) {
+            Ok(value) => value,
+            Err(error) => {
+                self.pending_selection_update = None;
+                return Err(error);
+            }
+        };
+        if acknowledgement
+            .as_object()
+            .is_none_or(|object| !object.is_empty())
+        {
+            self.pending_selection_update = None;
+            return Err(driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "thread/settings/update returned a malformed acknowledgement",
+            ));
+        }
+        let observed = {
+            let pending = self
+                .pending_selection_update
+                .as_mut()
+                .expect("selection update was installed before its request");
+            pending.acknowledged = true;
+            pending.observed
+        };
+        if observed {
+            return self.complete_pending_selection_update();
+        }
+
+        let deadline = Instant::now() + RESPONSE_TIMEOUT;
+        loop {
+            let poll = match self.wire.poll() {
+                Ok(poll) => poll,
+                Err(error) => {
+                    self.pending_selection_update = None;
+                    return Err(error);
+                }
+            };
+            match poll {
+                WirePoll::Idle if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                WirePoll::Idle => {
+                    self.pending_selection_update = None;
+                    return Err(driver_error(
+                        RadioErrorCode::DriverSession,
+                        true,
+                        "thread settings confirmation timed out",
+                    ));
+                }
+                WirePoll::Closed => {
+                    self.pending_selection_update = None;
+                    return Err(driver_error(
+                        RadioErrorCode::DriverSession,
+                        true,
+                        "app-server transport closed before confirming thread settings",
+                    ));
+                }
+                WirePoll::Message(value) => match self.process_unsolicited(value) {
+                    Ok(Some(event)) if self.pending_selection_update.is_none() => return Ok(event),
+                    Ok(Some(event)) => self.buffered_events.push_back(event),
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.pending_selection_update = None;
+                        return Err(error);
+                    }
+                },
+            }
+        }
+    }
+
+    fn complete_pending_selection_update(&mut self) -> Result<DriverEventEnvelope, RadioError> {
+        let pending = self.pending_selection_update.take().ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "thread settings confirmation had no pending selection",
+            )
+        })?;
+        self.apply_thread_selection(&pending.thread_ref, pending.expected)?;
+        DriverEventEnvelope::new_thread(
+            pending.command_id,
+            0,
+            &self.route,
+            pending.thread_ref,
+            pending.thread_generation,
+            DriverEvent::SelectionResult {
+                selection: pending.selection,
+                selected_value: pending.selected_value,
                 state: DriverOperationState::Applied,
             },
             now(),
         )
+    }
+
+    fn apply_thread_selection(
+        &mut self,
+        thread_ref: &OpaqueRef,
+        selection: ThreadSelection,
+    ) -> Result<(), RadioError> {
+        let runtime = self.thread_runtime.get_mut(thread_ref).ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "thread settings confirmation targeted an unattached thread",
+            )
+        })?;
+        runtime.selection = selection.clone();
+        runtime.updated_at = Some(now());
+        if let Some(handshake) = self.status_handshake.as_mut() {
+            handshake.model = selection.model.map(|value| value.as_str().to_owned());
+            handshake.reasoning_effort = selection.effort.map(|value| value.as_str().to_owned());
+        }
+        Ok(())
     }
 
     fn turn_input(
@@ -2520,6 +2807,7 @@ impl NativeCodexDriver {
         };
         let params = value.get("params").cloned().unwrap_or(Value::Null);
         match method {
+            "thread/settings/updated" => self.process_thread_settings_updated(&params),
             "thread/status/changed" => {
                 let Some(thread_ref) = self.attached_notification_thread(&params)? else {
                     return Ok(None);
@@ -2534,6 +2822,99 @@ impl NativeCodexDriver {
                     })?)?;
                 if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
                     runtime.status = status;
+                    runtime.updated_at = Some(now());
+                }
+                Ok(None)
+            }
+            "thread/name/updated" => {
+                let Some(thread_ref) = self.attached_notification_thread(&params)? else {
+                    return Ok(None);
+                };
+                let title = match params.get("name") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(value)) => concise_mission_control_text(value),
+                    Some(_) => {
+                        return Err(driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "thread name notification is malformed",
+                        ));
+                    }
+                };
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                    runtime.title = title;
+                    runtime.updated_at = Some(now());
+                }
+                Ok(None)
+            }
+            "thread/goal/updated" => {
+                let Some(thread_ref) = self.attached_notification_thread(&params)? else {
+                    return Ok(None);
+                };
+                let goal = params
+                    .get("goal")
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| {
+                        driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "thread goal notification omitted its goal",
+                        )
+                    })?;
+                if goal.get("threadId").and_then(Value::as_str) != Some(thread_ref.as_str()) {
+                    return Err(driver_error(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "thread goal notification crossed thread identity",
+                    ));
+                }
+                let objective = goal
+                    .get("objective")
+                    .and_then(Value::as_str)
+                    .and_then(concise_mission_control_text)
+                    .ok_or_else(|| {
+                        driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "thread goal notification omitted its objective",
+                        )
+                    })?;
+                let goal_status = parse_goal_status(
+                    goal.get("status").and_then(Value::as_str).ok_or_else(|| {
+                        driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "thread goal notification omitted its status",
+                        )
+                    })?,
+                )?;
+                let updated_at = radio_timestamp_from_epoch(
+                    goal.get("updatedAt")
+                        .and_then(Value::as_i64)
+                        .ok_or_else(|| {
+                            driver_error(
+                                RadioErrorCode::DriverSession,
+                                false,
+                                "thread goal notification omitted its update time",
+                            )
+                        })?,
+                    "thread goal notification update time is invalid",
+                )?;
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                    runtime.objective = Some(objective);
+                    runtime.goal_status = Some(goal_status);
+                    runtime.updated_at = Some(updated_at);
+                }
+                Ok(None)
+            }
+            "thread/goal/cleared" => {
+                let Some(thread_ref) = self.attached_notification_thread(&params)? else {
+                    return Ok(None);
+                };
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                    runtime.objective = None;
+                    runtime.goal_status = None;
+                    runtime.updated_at = Some(now());
                 }
                 Ok(None)
             }
@@ -2597,12 +2978,69 @@ impl NativeCodexDriver {
                         "agent progress omitted its text",
                     )
                 })?;
+                let thread_ref = self.active_thread_ref()?;
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                    append_mission_control_text(&mut runtime.latest, delta);
+                    runtime.updated_at = Some(now());
+                }
                 let target = self.active_target()?;
                 self.event_for_active(DriverEvent::Progress {
                     target,
                     text: BoundedText::new(delta.to_owned())?,
                 })
                 .map(Some)
+            }
+            "turn/plan/updated" => {
+                self.require_active_identity(&params)?;
+                let values = params
+                    .get("plan")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| {
+                        driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "turn plan notification omitted its plan",
+                        )
+                    })?;
+                if values.len() > MAX_MISSION_CONTROL_PLAN_STEPS {
+                    return Err(driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "turn plan notification exceeds its bound",
+                    ));
+                }
+                let plan = values
+                    .iter()
+                    .map(|value| {
+                        let step = value
+                            .get("step")
+                            .and_then(Value::as_str)
+                            .and_then(concise_mission_control_text)
+                            .ok_or_else(|| {
+                                driver_error(
+                                    RadioErrorCode::DriverSession,
+                                    false,
+                                    "turn plan step omitted its text",
+                                )
+                            })?;
+                        let status = parse_plan_step_status(
+                            value.get("status").and_then(Value::as_str).ok_or_else(|| {
+                                driver_error(
+                                    RadioErrorCode::DriverSession,
+                                    false,
+                                    "turn plan step omitted its status",
+                                )
+                            })?,
+                        )?;
+                        Ok(ObservedPlanStep { step, status })
+                    })
+                    .collect::<Result<Vec<_>, RadioError>>()?;
+                let thread_ref = self.active_thread_ref()?;
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                    runtime.plan = plan;
+                    runtime.updated_at = Some(now());
+                }
+                Ok(None)
             }
             "turn/completed" => self.terminal_event(&params).map(Some),
             "error" => {
@@ -2631,11 +3069,104 @@ impl NativeCodexDriver {
                     && let Some(runtime) = self.thread_runtime.get_mut(thread_ref)
                 {
                     runtime.status = ObservedThreadStatus::SystemError;
+                    runtime.latest = concise_mission_control_text(text);
+                    runtime.terminal_failed = true;
+                    runtime.updated_at = Some(now());
                 }
                 Ok(Some(event))
             }
             _ => Ok(None),
         }
+    }
+
+    fn process_thread_settings_updated(
+        &mut self,
+        params: &Value,
+    ) -> Result<Option<DriverEventEnvelope>, RadioError> {
+        let thread_ref = opaque_at(
+            params,
+            "/threadId",
+            "thread settings notification omitted its thread identity",
+        )?;
+        let settings = params
+            .get("threadSettings")
+            .and_then(Value::as_object)
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "thread settings notification omitted its settings",
+                )
+            })?;
+        let model = settings
+            .get("model")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "thread settings notification omitted its model",
+                )
+            })
+            .and_then(canonical_selection_id)?;
+        let effort = match settings.get("effort") {
+            Some(Value::Null) => None,
+            Some(Value::String(value)) => Some(canonical_selection_id(value)?),
+            Some(_) => {
+                return Err(driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "thread settings notification reasoning effort is malformed",
+                ));
+            }
+            None => {
+                return Err(driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "thread settings notification omitted its reasoning effort",
+                ));
+            }
+        };
+        let observed = ThreadSelection {
+            model: Some(model),
+            effort,
+        };
+
+        if let Some(pending) = self.pending_selection_update.as_mut() {
+            if pending.thread_ref != thread_ref {
+                return Err(driver_error(
+                    RadioErrorCode::DriverConflict,
+                    false,
+                    "thread settings confirmation crossed thread identity",
+                ));
+            }
+            if pending.expected != observed {
+                return Err(driver_error(
+                    RadioErrorCode::DriverConflict,
+                    false,
+                    "thread settings confirmation did not match the requested selection",
+                ));
+            }
+            if !pending.acknowledged {
+                pending.observed = true;
+                return Ok(None);
+            }
+            return self.complete_pending_selection_update().map(Some);
+        }
+
+        if self
+            .attached_thread
+            .as_ref()
+            .is_none_or(|(attached, _)| attached != &thread_ref)
+        {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "thread settings notification crossed the attached thread",
+            ));
+        }
+        self.apply_thread_selection(&thread_ref, observed)?;
+        Ok(None)
     }
 
     fn terminal_event(&mut self, params: &Value) -> Result<DriverEventEnvelope, RadioError> {
@@ -2704,6 +3235,9 @@ impl NativeCodexDriver {
             && let Some(runtime) = self.thread_runtime.get_mut(thread_ref)
         {
             runtime.status = ObservedThreadStatus::Idle;
+            runtime.latest = concise_mission_control_text(text);
+            runtime.terminal_failed = outcome == DriverTerminalOutcome::Failed;
+            runtime.updated_at = Some(now());
         }
         Ok(event)
     }
@@ -3213,6 +3747,7 @@ impl NativeCodexDriver {
             status_handshake: None,
             default_selection: ThreadSelection::default(),
             thread_runtime: BTreeMap::new(),
+            pending_selection_update: None,
             attached_thread: None,
             model_catalog: BTreeMap::new(),
             thread_generations: BTreeMap::new(),
@@ -3261,6 +3796,71 @@ fn optional_cursor(value: &Value, field: &str) -> Result<Option<String>, RadioEr
 fn bounded_title(value: &str) -> Result<BoundedText, RadioError> {
     let value = value.chars().take(512).collect::<String>();
     BoundedText::new(value)
+}
+
+fn concise_mission_control_text(value: &str) -> Option<String> {
+    let collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let mut characters = collapsed.chars();
+    let mut concise = characters
+        .by_ref()
+        .take(MAX_MISSION_CONTROL_SUMMARY_CHARACTERS)
+        .collect::<String>();
+    if characters.next().is_some() {
+        concise.pop();
+        concise.push('…');
+    }
+    Some(concise)
+}
+
+fn append_mission_control_text(current: &mut Option<String>, delta: &str) {
+    let value = current.get_or_insert_with(String::new);
+    let remaining = MAX_MISSION_CONTROL_SUMMARY_CHARACTERS.saturating_sub(value.chars().count());
+    if remaining == 0 {
+        return;
+    }
+    value.extend(delta.chars().take(remaining));
+}
+
+fn parse_goal_status(value: &str) -> Result<ObservedGoalStatus, RadioError> {
+    match value {
+        "active" => Ok(ObservedGoalStatus::Active),
+        "paused" => Ok(ObservedGoalStatus::Paused),
+        "blocked" => Ok(ObservedGoalStatus::Blocked),
+        "usageLimited" => Ok(ObservedGoalStatus::UsageLimited),
+        "budgetLimited" => Ok(ObservedGoalStatus::BudgetLimited),
+        "complete" => Ok(ObservedGoalStatus::Complete),
+        _ => Err(driver_error(
+            RadioErrorCode::DriverSession,
+            false,
+            "thread goal notification has an unsupported status",
+        )),
+    }
+}
+
+fn parse_plan_step_status(value: &str) -> Result<ObservedPlanStepStatus, RadioError> {
+    match value {
+        "pending" => Ok(ObservedPlanStepStatus::Pending),
+        "inProgress" => Ok(ObservedPlanStepStatus::InProgress),
+        "completed" => Ok(ObservedPlanStepStatus::Completed),
+        _ => Err(driver_error(
+            RadioErrorCode::DriverSession,
+            false,
+            "turn plan step has an unsupported status",
+        )),
+    }
+}
+
+fn radio_timestamp_from_epoch(
+    seconds: i64,
+    message: &'static str,
+) -> Result<RadioTimestamp, RadioError> {
+    Timestamp::new(seconds, 0)
+        .map(|value| value.to_string())
+        .map_err(|_| driver_error(RadioErrorCode::DriverSession, false, message))
+        .and_then(RadioTimestamp::new)
 }
 
 fn parse_model_option(value: &Value) -> Result<DriverModelOption, RadioError> {
@@ -3316,11 +3916,81 @@ fn parse_model_option(value: &Value) -> Result<DriverModelOption, RadioError> {
         .and_then(Value::as_str)
         .map(canonical_selection_id)
         .transpose()?;
+    let service_tiers = value
+        .get("serviceTiers")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "model/list item omitted its service tiers",
+            )
+        })?
+        .iter()
+        .map(|tier| {
+            let tier_id = tier
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "model/list service tier omitted its identity",
+                    )
+                })
+                .and_then(canonical_selection_id)?;
+            let name = tier
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "model/list service tier omitted its name",
+                    )
+                })
+                .and_then(|value| BoundedText::new(value.to_owned()))?;
+            let description = tier
+                .get("description")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "model/list service tier omitted its description",
+                    )
+                })
+                .and_then(|value| BoundedText::new(value.to_owned()))?;
+            Ok(DriverModelServiceTier {
+                tier_id,
+                name,
+                description,
+            })
+        })
+        .collect::<Result<Vec<_>, RadioError>>()?;
+    let default_service_tier = value
+        .get("defaultServiceTier")
+        .and_then(Value::as_str)
+        .map(canonical_selection_id)
+        .transpose()?;
+    let is_default = value
+        .get("isDefault")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "model/list item omitted its default selection state",
+            )
+        })?;
     Ok(DriverModelOption {
         model_id,
         display_name,
         efforts,
         default_effort,
+        service_tiers,
+        default_service_tier,
+        is_default,
     })
 }
 
@@ -3409,14 +4079,16 @@ mod tests {
     use spacesuit_core::configuration::Digest;
 
     use super::{
-        AppServerWire, MappedAttachmentResolver, NativeCodexDriver, StagedAttachmentResolver,
-        StatuslineConfiguration, WirePoll,
+        AppServerWire, MappedAttachmentResolver, NativeCodexDriver, ObservedGoalStatus,
+        ObservedPlanStepStatus, PendingRequest, PendingRequestKind, StagedAttachmentResolver,
+        StatuslineConfiguration, ThreadSelection, WirePoll, parse_model_option,
     };
     use crate::{
         AcceptedDriverCompatibility, BoundedText, DriverArchitecture, DriverBinding, DriverCommand,
-        DriverCommandEnvelope, DriverEvent, DriverRouteBinding, NewDriverThreadBinding, OpaqueRef,
-        PendingDriverRouteBinding, RadioError, RadioErrorCode, RadioId, RequestUserInputCapability,
-        TurnTarget, WriterLease,
+        DriverCommandEnvelope, DriverEvent, DriverOperationState, DriverPreflightErrorCode,
+        DriverRouteBinding, DriverSelectionKind, NewDriverThreadBinding, OpaqueRef,
+        PendingDriverRouteBinding, RadioError, RadioErrorCode, RadioFence, RadioId,
+        RequestUserInputCapability, TurnTarget,
     };
 
     #[derive(Default)]
@@ -3446,6 +4118,53 @@ mod tests {
 
     fn id(value: &str) -> RadioId {
         RadioId::new(value).unwrap()
+    }
+
+    fn settings_updated(thread: &str, model: &str, effort: Option<&str>) -> Value {
+        json!({
+            "method":"thread/settings/updated",
+            "params":{
+                "threadId":thread,
+                "threadSettings":{
+                    "model":model,
+                    "effort":effort
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn model_option_preserves_live_defaults_efforts_and_service_tiers() {
+        let model = parse_model_option(&json!({
+            "id":"picker-sol",
+            "model":"gpt-5.6-sol",
+            "displayName":"GPT-5.6 Sol",
+            "supportedReasoningEfforts":[
+                {"reasoningEffort":"medium"},
+                {"reasoningEffort":"high"}
+            ],
+            "defaultReasoningEffort":"medium",
+            "serviceTiers":[
+                {"id":"priority","name":"Fast","description":"Fastest inference"},
+                {"id":"flex","name":"Flex","description":"Flexible scheduling"}
+            ],
+            "defaultServiceTier":"priority",
+            "isDefault":true
+        }))
+        .unwrap();
+
+        assert!(model.is_default);
+        assert_eq!(model.efforts, vec![id("medium"), id("high")]);
+        assert_eq!(model.default_effort, Some(id("medium")));
+        assert_eq!(
+            model
+                .service_tiers
+                .iter()
+                .map(|tier| tier.tier_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["priority", "flex"]
+        );
+        assert_eq!(model.default_service_tier, Some(id("priority")));
     }
 
     fn digest(value: &str) -> Digest {
@@ -3494,11 +4213,7 @@ mod tests {
     }
 
     fn binding(compatibility: &AcceptedDriverCompatibility) -> NewDriverThreadBinding {
-        NewDriverThreadBinding::new(
-            route(compatibility),
-            WriterLease::radio(id("lease-1"), 1).unwrap(),
-        )
-        .unwrap()
+        NewDriverThreadBinding::new(route(compatibility), RadioFence::new(1).unwrap()).unwrap()
     }
 
     fn existing_binding(
@@ -3764,6 +4479,346 @@ mod tests {
     }
 
     #[test]
+    fn fork_thread_emits_exact_request_and_accepts_distinct_correlated_identity() {
+        let source = "019c1234-1234-7000-8000-123456789abc";
+        let fork = "019c1234-1234-7000-8000-fedcbafedcba";
+        let runtime = |thread: &str| {
+            json!({
+                "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            })
+        };
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":source,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-2","result":runtime(source)}),
+            json!({"id":"spacesuit-radio-3","result":runtime(fork)}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        let envelope = DriverCommandEnvelope::new(
+            id("command-fork"),
+            id("idempotency-fork"),
+            0,
+            DriverBinding::Existing(existing_binding(&compatibility())),
+            DriverCommand::ForkThread,
+        )
+        .unwrap();
+
+        let events = driver.dispatch(envelope).unwrap();
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].command_id, id("command-fork"));
+        assert_eq!(events[0].thread_ref.as_ref().unwrap().as_str(), fork);
+        assert_eq!(events[0].thread_generation, Some(1));
+        assert!(matches!(
+            &events[0].event,
+            DriverEvent::ThreadResult {
+                operation: crate::DriverThreadOperation::Fork,
+                state: crate::DriverOperationState::Applied,
+                thread_ref,
+                thread_generation: 1,
+            } if thread_ref.as_str() == fork
+        ));
+        let sent = &state.lock().unwrap().outbound;
+        assert_eq!(sent.len(), 3);
+        assert_eq!(
+            sent[2],
+            json!({
+                "id":"spacesuit-radio-3",
+                "method":"thread/fork",
+                "params":{
+                    "threadId":source,
+                    "cwd":"/workspace",
+                    "approvalPolicy":"never",
+                    "sandbox":"danger-full-access",
+                    "ephemeral":false,
+                    "excludeTurns":true
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn archive_thread_emits_exact_request_and_accepts_only_its_correlated_response() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let inbound = vec![
+            json!({"id":"unrelated-request","result":{}}),
+            json!({"id":"spacesuit-radio-1","result":{}}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        driver.attached_thread = Some((OpaqueRef::new(thread).unwrap(), 1));
+        let envelope = DriverCommandEnvelope::new(
+            id("command-archive"),
+            id("idempotency-archive"),
+            0,
+            DriverBinding::Existing(existing_binding(&compatibility())),
+            DriverCommand::ArchiveThread,
+        )
+        .unwrap();
+
+        let events = driver.dispatch(envelope).unwrap();
+
+        assert!(matches!(
+            &events[0].event,
+            DriverEvent::ThreadResult {
+                operation: crate::DriverThreadOperation::Archive,
+                state: crate::DriverOperationState::Applied,
+                thread_ref,
+                thread_generation: 1,
+            } if thread_ref.as_str() == thread
+        ));
+        assert_eq!(
+            state.lock().unwrap().outbound,
+            vec![json!({
+                "id":"spacesuit-radio-1",
+                "method":"thread/archive",
+                "params":{"threadId":thread}
+            })]
+        );
+    }
+
+    #[test]
+    fn delete_thread_emits_exact_request_and_accepts_only_its_correlated_response() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let inbound = vec![
+            json!({"id":"unrelated-request","result":{}}),
+            json!({"id":"spacesuit-radio-1","result":{}}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        driver.attached_thread = Some((OpaqueRef::new(thread).unwrap(), 1));
+        let envelope = DriverCommandEnvelope::new(
+            id("command-delete"),
+            id("idempotency-delete"),
+            0,
+            DriverBinding::Existing(existing_binding(&compatibility())),
+            DriverCommand::DeleteThread,
+        )
+        .unwrap();
+
+        let events = driver.dispatch(envelope).unwrap();
+
+        assert!(matches!(
+            &events[0].event,
+            DriverEvent::ThreadResult {
+                operation: crate::DriverThreadOperation::Delete,
+                state: crate::DriverOperationState::Applied,
+                thread_ref,
+                thread_generation: 1,
+            } if thread_ref.as_str() == thread
+        ));
+        assert!(driver.attached_thread.is_none());
+        assert_eq!(
+            state.lock().unwrap().outbound,
+            vec![json!({
+                "id":"spacesuit-radio-1",
+                "method":"thread/delete",
+                "params":{"threadId":thread}
+            })]
+        );
+    }
+
+    #[test]
+    fn user_steer_emits_exact_owned_turn_request_and_accepts_correlated_result() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{
+                "thread":{"id":thread,"status":{"type":"idle"}},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
+            json!({"id":"spacesuit-radio-3","result":{"turnId":turn}}),
+        ];
+        let (mut driver, state, binding) = driver(inbound);
+        let start = DriverCommandEnvelope::new(
+            id("command-start-steer"),
+            id("idempotency-start-steer"),
+            0,
+            DriverBinding::New(binding.clone()),
+            DriverCommand::start(Some(BoundedText::new("start").unwrap()), vec![]).unwrap(),
+        )
+        .unwrap();
+        let accepted = driver.dispatch(start).unwrap();
+        let DriverEvent::Accepted { turn: target } = accepted[0].event.clone() else {
+            panic!("expected accepted turn");
+        };
+        let control = DriverCommandEnvelope::new(
+            id("command-steer"),
+            id("idempotency-steer"),
+            1,
+            DriverBinding::Existing(
+                crate::ExistingDriverThreadBinding::from_new(
+                    binding,
+                    OpaqueRef::new(thread).unwrap(),
+                    1,
+                )
+                .unwrap(),
+            ),
+            DriverCommand::SteerTurn {
+                target: target.clone(),
+                text: BoundedText::new("use the safer path").unwrap(),
+            },
+        )
+        .unwrap();
+
+        let events = driver.dispatch(control).unwrap();
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].command_id, id("command-steer"));
+        assert_eq!(events[0].sequence, 1);
+        assert!(matches!(
+            &events[0].event,
+            DriverEvent::ControlResult {
+                target: event_target,
+                state: crate::DriverControlState::Applied,
+            } if event_target == &target
+        ));
+        let sent = &state.lock().unwrap().outbound;
+        assert_eq!(sent.len(), 3);
+        assert_eq!(
+            sent[2],
+            json!({
+                "id":"spacesuit-radio-3",
+                "method":"turn/steer",
+                "params":{
+                    "threadId":thread,
+                    "clientUserMessageId":"command-steer",
+                    "input":[{"type":"text","text":"use the safer path"}],
+                    "expectedTurnId":turn
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn user_interrupt_emits_exact_owned_turn_request_and_accepts_correlated_result() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{
+                "thread":{"id":thread,"status":{"type":"idle"}},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
+            json!({"id":"spacesuit-radio-3","result":{}}),
+        ];
+        let (mut driver, state, binding) = driver(inbound);
+        let start = DriverCommandEnvelope::new(
+            id("command-start-interrupt"),
+            id("idempotency-start-interrupt"),
+            0,
+            DriverBinding::New(binding.clone()),
+            DriverCommand::start(Some(BoundedText::new("start").unwrap()), vec![]).unwrap(),
+        )
+        .unwrap();
+        let accepted = driver.dispatch(start).unwrap();
+        let DriverEvent::Accepted { turn: target } = accepted[0].event.clone() else {
+            panic!("expected accepted turn");
+        };
+        let control = DriverCommandEnvelope::new(
+            id("command-interrupt"),
+            id("idempotency-interrupt"),
+            1,
+            DriverBinding::Existing(
+                crate::ExistingDriverThreadBinding::from_new(
+                    binding,
+                    OpaqueRef::new(thread).unwrap(),
+                    1,
+                )
+                .unwrap(),
+            ),
+            DriverCommand::InterruptTurn {
+                target: target.clone(),
+            },
+        )
+        .unwrap();
+
+        let events = driver.dispatch(control).unwrap();
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].command_id, id("command-interrupt"));
+        assert_eq!(events[0].sequence, 1);
+        assert!(matches!(
+            &events[0].event,
+            DriverEvent::ControlResult {
+                target: event_target,
+                state: crate::DriverControlState::Applied,
+            } if event_target == &target
+        ));
+        let sent = &state.lock().unwrap().outbound;
+        assert_eq!(sent.len(), 3);
+        assert_eq!(
+            sent[2],
+            json!({
+                "id":"spacesuit-radio-3",
+                "method":"turn/interrupt",
+                "params":{"threadId":thread,"turnId":turn}
+            })
+        );
+    }
+
+    #[test]
+    fn mission_control_facts_follow_bounded_app_server_goal_plan_and_progress_events() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{
+                "thread":{"id":thread,"name":"Control plane","status":{"type":"idle"}},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
+            json!({"method":"thread/goal/updated","params":{
+                "threadId":thread,"turnId":turn,"goal":{
+                    "threadId":thread,"objective":"Finish the Docker control plane",
+                    "status":"active","createdAt":1788000000,"updatedAt":1788000001,
+                    "timeUsedSeconds":1,"tokensUsed":10,"tokenBudget":null
+                }
+            }}),
+            json!({"method":"turn/plan/updated","params":{
+                "threadId":thread,"turnId":turn,"explanation":null,"plan":[
+                    {"step":"Qualify Windows","status":"inProgress"},
+                    {"step":"Verify recovery","status":"pending"}
+                ]
+            }}),
+            json!({"method":"item/agentMessage/delta","params":{
+                "threadId":thread,"turnId":turn,"itemId":"item-1",
+                "delta":"Controller is healthy"
+            }}),
+        ];
+        let (mut driver, _, binding) = driver(inbound);
+        let envelope = DriverCommandEnvelope::new(
+            id("command-summary"),
+            id("idempotency-summary"),
+            0,
+            DriverBinding::New(binding),
+            DriverCommand::start(Some(BoundedText::new("work").unwrap()), vec![]).unwrap(),
+        )
+        .unwrap();
+        driver.dispatch(envelope).unwrap();
+        assert!(driver.poll_event().unwrap().is_none());
+        assert!(driver.poll_event().unwrap().is_none());
+        assert!(driver.poll_event().unwrap().is_some());
+
+        let runtime = driver
+            .thread_runtime
+            .get(&OpaqueRef::new(thread).unwrap())
+            .unwrap();
+        assert_eq!(runtime.title.as_deref(), Some("Control plane"));
+        assert_eq!(
+            runtime.objective.as_deref(),
+            Some("Finish the Docker control plane")
+        );
+        assert_eq!(runtime.goal_status, Some(ObservedGoalStatus::Active));
+        assert_eq!(runtime.plan.len(), 2);
+        assert_eq!(runtime.plan[0].step, "Qualify Windows");
+        assert_eq!(runtime.plan[0].status, ObservedPlanStepStatus::InProgress);
+        assert_eq!(runtime.latest.as_deref(), Some("Controller is healthy"));
+    }
+
+    #[test]
     fn status_uses_documented_thread_settings_usage_and_rate_limits() {
         let thread = "019c1234-1234-7000-8000-123456789abc";
         let resume = json!({
@@ -3836,7 +4891,7 @@ mod tests {
     }
 
     #[test]
-    fn stable_model_and_effort_selection_apply_to_the_next_resumed_turn() {
+    fn acknowledged_model_and_effort_updates_apply_only_after_matching_notifications() {
         let thread = "019c1234-1234-7000-8000-123456789abc";
         let runtime = |model: &str, effort: &str| {
             json!({
@@ -3852,10 +4907,27 @@ mod tests {
                 "id":"picker-gpt-new","model":"gpt-new","displayName":"GPT New",
                 "supportedReasoningEfforts":[
                     {"reasoningEffort":"medium"},{"reasoningEffort":"high"}
-                ],"defaultReasoningEffort":"medium"
+                ],"defaultReasoningEffort":"medium",
+                "serviceTiers":[{
+                    "id":"priority","name":"Fast","description":"Fastest inference"
+                }],"defaultServiceTier":"priority","isDefault":true
             }],"nextCursor":null}}),
-            json!({"id":"spacesuit-radio-4","result":runtime("gpt-new","high")}),
-            json!({"id":"spacesuit-radio-5","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
+            json!({"id":"spacesuit-radio-4","result":{}}),
+            settings_updated(thread, "gpt-new", Some("medium")),
+            json!({"id":"spacesuit-radio-5","result":{"data":[{
+                "id":"picker-gpt-new","model":"gpt-new","displayName":"GPT New",
+                "supportedReasoningEfforts":[
+                    {"reasoningEffort":"medium"},{"reasoningEffort":"high"}
+                ],"defaultReasoningEffort":"medium",
+                "serviceTiers":[{
+                    "id":"priority","name":"Fast","description":"Fastest inference"
+                }],"defaultServiceTier":"priority","isDefault":true
+            }],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-6","result":{}}),
+            settings_updated(thread, "gpt-new", Some("high")),
+            json!({"id":"spacesuit-radio-7","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-8","result":runtime("gpt-new","high")}),
+            json!({"id":"spacesuit-radio-9","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
         ];
         let (mut driver, state, _) = driver(inbound);
         let compatibility = compatibility();
@@ -3901,15 +4973,401 @@ mod tests {
             )
             .unwrap();
         let sent = &state.lock().unwrap().outbound;
-        assert_eq!(sent[3]["method"], "thread/resume");
+        assert_eq!(sent[3]["method"], "thread/settings/update");
         assert_eq!(sent[3]["params"]["model"], "gpt-new");
+        assert_eq!(sent[3]["params"]["effort"], "medium");
+        assert_eq!(sent[5]["method"], "thread/settings/update");
+        assert!(sent[5]["params"].get("model").is_none());
+        assert_eq!(sent[5]["params"]["effort"], "high");
+        assert_eq!(sent[6]["method"], "thread/read");
+        assert_eq!(sent[7]["method"], "thread/resume");
+        assert!(sent[7]["params"].get("model").is_none());
+        assert!(sent[7]["params"].get("config").is_none());
+        assert_eq!(sent[8]["method"], "turn/start");
+        assert_eq!(sent[8]["params"]["model"], "gpt-new");
+        assert_eq!(sent[8]["params"]["effort"], "high");
+    }
+
+    #[test]
+    fn model_update_acknowledgement_waits_for_matching_notification_without_starting_a_turn() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                "model":"gpt-old","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-3","result":{"data":[{
+                "id":"picker-gpt-new","model":"gpt-new","displayName":"GPT New",
+                "supportedReasoningEfforts":[
+                    {"reasoningEffort":"medium"},{"reasoningEffort":"high"}
+                ],"defaultReasoningEffort":"medium","serviceTiers":[],
+                "defaultServiceTier":null,"isDefault":true
+            }],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-4","result":{}}),
+            settings_updated(thread, "gpt-new", Some("high")),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        let events = driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-model"),
+                    id("idempotency-model"),
+                    0,
+                    DriverBinding::Existing(existing_binding(&compatibility())),
+                    DriverCommand::SetModel {
+                        model_id: id("gpt-new"),
+                    },
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        assert!(matches!(
+            events[0].event,
+            DriverEvent::SelectionResult {
+                selection: DriverSelectionKind::Model,
+                state: DriverOperationState::Applied,
+                ..
+            }
+        ));
         assert_eq!(
-            sent[3]["params"]["config"]["model_reasoning_effort"],
-            "high"
+            driver
+                .thread_runtime
+                .get(&OpaqueRef::new(thread).unwrap())
+                .unwrap()
+                .selection,
+            ThreadSelection {
+                model: Some(id("gpt-new")),
+                effort: Some(id("high"))
+            }
         );
-        assert_eq!(sent[4]["method"], "turn/start");
-        assert_eq!(sent[4]["params"]["model"], "gpt-new");
-        assert_eq!(sent[4]["params"]["effort"], "high");
+        let sent = &state.lock().unwrap().outbound;
+        assert_eq!(sent[3]["method"], "thread/settings/update");
+        assert_eq!(sent[3]["params"]["model"], "gpt-new");
+        assert_eq!(sent[3]["params"]["effort"], "high");
+        assert!(sent.iter().all(|request| request["method"] != "turn/start"));
+    }
+
+    #[test]
+    fn mismatched_settings_notification_fails_without_applying_selection() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                "model":"gpt-old","reasoningEffort":"medium","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-3","result":{"data":[{
+                "id":"picker-gpt-new","model":"gpt-new","displayName":"GPT New",
+                "supportedReasoningEfforts":[
+                    {"reasoningEffort":"medium"},{"reasoningEffort":"high"}
+                ],"defaultReasoningEffort":"medium","serviceTiers":[],
+                "defaultServiceTier":null,"isDefault":true
+            }],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-4","result":{}}),
+            settings_updated(thread, "gpt-new", Some("high")),
+        ];
+        let (mut driver, _, _) = driver(inbound);
+        let rejected = driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-model-mismatch"),
+                    id("idempotency-model-mismatch"),
+                    0,
+                    DriverBinding::Existing(existing_binding(&compatibility())),
+                    DriverCommand::SetModel {
+                        model_id: id("gpt-new"),
+                    },
+                )
+                .unwrap(),
+            )
+            .unwrap_err();
+
+        assert_eq!(rejected.error_code, DriverPreflightErrorCode::Conflict);
+        assert_eq!(
+            driver
+                .thread_runtime
+                .get(&OpaqueRef::new(thread).unwrap())
+                .unwrap()
+                .selection,
+            ThreadSelection {
+                model: Some(id("gpt-old")),
+                effort: Some(id("medium"))
+            }
+        );
+    }
+
+    #[test]
+    fn official_client_settings_notification_reconciles_the_attached_thread() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                "model":"gpt-old","reasoningEffort":"medium","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-3","result":{"thread":{"id":thread,"status":{"type":"idle"}}}}),
+            settings_updated(thread, "gpt-official", Some("high")),
+        ];
+        let (mut driver, _, _) = driver(inbound);
+        driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-read-before-official-update"),
+                    id("idempotency-read-before-official-update"),
+                    0,
+                    DriverBinding::Existing(existing_binding(&compatibility())),
+                    DriverCommand::ReadThread,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert!(driver.poll_event().unwrap().is_none());
+
+        assert_eq!(
+            driver
+                .thread_runtime
+                .get(&OpaqueRef::new(thread).unwrap())
+                .unwrap()
+                .selection,
+            ThreadSelection {
+                model: Some(id("gpt-official")),
+                effort: Some(id("high"))
+            }
+        );
+    }
+
+    #[test]
+    fn restart_before_next_turn_resumes_without_selection_overrides_and_adopts_response() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                "model":"gpt-durable","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-resume-after-restart"),
+                    id("idempotency-resume-after-restart"),
+                    0,
+                    DriverBinding::Existing(existing_binding(&compatibility())),
+                    DriverCommand::resume(Some(BoundedText::new("continue").unwrap()), vec![])
+                        .unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        let sent = &state.lock().unwrap().outbound;
+        assert_eq!(sent[1]["method"], "thread/resume");
+        assert!(sent[1]["params"].get("model").is_none());
+        assert!(sent[1]["params"].get("config").is_none());
+        assert_eq!(sent[2]["method"], "turn/start");
+        assert_eq!(sent[2]["params"]["model"], "gpt-durable");
+        assert_eq!(sent[2]["params"]["effort"], "high");
+    }
+
+    #[test]
+    fn cooperative_resume_rejects_an_active_exact_thread_before_resuming_it() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let runtime = json!({
+            "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+            "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+            "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+        });
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-2","result":runtime}),
+            json!({"id":"spacesuit-radio-3","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-4","result":{"thread":{
+                "id":thread,"status":{"type":"active","activeFlags":[]},
+                "turns":[{"id":turn,"status":"inProgress"}]
+            }}}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        let existing = existing_binding(&compatibility());
+        driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-read"),
+                    id("idempotency-read"),
+                    0,
+                    DriverBinding::Existing(existing.clone()),
+                    DriverCommand::ReadThread,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        let rejected = driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-resume-active"),
+                    id("idempotency-resume-active"),
+                    0,
+                    DriverBinding::Existing(existing),
+                    DriverCommand::resume(Some(BoundedText::new("continue").unwrap()), vec![])
+                        .unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap_err();
+
+        assert_eq!(rejected.error_code, DriverPreflightErrorCode::Handoff);
+        assert_eq!(
+            state
+                .lock()
+                .unwrap()
+                .outbound
+                .iter()
+                .map(|request| request["method"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["thread/read", "thread/resume", "thread/read", "thread/read"]
+        );
+    }
+
+    #[test]
+    fn cooperative_resume_rejects_a_thread_that_becomes_active_during_resume() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"active","activeFlags":[]},"turns":[]},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        let rejected = driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-resume-race"),
+                    id("idempotency-resume-race"),
+                    0,
+                    DriverBinding::Existing(existing_binding(&compatibility())),
+                    DriverCommand::resume(Some(BoundedText::new("continue").unwrap()), vec![])
+                        .unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap_err();
+
+        assert_eq!(rejected.error_code, DriverPreflightErrorCode::Handoff);
+        assert_eq!(
+            state
+                .lock()
+                .unwrap()
+                .outbound
+                .iter()
+                .map(|request| request["method"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["thread/read", "thread/resume"]
+        );
+    }
+
+    #[test]
+    fn cooperative_resume_rejects_local_pending_server_request_state_without_input() {
+        let (mut driver, state, _) = driver(Vec::new());
+        driver.pending.insert(
+            OpaqueRef::new("pending-request-1").unwrap(),
+            PendingRequest {
+                upstream_id: json!(77),
+                kind: PendingRequestKind::CommandApproval,
+                target: TurnTarget::new(
+                    OpaqueRef::new("019c1234-1234-7000-8000-abcdefabcdef").unwrap(),
+                    1,
+                )
+                .unwrap(),
+            },
+        );
+
+        let rejected = driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-resume-pending"),
+                    id("idempotency-resume-pending"),
+                    0,
+                    DriverBinding::Existing(existing_binding(&compatibility())),
+                    DriverCommand::resume(Some(BoundedText::new("continue").unwrap()), vec![])
+                        .unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap_err();
+
+        assert_eq!(rejected.error_code, DriverPreflightErrorCode::Handoff);
+        assert!(state.lock().unwrap().outbound.is_empty());
+    }
+
+    #[test]
+    fn model_selection_refreshes_and_rejects_a_removed_catalog_entry() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                "model":"gpt-old","reasoningEffort":"medium","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-3","result":{"data":[{
+                "id":"picker-gpt-new","model":"gpt-new","displayName":"GPT New",
+                "supportedReasoningEfforts":[{"reasoningEffort":"medium"}],
+                "defaultReasoningEffort":"medium","serviceTiers":[],
+                "defaultServiceTier":null,"isDefault":true
+            }],"nextCursor":null}}),
+            json!({"id":"spacesuit-radio-4","result":{}}),
+            settings_updated(thread, "gpt-new", Some("medium")),
+            json!({"id":"spacesuit-radio-5","result":{"data":[{
+                "id":"picker-gpt-other","model":"gpt-other","displayName":"GPT Other",
+                "supportedReasoningEfforts":[{"reasoningEffort":"medium"}],
+                "defaultReasoningEffort":"medium","serviceTiers":[],
+                "defaultServiceTier":null,"isDefault":true
+            }],"nextCursor":null}}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        let existing = existing_binding(&compatibility());
+        let command = |command_id: &str, idempotency: &str| {
+            DriverCommandEnvelope::new(
+                id(command_id),
+                id(idempotency),
+                0,
+                DriverBinding::Existing(existing.clone()),
+                DriverCommand::SetModel {
+                    model_id: id("gpt-new"),
+                },
+            )
+            .unwrap()
+        };
+
+        driver
+            .dispatch(command("command-model-first", "idempotency-model-first"))
+            .unwrap();
+        let rejected = driver
+            .dispatch(command(
+                "command-model-removed",
+                "idempotency-model-removed",
+            ))
+            .unwrap_err();
+        assert_eq!(rejected.error_code, DriverPreflightErrorCode::Incompatible);
+        let sent = &state.lock().unwrap().outbound;
+        assert_eq!(
+            sent.iter()
+                .filter(|request| request["method"] == "thread/settings/update")
+                .count(),
+            1
+        );
+        assert!(sent.iter().all(|request| request["method"] != "turn/start"));
     }
 
     #[test]

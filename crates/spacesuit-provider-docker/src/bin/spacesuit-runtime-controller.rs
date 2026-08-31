@@ -289,7 +289,9 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
             },
             RuntimeControllerControlRequest::Runtime { request } => {
                 match service.handle(*request) {
-                    Ok(receipt) => RuntimeControllerControlResponse::Runtime { receipt },
+                    Ok(receipt) => RuntimeControllerControlResponse::Runtime {
+                        receipt: Box::new(receipt),
+                    },
                     Err(error) => RuntimeControllerControlResponse::Failed {
                         failure: classify_error(&error),
                     },
@@ -325,7 +327,6 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                 profile,
                 realization,
                 environment_generation,
-                approved_ref,
                 readiness,
                 resources,
             } => {
@@ -336,7 +337,6 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                     profile,
                     realization,
                     environment_generation,
-                    approved_ref,
                     readiness,
                     *resources,
                 ) {

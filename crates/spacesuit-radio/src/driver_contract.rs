@@ -5,10 +5,11 @@ use spacesuit_core::configuration::Digest;
 
 use crate::{
     ApprovalDecision, BoundedText, MAX_AGGREGATE_ATTACHMENT_BYTES, MAX_ATTACHMENT_BYTES,
-    MAX_ATTACHMENTS, MediaClass, OpaqueRef, RadioError, RadioErrorCode, RadioId, RadioTimestamp,
+    MAX_ATTACHMENTS, MediaClass, OpaqueRef, RadioError, RadioErrorCode, RadioFence, RadioId,
+    RadioTimestamp,
 };
 
-pub const DRIVER_CONTRACT_VERSION: &str = "4.0.0";
+pub const DRIVER_CONTRACT_VERSION: &str = "5.0.0";
 
 fn invalid(code: RadioErrorCode, message: &'static str) -> RadioError {
     RadioError::new(code, false, message)
@@ -120,7 +121,6 @@ pub struct AcceptedDriverCapabilities {
     pub inner_approvals: InnerApprovalCapability,
     pub request_user_input: RequestUserInputCapability,
     pub same_thread: bool,
-    pub observer_projection: bool,
     pub quiescent_handoff: bool,
 }
 
@@ -148,7 +148,6 @@ impl AcceptedDriverCapabilities {
             inner_approvals: InnerApprovalCapability::NativeWithinFrozenPlan,
             request_user_input,
             same_thread: true,
-            observer_projection: true,
             quiescent_handoff: true,
         }
     }
@@ -172,7 +171,6 @@ impl AcceptedDriverCapabilities {
             && self.progress
             && self.final_result
             && self.same_thread
-            && self.observer_projection
             && self.quiescent_handoff
         {
             Ok(())
@@ -316,91 +314,10 @@ macro_rules! fixed_string {
     };
 }
 
-fixed_string!(DriverContractVersion, "4.0.0");
+fixed_string!(DriverContractVersion, "5.0.0");
 fixed_string!(OfficialCodexAppServer, "official-codex-app-server");
 fixed_string!(NativeRust, "native-rust");
 fixed_string!(InstallationRadioHub, "installation-radio-hub");
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WriterOwner {
-    None,
-    RemoteTui,
-    Desktop,
-    Radio,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WriterPhase {
-    Controlling,
-    Quiescing,
-    Quiescent,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WriterLease {
-    pub lease_id: RadioId,
-    pub fencing_token: u64,
-    pub owner: WriterOwner,
-    pub phase: WriterPhase,
-    pub remote_tui_connected: bool,
-    pub desktop_connected: bool,
-}
-
-impl WriterLease {
-    pub fn radio(lease_id: RadioId, fencing_token: u64) -> Result<Self, RadioError> {
-        let lease = Self {
-            lease_id,
-            fencing_token,
-            owner: WriterOwner::Radio,
-            phase: WriterPhase::Controlling,
-            remote_tui_connected: false,
-            desktop_connected: false,
-        };
-        lease.validate_radio()?;
-        Ok(lease)
-    }
-
-    pub fn from_json(value: &serde_json::Value) -> Result<Self, RadioError> {
-        let lease: Self = serde_json::from_value(value.clone()).map_err(|_| {
-            invalid(
-                RadioErrorCode::DriverHandoff,
-                "writer lease record is malformed",
-            )
-        })?;
-        lease.validate()?;
-        Ok(lease)
-    }
-
-    fn validate(&self) -> Result<(), RadioError> {
-        if self.fencing_token == 0 {
-            Err(invalid(
-                RadioErrorCode::DriverHandoff,
-                "writer fencing token must be positive",
-            ))
-        } else {
-            Ok(())
-        }
-    }
-
-    fn validate_radio(&self) -> Result<(), RadioError> {
-        self.validate()?;
-        if self.owner != WriterOwner::Radio
-            || self.phase != WriterPhase::Controlling
-            || self.remote_tui_connected
-            || self.desktop_connected
-        {
-            Err(invalid(
-                RadioErrorCode::DriverHandoff,
-                "Radio does not hold the exclusive controlling writer lease",
-            ))
-        } else {
-            Ok(())
-        }
-    }
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -555,13 +472,12 @@ pub struct NewDriverThreadBinding {
     pub app_server_process_generation: u64,
     pub plan_fingerprint: Digest,
     pub driver_compatibility_digest: Digest,
-    pub writer_lease: WriterLease,
+    pub radio_fence: RadioFence,
 }
 
 impl NewDriverThreadBinding {
-    pub fn new(route: DriverRouteBinding, writer_lease: WriterLease) -> Result<Self, RadioError> {
+    pub fn new(route: DriverRouteBinding, radio_fence: RadioFence) -> Result<Self, RadioError> {
         route.validate()?;
-        writer_lease.validate_radio()?;
         Ok(Self {
             contract_version: DriverContractVersion,
             driver_route_id: route.driver_route_id,
@@ -574,7 +490,7 @@ impl NewDriverThreadBinding {
             app_server_process_generation: route.app_server_process_generation,
             plan_fingerprint: route.plan_fingerprint,
             driver_compatibility_digest: route.driver_compatibility_digest,
-            writer_lease,
+            radio_fence,
         })
     }
 
@@ -607,8 +523,7 @@ impl NewDriverThreadBinding {
     }
 
     fn validate(&self) -> Result<(), RadioError> {
-        self.route().validate()?;
-        self.writer_lease.validate_radio()
+        self.route().validate()
     }
 }
 
@@ -628,7 +543,7 @@ pub struct ExistingDriverThreadBinding {
     pub driver_compatibility_digest: Digest,
     pub thread_ref: OpaqueRef,
     pub thread_generation: u64,
-    pub writer_lease: WriterLease,
+    pub radio_fence: RadioFence,
 }
 
 impl ExistingDriverThreadBinding {
@@ -658,7 +573,7 @@ impl ExistingDriverThreadBinding {
             driver_compatibility_digest: binding.driver_compatibility_digest,
             thread_ref,
             thread_generation,
-            writer_lease: binding.writer_lease,
+            radio_fence: binding.radio_fence,
         })
     }
 
@@ -698,7 +613,7 @@ impl ExistingDriverThreadBinding {
                 "existing thread generation must be positive",
             ));
         }
-        self.writer_lease.validate_radio()
+        Ok(())
     }
 }
 
@@ -745,144 +660,12 @@ impl DriverBinding {
     }
 
     #[must_use]
-    pub fn writer_lease(&self) -> Option<&WriterLease> {
+    pub const fn radio_fence(&self) -> Option<RadioFence> {
         match self {
-            Self::New(value) => Some(&value.writer_lease),
-            Self::Existing(value) => Some(&value.writer_lease),
+            Self::New(value) => Some(value.radio_fence),
+            Self::Existing(value) => Some(value.radio_fence),
             Self::Route(_) => None,
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WriterHandoffTarget {
-    RemoteTui,
-    Desktop,
-    Radio,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WriterHandoffOutcome {
-    Accepted,
-    RejectedActiveTurn,
-    RejectedPendingRequest,
-    RejectedTuiConnected,
-    RejectedDesktopConnected,
-    RejectedStaleLease,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WriterHandoff {
-    contract_version: DriverContractVersion,
-    pub handoff_id: RadioId,
-    pub project_id: RadioId,
-    pub environment_id: RadioId,
-    pub environment_generation: u64,
-    pub agent_session_id: RadioId,
-    pub agent_session_connection_generation: u64,
-    pub app_server_instance_id: RadioId,
-    pub app_server_process_generation: u64,
-    pub thread_ref: OpaqueRef,
-    pub from: WriterOwner,
-    pub to: WriterHandoffTarget,
-    pub prior_fencing_token: u64,
-    pub next_fencing_token: u64,
-    pub active_turn: bool,
-    pub pending_server_requests: u64,
-    pub remote_tui_connected: bool,
-    pub desktop_connected: bool,
-    pub outcome: WriterHandoffOutcome,
-    pub observed_at: RadioTimestamp,
-}
-
-impl WriterHandoff {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        handoff_id: RadioId,
-        route: &DriverRouteBinding,
-        thread_ref: OpaqueRef,
-        from: WriterOwner,
-        to: WriterHandoffTarget,
-        prior_fencing_token: u64,
-        next_fencing_token: u64,
-        active_turn: bool,
-        pending_server_requests: u64,
-        remote_tui_connected: bool,
-        desktop_connected: bool,
-        outcome: WriterHandoffOutcome,
-        observed_at: RadioTimestamp,
-    ) -> Result<Self, RadioError> {
-        route.validate()?;
-        let handoff = Self {
-            contract_version: DriverContractVersion,
-            handoff_id,
-            project_id: route.project_id.clone(),
-            environment_id: route.environment_id.clone(),
-            environment_generation: route.environment_generation,
-            agent_session_id: route.agent_session_id.clone(),
-            agent_session_connection_generation: route.agent_session_connection_generation,
-            app_server_instance_id: route.app_server_instance_id.clone(),
-            app_server_process_generation: route.app_server_process_generation,
-            thread_ref,
-            from,
-            to,
-            prior_fencing_token,
-            next_fencing_token,
-            active_turn,
-            pending_server_requests,
-            remote_tui_connected,
-            desktop_connected,
-            outcome,
-            observed_at,
-        };
-        handoff.validate()?;
-        Ok(handoff)
-    }
-
-    pub fn from_json(value: &serde_json::Value) -> Result<Self, RadioError> {
-        let handoff: Self = serde_json::from_value(value.clone()).map_err(|_| {
-            invalid(
-                RadioErrorCode::DriverHandoff,
-                "writer handoff record is malformed",
-            )
-        })?;
-        handoff.validate()?;
-        Ok(handoff)
-    }
-
-    fn validate(&self) -> Result<(), RadioError> {
-        if self.environment_generation == 0
-            || self.agent_session_connection_generation == 0
-            || self.app_server_process_generation == 0
-            || self.prior_fencing_token == 0
-            || self.next_fencing_token != self.prior_fencing_token.checked_add(1).unwrap_or(0)
-        {
-            return Err(invalid(
-                RadioErrorCode::DriverHandoff,
-                "writer handoff generations or fence transition are invalid",
-            ));
-        }
-        if self.outcome == WriterHandoffOutcome::Accepted
-            && (self.active_turn || self.pending_server_requests != 0)
-        {
-            return Err(invalid(
-                RadioErrorCode::DriverHandoff,
-                "accepted writer handoff is not quiescent",
-            ));
-        }
-        if self.outcome == WriterHandoffOutcome::Accepted
-            && self.to == WriterHandoffTarget::Radio
-            && (self.remote_tui_connected || self.desktop_connected)
-        {
-            return Err(invalid(
-                RadioErrorCode::DriverHandoff,
-                "accepted Radio handoff retains a writable official client",
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -1292,12 +1075,24 @@ pub enum DriverOperationState {
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DriverModelServiceTier {
+    pub tier_id: RadioId,
+    pub name: BoundedText,
+    pub description: BoundedText,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DriverModelOption {
     pub model_id: RadioId,
     pub display_name: BoundedText,
     pub efforts: Vec<RadioId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<RadioId>,
+    pub service_tiers: Vec<DriverModelServiceTier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_service_tier: Option<RadioId>,
+    pub is_default: bool,
 }
 
 impl DriverModelOption {
@@ -1444,7 +1239,14 @@ impl DriverEvent {
                 "driver thread result generation must be positive",
             )),
             Self::ModelCatalog { models } => {
-                if !(1..=256).contains(&models.len()) {
+                let model_ids = models
+                    .iter()
+                    .map(|model| &model.model_id)
+                    .collect::<BTreeSet<_>>();
+                if !(1..=256).contains(&models.len())
+                    || model_ids.len() != models.len()
+                    || models.iter().filter(|model| model.is_default).count() > 1
+                {
                     return Err(invalid(
                         RadioErrorCode::DriverTerminal,
                         "driver model catalog is outside its bound",
@@ -1808,9 +1610,9 @@ mod tests {
         AcceptedDriverCompatibility, DriverArchitecture, DriverBinding, DriverCommand,
         DriverCommandEnvelope, DriverEvent, DriverEventEnvelope, DriverModelOption,
         DriverRouteBinding, ExistingDriverThreadBinding, NewDriverThreadBinding,
-        RequestUserInputCapability, WriterLease,
+        RequestUserInputCapability,
     };
-    use crate::{BoundedText, OpaqueRef, RadioErrorCode, RadioId, RadioTimestamp};
+    use crate::{BoundedText, OpaqueRef, RadioErrorCode, RadioFence, RadioId, RadioTimestamp};
 
     fn id(value: &str) -> RadioId {
         RadioId::new(value).unwrap()
@@ -1851,8 +1653,7 @@ mod tests {
     }
 
     fn new_binding() -> NewDriverThreadBinding {
-        NewDriverThreadBinding::new(route(), WriterLease::radio(id("lease-1"), 13).unwrap())
-            .unwrap()
+        NewDriverThreadBinding::new(route(), RadioFence::new(13).unwrap()).unwrap()
     }
 
     fn existing_binding() -> ExistingDriverThreadBinding {
@@ -1861,9 +1662,9 @@ mod tests {
     }
 
     #[test]
-    fn compatibility_is_v4_hub_session_contract() {
+    fn compatibility_is_v5_hub_session_contract() {
         let value = serde_json::to_value(compatibility()).unwrap();
-        assert_eq!(value["contractVersion"], "4.0.0");
+        assert_eq!(value["contractVersion"], "5.0.0");
         assert_eq!(value["clientLocation"], "installation-radio-hub");
         assert_eq!(
             value["transports"]["radioOnly"],
@@ -1895,7 +1696,7 @@ mod tests {
         assert_eq!(value["agentSessionId"], "session-1");
         assert_eq!(value["agentSessionConnectionGeneration"], 7);
         assert_eq!(value["appServerProcessGeneration"], 11);
-        assert!(value.get("writerLease").is_none());
+        assert!(value.get("radioFence").is_none());
         assert!(value.get("threadRef").is_none());
     }
 
@@ -1974,6 +1775,9 @@ mod tests {
                     display_name: BoundedText::new("GPT-5").unwrap(),
                     efforts: vec![id("high")],
                     default_effort: Some(id("high")),
+                    service_tiers: Vec::new(),
+                    default_service_tier: None,
+                    is_default: true,
                 }],
             },
             RadioTimestamp::new("2026-08-29T18:01:00Z").unwrap(),

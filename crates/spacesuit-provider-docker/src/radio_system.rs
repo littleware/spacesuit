@@ -23,7 +23,42 @@ use crate::{
 };
 
 const SYSTEM_PROJECT: &str = "spacesuit-system";
-const HUB_CONTAINER: &str = "spacesuit-radio-hub";
+pub(crate) const RADIO_HUB_CONTAINER: &str = "spacesuit-radio-hub";
+pub(crate) const RADIO_HUB_ROLE_LABEL: &str = "dev.spacesuit.system-role";
+pub(crate) const RADIO_HUB_ROLE: &str = "radio-hub";
+pub(crate) const RADIO_HUB_CONTRACT_LABEL: &str = "dev.spacesuit.system-contract";
+pub(crate) const RADIO_HUB_CONTRACT: &str = "1";
+pub(crate) const RADIO_HUB_RUNTIME_USER: &str = "10001:10001";
+pub(crate) const RADIO_HUB_SYSTEM_NETWORK: &str = "spacesuit-radio-system";
+pub(crate) const RADIO_HUB_STATE_VOLUME: &str = "spacesuit-radio-hub-state";
+pub(crate) const RADIO_HUB_STATE_DIRECTORY: &str = "/var/lib/spacesuit/state";
+pub(crate) const RADIO_HUB_SECRETS_VOLUME: &str = "spacesuit-radio-hub-secrets";
+pub(crate) const RADIO_HUB_SECRETS_DIRECTORY: &str = "/var/lib/spacesuit/secrets";
+pub(crate) const RUNTIME_CONTROLLER_CONTROL_VOLUME: &str = "spacesuit-runtime-controller-control";
+pub(crate) const RUNTIME_CONTROLLER_CONTROL_DIRECTORY: &str = "/run/spacesuit/runtime-controller";
+pub(crate) const RADIO_HUB_TMPFS_OPTIONS: &str =
+    "rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=10001,gid=10001";
+pub(crate) const RADIO_HUB_ENTRYPOINT: [&str; 3] =
+    ["/usr/bin/tini", "--", "/usr/local/bin/spacesuit-radio-hub"];
+pub(crate) const RADIO_HUB_COMMAND: [&str; 5] = [
+    "run",
+    "--state-root",
+    RADIO_HUB_STATE_DIRECTORY,
+    "--secrets-root",
+    RADIO_HUB_SECRETS_DIRECTORY,
+];
+pub(crate) const RADIO_HUB_HEALTHCHECK: [&str; 4] = [
+    "CMD",
+    "/usr/local/bin/spacesuit-radio-hub",
+    "health",
+    "--socket",
+];
+pub(crate) const RADIO_HUB_HEALTHCHECK_SOCKET: &str = "/run/spacesuit-radio-hub.sock";
+pub(crate) const RADIO_HUB_COMPOSE_PROJECT_LABEL: &str = "com.docker.compose.project";
+pub(crate) const RADIO_HUB_COMPOSE_SERVICE_LABEL: &str = "com.docker.compose.service";
+pub(crate) const RADIO_HUB_COMPOSE_IMAGE_LABEL: &str = "com.docker.compose.image";
+pub(crate) const RADIO_HUB_COMPOSE_SERVICE: &str = "radio-hub";
+pub(crate) const RADIO_HUB_RESTART_POLICY: &str = "unless-stopped";
 const RUNTIME_CONTROLLER_CONTAINER: &str = "spacesuit-runtime-controller";
 const REMOTE_LIFECYCLE_PROFILE: &str = "remote-lifecycle";
 const RUNTIME_CONTROLLER_IMAGE_ENV: &str = "SPACESUIT_RUNTIME_CONTROLLER_IMAGE";
@@ -173,7 +208,7 @@ impl DockerRadioSystem {
     }
 
     pub fn hub_status(&self) -> Result<DockerRadioHubStatus, HostControlError> {
-        self.container_status(HUB_CONTAINER)
+        self.container_status(RADIO_HUB_CONTAINER)
     }
 
     pub fn runtime_controller_status(&self) -> Result<DockerRadioHubStatus, HostControlError> {
@@ -243,7 +278,7 @@ impl DockerRadioSystem {
             OsString::from("container"),
             OsString::from("exec"),
             OsString::from("--interactive"),
-            OsString::from(HUB_CONTAINER),
+            OsString::from(RADIO_HUB_CONTAINER),
             OsString::from("/usr/local/bin/spacesuit-radio-hub"),
             OsString::from("admin"),
         ])?;
@@ -453,10 +488,14 @@ mod tests {
     };
 
     use super::{
-        COMPOSE_BYTES, REMOTE_LIFECYCLE_PROFILE, RUNTIME_CONTROLLER_ADMIN_ARGUMENTS,
-        RUNTIME_CONTROLLER_IMAGE_ENV, RUNTIME_CONTROLLER_STOP_ARGUMENTS,
-        RUNTIME_CONTROLLER_UP_ARGUMENTS, bounded_controller_admin_body, publish_compose_file,
-        validate_image_reference,
+        COMPOSE_BYTES, RADIO_HUB_CONTAINER, RADIO_HUB_CONTRACT, RADIO_HUB_CONTRACT_LABEL,
+        RADIO_HUB_HEALTHCHECK_SOCKET, RADIO_HUB_ROLE, RADIO_HUB_ROLE_LABEL, RADIO_HUB_RUNTIME_USER,
+        RADIO_HUB_SECRETS_DIRECTORY, RADIO_HUB_SECRETS_VOLUME, RADIO_HUB_STATE_DIRECTORY,
+        RADIO_HUB_STATE_VOLUME, RADIO_HUB_SYSTEM_NETWORK, REMOTE_LIFECYCLE_PROFILE,
+        RUNTIME_CONTROLLER_ADMIN_ARGUMENTS, RUNTIME_CONTROLLER_CONTROL_DIRECTORY,
+        RUNTIME_CONTROLLER_CONTROL_VOLUME, RUNTIME_CONTROLLER_IMAGE_ENV,
+        RUNTIME_CONTROLLER_STOP_ARGUMENTS, RUNTIME_CONTROLLER_UP_ARGUMENTS,
+        bounded_controller_admin_body, publish_compose_file, validate_image_reference,
     };
     use spacesuit_core::runtime_control::MAX_RUNTIME_CONTROLLER_FRAME_BYTES;
 
@@ -479,7 +518,8 @@ mod tests {
             .0;
         assert!(hub.contains("read_only: true"));
         assert!(hub.contains("cap_drop:"));
-        assert!(hub.contains("host.docker.internal:host-gateway"));
+        assert!(hub.contains("dev.spacesuit.system-role: radio-hub"));
+        assert!(hub.contains("dev.spacesuit.system-contract: \"1\""));
         assert!(!hub.contains("docker.sock"));
         assert!(!hub.contains("ports:"));
         assert!(controller.contains("remote-lifecycle"));
@@ -489,6 +529,74 @@ mod tests {
         assert!(!controller.contains("radio-hub-secrets"));
         assert!(!controller.to_ascii_lowercase().contains("slack"));
         assert!(!text.contains(".devcontainer"));
+    }
+
+    #[test]
+    fn embedded_hub_compose_matches_the_shared_runtime_contract() {
+        let stack: serde_json::Value = serde_yaml_ng::from_slice(COMPOSE_BYTES).unwrap();
+        let hub = stack
+            .pointer("/services/radio-hub")
+            .expect("embedded compose has the Radio Hub service");
+        assert_eq!(
+            hub.get("container_name")
+                .and_then(serde_json::Value::as_str),
+            Some(RADIO_HUB_CONTAINER)
+        );
+        assert_eq!(
+            hub.pointer(&format!("/labels/{RADIO_HUB_ROLE_LABEL}"))
+                .and_then(serde_json::Value::as_str),
+            Some(RADIO_HUB_ROLE)
+        );
+        assert_eq!(
+            hub.pointer(&format!("/labels/{RADIO_HUB_CONTRACT_LABEL}"))
+                .and_then(serde_json::Value::as_str),
+            Some(RADIO_HUB_CONTRACT)
+        );
+        assert_eq!(
+            hub.get("user").and_then(serde_json::Value::as_str),
+            Some(RADIO_HUB_RUNTIME_USER)
+        );
+        let volumes = hub
+            .get("volumes")
+            .and_then(serde_json::Value::as_array)
+            .unwrap()
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(|binding| {
+                let (source, remainder) = binding.split_once(':').unwrap();
+                let resolved_source = stack
+                    .pointer(&format!("/volumes/{source}/name"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap();
+                format!("{resolved_source}:{remainder}")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            volumes,
+            [
+                format!("{RADIO_HUB_STATE_VOLUME}:{RADIO_HUB_STATE_DIRECTORY}"),
+                format!("{RADIO_HUB_SECRETS_VOLUME}:{RADIO_HUB_SECRETS_DIRECTORY}"),
+                format!(
+                    "{RUNTIME_CONTROLLER_CONTROL_VOLUME}:{RUNTIME_CONTROLLER_CONTROL_DIRECTORY}:ro"
+                ),
+            ]
+        );
+        assert_eq!(
+            hub.pointer("/healthcheck/test/4")
+                .and_then(serde_json::Value::as_str),
+            Some(RADIO_HUB_HEALTHCHECK_SOCKET)
+        );
+        let network = hub
+            .pointer("/networks/0")
+            .and_then(serde_json::Value::as_str)
+            .unwrap();
+        assert_eq!(
+            stack
+                .pointer(&format!("/networks/{network}/name"))
+                .and_then(serde_json::Value::as_str),
+            Some(RADIO_HUB_SYSTEM_NETWORK)
+        );
+        assert!(hub.get("environment").is_none());
     }
 
     #[test]

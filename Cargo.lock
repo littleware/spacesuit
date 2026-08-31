@@ -1586,6 +1586,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2",
+ "spacesuit-agent-session",
  "spacesuit-core",
  "tar",
  "tungstenite",

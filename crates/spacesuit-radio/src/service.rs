@@ -2,7 +2,7 @@ use crate::{
     AcquiredAttachment, ActionSource, AttachmentAcquisition, CodexDriverPort,
     ProviderAttachmentIntent, ProviderDeliveryReceipt, ProviderInboundEnvelope,
     ProviderOutboundEnvelope, ProviderWatermark, RadioBinding, RadioController, RadioError,
-    RadioErrorCode, RadioId, RadioTimestamp, ResultArtifactSource, SlackConnection, SlackReceive,
+    RadioErrorCode, RadioId, RadioTimestamp, ResultArtifactSource,
 };
 
 pub enum ProviderPoll {
@@ -65,53 +65,6 @@ pub trait RadioProviderPort {
         artifacts: &[ResultArtifactSource],
         observed_at: RadioTimestamp,
     ) -> Result<ProviderDeliveryReceipt, RadioError>;
-}
-
-impl RadioProviderPort for SlackConnection {
-    fn reconcile(
-        &mut self,
-        binding: &RadioBinding,
-        watermark: Option<&ProviderWatermark>,
-        observed_at: RadioTimestamp,
-    ) -> Result<ProviderReconciliation, RadioError> {
-        SlackConnection::reconcile(self, binding, watermark, observed_at)
-    }
-
-    fn poll(
-        &mut self,
-        binding: &RadioBinding,
-        observed_at: RadioTimestamp,
-    ) -> Result<ProviderPoll, RadioError> {
-        match self.receive(binding, observed_at)? {
-            SlackReceive::Delivery(envelope) => Ok(ProviderPoll::Delivery(envelope)),
-            SlackReceive::AttachmentIntent(intent) => Ok(ProviderPoll::AttachmentIntent(intent)),
-            SlackReceive::PermanentlyRejected(delivery_id) => {
-                Ok(ProviderPoll::PermanentlyRejected(delivery_id))
-            }
-            SlackReceive::Idle => Ok(ProviderPoll::Idle),
-            SlackReceive::Disconnect => Ok(ProviderPoll::Disconnected),
-        }
-    }
-
-    fn acknowledge(&mut self, delivery_id: &RadioId) -> Result<(), RadioError> {
-        SlackConnection::acknowledge(self, delivery_id)
-    }
-
-    fn acquire_attachments(
-        &mut self,
-        acquisition: &AttachmentAcquisition,
-    ) -> Result<Vec<AcquiredAttachment>, RadioError> {
-        SlackConnection::acquire_attachments(self, acquisition)
-    }
-
-    fn present(
-        &mut self,
-        envelope: &ProviderOutboundEnvelope,
-        artifacts: &[ResultArtifactSource],
-        observed_at: RadioTimestamp,
-    ) -> Result<ProviderDeliveryReceipt, RadioError> {
-        SlackConnection::present(self, envelope, artifacts, observed_at)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -282,6 +235,17 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         &self.controller
     }
 
+    #[cfg(unix)]
+    pub(crate) fn acknowledge_thread_fork_projection(
+        &mut self,
+        source: &crate::OpaqueRef,
+        fork: &crate::OpaqueRef,
+        fork_generation: u64,
+    ) -> Result<bool, RadioError> {
+        self.controller
+            .acknowledge_thread_fork_projection(source, fork, fork_generation)
+    }
+
     pub fn set_controller_enabled(&mut self, enabled: bool) -> Result<(), RadioError> {
         self.controller.set_enabled(enabled)
     }
@@ -333,14 +297,6 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     }
 }
 
-impl<D: CodexDriverPort> RadioService<D, SlackConnection> {
-    /// Reopen Slack's rotating Socket Mode URL without rebuilding controller
-    /// or driver state.
-    pub fn reconnect_provider(&mut self) -> Result<(), RadioError> {
-        self.provider.reconnect()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
@@ -358,14 +314,14 @@ mod tests {
     };
     use crate::{
         AcquiredAttachment, ActionSource, AttachmentAcquisition, BoundedText, CodexDriverPort,
-        ContentKeyStore, ControllerLease, ControllerRole, DeliveryState, DriverAttachmentInput,
-        DriverCommand, DriverCommandEnvelope, DriverEvent, DriverEventEnvelope,
-        DriverPreflightRejection, DriverRouteBinding, EncryptedSpool, InboundAction, JobState,
-        LocalBindingTarget, MediaClass, OpaqueRef, ProviderAttachmentIntent,
-        ProviderAttachmentMetadata, ProviderConversation, ProviderDeliveryReceipt,
-        ProviderIdentity, ProviderInboundEnvelope, ProviderOutboundEnvelope, ProviderWatermark,
-        RadioBinding, RadioController, RadioCore, RadioError, RadioErrorCode, RadioId,
-        RadioStateStore, RadioTimestamp, RemotePrincipal, TurnTarget,
+        ContentKeyStore, DeliveryState, DriverAttachmentInput, DriverCommand,
+        DriverCommandEnvelope, DriverEvent, DriverEventEnvelope, DriverPreflightRejection,
+        DriverRouteBinding, EncryptedSpool, InboundAction, JobState, LocalBindingTarget,
+        MediaClass, OpaqueRef, ProviderAttachmentIntent, ProviderAttachmentMetadata,
+        ProviderConversation, ProviderDeliveryReceipt, ProviderIdentity, ProviderInboundEnvelope,
+        ProviderOutboundEnvelope, ProviderWatermark, RadioBinding, RadioController, RadioCore,
+        RadioError, RadioErrorCode, RadioFence, RadioId, RadioStateStore, RadioTimestamp,
+        RemotePrincipal, TurnTarget,
     };
 
     struct NoopDriver;
@@ -627,7 +583,7 @@ mod tests {
                 driver_compatibility_key: Digest::of_text("compatibility"),
             },
             None,
-            ControllerLease::new(ControllerRole::Radio, 1).unwrap(),
+            RadioFence::new(1).unwrap(),
         )
         .unwrap()
     }

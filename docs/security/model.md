@@ -194,17 +194,20 @@ tuple. Experimental `requestUserInput` appears only when that exact pinned
 operation passes its G1R fixtures; otherwise the turn fails visibly as
 unsupported. The trusted host controller authors and signs the Block Kit
 approval action or question modal and binds its single-use correlation to the
-exact owner, thread, turn, request, expiry, controller generation, and frozen
+exact owner, thread, turn, request, expiry, Radio mutation generation, and frozen
 outer plan. Ordinary text and model-authored markup cannot approve. No Slack
 action can change Spacesuit configuration, capabilities, lifecycle, host
 authority, or destructive authorization.
 
 The official app-server thread is canonical conversation state. The host Radio
 state and controller journal are canonical for accepted provider commands,
-ordering, delivery, and controller handoff. The encrypted spool holds bounded
-in-flight content under hard retention limits. Slack is a provider projection
-and input surface whose retention, edits, deletions, and availability cannot
-rewrite those local records.
+ordering, delivery, and Radio mutation fencing. Cooperative cross-client
+handoff additionally depends on the exact live app-server thread being
+quiescent on the same app-server process after the prior official client
+disconnects. The encrypted spool holds bounded in-flight content under hard
+retention limits. Slack is a provider projection and input surface whose
+retention, edits, deletions, and availability cannot rewrite those local
+records.
 
 See [limitations](limitations.md), [authority guarantees](authority-guarantees.md),
 [capabilities and authority](../concepts/capabilities-and-authority.md),

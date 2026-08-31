@@ -1,4 +1,4 @@
-use std::{fmt, str::FromStr};
+use std::{collections::BTreeSet, fmt, str::FromStr};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use spacesuit_core::configuration::Digest;
@@ -69,6 +69,53 @@ impl<'de> Deserialize<'de> for RadioId {
 impl fmt::Display for RadioId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct RadioFence(u64);
+
+impl RadioFence {
+    pub fn new(generation: u64) -> Result<Self, RadioError> {
+        if generation == 0 {
+            Err(RadioError::new(
+                RadioErrorCode::Lease,
+                false,
+                "Radio fence must be positive",
+            ))
+        } else {
+            Ok(Self(generation))
+        }
+    }
+
+    #[must_use]
+    pub const fn generation(self) -> u64 {
+        self.0
+    }
+
+    pub fn successor(self) -> Result<Self, RadioError> {
+        self.0
+            .checked_add(1)
+            .ok_or_else(|| {
+                RadioError::new(RadioErrorCode::Conflict, false, "Radio fence overflowed")
+            })
+            .and_then(Self::new)
+    }
+}
+
+impl<'de> Deserialize<'de> for RadioFence {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Self::new(u64::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+impl fmt::Display for RadioFence {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
     }
 }
 
@@ -678,6 +725,49 @@ pub struct QuestionAnswer {
     pub values: Vec<BoundedText>,
 }
 
+/// Provider-neutral projection of one live model/list entry. The ordering of
+/// both this record and its efforts is the app-server ordering.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderModelServiceTier {
+    pub tier_id: RadioId,
+    pub name: BoundedText,
+    pub description: BoundedText,
+}
+
+/// Provider-neutral projection of one live model/list entry. The ordering of
+/// the models, efforts, and service tiers is the app-server ordering.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderModelOption {
+    pub model_id: RadioId,
+    pub display_name: BoundedText,
+    pub efforts: Vec<RadioId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<RadioId>,
+    pub service_tiers: Vec<ProviderModelServiceTier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_service_tier: Option<RadioId>,
+    pub is_default: bool,
+}
+
+impl ProviderModelOption {
+    fn validate(&self) -> Result<(), RadioError> {
+        let efforts = self.efforts.iter().collect::<BTreeSet<_>>();
+        if !(1..=16).contains(&self.efforts.len()) || efforts.len() != self.efforts.len() {
+            return Err(malformed("model effort options are outside their bound"));
+        }
+        if self
+            .default_effort
+            .as_ref()
+            .is_some_and(|default| !efforts.contains(default))
+        {
+            return Err(malformed("default model effort is absent from its options"));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum InboundAction {
@@ -987,22 +1077,52 @@ impl ProviderInboundEnvelope {
             return Err(malformed("provider identity tuple is contradictory"));
         }
         self.action.validate()?;
-        let expected = match &self.action {
-            InboundAction::Message { .. } => ActionSource::OrdinaryMessage,
-            InboundAction::Steer {
-                interaction_correlation_ref: Some(_),
-                ..
-            }
-            | InboundAction::Interrupt {
-                interaction_correlation_ref: Some(_),
-            }
-            | InboundAction::InnerApprovalResponse { .. }
-            | InboundAction::RequestUserInputResponse { .. } => {
-                ActionSource::ControllerAuthoredInteraction
-            }
-            _ => ActionSource::LeadingAppMention,
+        let source_matches = match (&self.action, self.action_source) {
+            (InboundAction::Message { .. }, ActionSource::OrdinaryMessage) => true,
+            (
+                InboundAction::Steer {
+                    interaction_correlation_ref: Some(_),
+                    ..
+                }
+                | InboundAction::Interrupt {
+                    interaction_correlation_ref: Some(_),
+                }
+                | InboundAction::InnerApprovalResponse { .. }
+                | InboundAction::RequestUserInputResponse { .. },
+                ActionSource::ControllerAuthoredInteraction,
+            ) => true,
+            (
+                InboundAction::Status
+                | InboundAction::ForkThread
+                | InboundAction::ArchiveThread
+                | InboundAction::ListModels
+                | InboundAction::SetModel { .. }
+                | InboundAction::SetEffort { .. }
+                | InboundAction::Steer {
+                    interaction_correlation_ref: None,
+                    ..
+                }
+                | InboundAction::Interrupt {
+                    interaction_correlation_ref: None,
+                },
+                ActionSource::ControllerAuthoredInteraction,
+            ) => true,
+            (_, ActionSource::LeadingAppMention) => !matches!(
+                &self.action,
+                InboundAction::Message { .. }
+                    | InboundAction::Steer {
+                        interaction_correlation_ref: Some(_),
+                        ..
+                    }
+                    | InboundAction::Interrupt {
+                        interaction_correlation_ref: Some(_),
+                    }
+                    | InboundAction::InnerApprovalResponse { .. }
+                    | InboundAction::RequestUserInputResponse { .. }
+            ),
+            _ => false,
         };
-        if self.action_source != expected {
+        if !source_matches {
             return Err(malformed("action source does not match the closed action"));
         }
         Ok(())
@@ -1095,6 +1215,10 @@ pub enum OutboundPresentation {
     Status {
         text: BoundedText,
     },
+    ModelCatalog {
+        text: BoundedText,
+        models: Vec<ProviderModelOption>,
+    },
     ActiveTurn {
         text: BoundedText,
         steer_interaction_correlation_ref: OpaqueRef,
@@ -1119,6 +1243,7 @@ impl OutboundPresentation {
                 | Self::Final { .. }
                 | Self::Failure { .. }
                 | Self::Status { .. }
+                | Self::ModelCatalog { .. }
                 | Self::ActiveTurn { .. }
                 | Self::InnerApproval { .. }
                 | Self::RequestUserInput { .. }
@@ -1127,6 +1252,19 @@ impl OutboundPresentation {
 
     fn validate(&self) -> Result<(), RadioError> {
         match self {
+            Self::ModelCatalog { models, .. } => {
+                let model_ids = models
+                    .iter()
+                    .map(|model| &model.model_id)
+                    .collect::<BTreeSet<_>>();
+                if !(1..=1_000).contains(&models.len())
+                    || model_ids.len() != models.len()
+                    || models.iter().filter(|model| model.is_default).count() > 1
+                {
+                    return Err(malformed("model catalog is outside its bound"));
+                }
+                models.iter().try_for_each(ProviderModelOption::validate)
+            }
             Self::Final {
                 attachments: Some(attachments),
                 ..

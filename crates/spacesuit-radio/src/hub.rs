@@ -19,6 +19,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
+use serde_json::json;
+#[cfg(unix)]
 use spacesuit_agent_session::{AgentSessionIdentity, Identifier, decode_strict_json};
 #[cfg(unix)]
 use spacesuit_core::configuration::Digest;
@@ -28,27 +30,37 @@ use spacesuit_core::runtime_control::{RuntimeControllerOutcome, RuntimeControlle
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(unix)]
+use crate::driver::{DriverMissionControlSnapshot, DriverMissionControlState};
+#[cfg(unix)]
 use crate::mission_control::{
-    MissionControlEnvironment, MissionControlEnvironmentState, MissionControlProject,
-    MissionControlSnapshot, MissionControlThreadCounts, MissionControlThreadState,
-    render_slack_app_home,
+    MissionControlAgent, MissionControlAgentState, MissionControlEnvironment,
+    MissionControlEnvironmentState, MissionControlProject, MissionControlSnapshot,
+    MissionControlThreadCounts, MissionControlThreadState, render_slack_app_home,
 };
 #[cfg(unix)]
+use crate::mission_control_correlation::{
+    MissionControlCorrelationKey, MissionControlCorrelationPurpose, MissionControlStaticAction,
+};
+#[cfg(unix)]
+use crate::slack_transport::SlackMissionControlEnvironmentControl;
+#[cfg(unix)]
 use crate::{
-    AcquiredAttachment, AttachmentAcquisition, BoundedText, ContentKeyStore, ControllerLease,
-    ControllerRole, DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET, EncryptedSpool, HubAttachmentTarget,
-    HubLifecycleAction, HubLifecycleJob, HubLifecycleResult, HubProjectRoute,
-    HubProviderAttachment, HubProviderRegistration, HubSshCredentialStore, HubState, HubStateStore,
+    AcquiredAttachment, AttachmentAcquisition, BoundedText, ContentKeyStore,
+    DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET, DriverBinding, DriverCommand, DriverCommandEnvelope,
+    DriverEvent, DriverThreadState, EncryptedSpool, HubAttachmentTarget, HubLifecycleAction,
+    HubLifecycleJob, HubLifecycleResult, HubProjectRoute, HubProviderAttachment,
+    HubProviderRegistration, HubSshCredentialStore, HubState, HubStateStore, InboundAction,
     LocalBindingTarget, MAX_HUB_LIFECYCLE_CYCLES, MAX_QUEUED_JOBS, MappedAttachmentResolver,
     NativeCodexDriver, NotificationHint, OpaqueRef, OutboundPresentation,
     PendingDriverRouteBinding, ProjectNotificationPolicy, ProviderConversation,
     ProviderDeliveryReceipt, ProviderIdentity, ProviderOutboundEnvelope, ProviderPoll,
     ProviderReconciliation, ProviderRouteCandidate, ProviderWatermark, RadioBinding,
-    RadioController, RadioCore, RadioErrorCode, RadioProviderPort, RadioService, RadioServiceStep,
-    RadioStateStore, RadioTimestamp, ResultArtifactSource, RuntimeControllerClient,
-    RuntimeControllerClientError, RuntimeControllerClientErrorCode, SlackAppHomeOpened,
-    SlackConnection, SlackCredentials, SlackHubLifecycleDelivery, SlackReceive, SlackRouteReceive,
-    SlackTransport, ThreadLifecycle,
+    RadioController, RadioCore, RadioErrorCode, RadioFence, RadioProviderPort, RadioService,
+    RadioServiceStep, RadioStateStore, RadioTimestamp, ResultArtifactSource,
+    RuntimeControllerClient, RuntimeControllerClientError, RuntimeControllerClientErrorCode,
+    SlackAppHomeOpened, SlackConnection, SlackCredentials, SlackHubLifecycleDelivery,
+    SlackHubResumeDelivery, SlackMissionControlAgentAction, SlackMissionControlAgentControl,
+    SlackReceive, SlackRouteReceive, SlackTransport, ThreadLifecycle,
 };
 use crate::{HubEnvironmentRoute, HubLifecycleProfile, RadioError, RadioId};
 
@@ -225,10 +237,10 @@ enum AdminAction {
     EnsureEnvironmentCredential,
     InstallEnvironmentKnownHost,
     GetEnvironment,
-    GetLaunchProfile,
+    GetLifecycleProfile,
     RegisterProvider,
     RegisterProjectChannel,
-    RegisterLaunchProfile,
+    RegisterLifecycleProfile,
     SetProjectNotificationPolicy,
     DetachProjectChannel,
     RegisterEnvironment,
@@ -248,10 +260,10 @@ impl AdminAction {
             "ensure-environment-credential" => Ok(Self::EnsureEnvironmentCredential),
             "install-environment-known-host" => Ok(Self::InstallEnvironmentKnownHost),
             "get-environment" => Ok(Self::GetEnvironment),
-            "get-launch-profile" => Ok(Self::GetLaunchProfile),
+            "get-lifecycle-profile" => Ok(Self::GetLifecycleProfile),
             "register-provider" => Ok(Self::RegisterProvider),
             "register-project-channel" => Ok(Self::RegisterProjectChannel),
-            "register-launch-profile" => Ok(Self::RegisterLaunchProfile),
+            "register-lifecycle-profile" => Ok(Self::RegisterLifecycleProfile),
             "set-project-notification-policy" => Ok(Self::SetProjectNotificationPolicy),
             "detach-project-channel" => Ok(Self::DetachProjectChannel),
             "register-environment" => Ok(Self::RegisterEnvironment),
@@ -274,10 +286,10 @@ impl AdminAction {
             Self::EnsureEnvironmentCredential => "ensure-environment-credential",
             Self::InstallEnvironmentKnownHost => "install-environment-known-host",
             Self::GetEnvironment => "get-environment",
-            Self::GetLaunchProfile => "get-launch-profile",
+            Self::GetLifecycleProfile => "get-lifecycle-profile",
             Self::RegisterProvider => "register-provider",
             Self::RegisterProjectChannel => "register-project-channel",
-            Self::RegisterLaunchProfile => "register-launch-profile",
+            Self::RegisterLifecycleProfile => "register-lifecycle-profile",
             Self::SetProjectNotificationPolicy => "set-project-notification-policy",
             Self::DetachProjectChannel => "detach-project-channel",
             Self::RegisterEnvironment => "register-environment",
@@ -292,10 +304,10 @@ impl AdminAction {
                 | Self::EnsureEnvironmentCredential
                 | Self::InstallEnvironmentKnownHost
                 | Self::GetEnvironment
-                | Self::GetLaunchProfile
+                | Self::GetLifecycleProfile
                 | Self::RegisterProvider
                 | Self::RegisterProjectChannel
-                | Self::RegisterLaunchProfile
+                | Self::RegisterLifecycleProfile
                 | Self::SetProjectNotificationPolicy
                 | Self::DetachProjectChannel
                 | Self::RegisterEnvironment
@@ -306,7 +318,7 @@ impl AdminAction {
     const fn reconfigures_live_runtime(self) -> bool {
         !matches!(
             self,
-            Self::Status | Self::Shutdown | Self::GetEnvironment | Self::GetLaunchProfile
+            Self::Status | Self::Shutdown | Self::GetEnvironment | Self::GetLifecycleProfile
         )
     }
 }
@@ -421,11 +433,18 @@ pub enum HubSlackPumpStep {
         project: HubProjectRoute,
         delivery: SlackHubLifecycleDelivery,
     },
+    Resume {
+        project: HubProjectRoute,
+        delivery: SlackHubResumeDelivery,
+    },
     Routed {
         binding: RadioBinding,
     },
     ControllerInteraction {
         binding: RadioBinding,
+    },
+    InteractionHandled {
+        delivery_id: RadioId,
     },
     PermanentlyRejected {
         delivery_id: RadioId,
@@ -490,11 +509,13 @@ impl HubSlackRouter {
     /// Authorize and normalize one provider delivery, then enqueue it only for
     /// the selected attachment controller. The selector must durably reserve a
     /// new root before returning its binding.
-    pub fn route_once(
+    pub(crate) fn route_once(
         &self,
         observed_at: RadioTimestamp,
         state: &mut HubState,
         store: &HubStateStore,
+        services: &BTreeMap<RadioId, HubRadioService>,
+        mission_control_correlations: &MissionControlCorrelationKey,
     ) -> Result<HubSlackPumpStep, RadioError> {
         let received = self.shared.borrow_mut().connection.receive_routable()?;
         let routed = match received {
@@ -502,6 +523,137 @@ impl HubSlackRouter {
             SlackRouteReceive::Disconnect => return Ok(HubSlackPumpStep::Disconnected),
             SlackRouteReceive::AppHomeOpened(request) => {
                 return Ok(HubSlackPumpStep::AppHomeOpened { request });
+            }
+            SlackRouteReceive::MissionControlEnvironmentControl(request) => {
+                let delivery_id = request.delivery_id.clone();
+                let choice = match authorize_mission_control_environment_control(
+                    state,
+                    mission_control_correlations,
+                    &request,
+                    &observed_at,
+                ) {
+                    Ok(choice) => choice,
+                    Err(error) if !error.retryable => {
+                        self.shared
+                            .borrow_mut()
+                            .connection
+                            .acknowledge(&delivery_id)?;
+                        return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+                    }
+                    Err(error) => return Err(error),
+                };
+                let mut next = state.clone();
+                if !next.remember_event(
+                    &choice.project.provider_registration_id,
+                    &choice.project.conversation_id,
+                    request.delivery_id.clone(),
+                    request.content_digest.clone(),
+                )? {
+                    self.shared
+                        .borrow_mut()
+                        .connection
+                        .acknowledge(&delivery_id)?;
+                    return Ok(HubSlackPumpStep::InteractionHandled { delivery_id });
+                }
+                let text = format!(
+                    "Environment `{}` selected. Reply in this thread with a prompt to start a Codex thread, or `resume <thread-id>` to attach an active Codex thread already running here.",
+                    choice.environment.environment_id,
+                );
+                let provider_thread_id =
+                    self.shared.borrow().connection.post_mission_control_root(
+                        &choice.project.conversation_id,
+                        &request.request_id,
+                        &text,
+                    )?;
+                let candidate = ProviderRouteCandidate {
+                    provider: request.provider.clone(),
+                    owner_user_id: request.owner_user_id.clone(),
+                    conversation_id: choice.project.conversation_id.clone(),
+                    provider_thread_id,
+                    is_new_root: true,
+                };
+                let attachment = HubProviderAttachment {
+                    provider_attachment_id: deterministic_attachment_id(
+                        &choice.project.provider_registration_id,
+                        &candidate,
+                    )?,
+                    project_id: choice.project.project_id.clone(),
+                    environment_id: choice.environment.environment_id.clone(),
+                    provider_registration_id: choice.project.provider_registration_id.clone(),
+                    conversation_id: choice.project.conversation_id.clone(),
+                    provider_thread_id: candidate.provider_thread_id.clone(),
+                    principal_id: request.owner_user_id.clone(),
+                    target: HubAttachmentTarget::Reserved {
+                        environment_route_generation: choice.environment.route_generation,
+                    },
+                };
+                next.reserve_provider_attachment(attachment.clone())?;
+                store.write(&next)?;
+                *state = next;
+                harden_state_files(store.root()).map_err(|_| {
+                    radio_error(
+                        RadioErrorCode::Storage,
+                        true,
+                        "Hub routing state permissions could not be restricted",
+                    )
+                })?;
+                self.shared
+                    .borrow_mut()
+                    .connection
+                    .acknowledge(&delivery_id)?;
+                let binding = binding_for_attachment_with_readiness(
+                    state,
+                    &choice.project.provider_registration_id,
+                    &candidate,
+                    &attachment,
+                    true,
+                )?;
+                return Ok(HubSlackPumpStep::Routed { binding });
+            }
+            SlackRouteReceive::MissionControlAgentControl(request) => {
+                let delivery_id = request.delivery_id.clone();
+                let binding = match authorize_mission_control_agent_control(
+                    state,
+                    services,
+                    mission_control_correlations,
+                    &request,
+                    &observed_at,
+                ) {
+                    Ok(binding) => binding,
+                    Err(error) if !error.retryable => {
+                        self.shared
+                            .borrow_mut()
+                            .connection
+                            .acknowledge(&delivery_id)?;
+                        return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+                    }
+                    Err(error) => return Err(error),
+                };
+                if matches!(
+                    &request.action,
+                    SlackMissionControlAgentAction::OpenSteer { .. }
+                ) {
+                    self.shared
+                        .borrow_mut()
+                        .connection
+                        .open_mission_control_steer(&request)?;
+                    return Ok(HubSlackPumpStep::ControllerInteraction { binding });
+                }
+                let mut shared = self.shared.borrow_mut();
+                if queued_delivery_count(&shared.queues) == MAX_QUEUED_JOBS {
+                    return Err(radio_error(
+                        RadioErrorCode::QueueFull,
+                        true,
+                        "Hub Slack ingress queue is full",
+                    ));
+                }
+                let envelope = request.normalize(&binding, observed_at.clone())?;
+                shared
+                    .queues
+                    .entry(binding.binding_id.clone())
+                    .or_default()
+                    .push_back(ProviderPoll::Delivery(Box::new(envelope)));
+                return Ok(HubSlackPumpStep::Routed { binding });
             }
             SlackRouteReceive::PermanentlyRejected(delivery_id) => {
                 self.shared
@@ -532,6 +684,21 @@ impl HubSlackRouter {
         match lifecycle {
             Ok(Some(delivery)) => {
                 return Ok(HubSlackPumpStep::Lifecycle { project, delivery });
+            }
+            Err(error) if !error.retryable => {
+                self.shared
+                    .borrow_mut()
+                    .connection
+                    .acknowledge(&delivery_id)?;
+                return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+            }
+            Err(error) => return Err(error),
+            Ok(None) => {}
+        }
+        let resume = self.shared.borrow().connection.classify_hub_resume(&routed);
+        match resume {
+            Ok(Some(delivery)) => {
+                return Ok(HubSlackPumpStep::Resume { project, delivery });
             }
             Err(error) if !error.retryable => {
                 self.shared
@@ -619,6 +786,33 @@ impl HubSlackRouter {
 
     pub fn reject_app_home(&self, request: &SlackAppHomeOpened) -> Result<(), RadioError> {
         self.shared.borrow_mut().connection.reject_app_home(request)
+    }
+
+    fn post_mission_control_root(
+        &self,
+        conversation_id: &RadioId,
+        request_id: &RadioId,
+        text: &str,
+    ) -> Result<RadioId, RadioError> {
+        self.shared
+            .borrow()
+            .connection
+            .post_mission_control_root(conversation_id, request_id, text)
+    }
+
+    fn post_thread_notice(
+        &self,
+        conversation_id: &RadioId,
+        provider_thread_id: &RadioId,
+        request_id: &RadioId,
+        text: &str,
+    ) -> Result<RadioId, RadioError> {
+        self.shared.borrow().connection.post_thread_notice(
+            conversation_id,
+            provider_thread_id,
+            request_id,
+            text,
+        )
     }
 
     #[must_use]
@@ -937,11 +1131,12 @@ pub fn select_hub_slack_binding(
             attachment
         }
     };
-    binding_for_attachment(
+    binding_for_attachment_with_readiness(
         state,
         &registration.provider_registration_id,
         candidate,
         &attachment,
+        true,
     )
 }
 
@@ -969,19 +1164,392 @@ fn deterministic_attachment_id(
 }
 
 #[cfg(unix)]
-fn binding_for_attachment(
+#[derive(Clone)]
+struct HubResumeContext {
+    candidate: ProviderRouteCandidate,
+    environment: HubEnvironmentRoute,
+    attachment: HubProviderAttachment,
+}
+
+#[cfg(unix)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct HubResumeThreadObservation {
+    codex_thread_id: RadioId,
+    thread_generation: u64,
+    state: DriverThreadState,
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    static TEST_HUB_RESUME_SESSION_INPUT: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+}
+
+#[cfg(unix)]
+fn hub_resume_context(
     state: &HubState,
-    provider_registration_id: &RadioId,
-    candidate: &ProviderRouteCandidate,
-    attachment: &HubProviderAttachment,
-) -> Result<RadioBinding, RadioError> {
-    binding_for_attachment_with_readiness(
-        state,
-        provider_registration_id,
+    project: &HubProjectRoute,
+    delivery: &SlackHubResumeDelivery,
+) -> Result<HubResumeContext, RadioError> {
+    let current_project = state
+        .project(&project.project_id)
+        .filter(|current| {
+            *current == project
+                && current
+                    .authorized_principals
+                    .contains(&delivery.principal_id)
+        })
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Authority,
+                false,
+                "Slack resume project authority is unavailable",
+            )
+        })?;
+    let existing_reservation = if delivery.is_new_root {
+        None
+    } else {
+        Some(
+            state
+                .provider_attachment_for_thread(
+                    &current_project.provider_registration_id,
+                    &current_project.conversation_id,
+                    &delivery.provider_thread_id,
+                )
+                .filter(|attachment| {
+                    attachment.project_id == current_project.project_id
+                        && attachment.principal_id == delivery.principal_id
+                        && matches!(attachment.target, HubAttachmentTarget::Reserved { .. })
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    radio_error(
+                        RadioErrorCode::Binding,
+                        false,
+                        "Slack resume reply has no selected environment reservation",
+                    )
+                })?,
+        )
+    };
+    let known_thread = state.thread(&delivery.codex_thread_id);
+    if known_thread.is_some_and(|route| route.project_id != current_project.project_id) {
+        return Err(radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Codex thread belongs to another project",
+        ));
+    }
+    let environment_id = existing_reservation
+        .as_ref()
+        .map(|attachment| &attachment.environment_id)
+        .or_else(|| known_thread.map(|route| &route.environment_id))
+        .or(current_project.default_environment_id.as_ref())
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Slack resume has no selected environment",
+            )
+        })?;
+    let environment = state
+        .environment(environment_id)
+        .filter(|environment| {
+            environment.project_id == current_project.project_id
+                && state.environment_ready(environment_id)
+        })
+        .cloned()
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Slack resume environment is unavailable",
+            )
+        })?;
+    if existing_reservation.as_ref().is_some_and(|attachment| {
+        !matches!(
+            attachment.target,
+            HubAttachmentTarget::Reserved {
+                environment_route_generation,
+            } if environment_route_generation == environment.route_generation
+        )
+    }) {
+        return Err(radio_error(
+            RadioErrorCode::Conflict,
+            false,
+            "Slack resume environment reservation is stale",
+        ));
+    }
+    if let Some(route) = known_thread {
+        if route.environment_id != environment.environment_id {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "Codex thread environment selection changed",
+            ));
+        }
+        if route.lifecycle != ThreadLifecycle::Active {
+            return Err(radio_error(
+                RadioErrorCode::InvalidState,
+                false,
+                "Codex thread is not active",
+            ));
+        }
+        if route.environment_route_generation != environment.route_generation {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "Codex thread route generation is stale",
+            ));
+        }
+    }
+    let registration = state
+        .provider(&current_project.provider_registration_id)
+        .filter(|registration| registration.provider_kind.as_str() == "slack")
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Slack resume provider is unavailable",
+            )
+        })?;
+    let candidate = ProviderRouteCandidate {
+        provider: ProviderIdentity::slack(
+            registration.installation_id.clone(),
+            registration.tenant_id.clone(),
+            registration.application_id.clone(),
+        ),
+        owner_user_id: delivery.principal_id.clone(),
+        conversation_id: current_project.conversation_id.clone(),
+        provider_thread_id: delivery.provider_thread_id.clone(),
+        is_new_root: delivery.is_new_root,
+    };
+    let attachment = existing_reservation.unwrap_or(HubProviderAttachment {
+        provider_attachment_id: deterministic_attachment_id(
+            &current_project.provider_registration_id,
+            &candidate,
+        )?,
+        project_id: current_project.project_id.clone(),
+        environment_id: environment.environment_id.clone(),
+        provider_registration_id: current_project.provider_registration_id.clone(),
+        conversation_id: current_project.conversation_id.clone(),
+        provider_thread_id: delivery.provider_thread_id.clone(),
+        principal_id: delivery.principal_id.clone(),
+        target: HubAttachmentTarget::Reserved {
+            environment_route_generation: environment.route_generation,
+        },
+    });
+    Ok(HubResumeContext {
         candidate,
+        environment,
+        attachment,
+    })
+}
+
+#[cfg(unix)]
+fn apply_hub_resume_observation(
+    state: &HubState,
+    project: &HubProjectRoute,
+    delivery: &SlackHubResumeDelivery,
+    context: &HubResumeContext,
+    observation: &HubResumeThreadObservation,
+) -> Result<(HubState, RadioBinding), RadioError> {
+    if observation.codex_thread_id != delivery.codex_thread_id
+        || observation.state != DriverThreadState::Active
+    {
+        return Err(radio_error(
+            RadioErrorCode::InvalidState,
+            false,
+            "Codex thread is missing or archived",
+        ));
+    }
+    let current_context = hub_resume_context(state, project, delivery)?;
+    if current_context.environment != context.environment
+        || current_context.attachment != context.attachment
+        || current_context.candidate != context.candidate
+    {
+        return Err(radio_error(
+            RadioErrorCode::Conflict,
+            false,
+            "Slack resume route changed during discovery",
+        ));
+    }
+    let mut next = state.clone();
+    next.attach_existing_provider_root(
+        context.attachment.clone(),
+        delivery.codex_thread_id.clone(),
+        observation.thread_generation,
+    )?;
+    let attachment = next
+        .provider_attachment(&context.attachment.provider_attachment_id)
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Integrity,
+                false,
+                "Slack resume attachment was not persisted",
+            )
+        })?;
+    let binding = binding_for_attachment_with_readiness(
+        &next,
+        &project.provider_registration_id,
+        &context.candidate,
         attachment,
         true,
+    )?;
+    Ok((next, binding))
+}
+
+#[cfg(unix)]
+fn inspect_hub_resume_thread(
+    runtime: &HubRuntime,
+    context: &HubResumeContext,
+    delivery: &SlackHubResumeDelivery,
+) -> Result<HubResumeThreadObservation, RadioError> {
+    let environment = &context.environment;
+    runtime
+        .ssh_credentials
+        .ensure_complete(&environment.session.credential_ref)?;
+    #[cfg(test)]
+    let injected_input = TEST_HUB_RESUME_SESSION_INPUT.with(|input| input.borrow_mut().take());
+    #[cfg(test)]
+    let (input, output): (Box<dyn Read + Send>, Box<dyn Write + Send>) =
+        if let Some(input) = injected_input {
+            (
+                Box::new(std::io::Cursor::new(input)),
+                Box::new(std::io::sink()),
+            )
+        } else {
+            let connection = runtime.ssh_credentials.connect(&environment.session)?;
+            (Box::new(connection.reader), Box::new(connection.writer))
+        };
+    #[cfg(not(test))]
+    let (input, output): (Box<dyn Read + Send>, Box<dyn Write + Send>) = {
+        let connection = runtime.ssh_credentials.connect(&environment.session)?;
+        (Box::new(connection.reader), Box::new(connection.writer))
+    };
+    let expected_identity = AgentSessionIdentity::new(
+        session_identifier(&environment.project_id)?,
+        session_identifier(&environment.environment_id)?,
+        session_identifier(&environment.app_server_instance_id)?,
+        environment.environment_generation,
     )
+    .map_err(|_| {
+        radio_error(
+            RadioErrorCode::DriverSession,
+            false,
+            "Slack resume environment identity is invalid",
+        )
+    })?;
+    let pending_route = PendingDriverRouteBinding::new(
+        context.attachment.provider_attachment_id.clone(),
+        environment.project_id.clone(),
+        environment.environment_id.clone(),
+        environment.environment_generation,
+        environment.session.credential_ref.clone(),
+        environment.app_server_instance_id.clone(),
+        environment.app_server_process_generation,
+        environment.plan_fingerprint.clone(),
+        environment.driver_compatibility.digest()?,
+    )?;
+    let inspection_digest = Digest::of_text(&format!(
+        "{}:{}",
+        delivery.delivery_id, delivery.codex_thread_id
+    ));
+    let component = inspection_digest
+        .as_str()
+        .strip_prefix("sha256:")
+        .expect("Digest uses the canonical sha256 prefix");
+    let inspection_root = std::env::temp_dir().join(format!("spacesuit-radio-resume-{component}"));
+    ensure_private_directory(&inspection_root).map_err(|_| {
+        radio_error(
+            RadioErrorCode::Storage,
+            true,
+            "Slack resume inspection staging is unavailable",
+        )
+    })?;
+    let result = (|| {
+        let mut driver = NativeCodexDriver::connect_environment_session(
+            input,
+            output,
+            expected_identity,
+            pending_route,
+            environment.driver_compatibility.clone(),
+            Box::<MappedAttachmentResolver>::default(),
+            inspection_root.clone(),
+        )?;
+        let command_id = RadioId::new(format!("resume-inspect:{component}"))?;
+        let idempotency_key = RadioId::new(format!("resume-inspect-key:{component}"))?;
+        let envelope = DriverCommandEnvelope::new(
+            command_id,
+            idempotency_key,
+            1,
+            DriverBinding::Route(driver.route_binding().clone()),
+            DriverCommand::ListThreads,
+        )?;
+        let events = driver.dispatch(envelope).map_err(|_| {
+            radio_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "Slack resume could not inspect the environment thread catalog",
+            )
+        })?;
+        let [event] = events.as_slice() else {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "Slack resume thread catalog response is ambiguous",
+            ));
+        };
+        let DriverEvent::ThreadList {
+            threads,
+            complete,
+            next_cursor,
+        } = &event.event
+        else {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "Slack resume received an unexpected thread catalog response",
+            ));
+        };
+        if !complete || next_cursor.is_some() {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "Slack resume thread catalog is incomplete",
+            ));
+        }
+        let mut matching = threads
+            .iter()
+            .filter(|record| record.thread_ref.as_str() == delivery.codex_thread_id.as_str());
+        let record = matching.next().ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Codex thread is unavailable in the selected environment",
+            )
+        })?;
+        if matching.next().is_some() {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "Slack resume thread identity is ambiguous",
+            ));
+        }
+        Ok(HubResumeThreadObservation {
+            codex_thread_id: delivery.codex_thread_id.clone(),
+            thread_generation: record.thread_generation,
+            state: record.state,
+        })
+    })();
+    let cleanup = fs::remove_dir(&inspection_root);
+    match (result, cleanup) {
+        (Ok(observation), Ok(())) => Ok(observation),
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(_)) => Err(radio_error(
+            RadioErrorCode::Storage,
+            true,
+            "Slack resume inspection staging could not be removed",
+        )),
+    }
 }
 
 #[cfg(unix)]
@@ -1016,10 +1584,12 @@ fn binding_for_attachment_with_readiness(
                 "Slack attachment environment is unavailable",
             )
         })?;
-    let (codex_thread_ref, writer_fence) = match &attachment.target {
+    let (codex_thread_ref, radio_fence) = match &attachment.target {
         HubAttachmentTarget::Reserved {
             environment_route_generation,
-        } if *environment_route_generation == environment.route_generation => (None, 1),
+        } if *environment_route_generation == environment.route_generation => {
+            (None, RadioFence::new(1)?)
+        }
         HubAttachmentTarget::Attached { codex_thread_id } => {
             let thread = state
                 .thread(codex_thread_id)
@@ -1037,7 +1607,7 @@ fn binding_for_attachment_with_readiness(
                 })?;
             (
                 Some(OpaqueRef::new(thread.codex_thread_id.as_str().to_owned())?),
-                thread.writer_fence,
+                thread.radio_fence,
             )
         }
         HubAttachmentTarget::Reserved { .. } => {
@@ -1064,7 +1634,7 @@ fn binding_for_attachment_with_readiness(
             driver_compatibility_key: environment.driver_compatibility.digest()?,
         },
         codex_thread_ref,
-        ControllerLease::new(ControllerRole::Radio, writer_fence)?,
+        radio_fence,
     )
 }
 
@@ -1207,7 +1777,6 @@ impl HubRadioService {
                         &provider_attachment_id,
                         core.binding(),
                         core.thread_generation(),
-                        core.last_thread_fork(),
                     )
                 })?;
         self.sync_thread_binding(state, store)?;
@@ -1253,7 +1822,7 @@ impl HubRadioService {
             &self.provider_attachment_id,
             environment_route_generation,
             core.thread_generation(),
-            binding.lease.fence,
+            binding.radio_fence,
             lifecycle,
         )? {
             return Ok(());
@@ -1284,6 +1853,53 @@ impl HubRadioService {
         self.service.controller().core().last_reconciled_at()
     }
 
+    fn mission_control_agent(&self) -> Option<DriverMissionControlSnapshot> {
+        self.service
+            .controller()
+            .driver()
+            .mission_control_snapshot()
+    }
+
+    fn mission_control_steer_interaction_correlation(
+        &self,
+        observed_at: &RadioTimestamp,
+    ) -> Option<OpaqueRef> {
+        self.service
+            .controller()
+            .core()
+            .pending_steer_interaction_correlation(observed_at)
+    }
+
+    fn mission_control_interrupt_interaction_correlation(
+        &self,
+        observed_at: &RadioTimestamp,
+    ) -> Option<OpaqueRef> {
+        self.service
+            .controller()
+            .core()
+            .pending_interrupt_interaction_correlation(observed_at)
+    }
+
+    fn pending_thread_fork(&self) -> Option<(OpaqueRef, OpaqueRef, u64)> {
+        let core = self.service.controller().core();
+        let (source, fork) = core.last_thread_fork()?;
+        Some((
+            source.clone(),
+            fork.clone(),
+            core.last_thread_fork_generation()?,
+        ))
+    }
+
+    fn acknowledge_thread_fork_projection(
+        &mut self,
+        source: &OpaqueRef,
+        fork: &OpaqueRef,
+        fork_generation: u64,
+    ) -> Result<bool, RadioError> {
+        self.service
+            .acknowledge_thread_fork_projection(source, fork, fork_generation)
+    }
+
     fn is_quiescent_for_environment_restart(&self) -> bool {
         self.service
             .controller()
@@ -1303,7 +1919,6 @@ impl HubRadioService {
             &self.provider_attachment_id,
             binding,
             self.service.controller().core().thread_generation(),
-            self.service.controller().core().last_thread_fork(),
         )
     }
 }
@@ -1315,7 +1930,6 @@ fn finalize_hub_thread(
     provider_attachment_id: &RadioId,
     binding: &RadioBinding,
     thread_generation: u64,
-    last_thread_fork: Option<(&OpaqueRef, &OpaqueRef)>,
 ) -> Result<(), RadioError> {
     let Some(thread_ref) = &binding.codex_thread_ref else {
         return Ok(());
@@ -1342,13 +1956,13 @@ fn finalize_hub_thread(
                 })?
                 .clone();
             if route.driver_route_id != binding.binding_id
-                || route.writer_fence != binding.lease.fence
+                || route.radio_fence != binding.radio_fence
                 || thread_generation < route.thread_generation
             {
                 return Err(radio_error(
                     RadioErrorCode::Conflict,
                     false,
-                    "persisted Radio thread generation or writer fence is crossed",
+                    "persisted Radio thread generation or fence is crossed",
                 ));
             }
             if route.thread_generation == thread_generation {
@@ -1377,7 +1991,7 @@ fn finalize_hub_thread(
                 Some(route.route_generation),
                 route_generation,
                 thread_generation,
-                binding.lease.fence,
+                binding.radio_fence,
             )?;
             store.write(&next)?;
             *state = next;
@@ -1389,38 +2003,11 @@ fn finalize_hub_thread(
                 )
             });
         }
-        let Some((source_thread_ref, fork_thread_ref)) = last_thread_fork else {
-            return Err(radio_error(
-                RadioErrorCode::Conflict,
-                false,
-                "Hub attachment changed Codex thread identity",
-            ));
-        };
-        if codex_thread_id.as_str() != source_thread_ref.as_str() || thread_ref != fork_thread_ref {
-            return Err(radio_error(
-                RadioErrorCode::Conflict,
-                false,
-                "Hub attachment does not match the durable Codex fork transition",
-            ));
-        }
-        let fork_thread_id = RadioId::new(fork_thread_ref.as_str().to_owned())?;
-        let mut next = state.clone();
-        next.reattach_forked_thread(
-            provider_attachment_id,
-            codex_thread_id,
-            &fork_thread_id,
-            thread_generation,
-            binding.lease.fence,
-        )?;
-        store.write(&next)?;
-        *state = next;
-        return harden_state_files(store.root()).map_err(|_| {
-            radio_error(
-                RadioErrorCode::Storage,
-                true,
-                "Hub routing state permissions could not be restricted",
-            )
-        });
+        return Err(radio_error(
+            RadioErrorCode::Conflict,
+            false,
+            "Hub attachment changed Codex thread identity",
+        ));
     }
     let codex_thread_id = RadioId::new(thread_ref.as_str().to_owned())?;
     let mut next = state.clone();
@@ -1432,7 +2019,7 @@ fn finalize_hub_thread(
         None,
         1,
         thread_generation,
-        binding.lease.fence,
+        binding.radio_fence,
     )?;
     next.finalize_provider_attachment(provider_attachment_id, &codex_thread_id, 1)?;
     store.write(&next)?;
@@ -1708,9 +2295,13 @@ impl HubLiveSlack {
         let observed_at = current_radio_timestamp()?;
         self.drive_one_lifecycle(runtime, config, observed_at.clone())?;
         self.ensure_persisted_services(runtime, config);
-        let routed =
-            self.router
-                .route_once(observed_at.clone(), &mut runtime.state, &runtime.store)?;
+        let routed = self.router.route_once(
+            observed_at.clone(),
+            &mut runtime.state,
+            &runtime.store,
+            &self.services,
+            &runtime.mission_control_correlations,
+        )?;
         match routed {
             HubSlackPumpStep::Disconnected => self.router.reconnect()?,
             HubSlackPumpStep::AppHomeOpened { request } => {
@@ -1723,9 +2314,11 @@ impl HubLiveSlack {
                         let snapshot = mission_control_snapshot(
                             &runtime.state,
                             &self.services,
+                            &runtime.mission_control_correlations,
                             &self.provider_registration_id,
                             &request.owner_user_id,
-                        );
+                            &observed_at,
+                        )?;
                         let view = render_slack_app_home(&snapshot)?;
                         self.router.publish_app_home(&request, &view)?;
                     }
@@ -1738,6 +2331,48 @@ impl HubLiveSlack {
             HubSlackPumpStep::Routed { binding }
             | HubSlackPumpStep::ControllerInteraction { binding } => {
                 self.ensure_service(runtime, config, binding);
+            }
+            HubSlackPumpStep::Resume { project, delivery } => {
+                let context = match hub_resume_context(&runtime.state, &project, &delivery) {
+                    Ok(context) => context,
+                    Err(error) if !error.retryable => {
+                        self.reject_resume_delivery(&project, &delivery)?;
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
+                let observation = match inspect_hub_resume_thread(runtime, &context, &delivery) {
+                    Ok(observation) => observation,
+                    Err(error) if !error.retryable => {
+                        self.reject_resume_delivery(&project, &delivery)?;
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
+                let (next, binding) = match apply_hub_resume_observation(
+                    &runtime.state,
+                    &project,
+                    &delivery,
+                    &context,
+                    &observation,
+                ) {
+                    Ok(applied) => applied,
+                    Err(error) if !error.retryable => {
+                        self.reject_resume_delivery(&project, &delivery)?;
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
+                runtime.commit(next)?;
+                harden_state_files(runtime.store.root()).map_err(|_| {
+                    radio_error(
+                        RadioErrorCode::Storage,
+                        true,
+                        "Hub resume attachment permissions could not be restricted",
+                    )
+                })?;
+                self.ensure_service(runtime, config, binding);
+                self.router.acknowledge(&delivery.delivery_id)?;
             }
             HubSlackPumpStep::Lifecycle { project, delivery } => {
                 let Some(environment_id) = delivery
@@ -1801,7 +2436,9 @@ impl HubLiveSlack {
                 self.router.acknowledge(&delivery.delivery_id)?;
                 self.drive_lifecycle_job(runtime, config, &job_id, observed_at.clone())?;
             }
-            HubSlackPumpStep::Idle | HubSlackPumpStep::PermanentlyRejected { .. } => {}
+            HubSlackPumpStep::Idle
+            | HubSlackPumpStep::InteractionHandled { .. }
+            | HubSlackPumpStep::PermanentlyRejected { .. } => {}
         }
 
         let service_ids = self.services.keys().cloned().collect::<Vec<_>>();
@@ -1815,8 +2452,234 @@ impl HubLiveSlack {
                 self.services.remove(&service_id);
                 self.retry_after
                     .insert(service_id, Instant::now() + live_retry_delay(&error));
+                continue;
             }
+            self.materialize_pending_fork(runtime, &service_id)?;
         }
+        Ok(())
+    }
+
+    fn materialize_pending_fork(
+        &mut self,
+        runtime: &mut HubRuntime,
+        source_attachment_id: &RadioId,
+    ) -> Result<(), RadioError> {
+        let Some((source_ref, fork_ref, fork_generation)) = self
+            .services
+            .get(source_attachment_id)
+            .and_then(HubRadioService::pending_thread_fork)
+        else {
+            return Ok(());
+        };
+        Self::materialize_pending_fork_route(
+            runtime,
+            source_attachment_id,
+            &source_ref,
+            &fork_ref,
+            fork_generation,
+            |conversation_id, request_id, text| {
+                self.router
+                    .post_mission_control_root(conversation_id, request_id, text)
+            },
+        )?;
+        self.services
+            .get_mut(source_attachment_id)
+            .expect("pending fork source service remains present")
+            .acknowledge_thread_fork_projection(&source_ref, &fork_ref, fork_generation)?;
+        Ok(())
+    }
+
+    fn materialize_pending_fork_route<F>(
+        runtime: &mut HubRuntime,
+        source_attachment_id: &RadioId,
+        source_ref: &OpaqueRef,
+        fork_ref: &OpaqueRef,
+        fork_generation: u64,
+        mut post_root: F,
+    ) -> Result<(), RadioError>
+    where
+        F: FnMut(&RadioId, &RadioId, &str) -> Result<RadioId, RadioError>,
+    {
+        let source_thread_id = RadioId::new(source_ref.as_str().to_owned())?;
+        let fork_thread_id = RadioId::new(fork_ref.as_str().to_owned())?;
+        let source_attachment = runtime
+            .state
+            .provider_attachment(source_attachment_id)
+            .filter(|attachment| {
+                matches!(
+                    &attachment.target,
+                    HubAttachmentTarget::Attached { codex_thread_id }
+                        if codex_thread_id == &source_thread_id
+                )
+            })
+            .cloned()
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "fork source attachment no longer selects its source thread",
+                )
+            })?;
+        runtime
+            .state
+            .thread(&source_thread_id)
+            .filter(|route| {
+                route.project_id == source_attachment.project_id
+                    && route.environment_id == source_attachment.environment_id
+                    && route.driver_route_id == *source_attachment_id
+                    && route.lifecycle == ThreadLifecycle::Active
+            })
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "fork source route no longer matches its Slack attachment",
+                )
+            })?;
+
+        if let Some(route) = runtime.state.thread(&fork_thread_id) {
+            let attachment = runtime
+                .state
+                .provider_attachment(&route.driver_route_id)
+                .filter(|attachment| {
+                    attachment.provider_attachment_id != *source_attachment_id
+                        && attachment.project_id == source_attachment.project_id
+                        && attachment.environment_id == source_attachment.environment_id
+                        && attachment.provider_registration_id
+                            == source_attachment.provider_registration_id
+                        && attachment.conversation_id == source_attachment.conversation_id
+                        && attachment.principal_id == source_attachment.principal_id
+                        && matches!(
+                            &attachment.target,
+                            HubAttachmentTarget::Attached { codex_thread_id }
+                                if codex_thread_id == &fork_thread_id
+                        )
+                })
+                .ok_or_else(|| {
+                    radio_error(
+                        RadioErrorCode::Conflict,
+                        false,
+                        "persisted fork route does not match its Slack attachment",
+                    )
+                })?;
+            if route.project_id != source_attachment.project_id
+                || route.environment_id != source_attachment.environment_id
+                || route.thread_generation != fork_generation
+                || route.lifecycle != ThreadLifecycle::Active
+                || attachment.provider_thread_id == source_attachment.provider_thread_id
+            {
+                return Err(radio_error(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "persisted fork route contradicts the pending fork",
+                ));
+            }
+            return Ok(());
+        }
+
+        let project = runtime
+            .state
+            .project(&source_attachment.project_id)
+            .filter(|project| {
+                project.provider_registration_id == source_attachment.provider_registration_id
+                    && project.conversation_id == source_attachment.conversation_id
+                    && project
+                        .authorized_principals
+                        .contains(&source_attachment.principal_id)
+            })
+            .cloned()
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Authority,
+                    false,
+                    "fork source project authorization is unavailable",
+                )
+            })?;
+        let registration = runtime
+            .state
+            .provider(&source_attachment.provider_registration_id)
+            .filter(|registration| registration.provider_kind.as_str() == "slack")
+            .cloned()
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "fork Slack provider registration is unavailable",
+                )
+            })?;
+        let request_digest = Digest::of_json(&serde_json::json!({
+            "kind": "spacesuit-slack-fork-root-v1",
+            "sourceAttachmentId": source_attachment_id,
+            "sourceThreadId": &source_thread_id,
+            "forkThreadId": &fork_thread_id,
+            "forkGeneration": fork_generation,
+        }))
+        .map_err(|_| {
+            radio_error(
+                RadioErrorCode::Integrity,
+                false,
+                "fork root identity cannot be canonicalized",
+            )
+        })?;
+        let request_id = RadioId::new(format!(
+            "fork-root:{}",
+            request_digest
+                .as_str()
+                .strip_prefix("sha256:")
+                .expect("Digest uses the canonical sha256 prefix")
+        ))?;
+        let provider_thread_id = post_root(
+            &project.conversation_id,
+            &request_id,
+            "The forked Codex thread is ready. Reply here to continue it. This thread shares the source environment's workspace and Codex storage.",
+        )?;
+        let candidate = ProviderRouteCandidate {
+            provider: ProviderIdentity::slack(
+                registration.installation_id,
+                registration.tenant_id,
+                registration.application_id,
+            ),
+            owner_user_id: source_attachment.principal_id.clone(),
+            conversation_id: source_attachment.conversation_id.clone(),
+            provider_thread_id: provider_thread_id.clone(),
+            is_new_root: true,
+        };
+        let environment = runtime
+            .state
+            .environment(&source_attachment.environment_id)
+            .filter(|environment| environment.project_id == source_attachment.project_id)
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "fork source environment is unavailable",
+                )
+            })?;
+        let fork_attachment = HubProviderAttachment {
+            provider_attachment_id: deterministic_attachment_id(
+                &source_attachment.provider_registration_id,
+                &candidate,
+            )?,
+            project_id: source_attachment.project_id.clone(),
+            environment_id: source_attachment.environment_id.clone(),
+            provider_registration_id: source_attachment.provider_registration_id.clone(),
+            conversation_id: source_attachment.conversation_id.clone(),
+            provider_thread_id,
+            principal_id: source_attachment.principal_id.clone(),
+            target: HubAttachmentTarget::Reserved {
+                environment_route_generation: environment.route_generation,
+            },
+        };
+        let mut next = runtime.state.clone();
+        next.attach_existing_provider_root(fork_attachment, fork_thread_id, fork_generation)?;
+        runtime.commit(next)?;
+        harden_state_files(runtime.store.root()).map_err(|_| {
+            radio_error(
+                RadioErrorCode::Storage,
+                true,
+                "fork routing state permissions could not be restricted",
+            )
+        })?;
         Ok(())
     }
 
@@ -1828,11 +2691,42 @@ impl HubLiveSlack {
         observed_at: RadioTimestamp,
         message: &str,
     ) -> Result<(), RadioError> {
-        let envelope = lifecycle_rejection_presentation(state, project, delivery, message)?;
-        match self.router.present_lifecycle(&envelope, observed_at, None) {
+        self.present_lifecycle_rejection(state, project, delivery, observed_at, message, true)
+    }
+
+    fn reject_resume_delivery(
+        &self,
+        project: &HubProjectRoute,
+        delivery: &SlackHubResumeDelivery,
+    ) -> Result<(), RadioError> {
+        match self.router.post_thread_notice(
+            &project.conversation_id,
+            &delivery.provider_thread_id,
+            &delivery.delivery_id,
+            "This Codex thread cannot be resumed in this project or environment. Verify that the thread ID is active here, then try again.",
+        ) {
             Ok(_) => self.router.acknowledge(&delivery.delivery_id),
             Err(error) if error.retryable => Err(error),
             Err(_) => self.router.acknowledge(&delivery.delivery_id),
+        }
+    }
+
+    fn present_lifecycle_rejection(
+        &self,
+        state: &HubState,
+        project: &HubProjectRoute,
+        delivery: &SlackHubLifecycleDelivery,
+        observed_at: RadioTimestamp,
+        message: &str,
+        acknowledge_delivery: bool,
+    ) -> Result<(), RadioError> {
+        let envelope = lifecycle_rejection_presentation(state, project, delivery, message)?;
+        match self.router.present_lifecycle(&envelope, observed_at, None) {
+            Ok(_) if acknowledge_delivery => self.router.acknowledge(&delivery.delivery_id),
+            Ok(_) => Ok(()),
+            Err(error) if error.retryable => Err(error),
+            Err(_) if acknowledge_delivery => self.router.acknowledge(&delivery.delivery_id),
+            Err(_) => Ok(()),
         }
     }
 
@@ -1916,11 +2810,9 @@ impl HubLiveSlack {
             let requires_services = matches!(
                 job.result.as_ref(),
                 Some(HubLifecycleResult::Controller {
-                    outcome: RuntimeControllerOutcome::Launched
-                        | RuntimeControllerOutcome::Restarted,
-                    receipt: Some(_),
+                    receipt,
                     recovery_complete: true,
-                })
+                }) if receipt.outcome == RuntimeControllerOutcome::Restarted
             );
             if !requires_services
                 || environment_attachments_recovered(
@@ -1942,6 +2834,7 @@ impl HubLiveSlack {
         job: &HubLifecycleJob,
     ) -> Result<(), RadioError> {
         if job.controller_cycles == 0
+            && lifecycle_requires_quiescent_environment(job.action)
             && runtime.state.environment(&job.environment_id).is_some()
             && !self.environment_quiescent(
                 &runtime.state,
@@ -1986,24 +2879,27 @@ impl HubLiveSlack {
                     "Hub lifecycle job disappeared",
                 )
             })?;
-        let observed_generation = if current.action != HubLifecycleAction::Launch
-            && current.expected_environment_generation.is_none()
-        {
-            match self.runtime_controller.request(current.observe_request()?) {
-                Ok(receipt) if receipt.outcome == RuntimeControllerOutcome::Observed => {
-                    receipt.environment_generation
+        let retained_mutation = matches!(
+            current.action,
+            HubLifecycleAction::Stop | HubLifecycleAction::Restart
+        );
+        let observed_generation =
+            if retained_mutation && current.expected_environment_generation.is_none() {
+                match self.runtime_controller.request(current.observe_request()?) {
+                    Ok(receipt) if receipt.outcome == RuntimeControllerOutcome::Observed => {
+                        receipt.environment_generation
+                    }
+                    Ok(receipt) => {
+                        return self.persist_lifecycle_receipt(runtime, &current, receipt);
+                    }
+                    Err(error) => {
+                        return self.persist_lifecycle_client_error(runtime, &current, error);
+                    }
                 }
-                Ok(receipt) => {
-                    return self.persist_lifecycle_receipt(runtime, &current, receipt);
-                }
-                Err(error) => {
-                    return self.persist_lifecycle_client_error(runtime, &current, error);
-                }
-            }
-        } else {
-            current.expected_environment_generation
-        };
-        if current.action != HubLifecycleAction::Launch && observed_generation.is_none() {
+            } else {
+                current.expected_environment_generation
+            };
+        if retained_mutation && observed_generation.is_none() {
             return persist_lifecycle_result(
                 runtime,
                 &current,
@@ -2030,7 +2926,8 @@ impl HubLiveSlack {
                     "Hub lifecycle job disappeared",
                 )
             })?;
-        match self.runtime_controller.request(current.mutation_request()?) {
+        let request = current.mutation_request()?;
+        match self.runtime_controller.request(request.clone()) {
             Ok(receipt) => self.persist_lifecycle_receipt(runtime, &current, receipt),
             Err(error) => self.persist_lifecycle_client_error(runtime, &current, error),
         }
@@ -2154,8 +3051,7 @@ impl HubLiveSlack {
             runtime,
             job,
             HubLifecycleResult::Controller {
-                outcome: receipt.outcome,
-                receipt: Some(receipt),
+                receipt: Box::new(receipt),
                 recovery_complete: false,
             },
         )
@@ -2348,6 +3244,11 @@ fn environment_attachments_recovered(
 }
 
 #[cfg(unix)]
+const fn lifecycle_requires_quiescent_environment(action: HubLifecycleAction) -> bool {
+    matches!(action, HubLifecycleAction::Stop)
+}
+
+#[cfg(unix)]
 fn should_retry_lifecycle_receipt(
     outcome: RuntimeControllerOutcome,
     retryable: Option<bool>,
@@ -2419,53 +3320,56 @@ fn lifecycle_presentation(
         })?;
     let (text, succeeded) = match job.result.as_ref() {
         Some(HubLifecycleResult::Controller {
-            outcome,
             receipt,
             recovery_complete,
-        }) => match (outcome, receipt.as_ref()) {
-            (RuntimeControllerOutcome::Launched, Some(_)) if *recovery_complete => (format!(
-                "Environment `{}` compute launched and its agent session is ready.",
-                job.environment_id
-            ), true),
-            (RuntimeControllerOutcome::StoppedRetained, Some(_)) => (format!(
-                "Environment `{}` compute stopped; workspace and Codex state were retained.",
-                job.environment_id
-            ), true),
-            (RuntimeControllerOutcome::Restarted, Some(_)) if *recovery_complete => (format!(
-                "Environment `{}` compute restarted and its agent session is ready.",
-                job.environment_id
-            ), true),
-            (RuntimeControllerOutcome::Launched | RuntimeControllerOutcome::Restarted, Some(_)) => {
+        }) => match receipt.outcome {
+            RuntimeControllerOutcome::StoppedRetained => (
+                format!(
+                    "Environment `{}` compute stopped; workspace and Codex state were retained.",
+                    job.environment_id
+                ),
+                true,
+            ),
+            RuntimeControllerOutcome::Restarted if *recovery_complete => (
+                format!(
+                    "Environment `{}` compute restarted and its agent session is ready.",
+                    job.environment_id
+                ),
+                true,
+            ),
+            RuntimeControllerOutcome::Restarted => {
                 return Err(radio_error(
                     RadioErrorCode::InvalidState,
                     true,
                     "lifecycle recovery is not complete",
                 ));
             }
-            (
-                RuntimeControllerOutcome::Observed
-                | RuntimeControllerOutcome::Failed
-                | RuntimeControllerOutcome::Uncertain,
-                Some(_),
-            ) => (format!(
-                "Environment `{}` lifecycle operation failed.",
-                job.environment_id
-            ), false),
-            (_, None) => (
-                "This retained lifecycle result predates recoverable session receipts; reconnect locally before retrying remote lifecycle control.".to_owned(),
+            RuntimeControllerOutcome::Observed
+            | RuntimeControllerOutcome::Failed
+            | RuntimeControllerOutcome::Uncertain => (
+                format!(
+                    "Environment `{}` lifecycle operation failed.",
+                    job.environment_id
+                ),
                 false,
             ),
         },
         Some(HubLifecycleResult::ClientFailure {
             failure: RuntimeControllerClientErrorCode::Rejected,
-        }) => (format!(
-            "The lifecycle change for environment `{}` was rejected. Finish or interrupt active work, verify the environment is registered, then retry.",
-            job.environment_id
-        ), false),
-        Some(HubLifecycleResult::ClientFailure { .. }) => (format!(
-            "Remote lifecycle control for environment `{}` is unavailable.",
-            job.environment_id
-        ), false),
+        }) => (
+            format!(
+                "The lifecycle change for environment `{}` was rejected. Finish or interrupt active work, verify the environment is registered, then retry.",
+                job.environment_id
+            ),
+            false,
+        ),
+        Some(HubLifecycleResult::ClientFailure { .. }) => (
+            format!(
+                "Remote lifecycle control for environment `{}` is unavailable.",
+                job.environment_id
+            ),
+            false,
+        ),
         None => {
             return Err(radio_error(
                 RadioErrorCode::InvalidState,
@@ -2591,19 +3495,553 @@ fn authorize_slack_app_home(
 }
 
 #[cfg(unix)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct AuthorizedEnvironmentChoice {
+    project: HubProjectRoute,
+    environment: HubEnvironmentRoute,
+}
+
+#[cfg(unix)]
+fn mission_control_lifecycle_claim(
+    state: &HubState,
+    environment_id: &RadioId,
+) -> Result<String, RadioError> {
+    let Some(job) = state
+        .lifecycle_jobs()
+        .filter(|job| &job.environment_id == environment_id)
+        .last()
+    else {
+        return Ok("none".to_owned());
+    };
+    let value = serde_json::to_value(job).map_err(|_| {
+        radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Mission Control lifecycle claim cannot be encoded",
+        )
+    })?;
+    Digest::of_json(&value)
+        .map(|digest| digest.as_str().to_owned())
+        .map_err(|_| {
+            radio_error(
+                RadioErrorCode::Authority,
+                false,
+                "Mission Control lifecycle claim cannot be canonicalized",
+            )
+        })
+}
+
+#[cfg(unix)]
+fn environment_control_claims(
+    state: &HubState,
+    registration: &HubProviderRegistration,
+    project: &HubProjectRoute,
+    environment: &HubEnvironmentRoute,
+    owner_user_id: &RadioId,
+) -> Result<Vec<u8>, RadioError> {
+    let driver_compatibility = environment.driver_compatibility.digest()?;
+    serde_json::to_vec(&json!({
+        "providerRegistrationId": &registration.provider_registration_id,
+        "providerKind": &registration.provider_kind,
+        "installationId": &registration.installation_id,
+        "tenantId": &registration.tenant_id,
+        "applicationId": &registration.application_id,
+        "projectId": &project.project_id,
+        "projectChannelRegistrationId": &project.project_channel_registration_id,
+        "conversationId": &project.conversation_id,
+        "ownerUserId": owner_user_id,
+        "environmentId": &environment.environment_id,
+        "environmentRouteGeneration": environment.route_generation,
+        "environmentGeneration": environment.environment_generation,
+        "appServerInstanceId": &environment.app_server_instance_id,
+        "appServerProcessGeneration": environment.app_server_process_generation,
+        "planFingerprint": &environment.plan_fingerprint,
+        "driverCompatibility": driver_compatibility,
+        "lifecycle": mission_control_lifecycle_claim(state, &environment.environment_id)?,
+    }))
+    .map_err(|_| {
+        radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Mission Control route claim cannot be encoded",
+        )
+    })
+}
+
+#[cfg(unix)]
+fn environment_chooser_correlation(
+    state: &HubState,
+    key: &MissionControlCorrelationKey,
+    registration: &HubProviderRegistration,
+    project: &HubProjectRoute,
+    environment: &HubEnvironmentRoute,
+    owner_user_id: &RadioId,
+    observed_at: &RadioTimestamp,
+) -> Result<RadioId, RadioError> {
+    key.issue(
+        MissionControlCorrelationPurpose::Environment,
+        MissionControlStaticAction::SelectEnvironment,
+        &environment_control_claims(state, registration, project, environment, owner_user_id)?,
+        observed_at,
+    )
+}
+
+#[cfg(unix)]
+fn authorize_mission_control_environment_control(
+    state: &HubState,
+    key: &MissionControlCorrelationKey,
+    request: &SlackMissionControlEnvironmentControl,
+    observed_at: &RadioTimestamp,
+) -> Result<AuthorizedEnvironmentChoice, RadioError> {
+    let registration = state
+        .provider_registrations()
+        .find(|registration| {
+            registration.provider_kind.as_str() == "slack"
+                && registration.installation_id == request.provider.installation_id
+                && registration.tenant_id == request.provider.tenant_id
+                && registration.application_id == request.provider.application_id
+                && registration.owner_user_id == request.owner_user_id
+        })
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Authority,
+                false,
+                "Slack Mission Control environment action is not from the registered owner",
+            )
+        })?;
+    let mut selected = None;
+    for project in state.project_routes().filter(|project| {
+        project.provider_registration_id == registration.provider_registration_id
+            && project
+                .authorized_principals
+                .contains(&request.owner_user_id)
+    }) {
+        for environment in state.environment_routes().filter(|environment| {
+            environment.project_id == project.project_id
+                && state.environment_ready(&environment.environment_id)
+        }) {
+            let claims = environment_control_claims(
+                state,
+                registration,
+                project,
+                environment,
+                &request.owner_user_id,
+            )?;
+            if !key.authenticates(
+                &request.chooser_correlation,
+                MissionControlCorrelationPurpose::Environment,
+                MissionControlStaticAction::SelectEnvironment,
+                &claims,
+                observed_at,
+            )? {
+                continue;
+            }
+            if selected.is_some() {
+                return Err(radio_error(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "Slack Mission Control environment correlation is ambiguous",
+                ));
+            }
+            selected = Some(AuthorizedEnvironmentChoice {
+                project: project.clone(),
+                environment: environment.clone(),
+            });
+        }
+    }
+    selected.ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Slack Mission Control environment selection is stale or unauthorized",
+        )
+    })
+}
+
+#[cfg(unix)]
+fn mission_control_static_action(
+    action: &SlackMissionControlAgentAction,
+) -> Result<MissionControlStaticAction, RadioError> {
+    match action {
+        SlackMissionControlAgentAction::Dispatch(InboundAction::Status) => {
+            Ok(MissionControlStaticAction::Status)
+        }
+        SlackMissionControlAgentAction::Dispatch(InboundAction::ForkThread) => {
+            Ok(MissionControlStaticAction::Fork)
+        }
+        SlackMissionControlAgentAction::Dispatch(InboundAction::ListModels) => {
+            Ok(MissionControlStaticAction::Models)
+        }
+        SlackMissionControlAgentAction::Dispatch(InboundAction::ArchiveThread) => {
+            Ok(MissionControlStaticAction::Archive)
+        }
+        _ => Err(radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Slack Mission Control action has no static route authority",
+        )),
+    }
+}
+
+#[cfg(unix)]
+fn agent_control_claims(
+    state: &HubState,
+    attachment: &HubProviderAttachment,
+    thread: &crate::HubThreadRoute,
+) -> Result<Vec<u8>, RadioError> {
+    let registration = state
+        .provider(&attachment.provider_registration_id)
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Mission Control provider route is missing",
+            )
+        })?;
+    let project = state
+        .project(&attachment.project_id)
+        .filter(|project| {
+            project.provider_registration_id == attachment.provider_registration_id
+                && project.conversation_id == attachment.conversation_id
+        })
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Mission Control project route is missing",
+            )
+        })?;
+    let environment = state
+        .environment(&attachment.environment_id)
+        .filter(|environment| {
+            environment.project_id == attachment.project_id
+                && environment.route_generation == thread.environment_route_generation
+        })
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Mission Control environment route is stale",
+            )
+        })?;
+    if thread.project_id != attachment.project_id
+        || thread.environment_id != attachment.environment_id
+        || thread.driver_route_id != attachment.provider_attachment_id
+        || attachment.target
+            != (HubAttachmentTarget::Attached {
+                codex_thread_id: thread.codex_thread_id.clone(),
+            })
+    {
+        return Err(radio_error(
+            RadioErrorCode::Binding,
+            false,
+            "Mission Control attachment route is crossed",
+        ));
+    }
+    let driver_compatibility = environment.driver_compatibility.digest()?;
+    serde_json::to_vec(&json!({
+        "providerRegistrationId": &registration.provider_registration_id,
+        "providerKind": &registration.provider_kind,
+        "installationId": &registration.installation_id,
+        "tenantId": &registration.tenant_id,
+        "applicationId": &registration.application_id,
+        "projectId": &project.project_id,
+        "projectChannelRegistrationId": &project.project_channel_registration_id,
+        "conversationId": &project.conversation_id,
+        "ownerUserId": &registration.owner_user_id,
+        "environmentId": &environment.environment_id,
+        "environmentRouteGeneration": environment.route_generation,
+        "environmentGeneration": environment.environment_generation,
+        "appServerInstanceId": &environment.app_server_instance_id,
+        "appServerProcessGeneration": environment.app_server_process_generation,
+        "planFingerprint": &environment.plan_fingerprint,
+        "driverCompatibility": driver_compatibility,
+        "environmentLifecycle": mission_control_lifecycle_claim(state, &environment.environment_id)?,
+        "providerAttachmentId": &attachment.provider_attachment_id,
+        "providerThreadId": &attachment.provider_thread_id,
+        "attachmentPrincipalId": &attachment.principal_id,
+        "attachmentTarget": &attachment.target,
+        "codexThreadId": &thread.codex_thread_id,
+        "threadRouteGeneration": thread.route_generation,
+        "threadGeneration": thread.thread_generation,
+        "radioFence": thread.radio_fence.generation(),
+        "threadLifecycle": thread.lifecycle,
+    }))
+    .map_err(|_| radio_error(RadioErrorCode::Authority, false, "Mission Control route claim cannot be encoded"))
+}
+
+#[cfg(unix)]
+fn authorize_mission_control_agent_control(
+    state: &HubState,
+    services: &BTreeMap<RadioId, HubRadioService>,
+    key: &MissionControlCorrelationKey,
+    request: &SlackMissionControlAgentControl,
+    observed_at: &RadioTimestamp,
+) -> Result<RadioBinding, RadioError> {
+    let cores = services
+        .values()
+        .map(|service| {
+            (
+                service.provider_attachment_id(),
+                service.service.controller().core(),
+            )
+        })
+        .collect::<Vec<_>>();
+    authorize_mission_control_agent_control_with_key(state, &cores, key, request, observed_at)
+}
+
+#[cfg(unix)]
+fn authorize_mission_control_agent_control_with_key(
+    state: &HubState,
+    cores: &[(&RadioId, &RadioCore)],
+    key: &MissionControlCorrelationKey,
+    request: &SlackMissionControlAgentControl,
+    observed_at: &RadioTimestamp,
+) -> Result<RadioBinding, RadioError> {
+    let provider_attachment_id =
+        if let Some(correlation) = request.action.steer_interaction_correlation_ref() {
+            if request.route_correlation.is_some() {
+                return Err(radio_error(
+                    RadioErrorCode::Authority,
+                    false,
+                    "Slack Mission Control steer contains raw route authority",
+                ));
+            }
+            unique_mission_control_core(cores, |core| {
+                core.authorizes_pending_steer_interaction(correlation, observed_at)
+            })?
+        } else if let Some(correlation) = request.action.interrupt_interaction_correlation_ref() {
+            if request.route_correlation.is_some() {
+                return Err(radio_error(
+                    RadioErrorCode::Authority,
+                    false,
+                    "Slack Mission Control interrupt contains raw route authority",
+                ));
+            }
+            unique_mission_control_core(cores, |core| {
+                core.authorizes_pending_interrupt_interaction(correlation, observed_at)
+            })?
+        } else {
+            if request.action.is_active_turn_control() {
+                return Err(radio_error(
+                    RadioErrorCode::Authority,
+                    false,
+                    "Slack Mission Control active-turn control has no current correlation",
+                ));
+            }
+            let correlation = request.route_correlation.as_ref().ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "Slack Mission Control agent action has no route",
+                )
+            })?;
+            let action = mission_control_static_action(&request.action)?;
+            let mut selected = None;
+            for thread in state.thread_routes() {
+                let Some(attachment) = state.provider_attachment(&thread.driver_route_id) else {
+                    continue;
+                };
+                let Ok(claims) = agent_control_claims(state, attachment, thread) else {
+                    continue;
+                };
+                if key.authenticates(
+                    correlation,
+                    MissionControlCorrelationPurpose::Agent,
+                    action,
+                    &claims,
+                    observed_at,
+                )? && selected
+                    .replace(attachment.provider_attachment_id.clone())
+                    .is_some()
+                {
+                    return Err(radio_error(
+                        RadioErrorCode::Conflict,
+                        false,
+                        "Slack Mission Control correlation is ambiguous",
+                    ));
+                }
+            }
+            selected.ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Authority,
+                    false,
+                    "Slack Mission Control correlation is stale forged or unauthorized",
+                )
+            })?
+        };
+    let attachment = state
+        .provider_attachment(&provider_attachment_id)
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Slack Mission Control agent attachment is not registered",
+            )
+        })?;
+    let registration = state
+        .provider(&attachment.provider_registration_id)
+        .filter(|registration| registration.provider_kind.as_str() == "slack")
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Binding,
+                false,
+                "Slack Mission Control agent provider is not registered",
+            )
+        })?;
+    let provider = crate::ProviderIdentity::slack(
+        registration.installation_id.clone(),
+        registration.tenant_id.clone(),
+        registration.application_id.clone(),
+    );
+    let project = state
+        .project(&attachment.project_id)
+        .filter(|project| {
+            project.provider_registration_id == registration.provider_registration_id
+                && project.conversation_id == attachment.conversation_id
+                && project
+                    .authorized_principals
+                    .contains(&request.owner_user_id)
+        })
+        .ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Authority,
+                false,
+                "Slack Mission Control agent project is not authorized for this owner",
+            )
+        })?;
+    if request.provider != provider
+        || request.owner_user_id != registration.owner_user_id
+        || request.owner_user_id != attachment.principal_id
+        || project.provider_registration_id != attachment.provider_registration_id
+    {
+        return Err(radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Slack Mission Control agent action is not from the registered owner",
+        ));
+    }
+    let binding = persisted_attachment_binding(state, attachment)?;
+    if !state.environment_ready(&attachment.environment_id) {
+        return Err(radio_error(
+            RadioErrorCode::Binding,
+            false,
+            "Slack Mission Control agent environment is unavailable",
+        ));
+    }
+    if request.action.is_active_turn_control() {
+        let core = cores
+            .iter()
+            .find_map(|(attachment_id, core)| {
+                (*attachment_id == &provider_attachment_id).then_some(*core)
+            })
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::StaleTurn,
+                    false,
+                    "Slack Mission Control active-turn service is unavailable",
+                )
+            })?;
+        let HubAttachmentTarget::Attached { codex_thread_id } = &attachment.target else {
+            return Err(radio_error(
+                RadioErrorCode::StaleTurn,
+                false,
+                "Slack Mission Control active-turn attachment is not attached",
+            ));
+        };
+        let thread = state.thread(codex_thread_id).ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::StaleTurn,
+                false,
+                "Slack Mission Control active-turn thread route is unavailable",
+            )
+        })?;
+        if thread.driver_route_id != provider_attachment_id
+            || thread.thread_generation != core.thread_generation()
+            || thread.radio_fence != binding.radio_fence
+            || core.binding() != &binding
+        {
+            return Err(radio_error(
+                RadioErrorCode::StaleTurn,
+                false,
+                "Slack Mission Control active-turn authority changed",
+            ));
+        }
+    }
+    Ok(binding)
+}
+
+#[cfg(all(unix, test))]
+fn authorize_mission_control_agent_control_with_cores(
+    state: &HubState,
+    cores: &[(&RadioId, &RadioCore)],
+    request: &SlackMissionControlAgentControl,
+    observed_at: &RadioTimestamp,
+) -> Result<RadioBinding, RadioError> {
+    authorize_mission_control_agent_control_with_key(
+        state,
+        cores,
+        &MissionControlCorrelationKey::from_bytes([0_u8; 32]),
+        request,
+        observed_at,
+    )
+}
+
+#[cfg(unix)]
+fn unique_mission_control_core(
+    cores: &[(&RadioId, &RadioCore)],
+    mut authorizes: impl FnMut(&RadioCore) -> bool,
+) -> Result<RadioId, RadioError> {
+    let mut matches = cores
+        .iter()
+        .filter(|(_, core)| authorizes(core))
+        .map(|(provider_attachment_id, _)| (*provider_attachment_id).clone());
+    let selected = matches.next().ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Slack Mission Control correlation is stale forged or already consumed",
+        )
+    })?;
+    if matches.next().is_some() {
+        return Err(radio_error(
+            RadioErrorCode::Conflict,
+            false,
+            "Slack Mission Control correlation is ambiguous",
+        ));
+    }
+    Ok(selected)
+}
+
+#[cfg(unix)]
 fn mission_control_snapshot(
     state: &HubState,
     services: &BTreeMap<RadioId, HubRadioService>,
+    key: &MissionControlCorrelationKey,
     provider_registration_id: &RadioId,
     owner_user_id: &RadioId,
-) -> MissionControlSnapshot {
+    observed_at: &RadioTimestamp,
+) -> Result<MissionControlSnapshot, RadioError> {
+    let registration = state.provider(provider_registration_id).ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::Binding,
+            false,
+            "Mission Control provider registration is unavailable",
+        )
+    })?;
+    let mut threads_per_environment = BTreeMap::<RadioId, usize>::new();
+    for thread in state.thread_routes() {
+        *threads_per_environment
+            .entry(thread.environment_id.clone())
+            .or_default() += 1;
+    }
     let projects = state
         .project_routes()
         .filter(|project| {
             &project.provider_registration_id == provider_registration_id
                 && project.authorized_principals.contains(owner_user_id)
         })
-        .map(|project| {
+        .map(|project| -> Result<MissionControlProject, RadioError> {
             let mut environment_ids = state
                 .environment_routes()
                 .filter(|environment| environment.project_id == project.project_id)
@@ -2617,37 +4055,59 @@ fn mission_control_snapshot(
             );
             let environments = environment_ids
                 .into_iter()
-                .map(|environment_id| {
-                    let stopped = state
-                        .lifecycle_jobs()
-                        .filter(|job| job.environment_id == environment_id)
-                        .last()
-                        .is_some_and(|job| {
-                            matches!(
-                                job.result.as_ref(),
-                                Some(HubLifecycleResult::Controller {
-                                    outcome: RuntimeControllerOutcome::StoppedRetained,
-                                    ..
-                                })
-                            )
-                        });
-                    let environment_state = if stopped {
-                        MissionControlEnvironmentState::Stopped
-                    } else if state.environment(&environment_id).is_none()
-                        || !state.environment_ready(&environment_id)
-                    {
-                        MissionControlEnvironmentState::Unavailable
-                    } else {
-                        MissionControlEnvironmentState::Available
-                    };
-                    MissionControlEnvironment {
-                        is_default: project.default_environment_id.as_ref()
-                            == Some(&environment_id),
-                        environment_id,
-                        state: environment_state,
-                    }
-                })
-                .collect::<Vec<_>>();
+                .map(
+                    |environment_id| -> Result<MissionControlEnvironment, RadioError> {
+                        let stopped = state
+                            .lifecycle_jobs()
+                            .filter(|job| job.environment_id == environment_id)
+                            .last()
+                            .is_some_and(|job| {
+                                matches!(
+                                    job.result.as_ref(),
+                                    Some(HubLifecycleResult::Controller {
+                                        receipt,
+                                        ..
+                                    }) if receipt.outcome == RuntimeControllerOutcome::StoppedRetained
+                                )
+                            });
+                        let environment_state = if stopped {
+                            MissionControlEnvironmentState::Stopped
+                        } else if state.environment(&environment_id).is_none()
+                            || !state.environment_ready(&environment_id)
+                        {
+                            MissionControlEnvironmentState::Unavailable
+                        } else {
+                            MissionControlEnvironmentState::Available
+                        };
+                        Ok(MissionControlEnvironment {
+                            is_default: project.default_environment_id.as_ref()
+                                == Some(&environment_id),
+                            chooser_correlation: if environment_state
+                                == MissionControlEnvironmentState::Available
+                            {
+                                state
+                                    .environment(&environment_id)
+                                    .map(|environment| {
+                                        environment_chooser_correlation(
+                                            state,
+                                            key,
+                                            registration,
+                                            project,
+                                            environment,
+                                            owner_user_id,
+                                            observed_at,
+                                        )
+                                    })
+                                    .transpose()?
+                            } else {
+                                None
+                            },
+                            environment_id,
+                            state: environment_state,
+                        })
+                    },
+                )
+                .collect::<Result<Vec<_>, RadioError>>()?;
             let environment_count = environments.len();
             let mut live_environments = BTreeSet::new();
             let mut last_update: Option<RadioTimestamp> = None;
@@ -2667,19 +4127,90 @@ fn mission_control_snapshot(
                 }
             }
             let mut threads = MissionControlThreadCounts::default();
-            for thread in state
-                .thread_routes()
-                .filter(|thread| thread.project_id == project.project_id)
-            {
-                threads.record(
-                    services
-                        .get(&thread.driver_route_id)
-                        .map_or(MissionControlThreadState::Unavailable, |service| {
-                            service.mission_control_state()
-                        }),
-                );
+            let mut agents = Vec::new();
+            for thread in state.thread_routes().filter(|thread| {
+                thread.project_id == project.project_id
+                    && thread.lifecycle == ThreadLifecycle::Active
+            }) {
+                let service = services.get(&thread.driver_route_id);
+                threads.record(service.map_or(
+                    MissionControlThreadState::Unavailable,
+                    HubRadioService::mission_control_state,
+                ));
+                let summary = service.and_then(HubRadioService::mission_control_agent);
+                let attachment = state
+                    .provider_attachment(&thread.driver_route_id)
+                    .ok_or_else(|| {
+                        radio_error(
+                            RadioErrorCode::Binding,
+                            false,
+                            "Mission Control attachment route is unavailable",
+                        )
+                    })?;
+                let claims = agent_control_claims(state, attachment, thread)?;
+                agents.push(MissionControlAgent {
+                    status_correlation: key.issue(
+                        MissionControlCorrelationPurpose::Agent,
+                        MissionControlStaticAction::Status,
+                        &claims,
+                        observed_at,
+                    )?,
+                    fork_correlation: key.issue(
+                        MissionControlCorrelationPurpose::Agent,
+                        MissionControlStaticAction::Fork,
+                        &claims,
+                        observed_at,
+                    )?,
+                    models_correlation: key.issue(
+                        MissionControlCorrelationPurpose::Agent,
+                        MissionControlStaticAction::Models,
+                        &claims,
+                        observed_at,
+                    )?,
+                    archive_correlation: key.issue(
+                        MissionControlCorrelationPurpose::Agent,
+                        MissionControlStaticAction::Archive,
+                        &claims,
+                        observed_at,
+                    )?,
+                    steer_interaction_correlation_ref: service.and_then(|service| {
+                        service.mission_control_steer_interaction_correlation(observed_at)
+                    }),
+                    interrupt_interaction_correlation_ref: service.and_then(|service| {
+                        service.mission_control_interrupt_interaction_correlation(observed_at)
+                    }),
+                    environment_id: thread.environment_id.clone(),
+                    codex_thread_id: thread.codex_thread_id.clone(),
+                    shared_environment: threads_per_environment
+                        .get(&thread.environment_id)
+                        .is_some_and(|count| *count > 1),
+                    title: summary.as_ref().and_then(|value| value.title.clone()),
+                    state: summary.as_ref().map_or(
+                        MissionControlAgentState::Unavailable,
+                        |value| match value.state {
+                            DriverMissionControlState::Working => MissionControlAgentState::Working,
+                            DriverMissionControlState::Idle => MissionControlAgentState::Idle,
+                            DriverMissionControlState::Waiting => MissionControlAgentState::Waiting,
+                            DriverMissionControlState::Failed => MissionControlAgentState::Failed,
+                            DriverMissionControlState::Completed => {
+                                MissionControlAgentState::Completed
+                            }
+                        },
+                    ),
+                    objective: summary.as_ref().and_then(|value| value.objective.clone()),
+                    current_step: summary
+                        .as_ref()
+                        .and_then(|value| value.current_step.clone()),
+                    blocker: summary.as_ref().and_then(|value| value.blocker.clone()),
+                    latest: summary.as_ref().and_then(|value| value.latest.clone()),
+                    next_step: summary.as_ref().and_then(|value| value.next_step.clone()),
+                    model: summary.as_ref().and_then(|value| value.model.clone()),
+                    effort: summary.as_ref().and_then(|value| value.effort.clone()),
+                    updated_at: summary.and_then(|value| value.updated_at),
+                });
             }
-            MissionControlProject {
+            Ok(MissionControlProject {
+                project_id: project.project_id.clone(),
                 display_name: project
                     .display_name
                     .clone()
@@ -2690,13 +4221,14 @@ fn mission_control_snapshot(
                 live_session_count: live_environments.len(),
                 notification_policy: project.notification_policy,
                 threads,
-            }
+                agents,
+            })
         })
-        .collect();
-    MissionControlSnapshot {
+        .collect::<Result<Vec<_>, RadioError>>()?;
+    Ok(MissionControlSnapshot {
         radio_enabled: state.mode().enabled(),
         projects,
-    }
+    })
 }
 
 #[cfg(unix)]
@@ -2818,7 +4350,6 @@ fn reconcile_persisted_hub_thread(
         provider_attachment_id,
         core.binding(),
         core.thread_generation(),
-        core.last_thread_fork(),
     )
 }
 
@@ -2896,6 +4427,7 @@ struct HubRuntime {
     state_root: PathBuf,
     secrets: HubSecretStore,
     ssh_credentials: HubSshCredentialStore,
+    mission_control_correlations: MissionControlCorrelationKey,
 }
 
 #[cfg(unix)]
@@ -2914,12 +4446,15 @@ impl HubRuntime {
         };
         harden_state_files(&config.state_root)?;
         let ssh_credentials = HubSshCredentialStore::open(&config.secrets_root)?;
+        let mission_control_correlations =
+            load_or_create_mission_control_correlation_key(&config.secrets_root)?;
         Ok(Self {
             state,
             store,
             state_root: config.state_root.clone(),
             secrets: HubSecretStore(config.secrets_root.clone()),
             ssh_credentials,
+            mission_control_correlations,
         })
     }
 
@@ -3030,7 +4565,7 @@ impl HubRuntime {
                 false,
             ));
         }
-        if matches!(action, AdminAction::GetLaunchProfile) {
+        if matches!(action, AdminAction::GetLifecycleProfile) {
             let request: LifecycleProfileQueryBody = decode_body(body)?;
             let profile = request.environment_id.as_ref().map_or_else(
                 || self.state.default_lifecycle_profile(&request.project_id),
@@ -3046,7 +4581,6 @@ impl HubRuntime {
                 false,
             ));
         }
-
         let mut next = self.state.clone();
         match action {
             AdminAction::Enable => next.local_enable(),
@@ -3076,7 +4610,7 @@ impl HubRuntime {
                     next.register_project(route)?;
                 }
             }
-            AdminAction::RegisterLaunchProfile => {
+            AdminAction::RegisterLifecycleProfile => {
                 let request: LifecycleProfileBody = decode_body(body)?;
                 self.ssh_credentials
                     .ensure_complete(&request.profile.environment_credential_ref)?;
@@ -3114,7 +4648,7 @@ impl HubRuntime {
             | AdminAction::EnsureEnvironmentCredential
             | AdminAction::InstallEnvironmentKnownHost
             | AdminAction::GetEnvironment
-            | AdminAction::GetLaunchProfile => {
+            | AdminAction::GetLifecycleProfile => {
                 unreachable!("handled above")
             }
         }
@@ -3201,6 +4735,81 @@ impl HubSecretStore {
             credentials.bot_token.clone(),
         )?)
     }
+}
+
+#[cfg(unix)]
+fn load_or_create_mission_control_correlation_key(
+    secrets_root: &Path,
+) -> Result<MissionControlCorrelationKey, HubRuntimeError> {
+    const FILE_NAME: &str = "mission-control-correlation-v1.key";
+    let path = secrets_root.join(FILE_NAME);
+    if safe_regular_or_missing(&path)? {
+        return load_mission_control_correlation_key(&path);
+    }
+    let generated = MissionControlCorrelationKey::generate().map_err(HubRuntimeError::from)?;
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    use std::os::unix::fs::OpenOptionsExt as _;
+    options.mode(0o600);
+    match options.open(&path) {
+        Ok(mut file) => {
+            file.write_all(generated.as_bytes())
+                .and_then(|()| file.sync_all())
+                .map_err(|_| {
+                    HubRuntimeError::new(
+                        "HUB_SECRET",
+                        "Mission Control correlation key cannot be stored",
+                    )
+                })?;
+            set_private_mode(&path, 0o600)?;
+            Ok(generated)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            load_mission_control_correlation_key(&path)
+        }
+        Err(_) => Err(HubRuntimeError::new(
+            "HUB_SECRET",
+            "Mission Control correlation key cannot be created",
+        )),
+    }
+}
+
+#[cfg(unix)]
+fn load_mission_control_correlation_key(
+    path: &Path,
+) -> Result<MissionControlCorrelationKey, HubRuntimeError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let metadata = fs::symlink_metadata(path).map_err(|_| {
+        HubRuntimeError::new(
+            "HUB_SECRET",
+            "Mission Control correlation key cannot be inspected",
+        )
+    })?;
+    if !metadata.is_file()
+        || metadata.file_type().is_symlink()
+        || metadata.permissions().mode() & 0o777 != 0o600
+    {
+        return Err(HubRuntimeError::new(
+            "HUB_INTEGRITY",
+            "Mission Control correlation key is unsafe",
+        ));
+    }
+    let mut bytes = Zeroizing::new(fs::read(path).map_err(|_| {
+        HubRuntimeError::new(
+            "HUB_SECRET",
+            "Mission Control correlation key cannot be read",
+        )
+    })?);
+    if bytes.len() != 32 {
+        return Err(HubRuntimeError::new(
+            "HUB_INTEGRITY",
+            "Mission Control correlation key has an invalid length",
+        ));
+    }
+    let mut key = [0_u8; 32];
+    key.copy_from_slice(&bytes);
+    bytes.zeroize();
+    Ok(MissionControlCorrelationKey::from_bytes(key))
 }
 
 #[cfg(unix)]
@@ -3560,7 +5169,27 @@ fn read_frame(stream: &mut impl Read, maximum: usize) -> Result<Vec<u8>, HubRunt
 mod tests {
     use super::*;
     use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::Value;
+    use spacesuit_agent_session::{
+        Digest as SessionDigest, FrameReader, FrameWriter, Operation, SessionHello, SessionRequest,
+    };
     use spacesuit_core::configuration::Digest;
+    use std::io::{self, Cursor};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use crate::{
+        ActionSource, ActiveTurn, CodexDriverPort, DriverCommandEnvelope, DriverEvent,
+        DriverEventEnvelope, DriverPreflightRejection, DriverRouteBinding,
+        ExistingDriverThreadBinding, InboundAction, JobState, NewDriverThreadBinding,
+        ProviderInboundEnvelope, RemotePrincipal, SlackAuthIdentity,
+        SlackMissionControlAgentAction, SlackMissionControlAgentControl, TurnTarget,
+        slack_transport::{
+            classify_test_hub_resume, normalize_test_socket_message, test_slack_installation_id,
+        },
+    };
 
     fn root(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
@@ -3578,6 +5207,85 @@ mod tests {
             root.join("run/hub.sock"),
         )
         .unwrap()
+    }
+
+    struct RestartProbeDriver {
+        route: DriverRouteBinding,
+        accepts_dispatch: bool,
+        dispatches: Arc<AtomicUsize>,
+    }
+
+    impl RestartProbeDriver {
+        fn new(route: DriverRouteBinding, accepts_dispatch: bool) -> (Self, Arc<AtomicUsize>) {
+            let dispatches = Arc::new(AtomicUsize::new(0));
+            (
+                Self {
+                    route,
+                    accepts_dispatch,
+                    dispatches: Arc::clone(&dispatches),
+                },
+                dispatches,
+            )
+        }
+    }
+
+    impl CodexDriverPort for RestartProbeDriver {
+        fn request_user_input_qualified(&self) -> bool {
+            true
+        }
+
+        fn route_binding(&self) -> &DriverRouteBinding {
+            &self.route
+        }
+
+        fn dispatch(
+            &mut self,
+            envelope: DriverCommandEnvelope,
+        ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
+            self.dispatches.fetch_add(1, Ordering::SeqCst);
+            assert!(
+                self.accepts_dispatch,
+                "restart recovery must not dispatch or replay queued work"
+            );
+            let thread_ref = envelope
+                .binding
+                .thread_ref()
+                .cloned()
+                .unwrap_or_else(|| OpaqueRef::new("codex-thread-restart-probe").unwrap());
+            let turn_generation = envelope.expected_thread_generation + 1;
+            let turn = TurnTarget::new(
+                OpaqueRef::new("codex-turn-restart-probe").unwrap(),
+                turn_generation,
+            )
+            .unwrap();
+            Ok(vec![
+                DriverEventEnvelope::new_thread(
+                    envelope.command_id,
+                    0,
+                    &self.route,
+                    thread_ref,
+                    turn_generation,
+                    DriverEvent::Accepted { turn },
+                    RadioTimestamp::new("2026-08-30T18:00:00Z").unwrap(),
+                )
+                .unwrap(),
+            ])
+        }
+
+        fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
+            Ok(None)
+        }
+
+        fn restore_after_app_server_restart(
+            &mut self,
+            _thread_ref: Option<&OpaqueRef>,
+            _thread_generation: u64,
+            _recovery_command_id: Option<&RadioId>,
+            _owned_active: Option<&TurnTarget>,
+            _allow_active_retention: bool,
+        ) -> Result<bool, RadioError> {
+            Ok(false)
+        }
     }
 
     fn credentials() -> Vec<u8> {
@@ -3613,6 +5321,273 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn owner_restart_recovers_nonquiescent_radio_without_replaying_queued_work() {
+        let test_name = "nonquiescent-owner-restart";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let mut next = runtime.state.clone();
+        next.local_enable();
+        next.register_provider(provider()).unwrap();
+        let project = project();
+        next.register_project(project.clone()).unwrap();
+        next.bind_environment(None, environment()).unwrap();
+        next.set_default_environment(
+            &RadioId::new("project-1").unwrap(),
+            &RadioId::new("environment-1").unwrap(),
+        )
+        .unwrap();
+        next.register_lifecycle_profile(None, lifecycle_profile(1))
+            .unwrap();
+        runtime.commit(next).unwrap();
+
+        let route_candidate = candidate("owner-1", "restart-provider-thread", true);
+        let binding =
+            select_hub_slack_binding(&mut runtime.state, &runtime.store, &route_candidate).unwrap();
+        let controller_root = config
+            .state_root
+            .join("controllers")
+            .join(binding.binding_id.as_str());
+        let state_path = controller_root.join("state");
+        let spool_path = controller_root.join("spool");
+        let staging_path = controller_root.join("attachments");
+        fs::create_dir_all(&staging_path).unwrap();
+        let content_keys =
+            HubContentKeyStore::open(&config.secrets_root, &binding.binding_id).unwrap();
+        let (driver, initial_dispatches) =
+            RestartProbeDriver::new(restart_probe_route(&binding, 1), true);
+        let mut controller = RadioController::create(
+            RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &content_keys, true).unwrap(),
+            &staging_path,
+            driver,
+        )
+        .unwrap();
+        controller
+            .ingest(
+                restart_probe_ingress(&binding, "restart-active", "2026-08-30T18:00:00Z"),
+                RadioTimestamp::new("2026-08-30T18:00:02Z").unwrap(),
+            )
+            .unwrap();
+        let active = controller
+            .pump(RadioTimestamp::new("2026-08-30T18:00:03Z").unwrap())
+            .unwrap();
+        assert_eq!(active.len(), 1);
+        assert!(matches!(
+            active[0].presentation,
+            OutboundPresentation::ActiveTurn { .. }
+        ));
+        let active_binding = controller.core().binding().clone();
+        finalize_hub_thread(
+            &mut runtime.state,
+            &runtime.store,
+            &binding.binding_id,
+            &active_binding,
+            controller.core().thread_generation(),
+        )
+        .unwrap();
+        controller
+            .ingest(
+                restart_probe_ingress(&active_binding, "restart-queued", "2026-08-30T18:00:01Z"),
+                RadioTimestamp::new("2026-08-30T18:00:04Z").unwrap(),
+            )
+            .unwrap();
+        assert!(!controller.core().is_quiescent_for_environment_restart());
+        assert_eq!(
+            controller
+                .core()
+                .queued_job_ids()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![RadioId::new("job-restart-queued").unwrap()]
+        );
+        let pending_before_restart = controller.core().pending_outbound().count();
+        assert_eq!(initial_dispatches.load(Ordering::SeqCst), 1);
+        drop(controller);
+
+        let delivery = SlackHubLifecycleDelivery {
+            delivery_id: RadioId::new("delivery-owner-restart").unwrap(),
+            job_id: RadioId::new("job-owner-restart").unwrap(),
+            provider_thread_id: route_candidate.provider_thread_id.clone(),
+            principal_id: route_candidate.owner_user_id.clone(),
+            is_new_root: false,
+            content_digest: Digest::of_text("owner-restart"),
+            action: HubLifecycleAction::Restart,
+            environment_id: Some(RadioId::new("environment-1").unwrap()),
+        };
+        let profile = runtime
+            .state
+            .active_lifecycle_profile(
+                &RadioId::new("project-1").unwrap(),
+                &RadioId::new("environment-1").unwrap(),
+            )
+            .unwrap()
+            .clone();
+        let job = new_hub_lifecycle_job(&project, &profile, &delivery);
+        let mut next = runtime.state.clone();
+        assert!(next.accept_lifecycle_job(job.clone()).unwrap());
+        runtime.commit(next).unwrap();
+
+        let persisted = RadioStateStore::open(&state_path)
+            .unwrap()
+            .read()
+            .unwrap()
+            .unwrap();
+        assert!(!persisted.is_quiescent_for_environment_restart());
+        assert!(!lifecycle_requires_quiescent_environment(
+            HubLifecycleAction::Restart
+        ));
+        assert!(lifecycle_requires_quiescent_environment(
+            HubLifecycleAction::Stop
+        ));
+
+        let mut next = runtime.state.clone();
+        next.record_lifecycle_controller_cycle(&job.job_id).unwrap();
+        next.prepare_lifecycle_generation(&job.job_id, 1).unwrap();
+        let durable_job = next.lifecycle_job(&job.job_id).unwrap().clone();
+        let request = durable_job.mutation_request().unwrap();
+        next.apply_lifecycle_receipt(
+            &job.job_id,
+            RuntimeControllerReceipt {
+                contract_version:
+                    spacesuit_core::runtime_control::RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                idempotency_key: request.idempotency_key,
+                outcome: RuntimeControllerOutcome::Restarted,
+                runtime_id: request.runtime_id,
+                project_id: request.project_id,
+                environment_id: request.environment_id,
+                environment_generation: Some(2),
+                app_server_process_generation: Some(2),
+                running: Some(true),
+                retained_workspace: Some(true),
+                retained_codex_home: Some(true),
+                ownership_fingerprint: Some(Digest::of_text("restart-ownership")),
+                error_code: None,
+                retryable: None,
+            },
+        )
+        .unwrap();
+        runtime.commit(next).unwrap();
+
+        let environment = runtime
+            .state
+            .environment(&RadioId::new("environment-1").unwrap())
+            .unwrap();
+        assert_eq!(environment.route_generation, 2);
+        assert_eq!(environment.environment_generation, 2);
+        assert_eq!(environment.app_server_process_generation, 2);
+        let thread = runtime
+            .state
+            .thread(&RadioId::new("codex-thread-restart-probe").unwrap())
+            .unwrap();
+        assert_eq!(thread.environment_route_generation, 2);
+        assert_eq!(thread.route_generation, 2);
+
+        let attachment = runtime
+            .state
+            .provider_attachment(&binding.binding_id)
+            .unwrap()
+            .clone();
+        let replacement_binding =
+            persisted_attachment_binding_with_readiness(&runtime.state, &attachment, false)
+                .unwrap();
+        let (recovery_driver, recovery_dispatches) =
+            RestartProbeDriver::new(restart_probe_route(&replacement_binding, 2), false);
+        let (recovered, attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &content_keys, false).unwrap(),
+            &staging_path,
+            recovery_driver,
+            &replacement_binding,
+            &RadioTimestamp::new("2026-08-30T18:00:05Z").unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(
+            &attention[..],
+            [ProviderOutboundEnvelope {
+                presentation: OutboundPresentation::Failure { text },
+                notification_hint: NotificationHint::Attention,
+                ..
+            }] if text.as_str().contains("outcome is uncertain")
+        ));
+        let attention_id = attention[0].presentation_id.clone();
+        assert_eq!(
+            recovered
+                .core()
+                .job(&RadioId::new("job-restart-active").unwrap())
+                .unwrap()
+                .state,
+            JobState::Interrupted
+        );
+        assert_eq!(
+            recovered
+                .core()
+                .queued_job_ids()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![RadioId::new("job-restart-queued").unwrap()]
+        );
+        assert!(recovered.core().active_turn().is_none());
+        assert_eq!(recovered.core().binding().target.environment_generation, 2);
+        assert_eq!(
+            recovered
+                .core()
+                .binding()
+                .target
+                .app_server_process_generation,
+            2
+        );
+        assert_eq!(
+            recovered.core().pending_outbound().count(),
+            pending_before_restart + 1
+        );
+        assert!(
+            recovered
+                .core()
+                .pending_outbound_by_id(&attention_id)
+                .is_some()
+        );
+        assert_eq!(recovery_dispatches.load(Ordering::SeqCst), 0);
+        drop(recovered);
+
+        let (retry_driver, retry_dispatches) =
+            RestartProbeDriver::new(restart_probe_route(&replacement_binding, 3), false);
+        let (retried, repeated_attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &content_keys, false).unwrap(),
+            &staging_path,
+            retry_driver,
+            &replacement_binding,
+            &RadioTimestamp::new("2026-08-30T18:00:06Z").unwrap(),
+        )
+        .unwrap();
+        assert!(repeated_attention.is_empty());
+        assert_eq!(
+            retried.core().pending_outbound().count(),
+            pending_before_restart + 1
+        );
+        assert!(
+            retried
+                .core()
+                .pending_outbound_by_id(&attention_id)
+                .is_some()
+        );
+        assert_eq!(retry_dispatches.load(Ordering::SeqCst), 0);
+        drop(retried);
+
+        let mut next = runtime.state.clone();
+        next.complete_lifecycle_recovery(&job.job_id).unwrap();
+        runtime.commit(next).unwrap();
+        assert!(
+            runtime
+                .state
+                .environment_ready(&RadioId::new("environment-1").unwrap())
+        );
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
     fn provider() -> HubProviderRegistration {
         HubProviderRegistration {
             provider_registration_id: RadioId::new("provider-1").unwrap(),
@@ -3623,6 +5598,28 @@ mod tests {
             owner_user_id: RadioId::new("owner-1").unwrap(),
             credential_ref: RadioId::new("slack-credential").unwrap(),
         }
+    }
+
+    fn raw_slack_provider() -> HubProviderRegistration {
+        let mut registration = provider();
+        registration.installation_id = test_slack_installation_id(
+            &RadioId::new("tenant-1").unwrap(),
+            &RadioId::new("application-1").unwrap(),
+        );
+        registration
+    }
+
+    fn raw_slack_candidate(owner: &str, thread: &str, is_new_root: bool) -> ProviderRouteCandidate {
+        let mut value = candidate(owner, thread, is_new_root);
+        value.provider = ProviderIdentity::slack(
+            test_slack_installation_id(
+                &RadioId::new("tenant-1").unwrap(),
+                &RadioId::new("application-1").unwrap(),
+            ),
+            RadioId::new("tenant-1").unwrap(),
+            RadioId::new("application-1").unwrap(),
+        );
+        value
     }
 
     fn project() -> HubProjectRoute {
@@ -3663,6 +5660,80 @@ mod tests {
         }
     }
 
+    fn secondary_environment() -> HubEnvironmentRoute {
+        let mut route = environment();
+        route.environment_id = RadioId::new("environment-2").unwrap();
+        route.app_server_instance_id = RadioId::new("app-server-2").unwrap();
+        route.session.host = RadioId::new("environment-2.internal").unwrap();
+        route.session.credential_ref = RadioId::new("ssh-credential-2").unwrap();
+        route
+    }
+
+    fn environment_choice_request(
+        correlation: RadioId,
+        owner: &str,
+        delivery: &str,
+    ) -> SlackMissionControlEnvironmentControl {
+        SlackMissionControlEnvironmentControl {
+            delivery_id: RadioId::new(delivery).unwrap(),
+            request_id: RadioId::new(format!("request-{delivery}")).unwrap(),
+            provider: crate::ProviderIdentity::slack(
+                RadioId::new("installation-1").unwrap(),
+                RadioId::new("tenant-1").unwrap(),
+                RadioId::new("application-1").unwrap(),
+            ),
+            owner_user_id: RadioId::new(owner).unwrap(),
+            chooser_correlation: correlation,
+            content_digest: Digest::of_text(delivery),
+        }
+    }
+
+    fn restart_probe_route(
+        binding: &RadioBinding,
+        connection_generation: u64,
+    ) -> DriverRouteBinding {
+        DriverRouteBinding::new(
+            binding.binding_id.clone(),
+            binding.target.project_id.clone(),
+            binding.target.environment_id.clone(),
+            binding.target.environment_generation,
+            RadioId::new("agent-session-restart-probe").unwrap(),
+            connection_generation,
+            binding.target.stable_app_server_id.clone(),
+            binding.target.app_server_process_generation,
+            binding.target.plan_fingerprint.clone(),
+            binding.target.driver_compatibility_key.clone(),
+        )
+        .unwrap()
+    }
+
+    fn restart_probe_ingress(
+        binding: &RadioBinding,
+        suffix: &str,
+        provider_timestamp: &str,
+    ) -> ProviderInboundEnvelope {
+        let text = format!("restart probe {suffix}");
+        ProviderInboundEnvelope::new(
+            RadioId::new(format!("job-{suffix}")).unwrap(),
+            RadioId::new(format!("delivery-{suffix}")).unwrap(),
+            RadioId::new(format!("message-{suffix}")).unwrap(),
+            RadioId::new(format!("correlation-{suffix}")).unwrap(),
+            RadioTimestamp::new(provider_timestamp).unwrap(),
+            RadioTimestamp::new("2026-08-30T18:00:02Z").unwrap(),
+            RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            ActionSource::OrdinaryMessage,
+            InboundAction::message(Some(BoundedText::new(text.clone()).unwrap()), Vec::new())
+                .unwrap(),
+            Digest::of_text(&text),
+        )
+        .unwrap()
+    }
+
     fn lifecycle_profile(generation: u64) -> HubLifecycleProfile {
         HubLifecycleProfile {
             project_id: RadioId::new("project-1").unwrap(),
@@ -3687,6 +5758,8 @@ mod tests {
             delivery_id: RadioId::new("delivery-lifecycle-rejection").unwrap(),
             job_id: RadioId::new("job-lifecycle-rejection").unwrap(),
             provider_thread_id: RadioId::new("thread-lifecycle-rejection").unwrap(),
+            principal_id: RadioId::new("owner-1").unwrap(),
+            is_new_root: false,
             content_digest: Digest::of_text("lifecycle-rejection"),
             action: HubLifecycleAction::Restart,
             environment_id: Some(RadioId::new("environment-missing").unwrap()),
@@ -3712,6 +5785,859 @@ mod tests {
             OutboundPresentation::Rejection { ref text }
                 if text.as_str() == "Environment is unavailable."
         ));
+    }
+
+    fn resume_session_frame(header: Value, body: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        FrameWriter::new(&mut bytes)
+            .write(
+                &header,
+                body,
+                body.len() as u64,
+                spacesuit_agent_session::RESPONSE_BODY_MAX,
+            )
+            .unwrap();
+        bytes
+    }
+
+    fn resume_session_reply(request: u64, body: Option<Value>) -> Vec<u8> {
+        let body = body.map(|value| serde_json::to_vec(&value).unwrap());
+        let bytes = body.as_deref().unwrap_or_default();
+        resume_session_frame(
+            serde_json::json!({
+                "kind": "session-response",
+                "requestId": format!("request-{request}"),
+                "outcome": "succeeded",
+                "bodyLength": bytes.len(),
+                "contentDigest": (!bytes.is_empty()).then(|| SessionDigest::of(bytes)),
+            }),
+            bytes,
+        )
+    }
+
+    fn resume_session_input(identity: &AgentSessionIdentity, codex_thread_id: &RadioId) -> Vec<u8> {
+        let mut input = resume_session_frame(
+            serde_json::json!({
+                "kind": "session-accepted",
+                "contractVersion": "1.0.0",
+                "identity": identity,
+                "connectionGeneration": 7,
+            }),
+            &[],
+        );
+        input.extend(resume_session_reply(1, None));
+        input.extend(resume_session_reply(
+            2,
+            Some(serde_json::json!({
+                "id": "spacesuit-radio-1",
+                "result": {
+                    "userAgent": "codex_cli_rs/0.150.0",
+                    "codexHome": "/workspace/.codex",
+                    "platformFamily": "unix",
+                    "platformOs": "linux",
+                },
+            })),
+        ));
+        input.extend(resume_session_reply(3, None));
+        input.extend(resume_session_reply(4, None));
+        input.extend(resume_session_reply(
+            5,
+            Some(serde_json::json!({
+                "id": "spacesuit-radio-2",
+                "result": {
+                    "config": {
+                        "model": "gpt-test",
+                        "model_reasoning_effort": "high",
+                        "approval_policy": "never",
+                        "sandbox_mode": "danger-full-access",
+                    },
+                    "origins": {},
+                },
+            })),
+        ));
+        input.extend(resume_session_reply(6, None));
+        input.extend(resume_session_reply(
+            7,
+            Some(serde_json::json!({
+                "id": "spacesuit-radio-3",
+                "result": {
+                    "data": [
+                        {
+                            "id": codex_thread_id.as_str(),
+                            "name": "Existing thread",
+                            "updatedAt": 1_788_134_400,
+                        },
+                        {
+                            "id": "codex-thread-unrelated",
+                            "name": "Unrelated thread",
+                            "updatedAt": 1_788_134_399,
+                        },
+                    ],
+                    "nextCursor": null,
+                },
+            })),
+        ));
+        input.extend(resume_session_reply(8, None));
+        input.extend(resume_session_reply(
+            9,
+            Some(serde_json::json!({
+                "id": "spacesuit-radio-4",
+                "result": {"data": [], "nextCursor": null},
+            })),
+        ));
+        input
+    }
+
+    #[derive(Clone, Default)]
+    struct CapturedSessionOutput(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for CapturedSessionOutput {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl CapturedSessionOutput {
+        fn app_server_sends(&self) -> Vec<Value> {
+            let bytes = self.0.lock().unwrap().clone();
+            let mut reader = FrameReader::new(Cursor::new(bytes));
+            let _: SessionHello = reader.read_header().unwrap().unwrap();
+            let mut sends = Vec::new();
+            while let Some(request) = reader.read_header::<SessionRequest>().unwrap() {
+                let body = reader
+                    .read_body(
+                        request.body_length,
+                        spacesuit_agent_session::REQUEST_BODY_MAX,
+                    )
+                    .unwrap();
+                if request.operation == Operation::AppServerSend {
+                    sends.push(serde_json::from_slice(&body).unwrap());
+                }
+            }
+            sends
+        }
+    }
+
+    fn scripted_session_input(
+        identity: &AgentSessionIdentity,
+        app_server_results: Vec<Value>,
+    ) -> Vec<u8> {
+        let mut input = resume_session_frame(
+            serde_json::json!({
+                "kind": "session-accepted",
+                "contractVersion": "1.0.0",
+                "identity": identity,
+                "connectionGeneration": 9,
+            }),
+            &[],
+        );
+        input.extend(resume_session_reply(1, None));
+        input.extend(resume_session_reply(
+            2,
+            Some(serde_json::json!({
+                "id": "spacesuit-radio-1",
+                "result": {
+                    "userAgent": "codex_cli_rs/0.150.0",
+                    "codexHome": "/workspace/.codex",
+                    "platformFamily": "unix",
+                    "platformOs": "linux",
+                },
+            })),
+        ));
+        input.extend(resume_session_reply(3, None));
+        input.extend(resume_session_reply(4, None));
+        input.extend(resume_session_reply(
+            5,
+            Some(serde_json::json!({
+                "id": "spacesuit-radio-2",
+                "result": {
+                    "config": {
+                        "model": "gpt-test",
+                        "model_reasoning_effort": "high",
+                        "approval_policy": "never",
+                        "sandbox_mode": "danger-full-access",
+                    },
+                    "origins": {},
+                },
+            })),
+        ));
+        let mut session_request = 6;
+        for (index, result) in app_server_results.into_iter().enumerate() {
+            input.extend(resume_session_reply(session_request, None));
+            input.extend(resume_session_reply(
+                session_request + 1,
+                Some(serde_json::json!({
+                    "id": format!("spacesuit-radio-{}", index + 3),
+                    "result": result,
+                })),
+            ));
+            session_request += 2;
+        }
+        input
+    }
+
+    fn idle_thread(thread: &str) -> Value {
+        serde_json::json!({
+            "thread": {"id": thread, "status": {"type": "idle"}, "turns": []},
+        })
+    }
+
+    fn resumed_thread(thread: &str) -> Value {
+        serde_json::json!({
+            "thread": {"id": thread, "status": {"type": "idle"}, "turns": []},
+            "model": "gpt-test",
+            "reasoningEffort": "high",
+            "cwd": "/workspace",
+            "approvalPolicy": "never",
+            "sandbox": {"type": "dangerFullAccess"},
+        })
+    }
+
+    fn scripted_driver(
+        binding: &RadioBinding,
+        compatibility: crate::AcceptedDriverCompatibility,
+        results: Vec<Value>,
+        result_staging_root: PathBuf,
+    ) -> (NativeCodexDriver, CapturedSessionOutput) {
+        fs::create_dir_all(
+            result_staging_root
+                .parent()
+                .expect("scripted result staging has a parent"),
+        )
+        .unwrap();
+        let identity = AgentSessionIdentity::new(
+            Identifier::new(binding.target.project_id.as_str()).unwrap(),
+            Identifier::new(binding.target.environment_id.as_str()).unwrap(),
+            Identifier::new(binding.target.stable_app_server_id.as_str()).unwrap(),
+            binding.target.environment_generation,
+        )
+        .unwrap();
+        let pending = PendingDriverRouteBinding::new(
+            binding.binding_id.clone(),
+            binding.target.project_id.clone(),
+            binding.target.environment_id.clone(),
+            binding.target.environment_generation,
+            RadioId::new("scripted-agent-session").unwrap(),
+            binding.target.stable_app_server_id.clone(),
+            binding.target.app_server_process_generation,
+            binding.target.plan_fingerprint.clone(),
+            compatibility.digest().unwrap(),
+        )
+        .unwrap();
+        let output = CapturedSessionOutput::default();
+        let driver = NativeCodexDriver::connect_environment_session(
+            Cursor::new(scripted_session_input(&identity, results)),
+            output.clone(),
+            identity,
+            pending,
+            compatibility,
+            Box::<MappedAttachmentResolver>::default(),
+            result_staging_root,
+        )
+        .unwrap();
+        (driver, output)
+    }
+
+    fn existing_driver_binding(
+        driver: &NativeCodexDriver,
+        binding: &RadioBinding,
+    ) -> DriverBinding {
+        DriverBinding::Existing(
+            ExistingDriverThreadBinding::from_new(
+                NewDriverThreadBinding::new(driver.route_binding().clone(), binding.radio_fence)
+                    .unwrap(),
+                binding.codex_thread_ref.clone().unwrap(),
+                1,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn slack_identity() -> SlackAuthIdentity {
+        SlackAuthIdentity {
+            team_id: RadioId::new("tenant-1").unwrap(),
+            bot_user_id: RadioId::new("bot-user-1").unwrap(),
+            bot_id: RadioId::new("bot-1").unwrap(),
+        }
+    }
+
+    fn slack_message_frame(
+        delivery_id: &str,
+        message_id: &str,
+        provider_thread_id: &str,
+        text: &str,
+        app_mention: bool,
+    ) -> String {
+        serde_json::json!({
+            "type": "events_api",
+            "envelope_id": delivery_id,
+            "payload": {
+                "api_app_id": "application-1",
+                "team_id": "tenant-1",
+                "event": {
+                    "type": if app_mention { "app_mention" } else { "message" },
+                    "user": "owner-1",
+                    "channel": "channel-1",
+                    "thread_ts": provider_thread_id,
+                    "ts": message_id,
+                    "text": text,
+                },
+            },
+        })
+        .to_string()
+    }
+
+    fn assert_cooperative_resume_requests(output: &CapturedSessionOutput, thread: &str) {
+        let requests = output
+            .app_server_sends()
+            .into_iter()
+            .filter(|request| {
+                matches!(
+                    request.get("method").and_then(Value::as_str),
+                    Some("thread/read" | "thread/resume" | "turn/start")
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            requests
+                .iter()
+                .map(|request| request["method"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["thread/read", "thread/resume", "turn/start"]
+        );
+        assert!(
+            requests
+                .iter()
+                .all(|request| request["params"]["threadId"] == thread)
+        );
+    }
+
+    fn install_environment_credential_for(
+        config: &HubConfig,
+        credential_ref: &RadioId,
+        host: &RadioId,
+    ) {
+        let directory = config
+            .secrets_root
+            .join("environment-ssh")
+            .join(credential_ref.as_str());
+        fs::create_dir(&directory).unwrap();
+        set_private_mode(&directory, 0o700).unwrap();
+        for (name, value) in [
+            ("id_ed25519", "test-private-key".to_owned()),
+            ("id_ed25519.pub", ssh_public_key()),
+            (
+                "known_hosts",
+                format!("[{}]:22 {}\n", host.as_str(), ssh_public_key()),
+            ),
+        ] {
+            fs::write(directory.join(name), value).unwrap();
+            set_private_mode(&directory.join(name), 0o600).unwrap();
+        }
+    }
+
+    #[test]
+    fn raw_slack_fork_materializes_a_distinct_root_that_continues_only_the_fork() {
+        let test_name = "raw-slack-fork-distinct-root";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(raw_slack_provider()).unwrap();
+        let project = project();
+        state.register_project(project.clone()).unwrap();
+        let environment = environment();
+        state.bind_environment(None, environment.clone()).unwrap();
+        state
+            .set_default_environment(&project.project_id, &environment.environment_id)
+            .unwrap();
+
+        let source_thread = RadioId::new("019c1234-1234-7000-8000-123456789abc").unwrap();
+        let fork_thread = RadioId::new("019c1234-1234-7000-8000-fedcbafedcba").unwrap();
+        let source_candidate = raw_slack_candidate("owner-1", "provider-root-source-fork", false);
+        let source_attachment = HubProviderAttachment {
+            provider_attachment_id: deterministic_attachment_id(
+                &project.provider_registration_id,
+                &source_candidate,
+            )
+            .unwrap(),
+            project_id: project.project_id.clone(),
+            environment_id: environment.environment_id.clone(),
+            provider_registration_id: project.provider_registration_id.clone(),
+            conversation_id: project.conversation_id.clone(),
+            provider_thread_id: source_candidate.provider_thread_id.clone(),
+            principal_id: source_candidate.owner_user_id.clone(),
+            target: HubAttachmentTarget::Reserved {
+                environment_route_generation: environment.route_generation,
+            },
+        };
+        state
+            .attach_existing_provider_root(source_attachment.clone(), source_thread.clone(), 1)
+            .unwrap();
+        runtime.commit(state).unwrap();
+        let source_binding = persisted_attachment_binding(
+            &runtime.state,
+            runtime
+                .state
+                .provider_attachment(&source_attachment.provider_attachment_id)
+                .unwrap(),
+        )
+        .unwrap();
+        let (mut source_driver, source_output) = scripted_driver(
+            &source_binding,
+            environment.driver_compatibility.clone(),
+            vec![
+                idle_thread(source_thread.as_str()),
+                resumed_thread(source_thread.as_str()),
+                resumed_thread(fork_thread.as_str()),
+            ],
+            config.state_root.join("scripted-source-results"),
+        );
+        let fork_frame = slack_message_frame(
+            "delivery-raw-fork",
+            "1700000001.000001",
+            source_candidate.provider_thread_id.as_str(),
+            "<@bot-user-1> /fork",
+            true,
+        );
+        let fork_ingress = normalize_test_socket_message(
+            &fork_frame,
+            &slack_identity(),
+            &RadioId::new("application-1").unwrap(),
+            &source_binding,
+            RadioTimestamp::new("2026-08-30T20:00:00Z").unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(fork_ingress.action, InboundAction::ForkThread));
+        let source_driver_binding = existing_driver_binding(&source_driver, &source_binding);
+        let fork_events = source_driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    RadioId::new("command-raw-fork").unwrap(),
+                    RadioId::new("idempotency-raw-fork").unwrap(),
+                    0,
+                    source_driver_binding,
+                    DriverCommand::ForkThread,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let [fork_event] = fork_events.as_slice() else {
+            panic!("expected one fork event");
+        };
+        let DriverEvent::ThreadResult {
+            operation: crate::DriverThreadOperation::Fork,
+            state: crate::DriverOperationState::Applied,
+            thread_ref: applied_fork,
+            thread_generation: 1,
+        } = &fork_event.event
+        else {
+            panic!("expected an applied fork event");
+        };
+        assert_eq!(applied_fork.as_str(), fork_thread.as_str());
+        let mut source_core = RadioCore::new(source_binding.clone());
+        source_core
+            .apply_thread_fork(applied_fork.clone(), 1)
+            .unwrap();
+        assert_eq!(
+            source_core.last_thread_fork(),
+            Some((
+                source_binding.codex_thread_ref.as_ref().unwrap(),
+                &OpaqueRef::new(fork_thread.as_str()).unwrap(),
+            ))
+        );
+        let source_requests = source_output.app_server_sends();
+        assert_eq!(
+            source_requests
+                .iter()
+                .filter_map(|request| request["method"].as_str())
+                .filter(|method| method.starts_with("thread/"))
+                .collect::<Vec<_>>(),
+            vec!["thread/read", "thread/resume", "thread/fork"]
+        );
+        assert_eq!(
+            source_requests
+                .iter()
+                .find(|request| request["method"] == "thread/fork")
+                .unwrap()["params"]["threadId"],
+            source_thread.as_str()
+        );
+
+        let fork_provider_root = RadioId::new("provider-root-materialized-fork").unwrap();
+        let mut posted_root = None;
+        HubLiveSlack::materialize_pending_fork_route(
+            &mut runtime,
+            &source_attachment.provider_attachment_id,
+            source_binding.codex_thread_ref.as_ref().unwrap(),
+            &OpaqueRef::new(fork_thread.as_str()).unwrap(),
+            1,
+            |conversation_id, _request_id, _text| {
+                assert_eq!(conversation_id, &project.conversation_id);
+                posted_root = Some(fork_provider_root.clone());
+                Ok(fork_provider_root.clone())
+            },
+        )
+        .unwrap();
+        assert_eq!(posted_root.as_ref(), Some(&fork_provider_root));
+        assert_ne!(
+            fork_provider_root, source_attachment.provider_thread_id,
+            "a fork must never reuse its source Slack root"
+        );
+        let fork_route = runtime.state.thread(&fork_thread).unwrap();
+        let fork_attachment = runtime
+            .state
+            .provider_attachment(&fork_route.driver_route_id)
+            .unwrap();
+        assert_eq!(fork_attachment.provider_thread_id, fork_provider_root);
+        assert_ne!(
+            fork_attachment.provider_attachment_id,
+            source_attachment.provider_attachment_id
+        );
+
+        let fork_binding = persisted_attachment_binding(&runtime.state, fork_attachment).unwrap();
+        let (mut fork_driver, fork_output) = scripted_driver(
+            &fork_binding,
+            environment.driver_compatibility.clone(),
+            vec![
+                idle_thread(fork_thread.as_str()),
+                resumed_thread(fork_thread.as_str()),
+                serde_json::json!({
+                    "turn": {"id": "019c1234-1234-7000-8000-111111111111"},
+                }),
+            ],
+            config.state_root.join("scripted-fork-results"),
+        );
+        let continuation_frame = slack_message_frame(
+            "delivery-fork-continuation",
+            "1700000002.000002",
+            fork_provider_root.as_str(),
+            "continue the fork",
+            false,
+        );
+        let continuation = normalize_test_socket_message(
+            &continuation_frame,
+            &slack_identity(),
+            &RadioId::new("application-1").unwrap(),
+            &fork_binding,
+            RadioTimestamp::new("2026-08-30T20:01:00Z").unwrap(),
+        )
+        .unwrap();
+        let InboundAction::Message {
+            text: Some(continuation_text),
+            attachments: None,
+        } = continuation.action
+        else {
+            panic!("expected an ordinary continuation");
+        };
+        let fork_driver_binding = existing_driver_binding(&fork_driver, &fork_binding);
+        fork_driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    RadioId::new("command-fork-continuation").unwrap(),
+                    RadioId::new("idempotency-fork-continuation").unwrap(),
+                    0,
+                    fork_driver_binding,
+                    DriverCommand::resume(Some(continuation_text), vec![]).unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_cooperative_resume_requests(&fork_output, fork_thread.as_str());
+        assert!(fork_output.app_server_sends().iter().all(|request| {
+            request["params"].get("threadId").is_none()
+                || request["params"]["threadId"] != source_thread.as_str()
+        }));
+
+        drop(fork_driver);
+        drop(source_driver);
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn slack_root_resumes_exact_unattached_thread_in_the_default_environment() {
+        let config = config("resume-unattached-thread-default-environment");
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(provider()).unwrap();
+        let project = project();
+        state.register_project(project.clone()).unwrap();
+        let default_environment = environment();
+        state
+            .bind_environment(None, default_environment.clone())
+            .unwrap();
+        state
+            .set_default_environment(&project.project_id, &default_environment.environment_id)
+            .unwrap();
+        let codex_thread_id = RadioId::new("codex-thread-existing-other").unwrap();
+        runtime.commit(state).unwrap();
+        install_environment_credential_for(
+            &config,
+            &default_environment.session.credential_ref,
+            &default_environment.session.host,
+        );
+        let state = &runtime.state;
+        let project = state.project(&project.project_id).unwrap().clone();
+        let delivery = SlackHubResumeDelivery {
+            delivery_id: RadioId::new("delivery-resume-other").unwrap(),
+            provider_thread_id: RadioId::new("provider-root-resume-other").unwrap(),
+            principal_id: RadioId::new("owner-1").unwrap(),
+            is_new_root: true,
+            codex_thread_id,
+        };
+
+        let context = hub_resume_context(state, &project, &delivery).unwrap();
+        assert_eq!(
+            context.environment.environment_id,
+            default_environment.environment_id
+        );
+        assert_eq!(
+            context.attachment.environment_id,
+            default_environment.environment_id
+        );
+        let identity = AgentSessionIdentity::new(
+            Identifier::new(project.project_id.as_str()).unwrap(),
+            Identifier::new(default_environment.environment_id.as_str()).unwrap(),
+            Identifier::new(default_environment.app_server_instance_id.as_str()).unwrap(),
+            default_environment.environment_generation,
+        )
+        .unwrap();
+        TEST_HUB_RESUME_SESSION_INPUT.with(|input| {
+            assert!(
+                input
+                    .borrow_mut()
+                    .replace(resume_session_input(&identity, &delivery.codex_thread_id))
+                    .is_none()
+            );
+        });
+
+        let observation = inspect_hub_resume_thread(&runtime, &context, &delivery).unwrap();
+        assert_eq!(
+            observation,
+            HubResumeThreadObservation {
+                codex_thread_id: delivery.codex_thread_id.clone(),
+                thread_generation: 1,
+                state: DriverThreadState::Active,
+            }
+        );
+        let (next, binding) = apply_hub_resume_observation(
+            &runtime.state,
+            &project,
+            &delivery,
+            &context,
+            &observation,
+        )
+        .unwrap();
+
+        assert_eq!(
+            binding.target.environment_id,
+            default_environment.environment_id
+        );
+        assert_eq!(
+            binding.codex_thread_ref.as_ref().map(OpaqueRef::as_str),
+            Some(delivery.codex_thread_id.as_str())
+        );
+        let resumed_attachment = next
+            .provider_attachment(&context.attachment.provider_attachment_id)
+            .unwrap();
+        assert_eq!(
+            resumed_attachment.environment_id,
+            default_environment.environment_id
+        );
+        assert!(matches!(
+            &resumed_attachment.target,
+            HubAttachmentTarget::Attached { codex_thread_id }
+                if codex_thread_id == &delivery.codex_thread_id
+        ));
+        assert_eq!(next.provider_attachments().count(), 1);
+        assert_eq!(
+            next.thread(&delivery.codex_thread_id)
+                .map(|thread| &thread.environment_id),
+            Some(&default_environment.environment_id)
+        );
+
+        drop(runtime);
+        fs::remove_dir_all(root("resume-unattached-thread-default-environment")).unwrap();
+    }
+
+    #[test]
+    fn raw_explicit_resume_continues_only_in_the_reserved_non_default_environment() {
+        let config = config("resume-unattached-thread-selected-environment");
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(raw_slack_provider()).unwrap();
+        let project = project();
+        state.register_project(project.clone()).unwrap();
+        let primary = environment();
+        let secondary = secondary_environment();
+        state.bind_environment(None, primary.clone()).unwrap();
+        state.bind_environment(None, secondary.clone()).unwrap();
+        state
+            .set_default_environment(&project.project_id, &primary.environment_id)
+            .unwrap();
+        let root_candidate =
+            raw_slack_candidate("owner-1", "provider-root-selected-environment", false);
+        let attachment = HubProviderAttachment {
+            provider_attachment_id: deterministic_attachment_id(
+                &project.provider_registration_id,
+                &root_candidate,
+            )
+            .unwrap(),
+            project_id: project.project_id.clone(),
+            environment_id: secondary.environment_id.clone(),
+            provider_registration_id: project.provider_registration_id.clone(),
+            conversation_id: project.conversation_id.clone(),
+            provider_thread_id: root_candidate.provider_thread_id.clone(),
+            principal_id: RadioId::new("owner-1").unwrap(),
+            target: HubAttachmentTarget::Reserved {
+                environment_route_generation: secondary.route_generation,
+            },
+        };
+        state
+            .reserve_provider_attachment(attachment.clone())
+            .unwrap();
+        runtime.commit(state).unwrap();
+        install_environment_credential_for(
+            &config,
+            &secondary.session.credential_ref,
+            &secondary.session.host,
+        );
+        let codex_thread_id = RadioId::new("codex-thread-official-secondary").unwrap();
+        let resume_frame = slack_message_frame(
+            "delivery-resume-secondary",
+            "message-resume-secondary",
+            root_candidate.provider_thread_id.as_str(),
+            &format!("<@bot-user-1> /resume {codex_thread_id}"),
+            true,
+        );
+        let (raw_candidate, delivery) = classify_test_hub_resume(
+            &resume_frame,
+            &slack_identity(),
+            &RadioId::new("application-1").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(raw_candidate, root_candidate);
+
+        let project = runtime.state.project(&project.project_id).unwrap().clone();
+        let context = hub_resume_context(&runtime.state, &project, &delivery).unwrap();
+        assert_eq!(context.environment.environment_id, secondary.environment_id);
+        assert_eq!(context.attachment, attachment);
+        let identity = AgentSessionIdentity::new(
+            Identifier::new(project.project_id.as_str()).unwrap(),
+            Identifier::new(secondary.environment_id.as_str()).unwrap(),
+            Identifier::new(secondary.app_server_instance_id.as_str()).unwrap(),
+            secondary.environment_generation,
+        )
+        .unwrap();
+        TEST_HUB_RESUME_SESSION_INPUT.with(|input| {
+            assert!(
+                input
+                    .borrow_mut()
+                    .replace(resume_session_input(&identity, &delivery.codex_thread_id))
+                    .is_none()
+            );
+        });
+        let observation = inspect_hub_resume_thread(&runtime, &context, &delivery).unwrap();
+        let (next, binding) = apply_hub_resume_observation(
+            &runtime.state,
+            &project,
+            &delivery,
+            &context,
+            &observation,
+        )
+        .unwrap();
+        assert_eq!(binding.target.environment_id, secondary.environment_id);
+        assert_eq!(
+            binding.codex_thread_ref.as_ref().map(OpaqueRef::as_str),
+            Some(delivery.codex_thread_id.as_str())
+        );
+        assert_eq!(next.attachment_count(), 1);
+        assert!(matches!(
+            next.provider_attachment(&attachment.provider_attachment_id)
+                .unwrap()
+                .target,
+            HubAttachmentTarget::Attached { ref codex_thread_id }
+                if codex_thread_id == &delivery.codex_thread_id
+        ));
+
+        runtime.commit(next).unwrap();
+        assert_eq!(
+            runtime
+                .state
+                .project(&project.project_id)
+                .unwrap()
+                .default_environment_id
+                .as_ref(),
+            Some(&primary.environment_id)
+        );
+        assert_eq!(
+            runtime
+                .state
+                .thread(&delivery.codex_thread_id)
+                .map(|thread| &thread.environment_id),
+            Some(&secondary.environment_id)
+        );
+        let (mut driver, output) = scripted_driver(
+            &binding,
+            secondary.driver_compatibility.clone(),
+            vec![
+                idle_thread(delivery.codex_thread_id.as_str()),
+                resumed_thread(delivery.codex_thread_id.as_str()),
+                serde_json::json!({
+                    "turn": {"id": "019c1234-1234-7000-8000-222222222222"},
+                }),
+            ],
+            config.state_root.join("scripted-secondary-results"),
+        );
+        let continuation_frame = slack_message_frame(
+            "delivery-resume-secondary-continuation",
+            "1700000003.000003",
+            root_candidate.provider_thread_id.as_str(),
+            "continue in the selected environment",
+            false,
+        );
+        let continuation = normalize_test_socket_message(
+            &continuation_frame,
+            &slack_identity(),
+            &RadioId::new("application-1").unwrap(),
+            &binding,
+            RadioTimestamp::new("2026-08-30T21:00:00Z").unwrap(),
+        )
+        .unwrap();
+        let InboundAction::Message {
+            text: Some(continuation_text),
+            attachments: None,
+        } = continuation.action
+        else {
+            panic!("expected an ordinary continuation");
+        };
+        let driver_binding = existing_driver_binding(&driver, &binding);
+        driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    RadioId::new("command-selected-environment-continuation").unwrap(),
+                    RadioId::new("idempotency-selected-environment-continuation").unwrap(),
+                    0,
+                    driver_binding,
+                    DriverCommand::resume(Some(continuation_text), vec![]).unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(binding.target.environment_id, secondary.environment_id);
+        assert_ne!(binding.target.environment_id, primary.environment_id);
+        assert_cooperative_resume_requests(&output, delivery.codex_thread_id.as_str());
+
+        drop(driver);
+        drop(runtime);
+        fs::remove_dir_all(root("resume-unattached-thread-selected-environment")).unwrap();
     }
 
     fn ssh_public_key() -> String {
@@ -3775,6 +6701,20 @@ mod tests {
             .register_lifecycle_profile(None, stopped_profile)
             .unwrap();
         state
+            .reserve_provider_attachment(HubProviderAttachment {
+                provider_attachment_id: RadioId::new("attachment-1").unwrap(),
+                project_id: RadioId::new("project-1").unwrap(),
+                environment_id: RadioId::new("environment-1").unwrap(),
+                provider_registration_id: RadioId::new("provider-1").unwrap(),
+                conversation_id: RadioId::new("channel-1").unwrap(),
+                provider_thread_id: RadioId::new("provider-thread-1").unwrap(),
+                principal_id: RadioId::new("owner-1").unwrap(),
+                target: HubAttachmentTarget::Reserved {
+                    environment_route_generation: 1,
+                },
+            })
+            .unwrap();
+        state
             .bind_thread(
                 RadioId::new("project-1").unwrap(),
                 RadioId::new("environment-1").unwrap(),
@@ -3783,6 +6723,13 @@ mod tests {
                 None,
                 1,
                 1,
+                RadioFence::new(1).unwrap(),
+            )
+            .unwrap();
+        state
+            .finalize_provider_attachment(
+                &RadioId::new("attachment-1").unwrap(),
+                &RadioId::new("codex-thread-1").unwrap(),
                 1,
             )
             .unwrap();
@@ -3802,19 +6749,24 @@ mod tests {
             owner_user_id: RadioId::new("owner-1").unwrap(),
         };
         let provider_id = RadioId::new("provider-1").unwrap();
+        let correlation_key = MissionControlCorrelationKey::from_bytes([7_u8; 32]);
         authorize_slack_app_home(&state, &provider_id, &request).unwrap();
 
         let snapshot = mission_control_snapshot(
             &state,
             &BTreeMap::new(),
+            &correlation_key,
             &provider_id,
             &request.owner_user_id,
-        );
+            &RadioTimestamp::new("2026-08-30T01:00:00Z").unwrap(),
+        )
+        .unwrap();
         assert!(snapshot.radio_enabled);
         assert_eq!(snapshot.projects.len(), 1);
         assert_eq!(snapshot.projects[0].environment_count, 2);
         assert_eq!(snapshot.projects[0].live_session_count, 0);
         assert_eq!(snapshot.projects[0].threads.unavailable, 1);
+        assert!(!snapshot.projects[0].agents[0].shared_environment);
         assert!(snapshot.projects[0].environments.iter().any(|environment| {
             environment.environment_id.as_str() == "environment-1"
                 && environment.is_default
@@ -3848,6 +6800,482 @@ mod tests {
         );
     }
 
+    #[test]
+    fn environment_chooser_exposes_only_ready_routes_and_rejects_forged_stale_or_crossed_owner() {
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(provider()).unwrap();
+        let project = project();
+        state.register_project(project.clone()).unwrap();
+        let primary = environment();
+        let secondary = secondary_environment();
+        state.bind_environment(None, primary.clone()).unwrap();
+        state.bind_environment(None, secondary.clone()).unwrap();
+        state
+            .set_environment_ready(&project.project_id, &primary.environment_id, false)
+            .unwrap();
+
+        let owner = RadioId::new("owner-1").unwrap();
+        let correlation_key = MissionControlCorrelationKey::from_bytes([8_u8; 32]);
+        let observed_at = RadioTimestamp::new("2026-08-30T01:00:00Z").unwrap();
+        let snapshot = mission_control_snapshot(
+            &state,
+            &BTreeMap::new(),
+            &correlation_key,
+            &project.provider_registration_id,
+            &owner,
+            &observed_at,
+        )
+        .unwrap();
+        let projected = &snapshot.projects[0].environments;
+        assert!(projected.iter().any(|environment| {
+            environment.environment_id == primary.environment_id
+                && environment.chooser_correlation.is_none()
+        }));
+        let secondary_correlation = projected
+            .iter()
+            .find(|environment| environment.environment_id == secondary.environment_id)
+            .and_then(|environment| environment.chooser_correlation.clone())
+            .unwrap();
+
+        let request = environment_choice_request(
+            secondary_correlation.clone(),
+            "owner-1",
+            "delivery-environment-choice",
+        );
+        let selected = authorize_mission_control_environment_control(
+            &state,
+            &correlation_key,
+            &request,
+            &observed_at,
+        )
+        .unwrap();
+        assert_eq!(selected.project.project_id, project.project_id);
+        assert_eq!(
+            selected.environment.environment_id,
+            secondary.environment_id
+        );
+
+        let forged = environment_choice_request(
+            RadioId::new("environment-choice-forged").unwrap(),
+            "owner-1",
+            "delivery-environment-forged",
+        );
+        assert_eq!(
+            authorize_mission_control_environment_control(
+                &state,
+                &correlation_key,
+                &forged,
+                &observed_at,
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::Authority
+        );
+        let crossed_owner = environment_choice_request(
+            secondary_correlation.clone(),
+            "owner-2",
+            "delivery-environment-crossed-owner",
+        );
+        assert_eq!(
+            authorize_mission_control_environment_control(
+                &state,
+                &correlation_key,
+                &crossed_owner,
+                &observed_at,
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::Authority
+        );
+
+        let mut advanced = secondary;
+        advanced.route_generation = 2;
+        advanced.environment_generation = 2;
+        advanced.app_server_process_generation = 2;
+        state.bind_environment(Some(1), advanced).unwrap();
+        assert_eq!(
+            authorize_mission_control_environment_control(
+                &state,
+                &correlation_key,
+                &request,
+                &observed_at,
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::Authority
+        );
+    }
+
+    #[test]
+    fn static_mission_control_tokens_bind_action_owner_provider_and_current_route_fences() {
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(provider()).unwrap();
+        state.register_project(project()).unwrap();
+        state.bind_environment(None, environment()).unwrap();
+        let attachment_id = RadioId::new("attachment-static-1").unwrap();
+        let codex_thread_id = RadioId::new("codex-thread-static-1").unwrap();
+        state
+            .reserve_provider_attachment(HubProviderAttachment {
+                provider_attachment_id: attachment_id.clone(),
+                project_id: RadioId::new("project-1").unwrap(),
+                environment_id: RadioId::new("environment-1").unwrap(),
+                provider_registration_id: RadioId::new("provider-1").unwrap(),
+                conversation_id: RadioId::new("channel-1").unwrap(),
+                provider_thread_id: RadioId::new("provider-thread-static-1").unwrap(),
+                principal_id: RadioId::new("owner-1").unwrap(),
+                target: HubAttachmentTarget::Reserved {
+                    environment_route_generation: 1,
+                },
+            })
+            .unwrap();
+        state
+            .bind_thread(
+                RadioId::new("project-1").unwrap(),
+                RadioId::new("environment-1").unwrap(),
+                codex_thread_id.clone(),
+                attachment_id.clone(),
+                None,
+                1,
+                1,
+                RadioFence::new(1).unwrap(),
+            )
+            .unwrap();
+        state
+            .finalize_provider_attachment(&attachment_id, &codex_thread_id, 1)
+            .unwrap();
+        let key = MissionControlCorrelationKey::from_bytes([11_u8; 32]);
+        let observed_at = RadioTimestamp::new("2026-08-30T01:00:00Z").unwrap();
+        let claims = agent_control_claims(
+            &state,
+            state.provider_attachment(&attachment_id).unwrap(),
+            state.thread(&codex_thread_id).unwrap(),
+        )
+        .unwrap();
+        let token = key
+            .issue(
+                MissionControlCorrelationPurpose::Agent,
+                MissionControlStaticAction::Status,
+                &claims,
+                &observed_at,
+            )
+            .unwrap();
+        let request = |owner: &str, provider: crate::ProviderIdentity, action: InboundAction| {
+            SlackMissionControlAgentControl {
+                delivery_id: RadioId::new("delivery-static").unwrap(),
+                job_id: RadioId::new("job-static").unwrap(),
+                message_id: RadioId::new("message-static").unwrap(),
+                provider_timestamp: None,
+                provider,
+                owner_user_id: RadioId::new(owner).unwrap(),
+                route_correlation: Some(token.clone()),
+                action: SlackMissionControlAgentAction::Dispatch(action),
+                content_digest: Digest::of_text("static"),
+            }
+        };
+        let exact = request(
+            "owner-1",
+            crate::ProviderIdentity::slack(
+                RadioId::new("installation-1").unwrap(),
+                RadioId::new("tenant-1").unwrap(),
+                RadioId::new("application-1").unwrap(),
+            ),
+            InboundAction::Status,
+        );
+        assert_eq!(
+            authorize_mission_control_agent_control_with_key(
+                &state,
+                &[],
+                &key,
+                &exact,
+                &observed_at,
+            )
+            .unwrap()
+            .binding_id,
+            attachment_id
+        );
+        for crossed in [
+            request("owner-2", exact.provider.clone(), InboundAction::Status),
+            request(
+                "owner-1",
+                crate::ProviderIdentity::slack(
+                    RadioId::new("installation-2").unwrap(),
+                    RadioId::new("tenant-1").unwrap(),
+                    RadioId::new("application-1").unwrap(),
+                ),
+                InboundAction::Status,
+            ),
+            request("owner-1", exact.provider.clone(), InboundAction::ForkThread),
+        ] {
+            assert!(
+                authorize_mission_control_agent_control_with_key(
+                    &state,
+                    &[],
+                    &key,
+                    &crossed,
+                    &observed_at,
+                )
+                .is_err()
+            );
+        }
+
+        let mut advanced = environment();
+        advanced.route_generation = 2;
+        advanced.app_server_process_generation = 2;
+        advanced.plan_fingerprint = Digest::of_text("advanced-plan");
+        advanced.driver_compatibility = crate::AcceptedDriverCompatibility::new(
+            "0.151.0",
+            Digest::of_text("advanced-runtime"),
+            crate::DriverArchitecture::LinuxAmd64,
+            crate::RequestUserInputCapability::UnsupportedFailVisible,
+        )
+        .unwrap();
+        state.bind_environment(Some(1), advanced).unwrap();
+        assert!(
+            authorize_mission_control_agent_control_with_key(
+                &state,
+                &[],
+                &key,
+                &exact,
+                &observed_at,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn mission_control_active_turn_correlations_revalidate_exact_live_authority_without_mutation() {
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(provider()).unwrap();
+        state.register_project(project()).unwrap();
+        state.bind_environment(None, environment()).unwrap();
+        let attachment_id = RadioId::new("attachment-control-1").unwrap();
+        let codex_thread_id = RadioId::new("codex-thread-control-1").unwrap();
+        state
+            .reserve_provider_attachment(HubProviderAttachment {
+                provider_attachment_id: attachment_id.clone(),
+                project_id: RadioId::new("project-1").unwrap(),
+                environment_id: RadioId::new("environment-1").unwrap(),
+                provider_registration_id: RadioId::new("provider-1").unwrap(),
+                conversation_id: RadioId::new("channel-1").unwrap(),
+                provider_thread_id: RadioId::new("provider-thread-control-1").unwrap(),
+                principal_id: RadioId::new("owner-1").unwrap(),
+                target: HubAttachmentTarget::Reserved {
+                    environment_route_generation: 1,
+                },
+            })
+            .unwrap();
+        state
+            .bind_thread(
+                RadioId::new("project-1").unwrap(),
+                RadioId::new("environment-1").unwrap(),
+                codex_thread_id.clone(),
+                attachment_id.clone(),
+                None,
+                1,
+                1,
+                RadioFence::new(1).unwrap(),
+            )
+            .unwrap();
+        state
+            .finalize_provider_attachment(&attachment_id, &codex_thread_id, 1)
+            .unwrap();
+        let binding = persisted_attachment_binding(
+            &state,
+            state.provider_attachment(&attachment_id).unwrap(),
+        )
+        .unwrap();
+
+        let mut core = RadioCore::new(binding.clone());
+        core.ingest(restart_probe_ingress(
+            &binding,
+            "mission-control-active",
+            "2026-08-30T01:00:00Z",
+        ))
+        .unwrap();
+        let active_job = RadioId::new("job-mission-control-active").unwrap();
+        assert_eq!(core.take_next_queued(), Some(active_job.clone()));
+        core.assign_driver_command(
+            &active_job,
+            RadioId::new("command-mission-control-active").unwrap(),
+        )
+        .unwrap();
+        core.register_driver_turn(
+            binding.codex_thread_ref.clone().unwrap(),
+            ActiveTurn {
+                job_id: active_job,
+                turn_ref: OpaqueRef::new("turn-mission-control-active").unwrap(),
+                turn_generation: 2,
+                app_server_process_generation: 1,
+                radio_fence: RadioFence::new(1).unwrap(),
+            },
+        )
+        .unwrap();
+        state
+            .bind_thread(
+                RadioId::new("project-1").unwrap(),
+                RadioId::new("environment-1").unwrap(),
+                codex_thread_id.clone(),
+                attachment_id.clone(),
+                Some(1),
+                2,
+                2,
+                RadioFence::new(1).unwrap(),
+            )
+            .unwrap();
+        let steer_correlation =
+            OpaqueRef::new("radio-interaction-v1.steer-control-current").unwrap();
+        let interrupt_correlation =
+            OpaqueRef::new("radio-interaction-v1.interrupt-control-current").unwrap();
+        core.register_pending_active_turn_controls(
+            steer_correlation.clone(),
+            interrupt_correlation.clone(),
+            RadioTimestamp::new("2026-08-30T01:10:00Z").unwrap(),
+        )
+        .unwrap();
+
+        let request =
+            |owner: &str, suffix: &str, action: InboundAction| SlackMissionControlAgentControl {
+                delivery_id: RadioId::new(format!("delivery-{suffix}")).unwrap(),
+                job_id: RadioId::new(format!("job-{suffix}")).unwrap(),
+                message_id: RadioId::new(format!("message-{suffix}")).unwrap(),
+                provider_timestamp: None,
+                provider: binding.provider.clone(),
+                owner_user_id: RadioId::new(owner).unwrap(),
+                route_correlation: None,
+                action: SlackMissionControlAgentAction::Dispatch(action),
+                content_digest: Digest::of_text(suffix),
+            };
+        let observed_at = RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap();
+        let before_authorization = core.snapshot_bytes().unwrap();
+        let cores = [(&attachment_id, &core)];
+        assert_eq!(
+            authorize_mission_control_agent_control_with_cores(
+                &state,
+                &cores,
+                &request(
+                    "owner-1",
+                    "valid-interrupt",
+                    InboundAction::interactive_interrupt(interrupt_correlation.clone()),
+                ),
+                &observed_at,
+            )
+            .unwrap(),
+            binding
+        );
+        assert_eq!(core.snapshot_bytes().unwrap(), before_authorization);
+
+        for rejected in [
+            request(
+                "owner-1",
+                "forged-interrupt",
+                InboundAction::interactive_interrupt(
+                    OpaqueRef::new("radio-interaction-v1.forged-control-token").unwrap(),
+                ),
+            ),
+            request(
+                "owner-1",
+                "crossed-action",
+                InboundAction::interactive_steer(
+                    BoundedText::new("wrong action").unwrap(),
+                    interrupt_correlation.clone(),
+                ),
+            ),
+            request(
+                "owner-2",
+                "crossed-owner",
+                InboundAction::interactive_interrupt(interrupt_correlation.clone()),
+            ),
+        ] {
+            assert_eq!(
+                authorize_mission_control_agent_control_with_cores(
+                    &state,
+                    &cores,
+                    &rejected,
+                    &observed_at,
+                )
+                .unwrap_err()
+                .code,
+                RadioErrorCode::Authority
+            );
+        }
+        assert_eq!(core.snapshot_bytes().unwrap(), before_authorization);
+        assert_eq!(
+            authorize_mission_control_agent_control_with_cores(
+                &state,
+                &cores,
+                &request(
+                    "owner-1",
+                    "expired-interrupt",
+                    InboundAction::interactive_interrupt(interrupt_correlation.clone()),
+                ),
+                &RadioTimestamp::new("2026-08-30T01:10:00Z").unwrap(),
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::Authority
+        );
+        assert_eq!(core.snapshot_bytes().unwrap(), before_authorization);
+
+        let mut advanced_state = state.clone();
+        advanced_state
+            .bind_thread(
+                RadioId::new("project-1").unwrap(),
+                RadioId::new("environment-1").unwrap(),
+                codex_thread_id,
+                attachment_id.clone(),
+                Some(2),
+                3,
+                3,
+                RadioFence::new(1).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            authorize_mission_control_agent_control_with_cores(
+                &advanced_state,
+                &cores,
+                &request(
+                    "owner-1",
+                    "stale-thread-generation",
+                    InboundAction::interactive_interrupt(interrupt_correlation.clone()),
+                ),
+                &observed_at,
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::StaleTurn
+        );
+        assert_eq!(core.snapshot_bytes().unwrap(), before_authorization);
+        let execution = request(
+            "owner-1",
+            "consume-interrupt",
+            InboundAction::interactive_interrupt(interrupt_correlation.clone()),
+        )
+        .normalize(&binding, observed_at.clone())
+        .unwrap();
+        core.ingest(execution).unwrap();
+        let before_replay = core.snapshot_bytes().unwrap();
+        let cores = [(&attachment_id, &core)];
+        assert_eq!(
+            authorize_mission_control_agent_control_with_cores(
+                &state,
+                &cores,
+                &request(
+                    "owner-1",
+                    "replayed-interrupt",
+                    InboundAction::interactive_interrupt(interrupt_correlation),
+                ),
+                &observed_at,
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::Authority
+        );
+        assert_eq!(core.snapshot_bytes().unwrap(), before_replay);
+    }
+
     fn candidate(owner: &str, thread: &str, is_new_root: bool) -> ProviderRouteCandidate {
         ProviderRouteCandidate {
             provider: crate::ProviderIdentity::slack(
@@ -3876,6 +7304,10 @@ mod tests {
     fn admin_state_and_credentials_survive_restart_without_secret_output() {
         let config = config("restart");
         let mut runtime = HubRuntime::open(&config).unwrap();
+        let key_path = config
+            .secrets_root
+            .join("mission-control-correlation-v1.key");
+        let original_correlation_key = fs::read(&key_path).unwrap();
         runtime
             .apply(AdminAction::InstallSlackCredentials, &credentials())
             .unwrap();
@@ -3907,6 +7339,7 @@ mod tests {
         drop(runtime);
 
         let mut restarted = HubRuntime::open(&config).unwrap();
+        assert_eq!(fs::read(&key_path).unwrap(), original_correlation_key);
         let (result, _) = restarted.apply(AdminAction::Status, &[]).unwrap();
         let HubAdminResult::Status { status } = result else {
             panic!("expected status");
@@ -3918,12 +7351,49 @@ mod tests {
         }))
         .unwrap();
         assert!(!encoded.contains("xapp-") && !encoded.contains("xoxb-"));
+        assert!(!encoded.contains("mission-control-correlation-v1.key"));
         restarted.apply(AdminAction::Enable, &[]).unwrap();
         let status = restarted.status().unwrap();
         assert!(status.enabled && !status.panic_locked);
         fs::write(config.state_root.join("hub-state.json"), b"corrupt").unwrap();
         assert!(restarted.status().is_err());
         fs::remove_dir_all(root("restart")).unwrap();
+    }
+
+    #[test]
+    fn mission_control_correlation_key_corruption_and_unsafe_paths_fail_closed() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let config = config("correlation-key-integrity");
+        drop(HubRuntime::open(&config).unwrap());
+        let key_path = config
+            .secrets_root
+            .join("mission-control-correlation-v1.key");
+
+        fs::write(&key_path, b"short").unwrap();
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            HubRuntime::open(&config).err().unwrap().code(),
+            "HUB_INTEGRITY"
+        );
+
+        fs::write(&key_path, [3_u8; 32]).unwrap();
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            HubRuntime::open(&config).err().unwrap().code(),
+            "HUB_INTEGRITY"
+        );
+
+        fs::remove_file(&key_path).unwrap();
+        let target = config.secrets_root.join("correlation-key-target");
+        fs::write(&target, [4_u8; 32]).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&target, &key_path).unwrap();
+        assert_eq!(
+            HubRuntime::open(&config).err().unwrap().code(),
+            "HUB_INTEGRITY"
+        );
+        fs::remove_dir_all(root("correlation-key-integrity")).unwrap();
     }
 
     #[test]
@@ -4018,8 +7488,8 @@ mod tests {
     }
 
     #[test]
-    fn launch_profile_admin_is_local_non_secret_idempotent_and_cas_fenced() {
-        let config = config("launch-profile");
+    fn lifecycle_profile_admin_is_local_non_secret_idempotent_and_cas_fenced() {
+        let config = config("lifecycle-profile");
         let mut runtime = HubRuntime::open(&config).unwrap();
         runtime
             .apply(AdminAction::InstallSlackCredentials, &credentials())
@@ -4035,7 +7505,7 @@ mod tests {
         assert!(matches!(
             apply_json(
                 &mut runtime,
-                AdminAction::GetLaunchProfile,
+                AdminAction::GetLifecycleProfile,
                 &serde_json::json!({"projectId": "project-1"}),
             )
             .unwrap(),
@@ -4049,7 +7519,7 @@ mod tests {
         assert!(
             apply_json(
                 &mut runtime,
-                AdminAction::RegisterLaunchProfile,
+                AdminAction::RegisterLifecycleProfile,
                 &register_first,
             )
             .is_err()
@@ -4063,7 +7533,7 @@ mod tests {
         assert!(
             apply_json(
                 &mut runtime,
-                AdminAction::RegisterLaunchProfile,
+                AdminAction::RegisterLifecycleProfile,
                 &missing_fingerprint,
             )
             .is_err()
@@ -4085,20 +7555,20 @@ mod tests {
         .unwrap();
         apply_json(
             &mut runtime,
-            AdminAction::RegisterLaunchProfile,
+            AdminAction::RegisterLifecycleProfile,
             &register_first,
         )
         .unwrap();
         apply_json(
             &mut runtime,
-            AdminAction::RegisterLaunchProfile,
+            AdminAction::RegisterLifecycleProfile,
             &register_first,
         )
         .unwrap();
         assert!(matches!(
             apply_json(
                 &mut runtime,
-                AdminAction::GetLaunchProfile,
+                AdminAction::GetLifecycleProfile,
                 &serde_json::json!({
                     "projectId": "project-1",
                     "environmentId": "environment-1",
@@ -4112,7 +7582,7 @@ mod tests {
         let second = lifecycle_profile(2);
         apply_json(
             &mut runtime,
-            AdminAction::RegisterLaunchProfile,
+            AdminAction::RegisterLifecycleProfile,
             &serde_json::json!({
                 "expectedProfileGeneration": 1,
                 "profile": &second,
@@ -4122,7 +7592,7 @@ mod tests {
         assert!(
             apply_json(
                 &mut runtime,
-                AdminAction::RegisterLaunchProfile,
+                AdminAction::RegisterLifecycleProfile,
                 &serde_json::json!({
                     "expectedProfileGeneration": 1,
                     "profile": lifecycle_profile(3),
@@ -4133,7 +7603,7 @@ mod tests {
         assert!(
             apply_json(
                 &mut runtime,
-                AdminAction::RegisterLaunchProfile,
+                AdminAction::RegisterLifecycleProfile,
                 &serde_json::json!({
                     "expectedProfileGeneration": 2,
                     "profile": second,
@@ -4148,7 +7618,7 @@ mod tests {
         assert!(matches!(
             apply_json(
                 &mut restarted,
-                AdminAction::GetLaunchProfile,
+                AdminAction::GetLifecycleProfile,
                 &serde_json::json!({"projectId": "project-1"}),
             )
             .unwrap(),
@@ -4157,7 +7627,7 @@ mod tests {
         ));
         let encoded = serde_json::to_string(&restarted.state).unwrap();
         assert!(!encoded.contains("test-private-key"));
-        fs::remove_dir_all(root("launch-profile")).unwrap();
+        fs::remove_dir_all(root("lifecycle-profile")).unwrap();
     }
 
     #[test]
@@ -4454,7 +7924,6 @@ mod tests {
             &binding_id,
             &thread_bound,
             1,
-            None,
         )
         .unwrap();
         assert_eq!(restarted.state.thread_count(), 1);
@@ -4464,7 +7933,6 @@ mod tests {
             &binding_id,
             &thread_bound,
             2,
-            None,
         )
         .unwrap();
         let advanced_route = restarted
@@ -4479,7 +7947,6 @@ mod tests {
             &binding_id,
             &thread_bound,
             2,
-            None,
         )
         .unwrap();
         assert!(
@@ -4489,12 +7956,11 @@ mod tests {
                 &binding_id,
                 &thread_bound,
                 1,
-                None,
             )
             .is_err()
         );
         let mut crossed_fence = thread_bound.clone();
-        crossed_fence.lease = ControllerLease::new(ControllerRole::Radio, 2).unwrap();
+        crossed_fence.radio_fence = RadioFence::new(2).unwrap();
         assert!(
             finalize_hub_thread(
                 &mut restarted.state,
@@ -4502,7 +7968,6 @@ mod tests {
                 &binding_id,
                 &crossed_fence,
                 2,
-                None,
             )
             .is_err()
         );
@@ -4543,7 +8008,6 @@ mod tests {
             &second_binding_id,
             &second_thread_bound,
             1,
-            None,
         )
         .unwrap();
 
@@ -4602,7 +8066,7 @@ mod tests {
                     &binding_id,
                     advanced_route.environment_route_generation,
                     3,
-                    thread_bound.lease.fence,
+                    thread_bound.radio_fence,
                     ThreadLifecycle::Deleted,
                 )
                 .unwrap()
@@ -4619,6 +8083,122 @@ mod tests {
         assert_eq!(reconciled.thread_generation(), 3);
         assert_eq!(reconciled.thread_lifecycle(), ThreadLifecycle::Deleted);
         fs::remove_dir_all(root("slack-routing")).unwrap();
+    }
+
+    #[test]
+    fn non_default_environment_choice_reserves_one_root_and_first_reply_creates_its_thread() {
+        let config = config("slack-non-default-environment-choice");
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(provider()).unwrap();
+        let project = project();
+        state.register_project(project.clone()).unwrap();
+        let primary = environment();
+        let secondary = secondary_environment();
+        state.bind_environment(None, primary.clone()).unwrap();
+        state.bind_environment(None, secondary.clone()).unwrap();
+        state
+            .set_default_environment(&project.project_id, &primary.environment_id)
+            .unwrap();
+        runtime.commit(state).unwrap();
+
+        let owner = RadioId::new("owner-1").unwrap();
+        let observed_at = RadioTimestamp::new("2026-08-30T01:00:00Z").unwrap();
+        let registration = runtime
+            .state
+            .provider(&project.provider_registration_id)
+            .unwrap();
+        let correlation = environment_chooser_correlation(
+            &runtime.state,
+            &runtime.mission_control_correlations,
+            registration,
+            &project,
+            &secondary,
+            &owner,
+            &observed_at,
+        )
+        .unwrap();
+        let request =
+            environment_choice_request(correlation, "owner-1", "delivery-environment-secondary");
+        let choice = authorize_mission_control_environment_control(
+            &runtime.state,
+            &runtime.mission_control_correlations,
+            &request,
+            &observed_at,
+        )
+        .unwrap();
+        assert_eq!(choice.environment.environment_id, secondary.environment_id);
+        let root_candidate = candidate("owner-1", "1712345.000020", true);
+        let attachment = HubProviderAttachment {
+            provider_attachment_id: deterministic_attachment_id(
+                &project.provider_registration_id,
+                &root_candidate,
+            )
+            .unwrap(),
+            project_id: project.project_id.clone(),
+            environment_id: secondary.environment_id.clone(),
+            provider_registration_id: project.provider_registration_id.clone(),
+            conversation_id: project.conversation_id.clone(),
+            provider_thread_id: root_candidate.provider_thread_id.clone(),
+            principal_id: owner,
+            target: HubAttachmentTarget::Reserved {
+                environment_route_generation: secondary.route_generation,
+            },
+        };
+        let mut next = runtime.state.clone();
+        assert!(
+            next.remember_event(
+                &project.provider_registration_id,
+                &project.conversation_id,
+                request.delivery_id.clone(),
+                request.content_digest.clone(),
+            )
+            .unwrap()
+        );
+        next.reserve_provider_attachment(attachment.clone())
+            .unwrap();
+        runtime.commit(next).unwrap();
+
+        let mut replay = runtime.state.clone();
+        assert!(
+            !replay
+                .remember_event(
+                    &project.provider_registration_id,
+                    &project.conversation_id,
+                    request.delivery_id,
+                    request.content_digest,
+                )
+                .unwrap()
+        );
+        assert_eq!(replay.attachment_count(), 1);
+
+        let reply_candidate = candidate("owner-1", "1712345.000020", false);
+        let binding =
+            select_hub_slack_binding(&mut runtime.state, &runtime.store, &reply_candidate).unwrap();
+        assert!(binding.codex_thread_ref.is_none());
+        assert_eq!(binding.target.environment_id, secondary.environment_id);
+        let mut created = binding.clone();
+        created.codex_thread_ref = Some(OpaqueRef::new("codex-thread-secondary-first").unwrap());
+        finalize_hub_thread(
+            &mut runtime.state,
+            &runtime.store,
+            &binding.binding_id,
+            &created,
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            runtime
+                .state
+                .thread(&RadioId::new("codex-thread-secondary-first").unwrap())
+                .map(|thread| &thread.environment_id),
+            Some(&secondary.environment_id)
+        );
+        assert_eq!(runtime.state.attachment_count(), 1);
+
+        drop(runtime);
+        fs::remove_dir_all(root("slack-non-default-environment-choice")).unwrap();
     }
 
     #[cfg(unix)]

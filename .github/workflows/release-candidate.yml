@@ -11,7 +11,7 @@ on:
         required: false
         default: ""
       publish_image:
-        description: Publish the candidate image and build the unsigned Windows package precheck
+        description: Publish the candidate images and build the unsigned Windows package precheck
         required: true
         type: boolean
         default: false
@@ -88,7 +88,7 @@ jobs:
           cargo test --locked --workspace --all-features
 
   image:
-    name: Build and qualify the multi-architecture runtime and development images
+    name: Build and qualify the multi-architecture product images
     needs: source
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -118,8 +118,12 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           reference="ghcr.io/${owner}/spacesuit"
           development_reference="ghcr.io/${owner}/spacesuit-development"
+          radio_hub_reference="ghcr.io/${owner}/spacesuit-radio-hub"
+          runtime_controller_reference="ghcr.io/${owner}/spacesuit-runtime-controller"
           echo "reference=$reference" >> "$GITHUB_OUTPUT"
           echo "development_reference=$development_reference" >> "$GITHUB_OUTPUT"
+          echo "radio_hub_reference=$radio_hub_reference" >> "$GITHUB_OUTPUT"
+          echo "runtime_controller_reference=$runtime_controller_reference" >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             major="${VERSION%%.*}"
             remainder="${VERSION#*.}"
@@ -140,9 +144,27 @@ jobs:
               echo "$development_reference:latest"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
+            {
+              echo "radio_hub_tags<<EOF"
+              echo "$radio_hub_reference:$VERSION"
+              echo "$radio_hub_reference:$major.$minor"
+              echo "$radio_hub_reference:$major"
+              echo "$radio_hub_reference:latest"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "runtime_controller_tags<<EOF"
+              echo "$runtime_controller_reference:$VERSION"
+              echo "$runtime_controller_reference:$major.$minor"
+              echo "$runtime_controller_reference:$major"
+              echo "$runtime_controller_reference:latest"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
           else
             echo "tags=$reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
             echo "development_tags=$development_reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
+            echo "radio_hub_tags=$radio_hub_reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
+            echo "runtime_controller_tags=$runtime_controller_reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up QEMU
@@ -173,6 +195,32 @@ jobs:
           tags: ${{ steps.identity.outputs.tags }}
           build-args: |
             CODEX_RELEASE=${{ inputs.codex_release || 'latest' }}
+
+      - name: Build the containerized Radio Hub image
+        id: radio-hub-build
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: images/radio-hub/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          provenance: mode=max
+          pull: true
+          push: ${{ github.event_name == 'push' || inputs.publish_image }}
+          sbom: true
+          tags: ${{ steps.identity.outputs.radio_hub_tags }}
+
+      - name: Build the containerized Runtime Controller image
+        id: runtime-controller-build
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          file: images/runtime-controller/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          provenance: mode=max
+          pull: true
+          push: ${{ github.event_name == 'push' || inputs.publish_image }}
+          sbom: true
+          tags: ${{ steps.identity.outputs.runtime_controller_tags }}
 
       - name: Resolve published platform digests
         id: platforms

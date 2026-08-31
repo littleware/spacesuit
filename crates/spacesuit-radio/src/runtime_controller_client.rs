@@ -170,7 +170,7 @@ fn validate_runtime_response(
             receipt
                 .validate_for_request(request)
                 .map_err(|_| invalid_contract())?;
-            Ok(receipt)
+            Ok(*receipt)
         }
         RuntimeControllerControlResponse::Failed { failure } => Err(rejected(failure)),
         RuntimeControllerControlResponse::Healthy { .. } => Err(RuntimeControllerClientError::new(
@@ -231,15 +231,13 @@ mod tests {
     fn request() -> RuntimeControllerRequest {
         RuntimeControllerRequest {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            operation: RuntimeControllerOperation::LaunchRegisteredEnvironment,
+            operation: RuntimeControllerOperation::RestartEnvironment,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
             environment_id: id("env-project-1"),
             profile_generation: Some(1),
-            expected_environment_generation: None,
-            idempotency_key: id("launch-1"),
-            approved_ref: None,
-            resources: None,
+            expected_environment_generation: Some(1),
+            idempotency_key: id("restart-1"),
             retain_state: None,
         }
     }
@@ -247,13 +245,13 @@ mod tests {
     fn receipt() -> RuntimeControllerReceipt {
         RuntimeControllerReceipt {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
-            idempotency_key: id("launch-1"),
-            outcome: RuntimeControllerOutcome::Launched,
+            idempotency_key: id("restart-1"),
+            outcome: RuntimeControllerOutcome::Restarted,
             runtime_id: id("runtime-1"),
             project_id: Some(id("project-1")),
             environment_id: id("env-project-1"),
-            environment_generation: Some(1),
-            app_server_process_generation: Some(1),
+            environment_generation: Some(2),
+            app_server_process_generation: Some(2),
             running: Some(true),
             retained_workspace: Some(true),
             retained_codex_home: Some(true),
@@ -279,7 +277,7 @@ mod tests {
         );
         assert!(
             validate_health_response(RuntimeControllerControlResponse::Runtime {
-                receipt: receipt(),
+                receipt: Box::new(receipt()),
             })
             .is_err()
         );
@@ -291,7 +289,9 @@ mod tests {
         assert!(
             validate_runtime_response(
                 &request,
-                RuntimeControllerControlResponse::Runtime { receipt: receipt() },
+                RuntimeControllerControlResponse::Runtime {
+                    receipt: Box::new(receipt()),
+                },
             )
             .is_ok()
         );
@@ -300,7 +300,9 @@ mod tests {
         crossed.idempotency_key = id("other-request");
         let error = validate_runtime_response(
             &request,
-            RuntimeControllerControlResponse::Runtime { receipt: crossed },
+            RuntimeControllerControlResponse::Runtime {
+                receipt: Box::new(crossed),
+            },
         )
         .unwrap_err();
         assert_eq!(error.code, RuntimeControllerClientErrorCode::Protocol);
@@ -354,7 +356,9 @@ mod tests {
             );
             write_runtime_controller_frame(
                 &mut runtime,
-                &RuntimeControllerControlResponse::Runtime { receipt: receipt() },
+                &RuntimeControllerControlResponse::Runtime {
+                    receipt: Box::new(receipt()),
+                },
             )
             .unwrap();
         });

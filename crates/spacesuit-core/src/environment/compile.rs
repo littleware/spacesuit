@@ -157,19 +157,29 @@ pub fn prepare_environment_instance(
                 "validated runtime resources could not be decoded",
             )
         })?;
-    let environment_id = derived_id(
-        "env",
-        &json!({
-            "project": configuration.project_id(),
-            "slot": instance_id,
-        }),
-    )?;
+    let environment_id = derive_environment_id(configuration.project_id(), instance_id)?;
     Ok(PreparedEnvironment {
         instance_id: instance_id.clone(),
         environment_id,
         runtime_user: runtime_user.to_owned(),
         resources,
     })
+}
+
+/// Derive the stable environment identity shared by local launch and remote
+/// creation admission. The instance identifier is user-facing input; this
+/// digest-bound value is the only environment identity accepted downstream.
+pub fn derive_environment_id(
+    project_id: &str,
+    instance_id: &EnvironmentInstanceId,
+) -> Result<String, EnvironmentError> {
+    derived_id(
+        "env",
+        &json!({
+            "project": project_id,
+            "slot": instance_id,
+        }),
+    )
 }
 
 fn derived_id(prefix: &str, value: &serde_json::Value) -> Result<String, EnvironmentError> {
@@ -186,7 +196,7 @@ fn derived_id(prefix: &str, value: &serde_json::Value) -> Result<String, Environ
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{prepare_environment, prepare_environment_instance};
+    use super::{derive_environment_id, prepare_environment, prepare_environment_instance};
     use crate::{
         configuration::{ConfigurationDocument, PLAN_SCHEMA, compile_test_plan},
         environment::{EnvironmentErrorCode, EnvironmentInstanceId},
@@ -278,6 +288,10 @@ mod tests {
         assert_ne!(first.environment_id(), second.environment_id());
         assert_eq!(first.instance_id(), &first_instance);
         assert_eq!(second.instance_id(), &second_instance);
+        assert_eq!(
+            derive_environment_id(configuration.project_id(), &first_instance).unwrap(),
+            first.environment_id()
+        );
         assert_eq!(
             first,
             prepare_environment_instance(&configuration, &resolved, &first_instance).unwrap()

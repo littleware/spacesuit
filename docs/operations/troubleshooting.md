@@ -176,10 +176,10 @@ dispatched.
 Slack history is only a provider projection. Do not use it to rebuild an
 app-server thread, infer that a local command was accepted, or resolve an
 uncertain Slack-to-Remote handoff. The Hub route and thread attachment,
-controller journal, spool, app-server thread, lease, and controller generation
-decide those outcomes.
+controller journal, spool, exact app-server thread state, process generation,
+and Radio fence decide those outcomes.
 
-If identity, plan, lease, or provider state may be compromised, run
+If identity, plan, Radio fence, or provider state may be compromised, run
 `spacesuit radio panic` locally. It disables provider routing and records a
 panic lock without changing unrelated environments.
 

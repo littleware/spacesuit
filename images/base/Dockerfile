@@ -64,8 +64,8 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
     && printf '%s\n' 'developer ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/developer \
     && chmod 0440 /etc/sudoers.d/developer \
     && install -d -o developer -g developer /workspace \
+    && install -d -o root -g root -m 0711 /run/spacesuit \
     && install -d -o developer -g developer -m 0700 \
-        /run/spacesuit \
         /run/spacesuit/radio \
         /run/spacesuit/radio/inbox \
         /run/spacesuit/radio/outbox
@@ -151,6 +151,7 @@ COPY --from=agent-session-builder --chmod=0555 /src/target/release/spacesuit-age
 RUN ln -s /opt/spacesuit/codex-package/bin/codex /usr/local/bin/codex \
     && test -x /usr/local/bin/codex \
     && test -x /usr/local/bin/spacesuit-agent-session \
+    && test "$(stat --format='%u:%g:%a' /run/spacesuit)" = "0:0:711" \
     && test "$(stat --format='%u:%g:%a' /run/spacesuit/radio/inbox)" = "1000:1000:700" \
     && test "$(stat --format='%u:%g:%a' /run/spacesuit/radio/outbox)" = "1000:1000:700"
 
