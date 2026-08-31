@@ -1823,6 +1823,7 @@ mod tests {
             target_fingerprint: target.fingerprint().clone(),
             owner_id: project_id.clone(),
             environment_id: environment_id.clone(),
+            environment_instance_id: spacesuit_core::environment::EnvironmentInstanceId::default(),
             workspace_id: environment_id.clone(),
             creation_nonce: creation_nonce.clone(),
             image: ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),

@@ -36,7 +36,7 @@ pub struct Cli {
     version_format: Option<extensions::operations::VersionFormat>,
 
     #[command(flatten)]
-    default_connect: foundation::ConnectCommand,
+    default_launch: foundation::LaunchCommand,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -50,8 +50,6 @@ enum Command {
     Init(foundation::InitCommand),
     /// Launch or reuse the project environment, Codex app-server, and durable thread.
     Launch(foundation::LaunchCommand),
-    /// Launch when needed and connect a behavior-compatible official native Codex client.
-    Connect(foundation::ConnectCommand),
     /// Inspect the frozen Spacesuit configuration contract.
     Config(config::ConfigCommand),
     /// Generate native command completion from this exact command registry.
@@ -98,14 +96,10 @@ impl Cli {
             return extensions::operations::render_version(self.version_format.unwrap_or_default())
                 .map_err(Into::into);
         }
-        match self
-            .command
-            .unwrap_or(Command::Connect(self.default_connect))
-        {
+        match self.command.unwrap_or(Command::Launch(self.default_launch)) {
             Command::NetworkController(command) => command.run(),
             Command::Init(command) => command.run().map_err(Into::into),
             Command::Launch(command) => command.run(),
-            Command::Connect(command) => command.run(),
             Command::Config(command) => command.run().map_err(Into::into),
             Command::Completion(command) => command.run().map_err(Into::into),
             Command::Codex(command) => command.run(),
@@ -129,46 +123,11 @@ impl Cli {
     }
 
     #[cfg(test)]
-    fn into_connect_request(self) -> Option<foundation::ConnectRequest> {
-        if self.version {
-            return None;
-        }
-        match self
-            .command
-            .unwrap_or(Command::Connect(self.default_connect))
-        {
-            Command::Connect(command) => Some(command.normalize()),
-            Command::NetworkController(_)
-            | Command::Init(_)
-            | Command::Launch(_)
-            | Command::Config(_)
-            | Command::Completion(_)
-            | Command::Codex(_)
-            | Command::Exec(_)
-            | Command::Policy(_)
-            | Command::Status(_)
-            | Command::List(_)
-            | Command::Stop(_)
-            | Command::Sync(_)
-            | Command::Auth(_)
-            | Command::Doctor(_)
-            | Command::Logs(_)
-            | Command::Recover(_)
-            | Command::Export(_)
-            | Command::Remove(_)
-            | Command::Reset(_)
-            | Command::Recreate(_)
-            | Command::Gc(_) => None,
-            Command::Radio(_) => None,
-        }
-    }
-
-    #[cfg(test)]
     fn into_launch_request(self) -> Option<foundation::LaunchRequest> {
         if self.version {
             return None;
         }
-        match self.command? {
+        match self.command.unwrap_or(Command::Launch(self.default_launch)) {
             Command::Launch(command) => Some(command.normalize()),
             _ => None,
         }

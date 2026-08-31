@@ -30,8 +30,8 @@ emulates another required cell.
 
 Every local row covers the same v1 behavior:
 
-- clean install, `init`, policy compilation, launch, connect, detach, reconnect,
-  resume, and stop behavior;
+- clean install, `init`, policy compilation, non-attaching launch,
+  launch-with-connect, detach, reconnect, resume, and stop behavior;
 - image-owned official Linux runtimes with behavior-compatible installed
   native clients whose release strings may differ;
 - official interactive and headless Codex, arbitrary typed `exec`,
@@ -159,8 +159,8 @@ Each release manifest binds:
 - k3d, Kubernetes API, kubeconfig rewrite, and applicable network-enforcement
   versions.
 
-Ordinary launch and connect use the already-verified image and locally
-installed official client without a release-network lookup. Image update
+Ordinary `spacesuit launch --connect` uses the already-verified image and
+locally installed official client without a release-network lookup. Image update
 discovery remains in the native Spacesuit package channel; native client
 updates remain in the user's normal upstream platform channel. Compatibility
 is established by initialization and required operations, not version

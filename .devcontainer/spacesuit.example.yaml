@@ -28,12 +28,12 @@ workspace:
     lfs: false
 
 # Optional container runtime settings. The project image is named only by
-# .devcontainer/spacesuit.compose.yaml. Ordinary launch never builds. Set
-# compose_build to true when this project should build .devcontainer/Dockerfile
-# once if its derived local image is missing; use `spacesuit launch --rebuild`
-# to force one rebuild after changing that Dockerfile.
+# .devcontainer/spacesuit.compose.yaml. With compose_build omitted or false,
+# ordinary launch never builds. Set it to true when this project should build
+# .devcontainer/Dockerfile once if its derived local image is missing; use
+# `spacesuit launch --rebuild` to force one rebuild after changing that file.
 container:
-  compose_build: false
+  compose_build: true
   # Optional resource limits. Omit the entire block for the engine's ordinary
   # defaults; no resource setting is required to use Spacesuit.
   # resources:

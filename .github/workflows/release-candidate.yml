@@ -98,8 +98,6 @@ jobs:
     outputs:
       image_digest: ${{ steps.build.outputs.digest }}
       image_reference: ${{ steps.identity.outputs.reference }}
-      development_image_digest: ${{ steps.development-build.outputs.digest }}
-      development_image_reference: ${{ steps.identity.outputs.development_reference }}
     steps:
       - name: Check out the frozen revision
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -117,11 +115,9 @@ jobs:
           set -euo pipefail
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           reference="ghcr.io/${owner}/spacesuit"
-          development_reference="ghcr.io/${owner}/spacesuit-development"
           radio_hub_reference="ghcr.io/${owner}/spacesuit-radio-hub"
           runtime_controller_reference="ghcr.io/${owner}/spacesuit-runtime-controller"
           echo "reference=$reference" >> "$GITHUB_OUTPUT"
-          echo "development_reference=$development_reference" >> "$GITHUB_OUTPUT"
           echo "radio_hub_reference=$radio_hub_reference" >> "$GITHUB_OUTPUT"
           echo "runtime_controller_reference=$runtime_controller_reference" >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
@@ -134,14 +130,6 @@ jobs:
               echo "$reference:$major.$minor"
               echo "$reference:$major"
               echo "$reference:latest"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-            {
-              echo "development_tags<<EOF"
-              echo "$development_reference:$VERSION"
-              echo "$development_reference:$major.$minor"
-              echo "$development_reference:$major"
-              echo "$development_reference:latest"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
             {
@@ -162,7 +150,6 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           else
             echo "tags=$reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
-            echo "development_tags=$development_reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
             echo "radio_hub_tags=$radio_hub_reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
             echo "runtime_controller_tags=$runtime_controller_reference:candidate-$SHORT_REVISION" >> "$GITHUB_OUTPUT"
           fi
@@ -254,60 +241,6 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ steps.identity.outputs.reference }}@${{ steps.platforms.outputs.arm64 }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: HIGH,CRITICAL
-
-      - name: Build the pre-baked development image from the published runtime digest
-        id: development-build
-        if: ${{ github.event_name == 'push' || inputs.publish_image }}
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
-        with:
-          context: images/development
-          file: images/development/Dockerfile
-          build-args: |
-            SPACESUIT_IMAGE=${{ steps.identity.outputs.reference }}@${{ steps.build.outputs.digest }}
-          platforms: linux/amd64,linux/arm64
-          provenance: mode=max
-          pull: true
-          push: true
-          sbom: true
-          tags: ${{ steps.identity.outputs.development_tags }}
-
-      - name: Resolve published development-image platform digests
-        id: development-platforms
-        if: ${{ github.event_name == 'push' || inputs.publish_image }}
-        shell: bash
-        env:
-          IMAGE_REFERENCE: ${{ steps.identity.outputs.development_reference }}
-          IMAGE_DIGEST: ${{ steps.development-build.outputs.digest }}
-        run: |
-          set -euo pipefail
-          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          manifest="$(docker buildx imagetools inspect --raw "$IMAGE_REFERENCE@$IMAGE_DIGEST")"
-          amd64="$(jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' <<<"$manifest")"
-          arm64="$(jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest' <<<"$manifest")"
-          echo "amd64=$amd64" >> "$GITHUB_OUTPUT"
-          echo "arm64=$arm64" >> "$GITHUB_OUTPUT"
-
-      - name: Scan the Linux amd64 development image
-        if: ${{ github.event_name == 'push' || inputs.publish_image }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ steps.identity.outputs.development_reference }}@${{ steps.development-platforms.outputs.amd64 }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: os,library
-          severity: HIGH,CRITICAL
-
-      - name: Scan the Linux arm64 development image
-        if: ${{ github.event_name == 'push' || inputs.publish_image }}
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ steps.identity.outputs.development_reference }}@${{ steps.development-platforms.outputs.arm64 }}
           format: table
           exit-code: "1"
           ignore-unfixed: true

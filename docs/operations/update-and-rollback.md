@@ -1,8 +1,8 @@
 # Update and rollback
 
 Spacesuit updates through its native package channel, not through a second
-self-update subsystem in the running host controller. Launch and connect never
-look up or download a native executable and never mutate the installation.
+self-update subsystem in the running host controller. Launch never looks up or
+downloads a native executable and never mutates the installation.
 
 ## Update Spacesuit
 

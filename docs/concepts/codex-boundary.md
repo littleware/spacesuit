@@ -11,14 +11,14 @@ Verified immutable image metadata is the sole authority for the Linux Codex
 release, digest, architecture, and protocol/schema identity. Selecting a
 different project image selects a different environment Codex release.
 
-`spacesuit connect` discovers the official native Codex client already
-installed through the user's normal Windows or macOS channel. Spacesuit records
-the independently observed client and server identities, but equal version
-strings are neither required nor sufficient. Upstream initialization and the
-required Spacesuit operation set determine whether the combination is
-compatible.
+`spacesuit launch --connect` discovers the official native Codex client
+already installed through the user's normal Windows or macOS channel.
+Spacesuit records the independently observed client and server identities, but
+equal version strings are neither required nor sufficient. Upstream
+initialization and the required Spacesuit operation set determine whether the
+combination is compatible.
 
-Ordinary launch and connection perform no Codex release lookup, runtime
+Ordinary launch performs no Codex release lookup, runtime
 installation, native-client download, native-client hashing, or second
 native-client cache. Environment Codex updates arrive only through a verified
 image update; native clients stay current through their normal platform update

@@ -80,7 +80,8 @@ impl PolicyCommand {
         };
 
         let accepted = if self.environment.is_some() {
-            let (store, state) = selected_state(&self.config, &self.project, &self.environment)?;
+            let (store, state) =
+                selected_state(&self.config, &self.project, &self.environment, &None)?;
             Some(runtime::load_docker_operation_record(&store, &state)?)
         } else {
             None

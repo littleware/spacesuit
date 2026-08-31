@@ -159,6 +159,7 @@ impl DockerOperationRecord {
     fn validate(&self) -> Result<(), HostControlError> {
         if self.contract_version != "1.0.0"
             || self.environment_generation == 0
+            || self.environment_instance_id != self.resources.environment_instance_id
             || self.target.fingerprint() != &self.resources.target_fingerprint
             || self.resources.owner_id != self.resources.container_ownership.owner_id
             || self.resources.creation_nonce != self.resources.container_ownership.creation_nonce
@@ -1415,7 +1416,7 @@ fn activate_for_project_with_configuration(
         DockerHostArchitecture::Arm64 => Platform::LinuxArm64,
     };
     let image = if compose_build {
-        let reference = compose_project_image_reference(environment.environment_id());
+        let reference = compose_project_image_reference(configuration.project_id());
         let local = if rebuild {
             None
         } else {
@@ -1489,6 +1490,7 @@ fn activate_for_project_with_configuration(
         environment.runtime_user(),
         workspace,
     )?
+    .with_environment_instance(environment.instance_id().clone())
     .with_dev_container_attach(DevContainerAttachIdentity::for_project_root(project_root)?)
     .with_projections(projection_mounts, projection_environment)?;
     if let Some(resources) = environment.resources() {
@@ -1704,8 +1706,8 @@ fn compose_default_image_reference(project_root: &Path) -> Result<String, HostCo
     Ok(reference.to_owned())
 }
 
-fn compose_project_image_reference(environment_id: &str) -> String {
-    format!("spacesuit-project:{environment_id}")
+fn compose_project_image_reference(project_id: &str) -> String {
+    format!("spacesuit-project:{project_id}")
 }
 
 fn creation_nonce(
@@ -2798,10 +2800,11 @@ mod tests {
     use std::fs;
 
     use super::{
-        HostGitAuthentication, JournalEvent, ProviderDisposition, TerminalDisposition,
-        app_server_generation_from_operation_id, backend_observations, creation_nonce,
-        docker_cleanup_scopes, fetch_git_context, next_local_environment_generation,
-        prepare_git_context_checkout, resolve_git_context_commit, ssh_remote_authority_text,
+        DockerOperationRecord, HostGitAuthentication, JournalEvent, ProviderDisposition,
+        TerminalDisposition, app_server_generation_from_operation_id, backend_observations,
+        compose_project_image_reference, creation_nonce, docker_cleanup_scopes, fetch_git_context,
+        next_local_environment_generation, prepare_git_context_checkout,
+        resolve_git_context_commit, ssh_remote_authority_text,
         successful_app_server_generation_from_events,
     };
     use serde_json::json;
@@ -2815,9 +2818,10 @@ mod tests {
     };
     use spacesuit_core::projections::SecretBytes;
     use spacesuit_provider_docker::{
-        DockerCleanupScope, DockerDaemonMode, DockerDiscovery, DockerEndpointKind,
-        DockerHostArchitecture, DockerHostOperatingSystem, DockerProduct, DockerRuntimeIdentity,
-        DockerTarget,
+        ContainerImage, DockerCleanupScope, DockerDaemonMode, DockerDiscovery, DockerEndpointKind,
+        DockerEngineAuthorityRequest, DockerHostArchitecture, DockerHostOperatingSystem,
+        DockerNetworkAccess, DockerProduct, DockerResourceSet, DockerRuntimeIdentity,
+        DockerRuntimeSecurityIntent, DockerTarget,
     };
 
     fn cleanup_observation(kind: &str, scope: DurabilityScope) -> ResourceObservation {
@@ -2846,6 +2850,77 @@ mod tests {
             retained_dependency: false,
             estimated_bytes: None,
         }
+    }
+
+    #[test]
+    fn compose_build_uses_one_stable_image_per_project() {
+        assert_eq!(
+            compose_project_image_reference("spacesuit"),
+            "spacesuit-project:spacesuit"
+        );
+        assert_eq!(
+            compose_project_image_reference("other-project"),
+            "spacesuit-project:other-project"
+        );
+    }
+
+    #[test]
+    fn operation_record_rejects_a_resource_set_for_another_session() {
+        let target = DockerTarget::new(DockerProduct::DockerDesktop, "desktop-linux").unwrap();
+        let owner_id = Id::new("project-1").unwrap();
+        let creation_nonce = Id::new("nonce-1").unwrap();
+        let ownership = |resource_id: &str| OwnershipProof {
+            owner_id: owner_id.clone(),
+            resource_id: Id::new(resource_id).unwrap(),
+            provider_id: Id::new("docker-1").unwrap(),
+            creation_nonce: creation_nonce.clone(),
+            receipt_digest: Digest::of_text(resource_id),
+        };
+        let resources = DockerResourceSet {
+            target_fingerprint: target.fingerprint().clone(),
+            owner_id: owner_id.clone(),
+            environment_id: Id::new("environment-1").unwrap(),
+            environment_instance_id: spacesuit_core::environment::EnvironmentInstanceId::new(
+                "review",
+            )
+            .unwrap(),
+            workspace_id: Id::new("workspace-1").unwrap(),
+            creation_nonce: creation_nonce.clone(),
+            image: ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+            runtime_user: Id::new("developer").unwrap(),
+            engine_authority: DockerEngineAuthorityRequest::strict(),
+            network_access: DockerNetworkAccess::Unrestricted,
+            private_control_ingress: None,
+            runtime_security: DockerRuntimeSecurityIntent::default(),
+            runtime_resources: None,
+            gpus: Vec::new(),
+            projection_mounts: Vec::new(),
+            projection_environment: Vec::new(),
+            volume_name: "workspace-volume".to_owned(),
+            codex_session_volume_name: "codex-session-volume".to_owned(),
+            container_name: "spacesuit-project-1-review".to_owned(),
+            compute_instance_id: None,
+            volume_ownership: ownership("workspace-volume-1"),
+            codex_session_volume_ownership: ownership("codex-session-volume-1"),
+            container_ownership: ownership("container-1"),
+            network_name: None,
+            network_ownership: None,
+            private_engine: None,
+            running: true,
+        };
+
+        let error = DockerOperationRecord::new(
+            spacesuit_core::environment::EnvironmentInstanceId::default(),
+            1,
+            Digest::of_text("configuration"),
+            Digest::of_text("plan"),
+            target,
+            resources,
+            None,
+        )
+        .unwrap_err();
+
+        assert_eq!(error.code.as_str(), "OPS_PROVIDER_CONTRACT_MISMATCH");
     }
 
     fn terminal(operation_id: &str, disposition: TerminalDisposition) -> JournalEvent {

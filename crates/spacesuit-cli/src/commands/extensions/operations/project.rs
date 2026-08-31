@@ -28,7 +28,7 @@ use crate::commands::{
     },
 };
 
-use super::{selected_state, states_matching_configuration};
+use super::selected_state;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 enum OperationFormat {
@@ -183,13 +183,9 @@ struct EnvironmentSelection {
     project: Option<String>,
     #[arg(long)]
     environment: Option<String>,
-    /// Select the stable project-local instance name instead of a derived environment ID.
-    #[arg(
-        long = "environment-instance",
-        value_name = "INSTANCE",
-        conflicts_with = "environment"
-    )]
-    environment_instance: Option<EnvironmentInstanceId>,
+    /// Select the stable project-local session name instead of a derived environment ID.
+    #[arg(long = "session", value_name = "NAME", conflicts_with = "environment")]
+    session: Option<EnvironmentInstanceId>,
 }
 
 #[derive(Clone, Debug, Args)]
@@ -379,7 +375,7 @@ impl AuthStatusCommand {
             }
             let (scope, environment_id, plan_fingerprint) = if self.environment.is_some() {
                 let (_store, state) =
-                    selected_state(&self.config, &self.project, &self.environment)?;
+                    selected_state(&self.config, &self.project, &self.environment, &None)?;
                 (
                     "environment",
                     Some(state.environment_id),
@@ -506,46 +502,13 @@ impl AuthRefreshCommand {
 fn selected_environment(
     selection: &EnvironmentSelection,
 ) -> Result<(OperationsStore, EnvironmentStateRecord), CommandError> {
-    if selection.environment.is_some() {
-        return selected_state(
-            &selection.config,
-            &selection.project,
-            &selection.environment,
-        )
-        .map_err(Into::into);
-    }
-    let (store, matches) = states_matching_configuration(&selection.config, &selection.project)?;
-    if let Some(instance) = &selection.environment_instance {
-        let mut selected = None;
-        for state in &matches {
-            let record = load_docker_operation_record(&store, state)?;
-            if record.environment_instance_id() == instance
-                && selected.replace(state.clone()).is_some()
-            {
-                return Err(HostControlError::provider_contract_mismatch().into());
-            }
-        }
-        return selected.map_or_else(
-            || {
-                Err(HostControlError::invalid(
-                    "no recorded environment matches the selected environment instance",
-                )
-                .into())
-            },
-            |state| Ok((store, state)),
-        );
-    }
-    match matches.as_slice() {
-        [only] => Ok((store, only.clone())),
-        [] => Err(HostControlError::invalid(
-            "no recorded environment matches the selected configuration; run start first or select --environment",
-        )
-        .into()),
-        _ => Err(HostControlError::invalid(
-            "more than one environment matches the selected configuration; select --environment",
-        )
-        .into()),
-    }
+    selected_state(
+        &selection.config,
+        &selection.project,
+        &selection.environment,
+        &selection.session,
+    )
+    .map_err(Into::into)
 }
 
 fn selected_configuration(
@@ -677,17 +640,14 @@ mod tests {
     fn ordinary_project_operations_are_registered_without_token_arguments() {
         assert!(Cli::try_parse_from(["spacesuit", "list"]).is_ok());
         assert!(Cli::try_parse_from(["spacesuit", "stop"]).is_ok());
-        assert!(
-            Cli::try_parse_from(["spacesuit", "stop", "--environment-instance", "review-2"])
-                .is_ok()
-        );
+        assert!(Cli::try_parse_from(["spacesuit", "stop", "--session", "review-2"]).is_ok());
         assert!(
             Cli::try_parse_from([
                 "spacesuit",
                 "stop",
                 "--environment",
                 "environment-1",
-                "--environment-instance",
+                "--session",
                 "review-2"
             ])
             .is_err()

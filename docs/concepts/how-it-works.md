@@ -63,8 +63,11 @@ design fails instead of adding a control-plane sidecar or weakening policy.
   emits a deterministic fingerprint.
 - The **environment seam** selects and verifies the Compose-owned immutable
   image, derives one stable project environment identity, and validates the
-  runtime user and optional resource limits. Project tools and processes remain
-  ordinary image and in-environment concerns.
+  runtime user and optional resource limits. In the single two-level image
+  model, the published Spacesuit base owns Codex and generic utilities while
+  the project Dockerfile owns all language, compiler, Docker/Kubernetes client,
+  and project tooling. One stable project image is shared by its default and
+  named sessions.
 - The **workspace manager** creates and preserves `/workspace` independently
   from the host checkout.
 - **Projection adapters** fetch or materialize only configured files, Git
@@ -84,7 +87,9 @@ design fails instead of adding a control-plane sidecar or weakening policy.
 
 ## Opening a project
 
-Bare `spacesuit` and `spacesuit connect` follow the same path:
+Bare `spacesuit` and `spacesuit launch` follow the same non-attaching path.
+`spacesuit launch --connect` follows that path and then opens the installed
+official native Codex client:
 
 1. Resolve the project and read one stable
    `.devcontainer/spacesuit.yaml` snapshot.
@@ -104,8 +109,8 @@ Bare `spacesuit` and `spacesuit connect` follow the same path:
 10. Admit optional governed workloads only after their own controls pass.
 11. Deliver only the credentials needed by admitted interfaces after the
     boundary is healthy.
-12. Publish the redacted environment briefing and launch the official native
-    Codex TUI.
+12. Publish the redacted environment briefing and, only when `--connect` was
+    requested, launch the official native Codex TUI.
 
 A failure before provider mutation creates nothing. A later failure leaves an
 inspectable journal and owned receipts; it is never reported as success.

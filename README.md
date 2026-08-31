@@ -103,8 +103,9 @@ spacesuit
 
 `spacesuit init` writes the project settings without starting an environment.
 `spacesuit policy` shows exactly what the environment can access without
-exposing secrets. Bare `spacesuit` is equivalent to `spacesuit connect` and
-launches the official Codex interface against the selected environment.
+exposing secrets. Bare `spacesuit` is equivalent to `spacesuit launch`: it
+starts or reuses the environment and returns when it is ready. Add `-c` or
+`--connect` to open the official native Codex interface in the same command.
 
 Continue with [your first project](docs/getting-started/first-project.md) and
 the [configuration reference](docs/reference/configuration.md).

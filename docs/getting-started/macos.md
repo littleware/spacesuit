@@ -75,11 +75,12 @@ copied input or reject the request.
 3. Select the intended OrbStack or Docker Desktop context through Docker's
    active context or `DOCKER_CONTEXT`.
 4. Review preflight facts and the redacted authority plan.
-5. Run `spacesuit connect` (or bare `spacesuit`) to create or reuse the managed
-   workspace and environment and open Codex.
+5. Run `spacesuit launch --connect` to create or reuse the managed workspace
+   and environment and open Codex. Use bare `spacesuit` or `spacesuit launch`
+   when it should start without attaching the native client.
 6. Confirm required denial probes before credentials are delivered.
 7. Choose one interface or several: reopen VS Code in the Dev Container, run
-   bare `spacesuit` for native Codex, or bind Slack Radio.
+   `spacesuit launch --connect` for native Codex, or bind Slack Radio.
 
 ## Restart and update behavior
 
@@ -89,7 +90,7 @@ session state.
 Recovery inspects actual runtime state before reconnecting. Update Spacesuit
 through the package manager that installed it, or run `./spacesuit-setup
 install` from a newer verified release package. Setup transactionally replaces
-only package-owned files; launch and connect never perform update work.
+only package-owned files; launch never updates the native installation.
 
 To remove the application, run `./spacesuit-setup uninstall` from the verified
 release package. Setup first verifies its ownership manifest and every owned

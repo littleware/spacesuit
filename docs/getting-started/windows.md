@@ -50,16 +50,19 @@ a host path.
    profile.
 3. In the project directory, run `spacesuit init`. Review
    `.devcontainer/spacesuit.yaml` for project authority and
-   `.devcontainer/spacesuit.compose.yaml` for the project image. Launch uses
-   `DOCKER_CONTEXT` when set, otherwise Docker's active context.
+   `.devcontainer/spacesuit.compose.yaml` for the project-agnostic base and
+   optional project image. Launch uses `DOCKER_CONTEXT` when set, otherwise
+   Docker's active context.
 4. Configure the one-way official Codex authentication projection described in
    [authentication and Git](../guides/auth-and-git.md) when this environment
    should use the host's existing Codex login.
-5. Run `spacesuit connect` (or bare `spacesuit`). Spacesuit creates or reuses
-   the Linux environment, verifies and starts the image-baked app-server, and
-   launches the installed official native Windows Codex client through an
-   authenticated host-loopback tunnel. Version equality is not required;
-   initialization and the required operations establish compatibility.
+5. Run `spacesuit launch --connect`. Spacesuit creates or reuses the Linux
+   environment, verifies and starts the image-baked app-server, and launches
+   the installed official native Windows Codex client through an authenticated
+   host-loopback tunnel. `-c` is the short form. Bare `spacesuit` and
+   `spacesuit launch` perform the same launch without attaching a client.
+   Version equality is not required; initialization and the required
+   operations establish compatibility.
 6. Use `spacesuit status` for the recorded plan, backend, image, and Codex
    compatibility. Use `spacesuit codex` for bounded noninteractive work and
    `spacesuit exec -- <program> ...` for one literal environment command.

@@ -36,10 +36,11 @@ failure, incompatible architecture, or failed required operation prevents
 connection. Spacesuit never starts the app-server on the host or uses a
 private-protocol fallback.
 
-Ordinary launch and connect do not require release discovery. Check that the
-official native client is available on `PATH`, the selected image has valid
-Codex metadata, and initialization plus required operations succeed. A version
-difference alone is not a failure and never selects path translation.
+Ordinary `spacesuit launch --connect` does not require release discovery.
+Check that the official native client is available on `PATH`, the selected
+image has valid Codex metadata, and initialization plus required operations
+succeed. A version difference alone is not a failure and never selects path
+translation.
 
 For an interrupted TUI, distinguish native client exit, optional authenticated
 loopback-WebSocket loss, app-server exit, environment stop, and enforcement

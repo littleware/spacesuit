@@ -7,7 +7,7 @@ replace the Codex terminal interface or provide a generic host-side agent
 runner.
 
 Commands are parsed as argument arrays without shell interpolation. Typed
-`launch` and `connect` overrides are owner-authored authority for that
+`launch` overrides are owner-authored authority for that
 invocation and are validated exactly like
 `.devcontainer/spacesuit.yaml`. Other commands, selectors, environment
 variables, and output options cannot add authority.
@@ -16,13 +16,15 @@ variables, and output options cannot add authority.
 
 ```text
 spacesuit
-spacesuit connect
+spacesuit launch
+spacesuit launch --connect
 ```
 
 Inside an initialized project, bare `spacesuit` is exactly the same operation
-as `spacesuit connect`: both discover the same project, create or reuse the
-same environment, and open the installed official native Codex CLI through the
-same verified path.
+as `spacesuit launch`: both discover the project, create or reuse its default
+environment, start the image-owned app-server, and return without attaching a
+client. Add `-c` or `--connect` to `launch` when the same command should also
+open the installed official native Codex CLI.
 
 ```text
 spacesuit init
@@ -38,11 +40,17 @@ credentials, or start Codex.
 
 | Command | Purpose |
 | --- | --- |
-| `spacesuit launch` | Create or reuse the environment and start its image-owned Codex app-server without attaching a native client. |
-| `spacesuit connect` | Launch when needed and attach the installed official native Codex TUI. Bare `spacesuit` is identical. |
-| `spacesuit codex (--prompt TEXT \| --prompt-file FILE \| --stdin) -- [Codex exec options]` | Invoke official headless Codex with exactly one prompt source and preserve unrelated options as literal arguments. |
-| `spacesuit exec -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |
-| `spacesuit stop` | Stop selected compute while retaining state according to its declared disposition. |
+| `spacesuit launch [--session NAME] [-c\|--connect]` | Create or reuse the selected environment and start its image-owned Codex app-server. Add `-c` or `--connect` to attach the installed official native Codex TUI. Bare `spacesuit` is the non-attaching form. |
+| `spacesuit codex [--session NAME] (--prompt TEXT \| --prompt-file FILE \| --stdin) -- [Codex exec options]` | Invoke official headless Codex with exactly one prompt source and preserve unrelated options as literal arguments. |
+| `spacesuit exec [--session NAME] -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |
+| `spacesuit stop [--session NAME]` | Stop selected compute while retaining state according to its declared disposition. |
+
+Omitting `--session` selects the project's default environment. A named
+session is an independent environment for the same project. Readable container
+names include the project, the session when present, and a short derived
+identity suffix that prevents ambiguous valid names from colliding. Names are
+descriptive only: immutable Spacesuit IDs and ownership labels remain the
+authority for lifecycle operations.
 
 For a restricted local start, the controller creates one persistent primary
 container behind closed admission. It runs and removes a short-lived setup
@@ -54,8 +62,8 @@ tunnel alive. A required provider cell that cannot prove this sequence fails.
 The Windows setup executable adds only Spacesuit's own `bin` directory to the
 current-user PATH; it never edits the machine PATH. Spacesuit does not replace
 the official native Codex installation or maintain a second native-client
-cache. Interactive use is `spacesuit connect`; headless use selects one
-Spacesuit prompt source and passes unrelated official `codex exec` options
+cache. Interactive use is `spacesuit launch --connect`; headless use selects
+one Spacesuit prompt source and passes unrelated official `codex exec` options
 after `--`.
 
 `exec` receives only the workspace, project image, projections, credentials,
@@ -68,7 +76,7 @@ host runner.
 | --- | --- |
 | `spacesuit --version` | Report product/build identity and supported configuration, state, journal, machine-output, and host-control schema versions without project or backend access. |
 | `spacesuit list` | List known records at global or project scope. |
-| `spacesuit status` | Return the selected environment's typed compatibility and lifecycle view. |
+| `spacesuit status [--session NAME]` | Return the selected environment's typed compatibility and lifecycle view. |
 | `spacesuit policy` | Render the redacted requested, effective, realized, verified, and residual authority view for a project or environment. |
 | `spacesuit logs` | Read a bounded number of controller and lifecycle records. |
 | `spacesuit auth status` | Report configured authentication-source and projection availability without values. |
@@ -87,16 +95,16 @@ authority and voids verified policy containment.
 
 | Command | Purpose |
 | --- | --- |
-| `spacesuit sync` | Refresh only eligible configured projections for the selected environment and publish them atomically. |
-| `spacesuit auth refresh` | Refresh configured authentication projections for the selected environment. |
-| `spacesuit export --destination <new-archive.tar>` | Stream the proven-owned workspace to one create-new local tar archive and emit its typed digest receipt. |
-| `spacesuit recover inspect` | Compare the host journal, immutable receipts, and fresh provider inspection and return supported recovery actions. |
-| `spacesuit recover apply` | Apply one exact recovery action from the current inspection result. |
-| `spacesuit reset` | Remove explicitly selected resettable scopes while retaining the environment identity. |
-| `spacesuit remove` | Remove the selected environment and only the authorized, proven-owned scopes. |
-| `spacesuit recreate` | Recreate selected replaceable scopes after exact preview and authorization. |
-| `spacesuit gc preview` | Inventory ownership-proven cleanup candidates without mutation. |
-| `spacesuit gc apply` | Remove only the authorized candidates that still pass ownership and liveness checks. |
+| `spacesuit sync [--session NAME]` | Refresh only eligible configured projections for the selected environment and publish them atomically. |
+| `spacesuit auth refresh [--session NAME]` | Refresh configured authentication projections for the selected environment. |
+| `spacesuit export [--session NAME] --destination <new-archive.tar>` | Stream the proven-owned workspace to one create-new local tar archive and emit its typed digest receipt. |
+| `spacesuit recover inspect [--session NAME]` | Compare the host journal, immutable receipts, and fresh provider inspection and return supported recovery actions. |
+| `spacesuit recover apply [--session NAME]` | Apply one exact recovery action from the current inspection result. |
+| `spacesuit reset [--session NAME]` | Remove explicitly selected resettable scopes while retaining the environment identity. |
+| `spacesuit remove [--session NAME]` | Remove the selected environment and only the authorized, proven-owned scopes. |
+| `spacesuit recreate [--session NAME]` | Recreate selected replaceable scopes after exact preview and authorization. |
+| `spacesuit gc preview [--session NAME]` | Inventory ownership-proven cleanup candidates without mutation. |
+| `spacesuit gc apply [--session NAME]` | Remove only the authorized candidates that still pass ownership and liveness checks. |
 
 `sync` refreshes the generated project projection. A configured workspace has
 one optional ref, resolved to an exact commit when the workspace is acquired.
@@ -132,7 +140,7 @@ the agent runs `k3d`, `kubectl`, and any other cluster commands directly.
 The host controller has no self-update command. Update through the package
 manager that installed Spacesuit, or run `install` from a newer verified native
 package. Roll back by installing an older verified package through the same
-channel. Launch and connect never update the native installation. An opted-in
+channel. Launch never updates the native installation. An opted-in
 `agents.codex.auto_update` policy checks for a newer verified official
 standalone Codex release inside the environment before a Spacesuit-managed
 connection; it does not refresh the selected image. See
