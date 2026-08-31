@@ -38,7 +38,7 @@ Doctor reports:
 Doctor does not contact Docker, Codex, a credential provider, Kubernetes, or
 Slack to turn missing facts into success. Use `spacesuit policy` for a fresh
 read-only Docker authority inspection, `spacesuit status` for the selected
-record, and the owning launch/connect/Radio operation for its live preflight.
+record, and the owning launch or Radio operation for its live preflight.
 Unavailable facts remain `unverified` rather than being guessed.
 
 ## Environment compatibility

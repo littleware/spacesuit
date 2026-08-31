@@ -21,7 +21,7 @@ use sha2::{Digest as _, Sha256};
 use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::Digest,
-    environment::ResourceLimits,
+    environment::{EnvironmentInstanceId, ResourceLimits},
     host_control::{
         AdmissionDisposition, AdmissionEvidence, AdmissionGateState, AdmissionPermit,
         AdmissionSupervisor, CurrentAdmissionContext, HostControlError, Id, InstallerDisposition,
@@ -7998,12 +7998,7 @@ impl DockerFoundationProvider {
                     &recorded.environment_id,
                     &recorded.workspace_id,
                 )
-            || recorded.container_name
-                != environment_container_name(
-                    &recorded.owner_id,
-                    &recorded.environment_id,
-                    &recorded.workspace_id,
-                )
+            || !recorded_environment_container_name_matches(recorded)
         {
             return Err(ObservationIssue::Mismatch);
         }
@@ -8884,6 +8879,7 @@ struct RemoteAcquisition {
 struct ExpectedWorkspace {
     owner_id: Id,
     environment_id: Id,
+    environment_instance_id: EnvironmentInstanceId,
     workspace_id: Id,
     creation_nonce: Id,
     image: crate::ContainerImage,
@@ -9072,7 +9068,7 @@ impl ExpectedWorkspace {
             &workspace_id,
         );
         let container_name =
-            environment_container_name(&request.owner_id, &request.environment_id, &workspace_id);
+            environment_container_name(&request.owner_id, &request.environment_instance_id);
         let helper_name = resource_name(
             "initializer",
             &request.owner_id,
@@ -9173,6 +9169,7 @@ impl ExpectedWorkspace {
         Ok(Self {
             owner_id: request.owner_id.clone(),
             environment_id: request.environment_id.clone(),
+            environment_instance_id: request.environment_instance_id.clone(),
             workspace_id,
             creation_nonce: request.creation_nonce.clone(),
             image: request.image.clone(),
@@ -9346,6 +9343,7 @@ impl ExpectedWorkspace {
             target_fingerprint: self.target_fingerprint.clone(),
             owner_id: self.owner_id.clone(),
             environment_id: self.environment_id.clone(),
+            environment_instance_id: self.environment_instance_id.clone(),
             workspace_id: self.workspace_id.clone(),
             creation_nonce: self.creation_nonce.clone(),
             image: self.image.clone(),
@@ -10713,11 +10711,64 @@ fn resource_name(kind: &str, owner: &Id, environment: &Id, workspace: &Id) -> St
     )
 }
 
-fn environment_container_name(owner: &Id, environment: &Id, workspace: &Id) -> String {
-    format!(
-        "spacesuit-{}",
-        resource_identity_suffix(owner, environment, workspace)
+fn environment_container_name(owner: &Id, environment_instance: &EnvironmentInstanceId) -> String {
+    const SLUG_LIMIT: usize = 32;
+
+    let owner_slug = readable_resource_slug(owner.as_str(), SLUG_LIMIT);
+    let suffix = Digest::of_json(&json!({
+        "owner": owner,
+        "environmentInstance": environment_instance,
+    }))
+    .expect("typed environment identity is canonical JSON");
+    let suffix = &suffix.as_str()[7..31];
+    if environment_instance.is_primary() {
+        format!("spacesuit-{owner_slug}-{suffix}")
+    } else {
+        let instance_slug = readable_resource_slug(environment_instance.as_str(), SLUG_LIMIT);
+        format!("spacesuit-{owner_slug}-{instance_slug}-{suffix}")
+    }
+}
+
+fn readable_resource_slug(value: &str, limit: usize) -> String {
+    let mut slug = String::with_capacity(value.len().min(limit));
+    let mut separator_pending = false;
+    for byte in value.bytes() {
+        if slug.len() >= limit {
+            break;
+        }
+        if byte.is_ascii_alphanumeric() {
+            if separator_pending && !slug.is_empty() && slug.len() < limit {
+                slug.push('-');
+            }
+            if slug.len() < limit {
+                slug.push(byte.to_ascii_lowercase() as char);
+            }
+            separator_pending = false;
+        } else {
+            separator_pending = !slug.is_empty();
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    debug_assert!(!slug.is_empty());
+    slug
+}
+
+fn recorded_environment_container_name_matches(resources: &DockerResourceSet) -> bool {
+    environment_container_name_matches(
+        &resources.owner_id,
+        &resources.environment_instance_id,
+        &resources.container_name,
     )
+}
+
+fn environment_container_name_matches(
+    owner: &Id,
+    environment_instance: &EnvironmentInstanceId,
+    candidate: &str,
+) -> bool {
+    candidate == environment_container_name(owner, environment_instance)
 }
 
 fn resource_identity_suffix(owner: &Id, environment: &Id, workspace: &Id) -> String {
@@ -10786,13 +10837,14 @@ fn radio_hub_container_is_verified(observed: &ContainerObservation, require_runn
             .env
             .iter()
             .any(|value| is_engine_environment(value));
+    // Compose's image label is a valid content identity, but newer Compose
+    // releases do not guarantee that it equals Docker's immutable image ID.
     let exact_image_identity = ContainerImage::new(observed.image_id.clone()).is_ok()
         && observed
             .config
             .labels
             .get(RADIO_HUB_COMPOSE_IMAGE_LABEL)
-            .map(String::as_str)
-            == Some(observed.image_id.as_str());
+            .is_some_and(|identity| ContainerImage::new(identity.clone()).is_ok());
     let exact_security_options = observed.host_config.security_opt.len() == 1
         && observed.host_config.security_opt[0].eq_ignore_ascii_case("no-new-privileges:true");
     observed.name.trim_start_matches('/') == RADIO_HUB_CONTAINER
@@ -11888,12 +11940,7 @@ fn recorded_proxy_target_matches(
         && resources.network_ownership.is_some()
         && resources.private_engine.is_none()
         && workspace_lifecycle_matches(resources, true)
-        && resources.container_name
-            == environment_container_name(
-                &resources.owner_id,
-                &resources.environment_id,
-                &resources.workspace_id,
-            )
+        && recorded_environment_container_name_matches(resources)
         && resources.container_ownership.owner_id == resources.owner_id
         && resources.container_ownership.creation_nonce == resources.creation_nonce
         && expected_provider
@@ -12723,7 +12770,7 @@ mod tests {
     use spacesuit_core::{
         backend::{Provider, ProviderRequest, ProviderStatus},
         configuration::Digest,
-        environment::ResourceLimits,
+        environment::{EnvironmentInstanceId, ResourceLimits},
         host_control::Id,
         network_control::PrivateControlIngress,
         projections::{AuthenticationSnapshot, SecretBytes},
@@ -12750,8 +12797,9 @@ mod tests {
         DockerFoundationProvider, ExpectedWorkspace, NetworkContainerObservation,
         NetworkIpamConfigObservation, NetworkIpamObservation, NetworkObservation,
         ObservedAppServer, RequestMetadata, VolumeObservation, codex_home_path,
-        dev_container_attach_matches, docker_host_path_argument, owned_network_subnet,
-        parse_app_servers, parse_context_assignments, parse_default_remote_resolution,
+        dev_container_attach_matches, docker_host_path_argument, environment_container_name,
+        environment_container_name_matches, owned_network_subnet, parse_app_servers,
+        parse_context_assignments, parse_default_remote_resolution,
         parse_explicit_remote_resolution, parse_result_file_stat, parse_result_names,
         parse_snapshotter, radio_result_child_path, radio_result_path,
         recorded_dev_container_attach_matches, remote_ref_name, restricted_radio_authorized_key,
@@ -13312,6 +13360,7 @@ mod tests {
         let first_request = ensure_request(PreparedWorkspace::Local(plan.clone()));
         let mut second_request = first_request.clone();
         second_request.environment_id = Id::new("environment-2").unwrap();
+        second_request.environment_instance_id = EnvironmentInstanceId::new("review").unwrap();
         second_request.creation_nonce = Id::new("nonce-2").unwrap();
         let first = ExpectedWorkspace::new(
             &target(),
@@ -13333,15 +13382,11 @@ mod tests {
         assert_eq!(first.owner_id, second.owner_id);
         assert_eq!(first.workspace_id, second.workspace_id);
         assert_ne!(first.environment_id, second.environment_id);
-        let container_suffix = first
-            .container_name
-            .strip_prefix("spacesuit-")
-            .expect("primary container uses the Spacesuit namespace");
-        assert_eq!(container_suffix.len(), 24);
+        assert!(first.container_name.starts_with("spacesuit-owner-1-"));
         assert!(
-            container_suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
+            second
+                .container_name
+                .starts_with("spacesuit-owner-1-review-")
         );
         assert_ne!(first.container_name, second.container_name);
         assert_ne!(first.volume_name, second.volume_name);
@@ -13358,6 +13403,55 @@ mod tests {
             owned_network_subnet(&first_network.name, 0),
             owned_network_subnet(&second_network.name, 0)
         );
+    }
+
+    #[test]
+    fn readable_container_names_are_collision_resistant_and_compose_safe() {
+        let default_owner = Id::new("foo-bar").unwrap();
+        let named_owner = Id::new("foo").unwrap();
+        let primary = EnvironmentInstanceId::default();
+        let named = EnvironmentInstanceId::new("bar").unwrap();
+        let default_name = environment_container_name(&default_owner, &primary);
+        let named_name = environment_container_name(&named_owner, &named);
+
+        assert!(default_name.starts_with("spacesuit-foo-bar-"));
+        assert!(named_name.starts_with("spacesuit-foo-bar-"));
+        assert_ne!(default_name, named_name);
+
+        let mixed_owner = Id::new("Acme.Tools_One").unwrap();
+        let review = EnvironmentInstanceId::new("review.one").unwrap();
+        let mixed_name = environment_container_name(&mixed_owner, &review);
+        assert!(mixed_name.starts_with("spacesuit-acme-tools-one-review-one-"));
+        assert!(mixed_name.len() <= 99);
+        assert!(
+            mixed_name
+                .bytes()
+                .all(|byte| { byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' })
+        );
+        assert!(
+            mixed_name
+                .rsplit_once('-')
+                .is_some_and(|(_, suffix)| suffix.len() == 24
+                    && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        );
+    }
+
+    #[test]
+    fn recorded_container_name_must_match_the_exact_typed_identity() {
+        let owner = Id::new("project-one").unwrap();
+        let session = EnvironmentInstanceId::new("review").unwrap();
+        let exact = environment_container_name(&owner, &session);
+        assert!(environment_container_name_matches(&owner, &session, &exact));
+        assert!(!environment_container_name_matches(
+            &owner,
+            &session,
+            &format!("{exact}0")
+        ));
+        assert!(!environment_container_name_matches(
+            &owner,
+            &EnvironmentInstanceId::new("other").unwrap(),
+            &exact
+        ));
     }
 
     #[test]
@@ -13914,6 +14008,7 @@ mod tests {
     #[test]
     fn radio_hub_verification_requires_the_product_runtime_identity() {
         let image_id = format!("sha256:{}", "a".repeat(64));
+        let compose_content_identity = format!("sha256:{}", "b".repeat(64));
         let hub = json!({
             "Image": image_id,
             "Id": "radio-hub-container-id",
@@ -13942,7 +14037,7 @@ mod tests {
                     (super::RADIO_HUB_CONTRACT_LABEL): super::RADIO_HUB_CONTRACT,
                     (super::RADIO_HUB_COMPOSE_PROJECT_LABEL): "spacesuit-system",
                     (super::RADIO_HUB_COMPOSE_SERVICE_LABEL): super::RADIO_HUB_COMPOSE_SERVICE,
-                    (super::RADIO_HUB_COMPOSE_IMAGE_LABEL): image_id
+                    (super::RADIO_HUB_COMPOSE_IMAGE_LABEL): compose_content_identity
                 }
             },
             "HostConfig": {
@@ -14004,9 +14099,19 @@ mod tests {
         assert!(super::radio_hub_container_is_verified(&accepted, true));
 
         let mut wrong_image = hub.clone();
-        wrong_image["Image"] = json!(format!("sha256:{}", "b".repeat(64)));
+        wrong_image["Image"] = json!("sha256:not-a-digest");
         let wrong_image: ContainerObservation = serde_json::from_value(wrong_image).unwrap();
         assert!(!super::radio_hub_container_is_verified(&wrong_image, true));
+
+        let mut wrong_compose_identity = hub.clone();
+        wrong_compose_identity["Config"]["Labels"][super::RADIO_HUB_COMPOSE_IMAGE_LABEL] =
+            json!("sha256:not-a-digest");
+        let wrong_compose_identity: ContainerObservation =
+            serde_json::from_value(wrong_compose_identity).unwrap();
+        assert!(!super::radio_hub_container_is_verified(
+            &wrong_compose_identity,
+            true
+        ));
 
         let mut extra_security_option = hub.clone();
         extra_security_option["HostConfig"]["SecurityOpt"] =

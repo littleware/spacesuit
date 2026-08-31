@@ -69,7 +69,7 @@ explicit remote ref moves during acquisition, verification fails instead of
 publishing a mixed workspace.
 
 For a dedicated environment, acquisition happens when the workspace is first
-created. Later `launch`, `connect`, attach, resume, host restart, or compute
+created. Later launch, client attachment, resume, host restart, or compute
 replacement reuses that managed Git state. None of those operations fetches,
 fast-forwards, rebases, resets, or changes the acquired commit merely because a
 remote branch or pull request moved.

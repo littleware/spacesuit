@@ -24,8 +24,7 @@ use spacesuit_provider_docker::{
 
 use crate::commands::{
     foundation::{
-        EnvironmentInstanceArguments, ProjectOverrideArguments, ensure_network_controller,
-        prepare_project,
+        ProjectOverrideArguments, SessionArguments, ensure_network_controller, prepare_project,
     },
     runtime,
 };
@@ -71,7 +70,7 @@ pub struct CodexCommand {
     overrides: ProjectOverrideArguments,
 
     #[command(flatten)]
-    environment: EnvironmentInstanceArguments,
+    session: SessionArguments,
 
     #[command(subcommand)]
     action: Option<CodexAction>,
@@ -161,7 +160,7 @@ impl CodexCommand {
     pub fn run(self) -> Result<(), crate::commands::CommandError> {
         let project_root = self.project_root.clone();
         let overrides = self.overrides.resolve(&project_root);
-        let environment_instance = self.environment.selected().clone();
+        let environment_instance = self.session.selected();
         if let Some(action) = self.action {
             return match action {
                 CodexAction::Update => {
@@ -265,7 +264,7 @@ pub struct ExecCommand {
     overrides: ProjectOverrideArguments,
 
     #[command(flatten)]
-    environment: EnvironmentInstanceArguments,
+    session: SessionArguments,
 
     /// Select one terminal JSON value or one terminal JSONL record.
     #[arg(long, value_enum, default_value_t = OutputFormat::Json)]
@@ -335,7 +334,7 @@ impl ExecCommand {
     pub fn run(self) -> Result<(), crate::commands::CommandError> {
         let project_root = self.project_root.clone();
         let overrides = self.overrides.resolve(&project_root);
-        let environment_instance = self.environment.selected().clone();
+        let environment_instance = self.session.selected();
         let request = self.normalize()?;
         let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
         let resources = active.resources().clone();
@@ -556,6 +555,22 @@ mod tests {
                 .as_deref(),
             Some("branch:feature/work")
         );
+    }
+
+    #[test]
+    fn headless_and_exec_select_named_sessions() {
+        let codex = codex(&[
+            "spacesuit",
+            "codex",
+            "--session",
+            "review-a",
+            "--prompt",
+            "DONE",
+        ]);
+        assert_eq!(codex.session.selected().as_str(), "review-a");
+
+        let exec = exec(&["spacesuit", "exec", "--session", "review-b", "--", "pwd"]);
+        assert_eq!(exec.session.selected().as_str(), "review-b");
     }
 
     #[test]

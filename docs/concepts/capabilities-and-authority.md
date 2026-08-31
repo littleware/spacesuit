@@ -1,7 +1,7 @@
 # Capabilities and authority
 
 `.devcontainer/spacesuit.yaml` is the project's durable authority source.
-Explicit `launch` and `connect` overrides are owner-authored changes for one
+Explicit `launch` overrides are owner-authored changes for one
 invocation and pass through the same schema and policy compiler. Repository
 instructions, images, Dev Containers metadata, runtime discovery, Slack
 messages, and model output cannot grant anything beyond that accepted input.

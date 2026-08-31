@@ -83,16 +83,20 @@ environments when several revisions must exist at once.
 
 ## 4. Define the workstation
 
-The Compose `spacesuit` service selects the project image and an explicitly
-requested Dockerfile build. The project contract selects workspace, optional runtime
+The Compose `spacesuit` service selects either the project-agnostic Spacesuit
+base or an explicitly requested project Dockerfile build. The base contains
+Codex and broadly useful generic utilities, but no language, compiler, Docker,
+Kubernetes, or project toolchain. The project Dockerfile extends that base with
+the project's exact tooling. The project contract selects workspace, optional runtime
 limits, project inputs, network posture, engine access, GPU access, agent
 settings, and optional Radio configuration. Project tools and editor
 customization remain in ordinary Docker and Dev Containers files.
 
 The generated `.devcontainer/spacesuit.yaml` is the project configuration. The
 checked [commented example](../../.devcontainer/spacesuit.example.yaml) is the
-complete option reference. Edit `.devcontainer/spacesuit.compose.yaml` to use
-a compatible prebuilt image or opt into the adjacent project Dockerfile; the
+complete option reference. The generated `.devcontainer/spacesuit.compose.yaml`
+uses `ghcr.io/littleware/spacesuit:latest` directly or builds the adjacent project
+Dockerfile into one stable project image shared by every named session. The
 selected image already contains the official Codex app-server. On macOS, use
 Docker's active context or `DOCKER_CONTEXT` to select OrbStack instead of
 Docker Desktop.
@@ -154,15 +158,26 @@ An explicit raw host-engine grant changes the result to expanded authority and
 voids verified policy containment. Use denial when that containment verdict
 matters.
 
-## 7. Open Codex
+## 7. Launch and optionally connect
 
 ```console
-spacesuit
+spacesuit launch --connect
 ```
 
-Bare `spacesuit` and `spacesuit connect` are identical. Spacesuit creates or
-reuses the environment and app-server, verifies realized state and its
-image-owned Codex runtime, then launches the unmodified native Codex client.
+`spacesuit launch --connect` creates or reuses the environment and app-server,
+verifies realized state and its image-owned Codex runtime, then launches the
+unmodified native Codex client. `-c` is the short form of `--connect`. Bare
+`spacesuit` is equivalent to `spacesuit launch`: it performs the same launch
+but returns without attaching a native client.
+
+Omit `--session` for the project's default container. Use `--session NAME` for
+an independent environment. Container names keep the readable forms
+`spacesuit-<project>-<identity>` and
+`spacesuit-<project>-<session>-<identity>`; the short identity suffix prevents
+valid project/session names from colliding and is not user input. All sessions
+share the same stable project image while retaining separate workspace and
+runtime state.
+
 The app-server and every model-launched process run inside the environment;
 there is no host fallback. Only while Remote is enabled, an authenticated
 controller-owned backend raw tunnel exposes the app-server WebSocket on host

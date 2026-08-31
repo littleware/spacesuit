@@ -17,7 +17,8 @@ cover:
 
 - project initialization and launch from the project-local settings and
   Compose service;
-- the prebuilt Debian development image and official Codex app-server;
+- the project-agnostic Debian base, project image, and official Codex
+  app-server;
 - native Codex CLI connection, same-thread reconnect, steer, and interrupt;
 - Codex Desktop connection, same-thread reconnect across container stop and
   relaunch, and CLI-to-Desktop same-thread handoff;

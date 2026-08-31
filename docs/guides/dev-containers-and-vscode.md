@@ -45,10 +45,13 @@ same container rather than creating an editor-owned replacement.
 
 ## Where project configuration lives
 
-`.devcontainer/spacesuit.compose.yaml` selects the compatible image and
-optional project Dockerfile. `.devcontainer/spacesuit.yaml` selects mounts,
-environment values, credentials, networking, engine/GPU access, and other
-outside authority. The Dockerfile owns project tools. The checked-in Dev
+`.devcontainer/spacesuit.compose.yaml` selects the project-agnostic
+`ghcr.io/littleware/spacesuit:latest` base and the optional project Dockerfile.
+That base owns Codex and generic utilities; the Dockerfile owns every language,
+compiler, Docker/Kubernetes client, and project tool. A built project image has
+one stable project-derived name shared by the default and all named sessions.
+`.devcontainer/spacesuit.yaml` selects mounts, environment values, credentials,
+networking, engine/GPU access, and other outside authority. The checked-in Dev
 Container descriptor may contain editor settings and extensions, but it
 remains an attach-only adapter.
 It must not independently add a Compose service, feature, mount, port, device,

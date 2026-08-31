@@ -1,8 +1,8 @@
-mod connect;
 mod controller;
 mod desktop_ssh;
 mod init;
 mod launch;
+mod native_client;
 
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,6 @@ use spacesuit_core::{
     configuration::ProjectConfigurationOverrides, environment::EnvironmentInstanceId,
 };
 
-pub use connect::ConnectCommand;
 pub(crate) use controller::{NetworkControllerCommand, ensure as ensure_network_controller};
 pub use init::InitCommand;
 pub use launch::LaunchCommand;
@@ -43,21 +42,16 @@ pub(crate) struct ProjectOverrideArguments {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
-pub(crate) struct EnvironmentInstanceArguments {
-    /// Select an isolated environment instance with its own workspace and Codex state.
-    /// Omit this to use primary-v1; use Codex new/fork/resume for another shared thread.
-    #[arg(
-        long = "environment",
-        visible_alias = "environment-instance",
-        value_name = "INSTANCE",
-        default_value_t = EnvironmentInstanceId::default()
-    )]
-    environment: EnvironmentInstanceId,
+pub(crate) struct SessionArguments {
+    /// Select a named session with its own workspace and Codex state.
+    /// Omit this to use the project's default session.
+    #[arg(long = "session", value_name = "NAME")]
+    session: Option<EnvironmentInstanceId>,
 }
 
-impl EnvironmentInstanceArguments {
-    pub(crate) fn selected(&self) -> &EnvironmentInstanceId {
-        &self.environment
+impl SessionArguments {
+    pub(crate) fn selected(&self) -> EnvironmentInstanceId {
+        self.session.clone().unwrap_or_default()
     }
 }
 
@@ -90,8 +84,6 @@ impl ProjectOverrideArguments {
     }
 }
 
-#[cfg(test)]
-pub use connect::ConnectRequest;
 #[cfg(test)]
 pub use launch::LaunchRequest;
 
@@ -127,25 +119,26 @@ mod tests {
     }
 
     #[test]
-    fn bare_and_explicit_connect_normalize_identically() {
+    fn bare_and_explicit_launch_normalize_identically() {
         let bare = Cli::try_parse_from(["spacesuit"])
             .unwrap()
-            .into_connect_request()
+            .into_launch_request()
             .unwrap();
-        let explicit = Cli::try_parse_from(["spacesuit", "connect"])
+        let explicit = Cli::try_parse_from(["spacesuit", "launch"])
             .unwrap()
-            .into_connect_request()
+            .into_launch_request()
             .unwrap();
         assert_eq!(bare, explicit);
+        assert!(!bare.connect);
 
         let bare_override = Cli::try_parse_from(["spacesuit", "--branch", "feature/work"])
             .unwrap()
-            .into_connect_request()
+            .into_launch_request()
             .unwrap();
         let explicit_override =
-            Cli::try_parse_from(["spacesuit", "connect", "--branch", "feature/work"])
+            Cli::try_parse_from(["spacesuit", "launch", "--branch", "feature/work"])
                 .unwrap()
-                .into_connect_request()
+                .into_launch_request()
                 .unwrap();
         assert_eq!(bare_override, explicit_override);
     }
@@ -205,6 +198,7 @@ mod tests {
 
         assert_eq!(request.project_root, root);
         assert!(!request.rebuild);
+        assert!(!request.connect);
         assert_eq!(
             Cli::try_parse_from(["spacesuit", "launch"])
                 .unwrap()
@@ -226,30 +220,40 @@ mod tests {
     }
 
     #[test]
-    fn primary_is_default_and_named_environment_selection_is_shared() {
+    fn launch_connect_is_an_explicit_switch_with_native_arguments() {
+        let short = Cli::try_parse_from(["spacesuit", "launch", "-c", "--", "--model", "gpt-test"])
+            .unwrap()
+            .into_launch_request()
+            .unwrap();
+        assert!(short.connect);
+        assert_eq!(short.codex_arguments, ["--model", "gpt-test"]);
+
+        let long = Cli::try_parse_from(["spacesuit", "launch", "--connect"])
+            .unwrap()
+            .into_launch_request()
+            .unwrap();
+        assert!(long.connect);
+        assert!(long.codex_arguments.is_empty());
+    }
+
+    #[test]
+    fn primary_is_default_and_named_session_selection_is_shared() {
         let default_launch = Cli::try_parse_from(["spacesuit", "launch"])
             .unwrap()
             .into_launch_request()
             .unwrap();
         assert_eq!(default_launch.environment_instance.as_str(), "primary-v1");
 
-        let launch = Cli::try_parse_from(["spacesuit", "launch", "--environment", "review-a"])
+        let launch = Cli::try_parse_from(["spacesuit", "launch", "--session", "review-a"])
             .unwrap()
             .into_launch_request()
             .unwrap();
-        let connect = Cli::try_parse_from(["spacesuit", "connect", "--environment", "review-a"])
-            .unwrap()
-            .into_connect_request()
-            .unwrap();
         assert_eq!(launch.environment_instance.as_str(), "review-a");
-        assert_eq!(launch.environment_instance, connect.environment_instance);
-        assert!(
-            Cli::try_parse_from(["spacesuit", "launch", "--environment", "not portable"]).is_err()
-        );
+        assert!(Cli::try_parse_from(["spacesuit", "launch", "--session", "not portable"]).is_err());
     }
 
     #[test]
-    fn launch_and_connect_share_typed_project_overrides() {
+    fn launch_uses_typed_project_overrides() {
         let launch = Cli::try_parse_from([
             "spacesuit",
             "launch",
@@ -263,21 +267,7 @@ mod tests {
         .unwrap()
         .into_launch_request()
         .unwrap();
-        let connect = Cli::try_parse_from([
-            "spacesuit",
-            "connect",
-            "--repo",
-            "https://github.com/example/project.git",
-            "--branch",
-            "feature/work",
-            "--set",
-            "network.mode=default-deny",
-        ])
-        .unwrap()
-        .into_connect_request()
-        .unwrap();
 
-        assert_eq!(launch.overrides, connect.overrides);
         assert_eq!(
             launch.overrides.repository.as_deref(),
             Some("https://github.com/example/project.git")

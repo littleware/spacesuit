@@ -787,7 +787,7 @@ mod tests {
             calls: Arc::clone(&calls),
         };
         let image = DockerImageResolver::with_runner(target(), Box::new(runner))
-            .resolve_local("spacesuit-project:env-example", Platform::LinuxAmd64)
+            .resolve_local("spacesuit-project:example-project", Platform::LinuxAmd64)
             .unwrap();
         assert!(image.is_none());
         let calls = calls.lock().unwrap();
@@ -873,7 +873,7 @@ mod tests {
         let directory = TestDirectory::new();
         directory.prepare_compose_project();
         let devcontainer = fs::canonicalize(directory.0.join(".devcontainer")).unwrap();
-        let reference = "spacesuit-project:env-example";
+        let reference = "spacesuit-project:example-project";
         let id = format!("sha256:{}", "c".repeat(64));
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runner = FakeRunner {

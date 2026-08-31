@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use spacesuit_core::{
     configuration::Digest,
-    environment::ResourceLimits,
+    environment::{EnvironmentInstanceId, ResourceLimits},
     host_control::{HostControlError, Id, OwnershipProof},
     network_control::{
         CompiledNetworkControlPlans, DnsName, HostPolicyServiceBinding, IpAddress, NetworkReceipt,
@@ -888,6 +888,7 @@ fn upstream_label_path(path: &Path) -> Result<String, HostControlError> {
 pub struct EnsureWorkspaceRequest {
     pub owner_id: Id,
     pub environment_id: Id,
+    pub environment_instance_id: EnvironmentInstanceId,
     pub creation_nonce: Id,
     pub image: ContainerImage,
     pub runtime_user: Id,
@@ -984,6 +985,7 @@ impl EnsureWorkspaceRequest {
         Ok(Self {
             owner_id,
             environment_id,
+            environment_instance_id: EnvironmentInstanceId::default(),
             creation_nonce,
             image,
             runtime_user,
@@ -1000,6 +1002,15 @@ impl EnsureWorkspaceRequest {
             projection_environment: Vec::new(),
             prior_replaceable_compute_ownership: None,
         })
+    }
+
+    #[must_use]
+    pub fn with_environment_instance(
+        mut self,
+        environment_instance_id: EnvironmentInstanceId,
+    ) -> Self {
+        self.environment_instance_id = environment_instance_id;
+        self
     }
 
     #[must_use]
@@ -1380,6 +1391,7 @@ pub struct DockerResourceSet {
     pub target_fingerprint: Digest,
     pub owner_id: Id,
     pub environment_id: Id,
+    pub environment_instance_id: EnvironmentInstanceId,
     pub workspace_id: Id,
     pub creation_nonce: Id,
     pub image: ContainerImage,

@@ -27,7 +27,7 @@ use crate::commands::{CommandError, runtime};
 
 use super::launch::RemoteLifecycleLaunchStatus;
 use super::{
-    EnvironmentInstanceArguments, PreparedProject, ProjectOverrideArguments, RadioLaunchStatus,
+    PreparedProject, ProjectOverrideArguments, RadioLaunchStatus, SessionArguments,
     activate_prepared_project, desktop_ssh, prepare_project,
 };
 
@@ -49,7 +49,7 @@ pub(crate) struct NetworkControllerCommand {
     overrides: ProjectOverrideArguments,
 
     #[command(flatten)]
-    environment: EnvironmentInstanceArguments,
+    session: SessionArguments,
 }
 
 impl NetworkControllerCommand {
@@ -62,7 +62,7 @@ impl NetworkControllerCommand {
             )
             .into());
         }
-        run_controller(prepared, self.environment.selected(), self.rebuild)
+        run_controller(prepared, &self.session.selected(), self.rebuild)
     }
 }
 
@@ -492,7 +492,7 @@ fn spawn_controller(
         OsString::from("__network-controller"),
         OsString::from("--project-root"),
         project_root.as_os_str().to_owned(),
-        OsString::from("--environment"),
+        OsString::from("--session"),
         OsString::from(environment_instance.as_str()),
     ];
     if rebuild {

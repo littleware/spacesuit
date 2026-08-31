@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{ffi::OsString, path::PathBuf};
 
 use clap::Args;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use spacesuit_provider_docker::{AppServerProcess, CodexRuntimeIdentity};
 
 use crate::commands::{CommandError, radio, runtime};
 
-use super::{EnvironmentInstanceArguments, ProjectOverrideArguments, controller, desktop_ssh};
+use super::{ProjectOverrideArguments, SessionArguments, controller, desktop_ssh, native_client};
 
 #[derive(Clone, Debug, Eq, PartialEq, Args)]
 pub struct LaunchCommand {
@@ -28,11 +28,32 @@ pub struct LaunchCommand {
     #[arg(long)]
     rebuild: bool,
 
+    /// Connect the official native Codex CLI after the environment is ready.
+    #[arg(short = 'c', long)]
+    connect: bool,
+
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
 
     #[command(flatten)]
-    environment: EnvironmentInstanceArguments,
+    session: SessionArguments,
+
+    /// Arguments passed unchanged to the official native Codex client.
+    #[arg(last = true, allow_hyphen_values = true, requires = "connect")]
+    codex_arguments: Vec<OsString>,
+}
+
+impl Default for LaunchCommand {
+    fn default() -> Self {
+        Self {
+            project_root: PathBuf::from("."),
+            rebuild: false,
+            connect: false,
+            overrides: ProjectOverrideArguments::default(),
+            session: SessionArguments::default(),
+            codex_arguments: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -40,6 +61,8 @@ pub struct LaunchRequest {
     pub project_root: PathBuf,
     pub overrides: ProjectConfigurationOverrides,
     pub rebuild: bool,
+    pub connect: bool,
+    pub codex_arguments: Vec<OsString>,
     pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
 }
 
@@ -194,13 +217,21 @@ impl LaunchCommand {
             project_root: self.project_root,
             overrides,
             rebuild: self.rebuild,
-            environment_instance: self.environment.selected().clone(),
+            connect: self.connect,
+            codex_arguments: self.codex_arguments,
+            environment_instance: self.session.selected(),
         }
     }
 
     pub fn run(self) -> Result<(), CommandError> {
         let request = self.normalize();
         let prepared = prepare_project(&request.project_root, &request.overrides)?;
+        let host_workspace = prepared.canonical_root.clone();
+        let statusline = prepared.configuration.codex_statusline();
+        let native_client = request
+            .connect
+            .then(|| native_client::prepare(statusline, &request.codex_arguments))
+            .transpose()?;
         if prepared.configuration.network_control_enabled() {
             let radio_enabled = prepared.configuration.radio_enabled();
             let controller = controller::ensure(
@@ -209,6 +240,9 @@ impl LaunchCommand {
                 &request.environment_instance,
                 request.rebuild,
             )?;
+            if let Some(native_client) = &native_client {
+                return native_client.run_with_controller(&controller);
+            }
             return render_launch_result(
                 controller.resources(),
                 controller.runtime(),
@@ -221,8 +255,11 @@ impl LaunchCommand {
                 controller.environment_generation(),
             );
         }
-        let launched =
+        let mut launched =
             activate_prepared_project(prepared, &request.environment_instance, request.rebuild)?;
+        if let Some(native_client) = &native_client {
+            return native_client.run_with_launched_project(&mut launched, host_workspace);
+        }
         let codex_update = launched.active.codex_update_result().cloned();
         render_launch_result(
             &launched.active.resources,

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand, ValueEnum};
 use spacesuit_core::{
     configuration::ConfigurationDocument,
+    environment::{EnvironmentInstanceId, derive_environment_id},
     host_control::{HostControlError, Id},
     operations::{
         BoundedLogStore, CompatibilityVerdict, DestructiveOperation, DestructivePreview,
@@ -79,9 +80,13 @@ pub struct StatusCommand {
     #[arg(long)]
     project: Option<String>,
 
-    /// Select an environment explicitly; otherwise exactly one recorded environment is required.
+    /// Select an exact derived environment ID instead of the default or named session.
     #[arg(long)]
     environment: Option<String>,
+
+    /// Select the stable project-local session name instead of a derived environment ID.
+    #[arg(long = "session", value_name = "NAME", conflicts_with = "environment")]
+    session: Option<EnvironmentInstanceId>,
 
     /// Select human or closed JSON compatibility output.
     #[arg(long, value_enum, default_value_t = StatusFormat::Human)]
@@ -90,7 +95,12 @@ pub struct StatusCommand {
 
 impl StatusCommand {
     pub fn run(self) -> Result<(), HostControlError> {
-        let (_store, state) = selected_state(&self.config, &self.project, &self.environment)?;
+        let (_store, state) = selected_state(
+            &self.config,
+            &self.project,
+            &self.environment,
+            &self.session,
+        )?;
         let report = EnvironmentCompatibilityReport::from_state(
             &VersionReport::current()?,
             &state,
@@ -288,6 +298,7 @@ impl RecoverCommand {
                     &selection.config,
                     &selection.project,
                     &selection.environment,
+                    &selection.session,
                 )?;
                 let plan = state.plan_fingerprint.clone().ok_or_else(|| {
                     HostControlError::invalid(
@@ -325,6 +336,7 @@ impl RecoverCommand {
                     &selection.config,
                     &selection.project,
                     &selection.environment,
+                    &selection.session,
                 )?;
                 let plan = state.plan_fingerprint.clone().ok_or_else(|| {
                     HostControlError::invalid(
@@ -359,6 +371,9 @@ struct RequiredSelection {
     project: Option<String>,
     #[arg(long)]
     environment: Option<String>,
+    /// Select the stable project-local session name instead of a derived environment ID.
+    #[arg(long = "session", value_name = "NAME", conflicts_with = "environment")]
+    session: Option<EnvironmentInstanceId>,
 }
 
 #[derive(Clone, Debug, Args)]
@@ -376,6 +391,7 @@ impl ExportCommand {
             &self.selection.config,
             &self.selection.project,
             &self.selection.environment,
+            &self.selection.session,
         )?;
         if !matches!(
             state.lifecycle,
@@ -496,6 +512,7 @@ fn run_destructive(
         &arguments.target.config,
         &arguments.target.project,
         &arguments.target.environment,
+        &arguments.target.session,
     )?;
     let preview = DestructivePreview::new(
         operation,
@@ -668,6 +685,7 @@ impl GarbageCollectionCommand {
             &selection.target.config,
             &selection.target.project,
             &selection.target.environment,
+            &selection.target.session,
         )?;
         let preview = DestructivePreview::new(
             DestructiveOperation::GarbageCollection,
@@ -778,6 +796,7 @@ fn selected_doctor_state(
             &selection.config,
             &selection.project,
             &selection.environment,
+            &None,
         )
         .map(|(_, state)| Some(state));
     }
@@ -866,7 +885,13 @@ pub(super) fn selected_state(
     config: &PathBuf,
     project: &Option<String>,
     environment: &Option<String>,
+    session: &Option<EnvironmentInstanceId>,
 ) -> Result<(OperationsStore, EnvironmentStateRecord), HostControlError> {
+    if environment.is_some() && session.is_some() {
+        return Err(HostControlError::invalid(
+            "--session conflicts with exact --environment selection",
+        ));
+    }
     let project_id = match project {
         Some(value) => Id::new(value)?,
         None => Id::new(
@@ -882,19 +907,16 @@ pub(super) fn selected_state(
     let store = OperationsStore::for_current_user()?;
     let environment_id = match environment {
         Some(value) => Id::new(value)?,
-        None => match store.environment_ids(&project_id)?.as_slice() {
-            [only] => only.clone(),
-            [] => {
-                return Err(HostControlError::invalid(
-                    "operation requires --environment when no environment state is recorded",
-                ));
-            }
-            _ => {
-                return Err(HostControlError::invalid(
-                    "operation requires --environment when more than one environment is recorded",
-                ));
-            }
-        },
+        None => {
+            let selected_session = session.clone().unwrap_or_default();
+            Id::new(
+                derive_environment_id(project_id.as_str(), &selected_session).map_err(|_| {
+                    HostControlError::invalid(
+                        "selected session could not be mapped to an environment identity",
+                    )
+                })?,
+            )?
+        }
     };
     let state = store
         .read_environment(&project_id, &environment_id)?
@@ -957,6 +979,37 @@ mod tests {
             ])
             .is_ok()
         );
+    }
+
+    #[test]
+    fn status_and_removal_accept_sessions_but_not_ambiguous_selectors() {
+        assert!(Cli::try_parse_from(["spacesuit", "status", "--session", "review-a"]).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "spacesuit",
+                "remove",
+                "--session",
+                "review-a",
+                "--scope",
+                "compute",
+                "--dry-run",
+            ])
+            .is_ok()
+        );
+        for command in ["status", "remove"] {
+            let mut arguments = vec![
+                "spacesuit",
+                command,
+                "--session",
+                "review-a",
+                "--environment",
+                "environment-1",
+            ];
+            if command == "remove" {
+                arguments.extend(["--scope", "compute", "--dry-run"]);
+            }
+            assert!(Cli::try_parse_from(arguments).is_err());
+        }
     }
 
     #[test]

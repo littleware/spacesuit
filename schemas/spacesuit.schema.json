@@ -1990,7 +1990,7 @@
           "then": { "properties": { "scope": { "$ref": "#/$defs/RedactedEnvironmentSelectorScope" } } }
         },
         {
-          "if": { "properties": { "operation": { "enum": ["init", "launch", "connect"] } }, "required": ["operation"] },
+          "if": { "properties": { "operation": { "enum": ["init", "launch"] } }, "required": ["operation"] },
           "else": { "not": { "required": ["workspace"] } }
         },
         {
@@ -2527,7 +2527,7 @@
     "OperationKind": {
       "type": "string",
       "enum": [
-        "init", "launch", "connect", "codex", "exec", "stop", "remove",
+        "init", "launch", "codex", "exec", "stop", "remove",
         "reset", "list", "status", "logs", "sync", "auth", "policy",
         "doctor", "gc", "recreate", "export", "recover"
       ]
@@ -2645,7 +2645,7 @@
           "then": { "properties": { "scope": { "$ref": "#/$defs/EnvironmentSelectorScope" } } }
         },
         {
-          "if": { "properties": { "operation": { "enum": ["init", "launch", "connect"] } }, "required": ["operation"] },
+          "if": { "properties": { "operation": { "enum": ["init", "launch"] } }, "required": ["operation"] },
           "else": {
             "not": { "required": ["workspace"] }
           }

@@ -37,15 +37,25 @@ Repository URL and ref are ordinary configuration settings and can be replaced
 by typed invocation overrides. Independent launches use independent environment
 and workspace identities, even when they use the same repository.
 
+`--session NAME` selects a named independent environment for the project;
+omitting it selects the default. Session selection changes runtime and
+workspace identity, not the project image. Container names include a readable
+project/session prefix plus a short derived identity suffix so different valid
+project/session pairs cannot produce the same name.
+
 ## Container and Dev Containers
 
 `container` is optional. The `image` entry in
-`.devcontainer/spacesuit.compose.yaml` is the sole project-image selection for
-both Spacesuit and VS Code. Ordinary launch inspects the local image, pulls it
-only when absent, resolves its immutable ID, and never builds. Set optional
-`container.compose_build: true` to build the Compose `spacesuit` service only
-when its derived local project image is absent; `spacesuit launch --rebuild`
-forces one such rebuild after a Dockerfile change. Optional resource limits,
+`.devcontainer/spacesuit.compose.yaml` is the sole image selection for both
+Spacesuit and VS Code. Its normal fallback is the project-agnostic
+`ghcr.io/littleware/spacesuit:latest` base, which contains Codex and generic
+utilities but no language, compiler, Docker/Kubernetes client, or project
+toolchain. Ordinary launch inspects the local base, pulls it only when absent,
+resolves its immutable ID, and never builds. Set optional
+`container.compose_build: true` to extend that base through the project
+`.devcontainer/Dockerfile` when its stable derived project image is absent;
+every session for the project shares that image. `spacesuit launch --rebuild`
+forces one rebuild after a Dockerfile change. Optional resource limits,
 `container.engine`, and `container.gpu` remain independent runtime settings.
 
 `spacesuit init` creates the project configuration, Compose service,
@@ -76,20 +86,21 @@ commit commands. It is not copied into upstream `config.toml`; omitting it
 means Spacesuit adds no attribution policy.
 
 `agents.codex.statusline` applies only to a native CLI launched by
-Spacesuit and to Slack's bounded presentation read from the running app-server
-handshake. It does not make a rendering claim for Desktop or Remote.
+`spacesuit launch --connect` and to Slack's bounded presentation read from the
+running app-server handshake. It does not make a rendering claim for Desktop
+or Remote.
 `radio.slack.statusline` can override the Slack presentation using the same
 `enabled` and ordered `items` shape. Slack renders only values available in the
 non-secret handshake and omits unavailable dynamic terminal-only fields.
 
-The selected project image owns its Codex app-server release. `spacesuit connect`
-reads the small versioned behavior contract from the immutable selected image and uses a
-compatible official native Windows or macOS client already installed through
-the user's normal platform channel. It uses that installed client directly and
-accepts compatible native/container pairs without requiring equal release
-strings. Controller and image releases are independent; launch performs
-no remote version lookup when the selected image already exists locally and
-`agents.codex.auto_update` is false.
+The selected image owns its Codex app-server release. `spacesuit launch
+--connect` reads the small versioned behavior contract from the immutable
+selected image and uses a compatible official native Windows or macOS client
+already installed through the user's normal platform channel. It uses that
+installed client directly and accepts compatible native/container pairs
+without requiring equal release strings. Controller and image releases are
+independent; launch performs no remote version lookup when the selected image
+already exists locally and `agents.codex.auto_update` is false.
 
 ## Project inputs
 
@@ -130,7 +141,7 @@ rights retain the complete ordinary workflow.
 
 ## Invocation overrides
 
-`launch` and `connect` accept the same typed overrides. Precedence is:
+`launch` accepts typed overrides. Precedence is:
 
 1. command-line typed flags (`--repo`, `--ref`, and common direct options);
 2. repeatable validated `--set PATH=VALUE` assignments;

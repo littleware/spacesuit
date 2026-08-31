@@ -7,10 +7,17 @@ or service language for users to maintain.
 
 ## Build the project image
 
-Put operating-system packages, compilers, debuggers, browsers, infrastructure
-clients, and other stable tools in `.devcontainer/Dockerfile`. Extend the
-ordinary published Spacesuit project image so the same Debian 13 slim runtime
-and image contract are used in default-allow and default-deny modes:
+Spacesuit has one two-level environment image model. The published
+`ghcr.io/littleware/spacesuit:latest` image is the project-agnostic base: it
+contains Codex and broadly useful generic utilities such as Git, GitHub CLI,
+SSH, curl, jq, ripgrep, file, diff, patch, and archive tools. It deliberately
+contains no language runtime, compiler, Docker or Kubernetes client, or
+project-specific toolchain.
+
+Put the project's operating-system packages, language runtimes, compilers,
+debuggers, browsers, infrastructure clients, and other stable tools in
+`.devcontainer/Dockerfile` by extending that base. The same Debian 13 slim
+runtime and image contract are used in default-allow and default-deny modes:
 
 ```dockerfile
 FROM ghcr.io/littleware/spacesuit:latest
@@ -18,7 +25,7 @@ FROM ghcr.io/littleware/spacesuit:latest
 USER root
 
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends git ripgrep \
+    && apt-get install --yes --no-install-recommends build-essential cmake \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
@@ -38,9 +45,9 @@ services:
     image: ${SPACESUIT_RESOLVED_IMAGE:-ghcr.io/littleware/spacesuit:latest}
 ```
 
-The fallback after `:-` is the ordinary prebuilt image. With the default
-project configuration, launch inspects it locally and pulls it only when
-missing; it never invokes the Compose build.
+The fallback after `:-` is the project-agnostic base. With
+`container.compose_build` omitted or false, launch inspects that base locally
+and pulls it only when missing; it never invokes the Compose build.
 
 To use the project Dockerfile, opt in once in
 `.devcontainer/spacesuit.yaml`:
@@ -57,10 +64,12 @@ container:
 ```
 
 The first launch builds only when the stable, project-derived local image is
-missing. Later launches reuse it without building. After changing the
-Dockerfile, run `spacesuit launch --rebuild` for one forced rebuild. Spacesuit
-does not hash the Dockerfile or build context and does not perform automatic
-staleness checks; BuildKit owns its ordinary layer cache.
+missing. Every default or named session for that project shares this image;
+session names never create image tags or rebuilds. Later launches reuse it
+without building. After changing the Dockerfile, run `spacesuit launch
+--rebuild` for one forced rebuild. Spacesuit does not hash the Dockerfile or
+build context and does not perform automatic staleness checks; BuildKit owns
+its ordinary layer cache.
 
 ## Use the native Dev Containers path
 

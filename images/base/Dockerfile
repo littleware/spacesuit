@@ -31,7 +31,7 @@ FROM debian:13-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c70
 ARG TARGETARCH
 
 LABEL org.opencontainers.image.source="https://github.com/littleware/spacesuit"
-LABEL org.opencontainers.image.title="Spacesuit project environment"
+LABEL org.opencontainers.image.title="Spacesuit development base"
 LABEL io.github.littleware.spacesuit.contract="1"
 
 RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
@@ -41,7 +41,10 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         bash \
         ca-certificates \
         curl \
+        diffutils \
         dnsutils \
+        file \
+        gh \
         git \
         gzip \
         iproute2 \
@@ -53,11 +56,15 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
         nftables \
         openssh-client \
         openssh-server \
+        patch \
         passwd \
         procps \
         sudo \
         tar \
         tini \
+        unzip \
+        xz-utils \
+        zip \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 developer \
     && useradd --uid 1000 --gid developer --create-home --shell /bin/bash developer \
@@ -149,6 +156,8 @@ COPY --from=helper-builder --chmod=0555 /spacesuit-codex-commit-attribution-hook
 COPY --from=agent-session-builder --chmod=0555 /src/target/release/spacesuit-agent-session /usr/local/bin/spacesuit-agent-session
 
 RUN ln -s /opt/spacesuit/codex-package/bin/codex /usr/local/bin/codex \
+    && ln -s /opt/spacesuit/codex-package/codex-path/rg /usr/local/bin/rg \
+    && git config --system credential.https://github.com.helper '!/usr/bin/gh auth git-credential' \
     && test -x /usr/local/bin/codex \
     && test -x /usr/local/bin/spacesuit-agent-session \
     && test "$(stat --format='%u:%g:%a' /run/spacesuit)" = "0:0:711" \

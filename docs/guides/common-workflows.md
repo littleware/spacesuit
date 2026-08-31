@@ -6,17 +6,18 @@ mode or another copy of the workspace.
 
 ## Official Codex from the native terminal
 
-From an initialized project, run either form:
+From an initialized project, launch and connect in one command:
 
 ```console
-spacesuit
-spacesuit connect
+spacesuit launch --connect
 ```
 
-They are equivalent. Spacesuit creates or reuses the selected environment,
-verifies its image-owned app-server and accepted plan, checks required behavior
-with the installed official native client, then launches the unmodified native
-Codex TUI. Every model-launched tool runs inside the environment.
+Spacesuit creates or reuses the selected environment, verifies its image-owned
+app-server and accepted plan, checks required behavior with the installed
+official native client, then launches the unmodified native Codex TUI. `-c` is
+the short form. Bare `spacesuit` and `spacesuit launch` perform the same launch
+without attaching a client. Every model-launched tool runs inside the
+environment.
 
 ## VS Code beside Codex
 
@@ -50,7 +51,8 @@ authority visible without introducing a named “review profile.”
 
 ## Several revisions in parallel
 
-Use independently named environments for branches, pull requests, or commits.
+Use `spacesuit launch --session NAME` for independently named environments for
+branches, pull requests, or commits. Omit `--session` to select the default.
 Each environment receives its own managed workspace, ports, networks, service
 state, Codex session, and resource ownership. There is no implicit shared
 workspace, credential, session, network, volume, or writer lease.
