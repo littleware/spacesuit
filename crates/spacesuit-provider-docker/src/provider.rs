@@ -7999,8 +7999,7 @@ impl DockerFoundationProvider {
                     &recorded.workspace_id,
                 )
             || recorded.container_name
-                != resource_name(
-                    "environment",
+                != environment_container_name(
                     &recorded.owner_id,
                     &recorded.environment_id,
                     &recorded.workspace_id,
@@ -9072,12 +9071,8 @@ impl ExpectedWorkspace {
             &request.environment_id,
             &workspace_id,
         );
-        let container_name = resource_name(
-            "environment",
-            &request.owner_id,
-            &request.environment_id,
-            &workspace_id,
-        );
+        let container_name =
+            environment_container_name(&request.owner_id, &request.environment_id, &workspace_id);
         let helper_name = resource_name(
             "initializer",
             &request.owner_id,
@@ -10712,13 +10707,27 @@ fn spacesuit_labels(labels: &BTreeMap<String, String>) -> BTreeMap<String, Strin
 }
 
 fn resource_name(kind: &str, owner: &Id, environment: &Id, workspace: &Id) -> String {
+    format!(
+        "spacesuit-{kind}-{}",
+        resource_identity_suffix(owner, environment, workspace)
+    )
+}
+
+fn environment_container_name(owner: &Id, environment: &Id, workspace: &Id) -> String {
+    format!(
+        "spacesuit-{}",
+        resource_identity_suffix(owner, environment, workspace)
+    )
+}
+
+fn resource_identity_suffix(owner: &Id, environment: &Id, workspace: &Id) -> String {
     let digest = Digest::of_json(&json!({
         "owner": owner,
         "environment": environment,
         "workspace": workspace,
     }))
     .expect("typed resource identity is canonical JSON");
-    format!("spacesuit-{kind}-{}", &digest.as_str()[7..31])
+    digest.as_str()[7..31].to_owned()
 }
 
 fn owned_network_subnet(name: &str, attempt: u16) -> String {
@@ -11880,8 +11889,7 @@ fn recorded_proxy_target_matches(
         && resources.private_engine.is_none()
         && workspace_lifecycle_matches(resources, true)
         && resources.container_name
-            == resource_name(
-                "environment",
+            == environment_container_name(
                 &resources.owner_id,
                 &resources.environment_id,
                 &resources.workspace_id,
@@ -13325,6 +13333,16 @@ mod tests {
         assert_eq!(first.owner_id, second.owner_id);
         assert_eq!(first.workspace_id, second.workspace_id);
         assert_ne!(first.environment_id, second.environment_id);
+        let container_suffix = first
+            .container_name
+            .strip_prefix("spacesuit-")
+            .expect("primary container uses the Spacesuit namespace");
+        assert_eq!(container_suffix.len(), 24);
+        assert!(
+            container_suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+        );
         assert_ne!(first.container_name, second.container_name);
         assert_ne!(first.volume_name, second.volume_name);
         assert_ne!(
