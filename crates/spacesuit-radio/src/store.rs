@@ -204,9 +204,9 @@ mod tests {
 
     use super::RadioStateStore;
     use crate::{
-        ActionSource, BoundedText, ControllerLease, ControllerRole, InboundAction,
-        LocalBindingTarget, ProviderConversation, ProviderIdentity, ProviderInboundEnvelope,
-        RadioBinding, RadioCore, RadioId, RadioTimestamp, RemotePrincipal,
+        ActionSource, BoundedText, InboundAction, LocalBindingTarget, ProviderConversation,
+        ProviderIdentity, ProviderInboundEnvelope, RadioBinding, RadioCore, RadioFence, RadioId,
+        RadioTimestamp, RemotePrincipal,
     };
 
     struct TestRoot(PathBuf);
@@ -248,14 +248,14 @@ mod tests {
             LocalBindingTarget {
                 project_id: id("project-1"),
                 environment_id: id("environment-1"),
-                primary_container_id: id("container-1"),
+                environment_generation: 1,
                 stable_app_server_id: id("server-1"),
                 app_server_process_generation: 1,
                 plan_fingerprint: Digest::of_text("plan-1"),
                 driver_compatibility_key: Digest::of_text("driver-1"),
             },
             None,
-            ControllerLease::new(ControllerRole::Radio, 1).unwrap(),
+            RadioFence::new(1).unwrap(),
         )
         .unwrap();
         let mut core = RadioCore::new(binding);

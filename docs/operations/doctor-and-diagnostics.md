@@ -13,7 +13,7 @@ healthier.
 | `spacesuit doctor inspect` | Global, project, or environment | Are the local operations stores usable, and what compatibility facts are recorded for the selected environment? |
 | `spacesuit status` | Environment | What product/backend/image/Codex/session compatibility is recorded for this environment? |
 | `spacesuit policy` | Project or environment | What authority was requested, effective, realized, verified, suppressed, or left as residual risk? |
-| `spacesuit radio status` | Global | Is the opt-in connector, pairing, binding, queue, spool, app-server transport, controller lease, and reconciliation path healthy? |
+| `spacesuit radio status` | Installation | Is the Hub absent, starting, unhealthy, or healthy; and, when healthy, is it enabled or panic-locked and how many bounded routes does it retain? |
 
 All views have typed human and machine renderings. `status --format json`
 returns one closed environment-compatibility report; unavailable facts remain
@@ -72,14 +72,10 @@ provider token, or unredacted host-private path.
 ## Radio health
 
 `spacesuit radio status` is available even when no environment or app-server is
-healthy. It reports redacted user-service and provider connection state,
-pairing/binding health, exact bound environment availability, plan drift,
-app-server backend exec/attach and standard-input/output state, optional Remote
-raw-tunnel and loopback-WebSocket state, fenced controller lease and generation,
-active Slack-or-Remote controller, queue/spool bounds, pending delivery counts,
-native inner-approval and experimental `requestUserInput` capability
-dispositions, pending server-request state, history watermark, last
-reconciliation, and credential availability without values.
+healthy. It reports the Hub container lifecycle and, for a healthy Hub, its
+ready/enabled/panic state plus bounded provider, project, environment, thread,
+attachment, and outbox counts. It does not invent per-environment app-server or
+provider-connection health that the Hub status contract does not expose.
 
 Raw Slack workspace/app/channel/thread/user/file IDs, filenames, message or
 attachment digests, prompts, responses, attachment bytes, bearer URLs, and

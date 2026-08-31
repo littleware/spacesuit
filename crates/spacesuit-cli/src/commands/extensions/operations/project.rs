@@ -7,6 +7,7 @@ use serde_json::json;
 use spacesuit_core::{
     backend::ProviderFailure,
     configuration::{ConfigurationDocument, Digest},
+    environment::EnvironmentInstanceId,
     host_control::{
         HostControlError, Id, Journal, JournalEvent, ProviderDisposition, TerminalDisposition,
     },
@@ -53,7 +54,11 @@ pub struct ListCommand {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ListedEnvironment {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    environment_instance: Option<EnvironmentInstanceId>,
     environment_id: Id,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    environment_generation: Option<u64>,
     lifecycle: LifecycleState,
     updated_at: String,
 }
@@ -104,8 +109,19 @@ impl ListCommand {
                             "listed environment state disappeared during inspection",
                         )
                     })?;
+                let record = if state.lifecycle == LifecycleState::Absent {
+                    None
+                } else {
+                    Some(load_docker_operation_record(&store, &state)?)
+                };
                 environments.push(ListedEnvironment {
+                    environment_instance: record
+                        .as_ref()
+                        .map(|record| record.environment_instance_id().clone()),
                     environment_id,
+                    environment_generation: record
+                        .as_ref()
+                        .map(DockerOperationRecord::environment_generation),
                     lifecycle: state.lifecycle,
                     updated_at: state.updated_at,
                 });
@@ -129,12 +145,24 @@ impl ListCommand {
                 for project in report.projects {
                     println!("project {}", project.project_id);
                     for environment in project.environments {
-                        println!(
-                            "  environment {} lifecycle={:?} updated={}",
-                            environment.environment_id,
-                            environment.lifecycle,
-                            environment.updated_at
-                        );
+                        if let (Some(instance), Some(generation)) = (
+                            environment.environment_instance,
+                            environment.environment_generation,
+                        ) {
+                            println!(
+                                "  environment {instance} id={} generation={generation} lifecycle={:?} updated={}",
+                                environment.environment_id,
+                                environment.lifecycle,
+                                environment.updated_at
+                            );
+                        } else {
+                            println!(
+                                "  environment id={} lifecycle={:?} updated={}",
+                                environment.environment_id,
+                                environment.lifecycle,
+                                environment.updated_at
+                            );
+                        }
                     }
                 }
             }
@@ -155,6 +183,13 @@ struct EnvironmentSelection {
     project: Option<String>,
     #[arg(long)]
     environment: Option<String>,
+    /// Select the stable project-local instance name instead of a derived environment ID.
+    #[arg(
+        long = "environment-instance",
+        value_name = "INSTANCE",
+        conflicts_with = "environment"
+    )]
+    environment_instance: Option<EnvironmentInstanceId>,
 }
 
 #[derive(Clone, Debug, Args)]
@@ -199,13 +234,17 @@ impl StopCommand {
         persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Stopped)?;
         match self.format {
             OperationFormat::Human => println!(
-                "environment {} stopped; durable workspace and Codex session retained",
-                state.environment_id
+                "environment {} id={} generation={} stopped; durable workspace and Codex session retained",
+                record.environment_instance_id(),
+                state.environment_id,
+                record.environment_generation(),
             ),
             OperationFormat::Json => print_json(&json!({
                 "schema": "spacesuit.stop/v1",
                 "projectId": state.project_id,
+                "environmentInstance": record.environment_instance_id(),
                 "environmentId": state.environment_id,
+                "environmentGeneration": record.environment_generation(),
                 "lifecycle": "stopped",
             })),
         }
@@ -476,6 +515,26 @@ fn selected_environment(
         .map_err(Into::into);
     }
     let (store, matches) = states_matching_configuration(&selection.config, &selection.project)?;
+    if let Some(instance) = &selection.environment_instance {
+        let mut selected = None;
+        for state in &matches {
+            let record = load_docker_operation_record(&store, state)?;
+            if record.environment_instance_id() == instance
+                && selected.replace(state.clone()).is_some()
+            {
+                return Err(HostControlError::provider_contract_mismatch().into());
+            }
+        }
+        return selected.map_or_else(
+            || {
+                Err(HostControlError::invalid(
+                    "no recorded environment matches the selected environment instance",
+                )
+                .into())
+            },
+            |state| Ok((store, state)),
+        );
+    }
     match matches.as_slice() {
         [only] => Ok((store, only.clone())),
         [] => Err(HostControlError::invalid(
@@ -618,6 +677,21 @@ mod tests {
     fn ordinary_project_operations_are_registered_without_token_arguments() {
         assert!(Cli::try_parse_from(["spacesuit", "list"]).is_ok());
         assert!(Cli::try_parse_from(["spacesuit", "stop"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["spacesuit", "stop", "--environment-instance", "review-2"])
+                .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "spacesuit",
+                "stop",
+                "--environment",
+                "environment-1",
+                "--environment-instance",
+                "review-2"
+            ])
+            .is_err()
+        );
         assert!(Cli::try_parse_from(["spacesuit", "sync"]).is_ok());
         assert!(Cli::try_parse_from(["spacesuit", "auth", "status"]).is_ok());
         assert!(Cli::try_parse_from(["spacesuit", "auth", "refresh"]).is_ok());

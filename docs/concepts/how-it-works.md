@@ -131,11 +131,13 @@ These surfaces do not copy files among themselves. They operate on the same
 managed filesystem, so editor changes, Codex changes, the Git index, tools,
 services, and tests are immediately consistent.
 
-Slack and official Codex Remote can also continue the same app-server thread.
-The host controller records the provider-thread mapping and serializes active
-turns, pending app-server requests, steering, interruption, and cancellation
-through one fenced controller lease. Handoff occurs only while quiescent and
-changes the active control surface, not the Codex conversation or workspace.
+Slack and official Codex clients can also continue the same app-server thread.
+The Radio Hub records the provider-thread attachment and fences Radio turns,
+steering, interruption, and cancellation. For a cross-client handoff, the
+owner disconnects the prior official client and Spacesuit verifies the exact
+thread is quiescent before the receiving surface resumes it on the same
+app-server process. V1 does not exclude concurrent official clients; concurrent
+cross-client control is unsupported.
 
 ## Policy and proof
 

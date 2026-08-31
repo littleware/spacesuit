@@ -1,0 +1,98 @@
+name: spacesuit-system
+
+services:
+  radio-hub:
+    container_name: spacesuit-radio-hub
+    image: ${SPACESUIT_RADIO_HUB_IMAGE:-ghcr.io/littleware/spacesuit-radio-hub:latest}
+    labels:
+      dev.spacesuit.system-role: radio-hub
+      dev.spacesuit.system-contract: "1"
+    restart: unless-stopped
+    read_only: true
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /run:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=10001,gid=10001
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=10001,gid=10001
+    volumes:
+      - radio-hub-state:/var/lib/spacesuit/state
+      - radio-hub-secrets:/var/lib/spacesuit/secrets
+      - runtime-controller-control:/run/spacesuit/runtime-controller:ro
+    networks:
+      - radio-system
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/spacesuit-radio-hub
+        - health
+        - --socket
+        - /run/spacesuit-radio-hub.sock
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  runtime-controller:
+    profiles:
+      - remote-lifecycle
+    container_name: spacesuit-runtime-controller
+    image: ${SPACESUIT_RUNTIME_CONTROLLER_IMAGE:-ghcr.io/littleware/spacesuit-runtime-controller:latest}
+    restart: unless-stopped
+    read_only: true
+    network_mode: none
+    user: "0:0"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DOCKER_HOST: unix:///var/run/docker.sock
+    command:
+      - serve
+      - --runtime-id
+      - ${SPACESUIT_RUNTIME_ID:-local-runtime}
+      - --product
+      - ${SPACESUIT_DOCKER_PRODUCT:-docker-desktop}
+      - --context
+      - ${SPACESUIT_DOCKER_CONTEXT:-default}
+      - --endpoint-kind
+      - ${SPACESUIT_DOCKER_ENDPOINT_KIND:-unix-socket}
+      - --max-environments
+      - ${SPACESUIT_MAX_ENVIRONMENTS:-32}
+      - --max-running-environments
+      - ${SPACESUIT_MAX_RUNNING_ENVIRONMENTS:-16}
+    tmpfs:
+      - /run/spacesuit-runtime-controller-admin:rw,noexec,nosuid,nodev,size=1m,mode=0700
+      - /tmp:rw,noexec,nosuid,nodev,size=8m,mode=0700
+    volumes:
+      - type: bind
+        source: ${SPACESUIT_ENGINE_SOCKET:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+      - runtime-controller-state:/var/lib/spacesuit/runtime-controller
+      - runtime-controller-control:/run/spacesuit/runtime-controller
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/spacesuit-runtime-controller
+        - health
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  radio-hub-state:
+    name: spacesuit-radio-hub-state
+  radio-hub-secrets:
+    name: spacesuit-radio-hub-secrets
+  runtime-controller-state:
+    name: spacesuit-runtime-controller-state
+  runtime-controller-control:
+    name: spacesuit-runtime-controller-control
+
+networks:
+  radio-system:
+    name: spacesuit-radio-system

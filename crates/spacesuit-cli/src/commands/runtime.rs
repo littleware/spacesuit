@@ -25,18 +25,17 @@ use spacesuit_core::{
         GpuFunctionConfiguration, GpuSelectionConfiguration, GpuVendorConfiguration,
         ObservationConsistency, ObservationSupport, OperationalSelector, PolicyReport,
         ProviderKind, RealizedState, RuntimeHostNamespace, RuntimeSeccompConfiguration,
-        RuntimeUserNamespaceConfiguration, StatuslineConfiguration, VerifiedState,
-        compile_resolved_plan,
+        RuntimeUserNamespaceConfiguration, VerifiedState, compile_resolved_plan,
     },
-    environment::{Platform, prepare_environment},
+    environment::{EnvironmentInstanceId, Platform, prepare_environment_instance},
     host_control::{
         AdmissionSupervisor, HostControlError, HostControlErrorCode, Id, Journal, JournalEvent,
-        OwnershipProof, ProviderDisposition, TerminalDisposition, WorkloadGate,
+        ProviderDisposition, TerminalDisposition, WorkloadGate,
     },
     network_control::{
         GovernedOrigin, HostPolicyServices, NetworkCompilationInputs, NetworkId, NetworkProvider,
-        OriginClass, RemoteAppServerTransport, Timestamp as NetworkTimestamp,
-        compile_network_control, resolve_active_codex_egress,
+        OriginClass, PrivateControlIngress, RemoteAppServerTransport,
+        Timestamp as NetworkTimestamp, compile_network_control, resolve_active_codex_egress,
     },
     operations::{
         BackendCompatibility, CodexCompatibility, CompatibilityVerdict, ContractRecordReference,
@@ -76,7 +75,6 @@ use zeroize::Zeroizing;
 
 use super::{CommandError, codex_update};
 
-const CONFIGURATION_PATH: &str = ".devcontainer/spacesuit.yaml";
 const DEVCONTAINER_COMPOSE_PATH: &str = ".devcontainer/spacesuit.compose.yaml";
 const PRIVATE_ENGINE_IMAGE: &str = "docker.io/library/docker@sha256:5fd70e50e710078a3c8c3eaa96c0e788740ee71934f48efce17573a47db7cf4b";
 const PRIVATE_ENGINE_STORAGE_DRIVER: &str = "overlayfs";
@@ -88,9 +86,6 @@ pub(crate) struct ActiveDockerEnvironment {
     journal: Journal,
     store: OperationsStore,
     state: EnvironmentStateRecord,
-    host_architecture: DockerHostArchitecture,
-    radio_enabled: bool,
-    radio_slack_statusline: Option<StatuslineConfiguration>,
     codex_auto_update: bool,
     codex_update_checked: bool,
     codex_update_result: Option<CodexUpdateResult>,
@@ -122,6 +117,10 @@ pub(crate) enum CodexUpdateDisposition {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DockerOperationRecord {
     contract_version: String,
+    #[serde(default)]
+    environment_instance_id: EnvironmentInstanceId,
+    #[serde(default = "initial_environment_generation")]
+    environment_generation: u64,
     configuration_digest: Digest,
     plan_fingerprint: Digest,
     target: DockerTarget,
@@ -134,6 +133,8 @@ pub(crate) struct DockerOperationRecord {
 
 impl DockerOperationRecord {
     fn new(
+        environment_instance_id: EnvironmentInstanceId,
+        environment_generation: u64,
         configuration_digest: Digest,
         plan_fingerprint: Digest,
         target: DockerTarget,
@@ -142,6 +143,8 @@ impl DockerOperationRecord {
     ) -> Result<Self, HostControlError> {
         let record = Self {
             contract_version: "1.0.0".to_owned(),
+            environment_instance_id,
+            environment_generation,
             configuration_digest,
             plan_fingerprint,
             target,
@@ -155,6 +158,7 @@ impl DockerOperationRecord {
 
     fn validate(&self) -> Result<(), HostControlError> {
         if self.contract_version != "1.0.0"
+            || self.environment_generation == 0
             || self.target.fingerprint() != &self.resources.target_fingerprint
             || self.resources.owner_id != self.resources.container_ownership.owner_id
             || self.resources.creation_nonce != self.resources.container_ownership.creation_nonce
@@ -177,6 +181,16 @@ impl DockerOperationRecord {
     #[must_use]
     pub(crate) fn target(&self) -> &DockerTarget {
         &self.target
+    }
+
+    #[must_use]
+    pub(crate) fn environment_instance_id(&self) -> &EnvironmentInstanceId {
+        &self.environment_instance_id
+    }
+
+    #[must_use]
+    pub(crate) const fn environment_generation(&self) -> u64 {
+        self.environment_generation
     }
 
     #[must_use]
@@ -233,8 +247,6 @@ impl DockerOperationRecord {
         self.codex_runtime.as_ref()
     }
 }
-
-pub(crate) type AcceptedCodexRuntime = CodexRuntimeIdentity;
 
 struct NativeConfiguredSecretManager<'a> {
     configuration: &'a ConfigurationDocument,
@@ -889,6 +901,21 @@ impl ActiveDockerEnvironment {
         self.codex_update_result.as_ref()
     }
 
+    #[must_use]
+    pub fn environment_instance_id(&self) -> &EnvironmentInstanceId {
+        self.operation_record.environment_instance_id()
+    }
+
+    #[must_use]
+    pub const fn environment_generation(&self) -> u64 {
+        self.operation_record.environment_generation()
+    }
+
+    #[must_use]
+    pub fn plan_fingerprint(&self) -> &Digest {
+        self.operation_record.plan_fingerprint()
+    }
+
     fn inspect_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
         let intent = Digest::of_json(&json!({
             "kind": "inspect-image-codex",
@@ -1157,36 +1184,25 @@ impl ActiveDockerEnvironment {
         process: &AppServerProcess,
         authorized_public_key: &[u8],
     ) -> Result<DockerDesktopSshReady, CommandError> {
+        self.start_environment_ssh(process, authorized_public_key, None)
+    }
+
+    /// Start the environment's one SSH transport for official clients and,
+    /// when Radio is enabled, the Hub's separately restricted session key.
+    pub fn start_environment_ssh(
+        &mut self,
+        process: &AppServerProcess,
+        desktop_authorized_public_key: &[u8],
+        radio_session: Option<(&[u8], u64)>,
+    ) -> Result<DockerDesktopSshReady, CommandError> {
         self.provider
-            .start_desktop_ssh(&self.resources, process, authorized_public_key)
+            .start_environment_ssh(
+                &self.resources,
+                process,
+                desktop_authorized_public_key,
+                radio_session,
+            )
             .map_err(provider_failure)
-    }
-
-    #[must_use]
-    pub const fn project_id(&self) -> &Id {
-        &self.state.project_id
-    }
-
-    pub fn plan_fingerprint(&self) -> Result<&Digest, CommandError> {
-        self.state
-            .plan_fingerprint
-            .as_ref()
-            .ok_or_else(|| HostControlError::provider_contract_mismatch().into())
-    }
-
-    #[must_use]
-    pub const fn host_architecture(&self) -> DockerHostArchitecture {
-        self.host_architecture
-    }
-
-    #[must_use]
-    pub const fn radio_enabled(&self) -> bool {
-        self.radio_enabled
-    }
-
-    #[must_use]
-    pub fn radio_slack_statusline(&self) -> Option<&StatuslineConfiguration> {
-        self.radio_slack_statusline.as_ref()
     }
 }
 
@@ -1226,29 +1242,28 @@ fn app_server_generation_from_operation_id(operation_id: &Id) -> Option<u64> {
         .filter(|generation| *generation > 0)
 }
 
-pub(crate) fn activate_persistent() -> Result<ActiveDockerEnvironment, CommandError> {
-    let project_root = std::env::current_dir()
-        .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
-    activate_for_project(&project_root)
-}
-
-fn activate_for_project(project_root: &Path) -> Result<ActiveDockerEnvironment, CommandError> {
-    let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
-    activate_for_project_with_configuration(project_root, configuration, false)
-}
-
-pub(crate) fn activate_persistent_for_project_with_configuration(
+pub(crate) fn activate_persistent_for_project_instance_with_configuration(
     project_root: &Path,
     configuration: ConfigurationDocument,
+    environment_instance: &EnvironmentInstanceId,
     rebuild: bool,
+    private_control_ingress: Option<PrivateControlIngress>,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
-    activate_for_project_with_configuration(project_root, configuration, rebuild)
+    activate_for_project_with_configuration(
+        project_root,
+        configuration,
+        environment_instance,
+        rebuild,
+        private_control_ingress,
+    )
 }
 
 fn activate_for_project_with_configuration(
     project_root: &Path,
     configuration: ConfigurationDocument,
+    environment_instance: &EnvironmentInstanceId,
     rebuild: bool,
+    private_control_ingress: Option<PrivateControlIngress>,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
     let strong_network_control = configuration.network_control_enabled();
     let codex_auto_update = configuration.codex_auto_update_enabled();
@@ -1278,8 +1293,6 @@ fn activate_for_project_with_configuration(
         .iter()
         .map(PreparedGitContext::resolution)
         .collect::<Vec<_>>();
-    let radio_enabled = configuration.radio_enabled();
-    let radio_slack_statusline = configuration.radio_slack_statusline();
     let mut provider = DockerFoundationProvider::new(target.clone());
     let (discovery, observed_at) = discover(&mut provider, &target)?;
     let valid_until = (observed_at + SignedDuration::from_mins(5)).to_string();
@@ -1385,18 +1398,12 @@ fn activate_for_project_with_configuration(
         )
         .into());
     }
-    let environment = prepare_environment(&configuration, &plan)?;
+    let environment = prepare_environment_instance(&configuration, &plan, environment_instance)?;
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
     let store = OperationsStore::for_current_user()?;
     let prior_state = store.read_environment(&owner_id, &environment_id)?;
     let prior_operation_record = prior_docker_operation_record(&store, prior_state.as_ref())?;
-    let prior_replaceable_compute = prior_replaceable_compute_ownership(
-        prior_state.as_ref(),
-        &owner_id,
-        &environment_id,
-        &target,
-    );
     let creation_nonce = creation_nonce(
         &owner_id,
         &environment_id,
@@ -1465,6 +1472,7 @@ fn activate_for_project_with_configuration(
                 codex_egress,
                 remote_transport:
                     RemoteAppServerTransport::AuthenticatedHostLoopbackRelayToInContainerLoopback,
+                private_control_ingress: private_control_ingress.clone(),
             },
         )?;
         let services = HostPolicyServices::start(&plans.policy)?;
@@ -1486,16 +1494,15 @@ fn activate_for_project_with_configuration(
     if let Some(resources) = environment.resources() {
         ensure = ensure.with_runtime_resources(resources.clone())?;
     }
-    if let Some(ownership) = prior_replaceable_compute {
-        ensure = ensure.with_prior_replaceable_compute_ownership(ownership);
-    }
     if !strong_network_control {
         ensure = ensure.with_unrestricted_network();
+    }
+    if !strong_network_control && let Some(route) = private_control_ingress.clone() {
+        ensure = ensure.with_private_control_ingress(route)?;
     }
     ensure = ensure.with_runtime_security(runtime_security)?;
     ensure = ensure.with_gpus(configured_gpus(&configuration)?)?;
     ensure = configure_engine_authority(ensure, &configuration, &target, private_engine_plan)?;
-
     let mut journal = store.open_or_create_journal(&owner_id, &environment_id)?;
     let ensure_intent = Digest::of_json(&json!({
         "kind": "ensure-workspace",
@@ -1607,8 +1614,7 @@ fn activate_for_project_with_configuration(
         .as_ref()
         .filter(|record| {
             record.target == target
-                && record.resources.container_ownership.resource_id
-                    == resources.container_ownership.resource_id
+                && compute_instance_was_reused(&record.resources, &resources)
                 && record.resources.image.digest() == resources.image.digest()
         })
         .and_then(|record| record.codex_runtime.clone());
@@ -1620,7 +1626,11 @@ fn activate_for_project_with_configuration(
                 .as_ref()
                 .is_some_and(|runtime| compatibility_matches_runtime(compatibility, runtime))
         });
+    let environment_generation =
+        local_environment_generation(prior_operation_record.as_ref(), &resources)?;
     let mut operation_record = DockerOperationRecord::new(
+        environment.instance_id().clone(),
+        environment_generation,
         configuration.configuration_digest().clone(),
         plan.fingerprint().clone(),
         target,
@@ -1649,9 +1659,6 @@ fn activate_for_project_with_configuration(
         journal,
         store,
         state,
-        host_architecture: discovery.runtime.host_architecture,
-        radio_enabled,
-        radio_slack_statusline,
         codex_auto_update,
         codex_update_checked: false,
         codex_update_result: None,
@@ -1699,203 +1706,6 @@ fn compose_default_image_reference(project_root: &Path) -> Result<String, HostCo
 
 fn compose_project_image_reference(environment_id: &str) -> String {
     format!("spacesuit-project:{environment_id}")
-}
-
-/// Reopen the exact accepted environment for a Radio service restart.
-/// Recompiling here would create a new plan from fresh provider observations;
-/// a changed plan requires an explicit local rebind instead.
-pub(crate) fn restore_accepted_radio_environment(
-    expected_project_id: &str,
-    expected_environment_id: &str,
-    expected_primary_container_id: &str,
-    expected_plan_fingerprint: &Digest,
-) -> Result<(ActiveDockerEnvironment, AcceptedCodexRuntime), CommandError> {
-    let project_root = std::env::current_dir()
-        .map_err(|_| HostControlError::invalid("the native host workspace is unavailable"))?;
-    let configuration = ConfigurationDocument::from_path(project_root.join(CONFIGURATION_PATH))?;
-    let codex_auto_update = configuration.codex_auto_update_enabled();
-    let radio_slack_statusline = configuration.radio_slack_statusline();
-    if !configuration.radio_enabled() {
-        return Err(
-            HostControlError::invalid("the accepted environment no longer enables Radio").into(),
-        );
-    }
-    let owner_id = Id::new(configuration.project_id())?;
-    let environment_id = Id::new(expected_environment_id)?;
-    if owner_id.as_str() != expected_project_id {
-        return Err(
-            HostControlError::invalid("the accepted Radio project identity has changed").into(),
-        );
-    }
-
-    let target = selected_target(&configuration)?;
-    let store = OperationsStore::for_current_user()?;
-    let state = store
-        .read_environment(&owner_id, &environment_id)?
-        .ok_or_else(|| {
-            HostControlError::invalid("the accepted Radio environment is unavailable")
-        })?;
-    let operation_record = load_docker_operation_record(&store, &state)?;
-    if state.lifecycle != LifecycleState::Ready
-        || state.plan_fingerprint.as_ref() != Some(expected_plan_fingerprint)
-        || operation_record.configuration_digest != *configuration.configuration_digest()
-        || operation_record.plan_fingerprint != *expected_plan_fingerprint
-        || operation_record.target != target
-        || operation_record
-            .resources
-            .container_ownership
-            .resource_id
-            .as_str()
-            != expected_primary_container_id
-        || !operation_record.resources.running
-    {
-        return Err(HostControlError::invalid(
-            "the accepted Radio environment or plan has changed",
-        )
-        .into());
-    }
-
-    let mut provider = DockerFoundationProvider::new(target.clone());
-    let (discovery, _) = discover(&mut provider, &target)?;
-    let discovery_digest = Digest::of_json(
-        &serde_json::to_value(&discovery)
-            .expect("a typed Docker discovery result always serializes"),
-    )?;
-    let backend = state.backend.as_ref().ok_or_else(|| {
-        HostControlError::invalid("the accepted Radio backend record is unavailable")
-    })?;
-    let runtime_name = match discovery.runtime.product {
-        DockerProduct::DockerDesktop => "docker-desktop",
-        DockerProduct::OrbStack => "orbstack",
-    };
-    if backend.verdict != CompatibilityVerdict::Compatible
-        || backend.runtime_name.as_str() != runtime_name
-        || backend.runtime_version != discovery.runtime.version
-        || backend.target_fingerprint != *target.fingerprint()
-        || backend.evidence.record_digest != discovery_digest
-    {
-        return Err(
-            HostControlError::invalid("the accepted Radio backend facts have changed").into(),
-        );
-    }
-
-    let accepted_codex = operation_record.codex_runtime().cloned().ok_or_else(|| {
-        HostControlError::invalid("the accepted Radio Codex runtime is unavailable")
-    })?;
-
-    if configuration.network_control_enabled() {
-        drop(provider);
-        let mut active =
-            activate_for_project_with_configuration(&project_root, configuration, false)?;
-        let exact_environment = active.project_id().as_str() == expected_project_id
-            && active.resources.environment_id.as_str() == expected_environment_id
-            && active.resources.container_ownership.resource_id.as_str()
-                == expected_primary_container_id
-            && active.plan_fingerprint()? == expected_plan_fingerprint
-            && active.resources.running;
-        if !exact_environment {
-            return Err(HostControlError::invalid(
-                "the accepted Radio environment or plan has changed",
-            )
-            .into());
-        }
-        let observed_codex = active.activate_codex_runtime()?;
-        if observed_codex != accepted_codex {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        }
-        return Ok((active, accepted_codex));
-    }
-
-    let mut journal = store.open_or_create_journal(&owner_id, &environment_id)?;
-    let inspect_intent = Digest::of_json(&json!({
-        "kind": "restore-radio-environment",
-        "plan": expected_plan_fingerprint,
-        "resources": &operation_record.resources,
-    }))?;
-    let response = invoke_foundation(
-        &mut provider,
-        &mut journal,
-        &format!(
-            "restore-radio-environment-{}",
-            &expected_plan_fingerprint.as_str()[7..31]
-        ),
-        inspect_intent,
-        DockerFoundationRequest::Inspect(operation_record.resources.clone()),
-    )?;
-    if workspace_response(response)? != operation_record.resources {
-        return Err(HostControlError::provider_contract_mismatch().into());
-    }
-    let inspect_codex_intent = Digest::of_json(&json!({
-        "kind": "restore-radio-image-codex",
-        "runtime": &accepted_codex,
-    }))?;
-    let response = invoke_foundation(
-        &mut provider,
-        &mut journal,
-        &format!(
-            "restore-radio-image-codex-{}",
-            &expected_plan_fingerprint.as_str()[7..31]
-        ),
-        inspect_codex_intent,
-        DockerFoundationRequest::InspectCodex(operation_record.resources.clone()),
-    )?;
-    match response.payload {
-        DockerFoundationResponse::CodexRuntime(runtime) if runtime == accepted_codex => {}
-        _ => return Err(HostControlError::provider_contract_mismatch().into()),
-    }
-
-    let active = ActiveDockerEnvironment {
-        provider,
-        resources: operation_record.resources.clone(),
-        journal,
-        store,
-        state,
-        host_architecture: discovery.runtime.host_architecture,
-        radio_enabled: true,
-        radio_slack_statusline,
-        codex_auto_update,
-        codex_update_checked: false,
-        codex_update_result: None,
-        authentication: None,
-        _network_services: None,
-        _network_admission: None,
-        operation_record,
-    };
-    Ok((active, accepted_codex))
-}
-
-fn prior_replaceable_compute_ownership(
-    state: Option<&EnvironmentStateRecord>,
-    owner_id: &Id,
-    environment_id: &Id,
-    target: &DockerTarget,
-) -> Option<OwnershipProof> {
-    let state = state?;
-    let backend = state.backend.as_ref()?;
-    if &state.project_id != owner_id
-        || &state.environment_id != environment_id
-        || state.session.is_some()
-        || !matches!(
-            state.lifecycle,
-            LifecycleState::Ready | LifecycleState::Stopped
-        )
-        || backend.provider != "docker"
-        || backend.target_fingerprint != *target.fingerprint()
-    {
-        return None;
-    }
-
-    let mut primary = state.resources.iter().filter(|resource| {
-        resource.resource_kind.as_str() == "primary-container"
-            && resource.durability.scope == DurabilityScope::Compute
-            && resource.durability.disposition == DurabilityDisposition::Replaceable
-            && resource.observed_ownership.as_ref() == Some(&resource.recorded_ownership)
-    });
-    let ownership = primary.next()?.recorded_ownership.clone();
-    if primary.next().is_some() || &ownership.owner_id != owner_id {
-        return None;
-    }
-    Some(ownership)
 }
 
 fn creation_nonce(
@@ -2528,6 +2338,57 @@ fn private_engine_mechanism(
 }
 
 fn selected_target(_configuration: &ConfigurationDocument) -> Result<DockerTarget, CommandError> {
+    selected_docker_target()
+}
+
+fn compute_instance_was_reused(previous: &DockerResourceSet, current: &DockerResourceSet) -> bool {
+    previous.compute_instance_id.is_some()
+        && previous.compute_instance_id == current.compute_instance_id
+}
+
+fn local_environment_generation(
+    previous: Option<&DockerOperationRecord>,
+    current: &DockerResourceSet,
+) -> Result<u64, CommandError> {
+    next_local_environment_generation(
+        previous.map(|record| {
+            (
+                record.environment_generation(),
+                record.resources().compute_instance_id.as_ref(),
+            )
+        }),
+        current.compute_instance_id.as_ref(),
+    )
+    .map_err(Into::into)
+}
+
+fn next_local_environment_generation(
+    previous: Option<(u64, Option<&Id>)>,
+    current_compute_instance: Option<&Id>,
+) -> Result<u64, HostControlError> {
+    let current_compute_instance =
+        current_compute_instance.ok_or_else(HostControlError::provider_contract_mismatch)?;
+    let Some((previous_generation, previous_compute_instance)) = previous else {
+        return Ok(1);
+    };
+    if previous_generation == 0 {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    let previous_compute_instance =
+        previous_compute_instance.ok_or_else(HostControlError::provider_contract_mismatch)?;
+    if previous_compute_instance == current_compute_instance {
+        return Ok(previous_generation);
+    }
+    previous_generation
+        .checked_add(1)
+        .ok_or_else(|| HostControlError::invalid("environment generation is exhausted"))
+}
+
+const fn initial_environment_generation() -> u64 {
+    1
+}
+
+pub(crate) fn selected_docker_target() -> Result<DockerTarget, CommandError> {
     let context = std::env::var("DOCKER_CONTEXT")
         .ok()
         .filter(|context| !context.trim().is_empty())
@@ -2939,8 +2800,8 @@ mod tests {
     use super::{
         HostGitAuthentication, JournalEvent, ProviderDisposition, TerminalDisposition,
         app_server_generation_from_operation_id, backend_observations, creation_nonce,
-        docker_cleanup_scopes, fetch_git_context, prepare_git_context_checkout,
-        resolve_git_context_commit, ssh_remote_authority_text,
+        docker_cleanup_scopes, fetch_git_context, next_local_environment_generation,
+        prepare_git_context_checkout, resolve_git_context_commit, ssh_remote_authority_text,
         successful_app_server_generation_from_events,
     };
     use serde_json::json;
@@ -3000,6 +2861,32 @@ mod tests {
             disposition,
             receipt_digest: Some(Digest::of_text(operation_id)),
         }
+    }
+
+    #[test]
+    fn environment_generation_advances_only_for_compute_replacement() {
+        let first_compute = Id::new("compute-1").unwrap();
+        let replacement_compute = Id::new("compute-2").unwrap();
+        assert_eq!(
+            next_local_environment_generation(None, Some(&first_compute)).unwrap(),
+            1
+        );
+        assert_eq!(
+            next_local_environment_generation(
+                Some((4, Some(&first_compute))),
+                Some(&first_compute)
+            )
+            .unwrap(),
+            4
+        );
+        assert_eq!(
+            next_local_environment_generation(
+                Some((4, Some(&first_compute))),
+                Some(&replacement_compute)
+            )
+            .unwrap(),
+            5
+        );
     }
 
     #[test]

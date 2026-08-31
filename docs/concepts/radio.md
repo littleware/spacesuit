@@ -10,21 +10,22 @@ Spacesuit-hosted cloud service.
 <div align="center">
   <picture>
     <source media="(max-width: 800px)" srcset="../assets/spacesuit-radio-vertical.svg">
-    <img src="../assets/spacesuit-radio.svg" width="1200" alt="Spacesuit Radio topology: the trusted host opens outbound WSS and HTTPS connections to Slack cloud, then its native Rust controller reaches the one official Codex app-server inside the project environment through standard input and output with no listener">
+    <img src="../assets/spacesuit-radio.svg" width="1200" alt="Spacesuit Radio topology: the installation-scoped Hub opens outbound WSS and HTTPS connections to Slack and reaches registered project environments through private authenticated sessions">
   </picture>
 </div>
 
 The owner creates a workspace-local Slack app from the supplied manifest and
-configures its two tokens in `.devcontainer/spacesuit.yaml` as literals or recommended
-`env://`/`op://` references. Local `radio enable` resolves them without a token
-prompt, redacts them before plan construction, and stores them in the
-operating-system credential store. The host controller maintains the outbound
-Socket Mode and Web API connections, authenticates the
-exact Slack identity and bound thread, orders work, and persists bounded
-delivery state.
+configures its two tokens in `.devcontainer/spacesuit.yaml` as literals or
+recommended `env://`/`op://` references. Local `radio enable` resolves them
+without a token prompt and installs them in Hub-only secret storage. The owner
+registers the immutable Slack installation and one or more project channels by
+ID. The Hub maintains the outbound Socket Mode and Web API connections,
+authenticates each registered route, orders work, and persists bounded delivery
+state.
 
-The native Rust controller drives the accepted official Codex app-server
-directly to start or resume turns, stream progress, steer, and interrupt. It
+The Hub controller drives the accepted official Codex app-server through the
+generation-fenced private environment session registered by `spacesuit launch`
+to start or resume turns, stream progress, steer, and interrupt. It
 represents required native inner approvals only inside the frozen outer plan.
 It represents experimental `requestUserInput` questions only when the exact
 pinned release advertises them and their G1R fixtures pass. With official Codex
@@ -34,16 +35,18 @@ controller-owned backend raw tunnel exposes its WebSocket only on host loopback
 without a container port publication or general forwarding path. The app-server
 and every model-launched tool remain inside the selected environment.
 
-## One binding, one line of authority
+## Registered routes, one line of authority
 
-V1 binds one allowlisted owner, one workspace-local Slack app, one private
-non-Slack-Connect channel, one bot-created root thread, one project, and one
-selected environment. The canonical app-server thread reference is recorded
-after the first successful turn. One fenced local lease and controller
-generation prevent overlapping writers across Slack and official Codex Remote.
+One registered Slack installation may serve multiple projects. Each project
+route names one private non-Slack-Connect channel, its authorized Slack user
+IDs, and an optional default running environment. Each authorized top-level
+message is durably attached to one Codex thread; replies resolve that attachment
+automatically. A fenced Radio generation rejects replayed or stale Radio
+mutations. Official clients remain upstream-owned and are not enumerated,
+evicted, or locked out by Radio.
 
 The app-server thread is the source of truth for the Codex conversation. The
-durable host Radio state and controller journal are the source of truth for
+durable Hub Radio state and controller journal are the source of truth for
 accepted commands, ordering, authorization, delivery, and handoff. The
 encrypted spool holds bounded in-flight content under hard retention limits;
 it is not a transcript. The Slack thread is a provider projection and input
@@ -52,14 +55,15 @@ work; reactions and messages from other users or bots never become commands.
 
 ## Conversation and control
 
-An ordinary owner message in the bound thread starts or resumes a Codex turn.
+An authorized top-level message in a registered project channel starts a new
+Codex thread; an ordinary reply resumes that exact thread.
 If a turn is already running, the message queues as the next turn unless the
 owner explicitly selects the steer action. Fixed controller-authored Steer and
 Interrupt controls target the exact active turn; Steer opens a bounded text
-modal and Interrupt accepts no caller text. The host controller renders native
+modal and Interrupt accepts no caller text. The Hub controller renders native
 inner approvals as signed Block Kit actions and G1R-accepted experimental
 `requestUserInput` questions as signed modals. Each single-use correlation is
-bound to the owner, thread, turn, request, controller generation, expiry, and
+bound to the owner, thread, turn, request, Radio mutation generation, expiry, and
 frozen outer plan. Ordinary text remains a prompt or follow-up and never
 approves anything. Model-authored markup never creates a control.
 
@@ -79,13 +83,14 @@ Malformed controls are rejected visibly. Attachments on a control message are
 also rejected rather than ignored or reinterpreted. Model-authored text cannot
 create Slack controls, buttons, mentions, or rich-action payloads.
 
-The owner may hand control to official Codex Remote and later return to Slack.
-Both surfaces resume the same app-server thread. Status shows the current
-active controller. Handoff requires no active turn or pending app-server
-request, persists the journal boundary, then advances the fenced controller
-generation. Unless G1R proves an official read-only TUI mode, the Remote TUI
-disconnects before Radio becomes controller. Handoff never copies a transcript
-or creates a second thread.
+The owner may move cooperatively between official Codex clients and Slack. The
+owner first disconnects the prior official client. Spacesuit then reads the
+exact thread, verifies there is no active turn or pending app-server request,
+and resumes it on the same app-server process. The Radio journal persists its
+boundary and advances its own fence before another Radio mutation. Spacesuit
+does not prevent an official client from reconnecting, so concurrent
+cross-client control is unsupported. Handoff never copies a transcript or
+creates a second thread.
 
 ## Availability and privacy
 

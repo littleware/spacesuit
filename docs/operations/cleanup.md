@@ -58,28 +58,17 @@ independently owned environment into another.
 
 Radio lifecycle actions intentionally differ:
 
-- `radio stop` stops the connector but retains bindings and queued/delivery
-  state;
-- `radio unbind` removes one exact environment binding;
-- `radio disable` blocks dispatch while retaining owned Radio state and its
-  OS-stored content key;
-- `radio panic` closes routes, rejects queued dispatch, and cancels Radio-owned
-  work where safe; and
-- `radio uninstall preview` inventories without mutation; and
-- `radio uninstall apply --authorization <id>` is the only destructive Radio
-  operation.
-
-The preview binds its authorization to the exact credential handles, login
-entry, and individually enumerated owned files. Apply requires Radio to be
-stopped, refuses changed or unknown inventory, removes login autostart, revokes
-Slack provider credentials, deletes the spool content key, and only then
-revalidates and removes the bounded owned files. It does not change unrelated
-environments or local Codex use, and it makes no physical secure-erase claim.
+- `radio stop` stops Hub compute but retains routes, queued/delivery state, and
+  Hub-only secrets;
+- `radio detach-project-channel --project-id <id>` removes an unused project
+  route and refuses one that still has environments or thread attachments;
+- `radio disable` blocks provider processing while retaining Hub state; and
+- `radio panic` disables and panic-locks Radio until a later local `radio
+  enable`.
 
 Ordinary TTL cleanup removes owned Radio ingress, normalized input, attachment,
 and result bytes when they are no longer needed or reach their hard bounds. It
-does not erase durable binding/delivery state or bypass authorization for
-uninstall.
+does not erase durable route, attachment, or delivery state.
 
 ## Noninteractive safety
 

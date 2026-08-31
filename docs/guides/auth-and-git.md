@@ -141,7 +141,7 @@ and realized state is inspected. Revoke already-issued external tokens through
 their issuing service as well.
 
 Radio's Slack tokens use the same literal or interpolated setting forms but are
-stored under native OS credential handles by `spacesuit radio enable`. See
+installed in Hub-only secret storage by `spacesuit radio enable`. See
 [Radio and Slack](radio-and-slack.md).
 
 See [network control](network-control.md),

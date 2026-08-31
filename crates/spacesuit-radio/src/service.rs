@@ -2,7 +2,7 @@ use crate::{
     AcquiredAttachment, ActionSource, AttachmentAcquisition, CodexDriverPort,
     ProviderAttachmentIntent, ProviderDeliveryReceipt, ProviderInboundEnvelope,
     ProviderOutboundEnvelope, ProviderWatermark, RadioBinding, RadioController, RadioError,
-    RadioErrorCode, RadioId, RadioTimestamp, ResultArtifactSource, SlackConnection, SlackReceive,
+    RadioErrorCode, RadioId, RadioTimestamp, ResultArtifactSource,
 };
 
 pub enum ProviderPoll {
@@ -67,53 +67,6 @@ pub trait RadioProviderPort {
     ) -> Result<ProviderDeliveryReceipt, RadioError>;
 }
 
-impl RadioProviderPort for SlackConnection {
-    fn reconcile(
-        &mut self,
-        binding: &RadioBinding,
-        watermark: Option<&ProviderWatermark>,
-        observed_at: RadioTimestamp,
-    ) -> Result<ProviderReconciliation, RadioError> {
-        SlackConnection::reconcile(self, binding, watermark, observed_at)
-    }
-
-    fn poll(
-        &mut self,
-        binding: &RadioBinding,
-        observed_at: RadioTimestamp,
-    ) -> Result<ProviderPoll, RadioError> {
-        match self.receive(binding, observed_at)? {
-            SlackReceive::Delivery(envelope) => Ok(ProviderPoll::Delivery(envelope)),
-            SlackReceive::AttachmentIntent(intent) => Ok(ProviderPoll::AttachmentIntent(intent)),
-            SlackReceive::PermanentlyRejected(delivery_id) => {
-                Ok(ProviderPoll::PermanentlyRejected(delivery_id))
-            }
-            SlackReceive::Idle => Ok(ProviderPoll::Idle),
-            SlackReceive::Disconnect => Ok(ProviderPoll::Disconnected),
-        }
-    }
-
-    fn acknowledge(&mut self, delivery_id: &RadioId) -> Result<(), RadioError> {
-        SlackConnection::acknowledge(self, delivery_id)
-    }
-
-    fn acquire_attachments(
-        &mut self,
-        acquisition: &AttachmentAcquisition,
-    ) -> Result<Vec<AcquiredAttachment>, RadioError> {
-        SlackConnection::acquire_attachments(self, acquisition)
-    }
-
-    fn present(
-        &mut self,
-        envelope: &ProviderOutboundEnvelope,
-        artifacts: &[ResultArtifactSource],
-        observed_at: RadioTimestamp,
-    ) -> Result<ProviderDeliveryReceipt, RadioError> {
-        SlackConnection::present(self, envelope, artifacts, observed_at)
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RadioServiceStep {
     Idle,
@@ -140,6 +93,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     /// Re-post only the durable undelivered outbox after connecting.
     pub fn recover(&mut self, observed_at: RadioTimestamp) -> Result<usize, RadioError> {
         self.controller.reconcile_ingress(&observed_at)?;
+        self.controller.recover_uncertain_forks(&observed_at)?;
         let pending = self.controller.recover_pending_outbound(&observed_at)?;
         let mut presentations = self.deliver(pending, &observed_at)?;
         for acquisition in self
@@ -197,6 +151,17 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     /// The 250 ms provider poll bound keeps terminal results moving even when
     /// no new Slack message arrives.
     pub fn step(&mut self, observed_at: RadioTimestamp) -> Result<RadioServiceStep, RadioError> {
+        self.step_with_pre_delivery(observed_at, |_, _| Ok(()))
+    }
+
+    pub(crate) fn step_with_pre_delivery<F>(
+        &mut self,
+        observed_at: RadioTimestamp,
+        before_driver_delivery: F,
+    ) -> Result<RadioServiceStep, RadioError>
+    where
+        F: FnOnce(&RadioController<D>, &[ProviderOutboundEnvelope]) -> Result<(), RadioError>,
+    {
         let binding = self.controller.core().binding().clone();
         let mut presentations = 0;
         match self.provider.poll(&binding, observed_at.clone())? {
@@ -251,6 +216,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
             ProviderPoll::Idle => {}
         }
         let driver_output = self.controller.pump(observed_at.clone())?;
+        before_driver_delivery(&self.controller, &driver_output)?;
         presentations += self.deliver(driver_output, &observed_at)?;
         if presentations == 0 {
             Ok(RadioServiceStep::Idle)
@@ -262,6 +228,22 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     #[must_use]
     pub fn into_parts(self) -> (RadioController<D>, P) {
         (self.controller, self.provider)
+    }
+
+    #[must_use]
+    pub const fn controller(&self) -> &RadioController<D> {
+        &self.controller
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn acknowledge_thread_fork_projection(
+        &mut self,
+        source: &crate::OpaqueRef,
+        fork: &crate::OpaqueRef,
+        fork_generation: u64,
+    ) -> Result<bool, RadioError> {
+        self.controller
+            .acknowledge_thread_fork_projection(source, fork, fork_generation)
     }
 
     pub fn set_controller_enabled(&mut self, enabled: bool) -> Result<(), RadioError> {
@@ -315,21 +297,13 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     }
 }
 
-impl<D: CodexDriverPort> RadioService<D, SlackConnection> {
-    /// Reopen Slack's rotating Socket Mode URL without rebuilding controller
-    /// or driver state.
-    pub fn reconnect_provider(&mut self) -> Result<(), RadioError> {
-        self.provider.reconnect()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
         collections::VecDeque,
         fs,
         path::{Path, PathBuf},
-        sync::Mutex,
+        sync::{Mutex, OnceLock},
     };
 
     use spacesuit_core::configuration::Digest;
@@ -340,13 +314,14 @@ mod tests {
     };
     use crate::{
         AcquiredAttachment, ActionSource, AttachmentAcquisition, BoundedText, CodexDriverPort,
-        ContentKeyStore, ControllerLease, ControllerRole, DeliveryState, DriverAttachmentInput,
+        ContentKeyStore, DeliveryState, DriverAttachmentInput, DriverCommand,
         DriverCommandEnvelope, DriverEvent, DriverEventEnvelope, DriverPreflightRejection,
-        EncryptedSpool, InboundAction, JobState, LocalBindingTarget, MediaClass, OpaqueRef,
-        ProviderAttachmentIntent, ProviderAttachmentMetadata, ProviderConversation,
-        ProviderDeliveryReceipt, ProviderIdentity, ProviderInboundEnvelope,
+        DriverRouteBinding, EncryptedSpool, InboundAction, JobState, LocalBindingTarget,
+        MediaClass, OpaqueRef, ProviderAttachmentIntent, ProviderAttachmentMetadata,
+        ProviderConversation, ProviderDeliveryReceipt, ProviderIdentity, ProviderInboundEnvelope,
         ProviderOutboundEnvelope, ProviderWatermark, RadioBinding, RadioController, RadioCore,
-        RadioError, RadioId, RadioStateStore, RadioTimestamp, RemotePrincipal, TurnTarget,
+        RadioError, RadioErrorCode, RadioFence, RadioId, RadioStateStore, RadioTimestamp,
+        RemotePrincipal, TurnTarget,
     };
 
     struct NoopDriver;
@@ -356,11 +331,36 @@ mod tests {
             false
         }
 
+        fn route_binding(&self) -> &DriverRouteBinding {
+            driver_route()
+        }
+
         fn dispatch(
             &mut self,
             envelope: DriverCommandEnvelope,
         ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
-            panic!("status must not dispatch command {}", envelope.command_id)
+            assert!(matches!(envelope.command, DriverCommand::Status));
+            Ok(vec![
+                DriverEventEnvelope::new_thread(
+                    envelope.command_id,
+                    0,
+                    driver_route(),
+                    envelope
+                        .binding
+                        .thread_ref()
+                        .expect("status is thread bound")
+                        .clone(),
+                    envelope.expected_thread_generation,
+                    DriverEvent::Status {
+                        text: BoundedText::new("Codex exact status").unwrap(),
+                        active_turn: false,
+                        model_id: None,
+                        effort: None,
+                    },
+                    timestamp(),
+                )
+                .unwrap(),
+            ])
         }
 
         fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
@@ -473,14 +473,19 @@ mod tests {
             false
         }
 
+        fn route_binding(&self) -> &DriverRouteBinding {
+            driver_route()
+        }
+
         fn dispatch(
             &mut self,
             envelope: DriverCommandEnvelope,
         ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
             Ok(vec![
-                DriverEventEnvelope::new(
+                DriverEventEnvelope::new_thread(
                     envelope.command_id,
                     0,
+                    driver_route(),
                     OpaqueRef::new("codex-thread-attachment-test").unwrap(),
                     1,
                     DriverEvent::Accepted {
@@ -571,16 +576,35 @@ mod tests {
             LocalBindingTarget {
                 project_id: id("project-1"),
                 environment_id: id("environment-1"),
-                primary_container_id: id("container-1"),
+                environment_generation: 1,
                 stable_app_server_id: id("app-server-1"),
                 app_server_process_generation: 1,
                 plan_fingerprint: Digest::of_text("plan"),
                 driver_compatibility_key: Digest::of_text("compatibility"),
             },
             None,
-            ControllerLease::new(ControllerRole::Radio, 1).unwrap(),
+            RadioFence::new(1).unwrap(),
         )
         .unwrap()
+    }
+
+    fn driver_route() -> &'static DriverRouteBinding {
+        static ROUTE: OnceLock<DriverRouteBinding> = OnceLock::new();
+        ROUTE.get_or_init(|| {
+            DriverRouteBinding::new(
+                id("driver-route-1"),
+                id("project-1"),
+                id("environment-1"),
+                1,
+                id("agent-session-1"),
+                1,
+                id("app-server-1"),
+                1,
+                Digest::of_text("plan"),
+                Digest::of_text("compatibility"),
+            )
+            .unwrap()
+        })
     }
 
     fn status(binding: &RadioBinding) -> ProviderInboundEnvelope {
@@ -666,7 +690,8 @@ mod tests {
     #[test]
     fn durable_ingress_precedes_ack_and_provider_delivery_is_recorded() {
         let root = TestRoot::new();
-        let binding = binding();
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(OpaqueRef::new("codex-thread-status").unwrap());
         let state = RadioStateStore::open(root.path().join("state")).unwrap();
         let spool = EncryptedSpool::open(
             root.path().join("spool"),
@@ -702,6 +727,47 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    #[test]
+    fn pre_delivery_commit_failure_keeps_driver_output_durable_and_unpublished() {
+        let root = TestRoot::new();
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(OpaqueRef::new("codex-thread-status").unwrap());
+        let controller = RadioController::create(
+            RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(
+                root.path().join("spool"),
+                &MemoryKeyStore(Mutex::new(None)),
+                true,
+            )
+            .unwrap(),
+            root.path().join("staging"),
+            NoopDriver,
+        )
+        .unwrap();
+        let mut provider = FakeProvider::default();
+        provider
+            .polls
+            .push_back(ProviderPoll::Delivery(Box::new(status(&binding))));
+        let mut service = RadioService::new(controller, provider);
+
+        let error = service
+            .step_with_pre_delivery(timestamp(), |_controller, output| {
+                assert_eq!(output.len(), 1);
+                Err(RadioError::new(
+                    RadioErrorCode::Storage,
+                    true,
+                    "simulated Hub commit failure",
+                ))
+            })
+            .unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::Storage);
+        let (controller, provider) = service.into_parts();
+        assert_eq!(provider.acknowledged, [id("delivery-status")]);
+        assert!(provider.presented.is_empty());
+        assert_eq!(controller.core().pending_outbound().count(), 1);
     }
 
     #[test]

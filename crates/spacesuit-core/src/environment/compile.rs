@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::configuration::{ConfigurationDocument, Digest, ResolvedPlan};
 
-use super::{EnvironmentError, ResourceLimits};
+use super::{EnvironmentError, EnvironmentInstanceId, ResourceLimits};
 
 /// Prevent a credential-bearing project configuration from entering a Docker
 /// build context. Dockerfile-specific ignore rules take precedence over the
@@ -75,12 +75,18 @@ pub fn protect_project_configuration_from_build_context(
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PreparedEnvironment {
+    instance_id: EnvironmentInstanceId,
     environment_id: String,
     runtime_user: String,
     resources: Option<ResourceLimits>,
 }
 
 impl PreparedEnvironment {
+    #[must_use]
+    pub fn instance_id(&self) -> &EnvironmentInstanceId {
+        &self.instance_id
+    }
+
     #[must_use]
     pub fn environment_id(&self) -> &str {
         &self.environment_id
@@ -100,6 +106,18 @@ impl PreparedEnvironment {
 pub fn prepare_environment(
     configuration: &ConfigurationDocument,
     resolved_plan: &ResolvedPlan,
+) -> Result<PreparedEnvironment, EnvironmentError> {
+    prepare_environment_instance(
+        configuration,
+        resolved_plan,
+        &EnvironmentInstanceId::default(),
+    )
+}
+
+pub fn prepare_environment_instance(
+    configuration: &ConfigurationDocument,
+    resolved_plan: &ResolvedPlan,
+    instance_id: &EnvironmentInstanceId,
 ) -> Result<PreparedEnvironment, EnvironmentError> {
     if !resolved_plan.binds_configuration(configuration) {
         return Err(EnvironmentError::resource(
@@ -139,18 +157,29 @@ pub fn prepare_environment(
                 "validated runtime resources could not be decoded",
             )
         })?;
-    let environment_id = derived_id(
-        "env",
-        &json!({
-            "project": configuration.project_id(),
-            "slot": "primary-v1",
-        }),
-    )?;
+    let environment_id = derive_environment_id(configuration.project_id(), instance_id)?;
     Ok(PreparedEnvironment {
+        instance_id: instance_id.clone(),
         environment_id,
         runtime_user: runtime_user.to_owned(),
         resources,
     })
+}
+
+/// Derive the stable environment identity shared by local launch and remote
+/// creation admission. The instance identifier is user-facing input; this
+/// digest-bound value is the only environment identity accepted downstream.
+pub fn derive_environment_id(
+    project_id: &str,
+    instance_id: &EnvironmentInstanceId,
+) -> Result<String, EnvironmentError> {
+    derived_id(
+        "env",
+        &json!({
+            "project": project_id,
+            "slot": instance_id,
+        }),
+    )
 }
 
 fn derived_id(prefix: &str, value: &serde_json::Value) -> Result<String, EnvironmentError> {
@@ -167,10 +196,10 @@ fn derived_id(prefix: &str, value: &serde_json::Value) -> Result<String, Environ
 mod tests {
     use serde_json::{Value, json};
 
-    use super::prepare_environment;
+    use super::{derive_environment_id, prepare_environment, prepare_environment_instance};
     use crate::{
         configuration::{ConfigurationDocument, PLAN_SCHEMA, compile_test_plan},
-        environment::EnvironmentErrorCode,
+        environment::{EnvironmentErrorCode, EnvironmentInstanceId},
     };
 
     fn example_value() -> Value {
@@ -229,6 +258,44 @@ mod tests {
         )
         .unwrap();
         assert_ne!(first.environment_id(), second.environment_id());
+    }
+
+    #[test]
+    fn primary_instance_preserves_the_existing_default_identity() {
+        let configuration = document(&example_value());
+        let resolved = compile_test_plan(&configuration);
+        let implicit = prepare_environment(&configuration, &resolved).unwrap();
+        let explicit = prepare_environment_instance(
+            &configuration,
+            &resolved,
+            &EnvironmentInstanceId::new("primary-v1").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(implicit, explicit);
+        assert!(implicit.instance_id().is_primary());
+    }
+
+    #[test]
+    fn two_instances_of_one_project_have_distinct_stable_identities() {
+        let configuration = document(&example_value());
+        let resolved = compile_test_plan(&configuration);
+        let first_instance = EnvironmentInstanceId::new("review-a").unwrap();
+        let second_instance = EnvironmentInstanceId::new("review-b").unwrap();
+        let first =
+            prepare_environment_instance(&configuration, &resolved, &first_instance).unwrap();
+        let second =
+            prepare_environment_instance(&configuration, &resolved, &second_instance).unwrap();
+        assert_ne!(first.environment_id(), second.environment_id());
+        assert_eq!(first.instance_id(), &first_instance);
+        assert_eq!(second.instance_id(), &second_instance);
+        assert_eq!(
+            derive_environment_id(configuration.project_id(), &first_instance).unwrap(),
+            first.environment_id()
+        );
+        assert_eq!(
+            first,
+            prepare_environment_instance(&configuration, &resolved, &first_instance).unwrap()
+        );
     }
 
     #[test]

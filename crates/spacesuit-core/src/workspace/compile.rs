@@ -1,12 +1,18 @@
 use crate::configuration::{ComponentKind, ConfigurationDocument, Digest, ResolvedPlan};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     GitRemote, RefSource, RepositoryIdentity, ResolvedWorkspaceCreation, ResolvedWorkspaceRef,
     WorkspaceError, WorkspacePlan, WorkspaceRef, validate_commit, validate_id,
 };
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    content = "workspace",
+    rename_all = "kebab-case",
+    deny_unknown_fields
+)]
 pub enum PreparedWorkspace {
     Local(WorkspacePlan),
     Remote(RemoteWorkspaceIntent),
@@ -38,7 +44,8 @@ impl PreparedWorkspace {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteWorkspaceIntent {
     workspace_id: String,
     repository: RepositoryIdentity,

@@ -76,6 +76,7 @@ impl NativeCommand {
     /// Execute without a shell and capture each output stream to a fixed cap.
     pub fn run(self) -> Result<NativeProcessOutcome, HostControlError> {
         let mut command = self.as_std_command();
+        hide_captured_subprocess_window(&mut command);
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -113,7 +114,9 @@ impl NativeCommand {
     /// Spawn without a shell with all three standard streams piped. The
     /// trusted caller owns the returned child and must drain both outputs.
     pub fn spawn_piped(self) -> Result<Child, HostControlError> {
-        self.as_std_command()
+        let mut command = self.as_std_command();
+        hide_captured_subprocess_window(&mut command);
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -180,6 +183,20 @@ impl NativeCommand {
         &self.arguments
     }
 }
+
+#[cfg(target_os = "windows")]
+fn hide_captured_subprocess_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt as _;
+
+    // Spacesuit is frequently launched from a GUI process. Captured helpers
+    // such as docker.exe must remain invisible; interactive children use
+    // `run_inherited` and deliberately do not receive this flag.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(target_os = "windows"))]
+fn hide_captured_subprocess_window(_command: &mut Command) {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeProcessOutcome {

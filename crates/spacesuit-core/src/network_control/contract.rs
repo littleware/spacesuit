@@ -614,6 +614,85 @@ pub enum DefaultEgress {
     Deny,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PrivateControlPeer {
+    InstallationRadioHub,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PrivateControlIdentityBinding {
+    ProviderVerifiedNetworkAttachment,
+}
+
+/// A controller-authored ingress path that is not a host publication and is
+/// reachable only from one provider-verified private peer.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrivateControlIngress {
+    pub route_id: NetworkId,
+    pub peer: PrivateControlPeer,
+    pub protocol: PublicationProtocol,
+    pub environment_port: u16,
+    pub identity_binding: PrivateControlIdentityBinding,
+}
+
+impl PrivateControlIngress {
+    pub fn radio_hub_ssh() -> Result<Self, NetworkError> {
+        Ok(Self {
+            route_id: NetworkId::new("radio-hub-session-ssh")?,
+            peer: PrivateControlPeer::InstallationRadioHub,
+            protocol: PublicationProtocol::Tcp,
+            environment_port: 2222,
+            identity_binding: PrivateControlIdentityBinding::ProviderVerifiedNetworkAttachment,
+        })
+    }
+
+    pub fn validate(&self) -> Result<(), NetworkError> {
+        if self.environment_port == 0 {
+            return Err(NetworkError::invalid(
+                "/privateControlIngress",
+                "private control ingress port must be between 1 and 65535",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RealizedPrivateControlIngress {
+    pub route_id: NetworkId,
+    pub peer: PrivateControlPeer,
+    pub protocol: PublicationProtocol,
+    pub environment_port: u16,
+    pub identity_binding: PrivateControlIdentityBinding,
+    pub source_address: IpAddress,
+    pub provider_handle: NetworkId,
+}
+
+impl RealizedPrivateControlIngress {
+    pub fn validate_against(&self, requested: &PrivateControlIngress) -> Result<(), NetworkError> {
+        let exact = self.route_id == requested.route_id
+            && self.peer == requested.peer
+            && self.protocol == requested.protocol
+            && self.environment_port == requested.environment_port
+            && self.identity_binding == requested.identity_binding
+            && !self.source_address.is_loopback();
+        if exact {
+            Ok(())
+        } else {
+            Err(NetworkError::new(
+                NetworkErrorCode::RealizationMismatch,
+                "/realizedPrivateControlIngress",
+                "realized private control ingress does not exactly match its request",
+                true,
+            ))
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DnsMode {
@@ -912,6 +991,7 @@ pub struct NetworkPolicyPlan {
     pub provider: NetworkProvider,
     pub tls_handling: TlsHandling,
     pub rules: Vec<EnforcementRule>,
+    pub private_control_ingress: Vec<PrivateControlIngress>,
     pub probe_plan: Vec<NetworkId>,
     pub interface_inventory_digest: Digest,
     pub topology: LocalSingleContainerTopology,
@@ -942,6 +1022,15 @@ impl NetworkPolicyPlan {
             self.rules.iter().map(|rule| &rule.rule_id),
             "/networkPolicyPlan/rules/ruleId",
         )?;
+        require_unique_by(
+            self.private_control_ingress
+                .iter()
+                .map(|route| &route.route_id),
+            "/networkPolicyPlan/privateControlIngress/routeId",
+        )?;
+        for route in &self.private_control_ingress {
+            route.validate()?;
+        }
         let route_ids: BTreeSet<_> = self
             .input
             .routes
@@ -984,6 +1073,7 @@ impl NetworkPolicyPlan {
         Digest::of_json(&serde_json::json!({
             "policyId": &self.policy_id,
             "rules": &self.rules,
+            "privateControlIngress": &self.private_control_ingress,
             "enforcementPlacement": self.enforcement_placement,
             "unmatchedTrafficDisposition": self.unmatched_traffic_disposition,
             "originIdentityBinding": self.origin_identity_binding,

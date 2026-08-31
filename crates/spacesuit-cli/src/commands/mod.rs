@@ -6,7 +6,6 @@ mod foundation;
 mod headless;
 mod native_path;
 mod radio;
-mod radio_autostart;
 mod runtime;
 
 use std::fmt;

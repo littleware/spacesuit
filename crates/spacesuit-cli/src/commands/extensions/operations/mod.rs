@@ -556,7 +556,11 @@ fn run_destructive(
             )
             .into());
         }
-        Some((project_root.to_path_buf(), configuration))
+        Some((
+            project_root.to_path_buf(),
+            configuration,
+            record.environment_instance_id().clone(),
+        ))
     } else {
         None
     };
@@ -566,11 +570,13 @@ fn run_destructive(
         &preview,
         &preview.destructive_authorization_id,
     )?;
-    if let Some((project_root, configuration)) = recreate {
-        let mut active = runtime::activate_persistent_for_project_with_configuration(
+    if let Some((project_root, configuration, environment_instance)) = recreate {
+        let mut active = runtime::activate_persistent_for_project_instance_with_configuration(
             &project_root,
             configuration,
+            &environment_instance,
             false,
+            None,
         )?;
         let codex = active.activate_codex_runtime()?;
         let app_server = active.start_app_server(codex.runtime_digest.clone())?;

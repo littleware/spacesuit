@@ -65,9 +65,9 @@ enabled Radio route, then adds only configured DNS, egress, and ingress. A
 configuration that prevents the agent from reaching its selected model is not
 accepted as a useful successful environment.
 
-Radio runs in the trusted native host controller. Its Slack credentials and
-connection do not become project-container secrets or a general Slack egress
-route.
+Radio runs in the trusted installation-scoped Hub container. Its Slack
+credentials and connection do not become project-container secrets or a
+general Slack egress route.
 
 ## Host inputs and credentials
 

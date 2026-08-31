@@ -7,14 +7,16 @@ mod launch;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use spacesuit_core::configuration::ProjectConfigurationOverrides;
+use spacesuit_core::{
+    configuration::ProjectConfigurationOverrides, environment::EnvironmentInstanceId,
+};
 
 pub use connect::ConnectCommand;
-pub(crate) use controller::NetworkControllerCommand;
+pub(crate) use controller::{NetworkControllerCommand, ensure as ensure_network_controller};
 pub use init::InitCommand;
 pub use launch::LaunchCommand;
 pub(crate) use launch::{
-    LaunchedProject, PreparedProject, activate_prepared_project, prepare_project,
+    LaunchedProject, PreparedProject, RadioLaunchStatus, activate_prepared_project, prepare_project,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
@@ -38,6 +40,25 @@ pub(crate) struct ProjectOverrideArguments {
     /// Override any public setting with a dot-path YAML value; repeatable.
     #[arg(long = "set", value_name = "PATH=VALUE")]
     assignments: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
+pub(crate) struct EnvironmentInstanceArguments {
+    /// Select an isolated environment instance with its own workspace and Codex state.
+    /// Omit this to use primary-v1; use Codex new/fork/resume for another shared thread.
+    #[arg(
+        long = "environment",
+        visible_alias = "environment-instance",
+        value_name = "INSTANCE",
+        default_value_t = EnvironmentInstanceId::default()
+    )]
+    environment: EnvironmentInstanceId,
+}
+
+impl EnvironmentInstanceArguments {
+    pub(crate) fn selected(&self) -> &EnvironmentInstanceId {
+        &self.environment
+    }
 }
 
 impl ProjectOverrideArguments {
@@ -202,6 +223,29 @@ mod tests {
             .unwrap();
 
         assert!(request.rebuild);
+    }
+
+    #[test]
+    fn primary_is_default_and_named_environment_selection_is_shared() {
+        let default_launch = Cli::try_parse_from(["spacesuit", "launch"])
+            .unwrap()
+            .into_launch_request()
+            .unwrap();
+        assert_eq!(default_launch.environment_instance.as_str(), "primary-v1");
+
+        let launch = Cli::try_parse_from(["spacesuit", "launch", "--environment", "review-a"])
+            .unwrap()
+            .into_launch_request()
+            .unwrap();
+        let connect = Cli::try_parse_from(["spacesuit", "connect", "--environment", "review-a"])
+            .unwrap()
+            .into_connect_request()
+            .unwrap();
+        assert_eq!(launch.environment_instance.as_str(), "review-a");
+        assert_eq!(launch.environment_instance, connect.environment_instance);
+        assert!(
+            Cli::try_parse_from(["spacesuit", "launch", "--environment", "not portable"]).is_err()
+        );
     }
 
     #[test]

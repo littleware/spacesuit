@@ -106,18 +106,20 @@ remain recoverable for at most seven days. Attachment acquisition must complete
 and verify before dispatch; failure after Socket acknowledgement terminates the
 job visibly rather than sending a text-only partial turn.
 
-Plan drift, stale binding/lease, token revocation, missing/corrupt spool key,
+Plan drift, stale Radio binding or fence, token revocation, missing/corrupt spool key,
 or incompatible official app-server contract blocks new Radio dispatch without
 harming official Codex Remote or unrelated environments. A missing key is never
 regenerated over retained ciphertext. Local `radio panic` closes provider
 routes and cancels Radio-owned work where safe; re-entry requires local
 enablement.
 
-Recovery also fences the active control surface. Slack and official Codex
-Remote may resume the same app-server thread, but a stale controller generation
+Recovery also fences Radio mutations. Slack and official Codex clients may
+cooperatively resume the same app-server thread, but a stale Radio generation
 cannot submit a turn, steer, interrupt, or cancel. An uncertain handoff remains
-blocked until the controller proves the last generation quiescent and records
-one new owner.
+blocked until the exact thread is proven quiescent on the same app-server
+process after the owner disconnects the prior official client. Recovery cannot
+evict or exclude official clients, so concurrent cross-client control remains
+unsupported.
 
 Radio-only recovery uses app-server standard input and output over backend
 exec/attach and never creates a Remote WebSocket listener. Loss of the optional

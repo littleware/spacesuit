@@ -17,7 +17,8 @@ use super::{
     DirectUpstreamRouting, EnforcementPlacement, GovernedOrigin, HostnameRouting,
     LocalSingleContainerTopology, NetworkError, NetworkErrorCode, NetworkId, NetworkPolicyPlan,
     NetworkProvider, OriginClass, OriginIdentityBinding, PolicyServicePlanPlacement,
-    RealizedPublication, Timestamp, TlsHandling, UnmatchedTrafficDisposition,
+    RealizedPrivateControlIngress, RealizedPublication, Timestamp, TlsHandling,
+    UnmatchedTrafficDisposition,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -356,6 +357,7 @@ pub struct NetworkReceipt {
     pub observed_rule_digest: Digest,
     pub observed_interface_inventory_digest: Digest,
     pub realized_publications: Vec<RealizedPublication>,
+    pub realized_private_control_ingress: Vec<RealizedPrivateControlIngress>,
     pub observed_topology: LocalSingleContainerTopology,
     pub topology_digest: Digest,
     pub admission_binding: NetworkNamespaceAdmissionBinding,
@@ -389,6 +391,23 @@ impl NetworkReceipt {
                         .get(&realized.publication_id)
                         .is_some_and(|request| realized.validate_against(request).is_ok())
             });
+        let private_control_requested: BTreeMap<_, _> = policy
+            .private_control_ingress
+            .iter()
+            .map(|route| (&route.route_id, route))
+            .collect();
+        let mut realized_private_control_ids = BTreeSet::new();
+        let private_control_matches = self.realized_private_control_ingress.len()
+            == private_control_requested.len()
+            && self
+                .realized_private_control_ingress
+                .iter()
+                .all(|realized| {
+                    realized_private_control_ids.insert(&realized.route_id)
+                        && private_control_requested
+                            .get(&realized.route_id)
+                            .is_some_and(|request| realized.validate_against(request).is_ok())
+                });
         let exact = self.policy_id == policy.policy_id
             && self.provider == policy.provider
             && self.observed_rule_digest == policy.enforcement_program_digest()?
@@ -400,6 +419,7 @@ impl NetworkReceipt {
                 == InstallerDisposition::HelperExitedAndRemoved
             && self.admission_binding.workload_authority.is_restricted()
             && publications_match
+            && private_control_matches
             && self.observed_gateway_placement == PolicyServicePlanPlacement::NativeHostProcess
             && self.observed_resolver_placement == PolicyServicePlanPlacement::NativeHostProcess
             && self.observed_hostname_routing == HostnameRouting::HostPolicyGatewayOnly

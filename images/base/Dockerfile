@@ -2,9 +2,9 @@
 
 FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS helper-builder
 
-COPY admission-supervisor.rs /src/admission-supervisor.rs
-COPY context-injector.rs /src/context-injector.rs
-COPY commit-attribution-hook.rs /src/commit-attribution-hook.rs
+COPY images/base/admission-supervisor.rs /src/admission-supervisor.rs
+COPY images/base/context-injector.rs /src/context-injector.rs
+COPY images/base/commit-attribution-hook.rs /src/commit-attribution-hook.rs
 
 RUN rustc --edition=2024 -C opt-level=s -C strip=symbols -C panic=abort \
         /src/admission-supervisor.rs \
@@ -15,6 +15,16 @@ RUN rustc --edition=2024 -C opt-level=s -C strip=symbols -C panic=abort \
     && rustc --edition=2024 -C opt-level=s -C strip=symbols -C panic=abort \
         /src/commit-attribution-hook.rs \
         -o /spacesuit-codex-commit-attribution-hook
+
+FROM rust:1.94.0-slim-bookworm@sha256:a86cada82e36ebd7a9bffed7548792c55a952fdb20718eea9278a936bcb76e62 AS agent-session-builder
+
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+
+RUN CARGO_PROFILE_RELEASE_PANIC=abort \
+    CARGO_PROFILE_RELEASE_STRIP=symbols \
+    cargo build --locked --release --package spacesuit-agent-session
 
 FROM debian:13-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132
 
@@ -53,7 +63,12 @@ RUN test "$TARGETARCH" = "amd64" -o "$TARGETARCH" = "arm64" \
     && useradd --uid 1000 --gid developer --create-home --shell /bin/bash developer \
     && printf '%s\n' 'developer ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/developer \
     && chmod 0440 /etc/sudoers.d/developer \
-    && install -d -o developer -g developer /workspace
+    && install -d -o developer -g developer /workspace \
+    && install -d -o root -g root -m 0711 /run/spacesuit \
+    && install -d -o developer -g developer -m 0700 \
+        /run/spacesuit/radio \
+        /run/spacesuit/radio/inbox \
+        /run/spacesuit/radio/outbox
 
 ARG CODEX_RELEASE=latest
 
@@ -109,7 +124,7 @@ RUN set -eux; \
     jq -n \
         --arg release "$codex_version" \
         --arg architecture "$TARGETARCH" \
-        '{kind: "spacesuit-image-contract", contractVersion: 1, release: $release, environmentPlatform: "linux", architecture: $architecture, features: ["app-server", "network-control", "ssh"]}' \
+        '{kind: "spacesuit-image-contract", contractVersion: 1, release: $release, environmentPlatform: "linux", architecture: $architecture, features: ["app-server", "network-control", "radio-session", "ssh"]}' \
         > /opt/spacesuit/image-contract.json; \
     chown -R root:root /opt/spacesuit; \
     find /opt/spacesuit/codex-package-image -type d -exec chmod 0555 '{}' +; \
@@ -131,9 +146,14 @@ RUN set -eux; \
 COPY --from=helper-builder --chmod=0555 /spacesuit-admission-supervisor /usr/local/bin/spacesuit-admission-supervisor
 COPY --from=helper-builder --chmod=0555 /spacesuit-context-injector /usr/local/bin/spacesuit-context-injector
 COPY --from=helper-builder --chmod=0555 /spacesuit-codex-commit-attribution-hook /usr/local/bin/spacesuit-codex-commit-attribution-hook
+COPY --from=agent-session-builder --chmod=0555 /src/target/release/spacesuit-agent-session /usr/local/bin/spacesuit-agent-session
 
 RUN ln -s /opt/spacesuit/codex-package/bin/codex /usr/local/bin/codex \
-    && test -x /usr/local/bin/codex
+    && test -x /usr/local/bin/codex \
+    && test -x /usr/local/bin/spacesuit-agent-session \
+    && test "$(stat --format='%u:%g:%a' /run/spacesuit)" = "0:0:711" \
+    && test "$(stat --format='%u:%g:%a' /run/spacesuit/radio/inbox)" = "1000:1000:700" \
+    && test "$(stat --format='%u:%g:%a' /run/spacesuit/radio/outbox)" = "1000:1000:700"
 
 ENV PATH="/opt/spacesuit/codex-package/bin:/opt/spacesuit/codex-package/codex-path:${PATH}"
 

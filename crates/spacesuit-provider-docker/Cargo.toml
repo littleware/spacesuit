@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 base64.workspace = true
+clap.workspace = true
 getrandom.workspace = true
 jiff.workspace = true
 serde.workspace = true
@@ -17,6 +18,10 @@ spacesuit-core = { path = "../spacesuit-core" }
 tar.workspace = true
 tungstenite.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+serde_yaml_ng.workspace = true
+spacesuit-agent-session = { path = "../spacesuit-agent-session" }
 
 [lints]
 workspace = true

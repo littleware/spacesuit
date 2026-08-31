@@ -125,17 +125,20 @@ container port publication or general forwarding path.
 
 ## Radio boundary
 
-Radio binds one exact Slack owner and private thread to one selected environment
-and plan fingerprint. The host controller keeps Slack tokens and provider
-connectivity outside the environment; the official app-server remains inside.
+Radio registers immutable Slack installation, project-channel, and authorized
+user IDs. Each authorized root is attached to one selected environment and
+plan fingerprint. The Hub keeps Slack tokens and provider connectivity outside
+the environment; the official app-server remains inside.
 
 The Slack thread maps to the same canonical app-server thread used by official
-Codex Remote. One fenced controller lease and generation serialize active
-turns, supported app-server questions and inner approvals, steer, interrupt,
-cancellation, and handoff. Slack is a provider projection, while the app-server
-thread and host Radio journal retain conversation and delivery authority
-respectively. Handoff is accepted only with no active turn or pending
-app-server request.
+Codex clients. A fenced Radio generation serializes Radio turns, supported
+app-server questions and inner approvals, steer, interrupt, and cancellation.
+Slack is a provider projection, while the app-server thread and host Radio
+journal retain conversation and delivery authority respectively. Cross-client
+handoff is cooperative: after the owner disconnects the prior official client,
+Spacesuit accepts it only when the exact thread has no active turn or pending
+app-server request and the same app-server process can resume it. Spacesuit does
+not enumerate or exclude official clients, so concurrent control is unsupported.
 
 Remote actions are closed to ordinary turns, bounded attachments, status,
 steer, interrupt, named-job cancellation, required native inner approvals, and

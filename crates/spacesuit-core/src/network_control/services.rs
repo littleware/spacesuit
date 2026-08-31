@@ -271,7 +271,13 @@ impl Drop for HostPolicyServices {
             .connection_threads
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for thread in connections.drain(..) {
+        join_finished_connections(&mut connections);
+    }
+}
+
+fn join_finished_connections(connections: &mut Vec<JoinHandle<()>>) {
+    for thread in connections.drain(..) {
+        if thread.is_finished() {
             let _ = thread.join();
         }
     }
@@ -817,8 +823,8 @@ fn service_error(message: &'static str) -> NetworkError {
 
 #[cfg(test)]
 mod tests {
-    use super::{TlsSni, dns_response, parse_client_hello_sni};
-    use std::{collections::BTreeMap, net::Ipv4Addr};
+    use super::{TlsSni, dns_response, join_finished_connections, parse_client_hello_sni};
+    use std::{collections::BTreeMap, net::Ipv4Addr, sync::mpsc, thread, time::Duration};
 
     #[test]
     fn resolver_returns_only_exact_compiled_names() {
@@ -843,5 +849,25 @@ mod tests {
     #[test]
     fn non_tls_input_cannot_enter_an_exact_sni_route() {
         assert!(matches!(parse_client_hello_sni(b"GET /"), TlsSni::Invalid));
+    }
+
+    #[test]
+    fn shutdown_does_not_wait_for_a_blocked_connection_worker() {
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let _ = release_rx.recv_timeout(Duration::from_secs(2));
+            finished_tx.send(()).unwrap();
+        });
+        started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+
+        let mut connections = vec![worker];
+        join_finished_connections(&mut connections);
+        assert!(connections.is_empty());
+
+        release_tx.send(()).unwrap();
+        finished_rx.recv_timeout(Duration::from_secs(1)).unwrap();
     }
 }

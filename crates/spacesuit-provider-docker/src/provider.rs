@@ -34,7 +34,9 @@ use spacesuit_core::{
         EnforcementPlacement, GatewayTransport, HostPolicyServiceHealth, HostnameRouting,
         IpAddress, NetworkId, NetworkPolicyPlan, NetworkProvider, NetworkReceipt, NetworkRoute,
         NetworkVerification, NetworkVerificationVerdict, PolicyServicePlanPlacement,
-        PublicationProtocol, RealizedPublication, RequestedPublication, TlsHandling,
+        PrivateControlIdentityBinding, PrivateControlIngress, PrivateControlPeer,
+        PublicationProtocol, RealizedPrivateControlIngress, RealizedPublication,
+        RequestedPublication, TlsHandling,
     },
     operations::{ExportExecutor, ExportPreview, ExportReceipt, current_timestamp},
     process::{
@@ -63,13 +65,23 @@ use crate::{
     DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
     DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineResources,
     DockerProduct, DockerProjectionEnvironmentRecord, DockerProjectionMountRecord,
-    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
-    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    DockerRadioSshEndpoint, DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent,
+    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
     EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, RemoveWorkspaceRequest,
     UncredentialedNetworkProbe,
     codex_image::{
         CODEX_RUNTIME_CONTRACT_PATH, CodexPackageManifest, CodexRuntimeContract,
         IMAGE_CONTRACT_PATH, ImageContract,
+    },
+    radio_system::{
+        RADIO_HUB_COMMAND, RADIO_HUB_COMPOSE_IMAGE_LABEL, RADIO_HUB_COMPOSE_PROJECT_LABEL,
+        RADIO_HUB_COMPOSE_SERVICE, RADIO_HUB_COMPOSE_SERVICE_LABEL, RADIO_HUB_CONTAINER,
+        RADIO_HUB_CONTRACT, RADIO_HUB_CONTRACT_LABEL, RADIO_HUB_ENTRYPOINT, RADIO_HUB_HEALTHCHECK,
+        RADIO_HUB_HEALTHCHECK_SOCKET, RADIO_HUB_RESTART_POLICY, RADIO_HUB_ROLE,
+        RADIO_HUB_ROLE_LABEL, RADIO_HUB_RUNTIME_USER, RADIO_HUB_SECRETS_DIRECTORY,
+        RADIO_HUB_SECRETS_VOLUME, RADIO_HUB_STATE_DIRECTORY, RADIO_HUB_STATE_VOLUME,
+        RADIO_HUB_SYSTEM_NETWORK, RADIO_HUB_TMPFS_OPTIONS, RUNTIME_CONTROLLER_CONTROL_DIRECTORY,
+        RUNTIME_CONTROLLER_CONTROL_VOLUME,
     },
 };
 
@@ -83,6 +95,8 @@ const APP_SERVER_ROOT: &str = "/tmp/spacesuit-app-server";
 const DESKTOP_SSH_DIRECTORY_NAME: &str = "spacesuit-ssh";
 const APP_SERVER_READY_TIMEOUT: Duration = Duration::from_secs(8);
 const DESKTOP_SSH_READY_TIMEOUT: Duration = Duration::from_secs(8);
+const LIFECYCLE_OBSERVATION_ATTEMPTS: usize = 5;
+const LIFECYCLE_OBSERVATION_INTERVAL: Duration = Duration::from_millis(50);
 const LABEL_PREFIX: &str = "dev.spacesuit.";
 const LABEL_OWNER: &str = "dev.spacesuit.owner";
 const LABEL_ENVIRONMENT: &str = "dev.spacesuit.environment";
@@ -131,6 +145,7 @@ const PRIVATE_ENGINE_ENVIRONMENT: &str =
 const POLICY_RESOLVER_ADDRESS: &str = "198.19.0.53";
 const OWNED_NETWORK_SUBNET_ATTEMPTS: u16 = 64;
 const ADMISSION_SUPERVISOR_PATH: &str = "/usr/local/bin/spacesuit-admission-supervisor";
+const AGENT_SESSION_PATH: &str = "/usr/local/bin/spacesuit-agent-session";
 const CONTEXT_INJECTOR_PATH: &str = "/usr/local/bin/spacesuit-context-injector";
 const CODEX_MANAGED_REQUIREMENTS_PATH: &str = "/etc/codex/requirements.toml";
 const CODEX_MANAGED_REQUIREMENTS_STATE: &str = "/var/lib/spacesuit/codex-requirements.sha256";
@@ -138,6 +153,21 @@ const MAX_CODEX_MANAGED_REQUIREMENTS_BYTES: usize = 64 * 1024;
 const ADMISSION_SUPERVISOR_STATUS: &str = "/run/spacesuit/admission-supervisor";
 const ADMISSION_HEARTBEAT: Duration = Duration::from_millis(500);
 const ADMISSION_OPEN_TIMEOUT: Duration = Duration::from_secs(3);
+
+fn bounded_lifecycle_observation<T, E>(
+    mut observe: impl FnMut() -> Result<Option<T>, E>,
+    mut wait: impl FnMut(),
+) -> Result<Option<T>, E> {
+    for attempt in 0..LIFECYCLE_OBSERVATION_ATTEMPTS {
+        if let Some(observed) = observe()? {
+            return Ok(Some(observed));
+        }
+        if attempt + 1 < LIFECYCLE_OBSERVATION_ATTEMPTS {
+            wait();
+        }
+    }
+    Ok(None)
+}
 const MAX_PROJECTION_BATCH_FILES: usize = 128;
 const MAX_PROJECTION_BATCH_CONTENT_BYTES: usize = 8 * 1024 * 1024;
 const CODEX_MANAGED_REQUIREMENTS_SCRIPT: &str = r#"set -eu
@@ -843,12 +873,14 @@ fn command_output(outcome: NativeProcessOutcome) -> CommandOutput {
 /// host path, build context, or ambient provider selection.
 pub struct DockerFoundationProvider {
     target: DockerTarget,
+    execution_context: Id,
     runner: Box<dyn CommandRunner>,
     nvidia_gpu_support: Option<bool>,
     workspace_https_credential: Option<WorkspaceHttpsCredential>,
     workspace_ssh_credential: Option<WorkspaceSshCredential>,
     pending_network_admissions: BTreeMap<String, PendingNetworkAdmission>,
     active_network_admissions: BTreeMap<String, ActiveNetworkAdmission>,
+    borrowed_network_admissions: BTreeMap<String, Digest>,
 }
 
 /// One local archive export for a single already-inspected Docker workspace.
@@ -1125,7 +1157,7 @@ fn declared_dns_destination(policy: &NetworkPolicyPlan, destination: &DnsName) -
 }
 
 fn start_admission_heartbeat(
-    target: &DockerTarget,
+    execution_context: &str,
     container_name: &str,
     private_engine_name: Option<&str>,
     epoch: &str,
@@ -1134,7 +1166,7 @@ fn start_admission_heartbeat(
 ) -> Result<ActiveNetworkAdmission, ProviderFailure> {
     let arguments = strings([
         "--context",
-        target.context(),
+        execution_context,
         "container",
         "attach",
         "--sig-proxy=false",
@@ -1157,7 +1189,7 @@ fn start_admission_heartbeat(
     let worker_permit = permit.clone();
     let worker_epoch = epoch.to_owned();
     let private_engine_name = private_engine_name.map(str::to_owned);
-    let target = target.clone();
+    let execution_context = execution_context.to_owned();
     let worker = thread::spawn(move || {
         let stdout_reader = drain_admission_output(stdout);
         let stderr_reader = drain_admission_output(stderr);
@@ -1192,7 +1224,7 @@ fn start_admission_heartbeat(
         if let Some(private_engine_name) = private_engine_name {
             let arguments = strings([
                 "--context",
-                target.context(),
+                execution_context.as_str(),
                 "container",
                 "stop",
                 "--time",
@@ -1229,15 +1261,27 @@ fn drain_admission_output<R: Read + Send + 'static>(mut reader: R) -> thread::Jo
 impl DockerFoundationProvider {
     #[must_use]
     pub fn new(target: DockerTarget) -> Self {
+        let execution_context = Id::new(target.context()).expect("Docker target context is an ID");
         Self {
             target,
+            execution_context,
             runner: Box::new(NativeDockerRunner),
             nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
             pending_network_admissions: BTreeMap::new(),
             active_network_admissions: BTreeMap::new(),
+            borrowed_network_admissions: BTreeMap::new(),
         }
+    }
+
+    /// Use a controller-mounted engine socket while retaining the logical
+    /// host target identity embedded in provisioned resources.
+    #[must_use]
+    pub fn new_for_mounted_engine(target: DockerTarget) -> Self {
+        let mut provider = Self::new(target);
+        provider.execution_context = Id::new("default").expect("default is a valid context ID");
+        provider
     }
 
     #[must_use]
@@ -1532,12 +1576,24 @@ impl DockerFoundationProvider {
         }
         self.observe_admission_supervisor(&observed, &pending.request)?;
         let host_gateway = self.observe_host_gateway(&observed)?;
-        let expected_program = compile_nftables_program(&pending.request, host_gateway)?;
-        let observed_kernel = self.inspect_network_program(
-            &pending.expected,
+        let radio_hub_attachment = if pending
+            .request
+            .plans
+            .policy
+            .private_control_ingress
+            .is_empty()
+        {
+            None
+        } else {
+            Some(self.verified_radio_hub_attachment(&observed)?)
+        };
+        let expected_program = compile_nftables_program(
             &pending.request,
-            expected_program.expected_rule_count,
+            host_gateway,
+            radio_hub_attachment.as_ref(),
         )?;
+        let observed_kernel =
+            self.inspect_network_program(&pending.expected, &pending.request, &expected_program)?;
         let (namespace, interfaces) =
             self.inspect_network_namespace(&pending.expected, &pending.request)?;
         let binding = &networked.receipt.admission_binding;
@@ -1589,7 +1645,7 @@ impl DockerFoundationProvider {
             .open(operation_id, now.to_string(), &current, &evidence, journal)
             .map_err(|_| provider_contract())?;
         let active = start_admission_heartbeat(
-            &self.target,
+            self.execution_context.as_str(),
             &observed.container_name,
             observed
                 .private_engine
@@ -1771,6 +1827,15 @@ impl DockerFoundationProvider {
         if digest_json(&resources.container_ownership)? != primary_identity {
             return Ok(false);
         }
+        let epoch = Digest::try_from(epoch).map_err(|_| provider_contract())?;
+        self.network_admission_status_matches_epoch(resources, &epoch)
+    }
+
+    fn network_admission_status_matches_epoch(
+        &mut self,
+        resources: &DockerResourceSet,
+        epoch: &Digest,
+    ) -> Result<bool, ProviderFailure> {
         let expected =
             format!("version=1\nresolver={POLICY_RESOLVER_ADDRESS}\nstate=open\nepoch={epoch}\n");
         Ok(
@@ -1779,16 +1844,78 @@ impl DockerFoundationProvider {
         )
     }
 
+    /// Return the exact live admission epoch maintained by this provider.
+    /// A long-lived controller records it before transferring the owning
+    /// provider into the Remote tunnel.
+    pub fn active_network_admission_epoch(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<Option<Digest>, ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if resources.network_access == DockerNetworkAccess::Unrestricted {
+            return Ok(None);
+        }
+        if !self.network_admission_status_matches(&resources)? {
+            return Err(provider_contract());
+        }
+        let active = self
+            .active_network_admissions
+            .get(&resources.container_name)
+            .ok_or_else(provider_contract)?;
+        let epoch = Digest::try_from(active.epoch.clone()).map_err(|_| provider_contract())?;
+        Ok(Some(epoch))
+    }
+
+    /// Reuse a live admission owned by the persistent controller. The caller
+    /// supplies the controller-recorded epoch; every operation still verifies
+    /// the exact owned container and the supervisor's fail-closed status file.
+    pub fn borrow_network_admission(
+        &mut self,
+        recorded: &DockerResourceSet,
+        epoch: Option<&Digest>,
+    ) -> Result<(), ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if resources.network_access == DockerNetworkAccess::Unrestricted {
+            return epoch.is_none().then_some(()).ok_or_else(provider_contract);
+        }
+        let epoch = epoch.ok_or_else(provider_contract)?;
+        if self
+            .active_network_admissions
+            .contains_key(&resources.container_name)
+            || !self.network_admission_status_matches_epoch(&resources, epoch)?
+        {
+            return Err(provider_contract());
+        }
+        self.borrowed_network_admissions
+            .insert(resources.container_name, epoch.clone());
+        Ok(())
+    }
+
     fn require_network_admission(
         &mut self,
         resources: &DockerResourceSet,
     ) -> Result<bool, ProviderFailure> {
-        if resources.network_name.is_none() {
+        if resources.network_access == DockerNetworkAccess::Unrestricted {
             return Ok(true);
         }
-        let exact = self.network_admission_status_matches(resources)?;
+        let exact = if self
+            .active_network_admissions
+            .contains_key(&resources.container_name)
+        {
+            self.network_admission_status_matches(resources)?
+        } else if let Some(epoch) = self
+            .borrowed_network_admissions
+            .get(&resources.container_name)
+            .cloned()
+        {
+            self.network_admission_status_matches_epoch(resources, &epoch)?
+        } else {
+            false
+        };
         if !exact {
             self.active_network_admissions
+                .remove(&resources.container_name);
+            self.borrowed_network_admissions
                 .remove(&resources.container_name);
         }
         Ok(exact)
@@ -1796,6 +1923,7 @@ impl DockerFoundationProvider {
 
     fn close_network_admission(&mut self, container_name: &str) {
         self.active_network_admissions.remove(container_name);
+        self.borrowed_network_admissions.remove(container_name);
         self.pending_network_admissions.remove(container_name);
     }
 
@@ -2755,6 +2883,37 @@ impl DockerFoundationProvider {
         process: &AppServerProcess,
         authorized_public_key: &[u8],
     ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+        self.start_environment_ssh(recorded, process, authorized_public_key, None)
+    }
+
+    /// Start the one environment SSH service used by official clients and,
+    /// when provisioned, by the installation Radio Hub. The Radio key is
+    /// always restricted to the fixed agent-session command; it can never
+    /// select a shell, command, path, identity, or upstream app-server.
+    pub fn start_environment_ssh(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+        desktop_authorized_public_key: &[u8],
+        radio_session: Option<(&[u8], u64)>,
+    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+        self.ensure_environment_ssh(
+            recorded,
+            process,
+            Some(desktop_authorized_public_key),
+            radio_session,
+            None,
+        )
+    }
+
+    fn ensure_environment_ssh(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+        desktop_authorized_public_key: Option<&[u8]>,
+        radio_session: Option<(&[u8], u64)>,
+        expected_host_public_key: Option<&str>,
+    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
         let resources = self.running_owned_resources(recorded)?;
         if !self.require_network_admission(&resources)?
             || !process.running
@@ -2772,8 +2931,32 @@ impl DockerFoundationProvider {
         {
             return Err(provider_contract());
         }
-        let authorized_public_key =
-            normalize_ed25519_public_key(authorized_public_key).ok_or_else(provider_contract)?;
+        let desktop_authorized_public_key = desktop_authorized_public_key
+            .map(|key| normalize_ed25519_public_key(key).ok_or_else(provider_contract))
+            .transpose()?;
+        let radio_hub_attachment = radio_session
+            .map(|_| self.verified_radio_hub_attachment(&resources))
+            .transpose()?;
+        let radio_authorized_key = radio_session
+            .map(|(public_key, environment_generation)| {
+                let public_key =
+                    normalize_ed25519_public_key(public_key).ok_or_else(provider_contract)?;
+                if desktop_authorized_public_key.as_ref() == Some(&public_key) {
+                    return Err(provider_contract());
+                }
+                restricted_radio_authorized_key(
+                    &resources,
+                    process,
+                    environment_generation,
+                    &public_key,
+                    radio_hub_attachment
+                        .as_ref()
+                        .ok_or_else(provider_contract)?
+                        .ipv4,
+                )
+                .ok_or_else(provider_contract)
+            })
+            .transpose()?;
         let publication =
             RequestedPublication::codex_desktop_ssh().map_err(|_| provider_contract())?;
         let observed = self
@@ -2789,18 +2972,12 @@ impl DockerFoundationProvider {
         let directory = format!("{codex_home}/{DESKTOP_SSH_DIRECTORY_NAME}");
         let host_key = format!("{directory}/host_key");
         let host_public_key_path = format!("{host_key}.pub");
-        let authorized_keys = format!("{directory}/authorized_keys");
+        let authorized_keys_path = format!("{directory}/authorized_keys");
         let configuration = format!("{directory}/sshd_config");
         let pid_file = format!("{directory}/sshd.pid");
         let control_directory = format!("{codex_home}/app-server-control");
         let control_socket = format!("{control_directory}/app-server-control.sock");
 
-        self.container_exec(
-            &resources,
-            resources.runtime_user.as_str(),
-            ["mkdir", "--parents", "--mode", "0700", directory.as_str()],
-            true,
-        )?;
         let mut host_public_key = self
             .container_read_file(
                 &resources,
@@ -2809,7 +2986,19 @@ impl DockerFoundationProvider {
                 1024,
             )?
             .and_then(|bytes| normalize_ed25519_public_key(&bytes));
-        if host_public_key.is_none() {
+        if let Some(expected) = expected_host_public_key {
+            if normalize_ed25519_public_key(expected.as_bytes()).as_deref() != Some(expected)
+                || host_public_key.as_deref() != Some(expected)
+            {
+                return Err(provider_contract());
+            }
+        } else if host_public_key.is_none() {
+            self.container_exec(
+                &resources,
+                resources.runtime_user.as_str(),
+                ["mkdir", "--parents", "--mode", "0700", directory.as_str()],
+                true,
+            )?;
             self.container_exec(
                 &resources,
                 resources.runtime_user.as_str(),
@@ -2848,15 +3037,31 @@ impl DockerFoundationProvider {
                 .and_then(|bytes| normalize_ed25519_public_key(&bytes));
         }
         let host_public_key = host_public_key.ok_or_else(provider_contract)?;
+        self.container_exec(
+            &resources,
+            resources.runtime_user.as_str(),
+            ["mkdir", "--parents", "--mode", "0700", directory.as_str()],
+            true,
+        )?;
 
+        let mut authorized_keys = desktop_authorized_public_key
+            .map(|key| format!("{key}\n"))
+            .unwrap_or_default();
+        if let Some(radio_authorized_key) = radio_authorized_key {
+            authorized_keys.push_str(&radio_authorized_key);
+            authorized_keys.push('\n');
+        }
+        if authorized_keys.is_empty() {
+            return Err(provider_contract());
+        }
         self.publish_desktop_ssh_file(
             &resources,
-            &authorized_keys,
+            &authorized_keys_path,
             "0600",
-            format!("{authorized_public_key}\n").into_bytes(),
+            authorized_keys.into_bytes(),
         )?;
         let sshd_configuration = format!(
-            "Port {}\nListenAddress 0.0.0.0\nHostKey {host_key}\nPidFile {pid_file}\nAuthorizedKeysFile {authorized_keys}\nAllowUsers {}\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitEmptyPasswords no\nPermitRootLogin no\nPermitUserEnvironment no\nUsePAM no\nStrictModes yes\nDisableForwarding yes\nX11Forwarding no\nPermitTunnel no\nPrintMotd no\nPrintLastLog no\nUseDNS no\nLogLevel ERROR\nSetEnv CODEX_SSH_SKIP_APP_SERVER_BOOT=true CODEX_HOME={codex_home}\nSubsystem sftp internal-sftp\n",
+            "Port {}\nListenAddress 0.0.0.0\nHostKey {host_key}\nPidFile {pid_file}\nAuthorizedKeysFile {authorized_keys_path}\nAllowUsers {}\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitEmptyPasswords no\nPermitRootLogin no\nPermitUserEnvironment no\nUsePAM no\nStrictModes yes\nDisableForwarding yes\nX11Forwarding no\nPermitTunnel no\nPrintMotd no\nPrintLastLog no\nUseDNS no\nLogLevel ERROR\nSetEnv CODEX_SSH_SKIP_APP_SERVER_BOOT=true CODEX_HOME={codex_home}\nSubsystem sftp internal-sftp\n",
             publication.environment_port,
             resources.runtime_user.as_str(),
         );
@@ -2928,6 +3133,13 @@ impl DockerFoundationProvider {
             )? {
                 return Ok(DockerDesktopSshReady {
                     endpoint,
+                    radio_endpoint: radio_hub_attachment
+                        .as_ref()
+                        .map(|_| DockerRadioSshEndpoint {
+                            host: resources.container_name.clone(),
+                            port: publication.environment_port,
+                            runtime_user: resources.runtime_user.clone(),
+                        }),
                     host_public_key,
                 });
             }
@@ -2936,6 +3148,24 @@ impl DockerFoundationProvider {
             }
             thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    pub(crate) fn restore_environment_ssh(
+        &mut self,
+        recorded: &DockerResourceSet,
+        process: &AppServerProcess,
+        desktop_authorized_public_key: &[u8],
+        radio_authorized_public_key: &[u8],
+        environment_generation: u64,
+        expected_host_public_key: &str,
+    ) -> Result<DockerDesktopSshReady, ProviderFailure> {
+        self.ensure_environment_ssh(
+            recorded,
+            process,
+            Some(desktop_authorized_public_key),
+            Some((radio_authorized_public_key, environment_generation)),
+            Some(expected_host_public_key),
+        )
     }
 
     fn publish_desktop_ssh_file(
@@ -3072,7 +3302,9 @@ impl DockerFoundationProvider {
         recorded: &DockerResourceSet,
         process: &AppServerProcess,
     ) -> Result<DockerProxyConnection, ProviderFailure> {
-        if recorded.network_name.is_some() || recorded.private_engine.is_some() {
+        if recorded.network_access == DockerNetworkAccess::Isolated
+            || recorded.private_engine.is_some()
+        {
             return self.open_app_server_proxy(recorded, process);
         }
         if !recorded_proxy_target_matches(recorded, process, &self.target) {
@@ -3089,7 +3321,7 @@ impl DockerFoundationProvider {
         let pid = process.pid.ok_or_else(provider_contract)?.to_string();
         let arguments = strings([
             "--context",
-            self.target.context(),
+            self.execution_context.as_str(),
             "container",
             "exec",
             "--interactive",
@@ -3118,19 +3350,25 @@ impl DockerFoundationProvider {
 
     #[cfg(test)]
     fn with_runner(target: DockerTarget, runner: Box<dyn CommandRunner>) -> Self {
+        let execution_context = Id::new(target.context()).expect("Docker target context is an ID");
         Self {
             target,
+            execution_context,
             runner,
             nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
             pending_network_admissions: BTreeMap::new(),
             active_network_admissions: BTreeMap::new(),
+            borrowed_network_admissions: BTreeMap::new(),
         }
     }
 
     fn docker(&mut self, arguments: Vec<String>) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         self.runner.run(&exact).map_err(|()| ProviderFailure {
             retryable: true,
@@ -3143,7 +3381,10 @@ impl DockerFoundationProvider {
         arguments: Vec<String>,
         repository: &RepositoryIdentity,
     ) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let handle = repository
             .credential_handle()
@@ -3201,7 +3442,10 @@ impl DockerFoundationProvider {
         arguments: Vec<String>,
         secret: SecretBytes,
     ) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let outcome = self
             .runner
@@ -3220,7 +3464,10 @@ impl DockerFoundationProvider {
         environment: &[ProjectionEnvironment],
         may_have_mutated: bool,
     ) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let outcome = self
             .runner
@@ -3245,7 +3492,10 @@ impl DockerFoundationProvider {
         input: Vec<u8>,
         may_have_mutated: bool,
     ) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let outcome = self
             .runner
@@ -3271,7 +3521,10 @@ impl DockerFoundationProvider {
         environment: &[ProjectionEnvironment],
         may_have_mutated: bool,
     ) -> Result<CommandOutput, ProviderFailure> {
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let outcome = self
             .runner
@@ -3329,7 +3582,7 @@ impl DockerFoundationProvider {
         let mut command = NativeCommand::new("docker").map_err(|_| provider_contract())?;
         command = command.args([
             "--context",
-            self.target.context(),
+            self.execution_context.as_str(),
             "container",
             "exec",
             "--interactive",
@@ -3850,6 +4103,7 @@ impl DockerFoundationProvider {
                 networked,
                 workspace_id,
                 plan_digest,
+                remote.as_ref().map(|remote| remote.resolution.clone()),
             )?
         } else if let Some(remote) = &remote {
             ExpectedWorkspace::new_remote(
@@ -3904,13 +4158,74 @@ impl DockerFoundationProvider {
             ));
         }
         if container_exists && expected.network.is_some() && !network_exists {
-            return Ok(Handled::rejected(
-                FoundationRejectionCode::DkrOwnershipMismatch,
-                "the networked primary container exists without its proven owned network",
-            ));
+            if volume_exists
+                && codex_session_volume_exists
+                && self.replace_recorded_primary_container(
+                    &expected,
+                    request.prior_replaceable_compute_ownership.as_ref(),
+                )?
+            {
+                container_exists = false;
+            } else {
+                return Ok(Handled::rejected(
+                    FoundationRejectionCode::DkrOwnershipMismatch,
+                    "the networked primary container exists without its proven owned network",
+                ));
+            }
+        }
+
+        if volume_exists
+            && codex_session_volume_exists
+            && container_exists
+            && let Some(recorded) = request.prior_replaceable_compute_ownership.as_ref()
+        {
+            let primary = self
+                .observe_container(&expected.container_name)
+                .map_err(observation_failure)?
+                .ok_or_else(provider_contract)?;
+            // A retry after an uncertain response must recognize the
+            // replacement created by this exact operation. Otherwise the
+            // explicit ownership proof authorizes replacement of only the
+            // previously recorded compute object, even when that object is
+            // otherwise healthy and still matches the launch template.
+            if !expected.container_matches(&primary, true) {
+                if self.replace_recorded_primary_container(&expected, Some(recorded))? {
+                    container_exists = false;
+                } else {
+                    return Ok(Handled::rejected(
+                        FoundationRejectionCode::DkrOwnershipMismatch,
+                        "the recorded primary compute cannot be replaced exactly",
+                    ));
+                }
+            }
         }
 
         if volume_exists && codex_session_volume_exists && container_exists {
+            let primary = self
+                .observe_container(&expected.container_name)
+                .map_err(observation_failure)?;
+            let expected_network = expected.network.as_ref().ok_or_else(provider_contract)?;
+            let network = self
+                .observe_network(&expected_network.name)
+                .map_err(observation_failure)?;
+            if primary
+                .as_ref()
+                .is_some_and(|observed| expected.container_matches(observed, false))
+                && network
+                    .as_ref()
+                    .is_some_and(|observed| expected_network.structure_matches(observed, false))
+            {
+                if expected.private_control_ingress.is_some() {
+                    self.ensure_radio_hub_attachment(&expected)?;
+                } else {
+                    self.disconnect_radio_hub_attachment_from_network(
+                        &expected_network.name,
+                        &expected.owner_id,
+                        &expected.environment_id,
+                        &expected.workspace_id,
+                    )?;
+                }
+            }
             match self.observe_expected(&expected, false) {
                 Ok(resources) => {
                     return Handled::success(DockerFoundationResponse::Workspace(Box::new(
@@ -3997,7 +4312,7 @@ impl DockerFoundationProvider {
         if let Some(network) = &expected.network {
             if network_exists {
                 match self.observe_network(&network.name) {
-                    Ok(Some(observed)) if network.matches(&observed, true) => {}
+                    Ok(Some(observed)) if network.structure_matches(&observed, true) => {}
                     Ok(_) | Err(ObservationIssue::Mismatch) => {
                         return Ok(Handled::rejected(
                             FoundationRejectionCode::DkrOwnershipMismatch,
@@ -4009,13 +4324,12 @@ impl DockerFoundationProvider {
             } else {
                 self.create_network(network)?;
                 match self.observe_network(&network.name) {
-                    Ok(Some(observed)) if network.matches(&observed, true) => {}
+                    Ok(Some(observed)) if network.structure_matches(&observed, true) => {}
                     Ok(_) | Err(ObservationIssue::Mismatch) => return Err(uncertain()),
                     Err(ObservationIssue::Failure(_)) => return Err(uncertain()),
                 }
             }
         }
-
         if let Some(private_engine) = &expected.private_engine {
             self.create_private_engine_volumes(private_engine)?;
             self.initialize_private_engine_volumes(private_engine)?;
@@ -4030,6 +4344,7 @@ impl DockerFoundationProvider {
         }
         self.initialize_codex_session(&expected)?;
         self.create_primary_container(&expected)?;
+        self.ensure_radio_hub_attachment(&expected)?;
         if let Some(private_engine) = &expected.private_engine {
             self.create_private_engine_container(&expected, private_engine)?;
         }
@@ -4077,6 +4392,7 @@ impl DockerFoundationProvider {
             &request,
             workspace_id,
             digest_json(&workspace_plan)?,
+            remote.as_ref().map(|remote| remote.resolution.clone()),
         )?;
         self.close_network_admission(&expected.container_name);
         let ensured = self.ensure_workspace_mode(
@@ -4100,21 +4416,41 @@ impl DockerFoundationProvider {
             )?;
             resources = match self.observe_recorded(&resources) {
                 Ok(observed) if observed.running => observed,
-                _ => return Err(uncertain()),
+                Ok(_) | Err(_) => return Err(uncertain()),
             };
         }
 
         self.observe_admission_supervisor(&resources, &request)?;
         let host_gateway = self.observe_host_gateway(&resources)?;
         let table_exists = self.network_table_exists(&expected, &request)?;
-        let rules = compile_nftables_program(&request, host_gateway)?;
-        let installer = if table_exists && !started_here {
-            network_installer_receipt_id(&expected, &request, &rules)?
-        } else {
-            self.install_network_program(&expected, &request, &rules, table_exists)?
+        let radio_hub_attachment = match compiled_private_control_ingress(
+            &request.plans.policy.private_control_ingress,
+        )? {
+            Some(route) if resources.private_control_ingress.as_ref() == Some(&route) => {
+                Some(self.verified_radio_hub_attachment(&resources)?)
+            }
+            Some(_) => return Err(provider_contract()),
+            None if resources.private_control_ingress.is_none() => None,
+            None => return Err(provider_contract()),
         };
-        let observed_kernel_digest =
-            self.inspect_network_program(&expected, &request, rules.expected_rule_count)?;
+        let rules =
+            compile_nftables_program(&request, host_gateway, radio_hub_attachment.as_ref())?;
+        let existing_kernel_digest = if table_exists && !started_here {
+            self.inspect_matching_network_program(&expected, &request, &rules)?
+        } else {
+            None
+        };
+        let (installer, observed_kernel_digest) = if let Some(digest) = existing_kernel_digest {
+            (
+                network_installer_receipt_id(&expected, &request, &rules)?,
+                digest,
+            )
+        } else {
+            let installer =
+                self.install_network_program(&expected, &request, &rules, table_exists)?;
+            let digest = self.inspect_network_program(&expected, &request, &rules)?;
+            (installer, digest)
+        };
         let (network_namespace_identity_digest, observed_interface_digest) =
             self.inspect_network_namespace(&expected, &request)?;
         if let Some(engine) = &resources.private_engine
@@ -4173,6 +4509,7 @@ impl DockerFoundationProvider {
             network_namespace_identity_digest,
             observed_interface_digest,
             realized_publications,
+            rules.realized_private_control_ingress.clone(),
         )?;
         receipt
             .validate_for(&request.plans.policy)
@@ -4222,13 +4559,13 @@ impl DockerFoundationProvider {
             }
             Err(ObservationIssue::Failure(failure)) => return Err(failure),
         };
-        if observed.network_name.is_some() && running {
+        if observed.network_access == DockerNetworkAccess::Isolated && running {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrContractMismatch,
                 "a networked primary can start only through fresh network admission",
             ));
         }
-        if observed.network_name.is_some() {
+        if observed.network_access == DockerNetworkAccess::Isolated {
             self.close_network_admission(&observed.container_name);
         }
         if workspace_lifecycle_matches(&observed, running) {
@@ -4300,12 +4637,20 @@ impl DockerFoundationProvider {
                 )?;
             }
         }
-        match self.observe_recorded(&observed) {
-            Ok(resources) if workspace_lifecycle_matches(&resources, running) => {
-                Handled::success(DockerFoundationResponse::Workspace(Box::new(resources)))
-            }
-            _ => Err(uncertain()),
-        }
+        let refreshed = bounded_lifecycle_observation(
+            || match self.observe_recorded(&observed) {
+                Ok(resources) if workspace_lifecycle_matches(&resources, running) => {
+                    Ok(Some(resources))
+                }
+                Ok(_) | Err(ObservationIssue::Mismatch) => Ok(None),
+                Err(ObservationIssue::Failure(failure)) => Err(failure),
+            },
+            || thread::sleep(LIFECYCLE_OBSERVATION_INTERVAL),
+        )?;
+        refreshed.map_or_else(
+            || Err(uncertain()),
+            |resources| Handled::success(DockerFoundationResponse::Workspace(Box::new(resources))),
+        )
     }
 
     fn remove_workspace(
@@ -4337,6 +4682,10 @@ impl DockerFoundationProvider {
 
         self.close_network_admission(&resources.container_name);
         let mut removed = Vec::with_capacity(6);
+
+        self.disconnect_radio_hub_attachment(&resources)
+            .map_err(|failure| cleanup_failure(failure, false))?;
+
         if let Some(engine) = &resources.private_engine {
             self.remove_owned_container(&engine.container_name, &engine.container_ownership)
                 .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
@@ -4529,9 +4878,7 @@ impl DockerFoundationProvider {
                 "Codex update requires the current verified network admission",
             ));
         }
-        if native_host_cell()?.1 != request.architecture
-            || Digest::of_bytes(&request.archive) != request.package_digest
-        {
+        if Digest::of_bytes(&request.archive) != request.package_digest {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrArtifactIntegrity,
                 "the official Codex update package does not match its accepted metadata",
@@ -4543,6 +4890,12 @@ impl DockerFoundationProvider {
                 "the active Codex runtime is invalid or incompatible",
             ));
         };
+        if current.architecture != request.architecture {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrArtifactIntegrity,
+                "the official Codex update package does not match its accepted metadata",
+            ));
+        }
         if current.release == request.release {
             return if current.runtime_digest == request.package_digest {
                 Handled::success(DockerFoundationResponse::CodexRuntime(current))
@@ -4589,7 +4942,10 @@ impl DockerFoundationProvider {
             target_name.as_str(),
             suffix.as_str(),
         ]);
-        let mut exact = vec!["--context".to_owned(), self.target.context().to_owned()];
+        let mut exact = vec![
+            "--context".to_owned(),
+            self.execution_context.as_str().to_owned(),
+        ];
         exact.extend(arguments);
         let mut outcome = self
             .runner
@@ -4659,13 +5015,13 @@ impl DockerFoundationProvider {
         &mut self,
         resources: &DockerResourceSet,
     ) -> Result<Option<CodexRuntimeIdentity>, ProviderFailure> {
+        let image_architecture = self.container_image_architecture(&resources.image)?;
         let Some(bytes) =
             self.container_read_file(resources, IMAGE_CONTRACT_PATH, "root", 64 * 1024)?
         else {
             return Ok(None);
         };
-        let host_architecture = native_host_cell()?.1;
-        let Ok(contract) = ImageContract::parse(&bytes, host_architecture) else {
+        let Ok(contract) = ImageContract::parse(&bytes, image_architecture) else {
             return Ok(None);
         };
         let Some(bytes) =
@@ -4673,7 +5029,7 @@ impl DockerFoundationProvider {
         else {
             return Ok(None);
         };
-        let Ok(runtime) = CodexRuntimeContract::parse(&bytes, host_architecture) else {
+        let Ok(runtime) = CodexRuntimeContract::parse(&bytes, image_architecture) else {
             return Ok(None);
         };
         let Some(active_target) = self.active_codex_package_target(resources)? else {
@@ -4710,6 +5066,29 @@ impl DockerFoundationProvider {
             architecture: runtime.architecture,
             runtime_digest: runtime.package_digest,
         }))
+    }
+
+    fn container_image_architecture(
+        &mut self,
+        image: &ContainerImage,
+    ) -> Result<DockerHostArchitecture, ProviderFailure> {
+        let mut outcome = self.successful_docker(
+            strings([
+                "image",
+                "inspect",
+                "--format",
+                "[{{json .Os}},{{json .Architecture}}]",
+                image.as_str(),
+            ]),
+            false,
+        )?;
+        let architecture = serde_json::from_slice::<[String; 2]>(&outcome.stdout)
+            .ok()
+            .filter(|platform| platform[0] == "linux")
+            .and_then(|platform| docker_host_architecture(&platform[1]));
+        outcome.stdout.zeroize();
+        outcome.stderr.zeroize();
+        architecture.ok_or_else(provider_contract)
     }
 
     fn active_codex_package_target(
@@ -4807,7 +5186,7 @@ impl DockerFoundationProvider {
         &mut self,
         resources: &DockerResourceSet,
     ) -> Result<bool, ProviderFailure> {
-        let paths = [
+        let root_paths = [
             (CODEX_PACKAGE_PATH, "0:555"),
             ("/opt/spacesuit/codex-package/bin", "0:555"),
             ("/opt/spacesuit/codex-package/codex-path", "0:555"),
@@ -4829,12 +5208,33 @@ impl DockerFoundationProvider {
             (CODEX_PACKAGE_MANIFEST_PATH, "0:444"),
             (CODEX_RUNTIME_CONTRACT_PATH, "0:444"),
             (IMAGE_CONTRACT_PATH, "0:444"),
+            (AGENT_SESSION_PATH, "0:555"),
         ];
+        let runtime_paths = [
+            ("/run/spacesuit/radio/inbox", "1000:700"),
+            ("/run/spacesuit/radio/outbox", "1000:700"),
+        ];
+        Ok(
+            self.container_paths_have_modes(resources, "root", &root_paths)?
+                && self.container_paths_have_modes(
+                    resources,
+                    resources.runtime_user.as_str(),
+                    &runtime_paths,
+                )?,
+        )
+    }
+
+    fn container_paths_have_modes(
+        &mut self,
+        resources: &DockerResourceSet,
+        user: &str,
+        paths: &[(&str, &str)],
+    ) -> Result<bool, ProviderFailure> {
         let mut arguments = strings([
             "container",
             "exec",
             "--user",
-            "root",
+            user,
             resources.container_name.as_str(),
             "stat",
             "--dereference",
@@ -5425,7 +5825,7 @@ impl DockerFoundationProvider {
         let Some(recorded) = recorded else {
             return Ok(false);
         };
-        if expected.network.is_some()
+        if expected.strong_network_control()
             || expected.private_engine.is_some()
             || recorded.owner_id != expected.owner_id
             || recorded.resource_id.as_str() != expected.container_name
@@ -5483,6 +5883,253 @@ impl DockerFoundationProvider {
         Ok(true)
     }
 
+    fn radio_hub_attachment(
+        network: &NetworkObservation,
+        owner_id: &Id,
+        environment_id: &Id,
+        workspace_id: &Id,
+        hub: &ContainerObservation,
+    ) -> Result<RadioHubAttachment, ProviderFailure> {
+        let ipv4 = radio_hub_ipv4(network).ok_or_else(provider_contract)?;
+        Ok(RadioHubAttachment {
+            container_id: hub.id.clone(),
+            ipv4,
+            alias: radio_hub_alias(owner_id, environment_id, workspace_id),
+        })
+    }
+
+    fn radio_hub_attachment_matches(
+        network: &NetworkObservation,
+        hub: &ContainerObservation,
+        attachment: &RadioHubAttachment,
+    ) -> bool {
+        let expected_ipv4 = format!("{}/28", attachment.ipv4);
+        let network_member = network
+            .containers
+            .get(&attachment.container_id)
+            .is_some_and(|member| {
+                member.name == RADIO_HUB_CONTAINER
+                    && !member.endpoint_id.is_empty()
+                    && member.ipv4_address == expected_ipv4
+                    && member.ipv6_address.is_empty()
+            });
+        let container_endpoint = hub
+            .network_settings
+            .networks
+            .get(&network.name)
+            .is_some_and(|endpoint| {
+                !endpoint.network_id.is_empty()
+                    && !endpoint.endpoint_id.is_empty()
+                    && endpoint.ip_address == attachment.ipv4.to_string()
+                    && endpoint.gw_priority == -1
+                    && endpoint.global_ipv6_address.is_empty()
+                    && endpoint
+                        .aliases
+                        .iter()
+                        .any(|alias| alias == &attachment.alias)
+            });
+        network_member && container_endpoint
+    }
+
+    fn ensure_radio_hub_attachment(
+        &mut self,
+        expected: &ExpectedWorkspace,
+    ) -> Result<(), ProviderFailure> {
+        if expected.private_control_ingress.is_none() {
+            return Ok(());
+        }
+        let expected_network = expected.network.as_ref().ok_or_else(provider_contract)?;
+        let network = self
+            .observe_network(&expected_network.name)
+            .map_err(observation_failure)?
+            .ok_or_else(provider_contract)?;
+        if !expected_network.structure_matches(&network, false) {
+            return Err(provider_contract());
+        }
+        let hub = self
+            .observe_container(RADIO_HUB_CONTAINER)
+            .map_err(observation_failure)?
+            .ok_or_else(provider_contract)?;
+        if !radio_hub_container_is_verified(&hub, true) {
+            return Err(provider_contract());
+        }
+        let attachment = Self::radio_hub_attachment(
+            &network,
+            &expected.owner_id,
+            &expected.environment_id,
+            &expected.workspace_id,
+            &hub,
+        )?;
+        let named_hub_members = network
+            .containers
+            .values()
+            .filter(|member| member.name == RADIO_HUB_CONTAINER)
+            .count();
+        if named_hub_members != 0 || hub.network_settings.networks.contains_key(&network.name) {
+            return if named_hub_members == 1
+                && Self::radio_hub_attachment_matches(&network, &hub, &attachment)
+            {
+                Ok(())
+            } else {
+                Err(provider_contract())
+            };
+        }
+
+        self.successful_docker(
+            strings([
+                "network",
+                "connect",
+                "--gw-priority",
+                "-1",
+                "--ip",
+                &attachment.ipv4.to_string(),
+                "--alias",
+                attachment.alias.as_str(),
+                expected_network.name.as_str(),
+                attachment.container_id.as_str(),
+            ]),
+            true,
+        )?;
+        let network = self
+            .observe_network(&expected_network.name)
+            .map_err(|_| uncertain())?
+            .ok_or_else(uncertain)?;
+        let hub = self
+            .observe_container(RADIO_HUB_CONTAINER)
+            .map_err(|_| uncertain())?
+            .ok_or_else(uncertain)?;
+        if !radio_hub_container_is_verified(&hub, true)
+            || !Self::radio_hub_attachment_matches(&network, &hub, &attachment)
+        {
+            return Err(uncertain());
+        }
+        Ok(())
+    }
+
+    fn verified_radio_hub_attachment(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<RadioHubAttachment, ProviderFailure> {
+        if !resources
+            .private_control_ingress
+            .as_ref()
+            .is_some_and(|route| {
+                PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected)
+            })
+        {
+            return Err(provider_contract());
+        }
+        let network_name = resources
+            .network_name
+            .as_ref()
+            .ok_or_else(provider_contract)?;
+        let network = self
+            .observe_network(network_name)
+            .map_err(observation_failure)?
+            .ok_or_else(provider_contract)?;
+        let hub = self
+            .observe_container(RADIO_HUB_CONTAINER)
+            .map_err(observation_failure)?
+            .ok_or_else(provider_contract)?;
+        if !radio_hub_container_is_verified(&hub, true) {
+            return Err(provider_contract());
+        }
+        let attachment = Self::radio_hub_attachment(
+            &network,
+            &resources.owner_id,
+            &resources.environment_id,
+            &resources.workspace_id,
+            &hub,
+        )?;
+        if network.containers.len() != 2
+            || !Self::radio_hub_attachment_matches(&network, &hub, &attachment)
+        {
+            return Err(provider_contract());
+        }
+        Ok(attachment)
+    }
+
+    fn disconnect_radio_hub_attachment(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<(), ProviderFailure> {
+        let network_name = resources
+            .network_name
+            .as_ref()
+            .ok_or_else(provider_contract)?;
+        self.disconnect_radio_hub_attachment_from_network(
+            network_name,
+            &resources.owner_id,
+            &resources.environment_id,
+            &resources.workspace_id,
+        )
+    }
+
+    fn disconnect_radio_hub_attachment_from_network(
+        &mut self,
+        network_name: &str,
+        owner_id: &Id,
+        environment_id: &Id,
+        workspace_id: &Id,
+    ) -> Result<(), ProviderFailure> {
+        let network = self
+            .observe_network(network_name)
+            .map_err(observation_failure)?
+            .ok_or_else(provider_contract)?;
+        let named_hub_members = network
+            .containers
+            .values()
+            .filter(|member| member.name == RADIO_HUB_CONTAINER)
+            .count();
+        if named_hub_members == 0 {
+            return Ok(());
+        }
+        let Some(hub) = self
+            .observe_container(RADIO_HUB_CONTAINER)
+            .map_err(observation_failure)?
+        else {
+            return Err(provider_contract());
+        };
+        if !radio_hub_container_is_verified(&hub, false) {
+            return Err(provider_contract());
+        }
+        let container_has_network = hub.network_settings.networks.contains_key(network_name);
+        let attachment =
+            Self::radio_hub_attachment(&network, owner_id, environment_id, workspace_id, &hub)?;
+        if named_hub_members != 1
+            || !container_has_network
+            || !Self::radio_hub_attachment_matches(&network, &hub, &attachment)
+        {
+            return Err(provider_contract());
+        }
+        self.successful_docker(
+            strings([
+                "network",
+                "disconnect",
+                network_name,
+                attachment.container_id.as_str(),
+            ]),
+            true,
+        )?;
+        let observed = self
+            .observe_network(network_name)
+            .map_err(|_| uncertain())?
+            .ok_or_else(uncertain)?;
+        let hub = self
+            .observe_container(RADIO_HUB_CONTAINER)
+            .map_err(|_| uncertain())?
+            .ok_or_else(uncertain)?;
+        if observed
+            .containers
+            .values()
+            .any(|member| member.name == RADIO_HUB_CONTAINER)
+            || hub.network_settings.networks.contains_key(network_name)
+        {
+            return Err(uncertain());
+        }
+        Ok(())
+    }
+
     fn remove_owned_network(
         &mut self,
         name: &str,
@@ -5493,6 +6140,9 @@ impl DockerFoundationProvider {
             .map_err(observation_failure)?
             .ok_or_else(provider_contract)?;
         require_fresh_ownership(&self.target, name, &observed.labels, recorded)?;
+        if !observed.containers.is_empty() {
+            return Err(provider_contract());
+        }
         self.successful_docker(strings(["network", "rm", name]), true)?;
         if self.network_exists(name).map_err(cleanup_uncertain)? {
             return Err(uncertain());
@@ -5888,8 +6538,12 @@ impl DockerFoundationProvider {
         )?;
         let ruleset: serde_json::Value =
             serde_json::from_slice(&installed.stdout).map_err(|_| uncertain())?;
-        validate_observed_ruleset(&ruleset, program.expected_rule_count)
-            .map_err(|_| uncertain())?;
+        validate_observed_ruleset(
+            &ruleset,
+            program.expected_rule_count,
+            &program.identity_marker,
+        )
+        .map_err(|_| uncertain())?;
         self.successful_docker(
             strings(["container", "stop", "--time", "1", helper_name.as_str()]),
             true,
@@ -5977,8 +6631,18 @@ impl DockerFoundationProvider {
         &mut self,
         expected: &ExpectedWorkspace,
         request: &EnsureNetworkedWorkspaceRequest,
-        expected_rule_count: usize,
+        program: &CompiledNftablesProgram,
     ) -> Result<Digest, ProviderFailure> {
+        self.inspect_matching_network_program(expected, request, program)?
+            .ok_or_else(provider_contract)
+    }
+
+    fn inspect_matching_network_program(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        request: &EnsureNetworkedWorkspaceRequest,
+        program: &CompiledNftablesProgram,
+    ) -> Result<Option<Digest>, ProviderFailure> {
         let outcome = self.run_network_helper(
             expected,
             request,
@@ -5989,8 +6653,14 @@ impl DockerFoundationProvider {
         )?;
         let ruleset: serde_json::Value =
             serde_json::from_slice(&outcome.stdout).map_err(|_| provider_contract())?;
-        validate_observed_ruleset(&ruleset, expected_rule_count)?;
-        Digest::of_json(&ruleset).map_err(|_| provider_contract())
+        let digest = Digest::of_json(&ruleset).map_err(|_| provider_contract())?;
+        Ok(validate_observed_ruleset(
+            &ruleset,
+            program.expected_rule_count,
+            &program.identity_marker,
+        )
+        .is_ok()
+        .then_some(digest))
     }
 
     fn inspect_network_namespace(
@@ -7015,7 +7685,8 @@ impl DockerFoundationProvider {
             "--name",
             expected.container_name.as_str(),
         ]);
-        if let Some(network) = &expected.network {
+        if expected.strong_network_control() {
+            let network = expected.network.as_ref().ok_or_else(provider_contract)?;
             arguments.extend(strings([
                 "--network",
                 network.name.as_str(),
@@ -7038,13 +7709,10 @@ impl DockerFoundationProvider {
                 "0",
             ]));
         } else {
+            let network = expected.network.as_ref().ok_or_else(provider_contract)?;
             arguments.extend(strings([
                 "--network",
-                runtime_network_mode(
-                    &expected.runtime_security,
-                    expected.network_access == DockerNetworkAccess::Unrestricted
-                        || expected.engine_authority.host().access() == DockerHostEngineAccess::Raw,
-                ),
+                network.name.as_str(),
                 "--restart",
                 "no",
                 "--user",
@@ -7052,10 +7720,14 @@ impl DockerFoundationProvider {
             ]));
             append_runtime_security_arguments(&mut arguments, &expected.runtime_security);
         }
-        let publications = expected.network.as_ref().map_or_else(
-            || std::slice::from_ref(&expected.desktop_ssh_publication),
-            |network| network.publications.as_slice(),
-        );
+        let publications = expected
+            .network
+            .as_ref()
+            .and_then(|network| network.restricted.as_ref())
+            .map_or_else(
+                || std::slice::from_ref(&expected.desktop_ssh_publication),
+                |restricted| restricted.publications.as_slice(),
+            );
         for publication in publications {
             arguments.push("--publish".to_owned());
             arguments.push(publication_argument(publication));
@@ -7124,7 +7796,7 @@ impl DockerFoundationProvider {
             ]));
         }
         arguments.push(expected.image.as_str().to_owned());
-        if expected.network.is_none() {
+        if !expected.strong_network_control() {
             arguments.extend(strings(["sleep", "infinity"]));
         }
         if expected.projection_environment.is_empty() {
@@ -7205,7 +7877,34 @@ impl DockerFoundationProvider {
                 let observed = self
                     .observe_network(&expected_network.name)?
                     .ok_or(ObservationIssue::Mismatch)?;
-                if !expected_network.matches(&observed, exact_creation) {
+                if !expected_network.structure_matches(&observed, exact_creation) {
+                    return Err(ObservationIssue::Mismatch);
+                }
+                let primary_members = observed
+                    .exact_primary_member_count(&primary_container, &expected_network.name)
+                    .ok_or(ObservationIssue::Mismatch)?;
+                let exact_members = if expected.private_control_ingress.is_some() {
+                    let hub = self
+                        .observe_container(RADIO_HUB_CONTAINER)?
+                        .ok_or(ObservationIssue::Mismatch)?;
+                    if !radio_hub_container_is_verified(&hub, true) {
+                        false
+                    } else {
+                        let attachment = Self::radio_hub_attachment(
+                            &observed,
+                            &expected.owner_id,
+                            &expected.environment_id,
+                            &expected.workspace_id,
+                            &hub,
+                        )
+                        .map_err(ObservationIssue::Failure)?;
+                        observed.containers.len() == primary_members + 1
+                            && Self::radio_hub_attachment_matches(&observed, &hub, &attachment)
+                    }
+                } else {
+                    observed.containers.len() == primary_members
+                };
+                if !exact_members {
                     return Err(ObservationIssue::Mismatch);
                 }
                 Some(observed)
@@ -7226,10 +7925,11 @@ impl DockerFoundationProvider {
             }
             None => None,
         };
-        if !expected.volume_matches(&volume, exact_creation)
-            || !expected.codex_session_volume_matches(&codex_session_volume, exact_creation)
-            || !expected.container_matches(&primary_container, exact_creation)
-        {
+        let volume_matches = expected.volume_matches(&volume, exact_creation);
+        let codex_session_volume_matches =
+            expected.codex_session_volume_matches(&codex_session_volume, exact_creation);
+        let container_matches = expected.container_matches(&primary_container, exact_creation);
+        if !volume_matches || !codex_session_volume_matches || !container_matches {
             return Err(ObservationIssue::Mismatch);
         }
         Ok(expected.resource_set(
@@ -7278,6 +7978,12 @@ impl DockerFoundationProvider {
                 (DockerPrivateEngineAccess::Deny, None)
                     | (DockerPrivateEngineAccess::Allow, Some(_))
             )
+            || recorded
+                .private_control_ingress
+                .as_ref()
+                .is_some_and(|route| {
+                    !PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected)
+                })
             || recorded.volume_name
                 != resource_name(
                     "workspace",
@@ -7358,16 +8064,59 @@ impl DockerFoundationProvider {
             }
             None => None,
         };
-        if !recorded_matches_volume(recorded, &volume, &self.target)
-            || !recorded_matches_codex_session_volume(recorded, &codex_session_volume, &self.target)
-            || !recorded_matches_container(recorded, &primary_container, &self.target)
-            || network
+        let primary_members = match &network {
+            Some(network) => Some(
+                network
+                    .exact_primary_member_count(&primary_container, &network.name)
+                    .ok_or(ObservationIssue::Mismatch)?,
+            ),
+            None => None,
+        };
+        let network_members_match = match &network {
+            Some(network) => {
+                let named_hub_members = network
+                    .containers
+                    .values()
+                    .filter(|member| member.name == RADIO_HUB_CONTAINER)
+                    .count();
+                if recorded.private_control_ingress.is_none() {
+                    named_hub_members == 0
+                        && network.containers.len() == primary_members.unwrap_or_default()
+                } else if named_hub_members == 1 {
+                    match self.observe_container(RADIO_HUB_CONTAINER)? {
+                        Some(hub) if radio_hub_container_is_verified(&hub, false) => {
+                            let attachment = Self::radio_hub_attachment(
+                                network,
+                                &recorded.owner_id,
+                                &recorded.environment_id,
+                                &recorded.workspace_id,
+                                &hub,
+                            )
+                            .map_err(ObservationIssue::Failure)?;
+                            network.containers.len() == primary_members.unwrap_or_default() + 1
+                                && Self::radio_hub_attachment_matches(network, &hub, &attachment)
+                        }
+                        _ => false,
+                    }
+                } else {
+                    false
+                }
+            }
+            None => false,
+        };
+        let volume_matches = recorded_matches_volume(recorded, &volume, &self.target);
+        let codex_session_matches =
+            recorded_matches_codex_session_volume(recorded, &codex_session_volume, &self.target);
+        let container_matches =
+            recorded_matches_container(recorded, &primary_container, &self.target);
+        let network_matches = network
+            .as_ref()
+            .is_none_or(|network| recorded_matches_network(recorded, network, &self.target));
+        let private_engine_matches =
+            private_engine
                 .as_ref()
-                .is_some_and(|network| !recorded_matches_network(recorded, network, &self.target))
-            || private_engine
-                .as_ref()
-                .is_some_and(|(state_volume, socket_volume, container)| {
-                    !recorded_matches_private_engine(
+                .is_none_or(|(state_volume, socket_volume, container)| {
+                    recorded_matches_private_engine(
                         recorded,
                         state_volume,
                         socket_volume,
@@ -7375,11 +8124,19 @@ impl DockerFoundationProvider {
                         &primary_container.id,
                         &self.target,
                     )
-                })
+                });
+        if !volume_matches
+            || !codex_session_matches
+            || !container_matches
+            || !network_matches
+            || !network_members_match
+            || !private_engine_matches
         {
             return Err(ObservationIssue::Mismatch);
         }
         let mut refreshed = recorded.clone();
+        refreshed.compute_instance_id =
+            Some(Id::new(primary_container.id.clone()).map_err(|_| ObservationIssue::Mismatch)?);
         refreshed.running = primary_container.state.running;
         if let (Some(resources), Some((_, _, container))) =
             (&mut refreshed.private_engine, &private_engine)
@@ -7456,6 +8213,8 @@ impl DockerFoundationProvider {
 struct CompiledNftablesProgram {
     source: String,
     expected_rule_count: usize,
+    identity_marker: String,
+    realized_private_control_ingress: Vec<RealizedPrivateControlIngress>,
 }
 
 fn network_installer_receipt_id(
@@ -7480,10 +8239,79 @@ fn network_installer_receipt_id(
         .map_err(|_| provider_contract())
 }
 
+fn network_resource_policy_digest(policy: &NetworkPolicyPlan) -> Result<Digest, ProviderFailure> {
+    // Private Hub ingress is live attachment state. Everything represented by
+    // the owned network itself remains immutable, while Radio can be enabled
+    // or disabled by atomically replacing only the in-namespace program.
+    Digest::of_json(&json!({
+        "policyId": &policy.policy_id,
+        "input": &policy.input,
+        "provider": policy.provider,
+        "tlsHandling": policy.tls_handling,
+        "rules": &policy.rules,
+        "interfaceInventoryDigest": &policy.interface_inventory_digest,
+        "topology": &policy.topology,
+        "admissionGate": policy.admission_gate,
+        "enforcementPlacement": policy.enforcement_placement,
+        "unmatchedTrafficDisposition": policy.unmatched_traffic_disposition,
+        "originIdentityBinding": policy.origin_identity_binding,
+        "dataPlaneFailureMode": policy.data_plane_failure_mode,
+    }))
+    .map_err(|_| provider_contract())
+}
+
+fn compiled_private_control_ingress(
+    routes: &[PrivateControlIngress],
+) -> Result<Option<PrivateControlIngress>, ProviderFailure> {
+    match routes {
+        [] => Ok(None),
+        [route]
+            if PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected) =>
+        {
+            Ok(Some(route.clone()))
+        }
+        _ => Err(provider_contract()),
+    }
+}
+
 fn compile_nftables_program(
     request: &EnsureNetworkedWorkspaceRequest,
     host_gateway: std::net::Ipv4Addr,
+    radio_hub_attachment: Option<&RadioHubAttachment>,
 ) -> Result<CompiledNftablesProgram, ProviderFailure> {
+    let expected_private_control = request.plans.policy.private_control_ingress.as_slice();
+    let realized_private_control_ingress = match (expected_private_control, radio_hub_attachment) {
+        ([], None) => Vec::new(),
+        ([route], Some(attachment))
+            if route
+                == &spacesuit_core::network_control::PrivateControlIngress::radio_hub_ssh()
+                    .map_err(|_| provider_contract())? =>
+        {
+            let handle_digest = Digest::of_json(&json!({
+                "container": &attachment.container_id,
+                "address": attachment.ipv4,
+                "alias": &attachment.alias,
+                "route": &route.route_id,
+            }))
+            .map_err(|_| provider_contract())?;
+            vec![RealizedPrivateControlIngress {
+                route_id: route.route_id.clone(),
+                peer: PrivateControlPeer::InstallationRadioHub,
+                protocol: PublicationProtocol::Tcp,
+                environment_port: route.environment_port,
+                identity_binding: PrivateControlIdentityBinding::ProviderVerifiedNetworkAttachment,
+                source_address: IpAddress::Ipv4 {
+                    address: attachment.ipv4,
+                },
+                provider_handle: NetworkId::new(format!(
+                    "docker-private-control-{}",
+                    &handle_digest.as_str()[7..31]
+                ))
+                .map_err(|_| provider_contract())?,
+            }]
+        }
+        _ => return Err(provider_contract()),
+    };
     let mut program = String::new();
     writeln!(program, "add table inet spacesuit").expect("writing a string cannot fail");
     for declaration in [
@@ -7587,26 +8415,74 @@ fn compile_nftables_program(
             }
         }
     }
-    for publication in &request.plans.publications.requests {
+    append_input_filter_rules(
+        &mut program,
+        host_gateway,
+        &realized_private_control_ingress,
+        &request.plans.publications.requests,
+    )?;
+    let expected_rule_count = program
+        .lines()
+        .filter(|line| line.starts_with("add rule inet spacesuit "))
+        .count();
+    let identity_marker = format!(
+        "spacesuit-program:{}",
+        Digest::of_bytes(program.as_bytes()).as_str()
+    );
+    let source = program
+        .lines()
+        .map(|line| {
+            if line.starts_with("add rule inet spacesuit ") {
+                format!("{line} comment \"{identity_marker}\"")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    Ok(CompiledNftablesProgram {
+        source,
+        expected_rule_count,
+        identity_marker,
+        realized_private_control_ingress,
+    })
+}
+
+fn append_input_filter_rules(
+    program: &mut String,
+    host_gateway: std::net::Ipv4Addr,
+    private_control: &[RealizedPrivateControlIngress],
+    publications: &[spacesuit_core::network_control::RequestedPublication],
+) -> Result<(), ProviderFailure> {
+    for realized in private_control {
+        let IpAddress::Ipv4 { address } = realized.source_address else {
+            return Err(provider_contract());
+        };
+        let protocol = match realized.protocol {
+            PublicationProtocol::Tcp => "tcp",
+            PublicationProtocol::Udp => "udp",
+        };
+        writeln!(
+            program,
+            "add rule inet spacesuit input_filter ip saddr {address} {protocol} dport {} accept",
+            realized.environment_port,
+        )
+        .expect("writing a string cannot fail");
+    }
+    for publication in publications {
         let protocol = match publication.protocol {
             PublicationProtocol::Tcp => "tcp",
             PublicationProtocol::Udp => "udp",
         };
         writeln!(
             program,
-            "add rule inet spacesuit input_filter {protocol} dport {} accept",
+            "add rule inet spacesuit input_filter ip saddr {host_gateway} {protocol} dport {} accept",
             publication.environment_port,
         )
         .expect("writing a string cannot fail");
     }
-    let expected_rule_count = program
-        .lines()
-        .filter(|line| line.starts_with("add rule inet spacesuit "))
-        .count();
-    Ok(CompiledNftablesProgram {
-        source: program,
-        expected_rule_count,
-    })
+    Ok(())
 }
 
 fn direct_nft_destination(destination: &Destination) -> Result<Option<String>, ProviderFailure> {
@@ -7633,6 +8509,7 @@ fn direct_nft_destination(destination: &Destination) -> Result<Option<String>, P
 fn validate_observed_ruleset(
     value: &serde_json::Value,
     expected_rule_count: usize,
+    expected_identity_marker: &str,
 ) -> Result<(), ProviderFailure> {
     let entries = value
         .get("nftables")
@@ -7683,6 +8560,8 @@ fn validate_observed_ruleset(
                     .get("expr")
                     .and_then(serde_json::Value::as_array)
                     .is_some_and(|expressions| !expressions.is_empty())
+                && rule.get("comment").and_then(serde_json::Value::as_str)
+                    == Some(expected_identity_marker)
         });
     if table && expected == observed && rules_are_bounded {
         Ok(())
@@ -7800,6 +8679,7 @@ fn network_receipt(
     network_namespace_identity_digest: Digest,
     observed_interface_inventory_digest: Digest,
     realized_publications: Vec<RealizedPublication>,
+    realized_private_control_ingress: Vec<RealizedPrivateControlIngress>,
 ) -> Result<NetworkReceipt, ProviderFailure> {
     let policy = &request.plans.policy;
     if observed_interface_inventory_digest != policy.interface_inventory_digest {
@@ -7844,6 +8724,7 @@ fn network_receipt(
         "container": resources.container_ownership.receipt_digest,
         "network": resources.network_ownership,
         "publications": &realized_publications,
+        "privateControlIngress": &realized_private_control_ingress,
     }))
     .map_err(|_| provider_contract())?;
     Ok(NetworkReceipt {
@@ -7855,6 +8736,7 @@ fn network_receipt(
             .map_err(|_| provider_contract())?,
         observed_interface_inventory_digest,
         realized_publications,
+        realized_private_control_ingress,
         observed_topology: policy.topology.clone(),
         topology_digest,
         admission_binding: binding,
@@ -8009,6 +8891,7 @@ struct ExpectedWorkspace {
     runtime_user: Id,
     engine_authority: crate::DockerEngineAuthorityRequest,
     network_access: DockerNetworkAccess,
+    private_control_ingress: Option<PrivateControlIngress>,
     runtime_security: DockerRuntimeSecurityIntent,
     runtime_resources: Option<ResourceLimits>,
     gpus: Vec<DockerGpuIntent>,
@@ -8035,10 +8918,21 @@ struct ExpectedWorkspace {
 #[derive(Clone)]
 struct ExpectedNetwork {
     name: String,
+    restricted: Option<ExpectedRestrictedNetwork>,
+    labels: BTreeMap<String, String>,
+}
+
+#[derive(Clone)]
+struct ExpectedRestrictedNetwork {
     policy_digest: Digest,
     supervisor_identity_digest: Digest,
-    labels: BTreeMap<String, String>,
     publications: Vec<spacesuit_core::network_control::RequestedPublication>,
+}
+
+struct RadioHubAttachment {
+    container_id: String,
+    ipv4: std::net::Ipv4Addr,
+    alias: String,
 }
 
 #[derive(Clone)]
@@ -8054,6 +8948,13 @@ struct ExpectedPrivateEngine {
 }
 
 impl ExpectedWorkspace {
+    fn strong_network_control(&self) -> bool {
+        self.network
+            .as_ref()
+            .and_then(|network| network.restricted.as_ref())
+            .is_some()
+    }
+
     fn new(
         target: &DockerTarget,
         metadata: &RequestMetadata,
@@ -8097,19 +8998,19 @@ impl ExpectedWorkspace {
         request: &EnsureNetworkedWorkspaceRequest,
         workspace_id: Id,
         plan_digest: Digest,
+        remote_resolution: Option<RemoteRefResolution>,
     ) -> Result<Self, ProviderFailure> {
-        let policy_digest = request
-            .plans
-            .policy
-            .canonical_digest()
-            .map_err(|_| provider_contract())?;
+        let policy_digest = network_resource_policy_digest(&request.plans.policy)?;
+        let mut workspace = request.workspace.clone();
+        workspace.private_control_ingress =
+            compiled_private_control_ingress(&request.plans.policy.private_control_ingress)?;
         Self::new_internal(
             target,
             metadata,
-            &request.workspace,
+            &workspace,
             workspace_id,
             plan_digest,
-            None,
+            remote_resolution,
             Some((
                 policy_digest,
                 request.plans.publications.requests.clone(),
@@ -8133,6 +9034,13 @@ impl ExpectedWorkspace {
     ) -> Result<Self, ProviderFailure> {
         let desktop_ssh_publication =
             RequestedPublication::codex_desktop_ssh().map_err(|_| provider_contract())?;
+        let private_control_is_supported =
+            request
+                .private_control_ingress
+                .as_ref()
+                .is_none_or(|route| {
+                    PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected)
+                });
         if network.as_ref().is_some_and(|(_, publications, _)| {
             publications
                 .iter()
@@ -8143,7 +9051,13 @@ impl ExpectedWorkspace {
                 .count()
                 != 1
                 || !publications.contains(&desktop_ssh_publication)
-        }) {
+        }) || !private_control_is_supported
+        {
+            return Err(provider_contract());
+        }
+        if (network.is_some() && request.network_access != DockerNetworkAccess::Isolated)
+            || (network.is_none() && request.network_access != DockerNetworkAccess::Unrestricted)
+        {
             return Err(provider_contract());
         }
         let volume_name = resource_name(
@@ -8185,25 +9099,28 @@ impl ExpectedWorkspace {
             &plan_digest,
             remote_resolution.as_ref(),
         );
-        let network = network.map(
+        let name = resource_name(
+            "network",
+            &request.owner_id,
+            &request.environment_id,
+            &workspace_id,
+        );
+        let mut network_labels = labels_for(&common, "environment-network");
+        let restricted = network.map(
             |(policy_digest, publications, supervisor_identity_digest)| {
-                let name = resource_name(
-                    "network",
-                    &request.owner_id,
-                    &request.environment_id,
-                    &workspace_id,
-                );
-                let mut labels = labels_for(&common, "environment-network");
-                labels.insert(LABEL_NETWORK_POLICY.to_owned(), policy_digest.to_string());
-                ExpectedNetwork {
-                    name,
+                network_labels.insert(LABEL_NETWORK_POLICY.to_owned(), policy_digest.to_string());
+                ExpectedRestrictedNetwork {
                     policy_digest,
                     supervisor_identity_digest,
-                    labels,
                     publications,
                 }
             },
         );
+        let network = Some(ExpectedNetwork {
+            name,
+            restricted,
+            labels: network_labels,
+        });
         let private_engine = request
             .private_engine
             .as_ref()
@@ -8267,6 +9184,7 @@ impl ExpectedWorkspace {
             runtime_user: request.runtime_user.clone(),
             engine_authority: request.engine_authority.clone(),
             network_access: request.network_access,
+            private_control_ingress: request.private_control_ingress.clone(),
             runtime_security: request.runtime_security.clone(),
             runtime_resources: request.runtime_resources.clone(),
             gpus: request.gpus.clone(),
@@ -8314,81 +9232,84 @@ impl ExpectedWorkspace {
     fn container_matches(&self, observed: &ContainerObservation, exact_creation: bool) -> bool {
         let network_matches = match &self.network {
             Some(network) => {
-                observed.host_config.network_mode == network.name
-                    && observed
-                        .host_config
-                        .is_restricted_networked_primary(&self.gpus)
-                    && observed.config.is_exact_admission_supervisor(
-                        &network.supervisor_identity_digest,
-                        &self.image,
-                    )
-                    && observed.network_settings.networks.len() == 1
-                    && observed
-                        .network_settings
-                        .networks
-                        .get(&network.name)
-                        .is_some_and(|endpoint| {
-                            !observed.state.running
-                                || (!endpoint.network_id.is_empty()
-                                    && !endpoint.endpoint_id.is_empty()
-                                    && endpoint.ip_address.parse::<std::net::Ipv4Addr>().is_ok()
-                                    && (endpoint.global_ipv6_address.is_empty()
-                                        || endpoint
-                                            .global_ipv6_address
-                                            .parse::<std::net::Ipv6Addr>()
-                                            .is_ok()))
-                        })
-                    && requested_port_bindings_match(
-                        &network.publications,
-                        &observed.host_config.port_bindings,
-                    )
+                let security_matches = match &network.restricted {
+                    Some(restricted) => {
+                        let baseline = observed
+                            .host_config
+                            .is_restricted_networked_primary(&self.gpus);
+                        let supervisor = observed.config.is_exact_admission_supervisor(
+                            &restricted.supervisor_identity_digest,
+                            &self.image,
+                        );
+                        let publications = requested_port_bindings_match(
+                            &restricted.publications,
+                            &observed.host_config.port_bindings,
+                        );
+                        baseline && supervisor && publications
+                    }
+                    None => {
+                        observed.config.user == self.runtime_user.as_str()
+                            && observed
+                                .host_config
+                                .runtime_security_matches(&self.runtime_security, &network.name)
+                            && observed.host_config.gpu_requests_match(&self.gpus)
+                            && observed.host_config.dns.is_empty()
+                            && observed.host_config.dns_options.is_empty()
+                            && observed.host_config.dns_search.is_empty()
+                            && observed.host_config.extra_hosts.is_empty()
+                            && requested_port_bindings_match(
+                                std::slice::from_ref(&self.desktop_ssh_publication),
+                                &observed.host_config.port_bindings,
+                            )
+                    }
+                };
+                let mode_matches = observed.host_config.network_mode == network.name;
+                let assignment_matches =
+                    container_network_assignment_matches(observed, &network.name);
+                mode_matches && security_matches && assignment_matches
             }
-            None => {
-                observed.config.user == self.runtime_user.as_str()
-                    && observed.host_config.runtime_security_matches(
-                        &self.runtime_security,
-                        self.network_access == DockerNetworkAccess::Unrestricted
-                            || self.engine_authority.host().access() == DockerHostEngineAccess::Raw,
-                    )
-                    && observed.host_config.gpu_requests_match(&self.gpus)
-                    && observed.host_config.dns.is_empty()
-                    && observed.host_config.dns_options.is_empty()
-                    && observed.host_config.dns_search.is_empty()
-                    && observed.host_config.extra_hosts.is_empty()
-                    && requested_port_bindings_match(
-                        std::slice::from_ref(&self.desktop_ssh_publication),
-                        &observed.host_config.port_bindings,
-                    )
-            }
+            None => false,
         };
-        observed.name.trim_start_matches('/') == self.container_name
-            && observed.config.image == self.image.as_str()
+        let id_matches = Id::new(observed.id.clone()).is_ok();
+        let name_matches = observed.name.trim_start_matches('/') == self.container_name;
+        let image_matches = observed.config.image == self.image.as_str();
+        let runtime_resources_match = observed
+            .host_config
+            .runtime_resources_match(self.runtime_resources.as_ref());
+        let mounts_match = container_mounts_match(
+            &observed.mounts,
+            &self.volume_name,
+            &self.codex_session_volume_name,
+            &codex_home_path(&self.runtime_user),
+            &self.engine_authority,
+            self.private_engine
+                .as_ref()
+                .map(|engine| engine.socket_volume_name.as_str()),
+            &self.projection_mounts,
+        );
+        let projection_environment_matches =
+            projection_environment_matches(&observed.config.env, &self.projection_environment);
+        let engine_authority_matches =
+            container_engine_authority_matches(observed, &self.engine_authority);
+        let labels_match = labels_match(
+            &observed.config.labels,
+            &self.container_labels,
+            exact_creation,
+        );
+        let dev_container_attach_matches = dev_container_attach_matches(
+            &observed.config.labels,
+            self.dev_container_attach.as_ref(),
+        );
+        id_matches
+            && name_matches
+            && image_matches
             && network_matches
-            && observed
-                .host_config
-                .runtime_resources_match(self.runtime_resources.as_ref())
-            && container_mounts_match(
-                &observed.mounts,
-                &self.volume_name,
-                &self.codex_session_volume_name,
-                &codex_home_path(&self.runtime_user),
-                &self.engine_authority,
-                self.private_engine
-                    .as_ref()
-                    .map(|engine| engine.socket_volume_name.as_str()),
-                &self.projection_mounts,
-            )
-            && projection_environment_matches(&observed.config.env, &self.projection_environment)
-            && container_engine_authority_matches(observed, &self.engine_authority)
-            && labels_match(
-                &observed.config.labels,
-                &self.container_labels,
-                exact_creation,
-            )
-            && dev_container_attach_matches(
-                &observed.config.labels,
-                self.dev_container_attach.as_ref(),
-            )
+            && runtime_resources_match
+            && mounts_match
+            && projection_environment_matches
+            && engine_authority_matches
+            && labels_match
+            && dev_container_attach_matches
     }
 
     fn resource_set(
@@ -8436,6 +9357,7 @@ impl ExpectedWorkspace {
             runtime_user: self.runtime_user.clone(),
             engine_authority: self.engine_authority.clone(),
             network_access: self.network_access,
+            private_control_ingress: self.private_control_ingress.clone(),
             runtime_security: self.runtime_security.clone(),
             runtime_resources: self.runtime_resources.clone(),
             gpus: self.gpus.clone(),
@@ -8452,6 +9374,10 @@ impl ExpectedWorkspace {
             volume_name: self.volume_name.clone(),
             codex_session_volume_name: self.codex_session_volume_name.clone(),
             container_name: self.container_name.clone(),
+            compute_instance_id: Some(
+                Id::new(container.id.clone())
+                    .expect("an accepted Docker container has a valid immutable ID"),
+            ),
             volume_ownership: ownership_proof(&self.provider_id, &self.volume_name, &volume.labels),
             codex_session_volume_ownership: ownership_proof(
                 &self.provider_id,
@@ -8473,17 +9399,21 @@ impl ExpectedWorkspace {
 }
 
 impl ExpectedNetwork {
-    fn matches(&self, observed: &NetworkObservation, exact_creation: bool) -> bool {
+    fn structure_matches(&self, observed: &NetworkObservation, exact_creation: bool) -> bool {
+        let policy_matches = match &self.restricted {
+            Some(restricted) => observed
+                .labels
+                .get(LABEL_NETWORK_POLICY)
+                .is_some_and(|digest| digest == restricted.policy_digest.as_str()),
+            None => !observed.labels.contains_key(LABEL_NETWORK_POLICY),
+        };
         observed.name == self.name
             && !observed.id.is_empty()
             && observed.driver == "bridge"
             && !observed.internal
             && observed.has_owned_subnet_for(&self.name)
             && labels_match(&observed.labels, &self.labels, exact_creation)
-            && observed
-                .labels
-                .get(LABEL_NETWORK_POLICY)
-                .is_some_and(|digest| digest == self.policy_digest.as_str())
+            && policy_matches
     }
 }
 
@@ -8893,17 +9823,12 @@ fn publish_compose_environment(
         }
     }
 
-    let network_mode = expected.network.as_ref().map_or_else(
-        || {
-            runtime_network_mode(
-                &expected.runtime_security,
-                expected.network_access == DockerNetworkAccess::Unrestricted
-                    || expected.engine_authority.host().access() == DockerHostEngineAccess::Raw,
-            )
-        },
-        |network| network.name.as_str(),
-    );
-    let container_user = if expected.network.is_some() {
+    let network_mode = expected
+        .network
+        .as_ref()
+        .map(|network| network.name.as_str())
+        .ok_or_else(provider_contract)?;
+    let container_user = if expected.strong_network_control() {
         "0"
     } else {
         expected.runtime_user.as_str()
@@ -8961,10 +9886,14 @@ fn primary_compose_overlay(expected: &ExpectedWorkspace) -> Result<Vec<u8>, Prov
     }
     service.insert("labels".to_owned(), json!(labels));
 
-    let publications = expected.network.as_ref().map_or_else(
-        || std::slice::from_ref(&expected.desktop_ssh_publication),
-        |network| network.publications.as_slice(),
-    );
+    let publications = expected
+        .network
+        .as_ref()
+        .and_then(|network| network.restricted.as_ref())
+        .map_or_else(
+            || std::slice::from_ref(&expected.desktop_ssh_publication),
+            |restricted| restricted.publications.as_slice(),
+        );
     service.insert(
         "ports".to_owned(),
         json!(
@@ -9082,7 +10011,7 @@ fn primary_compose_overlay(expected: &ExpectedWorkspace) -> Result<Vec<u8>, Prov
         service.insert("volumes".to_owned(), JsonValue::Array(volumes));
     }
 
-    if expected.network.is_some() {
+    if expected.strong_network_control() {
         service.insert("stdin_open".to_owned(), json!(true));
         service.insert("cap_drop".to_owned(), json!(["ALL"]));
         service.insert("security_opt".to_owned(), json!(["no-new-privileges"]));
@@ -9156,25 +10085,6 @@ fn primary_compose_overlay(expected: &ExpectedWorkspace) -> Result<Vec<u8>, Prov
     serde_json::to_vec(&JsonValue::Object(document)).map_err(|_| provider_contract())
 }
 
-fn runtime_network_mode(
-    intent: &DockerRuntimeSecurityIntent,
-    ordinary_bridge_access: bool,
-) -> &'static str {
-    if intent
-        .host_namespaces
-        .contains(&DockerHostNamespace::Network)
-    {
-        "host"
-    } else if ordinary_bridge_access {
-        // An explicitly broader plan receives ordinary Docker egress without
-        // making a containment claim. Verified network control uses the
-        // separate networked-workspace path.
-        "bridge"
-    } else {
-        "none"
-    }
-}
-
 fn runtime_security_is_supported(intent: &DockerRuntimeSecurityIntent) -> bool {
     let capabilities_are_supported = intent
         .capability_add
@@ -9187,7 +10097,11 @@ fn runtime_security_is_supported(intent: &DockerRuntimeSecurityIntent) -> bool {
                 intent.seccomp,
                 DockerSeccompIntent::Unconfined { acknowledged: true }
             ));
-    capabilities_are_supported && privileged_is_explicit
+    capabilities_are_supported
+        && privileged_is_explicit
+        && !intent
+            .host_namespaces
+            .contains(&DockerHostNamespace::Network)
 }
 
 fn known_linux_capability(value: &str) -> bool {
@@ -9432,11 +10346,11 @@ fn recorded_labels_match_inner(
     durable_volume: bool,
 ) -> bool {
     let labels = spacesuit_labels(labels);
-    let base_len = if resource_kind == "environment-network" {
-        17
-    } else {
-        16
-    };
+    let policy_label_len = usize::from(
+        resource_kind == "environment-network"
+            && recorded.network_access == DockerNetworkAccess::Isolated,
+    );
+    let base_len = 16 + policy_label_len;
     let remote_resolution_is_valid = match (
         labels.get(LABEL_REMOTE_REF),
         labels.get(LABEL_REMOTE_COMMIT),
@@ -9570,6 +10484,33 @@ fn recorded_matches_codex_session_volume(
     require_exact_ownership(&recorded.codex_session_volume_ownership, &proof).is_ok()
 }
 
+fn container_network_assignment_matches(
+    observed: &ContainerObservation,
+    expected_network: &str,
+) -> bool {
+    let networks = &observed.network_settings.networks;
+    if observed.state.running {
+        return networks.len() == 1
+            && networks.get(expected_network).is_some_and(|endpoint| {
+                !endpoint.network_id.is_empty()
+                    && !endpoint.endpoint_id.is_empty()
+                    && endpoint.ip_address.parse::<std::net::Ipv4Addr>().is_ok()
+                    && (endpoint.global_ipv6_address.is_empty()
+                        || endpoint
+                            .global_ipv6_address
+                            .parse::<std::net::Ipv6Addr>()
+                            .is_ok())
+            });
+    }
+    networks.is_empty()
+        || (networks.len() == 1
+            && networks.get(expected_network).is_some_and(|endpoint| {
+                endpoint.endpoint_id.is_empty()
+                    && endpoint.ip_address.is_empty()
+                    && endpoint.global_ipv6_address.is_empty()
+            }))
+}
+
 fn recorded_matches_container(
     recorded: &DockerResourceSet,
     observed: &ContainerObservation,
@@ -9577,35 +10518,43 @@ fn recorded_matches_container(
 ) -> bool {
     let network_matches = match &recorded.network_name {
         Some(network) => {
+            let security_matches = match recorded.network_access {
+                DockerNetworkAccess::Isolated => {
+                    observed
+                        .host_config
+                        .is_restricted_networked_primary(&recorded.gpus)
+                        && observed.config.is_bound_admission_supervisor()
+                }
+                DockerNetworkAccess::Unrestricted => {
+                    observed.config.user == recorded.runtime_user.as_str()
+                        && observed
+                            .host_config
+                            .runtime_security_matches(&recorded.runtime_security, network)
+                        && observed.host_config.gpu_requests_match(&recorded.gpus)
+                        && observed.host_config.dns.is_empty()
+                        && observed.host_config.dns_options.is_empty()
+                        && observed.host_config.dns_search.is_empty()
+                        && observed.host_config.extra_hosts.is_empty()
+                        && RequestedPublication::codex_desktop_ssh().is_ok_and(|publication| {
+                            requested_port_bindings_match(
+                                std::slice::from_ref(&publication),
+                                &observed.host_config.port_bindings,
+                            )
+                        })
+                }
+            };
             observed.host_config.network_mode == *network
-                && observed
-                    .host_config
-                    .is_restricted_networked_primary(&recorded.gpus)
-                && observed.config.is_bound_admission_supervisor()
-                && observed.network_settings.networks.len() == 1
-                && observed.network_settings.networks.contains_key(network)
+                && security_matches
+                && container_network_assignment_matches(observed, network)
         }
-        None => {
-            observed.config.user == recorded.runtime_user.as_str()
-                && observed.host_config.runtime_security_matches(
-                    &recorded.runtime_security,
-                    recorded.network_access == DockerNetworkAccess::Unrestricted
-                        || recorded.engine_authority.host().access() == DockerHostEngineAccess::Raw,
-                )
-                && observed.host_config.gpu_requests_match(&recorded.gpus)
-                && observed.host_config.dns.is_empty()
-                && observed.host_config.dns_options.is_empty()
-                && observed.host_config.dns_search.is_empty()
-                && observed.host_config.extra_hosts.is_empty()
-                && RequestedPublication::codex_desktop_ssh().is_ok_and(|publication| {
-                    requested_port_bindings_match(
-                        std::slice::from_ref(&publication),
-                        &observed.host_config.port_bindings,
-                    )
-                })
-        }
+        None => false,
     };
-    if observed.name.trim_start_matches('/') != recorded.container_name
+    if Id::new(observed.id.clone()).is_err()
+        || recorded
+            .compute_instance_id
+            .as_ref()
+            .is_some_and(|expected| expected.as_str() != observed.id)
+        || observed.name.trim_start_matches('/') != recorded.container_name
         || observed.config.image != recorded.image.as_str()
         || !network_matches
         || !observed
@@ -9777,6 +10726,176 @@ fn owned_network_subnet(name: &str, attempt: u16) -> String {
     let seed = u16::from_be_bytes([digest[0], digest[1]]) & 0x0fff;
     let index = (seed + attempt) & 0x0fff;
     format!("198.18.{}.{}/28", index / 16, (index % 16) * 16)
+}
+
+fn radio_hub_ipv4(network: &NetworkObservation) -> Option<std::net::Ipv4Addr> {
+    let subnet = network.ipam.config.as_slice();
+    let [subnet] = subnet else {
+        return None;
+    };
+    let (address, prefix) = subnet.subnet.split_once('/')?;
+    if prefix != "28" {
+        return None;
+    }
+    let address = address.parse::<std::net::Ipv4Addr>().ok()?;
+    let mut octets = address.octets();
+    if octets[3] & 0x0f != 0 {
+        return None;
+    }
+    octets[3] = octets[3].checked_add(14)?;
+    Some(std::net::Ipv4Addr::from(octets))
+}
+
+fn radio_hub_alias(owner: &Id, environment: &Id, workspace: &Id) -> String {
+    resource_name("radio-hub-peer", owner, environment, workspace)
+}
+
+fn radio_hub_container_is_verified(observed: &ContainerObservation, require_running: bool) -> bool {
+    let system_endpoint = observed
+        .network_settings
+        .networks
+        .get(RADIO_HUB_SYSTEM_NETWORK)
+        .is_some_and(|endpoint| {
+            !endpoint.network_id.is_empty()
+                && !endpoint.endpoint_id.is_empty()
+                && endpoint.ip_address.parse::<std::net::Ipv4Addr>().is_ok()
+                && endpoint.global_ipv6_address.is_empty()
+                && endpoint.gw_priority == 0
+                && endpoint
+                    .aliases
+                    .iter()
+                    .any(|alias| alias == RADIO_HUB_CONTAINER)
+                && endpoint
+                    .aliases
+                    .iter()
+                    .any(|alias| alias == RADIO_HUB_COMPOSE_SERVICE)
+        });
+    let exact_environment = observed.config.env.len() == 1
+        && observed.config.env[0].starts_with("PATH=")
+        && !observed
+            .config
+            .env
+            .iter()
+            .any(|value| is_engine_environment(value));
+    let exact_image_identity = ContainerImage::new(observed.image_id.clone()).is_ok()
+        && observed
+            .config
+            .labels
+            .get(RADIO_HUB_COMPOSE_IMAGE_LABEL)
+            .map(String::as_str)
+            == Some(observed.image_id.as_str());
+    let exact_security_options = observed.host_config.security_opt.len() == 1
+        && observed.host_config.security_opt[0].eq_ignore_ascii_case("no-new-privileges:true");
+    observed.name.trim_start_matches('/') == RADIO_HUB_CONTAINER
+        && !observed.id.is_empty()
+        && exact_image_identity
+        && (!require_running || observed.state.running)
+        && (!require_running
+            || observed
+                .state
+                .health
+                .as_ref()
+                .is_some_and(|health| health.status.eq_ignore_ascii_case("healthy")))
+        && !observed.config.image.is_empty()
+        && observed.config.user == RADIO_HUB_RUNTIME_USER
+        && observed.config.entrypoint == RADIO_HUB_ENTRYPOINT
+        && observed.config.cmd == RADIO_HUB_COMMAND
+        && exact_environment
+        && !observed.config.open_stdin
+        && !observed.config.stdin_once
+        && observed.config.healthcheck.is_exact_radio_hub()
+        && observed
+            .config
+            .labels
+            .get(RADIO_HUB_ROLE_LABEL)
+            .map(String::as_str)
+            == Some(RADIO_HUB_ROLE)
+        && observed
+            .config
+            .labels
+            .get(RADIO_HUB_CONTRACT_LABEL)
+            .map(String::as_str)
+            == Some(RADIO_HUB_CONTRACT)
+        && observed
+            .config
+            .labels
+            .get(RADIO_HUB_COMPOSE_PROJECT_LABEL)
+            .map(String::as_str)
+            == Some("spacesuit-system")
+        && observed
+            .config
+            .labels
+            .get(RADIO_HUB_COMPOSE_SERVICE_LABEL)
+            .map(String::as_str)
+            == Some(RADIO_HUB_COMPOSE_SERVICE)
+        && !observed.host_config.privileged
+        && observed.host_config.readonly_rootfs
+        && observed.host_config.cap_add.is_empty()
+        && observed.host_config.cap_drop.len() == 1
+        && observed.host_config.cap_drop[0].eq_ignore_ascii_case("ALL")
+        && observed.host_config.group_add.is_empty()
+        && !is_host_namespace(&observed.host_config.pid_mode)
+        && !is_host_namespace(&observed.host_config.ipc_mode)
+        && !is_host_namespace(&observed.host_config.uts_mode)
+        && !is_host_namespace(&observed.host_config.userns_mode)
+        && !is_host_namespace(&observed.host_config.cgroupns_mode)
+        && observed.host_config.devices.is_empty()
+        && observed.host_config.device_requests.is_empty()
+        && observed.host_config.device_cgroup_rules.is_empty()
+        && observed.host_config.network_mode == RADIO_HUB_SYSTEM_NETWORK
+        && observed.host_config.restart_policy.is_unless_stopped()
+        && system_endpoint
+        && radio_hub_mounts_are_verified(observed)
+        && observed.host_config.links.is_empty()
+        && observed.host_config.dns.is_empty()
+        && observed.host_config.dns_options.is_empty()
+        && observed.host_config.dns_search.is_empty()
+        && observed.host_config.extra_hosts.is_empty()
+        && observed.host_config.port_bindings.is_empty()
+        && exact_security_options
+}
+
+fn radio_hub_mounts_are_verified(observed: &ContainerObservation) -> bool {
+    let expected_binds = BTreeSet::from([
+        format!("{RADIO_HUB_STATE_VOLUME}:{RADIO_HUB_STATE_DIRECTORY}:rw"),
+        format!("{RADIO_HUB_SECRETS_VOLUME}:{RADIO_HUB_SECRETS_DIRECTORY}:rw"),
+        format!("{RUNTIME_CONTROLLER_CONTROL_VOLUME}:{RUNTIME_CONTROLLER_CONTROL_DIRECTORY}:ro"),
+    ]);
+    let observed_binds = observed
+        .host_config
+        .binds
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let expected_tmpfs = BTreeMap::from([
+        ("/run".to_owned(), RADIO_HUB_TMPFS_OPTIONS.to_owned()),
+        ("/tmp".to_owned(), RADIO_HUB_TMPFS_OPTIONS.to_owned()),
+    ]);
+    let expected_mounts = [
+        (RADIO_HUB_STATE_VOLUME, RADIO_HUB_STATE_DIRECTORY, true),
+        (RADIO_HUB_SECRETS_VOLUME, RADIO_HUB_SECRETS_DIRECTORY, true),
+        (
+            RUNTIME_CONTROLLER_CONTROL_VOLUME,
+            RUNTIME_CONTROLLER_CONTROL_DIRECTORY,
+            false,
+        ),
+    ];
+
+    observed.host_config.binds.len() == expected_binds.len()
+        && observed_binds == expected_binds
+        && observed.host_config.tmpfs == expected_tmpfs
+        && observed.mounts.len() == expected_mounts.len()
+        && expected_mounts
+            .iter()
+            .all(|(name, destination, read_write)| {
+                observed.mounts.iter().any(|mount| {
+                    mount.kind == "volume"
+                        && mount.name == *name
+                        && !mount.source.is_empty()
+                        && mount.destination == *destination
+                        && mount.read_write == *read_write
+                })
+            })
 }
 
 fn provider_id(target: &DockerTarget) -> Result<Id, ProviderFailure> {
@@ -10153,15 +11272,19 @@ fn recorded_matches_network(
     else {
         return false;
     };
+    let policy_matches = match recorded.network_access {
+        DockerNetworkAccess::Isolated => observed
+            .labels
+            .get(LABEL_NETWORK_POLICY)
+            .is_some_and(|value| Digest::try_from(value.clone()).is_ok()),
+        DockerNetworkAccess::Unrestricted => !observed.labels.contains_key(LABEL_NETWORK_POLICY),
+    };
     if &observed.name != name
         || observed.driver != "bridge"
         || observed.internal
         || !observed.has_owned_subnet_for(name)
         || !recorded_labels_match(recorded, &observed.labels, target, "environment-network")
-        || observed
-            .labels
-            .get(LABEL_NETWORK_POLICY)
-            .is_none_or(|value| Digest::try_from(value.clone()).is_err())
+        || !policy_matches
     {
         return false;
     }
@@ -10230,7 +11353,7 @@ fn desktop_ssh_endpoint(
     })
 }
 
-fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
+pub(crate) fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
     if bytes.is_empty() || bytes.len() > 1024 {
         return None;
     }
@@ -10249,6 +11372,59 @@ fn normalize_ed25519_public_key(bytes: &[u8]) -> Option<String> {
         && decoded.get(4..15) == Some(b"ssh-ed25519")
         && decoded.get(15..19) == Some(&[0, 0, 0, 32]);
     exact.then(|| format!("ssh-ed25519 {encoded}"))
+}
+
+fn restricted_radio_authorized_key(
+    resources: &DockerResourceSet,
+    process: &AppServerProcess,
+    environment_generation: u64,
+    public_key: &str,
+    hub_source_ipv4: std::net::Ipv4Addr,
+) -> Option<String> {
+    if environment_generation == 0
+        || !process.running
+        || process.process_generation == 0
+        || process.primary_container_id != resources.container_ownership.resource_id
+        || !process.socket_path.starts_with(APP_SERVER_ROOT)
+        || normalize_ed25519_public_key(public_key.as_bytes()).as_deref() != Some(public_key)
+    {
+        return None;
+    }
+    let generation = environment_generation.to_string();
+    let arguments = [
+        AGENT_SESSION_PATH,
+        "--project-id",
+        resources.owner_id.as_str(),
+        "--environment-id",
+        resources.environment_id.as_str(),
+        "--app-server-id",
+        process.app_server_instance_id.as_str(),
+        "--environment-generation",
+        generation.as_str(),
+        "--app-server-socket",
+        process.socket_path.as_str(),
+        "--inbox-root",
+        RADIO_ATTACHMENT_ROOT.trim_end_matches('/'),
+        "--outbox-root",
+        RADIO_RESULT_ROOT.trim_end_matches('/'),
+    ];
+    let command = arguments
+        .into_iter()
+        .map(restricted_ssh_command_word)
+        .collect::<Option<Vec<_>>>()?
+        .join(" ");
+    Some(format!(
+        "from=\"{hub_source_ipv4}\",restrict,command=\"{command}\" {public_key}"
+    ))
+}
+
+fn restricted_ssh_command_word(value: &str) -> Option<&str> {
+    (!value.is_empty()
+        && value.len() <= 4096
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-' | b':')
+        }))
+    .then_some(value)
 }
 
 fn ssh_keyscan_contains(output: &str, expected: &str) -> bool {
@@ -10698,8 +11874,9 @@ fn recorded_proxy_target_matches(
     resources.target_fingerprint == *target.fingerprint()
         && resources.engine_authority.validate_for(target).is_ok()
         && resources.engine_authority.private().access() == DockerPrivateEngineAccess::Deny
-        && resources.network_name.is_none()
-        && resources.network_ownership.is_none()
+        && resources.network_access == DockerNetworkAccess::Unrestricted
+        && resources.network_name.is_some()
+        && resources.network_ownership.is_some()
         && resources.private_engine.is_none()
         && workspace_lifecycle_matches(resources, true)
         && resources.container_name
@@ -10732,6 +11909,14 @@ fn normalize_engine_architecture(value: &str) -> Option<&'static str> {
     match value.to_ascii_lowercase().as_str() {
         "amd64" | "x86_64" => Some("amd64"),
         "arm64" | "aarch64" => Some("arm64"),
+        _ => None,
+    }
+}
+
+fn docker_host_architecture(value: &str) -> Option<DockerHostArchitecture> {
+    match normalize_engine_architecture(value)? {
+        "amd64" => Some(DockerHostArchitecture::Amd64),
+        "arm64" => Some(DockerHostArchitecture::Arm64),
         _ => None,
     }
 }
@@ -10892,6 +12077,8 @@ struct VolumeObservation {
 struct ContainerObservation {
     #[serde(default)]
     id: String,
+    #[serde(default, rename = "Image")]
+    image_id: String,
     name: String,
     config: ContainerConfig,
     host_config: ContainerHostConfig,
@@ -10913,10 +12100,41 @@ struct ContainerConfig {
     cmd: Vec<String>,
     #[serde(default, deserialize_with = "null_default")]
     labels: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "null_default")]
+    healthcheck: ContainerHealthcheck,
     #[serde(default)]
     open_stdin: bool,
     #[serde(default)]
     stdin_once: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ContainerHealthcheck {
+    #[serde(default, deserialize_with = "null_default")]
+    test: Vec<String>,
+    #[serde(default)]
+    interval: i64,
+    #[serde(default)]
+    timeout: i64,
+    #[serde(default)]
+    retries: u64,
+    #[serde(default)]
+    start_period: i64,
+}
+
+impl ContainerHealthcheck {
+    fn is_exact_radio_hub(&self) -> bool {
+        self.test
+            == RADIO_HUB_HEALTHCHECK
+                .into_iter()
+                .chain(std::iter::once(RADIO_HUB_HEALTHCHECK_SOCKET))
+                .collect::<Vec<_>>()
+            && self.interval == 10_000_000_000
+            && self.timeout == 3_000_000_000
+            && self.retries == 3
+            && self.start_period == 10_000_000_000
+    }
 }
 
 impl ContainerConfig {
@@ -10930,18 +12148,16 @@ impl ContainerConfig {
     }
 
     fn is_bound_admission_supervisor(&self) -> bool {
-        let mut non_engine_environment = self
+        let exact_runtime_path = self
             .env
             .iter()
-            .filter(|value| !is_engine_environment(value));
-        let exact_runtime_environment = non_engine_environment
-            .next()
-            .is_some_and(|value| value.starts_with("PATH="))
-            && non_engine_environment.next().is_none();
+            .filter(|value| value.starts_with("PATH=") && value.len() > "PATH=".len())
+            .count()
+            == 1;
         self.user == "0"
             && self.entrypoint == ["/usr/bin/tini", "--"]
             && self.cmd == [ADMISSION_SUPERVISOR_PATH]
-            && exact_runtime_environment
+            && exact_runtime_path
             && self.open_stdin
             && self.stdin_once
     }
@@ -10987,6 +12203,8 @@ struct ContainerHostConfig {
     device_cgroup_rules: Vec<String>,
     #[serde(default, deserialize_with = "null_default")]
     binds: Vec<String>,
+    #[serde(default, deserialize_with = "null_default")]
+    tmpfs: BTreeMap<String, String>,
     #[serde(default, deserialize_with = "null_default")]
     links: Vec<String>,
     #[serde(default, deserialize_with = "null_default")]
@@ -11069,7 +12287,6 @@ impl ContainerHostConfig {
             && self.devices.is_empty()
             && self.gpu_requests_match(expected_gpus)
             && self.device_cgroup_rules.is_empty()
-            && self.binds.is_empty()
             && self.links.is_empty()
             && self.security_opt.len() == 1
             && self.security_opt[0].eq_ignore_ascii_case("no-new-privileges")
@@ -11080,7 +12297,7 @@ impl ContainerHostConfig {
     fn runtime_security_matches(
         &self,
         intent: &DockerRuntimeSecurityIntent,
-        ordinary_bridge_access: bool,
+        expected_network_mode: &str,
     ) -> bool {
         let mut expected_capability_add = intent.capability_add.clone();
         if intent.sys_ptrace {
@@ -11107,7 +12324,7 @@ impl ContainerHostConfig {
         else {
             return false;
         };
-        self.network_mode == runtime_network_mode(intent, ordinary_bridge_access)
+        self.network_mode == expected_network_mode
             && self.privileged == intent.privileged
             && !self.readonly_rootfs
             && observed_capability_add == expected_capability_add
@@ -11326,6 +12543,10 @@ impl ContainerRestartPolicy {
         (self.name.is_empty() || self.name.eq_ignore_ascii_case("no"))
             && self.maximum_retry_count == 0
     }
+
+    fn is_unless_stopped(&self) -> bool {
+        self.name.eq_ignore_ascii_case(RADIO_HUB_RESTART_POLICY) && self.maximum_retry_count == 0
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -11355,6 +12576,10 @@ struct ContainerNetworkEndpoint {
     ip_address: String,
     #[serde(rename = "GlobalIPv6Address")]
     global_ipv6_address: String,
+    #[serde(default)]
+    gw_priority: i32,
+    #[serde(default, deserialize_with = "null_default")]
+    aliases: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -11368,6 +12593,20 @@ struct NetworkObservation {
     ipam: NetworkIpamObservation,
     #[serde(default, deserialize_with = "null_default")]
     labels: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "null_default")]
+    containers: BTreeMap<String, NetworkContainerObservation>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct NetworkContainerObservation {
+    name: String,
+    #[serde(rename = "EndpointID")]
+    endpoint_id: String,
+    #[serde(rename = "IPv4Address")]
+    ipv4_address: String,
+    #[serde(rename = "IPv6Address")]
+    ipv6_address: String,
 }
 
 impl NetworkObservation {
@@ -11375,6 +12614,43 @@ impl NetworkObservation {
         self.ipam.config.len() == 1
             && (0..OWNED_NETWORK_SUBNET_ATTEMPTS)
                 .any(|attempt| self.ipam.config[0].subnet == owned_network_subnet(name, attempt))
+    }
+
+    fn has_exact_primary_member(&self, primary: &ContainerObservation) -> bool {
+        self.containers.get(&primary.id).is_some_and(|member| {
+            member.name == primary.name.trim_start_matches('/')
+                && !member.endpoint_id.is_empty()
+                && member
+                    .ipv4_address
+                    .split_once('/')
+                    .is_some_and(|(address, prefix)| {
+                        prefix == "28" && address.parse::<std::net::Ipv4Addr>().is_ok()
+                    })
+                && member.ipv6_address.is_empty()
+        })
+    }
+
+    fn exact_primary_member_count(
+        &self,
+        primary: &ContainerObservation,
+        network_name: &str,
+    ) -> Option<usize> {
+        if self.has_exact_primary_member(primary) {
+            return Some(1);
+        }
+        if !primary.state.running && primary.network_settings.networks.is_empty() {
+            return Some(0);
+        }
+        if primary.network_settings.networks.len() != 1 {
+            return None;
+        }
+        let endpoint = primary.network_settings.networks.get(network_name)?;
+        (!primary.state.running
+            && endpoint.endpoint_id.is_empty()
+            && endpoint.ip_address.is_empty()
+            && endpoint.global_ipv6_address.is_empty()
+            && (endpoint.network_id.is_empty() || endpoint.network_id == self.id))
+            .then_some(0)
     }
 }
 
@@ -11409,6 +12685,14 @@ struct ContainerMount {
 #[serde(rename_all = "PascalCase")]
 struct ContainerState {
     running: bool,
+    #[serde(default, deserialize_with = "null_default")]
+    health: Option<ContainerHealth>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ContainerHealth {
+    status: String,
 }
 
 fn null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -11426,12 +12710,14 @@ mod tests {
         sync::{Arc, Mutex},
     };
 
+    use base64::Engine as _;
     use serde_json::json;
     use spacesuit_core::{
         backend::{Provider, ProviderRequest, ProviderStatus},
         configuration::Digest,
         environment::ResourceLimits,
         host_control::Id,
+        network_control::PrivateControlIngress,
         projections::{AuthenticationSnapshot, SecretBytes},
         workspace::{
             GitRemote, GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, WorkspacePlan,
@@ -11440,25 +12726,105 @@ mod tests {
     };
 
     use crate::{
-        ContainerImage, DevContainerAttachIdentity, DockerCleanupScope,
+        ContainerImage, DevContainerAttachIdentity, DockerCleanupScope, DockerEndpointKind,
         DockerEngineAuthorityRequest, DockerEngineDurability, DockerFoundationRequest,
         DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
-        DockerGpuVendor, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
-        DockerHostNamespace, DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
-        DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
-        EnsureWorkspaceRequest, FoundationRejectionCode, RemoveWorkspaceRequest,
+        DockerGpuVendor, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
+        DockerHostEngineRequest, DockerHostNamespace, DockerNetworkAccess, DockerPrivateEnginePlan,
+        DockerPrivateEngineRequest, DockerProduct, DockerRuntimeSecurityIntent,
+        DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureWorkspaceRequest,
+        FoundationRejectionCode, RemoveWorkspaceRequest,
     };
 
     use super::{
         CommandOutput, CommandRunner, ContainerConfig, ContainerHostConfig, ContainerMount,
-        ContainerNetworkSettings, ContainerObservation, ContainerState, DockerFoundationProvider,
-        ExpectedWorkspace, ObservedAppServer, RequestMetadata, VolumeObservation, codex_home_path,
-        dev_container_attach_matches, docker_host_path_argument, parse_app_servers,
-        parse_context_assignments, parse_default_remote_resolution,
+        ContainerNetworkEndpoint, ContainerNetworkSettings, ContainerObservation, ContainerState,
+        DockerFoundationProvider, ExpectedWorkspace, NetworkContainerObservation,
+        NetworkIpamConfigObservation, NetworkIpamObservation, NetworkObservation,
+        ObservedAppServer, RequestMetadata, VolumeObservation, codex_home_path,
+        dev_container_attach_matches, docker_host_path_argument, owned_network_subnet,
+        parse_app_servers, parse_context_assignments, parse_default_remote_resolution,
         parse_explicit_remote_resolution, parse_result_file_stat, parse_result_names,
         parse_snapshotter, radio_result_child_path, radio_result_path,
-        recorded_dev_container_attach_matches, remote_ref_name, same_engine_platform,
+        recorded_dev_container_attach_matches, remote_ref_name, restricted_radio_authorized_key,
+        same_engine_platform,
     };
+
+    #[test]
+    fn mounted_engine_preserves_logical_target_and_uses_local_context() {
+        let target = DockerTarget::new_for_host_endpoint(
+            DockerProduct::DockerDesktop,
+            "desktop-linux",
+            DockerEndpointKind::WindowsNamedPipe,
+        )
+        .unwrap();
+        let provider = DockerFoundationProvider::new_for_mounted_engine(target.clone());
+
+        assert_eq!(provider.target(), &target);
+        assert_eq!(provider.execution_context.as_str(), "default");
+    }
+
+    #[test]
+    fn codex_runtime_architecture_comes_from_the_target_image() {
+        let target = DockerTarget::new_for_host_endpoint(
+            DockerProduct::DockerDesktop,
+            "desktop-linux",
+            DockerEndpointKind::WindowsNamedPipe,
+        )
+        .unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target,
+            Box::new(ImageArchitectureRunner {
+                calls: Arc::clone(&calls),
+                operating_system: "linux",
+                architecture: "arm64",
+            }),
+        );
+        let image = ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap();
+
+        assert_eq!(
+            provider.container_image_architecture(&image).unwrap(),
+            DockerHostArchitecture::Arm64
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0],
+            [
+                "--context",
+                "desktop-linux",
+                "image",
+                "inspect",
+                "--format",
+                "[{{json .Os}},{{json .Architecture}}]",
+                image.as_str(),
+            ]
+            .map(str::to_owned)
+        );
+    }
+
+    #[test]
+    fn codex_runtime_architecture_rejects_non_linux_and_unknown_images() {
+        let target = DockerTarget::new_for_host_endpoint(
+            DockerProduct::DockerDesktop,
+            "desktop-linux",
+            DockerEndpointKind::WindowsNamedPipe,
+        )
+        .unwrap();
+        let image = ContainerImage::new(format!("sha256:{}", "a".repeat(64))).unwrap();
+        for (operating_system, architecture) in [("windows", "amd64"), ("linux", "riscv64")] {
+            let mut provider = DockerFoundationProvider::with_runner(
+                target.clone(),
+                Box::new(ImageArchitectureRunner {
+                    calls: Arc::new(Mutex::new(Vec::new())),
+                    operating_system,
+                    architecture,
+                }),
+            );
+            assert!(provider.container_image_architecture(&image).is_err());
+        }
+    }
 
     #[test]
     fn radio_result_paths_and_provider_records_are_closed() {
@@ -11536,6 +12902,24 @@ mod tests {
 
     struct RecordingRunner(Arc<Mutex<Vec<Vec<String>>>>);
 
+    struct ImageArchitectureRunner {
+        calls: Arc<Mutex<Vec<Vec<String>>>>,
+        operating_system: &'static str,
+        architecture: &'static str,
+    }
+
+    impl CommandRunner for ImageArchitectureRunner {
+        fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+            self.calls.lock().unwrap().push(arguments.to_vec());
+            Ok(CommandOutput {
+                exit_code: Some(0),
+                stdout: serde_json::to_vec(&[self.operating_system, self.architecture])
+                    .map_err(|_| ())?,
+                stderr: Vec::new(),
+            })
+        }
+    }
+
     impl CommandRunner for RecordingRunner {
         fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
             self.0.lock().unwrap().push(arguments.to_vec());
@@ -11546,6 +12930,15 @@ mod tests {
     struct SshRunner {
         calls: Arc<Mutex<Vec<Vec<String>>>>,
         secret_inputs: Arc<Mutex<Vec<Vec<u8>>>>,
+    }
+
+    struct SshRestorePreflightRunner {
+        calls: Arc<Mutex<Vec<Vec<String>>>>,
+        volume_output: Vec<u8>,
+        codex_session_volume_output: Vec<u8>,
+        container_output: Vec<u8>,
+        network_output: Vec<u8>,
+        retained_host_public_key: Option<Vec<u8>>,
     }
 
     impl CommandRunner for SshRunner {
@@ -11576,12 +12969,82 @@ mod tests {
         }
     }
 
+    impl CommandRunner for SshRestorePreflightRunner {
+        fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+            self.calls.lock().unwrap().push(arguments.to_vec());
+            let mut exit_code = Some(0);
+            let stdout = if arguments.windows(2).any(|pair| pair == ["volume", "ls"])
+                || arguments.windows(2).any(|pair| pair == ["network", "ls"])
+                || arguments.windows(2).any(|pair| pair == ["container", "ls"])
+            {
+                let name = arguments
+                    .iter()
+                    .find_map(|argument| {
+                        argument
+                            .strip_prefix("name=^/")
+                            .or_else(|| argument.strip_prefix("name=^"))
+                            .and_then(|value| value.strip_suffix('$'))
+                    })
+                    .ok_or(())?;
+                format!("{}\n", serde_json::to_string(name).map_err(|_| ())?).into_bytes()
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["volume", "inspect"])
+            {
+                if arguments
+                    .last()
+                    .is_some_and(|name| name.contains("codex-session"))
+                {
+                    self.codex_session_volume_output.clone()
+                } else {
+                    self.volume_output.clone()
+                }
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["container", "inspect"])
+            {
+                self.container_output.clone()
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["network", "inspect"])
+            {
+                self.network_output.clone()
+            } else if arguments.iter().any(|argument| argument == "pid,args") {
+                b"  41 /opt/spacesuit/codex app-server --listen unix:///tmp/spacesuit-app-server/app-server-1.sock\n"
+                    .to_vec()
+            } else if arguments.iter().any(|argument| argument == "test")
+                && arguments.iter().any(|argument| argument == "-S")
+            {
+                Vec::new()
+            } else if arguments.iter().any(|argument| argument == "cat")
+                && arguments
+                    .last()
+                    .is_some_and(|path| path.ends_with("/host_key.pub"))
+            {
+                if let Some(public_key) = &self.retained_host_public_key {
+                    public_key.clone()
+                } else {
+                    exit_code = Some(1);
+                    Vec::new()
+                }
+            } else {
+                return Err(());
+            };
+            Ok(CommandOutput {
+                exit_code,
+                stdout,
+                stderr: Vec::new(),
+            })
+        }
+    }
+
     struct AuthenticationRunner {
         calls: Arc<Mutex<Vec<Vec<String>>>>,
         secret_seen: Arc<Mutex<bool>>,
         volume_output: Vec<u8>,
         codex_session_volume_output: Vec<u8>,
         container_output: Vec<u8>,
+        network_output: Vec<u8>,
         expected_secret: Vec<u8>,
         expected_digest: String,
         fail_command: Option<&'static str>,
@@ -11592,8 +13055,10 @@ mod tests {
         volume_output: Vec<u8>,
         codex_session_volume_output: Vec<u8>,
         container_output: Vec<u8>,
+        network_output: Vec<u8>,
         volume_present: bool,
         container_present: bool,
+        network_present: bool,
     }
 
     impl CommandRunner for CleanupRunner {
@@ -11627,6 +13092,16 @@ mod tests {
                 } else {
                     Vec::new()
                 }
+            } else if arguments.windows(2).any(|pair| pair == ["network", "ls"]) {
+                if self.network_present {
+                    format!(
+                        "{}\n",
+                        serde_json::to_string(name().ok_or(())?).map_err(|_| ())?
+                    )
+                    .into_bytes()
+                } else {
+                    Vec::new()
+                }
             } else if arguments
                 .windows(2)
                 .any(|pair| pair == ["volume", "inspect"])
@@ -11646,6 +13121,11 @@ mod tests {
                 self.container_output.clone()
             } else if arguments
                 .windows(2)
+                .any(|pair| pair == ["network", "inspect"])
+            {
+                self.network_output.clone()
+            } else if arguments
+                .windows(2)
                 .any(|pair| pair == ["container", "stop"])
             {
                 let mut observed: serde_json::Value =
@@ -11655,6 +13135,13 @@ mod tests {
                 Vec::new()
             } else if arguments.windows(2).any(|pair| pair == ["container", "rm"]) {
                 self.container_present = false;
+                let mut network: serde_json::Value =
+                    serde_json::from_slice(&self.network_output).map_err(|_| ())?;
+                network["Containers"] = json!({});
+                self.network_output = serde_json::to_vec(&network).map_err(|_| ())?;
+                Vec::new()
+            } else if arguments.windows(2).any(|pair| pair == ["network", "rm"]) {
+                self.network_present = false;
                 Vec::new()
             } else if arguments.windows(2).any(|pair| pair == ["volume", "rm"]) {
                 self.volume_present = false;
@@ -11684,6 +13171,7 @@ mod tests {
                 });
             }
             let stdout = if arguments.windows(2).any(|pair| pair == ["volume", "ls"])
+                || arguments.windows(2).any(|pair| pair == ["network", "ls"])
                 || arguments.windows(2).any(|pair| pair == ["container", "ls"])
             {
                 let name = arguments
@@ -11713,6 +13201,11 @@ mod tests {
                 .any(|pair| pair == ["container", "inspect"])
             {
                 self.container_output.clone()
+            } else if arguments
+                .windows(2)
+                .any(|pair| pair == ["network", "inspect"])
+            {
+                self.network_output.clone()
             } else if arguments.iter().any(|argument| argument == "sha256sum") {
                 format!("{}  target\n", self.expected_digest).into_bytes()
             } else if arguments.iter().any(|argument| argument == "stat") {
@@ -11795,6 +13288,58 @@ mod tests {
             workspace,
         )
         .unwrap()
+        .with_unrestricted_network()
+    }
+
+    #[test]
+    fn two_environment_instances_of_one_project_compile_disjoint_owned_resources() {
+        let plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let first_request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+        let mut second_request = first_request.clone();
+        second_request.environment_id = Id::new("environment-2").unwrap();
+        second_request.creation_nonce = Id::new("nonce-2").unwrap();
+        let first = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &first_request,
+            Id::new(plan.workspace_id()).unwrap(),
+            super::digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+        let second = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &second_request,
+            Id::new(plan.workspace_id()).unwrap(),
+            super::digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(first.owner_id, second.owner_id);
+        assert_eq!(first.workspace_id, second.workspace_id);
+        assert_ne!(first.environment_id, second.environment_id);
+        assert_ne!(first.container_name, second.container_name);
+        assert_ne!(first.volume_name, second.volume_name);
+        assert_ne!(
+            first.codex_session_volume_name,
+            second.codex_session_volume_name
+        );
+        let first_network = first.network.as_ref().unwrap();
+        let second_network = second.network.as_ref().unwrap();
+        assert_ne!(first_network.name, second_network.name);
+        assert!(first_network.restricted.is_none());
+        assert!(second_network.restricted.is_none());
+        assert_ne!(
+            owned_network_subnet(&first_network.name, 0),
+            owned_network_subnet(&second_network.name, 0)
+        );
     }
 
     #[test]
@@ -11856,7 +13401,7 @@ mod tests {
         }
     }
 
-    fn recorded_resources() -> (super::DockerResourceSet, Vec<u8>, Vec<u8>, Vec<u8>) {
+    fn recorded_resources() -> (super::DockerResourceSet, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
         let local_plan: WorkspacePlan = serde_json::from_value(json!({
             "workspaceId": "workspace-1",
             "runtimePath": "/workspace",
@@ -11884,8 +13429,10 @@ mod tests {
             driver: "local".to_owned(),
             labels: expected.codex_session_volume_labels.clone(),
         };
+        let expected_network = expected.network.as_ref().unwrap();
         let container = ContainerObservation {
             id: "container-id".to_owned(),
+            image_id: expected.image.digest().to_string(),
             name: format!("/{}", expected.container_name),
             config: ContainerConfig {
                 image: expected.image.as_str().to_owned(),
@@ -11894,7 +13441,7 @@ mod tests {
                 ..ContainerConfig::default()
             },
             host_config: ContainerHostConfig {
-                network_mode: "none".to_owned(),
+                network_mode: expected_network.name.clone(),
                 cap_drop: vec!["ALL".to_owned()],
                 security_opt: vec!["no-new-privileges".to_owned()],
                 extra_hosts: Vec::new(),
@@ -11923,14 +13470,53 @@ mod tests {
                     read_write: true,
                 },
             ],
-            state: ContainerState { running: true },
+            state: ContainerState {
+                running: true,
+                health: None,
+            },
             network_settings: ContainerNetworkSettings {
-                networks: BTreeMap::new(),
+                networks: BTreeMap::from([(
+                    expected_network.name.clone(),
+                    ContainerNetworkEndpoint {
+                        network_id: "network-id".to_owned(),
+                        endpoint_id: "primary-endpoint-id".to_owned(),
+                        ip_address: "198.18.0.2".to_owned(),
+                        global_ipv6_address: String::new(),
+                        gw_priority: 0,
+                        aliases: vec![expected.container_name.clone()],
+                    },
+                )]),
                 ports: BTreeMap::new(),
             },
         };
-        let resources =
-            expected.resource_set(&volume, &codex_session_volume, &container, None, None);
+        let network = NetworkObservation {
+            name: expected_network.name.clone(),
+            id: "network-id".to_owned(),
+            driver: "bridge".to_owned(),
+            internal: false,
+            ipam: NetworkIpamObservation {
+                config: vec![NetworkIpamConfigObservation {
+                    subnet: owned_network_subnet(&expected_network.name, 0),
+                }],
+            },
+            labels: expected_network.labels.clone(),
+            containers: BTreeMap::from([(
+                container.id.clone(),
+                NetworkContainerObservation {
+                    name: expected.container_name.clone(),
+                    endpoint_id: "primary-endpoint-id".to_owned(),
+                    ipv4_address: "198.18.0.2/28".to_owned(),
+                    ipv6_address: String::new(),
+                },
+            )]),
+        };
+        let resources = expected.resource_set(
+            &volume,
+            &codex_session_volume,
+            &container,
+            Some(&network),
+            None,
+        );
         let volume_output = serde_json::to_vec(&json!({
             "Name": volume.name,
             "Driver": volume.driver,
@@ -11944,6 +13530,7 @@ mod tests {
         }))
         .unwrap();
         let container_output = serde_json::to_vec(&json!({
+            "Id": container.id,
             "Name": container.name,
             "Config": {
                 "Image": container.config.image,
@@ -11968,7 +13555,32 @@ mod tests {
                 "RW": true,
             })).collect::<Vec<_>>(),
             "State": {"Running": true},
-            "NetworkSettings": {"Networks": {}, "Ports": {}},
+            "NetworkSettings": {"Networks": {
+                (expected_network.name.clone()): {
+                    "NetworkID": "network-id",
+                    "EndpointID": "primary-endpoint-id",
+                    "IPAddress": "198.18.0.2",
+                    "GlobalIPv6Address": "",
+                    "Aliases": [expected.container_name.clone()]
+                }
+            }, "Ports": {}},
+        }))
+        .unwrap();
+        let network_output = serde_json::to_vec(&json!({
+            "Name": network.name,
+            "Id": network.id,
+            "Driver": network.driver,
+            "Internal": network.internal,
+            "IPAM": {"Config": [{"Subnet": network.ipam.config[0].subnet}]},
+            "Labels": network.labels,
+            "Containers": {
+                (container.id.clone()): {
+                    "Name": expected.container_name,
+                    "EndpointID": "primary-endpoint-id",
+                    "IPv4Address": "198.18.0.2/28",
+                    "IPv6Address": ""
+                }
+            }
         }))
         .unwrap();
         (
@@ -11976,26 +13588,40 @@ mod tests {
             volume_output,
             codex_session_volume_output,
             container_output,
+            network_output,
         )
     }
 
-    fn stopped_recorded_resources() -> (super::DockerResourceSet, Vec<u8>, Vec<u8>, Vec<u8>) {
-        let (mut resources, volume_output, codex_session_volume_output, container_output) =
-            recorded_resources();
+    fn stopped_recorded_resources() -> (super::DockerResourceSet, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)
+    {
+        let (
+            mut resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = recorded_resources();
         resources.running = false;
         let mut container: serde_json::Value = serde_json::from_slice(&container_output).unwrap();
         container["State"]["Running"] = json!(false);
+        let network_name = resources.network_name.as_deref().unwrap();
+        for field in ["EndpointID", "IPAddress", "GlobalIPv6Address"] {
+            container["NetworkSettings"]["Networks"][network_name][field] = json!("");
+        }
+        let mut network: serde_json::Value = serde_json::from_slice(&network_output).unwrap();
+        network["Containers"] = json!({});
         (
             resources,
             volume_output,
             codex_session_volume_output,
             serde_json::to_vec(&container).unwrap(),
+            serde_json::to_vec(&network).unwrap(),
         )
     }
 
     #[test]
     fn recorded_default_container_requires_exact_loopback_desktop_ssh_publication() {
-        let (resources, _, _, container_output) = recorded_resources();
+        let (resources, _, _, container_output, _) = recorded_resources();
         let observed: ContainerObservation = serde_json::from_slice(&container_output).unwrap();
         assert!(super::recorded_matches_container(
             &resources,
@@ -12014,8 +13640,442 @@ mod tests {
     }
 
     #[test]
+    fn owned_network_membership_is_exact_and_rejects_a_peer_environment() {
+        let (_, _, _, container_output, network_output) = recorded_resources();
+        let primary: ContainerObservation = serde_json::from_slice(&container_output).unwrap();
+        let mut network: NetworkObservation = serde_json::from_slice(&network_output).unwrap();
+        assert_eq!(network.containers.len(), 1);
+        assert!(network.has_exact_primary_member(&primary));
+
+        network.containers.insert(
+            "other-container-id".to_owned(),
+            NetworkContainerObservation {
+                name: "other-project-environment".to_owned(),
+                endpoint_id: "other-endpoint".to_owned(),
+                ipv4_address: "198.18.0.3/28".to_owned(),
+                ipv6_address: String::new(),
+            },
+        );
+        assert_ne!(network.containers.len(), 1);
+
+        network.containers.remove("other-container-id");
+        network.containers.get_mut(&primary.id).unwrap().name = "wrong-environment".to_owned();
+        assert!(!network.has_exact_primary_member(&primary));
+    }
+
+    #[test]
+    fn stopped_primary_network_shapes_are_closed_and_exact() {
+        let (_, _, _, container_output, network_output) = recorded_resources();
+        let mut primary_value: serde_json::Value =
+            serde_json::from_slice(&container_output).unwrap();
+        primary_value["State"]["Running"] = json!(false);
+        let network_name = primary_value["HostConfig"]["NetworkMode"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        for field in ["NetworkID", "EndpointID", "IPAddress", "GlobalIPv6Address"] {
+            primary_value["NetworkSettings"]["Networks"][&network_name][field] = json!("");
+        }
+        let mut network: NetworkObservation = serde_json::from_slice(&network_output).unwrap();
+        network.containers.clear();
+        let primary: ContainerObservation = serde_json::from_value(primary_value.clone()).unwrap();
+        assert_eq!(
+            network.exact_primary_member_count(&primary, &network_name),
+            Some(0)
+        );
+
+        primary_value["NetworkSettings"]["Networks"][&network_name]["NetworkID"] =
+            json!(network.id);
+        let stopped: ContainerObservation = serde_json::from_value(primary_value.clone()).unwrap();
+        assert_eq!(
+            network.exact_primary_member_count(&stopped, &network_name),
+            Some(0)
+        );
+
+        let mut no_runtime_networks = primary_value.clone();
+        no_runtime_networks["NetworkSettings"]["Networks"] = json!({});
+        let no_runtime_networks: ContainerObservation =
+            serde_json::from_value(no_runtime_networks).unwrap();
+        assert_eq!(
+            network.exact_primary_member_count(&no_runtime_networks, &network_name),
+            Some(0)
+        );
+
+        let mut extra_network = primary_value.clone();
+        extra_network["NetworkSettings"]["Networks"]["other-network"] =
+            extra_network["NetworkSettings"]["Networks"][&network_name].clone();
+        let extra_network: ContainerObservation = serde_json::from_value(extra_network).unwrap();
+        assert_eq!(
+            network.exact_primary_member_count(&extra_network, &network_name),
+            None
+        );
+
+        primary_value["State"]["Running"] = json!(true);
+        let running: ContainerObservation = serde_json::from_value(primary_value).unwrap();
+        assert_eq!(
+            network.exact_primary_member_count(&running, &network_name),
+            None
+        );
+    }
+
+    #[test]
+    fn lifecycle_observation_retry_stops_at_the_fixed_attempt_bound() {
+        let mut observations = 0;
+        let mut waits = 0;
+        let result = super::bounded_lifecycle_observation(
+            || {
+                observations += 1;
+                Ok::<Option<()>, ()>(None)
+            },
+            || waits += 1,
+        )
+        .unwrap();
+        assert!(result.is_none());
+        assert_eq!(observations, super::LIFECYCLE_OBSERVATION_ATTEMPTS);
+        assert_eq!(waits + 1, observations);
+    }
+
+    #[test]
+    fn radio_hub_address_uses_the_last_usable_owned_network_address() {
+        let (_, _, _, _, network_output) = recorded_resources();
+        let network: NetworkObservation = serde_json::from_slice(&network_output).unwrap();
+        let subnet = network.ipam.config[0].subnet.split_once('/').unwrap().0;
+        let mut expected = subnet.parse::<std::net::Ipv4Addr>().unwrap().octets();
+        expected[3] += 14;
+        assert_eq!(
+            super::radio_hub_ipv4(&network).unwrap(),
+            std::net::Ipv4Addr::from(expected)
+        );
+    }
+
+    #[test]
+    fn radio_hub_attachment_cannot_take_over_the_hub_default_route() {
+        let (resources, _, _, _, network_output) = recorded_resources();
+        let mut network: NetworkObservation = serde_json::from_slice(&network_output).unwrap();
+        let ipv4 = super::radio_hub_ipv4(&network).unwrap();
+        let alias = super::radio_hub_alias(
+            &resources.owner_id,
+            &resources.environment_id,
+            &resources.workspace_id,
+        );
+        let mut hub = ContainerObservation {
+            id: "radio-hub-container-id".to_owned(),
+            image_id: format!("sha256:{}", "a".repeat(64)),
+            name: format!("/{}", super::RADIO_HUB_CONTAINER),
+            config: ContainerConfig::default(),
+            host_config: ContainerHostConfig::default(),
+            mounts: Vec::new(),
+            state: ContainerState {
+                running: true,
+                health: None,
+            },
+            network_settings: ContainerNetworkSettings {
+                networks: BTreeMap::from([(
+                    network.name.clone(),
+                    ContainerNetworkEndpoint {
+                        network_id: network.id.clone(),
+                        endpoint_id: "radio-hub-endpoint-id".to_owned(),
+                        ip_address: ipv4.to_string(),
+                        global_ipv6_address: String::new(),
+                        gw_priority: -1,
+                        aliases: vec![alias.clone()],
+                    },
+                )]),
+                ports: BTreeMap::new(),
+            },
+        };
+        network.containers.insert(
+            hub.id.clone(),
+            NetworkContainerObservation {
+                name: super::RADIO_HUB_CONTAINER.to_owned(),
+                endpoint_id: "radio-hub-endpoint-id".to_owned(),
+                ipv4_address: format!("{ipv4}/28"),
+                ipv6_address: String::new(),
+            },
+        );
+        let attachment = super::RadioHubAttachment {
+            container_id: hub.id.clone(),
+            ipv4,
+            alias,
+        };
+        assert!(DockerFoundationProvider::radio_hub_attachment_matches(
+            &network,
+            &hub,
+            &attachment,
+        ));
+        hub.network_settings
+            .networks
+            .get_mut(&network.name)
+            .unwrap()
+            .gw_priority = 0;
+        assert!(!DockerFoundationProvider::radio_hub_attachment_matches(
+            &network,
+            &hub,
+            &attachment,
+        ));
+    }
+
+    #[test]
+    fn private_control_ingress_is_reconcilable_state_not_docker_resource_identity() {
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let request = ensure_request(PreparedWorkspace::Local(local_plan.clone()));
+        let route = PrivateControlIngress::radio_hub_ssh().unwrap();
+        let radio_request = request
+            .clone()
+            .with_private_control_ingress(route.clone())
+            .unwrap();
+        let expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+        let radio_expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &radio_request,
+            Id::new(local_plan.workspace_id()).unwrap(),
+            super::digest_json(&local_plan).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(expected.container_name, radio_expected.container_name);
+        assert_eq!(expected.container_labels, radio_expected.container_labels);
+        assert_eq!(
+            expected.network.as_ref().unwrap().labels,
+            radio_expected.network.as_ref().unwrap().labels
+        );
+        assert!(expected.private_control_ingress.is_none());
+        assert_eq!(radio_expected.private_control_ingress, Some(route));
+    }
+
+    #[test]
+    fn private_hub_and_host_publication_rules_are_source_exact() {
+        let route =
+            spacesuit_core::network_control::PrivateControlIngress::radio_hub_ssh().unwrap();
+        let realized = spacesuit_core::network_control::RealizedPrivateControlIngress {
+            route_id: route.route_id.clone(),
+            peer: route.peer,
+            protocol: route.protocol,
+            environment_port: route.environment_port,
+            identity_binding: route.identity_binding,
+            source_address: spacesuit_core::network_control::IpAddress::Ipv4 {
+                address: "198.18.1.14".parse().unwrap(),
+            },
+            provider_handle: spacesuit_core::network_control::NetworkId::new(
+                "docker-private-control-test",
+            )
+            .unwrap(),
+        };
+        let desktop =
+            spacesuit_core::network_control::RequestedPublication::codex_desktop_ssh().unwrap();
+        let mut program = String::new();
+        super::append_input_filter_rules(
+            &mut program,
+            "198.18.1.1".parse().unwrap(),
+            std::slice::from_ref(&realized),
+            std::slice::from_ref(&desktop),
+        )
+        .unwrap();
+
+        assert!(program.contains("input_filter ip saddr 198.18.1.14 tcp dport 2222 accept"));
+        assert!(program.contains("input_filter ip saddr 198.18.1.1 tcp dport 2222 accept"));
+        assert!(!program.contains("input_filter tcp dport 2222 accept"));
+        realized.validate_against(&route).unwrap();
+    }
+
+    #[test]
+    fn radio_hub_verification_requires_the_product_runtime_identity() {
+        let image_id = format!("sha256:{}", "a".repeat(64));
+        let hub = json!({
+            "Image": image_id,
+            "Id": "radio-hub-container-id",
+            "Name": "/spacesuit-radio-hub",
+            "Config": {
+                "Image": "spacesuit-radio-hub:test",
+                "User": super::RADIO_HUB_RUNTIME_USER,
+                "Env": ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"],
+                "Entrypoint": super::RADIO_HUB_ENTRYPOINT,
+                "Cmd": super::RADIO_HUB_COMMAND,
+                "Healthcheck": {
+                    "Test": [
+                        "CMD",
+                        "/usr/local/bin/spacesuit-radio-hub",
+                        "health",
+                        "--socket",
+                        "/run/spacesuit-radio-hub.sock"
+                    ],
+                    "Interval": 10000000000_i64,
+                    "Timeout": 3000000000_i64,
+                    "Retries": 3,
+                    "StartPeriod": 10000000000_i64
+                },
+                "Labels": {
+                    (super::RADIO_HUB_ROLE_LABEL): super::RADIO_HUB_ROLE,
+                    (super::RADIO_HUB_CONTRACT_LABEL): super::RADIO_HUB_CONTRACT,
+                    (super::RADIO_HUB_COMPOSE_PROJECT_LABEL): "spacesuit-system",
+                    (super::RADIO_HUB_COMPOSE_SERVICE_LABEL): super::RADIO_HUB_COMPOSE_SERVICE,
+                    (super::RADIO_HUB_COMPOSE_IMAGE_LABEL): image_id
+                }
+            },
+            "HostConfig": {
+                "NetworkMode": "spacesuit-radio-system",
+                "Privileged": false,
+                "ReadonlyRootfs": true,
+                "CapDrop": ["ALL"],
+                "SecurityOpt": ["no-new-privileges:true"],
+                "RestartPolicy": {"Name": "unless-stopped", "MaximumRetryCount": 0},
+                "Binds": [
+                    "spacesuit-radio-hub-state:/var/lib/spacesuit/state:rw",
+                    "spacesuit-radio-hub-secrets:/var/lib/spacesuit/secrets:rw",
+                    "spacesuit-runtime-controller-control:/run/spacesuit/runtime-controller:ro"
+                ],
+                "Tmpfs": {
+                    "/run": "rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=10001,gid=10001",
+                    "/tmp": "rw,noexec,nosuid,nodev,size=16m,mode=0700,uid=10001,gid=10001"
+                }
+            },
+            "Mounts": [
+                {
+                    "Type": "volume",
+                    "Name": "spacesuit-radio-hub-state",
+                    "Source": "/var/lib/docker/volumes/spacesuit-radio-hub-state/_data",
+                    "Destination": "/var/lib/spacesuit/state",
+                    "RW": true
+                },
+                {
+                    "Type": "volume",
+                    "Name": "spacesuit-radio-hub-secrets",
+                    "Source": "/var/lib/docker/volumes/spacesuit-radio-hub-secrets/_data",
+                    "Destination": "/var/lib/spacesuit/secrets",
+                    "RW": true
+                },
+                {
+                    "Type": "volume",
+                    "Name": "spacesuit-runtime-controller-control",
+                    "Source": "/var/lib/docker/volumes/spacesuit-runtime-controller-control/_data",
+                    "Destination": "/run/spacesuit/runtime-controller",
+                    "RW": false
+                }
+            ],
+            "State": {"Running": true, "Health": {"Status": "healthy"}},
+            "NetworkSettings": {
+                "Networks": {
+                    "spacesuit-radio-system": {
+                        "NetworkID": "radio-system-network-id",
+                        "EndpointID": "radio-system-endpoint-id",
+                        "IPAddress": "192.168.144.2",
+                        "GlobalIPv6Address": "",
+                        "GwPriority": 0,
+                        "Aliases": ["spacesuit-radio-hub", "radio-hub"]
+                    }
+                },
+                "Ports": {}
+            }
+        });
+        let accepted: ContainerObservation = serde_json::from_value(hub.clone()).unwrap();
+        assert!(super::radio_hub_container_is_verified(&accepted, true));
+
+        let mut wrong_image = hub.clone();
+        wrong_image["Image"] = json!(format!("sha256:{}", "b".repeat(64)));
+        let wrong_image: ContainerObservation = serde_json::from_value(wrong_image).unwrap();
+        assert!(!super::radio_hub_container_is_verified(&wrong_image, true));
+
+        let mut extra_security_option = hub.clone();
+        extra_security_option["HostConfig"]["SecurityOpt"] =
+            json!(["no-new-privileges:true", "seccomp=unconfined"]);
+        let extra_security_option: ContainerObservation =
+            serde_json::from_value(extra_security_option).unwrap();
+        assert!(!super::radio_hub_container_is_verified(
+            &extra_security_option,
+            true
+        ));
+
+        let mut wrong_identity = hub.clone();
+        wrong_identity["Config"]["User"] = json!("10001:10002");
+        let wrong_identity: ContainerObservation = serde_json::from_value(wrong_identity).unwrap();
+        assert!(!super::radio_hub_container_is_verified(
+            &wrong_identity,
+            true
+        ));
+
+        let mut extra_mount = hub.clone();
+        extra_mount["HostConfig"]["Binds"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("foreign-volume:/foreign:ro"));
+        extra_mount["Mounts"].as_array_mut().unwrap().push(json!({
+            "Type": "volume",
+            "Name": "foreign-volume",
+            "Source": "/var/lib/docker/volumes/foreign-volume/_data",
+            "Destination": "/foreign",
+            "RW": false
+        }));
+        let extra_mount: ContainerObservation = serde_json::from_value(extra_mount).unwrap();
+        assert!(!super::radio_hub_container_is_verified(&extra_mount, true));
+
+        let mut engine_environment = hub.clone();
+        engine_environment["Config"]["Env"] = json!([
+            "PATH=/usr/local/bin:/usr/bin:/bin",
+            "DOCKER_HOST=tcp://engine.example:2375"
+        ]);
+        let engine_environment: ContainerObservation =
+            serde_json::from_value(engine_environment).unwrap();
+        assert!(!super::radio_hub_container_is_verified(
+            &engine_environment,
+            true
+        ));
+
+        let mut wrong_command = hub.clone();
+        wrong_command["Config"]["Cmd"] = json!(["run", "--state-root", "/tmp/foreign"]);
+        let wrong_command: ContainerObservation = serde_json::from_value(wrong_command).unwrap();
+        assert!(!super::radio_hub_container_is_verified(
+            &wrong_command,
+            true
+        ));
+
+        let mut missing_system_network = hub.clone();
+        missing_system_network["NetworkSettings"]["Networks"] = json!({});
+        let missing_system_network: ContainerObservation =
+            serde_json::from_value(missing_system_network).unwrap();
+        assert!(!super::radio_hub_container_is_verified(
+            &missing_system_network,
+            true
+        ));
+
+        let mut engine_socket = hub.clone();
+        engine_socket["HostConfig"]["Binds"][0] =
+            json!("/var/run/docker.sock:/var/run/docker.sock:rw");
+        engine_socket["Mounts"][0] = json!({
+            "Type": "bind",
+            "Source": "/var/run/docker.sock",
+            "Destination": "/var/run/docker.sock",
+            "RW": true
+        });
+        let engine_socket: ContainerObservation = serde_json::from_value(engine_socket).unwrap();
+        assert!(!super::radio_hub_container_is_verified(
+            &engine_socket,
+            true
+        ));
+
+        let mut extra_tmpfs = hub;
+        extra_tmpfs["HostConfig"]["Tmpfs"]["/foreign"] = json!("rw,size=1m");
+        let extra_tmpfs: ContainerObservation = serde_json::from_value(extra_tmpfs).unwrap();
+        assert!(!super::radio_hub_container_is_verified(&extra_tmpfs, true));
+    }
+
+    #[test]
     fn recorded_proxy_target_accepts_only_the_running_owned_app_server() {
-        let (resources, _, _, _) = recorded_resources();
+        let (resources, _, _, _, _) = recorded_resources();
         let process = super::AppServerProcess {
             app_server_instance_id: Id::new("app-server-1").unwrap(),
             process_generation: 1,
@@ -12040,6 +14100,132 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn radio_ssh_key_is_forced_to_one_generation_bound_session() {
+        let (resources, _, _, _, _) = recorded_resources();
+        let process = super::AppServerProcess {
+            app_server_instance_id: Id::new("app-server-1").unwrap(),
+            process_generation: 3,
+            primary_container_id: resources.container_ownership.resource_id.clone(),
+            socket_path: format!("{}/app-server-1.sock", super::APP_SERVER_ROOT),
+            pid: Some(123),
+            running: true,
+            runtime_digest: Digest::of_text("runtime"),
+        };
+        let mut key_blob = Vec::from([0, 0, 0, 11]);
+        key_blob.extend_from_slice(b"ssh-ed25519");
+        key_blob.extend_from_slice(&[0, 0, 0, 32]);
+        key_blob.extend_from_slice(&[7; 32]);
+        let public_key = format!(
+            "ssh-ed25519 {}",
+            base64::engine::general_purpose::STANDARD.encode(key_blob)
+        );
+        let hub_source = "198.18.0.14".parse().unwrap();
+        let entry =
+            restricted_radio_authorized_key(&resources, &process, 9, &public_key, hub_source)
+                .unwrap();
+        assert!(entry.starts_with("from=\"198.18.0.14\",restrict,command=\""));
+        assert!(entry.contains("command=\"/usr/local/bin/spacesuit-agent-session "));
+        assert!(entry.contains(&format!("--project-id {}", resources.owner_id)));
+        assert!(entry.contains(&format!("--environment-id {}", resources.environment_id)));
+        assert!(entry.contains("--app-server-id app-server-1"));
+        assert!(entry.contains("--environment-generation 9"));
+        assert!(entry.contains("--app-server-socket /tmp/spacesuit-app-server/app-server-1.sock"));
+        assert!(entry.contains("--inbox-root /run/spacesuit/radio/inbox"));
+        assert!(entry.contains("--outbox-root /run/spacesuit/radio/outbox"));
+        assert!(entry.ends_with(&public_key));
+        assert!(!entry.contains("permitopen"));
+        assert!(
+            restricted_radio_authorized_key(&resources, &process, 0, &public_key, hub_source)
+                .is_none()
+        );
+
+        let mut changed = process;
+        changed.socket_path = "/tmp/spacesuit-app-server/app-server-1.sock;sh".to_owned();
+        assert!(
+            restricted_radio_authorized_key(&resources, &changed, 9, &public_key, hub_source)
+                .is_none()
+        );
+    }
+
+    fn ed25519_public_key(seed: u8) -> String {
+        let mut blob = Vec::with_capacity(51);
+        blob.extend_from_slice(&11_u32.to_be_bytes());
+        blob.extend_from_slice(b"ssh-ed25519");
+        blob.extend_from_slice(&32_u32.to_be_bytes());
+        blob.extend_from_slice(&[seed; 32]);
+        format!(
+            "ssh-ed25519 {}",
+            base64::engine::general_purpose::STANDARD.encode(blob)
+        )
+    }
+
+    #[test]
+    fn ssh_restore_rejects_missing_or_changed_host_key_before_any_mutation() {
+        let expected_host_public_key = ed25519_public_key(1);
+        let desktop_authorized_public_key = ed25519_public_key(2);
+
+        for retained_host_public_key in [None, Some(ed25519_public_key(4).into_bytes())] {
+            let (
+                resources,
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                network_output,
+            ) = recorded_resources();
+            let mut observed: serde_json::Value =
+                serde_json::from_slice(&container_output).unwrap();
+            observed["NetworkSettings"]["Ports"]["2222/tcp"] = json!([{
+                "HostIp": "127.0.0.1",
+                "HostPort": "22022"
+            }]);
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(SshRestorePreflightRunner {
+                    calls: Arc::clone(&calls),
+                    volume_output,
+                    codex_session_volume_output,
+                    container_output: serde_json::to_vec(&observed).unwrap(),
+                    network_output,
+                    retained_host_public_key,
+                }),
+            );
+            let process = super::AppServerProcess {
+                app_server_instance_id: Id::new("app-server-1").unwrap(),
+                process_generation: 4,
+                primary_container_id: resources.container_ownership.resource_id.clone(),
+                socket_path: format!("{}/app-server-1.sock", super::APP_SERVER_ROOT),
+                pid: Some(41),
+                running: true,
+                runtime_digest: Digest::of_text("runtime"),
+            };
+
+            let failure = provider
+                .ensure_environment_ssh(
+                    &resources,
+                    &process,
+                    Some(desktop_authorized_public_key.as_bytes()),
+                    None,
+                    Some(&expected_host_public_key),
+                )
+                .unwrap_err();
+            assert!(!failure.may_have_mutated);
+            let calls = calls.lock().unwrap();
+            assert!(calls.iter().any(|call| {
+                call.iter().any(|argument| argument == "cat")
+                    && call
+                        .last()
+                        .is_some_and(|path| path.ends_with("/host_key.pub"))
+            }));
+            assert!(calls.iter().all(|call| {
+                !call.iter().any(|argument| {
+                    matches!(argument.as_str(), "mkdir" | "rm" | "/usr/bin/ssh-keygen")
+                })
+            }));
+        }
+    }
+
     fn authentication_runner(
         canary: &[u8],
         calls: Arc<Mutex<Vec<Vec<String>>>>,
@@ -12047,6 +14233,7 @@ mod tests {
         volume_output: Vec<u8>,
         codex_session_volume_output: Vec<u8>,
         container_output: Vec<u8>,
+        network_output: Vec<u8>,
     ) -> AuthenticationRunner {
         AuthenticationRunner {
             calls,
@@ -12054,6 +14241,7 @@ mod tests {
             volume_output,
             codex_session_volume_output,
             container_output,
+            network_output,
             expected_secret: canary.to_vec(),
             expected_digest: Digest::of_bytes(canary).as_str()[7..].to_owned(),
             fail_command: None,
@@ -12114,14 +14302,14 @@ mod tests {
             false,
         )
         .unwrap();
+        let mut request = ensure_request(PreparedWorkspace::Remote(intent));
+        request.network_access = DockerNetworkAccess::Isolated;
         let response = provider
             .invoke(ProviderRequest {
                 operation_id: Id::new("operation-1").unwrap(),
                 idempotency_key: Id::new("idempotency-1").unwrap(),
                 intent_digest: Digest::of_text("intent"),
-                payload: DockerFoundationRequest::EnsureWorkspace(ensure_request(
-                    PreparedWorkspace::Remote(intent),
-                )),
+                payload: DockerFoundationRequest::EnsureWorkspace(request),
             })
             .unwrap();
         assert_eq!(response.status, ProviderStatus::Unsupported);
@@ -12277,8 +14465,13 @@ mod tests {
 
     #[test]
     fn cleanup_is_scope_bounded_ownership_verified_and_dependency_ordered() {
-        let (resources, volume_output, codex_session_volume_output, container_output) =
-            stopped_recorded_resources();
+        let (
+            resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = stopped_recorded_resources();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mut provider = DockerFoundationProvider::with_runner(
             target(),
@@ -12287,8 +14480,10 @@ mod tests {
                 volume_output,
                 codex_session_volume_output,
                 container_output,
+                network_output,
                 volume_present: true,
                 container_present: true,
+                network_present: true,
             }),
         );
         let authorization = Id::new("cleanup-authorization-1").unwrap();
@@ -12316,6 +14511,7 @@ mod tests {
             receipt.removed_resources,
             vec![
                 resources.container_ownership.clone(),
+                resources.network_ownership.clone().unwrap(),
                 resources.volume_ownership.clone(),
             ]
         );
@@ -12345,8 +14541,13 @@ mod tests {
 
     #[test]
     fn cleanup_rejects_scope_or_ownership_widening_before_mutation() {
-        let (resources, volume_output, codex_session_volume_output, container_output) =
-            stopped_recorded_resources();
+        let (
+            resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = stopped_recorded_resources();
         let authorization = Id::new("cleanup-authorization-2").unwrap();
         assert!(
             RemoveWorkspaceRequest::new(
@@ -12375,8 +14576,10 @@ mod tests {
                 volume_output,
                 codex_session_volume_output,
                 container_output,
+                network_output,
                 volume_present: true,
                 container_present: true,
+                network_present: true,
             }),
         );
         let response = provider
@@ -12459,11 +14662,11 @@ mod tests {
         }));
         let initialize = &calls[1];
         assert_eq!(&initialize[..2], ["--context", "desktop-linux"]);
-        assert!(
-            initialize
-                .windows(2)
-                .any(|pair| pair == ["--network", "none"])
-        );
+        assert!(initialize.windows(2).any(|pair| pair
+            == [
+                "--network",
+                expected.network.as_ref().unwrap().name.as_str()
+            ]));
         assert_eq!(
             initialize
                 .iter()
@@ -12496,7 +14699,7 @@ mod tests {
     }
 
     #[test]
-    fn unrestricted_network_uses_bridge_without_granting_engine_authority() {
+    fn unrestricted_network_uses_owned_bridge_without_granting_engine_authority() {
         let local_plan: WorkspacePlan = serde_json::from_value(json!({
             "workspaceId": "workspace-1",
             "runtimePath": "/workspace",
@@ -12523,11 +14726,11 @@ mod tests {
         assert!(provider.create_primary_container(&expected).is_err());
         let calls = calls.lock().unwrap();
         let create = &calls[0];
-        assert!(
-            create
-                .windows(2)
-                .any(|pair| pair == ["--network", "bridge"])
-        );
+        assert!(create.windows(2).any(|pair| pair
+            == [
+                "--network",
+                expected.network.as_ref().unwrap().name.as_str()
+            ]));
         assert!(
             !create
                 .iter()
@@ -12558,7 +14761,6 @@ mod tests {
             seccomp: DockerSeccompIntent::Unconfined { acknowledged: true },
             user_namespace: DockerUserNamespaceIntent::Host,
             host_namespaces: BTreeSet::from([
-                DockerHostNamespace::Network,
                 DockerHostNamespace::Pid,
                 DockerHostNamespace::Ipc,
                 DockerHostNamespace::Uts,
@@ -12587,7 +14789,10 @@ mod tests {
         let calls = calls.lock().unwrap();
         let create = &calls[0];
         for pair in [
-            ["--network", "host"],
+            [
+                "--network",
+                expected.network.as_ref().unwrap().name.as_str(),
+            ],
             ["--cap-drop", "ALL"],
             ["--cap-add", "NET_ADMIN"],
             ["--cap-add", "SYS_PTRACE"],
@@ -12604,7 +14809,7 @@ mod tests {
         assert!(!create.iter().any(|value| value == "no-new-privileges"));
 
         let mut observed = ContainerHostConfig {
-            network_mode: "host".to_owned(),
+            network_mode: expected.network.as_ref().unwrap().name.clone(),
             privileged: true,
             cap_add: vec!["CAP_NET_ADMIN".to_owned(), "SYS_PTRACE".to_owned()],
             cap_drop: vec!["ALL".to_owned()],
@@ -12616,9 +14821,15 @@ mod tests {
             security_opt: vec!["seccomp=unconfined".to_owned(), "label=disable".to_owned()],
             ..ContainerHostConfig::default()
         };
-        assert!(observed.runtime_security_matches(&runtime_security, false));
+        assert!(observed.runtime_security_matches(
+            &runtime_security,
+            expected.network.as_ref().unwrap().name.as_str()
+        ));
         observed.cap_add.push("SYS_ADMIN".to_owned());
-        assert!(!observed.runtime_security_matches(&runtime_security, false));
+        assert!(!observed.runtime_security_matches(
+            &runtime_security,
+            expected.network.as_ref().unwrap().name.as_str()
+        ));
 
         let mut unknown_capability = DockerRuntimeSecurityIntent::restrictive();
         unknown_capability
@@ -12882,11 +15093,11 @@ mod tests {
         assert!(provider.create_primary_container(&expected).is_err());
         let calls = calls.lock().unwrap();
         let create = &calls[0];
-        assert!(
-            create
-                .windows(2)
-                .any(|pair| pair == ["--network", "bridge"])
-        );
+        assert!(create.windows(2).any(|pair| pair
+            == [
+                "--network",
+                expected.network.as_ref().unwrap().name.as_str()
+            ]));
         assert!(
             create
                 .windows(2)
@@ -13101,8 +15312,13 @@ mod tests {
     #[test]
     fn authentication_uses_only_stdin_and_atomic_target_metadata() {
         let canary = b"private-authentication-sentinel";
-        let (resources, volume_output, codex_session_volume_output, container_output) =
-            recorded_resources();
+        let (
+            resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = recorded_resources();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let secret_seen = Arc::new(Mutex::new(false));
         let runner = authentication_runner(
@@ -13112,6 +15328,7 @@ mod tests {
             volume_output,
             codex_session_volume_output,
             container_output,
+            network_output,
         );
         let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
         let materialization = provider
@@ -13186,8 +15403,13 @@ mod tests {
     #[test]
     fn ownership_mismatch_fails_before_secret_stdin_is_released() {
         let canary = b"must-not-cross-stdin";
-        let (mut resources, volume_output, codex_session_volume_output, container_output) =
-            recorded_resources();
+        let (
+            mut resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = recorded_resources();
         resources.container_ownership.creation_nonce = Id::new("forged-nonce").unwrap();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let secret_seen = Arc::new(Mutex::new(false));
@@ -13198,6 +15420,7 @@ mod tests {
             volume_output,
             codex_session_volume_output,
             container_output,
+            network_output,
         );
         let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
         assert!(
@@ -13211,8 +15434,13 @@ mod tests {
     #[test]
     fn authentication_failure_removes_only_staging_and_never_replaces_target() {
         let canary = b"failed-authentication-publication";
-        let (resources, volume_output, codex_session_volume_output, container_output) =
-            recorded_resources();
+        let (
+            resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = recorded_resources();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let secret_seen = Arc::new(Mutex::new(false));
         let mut runner = authentication_runner(
@@ -13222,6 +15450,7 @@ mod tests {
             volume_output,
             codex_session_volume_output,
             container_output,
+            network_output,
         );
         runner.fail_command = Some("sha256sum");
         let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
@@ -13323,8 +15552,13 @@ mod tests {
 
     #[test]
     fn exact_recorded_compute_ownership_permits_only_container_replacement() {
-        let (resources, volume_output, codex_session_volume_output, container_output) =
-            recorded_resources();
+        let (
+            resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = recorded_resources();
         let local_plan: WorkspacePlan = serde_json::from_value(json!({
             "workspaceId": "workspace-1",
             "runtimePath": "/workspace",
@@ -13351,8 +15585,10 @@ mod tests {
                 volume_output,
                 codex_session_volume_output,
                 container_output,
+                network_output,
                 volume_present: true,
                 container_present: true,
+                network_present: true,
             }),
         );
 
@@ -13383,9 +15619,78 @@ mod tests {
     }
 
     #[test]
+    fn explicit_restart_replaces_even_a_healthy_owned_primary_compute() {
+        let (
+            resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = recorded_resources();
+        let local_plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let request = ensure_request(PreparedWorkspace::Local(local_plan))
+            .with_prior_replaceable_compute_ownership(resources.container_ownership.clone());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(CleanupRunner {
+                calls: Arc::clone(&calls),
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                network_output,
+                volume_present: true,
+                container_present: true,
+                network_present: true,
+            }),
+        );
+
+        // The runner deliberately cannot create the successor container. The
+        // call still proves the old healthy compute is stopped and removed
+        // only after its exact recorded ownership and durable volumes match.
+        let response = provider
+            .invoke(ProviderRequest {
+                operation_id: Id::new("operation-restart-2").unwrap(),
+                idempotency_key: Id::new("idempotency-restart-2").unwrap(),
+                intent_digest: Digest::of_text("restart-2"),
+                payload: DockerFoundationRequest::EnsureWorkspace(request),
+            })
+            .unwrap();
+        assert_ne!(response.status, ProviderStatus::Succeeded);
+        let calls = calls.lock().unwrap();
+        assert!(
+            calls
+                .iter()
+                .any(|call| call.windows(2).any(|pair| pair == ["container", "stop"]))
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|call| call.windows(2).any(|pair| pair == ["container", "rm"]))
+        );
+        assert!(calls.iter().all(|call| {
+            !call
+                .windows(2)
+                .any(|pair| pair == ["volume", "rm"] || pair == ["network", "rm"])
+        }));
+    }
+
+    #[test]
     fn mismatched_recorded_compute_ownership_blocks_mutation() {
-        let (resources, volume_output, codex_session_volume_output, container_output) =
-            recorded_resources();
+        let (
+            resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = recorded_resources();
         let local_plan: WorkspacePlan = serde_json::from_value(json!({
             "workspaceId": "workspace-1",
             "runtimePath": "/workspace",
@@ -13414,8 +15719,10 @@ mod tests {
                 volume_output,
                 codex_session_volume_output,
                 container_output,
+                network_output,
                 volume_present: true,
                 container_present: true,
+                network_present: true,
             }),
         );
 
@@ -13490,7 +15797,7 @@ mod tests {
     }
 
     #[test]
-    fn admission_supervisor_accepts_only_its_path_and_exact_engine_environment() {
+    fn admission_supervisor_allows_image_environment_but_requires_one_runtime_path() {
         let mut config = ContainerConfig {
             user: "0".to_owned(),
             env: vec![
@@ -13506,6 +15813,27 @@ mod tests {
         assert!(config.is_bound_admission_supervisor());
 
         config.env.push("UNEXPECTED=value".to_owned());
+        assert!(config.is_bound_admission_supervisor());
+        config.env.push("PATH=/duplicate".to_owned());
         assert!(!config.is_bound_admission_supervisor());
+
+        config.env.pop();
+        config.stdin_once = false;
+        assert!(!config.is_bound_admission_supervisor());
+    }
+
+    #[test]
+    fn restrictive_baseline_leaves_mount_authorization_to_exact_mount_validation() {
+        let observed = ContainerHostConfig {
+            cap_drop: vec!["ALL".to_owned()],
+            binds: vec![
+                "workspace-volume:/workspace:rw".to_owned(),
+                "codex-volume:/home/developer/.codex:rw".to_owned(),
+            ],
+            security_opt: vec!["no-new-privileges".to_owned()],
+            ..ContainerHostConfig::default()
+        };
+
+        assert!(observed.is_restrictive_baseline(&[]));
     }
 }

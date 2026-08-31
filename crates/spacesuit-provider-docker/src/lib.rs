@@ -2,6 +2,8 @@ mod codex_image;
 mod contract;
 mod environment_build;
 mod provider;
+mod radio_system;
+mod runtime_control;
 mod tunnel;
 
 pub use contract::{
@@ -16,7 +18,7 @@ pub use contract::{
     DockerNetworkedWorkspace, DockerPrivateEngineAccess, DockerPrivateEnginePlan,
     DockerPrivateEngineRequest, DockerPrivateEngineResources,
     DockerPrivateEngineRuntimeRequirements, DockerProduct, DockerProjectionEnvironmentRecord,
-    DockerProjectionMountRecord, DockerResourceSet, DockerRuntimeIdentity,
+    DockerProjectionMountRecord, DockerRadioSshEndpoint, DockerResourceSet, DockerRuntimeIdentity,
     DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
     EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejection,
     FoundationRejectionCode, NetworkAdmissionEvidence, RemoveWorkspaceRequest,
@@ -26,5 +28,11 @@ pub use environment_build::{DockerComposeProjectImageBuilder, DockerImageResolve
 pub use provider::{
     DockerFoundationProvider, DockerProxyConnection, DockerResultFile, DockerWorkspaceExporter,
     local_interface_inventory_digest,
+};
+pub use radio_system::{DockerRadioHubStatus, DockerRadioSystem};
+pub use runtime_control::{
+    DOCKER_RUNTIME_BACKEND_KIND, DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,
+    DockerControllerAdminResponse, DockerEnvironmentReadinessRegistration,
+    DockerRuntimeControllerService, DockerRuntimeRealization,
 };
 pub use tunnel::{REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, run_native_remote_client};

@@ -8,7 +8,7 @@ use spacesuit_core::{
     host_control::{HostControlError, Id, OwnershipProof},
     network_control::{
         CompiledNetworkControlPlans, DnsName, HostPolicyServiceBinding, IpAddress, NetworkReceipt,
-        Timestamp,
+        PrivateControlIngress, Timestamp,
     },
     projections::{ProjectionEnvironment, ProjectionMount},
     workspace::PreparedWorkspace,
@@ -35,7 +35,6 @@ pub enum DockerEndpointKind {
 #[serde(rename_all = "kebab-case")]
 pub enum DockerHostOperatingSystem {
     Macos,
-    #[serde(alias = "windows-11")]
     Windows,
 }
 
@@ -257,12 +256,23 @@ impl DockerTarget {
         product: DockerProduct,
         context: impl Into<String>,
     ) -> Result<Self, HostControlError> {
-        let context = Id::new(context)?;
         let endpoint_kind = if cfg!(target_os = "windows") {
             DockerEndpointKind::WindowsNamedPipe
         } else {
             DockerEndpointKind::UnixSocket
         };
+        Self::new_for_host_endpoint(product, context, endpoint_kind)
+    }
+
+    /// Reconstruct the logical host target inside a controller container. The
+    /// controller reaches that target through a mounted Unix socket, but its
+    /// ownership identity must remain the host endpoint selected at launch.
+    pub fn new_for_host_endpoint(
+        product: DockerProduct,
+        context: impl Into<String>,
+        endpoint_kind: DockerEndpointKind,
+    ) -> Result<Self, HostControlError> {
+        let context = Id::new(context)?;
         let endpoint_handle = Id::new("selected-backend")?;
         let fingerprint = Digest::of_json(&serde_json::json!({
             "product": product,
@@ -712,8 +722,8 @@ impl DockerEngineAuthorityRequest {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DevContainerAttachIdentity {
     local_folder: String,
     config_file: String,
@@ -737,7 +747,22 @@ impl DevContainerAttachIdentity {
         local_folder: String,
         config_file: String,
     ) -> Result<Self, HostControlError> {
-        Self::new(local_folder, config_file)
+        let Some(dialect) = normalized_absolute_label_path(&local_folder) else {
+            return Err(HostControlError::invalid(
+                "the Dev Containers attach identity contains an invalid host path",
+            ));
+        };
+        if normalized_absolute_label_path(&config_file) != Some(dialect)
+            || config_file != dialect.devcontainer_config_path(&local_folder)
+        {
+            return Err(HostControlError::invalid(
+                "the Dev Containers attach identity contains an invalid host path",
+            ));
+        }
+        Ok(Self {
+            local_folder,
+            config_file,
+        })
     }
 
     fn new(local_folder: String, config_file: String) -> Result<Self, HostControlError> {
@@ -767,6 +792,69 @@ impl DevContainerAttachIdentity {
     pub fn config_file(&self) -> &str {
         &self.config_file
     }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum LabelPathDialect {
+    Posix,
+    Windows,
+}
+
+impl LabelPathDialect {
+    fn devcontainer_config_path(self, root: &str) -> String {
+        let separator = match self {
+            Self::Posix => '/',
+            Self::Windows => '\\',
+        };
+        let root = root.trim_end_matches(separator);
+        format!("{root}{separator}.devcontainer{separator}devcontainer.json")
+    }
+}
+
+fn normalized_absolute_label_path(value: &str) -> Option<LabelPathDialect> {
+    if value.is_empty() || value.chars().any(char::is_control) {
+        return None;
+    }
+    if let Some(value_without_root) = value.strip_prefix('/') {
+        if value.contains('\\') {
+            return None;
+        }
+        return normalized_path_segments(value_without_root, '/', value == "/")
+            .then_some(LabelPathDialect::Posix);
+    }
+    if value.contains('/') {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_lowercase() && bytes[1] == b':' && bytes[2] == b'\\' {
+        return normalized_path_segments(&value[3..], '\\', value.len() == 3)
+            .then_some(LabelPathDialect::Windows);
+    }
+    let unc = value.strip_prefix(r"\\")?;
+    if unc.starts_with("?\\") {
+        return None;
+    }
+    let mut components = unc.split('\\');
+    let server = components.next()?;
+    let share = components.next()?;
+    if invalid_label_path_segment(server) || invalid_label_path_segment(share) {
+        return None;
+    }
+    components
+        .all(|component| !invalid_label_path_segment(component))
+        .then_some(LabelPathDialect::Windows)
+}
+
+fn normalized_path_segments(value: &str, separator: char, root: bool) -> bool {
+    root || (!value.is_empty()
+        && !value.ends_with(separator)
+        && value
+            .split(separator)
+            .all(|component| !invalid_label_path_segment(component)))
+}
+
+fn invalid_label_path_segment(value: &str) -> bool {
+    value.is_empty() || matches!(value, "." | "..")
 }
 
 fn upstream_label_path(path: &Path) -> Result<String, HostControlError> {
@@ -807,6 +895,10 @@ pub struct EnsureWorkspaceRequest {
     pub engine_authority: DockerEngineAuthorityRequest,
     pub private_engine: Option<DockerPrivateEnginePlan>,
     pub network_access: DockerNetworkAccess,
+    /// The one compiled private product-control route for an unrestricted
+    /// environment. Restricted environments take this authority exclusively
+    /// from their bound network policy plan.
+    pub private_control_ingress: Option<PrivateControlIngress>,
     pub runtime_security: DockerRuntimeSecurityIntent,
     pub runtime_resources: Option<ResourceLimits>,
     pub gpus: Vec<DockerGpuIntent>,
@@ -832,6 +924,18 @@ pub struct EnsureNetworkedWorkspaceRequest {
     pub admission: NetworkAdmissionEvidence,
 }
 
+fn supported_private_control_ingress(route: &PrivateControlIngress) -> bool {
+    PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected)
+}
+
+fn supported_private_control_ingress_set(routes: &[PrivateControlIngress]) -> bool {
+    match routes {
+        [] => true,
+        [route] => supported_private_control_ingress(route),
+        _ => false,
+    }
+}
+
 impl EnsureNetworkedWorkspaceRequest {
     pub fn new(
         workspace: EnsureWorkspaceRequest,
@@ -846,6 +950,8 @@ impl EnsureNetworkedWorkspaceRequest {
             || admission.supervisor_identity_digest
                 != workspace.image.admission_supervisor_identity()
             || workspace.network_access != DockerNetworkAccess::Isolated
+            || workspace.private_control_ingress.is_some()
+            || !supported_private_control_ingress_set(&plans.policy.private_control_ingress)
         {
             return Err(HostControlError::invalid(
                 "network plans, host services, and the selected project image are not exactly bound",
@@ -885,6 +991,7 @@ impl EnsureWorkspaceRequest {
             engine_authority: DockerEngineAuthorityRequest::strict(),
             private_engine: None,
             network_access: DockerNetworkAccess::Isolated,
+            private_control_ingress: None,
             runtime_security: DockerRuntimeSecurityIntent::restrictive(),
             runtime_resources: None,
             gpus: Vec::new(),
@@ -954,6 +1061,22 @@ impl EnsureWorkspaceRequest {
     pub fn with_unrestricted_network(mut self) -> Self {
         self.network_access = DockerNetworkAccess::Unrestricted;
         self
+    }
+
+    /// Bind the one fixed private product-control route for an unrestricted
+    /// environment. Restricted environments carry the route in their network
+    /// policy instead.
+    pub fn with_private_control_ingress(
+        mut self,
+        route: PrivateControlIngress,
+    ) -> Result<Self, HostControlError> {
+        if !supported_private_control_ingress(&route) {
+            return Err(HostControlError::invalid(
+                "the Docker provider accepts only the compiled installation Radio Hub ingress",
+            ));
+        }
+        self.private_control_ingress = Some(route);
+        Ok(self)
     }
 
     pub fn with_engine_authority(
@@ -1264,6 +1387,8 @@ pub struct DockerResourceSet {
     pub engine_authority: DockerEngineAuthorityRequest,
     #[serde(default)]
     pub network_access: DockerNetworkAccess,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_control_ingress: Option<PrivateControlIngress>,
     #[serde(default)]
     pub runtime_security: DockerRuntimeSecurityIntent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1277,6 +1402,11 @@ pub struct DockerResourceSet {
     pub volume_name: String,
     pub codex_session_volume_name: String,
     pub container_name: String,
+    /// The provider-observed immutable compute object. This is an observation,
+    /// not Spacesuit identity; local control uses changes here only to advance
+    /// the stable environment generation after actual compute replacement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_instance_id: Option<Id>,
     pub volume_ownership: OwnershipProof,
     pub codex_session_volume_ownership: OwnershipProof,
     pub container_ownership: OwnershipProof,
@@ -1301,7 +1431,19 @@ pub struct DockerDesktopSshEndpoint {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DockerDesktopSshReady {
     pub endpoint: DockerDesktopSshEndpoint,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radio_endpoint: Option<DockerRadioSshEndpoint>,
     pub host_public_key: String,
+}
+
+/// The environment SSH endpoint visible only from the installation Radio Hub
+/// on the environment's owned Docker network.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerRadioSshEndpoint {
+    pub host: String,
+    pub port: u16,
+    pub runtime_user: Id,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1408,11 +1550,11 @@ mod tests {
     use spacesuit_core::{configuration::Digest, host_control::Id};
 
     use super::{
-        ContainerImage, DevContainerAttachIdentity, DockerEngineAuthorityRequest,
-        DockerEngineDurability, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
-        DockerGpuVendor, DockerHostEngineEndpointIdentity, DockerHostEngineRequest,
-        DockerPrivateEnginePlan, DockerPrivateEngineRequest, DockerProduct,
-        DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
+        ContainerImage, DevContainerAttachIdentity, DockerEndpointKind,
+        DockerEngineAuthorityRequest, DockerEngineDurability, DockerGpuFunction, DockerGpuIntent,
+        DockerGpuSelection, DockerGpuVendor, DockerHostEngineEndpointIdentity,
+        DockerHostEngineRequest, DockerPrivateEnginePlan, DockerPrivateEngineRequest,
+        DockerProduct, DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget,
     };
 
     #[test]
@@ -1426,6 +1568,19 @@ mod tests {
             serde_json::to_string(&DockerProduct::OrbStack).unwrap(),
             "\"orbstack\""
         );
+
+        let host_endpoint = if cfg!(target_os = "windows") {
+            DockerEndpointKind::WindowsNamedPipe
+        } else {
+            DockerEndpointKind::UnixSocket
+        };
+        let reconstructed = DockerTarget::new_for_host_endpoint(
+            DockerProduct::DockerDesktop,
+            "desktop-linux",
+            host_endpoint,
+        )
+        .unwrap();
+        assert_eq!(reconstructed, docker);
     }
 
     #[test]
@@ -1473,6 +1628,88 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn recorded_dev_container_attach_identity_is_host_path_dialect_independent() {
+        let windows = DevContainerAttachIdentity::from_label_values(
+            r"d:\Projects\Project One".to_owned(),
+            r"d:\Projects\Project One\.devcontainer\devcontainer.json".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(windows.local_folder(), r"d:\Projects\Project One");
+
+        let unix = DevContainerAttachIdentity::from_label_values(
+            "/Users/developer/Project One".to_owned(),
+            "/Users/developer/Project One/.devcontainer/devcontainer.json".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(unix.local_folder(), "/Users/developer/Project One");
+
+        let unc = DevContainerAttachIdentity::from_label_values(
+            r"\\server\share\Project One".to_owned(),
+            r"\\server\share\Project One\.devcontainer\devcontainer.json".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(unc.local_folder(), r"\\server\share\Project One");
+    }
+
+    #[test]
+    fn recorded_dev_container_attach_identity_rejects_non_absolute_or_unnormalized_paths() {
+        let invalid = [
+            ("relative", "relative/.devcontainer/devcontainer.json"),
+            (r"d:relative", r"d:relative\.devcontainer\devcontainer.json"),
+            (
+                r"D:\Projects\Project",
+                r"D:\Projects\Project\.devcontainer\devcontainer.json",
+            ),
+            (
+                "/Users/developer/./Project",
+                "/Users/developer/./Project/.devcontainer/devcontainer.json",
+            ),
+            (
+                "/Users/developer/../Project",
+                "/Users/developer/../Project/.devcontainer/devcontainer.json",
+            ),
+            (
+                "/Users//developer/Project",
+                "/Users//developer/Project/.devcontainer/devcontainer.json",
+            ),
+            (
+                r"/Users\developer\Project",
+                r"/Users\developer\Project/.devcontainer/devcontainer.json",
+            ),
+            (
+                r"d:\Projects\.\Project",
+                r"d:\Projects\.\Project\.devcontainer\devcontainer.json",
+            ),
+            (
+                r"d:\Projects\..\Project",
+                r"d:\Projects\..\Project\.devcontainer\devcontainer.json",
+            ),
+            (
+                r"d:\Projects\\Project",
+                r"d:\Projects\\Project\.devcontainer\devcontainer.json",
+            ),
+            (
+                r"\\?\d:\Projects\Project",
+                r"\\?\d:\Projects\Project\.devcontainer\devcontainer.json",
+            ),
+            (
+                r"d:\Projects\Project",
+                "d:\\Projects\\Project/.devcontainer/devcontainer.json",
+            ),
+        ];
+        for (local_folder, config_file) in invalid {
+            assert!(
+                DevContainerAttachIdentity::from_label_values(
+                    local_folder.to_owned(),
+                    config_file.to_owned(),
+                )
+                .is_err(),
+                "unexpectedly accepted {local_folder:?} with {config_file:?}"
+            );
+        }
     }
 
     #[test]

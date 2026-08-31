@@ -6,32 +6,32 @@ use spacesuit_core::configuration::Digest;
 use crate::{
     ActionKind, DeliveryState, InboundAction, MAX_QUEUED_JOBS, OpaqueRef, ProviderAttachmentIntent,
     ProviderIdentity, ProviderInboundEnvelope, ProviderWatermark, RadioError, RadioErrorCode,
-    RadioId, RadioTimestamp,
+    RadioFence, RadioId, RadioTimestamp,
 };
 
 const STATE_VERSION: &str = "spacesuit.radio-state/v1";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum ControllerRole {
-    Radio,
-    RemoteCli,
-    Desktop,
+pub enum ThreadLifecycle {
+    #[default]
+    Active,
+    Archived,
+    Deleted,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ControllerLease {
-    pub role: ControllerRole,
-    pub fence: u64,
+struct ThreadForkTransition {
+    source_thread_ref: OpaqueRef,
+    fork_thread_ref: OpaqueRef,
+    fork_thread_generation: u64,
 }
 
-impl ControllerLease {
-    pub fn new(role: ControllerRole, fence: u64) -> Result<Self, RadioError> {
-        if fence == 0 {
-            return Err(binding_error("controller fence must be positive"));
-        }
-        Ok(Self { role, fence })
+impl ThreadLifecycle {
+    #[must_use]
+    pub const fn is_terminal(self) -> bool {
+        !matches!(self, Self::Active)
     }
 }
 
@@ -40,7 +40,7 @@ impl ControllerLease {
 pub struct LocalBindingTarget {
     pub project_id: RadioId,
     pub environment_id: RadioId,
-    pub primary_container_id: RadioId,
+    pub environment_generation: u64,
     pub stable_app_server_id: RadioId,
     pub app_server_process_generation: u64,
     pub plan_fingerprint: Digest,
@@ -52,7 +52,6 @@ impl LocalBindingTarget {
     pub fn same_stable_target(&self, other: &Self) -> bool {
         self.project_id == other.project_id
             && self.environment_id == other.environment_id
-            && self.primary_container_id == other.primary_container_id
             && self.stable_app_server_id == other.stable_app_server_id
             && self.plan_fingerprint == other.plan_fingerprint
             && self.driver_compatibility_key == other.driver_compatibility_key
@@ -69,7 +68,7 @@ pub struct RadioBinding {
     pub provider_thread_id: RadioId,
     pub target: LocalBindingTarget,
     pub codex_thread_ref: Option<OpaqueRef>,
-    pub lease: ControllerLease,
+    pub radio_fence: RadioFence,
 }
 
 impl RadioBinding {
@@ -82,7 +81,7 @@ impl RadioBinding {
         provider_thread_id: RadioId,
         target: LocalBindingTarget,
         codex_thread_ref: Option<OpaqueRef>,
-        lease: ControllerLease,
+        radio_fence: RadioFence,
     ) -> Result<Self, RadioError> {
         let binding = Self {
             binding_id,
@@ -92,19 +91,32 @@ impl RadioBinding {
             provider_thread_id,
             target,
             codex_thread_ref,
-            lease,
+            radio_fence,
         };
         binding.validate()?;
         Ok(binding)
     }
 
     fn validate(&self) -> Result<(), RadioError> {
-        if self.target.app_server_process_generation == 0 || self.lease.fence == 0 {
-            return Err(binding_error(
-                "binding generations and controller fence must be positive",
-            ));
+        if self.target.environment_generation == 0 || self.target.app_server_process_generation == 0
+        {
+            return Err(binding_error("binding generations must be positive"));
         }
         Ok(())
+    }
+
+    /// Exact provider/thread ownership must survive a compute replacement;
+    /// only the two runtime generations may advance.
+    #[must_use]
+    pub fn same_route_across_runtime_replacement(&self, other: &Self) -> bool {
+        self.binding_id == other.binding_id
+            && self.provider == other.provider
+            && self.owner_user_id == other.owner_user_id
+            && self.conversation_id == other.conversation_id
+            && self.provider_thread_id == other.provider_thread_id
+            && self.codex_thread_ref == other.codex_thread_ref
+            && self.radio_fence == other.radio_fence
+            && self.target.same_stable_target(&other.target)
     }
 }
 
@@ -115,7 +127,7 @@ pub struct ActiveTurn {
     pub turn_ref: OpaqueRef,
     pub turn_generation: u64,
     pub app_server_process_generation: u64,
-    pub controller_fence: u64,
+    pub radio_fence: RadioFence,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -125,7 +137,7 @@ pub struct TargetedControl {
     pub turn_ref: OpaqueRef,
     pub turn_generation: u64,
     pub app_server_process_generation: u64,
-    pub controller_fence: u64,
+    pub radio_fence: RadioFence,
 }
 
 impl From<&ActiveTurn> for TargetedControl {
@@ -135,7 +147,7 @@ impl From<&ActiveTurn> for TargetedControl {
             turn_ref: turn.turn_ref.clone(),
             turn_generation: turn.turn_generation,
             app_server_process_generation: turn.app_server_process_generation,
-            controller_fence: turn.controller_fence,
+            radio_fence: turn.radio_fence,
         }
     }
 }
@@ -143,7 +155,13 @@ impl From<&ActiveTurn> for TargetedControl {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AuthorizedAction {
     Message,
+    ForkThread,
     Status,
+    ArchiveThread,
+    DeleteThread,
+    ListModels,
+    SetModel,
+    SetEffort,
     Steer(TargetedControl),
     Interrupt(TargetedControl),
     CancelQueued {
@@ -301,7 +319,7 @@ struct PendingInteraction {
     driver_request_ref: Option<OpaqueRef>,
     target: TargetedControl,
     plan_fingerprint: Digest,
-    controller_fence: u64,
+    radio_fence: RadioFence,
     expires_at: RadioTimestamp,
 }
 
@@ -348,6 +366,10 @@ struct RadioCoreSnapshot {
     queue: Vec<RadioId>,
     active_turn: Option<ActiveTurn>,
     thread_generation: u64,
+    #[serde(default)]
+    thread_lifecycle: ThreadLifecycle,
+    #[serde(default)]
+    last_thread_fork: Option<ThreadForkTransition>,
     next_driver_sequence: u64,
     pending_interactions: Vec<PendingInteractionRecord>,
     pending_outbound: Vec<PendingOutbound>,
@@ -371,6 +393,8 @@ pub struct RadioCore {
     queue: VecDeque<RadioId>,
     active_turn: Option<ActiveTurn>,
     thread_generation: u64,
+    thread_lifecycle: ThreadLifecycle,
+    last_thread_fork: Option<ThreadForkTransition>,
     next_driver_sequence: u64,
     pending_interactions: BTreeMap<OpaqueRef, PendingInteraction>,
     pending_outbound: BTreeMap<RadioId, PendingOutbound>,
@@ -393,6 +417,8 @@ impl RadioCore {
             queue: VecDeque::new(),
             active_turn: None,
             thread_generation,
+            thread_lifecycle: ThreadLifecycle::Active,
+            last_thread_fork: None,
             next_driver_sequence: 0,
             pending_interactions: BTreeMap::new(),
             pending_outbound: BTreeMap::new(),
@@ -492,7 +518,13 @@ impl RadioCore {
             | AuthorizedAction::InnerApprovalResponse { target, .. }
             | AuthorizedAction::RequestUserInputResponse { target, .. } => Some(target.clone()),
             AuthorizedAction::Message
+            | AuthorizedAction::ForkThread
             | AuthorizedAction::Status
+            | AuthorizedAction::ArchiveThread
+            | AuthorizedAction::DeleteThread
+            | AuthorizedAction::ListModels
+            | AuthorizedAction::SetModel
+            | AuthorizedAction::SetEffort
             | AuthorizedAction::CancelQueued { .. } => None,
         };
         let interaction_request_ref = match &action {
@@ -510,7 +542,8 @@ impl RadioCore {
                 job.transition(JobState::Queued)?;
                 self.insert_fifo(&job);
             }
-            AuthorizedAction::Status | AuthorizedAction::CancelQueued { .. } => {
+            AuthorizedAction::Status => {}
+            AuthorizedAction::CancelQueued { .. } => {
                 job.transition(JobState::Succeeded)?;
             }
             _ => {}
@@ -782,8 +815,56 @@ impl RadioCore {
             self.authorize_workload_admission()?;
         }
         match action {
-            InboundAction::Message { .. } => Ok(AuthorizedAction::Message),
+            InboundAction::Message { .. } => {
+                if self.binding.codex_thread_ref.is_some() && self.thread_lifecycle.is_terminal() {
+                    Err(RadioError::new(
+                        RadioErrorCode::InvalidState,
+                        false,
+                        "ordinary continuation is closed for an archived or deleted Codex thread",
+                    ))
+                } else {
+                    Ok(AuthorizedAction::Message)
+                }
+            }
+            InboundAction::NewThread { .. } => {
+                if self.binding.codex_thread_ref.is_some() {
+                    Err(RadioError::new(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "new requires an unattached Slack root",
+                    ))
+                } else {
+                    Ok(AuthorizedAction::Message)
+                }
+            }
+            InboundAction::ForkThread => {
+                if self.thread_lifecycle != ThreadLifecycle::Active
+                    || self.active_turn.is_some()
+                    || !self.queue.is_empty()
+                    || !self.pending_outbound.is_empty()
+                {
+                    return Err(RadioError::new(
+                        RadioErrorCode::InvalidState,
+                        false,
+                        "fork requires an active, idle Codex thread with no queued work",
+                    ));
+                }
+                self.authorize_bound_thread_action(AuthorizedAction::ForkThread)
+            }
             InboundAction::Status => Ok(AuthorizedAction::Status),
+            InboundAction::ArchiveThread => {
+                self.authorize_bound_thread_action(AuthorizedAction::ArchiveThread)
+            }
+            InboundAction::DeleteThread => {
+                self.authorize_bound_thread_action(AuthorizedAction::DeleteThread)
+            }
+            InboundAction::ListModels => Ok(AuthorizedAction::ListModels),
+            InboundAction::SetModel { .. } => {
+                self.authorize_bound_thread_action(AuthorizedAction::SetModel)
+            }
+            InboundAction::SetEffort { .. } => {
+                self.authorize_bound_thread_action(AuthorizedAction::SetEffort)
+            }
             InboundAction::Steer {
                 interaction_correlation_ref: Some(correlation),
                 ..
@@ -819,6 +900,35 @@ impl RadioCore {
                 observed_at,
             ),
         }
+    }
+
+    fn authorize_bound_thread_action(
+        &self,
+        action: AuthorizedAction,
+    ) -> Result<AuthorizedAction, RadioError> {
+        if matches!(
+            action,
+            AuthorizedAction::ForkThread
+                | AuthorizedAction::ArchiveThread
+                | AuthorizedAction::DeleteThread
+        ) && (self.active_turn.is_some() || self.terminal_thread_operation_pending())
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "thread fork, archive, or delete requires an idle Codex thread",
+            ));
+        }
+        self.binding.codex_thread_ref.as_ref().map_or_else(
+            || {
+                Err(RadioError::new(
+                    RadioErrorCode::DriverConflict,
+                    false,
+                    "Radio action requires a Codex thread on the current attachment",
+                ))
+            },
+            |_| Ok(action),
+        )
     }
 
     fn authorize_workload_admission(&self) -> Result<(), RadioError> {
@@ -899,13 +1009,6 @@ impl RadioCore {
     }
 
     fn radio_owned_active_turn(&self) -> Result<TargetedControl, RadioError> {
-        if self.binding.lease.role != ControllerRole::Radio {
-            return Err(RadioError::new(
-                RadioErrorCode::Lease,
-                false,
-                "Radio does not own the controlling lease",
-            ));
-        }
         let turn = self.active_turn.as_ref().ok_or_else(|| {
             RadioError::new(
                 RadioErrorCode::StaleTurn,
@@ -913,7 +1016,7 @@ impl RadioCore {
                 "no exact active Radio turn exists",
             )
         })?;
-        if turn.controller_fence != self.binding.lease.fence
+        if turn.radio_fence != self.binding.radio_fence
             || turn.app_server_process_generation
                 != self.binding.target.app_server_process_generation
         {
@@ -932,44 +1035,8 @@ impl RadioCore {
         expected_kind: PendingInteractionKind,
         observed_at: &RadioTimestamp,
     ) -> Result<AuthorizedAction, RadioError> {
-        let pending = self
-            .pending_interactions
-            .get(correlation)
-            .cloned()
-            .ok_or_else(|| {
-                RadioError::new(
-                    RadioErrorCode::Authority,
-                    false,
-                    "interactive response is unknown stale or already consumed",
-                )
-            })?;
-        if observed_at.instant() >= pending.expires_at.instant() {
-            self.pending_interactions.remove(correlation);
-            return Err(RadioError::new(
-                RadioErrorCode::Expired,
-                false,
-                "interactive response correlation expired",
-            ));
-        }
-        if pending.kind != expected_kind
-            || pending.plan_fingerprint != self.current_plan_fingerprint
-            || pending.controller_fence != self.binding.lease.fence
-        {
-            return Err(RadioError::new(
-                RadioErrorCode::Authority,
-                false,
-                "interactive response does not match current controller authority",
-            ));
-        }
-        let target = self.radio_owned_active_turn()?;
-        if target != pending.target {
-            self.pending_interactions.remove(correlation);
-            return Err(RadioError::new(
-                RadioErrorCode::StaleTurn,
-                false,
-                "interactive response does not target the exact active Radio turn",
-            ));
-        }
+        let (pending, target) =
+            self.validate_pending_interaction(correlation, expected_kind, observed_at)?;
         self.pending_interactions.remove(correlation);
         match expected_kind {
             PendingInteractionKind::Steer => Ok(AuthorizedAction::Steer(target)),
@@ -989,6 +1056,111 @@ impl RadioCore {
                 })
             }
         }
+    }
+
+    fn validate_pending_interaction(
+        &self,
+        correlation: &OpaqueRef,
+        expected_kind: PendingInteractionKind,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(PendingInteraction, TargetedControl), RadioError> {
+        let pending = self
+            .pending_interactions
+            .get(correlation)
+            .cloned()
+            .ok_or_else(|| {
+                RadioError::new(
+                    RadioErrorCode::Authority,
+                    false,
+                    "interactive response is unknown stale or already consumed",
+                )
+            })?;
+        if observed_at.instant() >= pending.expires_at.instant() {
+            return Err(RadioError::new(
+                RadioErrorCode::Expired,
+                false,
+                "interactive response correlation expired",
+            ));
+        }
+        if pending.kind != expected_kind
+            || pending.plan_fingerprint != self.current_plan_fingerprint
+            || pending.radio_fence != self.binding.radio_fence
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::Authority,
+                false,
+                "interactive response does not match current controller authority",
+            ));
+        }
+        let target = self.radio_owned_active_turn()?;
+        if target != pending.target {
+            return Err(RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "interactive response does not target the exact active Radio turn",
+            ));
+        }
+        Ok((pending, target))
+    }
+
+    #[cfg(any(unix, test))]
+    fn unique_valid_pending_interaction(
+        &self,
+        expected_kind: PendingInteractionKind,
+        observed_at: &RadioTimestamp,
+    ) -> Option<OpaqueRef> {
+        let mut correlations = self
+            .pending_interactions
+            .iter()
+            .filter(|(correlation, pending)| {
+                pending.kind == expected_kind
+                    && self
+                        .validate_pending_interaction(correlation, expected_kind, observed_at)
+                        .is_ok()
+            })
+            .map(|(correlation, _)| correlation.clone());
+        let correlation = correlations.next()?;
+        correlations.next().is_none().then_some(correlation)
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn pending_steer_interaction_correlation(
+        &self,
+        observed_at: &RadioTimestamp,
+    ) -> Option<OpaqueRef> {
+        self.unique_valid_pending_interaction(PendingInteractionKind::Steer, observed_at)
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn pending_interrupt_interaction_correlation(
+        &self,
+        observed_at: &RadioTimestamp,
+    ) -> Option<OpaqueRef> {
+        self.unique_valid_pending_interaction(PendingInteractionKind::Interrupt, observed_at)
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn authorizes_pending_steer_interaction(
+        &self,
+        correlation: &OpaqueRef,
+        observed_at: &RadioTimestamp,
+    ) -> bool {
+        self.validate_pending_interaction(correlation, PendingInteractionKind::Steer, observed_at)
+            .is_ok()
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn authorizes_pending_interrupt_interaction(
+        &self,
+        correlation: &OpaqueRef,
+        observed_at: &RadioTimestamp,
+    ) -> bool {
+        self.validate_pending_interaction(
+            correlation,
+            PendingInteractionKind::Interrupt,
+            observed_at,
+        )
+        .is_ok()
     }
 
     fn insert_fifo(&mut self, job: &RadioJob) {
@@ -1012,6 +1184,45 @@ impl RadioCore {
             .transition(JobState::Dispatched)
             .expect("queued to dispatched is a valid transition");
         Some(job_id)
+    }
+
+    pub(crate) fn terminal_thread_operation_pending(&self) -> bool {
+        self.jobs.values().any(|job| {
+            matches!(
+                job.action_kind,
+                ActionKind::ForkThread | ActionKind::ArchiveThread | ActionKind::DeleteThread
+            ) && matches!(job.state, JobState::Authorized | JobState::Dispatched)
+        })
+    }
+
+    pub(crate) fn stranded_fork_job_ids(&self) -> impl Iterator<Item = &RadioId> {
+        self.jobs.values().filter_map(|job| {
+            (job.action_kind == ActionKind::ForkThread && job.state == JobState::Dispatched)
+                .then_some(&job.job_id)
+        })
+    }
+
+    pub(crate) fn cancel_tombstoned_continuation(
+        &mut self,
+        job_id: &RadioId,
+    ) -> Result<(), RadioError> {
+        let job = self.jobs.get_mut(job_id).ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::UnknownJob,
+                false,
+                "tombstoned continuation has no Radio job",
+            )
+        })?;
+        if job.action_kind != ActionKind::Message || job.state != JobState::Queued {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "only a queued ordinary continuation can be closed by a thread tombstone",
+            ));
+        }
+        job.transition(JobState::Cancelled)?;
+        self.queue.retain(|queued| queued != job_id);
+        Ok(())
     }
 
     pub fn assign_driver_command(
@@ -1101,6 +1312,115 @@ impl RadioCore {
         })
     }
 
+    pub(crate) fn apply_thread_tombstone(
+        &mut self,
+        lifecycle: ThreadLifecycle,
+        thread_generation: u64,
+    ) -> Result<bool, RadioError> {
+        if !lifecycle.is_terminal()
+            || self.binding.codex_thread_ref.is_none()
+            || self.active_turn.is_some()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "thread tombstone requires a bound Codex thread and terminal lifecycle",
+            ));
+        }
+        if thread_generation < self.thread_generation {
+            return Ok(false);
+        }
+        if thread_generation > self.thread_generation {
+            return Err(RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "thread tombstone is ahead of the current Codex thread generation",
+            ));
+        }
+        if lifecycle <= self.thread_lifecycle {
+            return Ok(false);
+        }
+        self.thread_lifecycle = lifecycle;
+        Ok(true)
+    }
+
+    pub(crate) fn apply_thread_fork(
+        &mut self,
+        fork_thread_ref: OpaqueRef,
+        fork_thread_generation: u64,
+    ) -> Result<(), RadioError> {
+        let source_thread_ref = self.binding.codex_thread_ref.clone().ok_or_else(|| {
+            RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "thread fork requires a bound Codex thread",
+            )
+        })?;
+        if self.thread_lifecycle != ThreadLifecycle::Active
+            || self.active_turn.is_some()
+            || fork_thread_generation != 1
+            || fork_thread_ref == source_thread_ref
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "driver returned an invalid Codex fork identity",
+            ));
+        }
+        self.last_thread_fork = Some(ThreadForkTransition {
+            source_thread_ref,
+            fork_thread_ref,
+            fork_thread_generation,
+        });
+        Ok(())
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn acknowledge_thread_fork_projection(
+        &mut self,
+        source_thread_ref: &OpaqueRef,
+        fork_thread_ref: &OpaqueRef,
+        fork_thread_generation: u64,
+    ) -> Result<bool, RadioError> {
+        let Some(transition) = self.last_thread_fork.as_ref() else {
+            return Ok(false);
+        };
+        if &transition.source_thread_ref != source_thread_ref
+            || &transition.fork_thread_ref != fork_thread_ref
+            || transition.fork_thread_generation != fork_thread_generation
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "fork projection acknowledgement does not match the pending transition",
+            ));
+        }
+        self.last_thread_fork = None;
+        Ok(true)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn initialize_thread_tombstone(
+        &mut self,
+        lifecycle: ThreadLifecycle,
+        thread_generation: u64,
+    ) -> Result<(), RadioError> {
+        if !lifecycle.is_terminal()
+            || self.binding.codex_thread_ref.is_none()
+            || thread_generation == 0
+            || self.active_turn.is_some()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "persisted thread tombstone is inconsistent with the Radio binding",
+            ));
+        }
+        self.thread_generation = thread_generation;
+        self.thread_lifecycle = lifecycle;
+        Ok(())
+    }
+
     pub fn register_driver_turn(
         &mut self,
         thread_ref: OpaqueRef,
@@ -1133,8 +1453,7 @@ impl RadioCore {
     }
 
     fn register_active_turn(&mut self, turn: ActiveTurn) -> Result<(), RadioError> {
-        if self.binding.lease.role != ControllerRole::Radio
-            || turn.controller_fence != self.binding.lease.fence
+        if turn.radio_fence != self.binding.radio_fence
             || turn.app_server_process_generation
                 != self.binding.target.app_server_process_generation
             || turn.turn_generation == 0
@@ -1268,7 +1587,7 @@ impl RadioCore {
         }
         let target = self.radio_owned_active_turn()?;
         let plan_fingerprint = self.current_plan_fingerprint.clone();
-        let controller_fence = self.binding.lease.fence;
+        let radio_fence = self.binding.radio_fence;
         self.pending_interactions.insert(
             steer_correlation,
             PendingInteraction {
@@ -1276,7 +1595,7 @@ impl RadioCore {
                 driver_request_ref: None,
                 target: target.clone(),
                 plan_fingerprint: plan_fingerprint.clone(),
-                controller_fence,
+                radio_fence,
                 expires_at: expires_at.clone(),
             },
         );
@@ -1287,7 +1606,7 @@ impl RadioCore {
                 driver_request_ref: None,
                 target,
                 plan_fingerprint,
-                controller_fence,
+                radio_fence,
                 expires_at,
             },
         );
@@ -1301,7 +1620,7 @@ impl RadioCore {
         kind: PendingInteractionKind,
         expires_at: RadioTimestamp,
     ) -> Result<(), RadioError> {
-        if self.binding.lease.role != ControllerRole::Radio || self.active_turn.is_none() {
+        if self.active_turn.is_none() {
             return Err(RadioError::new(
                 RadioErrorCode::Lease,
                 false,
@@ -1323,7 +1642,7 @@ impl RadioCore {
                 driver_request_ref,
                 target,
                 plan_fingerprint: self.current_plan_fingerprint.clone(),
-                controller_fence: self.binding.lease.fence,
+                radio_fence: self.binding.radio_fence,
                 expires_at,
             },
         );
@@ -1471,34 +1790,98 @@ impl RadioCore {
         self.last_reconciled_at = Some(observed_at);
     }
 
-    pub fn advance_app_server_process_generation(
-        &mut self,
-        generation: u64,
-    ) -> Result<(), RadioError> {
-        if generation <= self.binding.target.app_server_process_generation {
-            return Err(RadioError::new(
-                RadioErrorCode::DriverConflict,
-                false,
-                "app-server process generation did not advance",
-            ));
-        }
-        if self.active_turn.is_some()
-            || !self.pending_interactions.is_empty()
-            || self.jobs.values().any(|job| {
+    /// Whether the environment may be replaced without making an admitted
+    /// driver operation uncertain. Queued work and pending provider output are
+    /// durable and deliberately do not prevent a replacement.
+    #[must_use]
+    pub fn is_quiescent_for_environment_restart(&self) -> bool {
+        self.active_turn.is_none()
+            && self.pending_interactions.is_empty()
+            && !self.jobs.values().any(|job| {
                 matches!(
                     job.state,
                     JobState::Dispatched | JobState::Running | JobState::CancelRequested
                 )
             })
+    }
+
+    /// Rebind durable Radio state to a replacement realization of the same
+    /// logical environment. An exact retry is idempotent; a real rebase must
+    /// move generations only forward and requires quiescent driver state.
+    pub fn rebase_runtime_target(
+        &mut self,
+        target: LocalBindingTarget,
+    ) -> Result<bool, RadioError> {
+        let current = &self.binding.target;
+        if !current.same_stable_target(&target) {
+            return Err(RadioError::new(
+                RadioErrorCode::PlanDrift,
+                false,
+                "replacement runtime does not match the stable Radio target",
+            ));
+        }
+        if current == &target {
+            return Ok(false);
+        }
+        if target.environment_generation < current.environment_generation
+            || target.app_server_process_generation < current.app_server_process_generation
         {
+            return Err(RadioError::new(
+                RadioErrorCode::DriverConflict,
+                false,
+                "replacement runtime generations moved backward or crossed",
+            ));
+        }
+        if !self.is_quiescent_for_environment_restart() {
             return Err(RadioError::new(
                 RadioErrorCode::DriverHandoff,
                 false,
-                "app-server process generation can advance only while Radio is quiescent",
+                "runtime generations can advance only while Radio is quiescent",
             ));
         }
-        self.binding.target.app_server_process_generation = generation;
-        Ok(())
+        self.binding.target = target;
+        Ok(true)
+    }
+
+    pub fn advance_app_server_process_generation(
+        &mut self,
+        generation: u64,
+    ) -> Result<(), RadioError> {
+        let mut target = self.binding.target.clone();
+        target.app_server_process_generation = generation;
+        self.rebase_runtime_target(target).map(|_| ())
+    }
+
+    /// Terminalize driver work whose outcome cannot be known after an
+    /// unexpected app-server replacement. This operation is idempotent: once
+    /// the jobs are interrupted a retry returns no jobs and performs no replay.
+    pub(crate) fn interrupt_uncertain_work_after_app_server_restart(
+        &mut self,
+    ) -> Result<Vec<RadioId>, RadioError> {
+        let uncertain = self.uncertain_driver_job_ids().cloned().collect::<Vec<_>>();
+        for job_id in &uncertain {
+            self.jobs
+                .get_mut(job_id)
+                .expect("uncertain Radio job remains in the job map")
+                .transition(JobState::Interrupted)?;
+        }
+        if !uncertain.is_empty() {
+            self.active_turn = None;
+            self.pending_interactions.clear();
+        }
+        Ok(uncertain)
+    }
+
+    pub(crate) fn uncertain_driver_job_ids(&self) -> impl Iterator<Item = &RadioId> {
+        self.jobs
+            .values()
+            .filter(|job| {
+                matches!(
+                    job.state,
+                    JobState::Dispatched | JobState::Running | JobState::CancelRequested
+                )
+            })
+            .map(|job| &job.job_id)
     }
 
     pub fn disable(&mut self) {
@@ -1546,6 +1929,8 @@ impl RadioCore {
             queue: self.queue.iter().cloned().collect(),
             active_turn: self.active_turn.clone(),
             thread_generation: self.thread_generation,
+            thread_lifecycle: self.thread_lifecycle,
+            last_thread_fork: self.last_thread_fork.clone(),
             next_driver_sequence: self.next_driver_sequence,
             pending_interactions: self
                 .pending_interactions
@@ -1616,7 +2001,7 @@ impl RadioCore {
 
         if let Some(turn) = &snapshot.active_turn {
             if turn.turn_generation == 0
-                || turn.controller_fence != snapshot.binding.lease.fence
+                || turn.radio_fence != snapshot.binding.radio_fence
                 || turn.app_server_process_generation
                     != snapshot.binding.target.app_server_process_generation
                 || jobs.get(&turn.job_id).is_none_or(|job| {
@@ -1641,6 +2026,22 @@ impl RadioCore {
         {
             return Err(state_integrity(
                 "Radio Codex thread generation is inconsistent",
+            ));
+        }
+        if snapshot.thread_lifecycle.is_terminal()
+            && (snapshot.binding.codex_thread_ref.is_none() || snapshot.active_turn.is_some())
+        {
+            return Err(state_integrity(
+                "Radio thread lifecycle is inconsistent with its binding",
+            ));
+        }
+        if snapshot.last_thread_fork.as_ref().is_some_and(|fork| {
+            fork.source_thread_ref == fork.fork_thread_ref
+                || fork.fork_thread_generation != 1
+                || snapshot.binding.codex_thread_ref.as_ref() != Some(&fork.source_thread_ref)
+        }) {
+            return Err(state_integrity(
+                "Radio thread fork transition is inconsistent with its binding",
             ));
         }
         let assigned_sequences: BTreeSet<_> = jobs
@@ -1670,7 +2071,7 @@ impl RadioCore {
         let active_interaction_target = snapshot.active_turn.as_ref().map(TargetedControl::from);
         let mut pending_interactions = BTreeMap::new();
         for record in snapshot.pending_interactions {
-            if record.value.controller_fence != snapshot.binding.lease.fence
+            if record.value.radio_fence != snapshot.binding.radio_fence
                 || record.value.plan_fingerprint != snapshot.current_plan_fingerprint
                 || active_interaction_target.as_ref() != Some(&record.value.target)
                 || matches!(
@@ -1720,6 +2121,8 @@ impl RadioCore {
             queue: snapshot.queue.into(),
             active_turn: snapshot.active_turn,
             thread_generation: snapshot.thread_generation,
+            thread_lifecycle: snapshot.thread_lifecycle,
+            last_thread_fork: snapshot.last_thread_fork,
             next_driver_sequence: snapshot.next_driver_sequence,
             pending_interactions,
             pending_outbound,
@@ -1742,9 +2145,20 @@ impl RadioCore {
     }
 
     pub fn next_authorized_driver_job_id(&self) -> Option<&RadioId> {
+        self.next_authorized_driver_job(false)
+    }
+
+    pub fn next_authorized_status_job_id(&self) -> Option<&RadioId> {
+        self.next_authorized_driver_job(true)
+    }
+
+    fn next_authorized_driver_job(&self, status_only: bool) -> Option<&RadioId> {
         self.jobs
             .values()
-            .filter(|job| job.state == JobState::Authorized)
+            .filter(|job| {
+                job.state == JobState::Authorized
+                    && (!status_only || job.action_kind == ActionKind::Status)
+            })
             .min_by(|left, right| {
                 (left.provider_timestamp.instant(), &left.message_id)
                     .cmp(&(right.provider_timestamp.instant(), &right.message_id))
@@ -1800,6 +2214,25 @@ impl RadioCore {
         self.thread_generation
     }
 
+    #[must_use]
+    pub const fn thread_lifecycle(&self) -> ThreadLifecycle {
+        self.thread_lifecycle
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn last_thread_fork(&self) -> Option<(&OpaqueRef, &OpaqueRef)> {
+        self.last_thread_fork
+            .as_ref()
+            .map(|fork| (&fork.source_thread_ref, &fork.fork_thread_ref))
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn last_thread_fork_generation(&self) -> Option<u64> {
+        self.last_thread_fork
+            .as_ref()
+            .map(|fork| fork.fork_thread_generation)
+    }
+
     pub fn pending_outbound(&self) -> impl Iterator<Item = &PendingOutbound> {
         self.pending_outbound.values()
     }
@@ -1822,13 +2255,13 @@ mod tests {
     use spacesuit_core::configuration::Digest;
 
     use super::{
-        ActiveTurn, AuthorizedAction, ControllerLease, ControllerRole, IngestDisposition, JobState,
-        LocalBindingTarget, RadioBinding, RadioCore,
+        ActiveTurn, AuthorizedAction, IngestDisposition, JobState, LocalBindingTarget,
+        RadioBinding, RadioCore, ThreadLifecycle,
     };
     use crate::{
         ActionSource, BoundedText, InboundAction, OpaqueRef, ProviderConversation,
-        ProviderIdentity, ProviderInboundEnvelope, RadioErrorCode, RadioId, RadioTimestamp,
-        RemotePrincipal,
+        ProviderIdentity, ProviderInboundEnvelope, RadioErrorCode, RadioFence, RadioId,
+        RadioTimestamp, RemotePrincipal,
     };
 
     fn id(value: &str) -> RadioId {
@@ -1849,14 +2282,14 @@ mod tests {
             LocalBindingTarget {
                 project_id: id("project-1"),
                 environment_id: id("environment-1"),
-                primary_container_id: id("container-1"),
+                environment_generation: 1,
                 stable_app_server_id: id("app-server-1"),
                 app_server_process_generation: 1,
                 plan_fingerprint: Digest::of_text("plan-1"),
                 driver_compatibility_key: Digest::of_text("driver-1"),
             },
             None,
-            ControllerLease::new(ControllerRole::Radio, 1).unwrap(),
+            RadioFence::new(1).unwrap(),
         )
         .unwrap()
     }
@@ -1996,7 +2429,7 @@ mod tests {
                 turn_ref: OpaqueRef::new("turn-reference-0001").unwrap(),
                 turn_generation: 1,
                 app_server_process_generation: 1,
-                controller_fence: 1,
+                radio_fence: RadioFence::new(1).unwrap(),
             },
         )
         .unwrap();
@@ -2008,6 +2441,24 @@ mod tests {
             RadioTimestamp::new("2026-08-23T18:00:10Z").unwrap(),
         )
         .unwrap();
+        let before_validation = core.snapshot_bytes().unwrap();
+        assert_eq!(
+            core.pending_steer_interaction_correlation(
+                &RadioTimestamp::new("2026-08-23T18:00:01Z").unwrap()
+            ),
+            Some(steer_correlation.clone())
+        );
+        assert_eq!(
+            core.pending_interrupt_interaction_correlation(
+                &RadioTimestamp::new("2026-08-23T18:00:01Z").unwrap()
+            ),
+            Some(interrupt_correlation.clone())
+        );
+        assert!(!core.authorizes_pending_interrupt_interaction(
+            &steer_correlation,
+            &RadioTimestamp::new("2026-08-23T18:00:01Z").unwrap(),
+        ));
+        assert_eq!(core.snapshot_bytes().unwrap(), before_validation);
         let interactive = core
             .ingest(envelope(
                 "job-interactive",
@@ -2023,6 +2474,12 @@ mod tests {
                 ..
             }
         ));
+        assert!(
+            core.pending_interrupt_interaction_correlation(
+                &RadioTimestamp::new("2026-08-23T18:00:02Z").unwrap()
+            )
+            .is_none()
+        );
         assert!(matches!(
             core.ingest(envelope(
                 "job-replay",
@@ -2042,6 +2499,10 @@ mod tests {
             RadioTimestamp::new("2026-08-23T18:00:03Z").unwrap(),
         )
         .unwrap();
+        assert!(!core.authorizes_pending_steer_interaction(
+            &expired_steer,
+            &RadioTimestamp::new("2026-08-23T18:00:03Z").unwrap(),
+        ));
         assert!(matches!(
             core.ingest(envelope(
                 "job-expired",
@@ -2049,13 +2510,14 @@ mod tests {
                 "2026-08-23T18:00:03Z",
                 InboundAction::interactive_steer(
                     BoundedText::new("new direction").unwrap(),
-                    expired_steer,
+                    expired_steer.clone(),
                 ),
             ))
             .unwrap(),
             IngestDisposition::Rejected { error, .. }
                 if error.code == RadioErrorCode::Expired
         ));
+        assert!(core.pending_interactions.contains_key(&expired_steer));
 
         let disposition = core
             .ingest(envelope(
@@ -2141,21 +2603,32 @@ mod tests {
     }
 
     #[test]
-    fn app_server_generation_advances_only_forward_while_quiescent() {
+    fn runtime_generation_rebase_is_forward_idempotent_and_quiescent() {
         let mut core = RadioCore::new(binding());
         let original = core.binding().target.clone();
         let mut restarted = original.clone();
+        restarted.environment_generation = 2;
         restarted.app_server_process_generation = 2;
         assert!(original.same_stable_target(&restarted));
         assert_ne!(original, restarted);
 
-        core.advance_app_server_process_generation(2).unwrap();
+        assert!(core.rebase_runtime_target(restarted.clone()).unwrap());
+        assert!(!core.rebase_runtime_target(restarted.clone()).unwrap());
+        assert_eq!(core.binding().target.environment_generation, 2);
         assert_eq!(core.binding().target.app_server_process_generation, 2);
+
+        let mut stale = restarted.clone();
+        stale.environment_generation = 1;
         assert_eq!(
-            core.advance_app_server_process_generation(2)
-                .unwrap_err()
-                .code,
+            core.rebase_runtime_target(stale).unwrap_err().code,
             RadioErrorCode::DriverConflict
+        );
+
+        let mut wrong_target = restarted.clone();
+        wrong_target.stable_app_server_id = id("other-app-server");
+        assert_eq!(
+            core.rebase_runtime_target(wrong_target).unwrap_err().code,
+            RadioErrorCode::PlanDrift
         );
 
         core.ingest(envelope(
@@ -2166,13 +2639,59 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(core.take_next_queued(), Some(id("job-1")));
+        let mut next = restarted;
+        next.environment_generation = 3;
+        next.app_server_process_generation = 3;
         assert_eq!(
-            core.advance_app_server_process_generation(3)
-                .unwrap_err()
-                .code,
+            core.rebase_runtime_target(next).unwrap_err().code,
             RadioErrorCode::DriverHandoff
         );
         assert_eq!(core.binding().target.app_server_process_generation, 2);
+    }
+
+    #[test]
+    fn unexpected_restart_interrupts_uncertain_work_once_and_retains_queue() {
+        let mut core = RadioCore::new(binding());
+        for (job, message_id, at) in [
+            ("job-1", "message-1", "2026-08-23T18:00:00Z"),
+            ("job-2", "message-2", "2026-08-23T18:00:01Z"),
+        ] {
+            core.ingest(envelope(job, message_id, at, message("run")))
+                .unwrap();
+        }
+        assert_eq!(core.take_next_queued(), Some(id("job-1")));
+        core.assign_driver_command(&id("job-1"), id("command-1"))
+            .unwrap();
+        core.register_driver_turn(
+            OpaqueRef::new("thread-reference-0001").unwrap(),
+            ActiveTurn {
+                job_id: id("job-1"),
+                turn_ref: OpaqueRef::new("turn-reference-0001").unwrap(),
+                turn_generation: 1,
+                app_server_process_generation: 1,
+                radio_fence: RadioFence::new(1).unwrap(),
+            },
+        )
+        .unwrap();
+
+        assert!(!core.is_quiescent_for_environment_restart());
+        assert_eq!(
+            core.interrupt_uncertain_work_after_app_server_restart()
+                .unwrap(),
+            vec![id("job-1")]
+        );
+        assert_eq!(core.job(&id("job-1")).unwrap().state, JobState::Interrupted);
+        assert_eq!(
+            core.queued_job_ids().cloned().collect::<Vec<_>>(),
+            vec![id("job-2")]
+        );
+        assert!(core.active_turn().is_none());
+        assert!(core.is_quiescent_for_environment_restart());
+        assert!(
+            core.interrupt_uncertain_work_after_app_server_restart()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -2210,7 +2729,7 @@ mod tests {
                 turn_ref: OpaqueRef::new("turn-reference-0001").unwrap(),
                 turn_generation: 1,
                 app_server_process_generation: 1,
-                controller_fence: 1,
+                radio_fence: RadioFence::new(1).unwrap(),
             },
         )
         .unwrap();
@@ -2220,5 +2739,94 @@ mod tests {
         assert_eq!(restored.thread_generation(), 1);
         assert_eq!(restored.binding().codex_thread_ref.as_ref(), Some(&thread));
         assert_eq!(restored.job(&id("job-1")).unwrap().driver_sequence, Some(0));
+    }
+
+    #[test]
+    fn thread_tombstone_is_monotonic_durable_and_blocks_only_continuation() {
+        let mut bound = binding();
+        bound.codex_thread_ref = Some(OpaqueRef::new("thread-reference-0001").unwrap());
+        let mut core = RadioCore::new(bound);
+
+        assert!(
+            core.apply_thread_tombstone(ThreadLifecycle::Archived, 1)
+                .unwrap()
+        );
+        assert!(
+            !core
+                .apply_thread_tombstone(ThreadLifecycle::Archived, 1)
+                .unwrap()
+        );
+        assert!(
+            core.apply_thread_tombstone(ThreadLifecycle::Deleted, 1)
+                .unwrap()
+        );
+        assert!(
+            !core
+                .apply_thread_tombstone(ThreadLifecycle::Archived, 1)
+                .unwrap()
+        );
+
+        let mut restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(restored.thread_lifecycle(), ThreadLifecycle::Deleted);
+        assert!(matches!(
+            restored
+                .ingest(envelope(
+                    "job-continuation",
+                    "message-continuation",
+                    "2026-08-23T18:00:01Z",
+                    message("must not continue"),
+                ))
+                .unwrap(),
+            IngestDisposition::Rejected { error, .. }
+                if error.code == RadioErrorCode::InvalidState
+        ));
+        assert!(matches!(
+            restored
+                .ingest(envelope(
+                    "job-status",
+                    "message-status",
+                    "2026-08-23T18:00:02Z",
+                    InboundAction::Status,
+                ))
+                .unwrap(),
+            IngestDisposition::Accepted { .. }
+        ));
+    }
+
+    #[test]
+    fn applied_thread_fork_preserves_the_source_binding_and_survives_restart() {
+        let source = OpaqueRef::new("thread-reference-source").unwrap();
+        let fork = OpaqueRef::new("thread-reference-fork").unwrap();
+        let mut bound = binding();
+        bound.codex_thread_ref = Some(source.clone());
+        let mut core = RadioCore::new(bound);
+
+        core.apply_thread_fork(fork.clone(), 1).unwrap();
+        assert_eq!(core.binding().codex_thread_ref.as_ref(), Some(&source));
+        assert_eq!(core.thread_generation(), 1);
+        assert_eq!(core.last_thread_fork(), Some((&source, &fork)));
+        assert_eq!(core.last_thread_fork_generation(), Some(1));
+
+        let mut restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(restored.binding().codex_thread_ref.as_ref(), Some(&source));
+        assert_eq!(restored.last_thread_fork(), Some((&source, &fork)));
+        assert_eq!(restored.last_thread_fork_generation(), Some(1));
+        assert!(
+            restored
+                .acknowledge_thread_fork_projection(&source, &fork, 1)
+                .unwrap()
+        );
+        assert!(restored.last_thread_fork().is_none());
+        assert!(
+            !restored
+                .acknowledge_thread_fork_projection(&source, &fork, 1)
+                .unwrap()
+        );
+        assert!(
+            RadioCore::restore(&restored.snapshot_bytes().unwrap())
+                .unwrap()
+                .last_thread_fork()
+                .is_none()
+        );
     }
 }

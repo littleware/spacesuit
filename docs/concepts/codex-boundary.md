@@ -99,34 +99,34 @@ backpressure outcome.
 
 ## Radio interaction
 
-The native Rust Radio controller talks directly to the verified official
-app-server inside the selected environment. It starts or resumes the bound
-thread, streams bounded progress and final output, and invokes accepted
-steering and interruption methods. Native inner approval is a required G1R
-capability and stays inside the frozen outer plan. Experimental
+The Radio Hub controller talks to the verified official app-server through the
+private environment session registered by `spacesuit launch`. It starts or
+resumes the attached thread, streams bounded progress and final output, and
+invokes accepted steering and interruption methods. Native inner approval is a
+required G1R capability and stays inside the frozen outer plan. Experimental
 `requestUserInput` questions are represented only when the image-owned app-server
 advertises the operation and its G1R fixtures pass. With Remote disabled, this
 uses the app-server standard-input/output transport and opens no listener.
 
-The trusted host Radio controller holds Slack credentials and outer authority;
+The trusted Radio Hub holds Slack credentials and outer authority;
 the app-server holds neither. Spacesuit does not rebuild session context from
 Slack history. It translates authenticated Radio actions only into the closed,
 versioned public app-server operations accepted for that exact release.
 
 ## Same-thread handoff
 
-One local binding maps the Slack provider thread to one canonical app-server
+One Hub attachment maps the Slack provider thread to one canonical app-server
 thread. Official Codex Remote can attach to that same thread, and Radio can
 continue it after the terminal detaches. No prompt replay, transcript import,
 or conversation fork is used for handoff.
 
-One fenced controller lease serializes active turns and every accepted
-question, inner approval, steer, interrupt, and cancellation decision. Both
-surfaces may show the current state, but only the active controller can mutate
-the thread at a time. A handoff requires no active turn or pending app-server
-request, then records the new controller generation before accepting another
-mutation. Unless the pinned G1R corpus proves an official read-only TUI mode,
-the Remote TUI disconnects before Radio becomes controller.
+V1 handoff is cooperative and sequential. The owner disconnects the prior
+official client, Spacesuit reads the exact thread and verifies that it has no
+active turn or pending app-server request, and the receiving surface resumes
+that thread on the same app-server process. The Radio fence serializes Radio
+mutations and rejects stale Radio controls; it does not enumerate, evict, or
+exclude official clients. Concurrent cross-client control is unsupported, and
+handoff never copies a transcript or creates a second conversation.
 
 ## Failure behavior
 
