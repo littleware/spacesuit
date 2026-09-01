@@ -574,10 +574,9 @@ impl HubSlackRouter {
                     "{action_label} requested for environment `{}`. Lifecycle results will appear in this thread.",
                     choice.environment.environment_id,
                 );
-                self.shared
-                    .borrow_mut()
-                    .connection
-                    .acknowledge(&delivery_id)?;
+                // Keep the Socket Mode delivery unacknowledged while the
+                // deterministic root is projected. The caller durably accepts
+                // the lifecycle job before acknowledging this delivery.
                 let provider_thread_id =
                     self.shared.borrow().connection.post_mission_control_root(
                         &choice.project.conversation_id,
@@ -592,7 +591,6 @@ impl HubSlackRouter {
                         provider_thread_id,
                         principal_id: request.owner_user_id,
                         is_new_root: true,
-                        provider_acknowledged: true,
                         expected_environment_generation: choice
                             .lifecycle_capability
                             .as_ref()
@@ -2722,6 +2720,7 @@ impl HubLiveSlack {
                 let Some(profile) = runtime
                     .state
                     .active_lifecycle_profile(&project.project_id, environment_id)
+                    .cloned()
                 else {
                     self.reject_lifecycle_delivery(
                         &runtime.state,
@@ -2734,7 +2733,7 @@ impl HubLiveSlack {
                     )?;
                     return Ok(());
                 };
-                let Some(environment) = runtime.state.environment(environment_id) else {
+                let Some(environment) = runtime.state.environment(environment_id).cloned() else {
                     self.reject_lifecycle_delivery(
                         &runtime.state,
                         &project,
@@ -2747,7 +2746,7 @@ impl HubLiveSlack {
                 let capability = self
                     .fresh_runtime_controller_capability()
                     .and_then(|snapshot| {
-                        controller_capability_for_environment(snapshot, environment, profile)
+                        controller_capability_for_environment(snapshot, &environment, &profile)
                     })
                     .cloned();
                 let Some(capability) = capability else {
@@ -2783,11 +2782,15 @@ impl HubLiveSlack {
                     )?;
                     return Ok(());
                 }
-                let job = new_hub_lifecycle_job(&project, profile, &capability, &delivery)?;
-                let job_id = job.job_id.clone();
-                let mut next = runtime.state.clone();
-                let accepted = match next.accept_lifecycle_job(job) {
-                    Ok(accepted) => accepted,
+                let job_id = match accept_lifecycle_ingress(
+                    runtime,
+                    &project,
+                    &profile,
+                    &capability,
+                    &delivery,
+                    |_| self.router.acknowledge(&delivery.delivery_id),
+                ) {
+                    Ok(job_id) => job_id,
                     Err(error) if !error.retryable => {
                         self.reject_lifecycle_delivery(
                             &runtime.state,
@@ -2802,19 +2805,6 @@ impl HubLiveSlack {
                     }
                     Err(error) => return Err(error),
                 };
-                if accepted {
-                    runtime.commit(next)?;
-                    harden_state_files(runtime.store.root()).map_err(|_| {
-                        radio_error(
-                            RadioErrorCode::Storage,
-                            true,
-                            "Hub lifecycle ingress permissions could not be restricted",
-                        )
-                    })?;
-                }
-                if !delivery.provider_acknowledged {
-                    self.router.acknowledge(&delivery.delivery_id)?;
-                }
                 self.drive_lifecycle_job(runtime, config, &job_id, observed_at.clone())?;
             }
             HubSlackPumpStep::Idle
@@ -3908,6 +3898,35 @@ fn new_hub_lifecycle_job(
         delivery_unknown: false,
         provider_message_id: None,
     })
+}
+
+#[cfg(unix)]
+fn accept_lifecycle_ingress<F>(
+    runtime: &mut HubRuntime,
+    project: &HubProjectRoute,
+    profile: &HubLifecycleProfile,
+    capability: &RuntimeControllerEnvironmentCapability,
+    delivery: &SlackHubLifecycleDelivery,
+    acknowledge: F,
+) -> Result<RadioId, RadioError>
+where
+    F: FnOnce(&HubRuntime) -> Result<(), RadioError>,
+{
+    let job = new_hub_lifecycle_job(project, profile, capability, delivery)?;
+    let job_id = job.job_id.clone();
+    let mut next = runtime.state.clone();
+    if next.accept_lifecycle_job(job)? {
+        runtime.commit(next)?;
+        harden_state_files(runtime.store.root()).map_err(|_| {
+            radio_error(
+                RadioErrorCode::Storage,
+                true,
+                "Hub lifecycle ingress permissions could not be restricted",
+            )
+        })?;
+    }
+    acknowledge(runtime)?;
+    Ok(job_id)
 }
 
 #[cfg(unix)]
@@ -6370,6 +6389,89 @@ mod tests {
     }
 
     #[test]
+    fn lifecycle_ingress_is_durable_before_provider_acknowledgement() {
+        let test_name = "lifecycle-durable-before-ack";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let project = project();
+        let environment = environment();
+        let profile = lifecycle_profile(1);
+        let mut next = runtime.state.clone();
+        next.local_enable();
+        next.register_provider(provider()).unwrap();
+        next.register_project(project.clone()).unwrap();
+        next.bind_environment(None, environment.clone()).unwrap();
+        next.register_lifecycle_profile(None, profile.clone())
+            .unwrap();
+        runtime.commit(next).unwrap();
+
+        let delivery = SlackHubLifecycleDelivery {
+            delivery_id: RadioId::new("delivery-durable-before-ack").unwrap(),
+            job_id: RadioId::new("job-durable-before-ack").unwrap(),
+            provider_thread_id: RadioId::new("thread-durable-before-ack").unwrap(),
+            principal_id: RadioId::new("owner-1").unwrap(),
+            is_new_root: true,
+            expected_environment_generation: Some(environment.environment_generation),
+            expected_app_server_process_generation: Some(environment.app_server_process_generation),
+            controller_capability_revision: Some(
+                controller_environment_capability_revision(&controller_environment_capability(
+                    &environment,
+                    &profile,
+                    true,
+                ))
+                .unwrap(),
+            ),
+            content_digest: Digest::of_text("durable-before-ack"),
+            action: HubLifecycleAction::Restart,
+            environment_id: Some(environment.environment_id.clone()),
+        };
+        let capability = controller_environment_capability(&environment, &profile, true);
+        let acknowledged = std::cell::Cell::new(false);
+        let job_id = accept_lifecycle_ingress(
+            &mut runtime,
+            &project,
+            &profile,
+            &capability,
+            &delivery,
+            |durable| {
+                let persisted = durable.store.read().unwrap().unwrap();
+                assert!(persisted.lifecycle_job(&delivery.job_id).is_some());
+                acknowledged.set(true);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(acknowledged.get());
+        assert_eq!(job_id, delivery.job_id);
+
+        let duplicate_acknowledged = std::cell::Cell::new(false);
+        accept_lifecycle_ingress(
+            &mut runtime,
+            &project,
+            &profile,
+            &capability,
+            &delivery,
+            |durable| {
+                let persisted = durable.store.read().unwrap().unwrap();
+                assert_eq!(
+                    persisted
+                        .lifecycle_jobs()
+                        .filter(|job| job.job_id == delivery.job_id)
+                        .count(),
+                    1
+                );
+                duplicate_acknowledged.set(true);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(duplicate_acknowledged.get());
+
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
     fn outcome_unknown_controller_result_is_durably_fenced_without_replay() {
         let test_name = "outcome-unknown-controller-result";
         let config = config(test_name);
@@ -6392,7 +6494,6 @@ mod tests {
             provider_thread_id: RadioId::new("thread-outcome-unknown").unwrap(),
             principal_id: RadioId::new("owner-1").unwrap(),
             is_new_root: false,
-            provider_acknowledged: true,
             expected_environment_generation: Some(environment.environment_generation),
             expected_app_server_process_generation: Some(environment.app_server_process_generation),
             controller_capability_revision: Some(
@@ -6536,7 +6637,6 @@ mod tests {
             provider_thread_id: route_candidate.provider_thread_id.clone(),
             principal_id: route_candidate.owner_user_id.clone(),
             is_new_root: false,
-            provider_acknowledged: false,
             expected_environment_generation: None,
             expected_app_server_process_generation: None,
             controller_capability_revision: None,
@@ -6929,7 +7029,6 @@ mod tests {
             provider_thread_id: RadioId::new("thread-lifecycle-rejection").unwrap(),
             principal_id: RadioId::new("owner-1").unwrap(),
             is_new_root: false,
-            provider_acknowledged: false,
             expected_environment_generation: None,
             expected_app_server_process_generation: None,
             controller_capability_revision: None,

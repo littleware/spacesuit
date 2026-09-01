@@ -376,10 +376,6 @@ pub struct SlackHubLifecycleDelivery {
     pub provider_thread_id: RadioId,
     pub principal_id: RadioId,
     pub is_new_root: bool,
-    /// App Home interactions are acknowledged before replaceable Web API
-    /// presentation; ordinary message deliveries remain unacknowledged until
-    /// their lifecycle intent is durable in Hub state.
-    pub provider_acknowledged: bool,
     pub expected_environment_generation: Option<u64>,
     pub expected_app_server_process_generation: Option<u64>,
     pub controller_capability_revision: Option<Digest>,
@@ -3438,7 +3434,6 @@ impl SlackSocketDelivery {
             provider_thread_id: candidate.provider_thread_id.clone(),
             principal_id: candidate.owner_user_id.clone(),
             is_new_root: candidate.is_new_root,
-            provider_acknowledged: false,
             expected_environment_generation: None,
             expected_app_server_process_generation: None,
             controller_capability_revision: None,
