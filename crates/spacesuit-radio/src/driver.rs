@@ -2377,11 +2377,20 @@ impl NativeCodexDriver {
         envelope: &DriverCommandEnvelope,
     ) -> Result<DriverEventEnvelope, RadioError> {
         let models = self.refresh_model_catalog()?;
+        let selected_model_id = self
+            .attached_thread
+            .as_ref()
+            .and_then(|(thread_ref, _)| self.thread_runtime.get(thread_ref))
+            .and_then(|runtime| runtime.selection.model.clone())
+            .filter(|selected| models.iter().any(|model| &model.model_id == selected));
         DriverEventEnvelope::new_route(
             envelope.command_id.clone(),
             0,
             &self.route,
-            DriverEvent::ModelCatalog { models },
+            DriverEvent::ModelCatalog {
+                models,
+                selected_model_id,
+            },
             now(),
         )
     }

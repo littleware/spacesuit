@@ -1169,6 +1169,8 @@ pub enum DriverEvent {
     },
     ModelCatalog {
         models: Vec<DriverModelOption>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        selected_model_id: Option<RadioId>,
     },
     SelectionResult {
         selection: DriverSelectionKind,
@@ -1277,7 +1279,10 @@ impl DriverEvent {
                 RadioErrorCode::DriverTerminal,
                 "driver status active-turn state is contradictory",
             )),
-            Self::ModelCatalog { models } => {
+            Self::ModelCatalog {
+                models,
+                selected_model_id,
+            } => {
                 let model_ids = models
                     .iter()
                     .map(|model| &model.model_id)
@@ -1285,6 +1290,9 @@ impl DriverEvent {
                 if !(1..=256).contains(&models.len())
                     || model_ids.len() != models.len()
                     || models.iter().filter(|model| model.is_default).count() > 1
+                    || selected_model_id
+                        .as_ref()
+                        .is_some_and(|selected| !model_ids.contains(selected))
                 {
                     return Err(invalid(
                         RadioErrorCode::DriverTerminal,
@@ -1819,6 +1827,7 @@ mod tests {
                     default_service_tier: None,
                     is_default: true,
                 }],
+                selected_model_id: Some(id("gpt-5")),
             },
             RadioTimestamp::new("2026-08-29T18:01:00Z").unwrap(),
         )

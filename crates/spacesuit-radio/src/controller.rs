@@ -1701,7 +1701,10 @@ impl<D: CodexDriverPort> RadioController<D> {
                     ));
                 }
             }
-            DriverEvent::ModelCatalog { models } => {
+            DriverEvent::ModelCatalog {
+                models,
+                selected_model_id,
+            } => {
                 command_complete = true;
                 self.core
                     .complete_driver_command(&command_job.job_id, true)?;
@@ -1728,6 +1731,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                                 is_default: model.is_default,
                             })
                             .collect(),
+                        selected_model_id: selected_model_id.clone(),
                     },
                     NotificationHint::None,
                     "model-catalog",

@@ -4116,7 +4116,10 @@ enum ControllerBlocks<'a> {
         steer: &'a OpaqueRef,
         interrupt: &'a OpaqueRef,
     },
-    ModelCatalog(&'a [ProviderModelOption]),
+    ModelCatalog {
+        models: &'a [ProviderModelOption],
+        selected_model_id: Option<&'a RadioId>,
+    },
 }
 
 #[cfg(test)]
@@ -4137,10 +4140,17 @@ fn render_message_requests_with_owner_notification(
         | OutboundPresentation::Status { text } => {
             (text.as_str(), envelope.notification_hint, None)
         }
-        OutboundPresentation::ModelCatalog { text, models } => (
+        OutboundPresentation::ModelCatalog {
+            text,
+            models,
+            selected_model_id,
+        } => (
             text.as_str(),
             NotificationHint::None,
-            Some(ControllerBlocks::ModelCatalog(models)),
+            Some(ControllerBlocks::ModelCatalog {
+                models,
+                selected_model_id: selected_model_id.as_ref(),
+            }),
         ),
         OutboundPresentation::InnerApproval {
             interaction_correlation_ref,
@@ -4224,7 +4234,10 @@ fn render_message_requests_with_owner_notification(
                 ControllerBlocks::ActiveTurn { steer, interrupt } => {
                     active_turn_blocks(text, steer, interrupt)
                 }
-                ControllerBlocks::ModelCatalog(models) => model_catalog_blocks(text, models),
+                ControllerBlocks::ModelCatalog {
+                    models,
+                    selected_model_id,
+                } => model_catalog_blocks(text, models, *selected_model_id),
             };
         }
         requests.push(request);
@@ -4341,10 +4354,13 @@ fn active_turn_blocks(
     ])
 }
 
-fn model_catalog_blocks(text: &str, models: &[ProviderModelOption]) -> Value {
+fn model_catalog_blocks(
+    text: &str,
+    models: &[ProviderModelOption],
+    selected_model_id: Option<&RadioId>,
+) -> Value {
     let mut model_options = Vec::new();
     let mut effort_options = Vec::new();
-    let mut seen_efforts = BTreeSet::new();
     let mut provider_limited = false;
 
     for model in models {
@@ -4366,10 +4382,10 @@ fn model_catalog_blocks(text: &str, models: &[ProviderModelOption]) -> Value {
         } else {
             provider_limited = true;
         }
+        if selected_model_id != Some(&model.model_id) {
+            continue;
+        }
         for effort in &model.efforts {
-            if !seen_efforts.insert(effort.clone()) {
-                continue;
-            }
             if effort.as_str().chars().count() <= MAX_SLACK_OPTION_TEXT_CHARACTERS
                 && effort_options.len() < MAX_SLACK_STATIC_SELECT_OPTIONS
             {
@@ -6195,6 +6211,7 @@ mod tests {
                         is_default: false,
                     },
                 ],
+                selected_model_id: Some(id("model-b")),
             },
             NotificationHint::None,
         )
@@ -6207,7 +6224,7 @@ mod tests {
         assert_eq!(actions[1]["action_id"], EFFORT_SELECT_ACTION_ID);
         assert_eq!(actions[1]["options"][0]["value"], "medium");
         assert_eq!(actions[1]["options"][1]["value"], "high");
-        assert_eq!(actions[1]["options"][2]["value"], "low");
+        assert_eq!(actions[1]["options"].as_array().unwrap().len(), 2);
 
         let interaction = json!({
             "type": "interactive",
@@ -6264,6 +6281,30 @@ mod tests {
                 .code,
             RadioErrorCode::ProviderInteraction
         );
+    }
+
+    #[test]
+    fn model_catalog_without_a_catalogued_current_model_omits_the_effort_control() {
+        let models = vec![ProviderModelOption {
+            model_id: id("model-a"),
+            display_name: BoundedText::new("Model A").unwrap(),
+            efforts: vec![id("low"), id("high")],
+            default_effort: Some(id("low")),
+            service_tiers: Vec::new(),
+            default_service_tier: None,
+            is_default: true,
+        }];
+
+        for selected_model_id in [None, Some(id("model-no-longer-catalogued"))] {
+            let blocks = super::model_catalog_blocks(
+                "Available Codex models (1).",
+                &models,
+                selected_model_id.as_ref(),
+            );
+            let actions = blocks[1]["elements"].as_array().unwrap();
+            assert_eq!(actions.len(), 1);
+            assert_eq!(actions[0]["action_id"], MODEL_SELECT_ACTION_ID);
+        }
     }
 
     #[test]

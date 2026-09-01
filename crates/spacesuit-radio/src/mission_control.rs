@@ -23,6 +23,8 @@ const MAX_TASK_REPORT_CHARACTERS: usize = 1_500;
 const MAX_TASK_REPORT_TITLE_CHARACTERS: usize = 96;
 const MAX_TASK_REPORT_ID_CHARACTERS: usize = 64;
 const MAX_TASK_REPORT_VALUE_CHARACTERS: usize = 128;
+const MAX_PROJECT_CARD_TITLE_CHARACTERS: usize = 96;
+const MAX_PROJECT_CARD_ID_CHARACTERS: usize = 64;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub(crate) struct MissionControlThreadCounts {
     pub working: usize,
@@ -296,7 +298,7 @@ fn render_overview(
         return Ok(blocks);
     }
     let options = projects
-        .into_iter()
+        .iter()
         .map(|project| {
             let intent = MissionControlNavigationIntent::Project {
                 project_id: &project.project_id,
@@ -329,7 +331,38 @@ fn render_overview(
             "options": options,
         }]
     }));
+    blocks.extend(projects.into_iter().map(project_overview_card));
     Ok(blocks)
+}
+
+fn project_overview_card(project: &MissionControlProject) -> Value {
+    let last_update = project
+        .last_update
+        .as_ref()
+        .map_or("Unavailable", RadioTimestamp::as_str);
+    json!({
+        "type": "section",
+        "text": {
+            "type": "mrkdwn",
+            "text": format!(
+                "*{}* · \x60{}\x60\nHealth: {}\nThreads: {} working · {} idle · {} waiting · {} failed · {} completed · {} unavailable\nUpdated: {} · Notifications: {}",
+                bounded_text(
+                    &escape_slack_text(&project.display_name),
+                    MAX_PROJECT_CARD_TITLE_CHARACTERS,
+                ),
+                bounded_text(project.project_id.as_str(), MAX_PROJECT_CARD_ID_CHARACTERS),
+                project_session_health(project),
+                project.threads.working,
+                project.threads.idle,
+                project.threads.waiting,
+                project.threads.failed,
+                project.threads.completed,
+                project.threads.unavailable,
+                last_update,
+                notification_policy_label(project.notification_policy),
+            )
+        }
+    })
 }
 
 fn render_project<'a>(
@@ -491,16 +524,7 @@ fn project_summary(
     project: &MissionControlProject,
     environments: &KeysetPage<'_, MissionControlEnvironment>,
 ) -> Value {
-    let session_health = if project.environment_count == 0 {
-        "unavailable".to_owned()
-    } else if project.live_session_count == project.environment_count {
-        "available".to_owned()
-    } else {
-        format!(
-            "{} of {} available",
-            project.live_session_count, project.environment_count
-        )
-    };
+    let session_health = project_session_health(project);
     let environment_details = if environments.items.is_empty() {
         "No registered environments".to_owned()
     } else {
@@ -562,6 +586,19 @@ fn project_summary(
             )
         }
     })
+}
+
+fn project_session_health(project: &MissionControlProject) -> String {
+    if project.environment_count == 0 {
+        "unavailable".to_owned()
+    } else if project.live_session_count == project.environment_count {
+        "available".to_owned()
+    } else {
+        format!(
+            "{} of {} available",
+            project.live_session_count, project.environment_count
+        )
+    }
 }
 
 fn push_environment_actions(
@@ -1565,14 +1602,31 @@ mod tests {
     }
 
     #[test]
-    fn overview_exposes_every_project_through_one_bounded_selector() {
+    fn overview_summarizes_every_project_and_retains_bounded_drill_down() {
+        let mut projects = (0..64)
+            .rev()
+            .map(|index| sample_project(index, if index == 0 { 2 } else { 0 }, 0))
+            .collect::<Vec<_>>();
+        let featured = projects
+            .iter_mut()
+            .find(|project| project.project_id.as_str() == "project-000")
+            .unwrap();
+        featured.display_name = "Project <000>".to_owned();
+        featured.live_session_count = 1;
+        featured.last_update = Some(crate::RadioTimestamp::new("2026-08-31T01:02:03Z").unwrap());
+        featured.notification_policy = ProjectNotificationPolicy::NeedsAttentionAndCompletion;
+        featured.threads = MissionControlThreadCounts {
+            working: 1,
+            idle: 2,
+            waiting: 3,
+            failed: 4,
+            completed: 5,
+            unavailable: 6,
+        };
         let snapshot = MissionControlSnapshot {
             radio_enabled: true,
             runtime_controller_available: false,
-            projects: (0..64)
-                .rev()
-                .map(|index| sample_project(index, 0, 0))
-                .collect(),
+            projects,
         };
         let intents =
             mission_control_navigation_intents(&snapshot, MissionControlNavigationIntent::Overview)
@@ -1589,15 +1643,35 @@ mod tests {
                 if project_id.as_str() == "project-063"
         ));
         let view = render_view(&snapshot, MissionControlNavigationIntent::Overview);
-        let options = view["blocks"]
-            .as_array()
-            .unwrap()
+        let blocks = view["blocks"].as_array().unwrap();
+        assert!(blocks.len() <= MAX_HOME_BLOCKS);
+        let options = blocks
             .iter()
             .find_map(|block| block["elements"][0]["options"].as_array())
             .unwrap();
         assert_eq!(options.len(), 64);
         assert_eq!(options[0]["value"], "navigation-0");
         assert_eq!(options[63]["value"], "navigation-63");
+
+        let cards = blocks
+            .iter()
+            .filter_map(|block| block["text"]["text"].as_str())
+            .filter(|text| text.contains("\nHealth:"))
+            .collect::<Vec<_>>();
+        assert_eq!(cards.len(), 64);
+        assert!(cards[0].starts_with("*Project &lt;000&gt;* · `project-000`"));
+        assert!(cards[0].contains("Health: 1 of 2 available"));
+        assert!(cards[0].contains(
+            "Threads: 1 working · 2 idle · 3 waiting · 4 failed · 5 completed · 6 unavailable"
+        ));
+        assert!(
+            cards[0].contains(
+                "Updated: 2026-08-31T01:02:03Z · Notifications: Attention and completion"
+            )
+        );
+        assert!(cards[63].starts_with("*Project 063* · `project-063`"));
+        assert!(cards[63].contains("Health: unavailable"));
+        assert!(cards[63].contains("Updated: Unavailable · Notifications: Needs attention"));
     }
 
     #[test]

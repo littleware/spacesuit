@@ -1218,6 +1218,8 @@ pub enum OutboundPresentation {
     ModelCatalog {
         text: BoundedText,
         models: Vec<ProviderModelOption>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        selected_model_id: Option<RadioId>,
     },
     ActiveTurn {
         text: BoundedText,
@@ -1252,7 +1254,11 @@ impl OutboundPresentation {
 
     fn validate(&self) -> Result<(), RadioError> {
         match self {
-            Self::ModelCatalog { models, .. } => {
+            Self::ModelCatalog {
+                models,
+                selected_model_id,
+                ..
+            } => {
                 let model_ids = models
                     .iter()
                     .map(|model| &model.model_id)
@@ -1260,6 +1266,9 @@ impl OutboundPresentation {
                 if !(1..=1_000).contains(&models.len())
                     || model_ids.len() != models.len()
                     || models.iter().filter(|model| model.is_default).count() > 1
+                    || selected_model_id
+                        .as_ref()
+                        .is_some_and(|selected| !model_ids.contains(selected))
                 {
                     return Err(malformed("model catalog is outside its bound"));
                 }
