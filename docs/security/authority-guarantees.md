@@ -134,11 +134,12 @@ The Slack thread maps to the same canonical app-server thread used by official
 Codex clients. A fenced Radio generation serializes Radio turns, supported
 app-server questions and inner approvals, steer, interrupt, and cancellation.
 Slack is a provider projection, while the app-server thread and host Radio
-journal retain conversation and delivery authority respectively. Cross-client
-handoff is cooperative: after the owner disconnects the prior official client,
-Spacesuit accepts it only when the exact thread has no active turn or pending
-app-server request and the same app-server process can resume it. Spacesuit does
-not enumerate or exclude official clients, so concurrent control is unsupported.
+journal retain conversation and delivery authority respectively. Any supported
+client may attach without a prior disconnect, including while a turn or request
+is active. Spacesuit does not enumerate, exclude, or lock official clients.
+Upstream may retain both connections or cleanly displace an earlier client; a
+displaced client can reconnect to the exact thread. Simultaneous presence is
+not guaranteed.
 
 Remote actions are closed to ordinary turns, bounded attachments, status,
 steer, interrupt, named-job cancellation, required native inner approvals, and

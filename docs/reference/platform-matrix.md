@@ -105,14 +105,15 @@ Socket acknowledgement, asynchronous complete attachment staging, bounded
 queues and retention, reconnect/history-gap behavior, credential revocation,
 and zero Slack-token or user-content bytes in evidence.
 
-Cross-surface evidence proves cooperative sequential continuation among Slack,
-CLI, Desktop, and Remote of the same app-server thread without prompt replay,
-transcript import, or duplicate work. It covers explicit prior-client
-disconnect, exact-thread quiescence, pending app-server-request races,
-same-process resume, stale Radio-control rejection, and independent recovery of
-either transport. It makes no official-client exclusion or concurrent-control
-claim. Slack retention or deletion must not damage canonical app-server or
-local Radio state.
+Cross-surface evidence proves that Slack, CLI, Desktop, and Remote can attach to
+and continue the same app-server thread without prompt replay, transcript
+import, duplicate work, or a required prior-client disconnect. It covers
+active-turn and pending app-server-request races, same-process resume, clean
+upstream displacement and later exact-thread reconnection, stale Radio-control
+rejection, one app-server-authoritative active turn, first-valid-response
+resolution, and independent recovery of either transport. It does not
+guarantee simultaneous client presence. Slack retention or deletion must not
+damage canonical app-server or local Radio state.
 
 ## Agent-driven Kubernetes development
 

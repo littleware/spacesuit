@@ -7364,7 +7364,7 @@ mod tests {
         .to_string()
     }
 
-    fn assert_cooperative_resume_requests(output: &CapturedSessionOutput, thread: &str) {
+    fn assert_exact_thread_resume_requests(output: &CapturedSessionOutput, thread: &str) {
         let requests = output
             .app_server_sends()
             .into_iter()
@@ -7619,7 +7619,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        assert_cooperative_resume_requests(&fork_output, fork_thread.as_str());
+        assert_exact_thread_resume_requests(&fork_output, fork_thread.as_str());
         assert!(fork_output.app_server_sends().iter().all(|request| {
             request["params"].get("threadId").is_none()
                 || request["params"]["threadId"] != source_thread.as_str()
@@ -7905,7 +7905,7 @@ mod tests {
             .unwrap();
         assert_eq!(binding.target.environment_id, secondary.environment_id);
         assert_ne!(binding.target.environment_id, primary.environment_id);
-        assert_cooperative_resume_requests(&output, delivery.codex_thread_id.as_str());
+        assert_exact_thread_resume_requests(&output, delivery.codex_thread_id.as_str());
 
         drop(driver);
         drop(runtime);

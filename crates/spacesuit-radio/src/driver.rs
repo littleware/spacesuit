@@ -656,6 +656,7 @@ impl<R: Read + Send, W: Write + Send> AppServerWire for SessionAppServerWire<R, 
 #[derive(Clone)]
 struct ActiveDriverTurn {
     command_id: RadioId,
+    radio_owned: bool,
     thread_ref: OpaqueRef,
     thread_generation: u64,
     target: TurnTarget,
@@ -674,6 +675,7 @@ struct PendingRequest {
     upstream_id: Value,
     kind: PendingRequestKind,
     target: TurnTarget,
+    content_digest: Digest,
 }
 
 #[derive(Clone)]
@@ -918,15 +920,15 @@ impl NativeCodexDriver {
 
     /// Reattach a newly connected driver to the exact retained Codex thread
     /// after the Hub or app-server restarts. Recovery reads and resumes the
-    /// thread; it never starts a turn. An active turn is retained only when the
-    /// app-server proves the exact expected target. Any different observed turn
-    /// is left untouched and recovery fails closed rather than adopting it.
+    /// thread; it never starts a turn. Radio-owned work is retained only when
+    /// the app-server proves the exact expected target. An active turn started
+    /// by another client is observed without being replayed or interrupted.
     pub fn restore_after_app_server_restart(
         &mut self,
         thread_ref: Option<&OpaqueRef>,
         thread_generation: u64,
         recovery_command_id: Option<&RadioId>,
-        owned_active: Option<&TurnTarget>,
+        retained_active: Option<&TurnTarget>,
         allow_active_retention: bool,
     ) -> Result<bool, RadioError> {
         self.active = None;
@@ -935,7 +937,8 @@ impl NativeCodexDriver {
         self.attached_thread = None;
 
         let Some(thread_ref) = thread_ref else {
-            if thread_generation != 0 || recovery_command_id.is_some() || owned_active.is_some() {
+            if thread_generation != 0 || recovery_command_id.is_some() || retained_active.is_some()
+            {
                 return Err(driver_error(
                     RadioErrorCode::DriverConflict,
                     false,
@@ -951,14 +954,7 @@ impl NativeCodexDriver {
                 "restart recovery omitted the retained thread generation",
             ));
         }
-        if let Some(target) = owned_active {
-            let command_id = recovery_command_id.ok_or_else(|| {
-                driver_error(
-                    RadioErrorCode::DriverHandoff,
-                    false,
-                    "restart recovery found owned work without its command identity",
-                )
-            })?;
+        if let Some(target) = retained_active {
             if target.turn_generation != thread_generation {
                 return Err(driver_error(
                     RadioErrorCode::DriverConflict,
@@ -966,8 +962,17 @@ impl NativeCodexDriver {
                     "restart recovery carried a crossed active-turn generation",
                 ));
             }
+            let (command_id, radio_owned) = if let Some(command_id) = recovery_command_id {
+                (command_id.clone(), true)
+            } else {
+                (
+                    observed_event_stream_id(&self.route, thread_ref, target)?,
+                    false,
+                )
+            };
             self.active = Some(ActiveDriverTurn {
-                command_id: command_id.clone(),
+                command_id,
+                radio_owned,
                 thread_ref: thread_ref.clone(),
                 thread_generation,
                 target: target.clone(),
@@ -977,21 +982,31 @@ impl NativeCodexDriver {
         self.thread_generations
             .insert(thread_ref.clone(), thread_generation);
         self.attached_thread = Some((thread_ref.clone(), thread_generation));
+        let retained_event_stream = self.active.as_ref().map(|active| {
+            (
+                active.command_id.clone(),
+                active.target.clone(),
+                active.radio_owned,
+            )
+        });
 
         let read = self.request(
             "thread/read",
             json!({"threadId": thread_ref.as_str(), "includeTurns": true}),
         )?;
         self.validate_thread_identity(&read, thread_ref, "thread/read")?;
-        let observed = self.observed_active_turn(&read, thread_generation)?;
+        let mut observed = self.observed_active_turn(&read, thread_generation)?;
         let terminal_buffered =
-            recovery_command_id
-                .zip(owned_active)
-                .is_some_and(|(command_id, target)| {
+            retained_event_stream
+                .as_ref()
+                .is_some_and(|(command_id, target, _)| {
                     self.has_buffered_recovery_terminal(command_id, target)
                 });
         if terminal_buffered {
-            if !allow_active_retention {
+            let radio_owned = retained_event_stream
+                .as_ref()
+                .is_some_and(|(_, _, radio_owned)| *radio_owned);
+            if radio_owned && !allow_active_retention {
                 self.pending.clear();
                 self.active = None;
                 self.buffered_events.clear();
@@ -1001,28 +1016,31 @@ impl NativeCodexDriver {
         }
         if observed
             .as_ref()
-            .is_some_and(|target| Some(target) != owned_active)
+            .is_some_and(|target| retained_active.is_some_and(|retained| retained != target))
         {
             self.buffered_events.clear();
             return Err(driver_error(
-                RadioErrorCode::DriverHandoff,
+                RadioErrorCode::DriverConflict,
                 false,
-                "restart recovery found an unowned active Codex turn",
+                "active Codex turn changed before restart recovery",
             ));
         }
         if observed.is_some() && self.active.is_none() {
-            self.buffered_events.clear();
-            return Err(driver_error(
-                RadioErrorCode::DriverHandoff,
-                false,
-                "restart recovery lost its proven active-turn ownership",
-            ));
+            let observed_generation = thread_generation.checked_add(1).ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverConflict,
+                    false,
+                    "thread generation overflowed during restart recovery",
+                )
+            })?;
+            self.recover_active_turn(&read, thread_ref, observed_generation)?;
+            observed = self.active.as_ref().map(|active| active.target.clone());
         }
         if observed.is_none() {
             if !self.buffered_events.is_empty() {
                 self.buffered_events.clear();
                 return Err(driver_error(
-                    RadioErrorCode::DriverHandoff,
+                    RadioErrorCode::DriverConflict,
                     false,
                     "restart recovery observed events for a thread reported idle",
                 ));
@@ -1030,7 +1048,21 @@ impl NativeCodexDriver {
             self.active = None;
             self.pending.clear();
         }
+        let attached_generation = self
+            .active
+            .as_ref()
+            .map_or(thread_generation, |active| active.thread_generation);
+        self.thread_generations
+            .insert(thread_ref.clone(), attached_generation);
+        self.attached_thread = Some((thread_ref.clone(), attached_generation));
 
+        let active_before_resume = self.active.as_ref().map(|active| {
+            (
+                active.command_id.clone(),
+                active.target.clone(),
+                active.radio_owned,
+            )
+        });
         let resumed = self.resume_thread(thread_ref)?;
         self.update_runtime_from_thread_response(thread_ref, resumed)?;
         let resumed_active = self
@@ -1038,13 +1070,16 @@ impl NativeCodexDriver {
             .get(thread_ref)
             .is_some_and(|runtime| runtime.status.is_active());
         let terminal_buffered =
-            recovery_command_id
-                .zip(owned_active)
-                .is_some_and(|(command_id, target)| {
+            active_before_resume
+                .as_ref()
+                .is_some_and(|(command_id, target, _)| {
                     self.has_buffered_recovery_terminal(command_id, target)
                 });
         if terminal_buffered {
-            if !allow_active_retention {
+            let radio_owned = active_before_resume
+                .as_ref()
+                .is_some_and(|(_, _, radio_owned)| *radio_owned);
+            if radio_owned && !allow_active_retention {
                 self.pending.clear();
                 self.active = None;
                 self.buffered_events.clear();
@@ -1055,7 +1090,7 @@ impl NativeCodexDriver {
         if observed.is_none() && resumed_active {
             self.buffered_events.clear();
             return Err(driver_error(
-                RadioErrorCode::DriverHandoff,
+                RadioErrorCode::DriverConflict,
                 false,
                 "thread became active during restart recovery without a proven turn identity",
             ));
@@ -1073,15 +1108,18 @@ impl NativeCodexDriver {
             json!({"threadId": thread_ref.as_str(), "includeTurns": true}),
         )?;
         self.validate_thread_identity(&confirm, thread_ref, "thread/read")?;
-        let confirmed = self.observed_active_turn(&confirm, thread_generation)?;
+        let confirmed = self.observed_active_turn(&confirm, attached_generation)?;
         let terminal_buffered =
-            recovery_command_id
-                .zip(owned_active)
-                .is_some_and(|(command_id, target)| {
+            active_before_resume
+                .as_ref()
+                .is_some_and(|(command_id, target, _)| {
                     self.has_buffered_recovery_terminal(command_id, target)
                 });
         if terminal_buffered {
-            if !allow_active_retention {
+            let radio_owned = active_before_resume
+                .as_ref()
+                .is_some_and(|(_, _, radio_owned)| *radio_owned);
+            if radio_owned && !allow_active_retention {
                 self.pending.clear();
                 self.active = None;
                 self.buffered_events.clear();
@@ -1094,13 +1132,18 @@ impl NativeCodexDriver {
             self.active = None;
             self.buffered_events.clear();
             return Err(driver_error(
-                RadioErrorCode::DriverHandoff,
+                RadioErrorCode::DriverConflict,
                 false,
                 "active Codex turn changed during restart recovery",
             ));
         }
         let target = observed.expect("active recovery was confirmed");
-        if allow_active_retention {
+        if allow_active_retention
+            || self
+                .active
+                .as_ref()
+                .is_some_and(|active| !active.radio_owned)
+        {
             return Ok(true);
         }
         self.buffered_events.clear();
@@ -1384,6 +1427,7 @@ impl NativeCodexDriver {
         }
         let idempotency_key = envelope.idempotency_key.clone();
         let content_digest = envelope.content_digest.clone();
+        let resumes_existing_thread = matches!(&envelope.command, DriverCommand::ResumeTurn { .. });
         let events = match &envelope.command {
             DriverCommand::StartTurn { .. } => self.start_or_resume(&envelope, true)?,
             DriverCommand::ResumeTurn { .. } => self.start_or_resume(&envelope, false)?,
@@ -1444,7 +1488,13 @@ impl NativeCodexDriver {
                 immediate_events: events.clone(),
             },
         );
-        Ok(events)
+        if resumes_existing_thread && !self.buffered_events.is_empty() {
+            let mut ordered = self.buffered_events.drain(..).collect::<Vec<_>>();
+            ordered.extend(events);
+            Ok(ordered)
+        } else {
+            Ok(events)
+        }
     }
 
     fn validate_binding(&self, binding: &DriverBinding) -> Result<(), RadioError> {
@@ -1467,11 +1517,19 @@ impl NativeCodexDriver {
         {
             return Ok(());
         }
-        if self.active.is_some() || !self.pending.is_empty() {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.thread_ref != thread_ref)
+            || self
+                .pending
+                .values()
+                .any(|pending| pending.target.turn_generation != thread_generation)
+        {
             return Err(driver_error(
                 RadioErrorCode::DriverConflict,
                 false,
-                "an active turn or server request prevents attaching another thread",
+                "the driver is attached to a different active thread",
             ));
         }
 
@@ -1482,66 +1540,88 @@ impl NativeCodexDriver {
             json!({"threadId": thread_ref.as_str(), "includeTurns": true}),
         )?;
         self.validate_thread_identity(&read, &thread_ref, "thread/read")?;
-        self.recover_active_turn(&read, &thread_ref, thread_generation, &envelope.command_id)?;
+        let observed_generation = if self.active.is_some() {
+            thread_generation
+        } else {
+            thread_generation.checked_add(1).ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverConflict,
+                    false,
+                    "thread generation overflowed while attaching",
+                )
+            })?
+        };
+        self.recover_active_turn(&read, &thread_ref, observed_generation)?;
+        let observed_generation = self
+            .active
+            .as_ref()
+            .filter(|active| active.thread_ref == thread_ref)
+            .map_or(thread_generation, |active| active.thread_generation);
+        self.thread_generations
+            .insert(thread_ref.clone(), observed_generation);
+        self.attached_thread = Some((thread_ref.clone(), observed_generation));
 
         let resumed = self.resume_thread(&thread_ref)?;
         self.update_runtime_from_thread_response(&thread_ref, resumed)?;
+        let attached_generation = self
+            .active
+            .as_ref()
+            .filter(|active| active.thread_ref == thread_ref)
+            .map_or(observed_generation, |active| active.thread_generation);
         self.thread_generations
-            .insert(thread_ref.clone(), thread_generation);
-        self.attached_thread = Some((thread_ref, thread_generation));
+            .insert(thread_ref.clone(), attached_generation);
+        self.attached_thread = Some((thread_ref, attached_generation));
         Ok(())
     }
 
-    fn prepare_cooperative_resume(
+    fn prepare_resume(
         &mut self,
         envelope: &DriverCommandEnvelope,
     ) -> Result<OpaqueRef, RadioError> {
         let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
-        if self.active.is_some() || !self.pending.is_empty() {
-            return Err(driver_error(
-                RadioErrorCode::DriverHandoff,
-                false,
-                "an active turn or server request blocks cooperative continuation",
-            ));
+        if self
+            .attached_thread
+            .as_ref()
+            .is_none_or(|(attached, _)| attached != &thread_ref)
+        {
+            self.ensure_attached(envelope)?;
+            return Ok(thread_ref);
         }
-
         let read = self.request(
             "thread/read",
             json!({"threadId": thread_ref.as_str(), "includeTurns": true}),
         )?;
         self.validate_thread_identity(&read, &thread_ref, "thread/read")?;
-        if self
-            .observed_active_turn(&read, thread_generation)?
-            .is_some()
-        {
-            return Err(driver_error(
-                RadioErrorCode::DriverHandoff,
-                false,
-                "thread/read found an active turn during cooperative continuation",
-            ));
-        }
-
-        let resumed = self.resume_thread(&thread_ref)?;
-        self.validate_thread_identity(&resumed, &thread_ref, "thread/resume")?;
-        let resumed_status =
-            ObservedThreadStatus::parse(resumed.pointer("/thread/status").ok_or_else(|| {
+        let observed_generation = if self.active.is_some() {
+            thread_generation
+        } else {
+            thread_generation.checked_add(1).ok_or_else(|| {
                 driver_error(
-                    RadioErrorCode::DriverSession,
+                    RadioErrorCode::DriverConflict,
                     false,
-                    "thread/resume omitted its runtime status",
+                    "thread generation overflowed while resuming",
                 )
-            })?)?;
-        if resumed_status.is_active() || self.active.is_some() || !self.pending.is_empty() {
-            return Err(driver_error(
-                RadioErrorCode::DriverHandoff,
-                false,
-                "thread/resume found active work during cooperative continuation",
-            ));
-        }
-        self.update_runtime_from_thread_response(&thread_ref, resumed)?;
+            })?
+        };
+        self.recover_active_turn(&read, &thread_ref, observed_generation)?;
+        let observed_generation = self
+            .active
+            .as_ref()
+            .filter(|active| active.thread_ref == thread_ref)
+            .map_or(thread_generation, |active| active.thread_generation);
         self.thread_generations
-            .insert(thread_ref.clone(), thread_generation);
-        self.attached_thread = Some((thread_ref.clone(), thread_generation));
+            .insert(thread_ref.clone(), observed_generation);
+        self.attached_thread = Some((thread_ref.clone(), observed_generation));
+        let resumed = self.resume_thread(&thread_ref)?;
+        self.update_runtime_from_thread_response(&thread_ref, resumed)?;
+        let attached_generation = self
+            .active
+            .as_ref()
+            .filter(|active| active.thread_ref == thread_ref)
+            .map_or(observed_generation, |active| active.thread_generation);
+        self.thread_generations
+            .insert(thread_ref.clone(), attached_generation);
+        self.attached_thread = Some((thread_ref.clone(), attached_generation));
         Ok(thread_ref)
     }
 
@@ -1587,18 +1667,50 @@ impl NativeCodexDriver {
         response: &Value,
         thread_ref: &OpaqueRef,
         thread_generation: u64,
-        command_id: &RadioId,
     ) -> Result<(), RadioError> {
         let Some(target) = self.observed_active_turn(response, thread_generation)? else {
+            if let Some(command_id) = self
+                .active
+                .as_ref()
+                .filter(|active| active.thread_ref == *thread_ref && !active.radio_owned)
+                .map(|active| active.command_id.clone())
+            {
+                self.active = None;
+                self.pending.clear();
+                self.buffered_events
+                    .retain(|event| event.command_id != command_id);
+            }
             return Ok(());
         };
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.target == target)
+        {
+            return Ok(());
+        }
+        let command_id = observed_event_stream_id(&self.route, thread_ref, &target)?;
         self.active = Some(ActiveDriverTurn {
             command_id: command_id.clone(),
+            radio_owned: false,
             thread_ref: thread_ref.clone(),
             thread_generation,
-            target,
+            target: target.clone(),
             next_event_sequence: 0,
         });
+        self.buffered_events
+            .push_back(DriverEventEnvelope::new_thread(
+                command_id,
+                0,
+                &self.route,
+                thread_ref.clone(),
+                thread_generation,
+                DriverEvent::ActiveTurnObserved { turn: target },
+                now(),
+            )?);
+        if let Some(active) = self.active.as_mut() {
+            active.next_event_sequence = 1;
+        }
         Ok(())
     }
 
@@ -1749,7 +1861,7 @@ impl NativeCodexDriver {
         envelope: &DriverCommandEnvelope,
         start: bool,
     ) -> Result<Vec<DriverEventEnvelope>, RadioError> {
-        let thread_ref = if start {
+        let (thread_ref, prior_active) = if start {
             if self.active.is_some() || !self.pending.is_empty() {
                 return Err(driver_error(
                     RadioErrorCode::DriverConflict,
@@ -1772,9 +1884,15 @@ impl NativeCodexDriver {
                 "thread/start omitted its thread identity",
             )?;
             self.update_runtime_from_thread_response(&thread_ref, response)?;
-            thread_ref
+            (thread_ref, None)
         } else {
-            self.prepare_cooperative_resume(envelope)?
+            let thread_ref = self.prepare_resume(envelope)?;
+            let prior_active = self
+                .active
+                .as_ref()
+                .filter(|active| active.thread_ref == thread_ref)
+                .map(|active| active.target.clone());
+            (thread_ref, prior_active)
         };
 
         let selection = self
@@ -1804,16 +1922,30 @@ impl NativeCodexDriver {
             "/turn/id",
             "turn/start omitted its turn identity",
         )?;
-        let generation = envelope
-            .expected_thread_generation
-            .checked_add(1)
-            .ok_or_else(|| {
-                driver_error(
+        let generation = if let Some(active) = prior_active {
+            if active.turn_ref != turn_ref {
+                return Err(driver_error(
                     RadioErrorCode::DriverConflict,
                     false,
-                    "thread generation overflowed",
-                )
-            })?;
+                    "turn/start replaced the observed active turn",
+                ));
+            }
+            active.turn_generation
+        } else {
+            self.thread_generations
+                .get(&thread_ref)
+                .copied()
+                .unwrap_or(envelope.expected_thread_generation)
+                .max(envelope.expected_thread_generation)
+                .checked_add(1)
+                .ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "thread generation overflowed",
+                    )
+                })?
+        };
         let target = TurnTarget::new(turn_ref, generation)?;
         self.thread_generations
             .insert(thread_ref.clone(), generation);
@@ -1827,6 +1959,7 @@ impl NativeCodexDriver {
         }
         self.active = Some(ActiveDriverTurn {
             command_id: envelope.command_id.clone(),
+            radio_owned: true,
             thread_ref: thread_ref.clone(),
             thread_generation: generation,
             target: target.clone(),
@@ -2101,9 +2234,17 @@ impl NativeCodexDriver {
         envelope: &DriverCommandEnvelope,
     ) -> Result<DriverEventEnvelope, RadioError> {
         let (thread_ref, thread_generation) = Self::bound_thread(envelope)?;
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.thread_ref == thread_ref && !active.radio_owned)
+        {
+            let resumed = self.resume_thread(&thread_ref)?;
+            self.update_runtime_from_thread_response(&thread_ref, resumed)?;
+        }
         let response = self.request(
             "thread/read",
-            json!({"threadId": thread_ref.as_str(), "includeTurns": false}),
+            json!({"threadId": thread_ref.as_str(), "includeTurns": true}),
         )?;
         self.validate_thread_identity(&response, &thread_ref, "thread/read")?;
         let status =
@@ -2136,44 +2277,94 @@ impl NativeCodexDriver {
         let limits = self.request("account/rateLimits/read", Value::Null)?;
         let limits = format_rate_limits(&limits)?;
 
-        let runtime = self.thread_runtime.get(&thread_ref).ok_or_else(|| {
-            driver_error(
-                RadioErrorCode::DriverSession,
-                false,
-                "status requested an unattached thread",
+        let (
+            active_turn,
+            status_display,
+            model_id,
+            effort,
+            cwd,
+            approval_policy,
+            sandbox_policy,
+            token_usage,
+        ) = {
+            let runtime = self.thread_runtime.get(&thread_ref).ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "status requested an unattached thread",
+                )
+            })?;
+            (
+                runtime.status.is_active(),
+                runtime.status.display().to_owned(),
+                runtime.selection.model.clone(),
+                runtime.selection.effort.clone(),
+                runtime.cwd.clone(),
+                runtime.approval_policy.clone(),
+                runtime.sandbox_policy.clone(),
+                runtime.token_usage.clone(),
             )
-        })?;
-        let active_turn = runtime.status.is_active();
-        let model_id = runtime.selection.model.clone();
-        let effort = runtime.selection.effort.clone();
+        };
+        let active_target = if active_turn {
+            if let Some(active) = self
+                .active
+                .as_ref()
+                .filter(|active| active.thread_ref == thread_ref)
+            {
+                Some(active.target.clone())
+            } else {
+                let generation = thread_generation.checked_add(1).ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "thread generation overflowed while reading status",
+                    )
+                })?;
+                self.recover_active_turn(&response, &thread_ref, generation)?;
+                self.active.as_ref().map(|active| active.target.clone())
+            }
+        } else {
+            if self
+                .active
+                .as_ref()
+                .is_some_and(|active| !active.radio_owned)
+            {
+                self.active = None;
+                self.pending.clear();
+            }
+            None
+        };
         let text = BoundedText::new(format!(
             "Codex {}\nThread: {}\nState: {}\nModel: {}\nEffort: {}\nDirectory: {}\nApproval: {}\nSandbox: {}\nTokens: {}\nLimits: {}",
             handshake.codex_release,
             thread_ref.as_str(),
-            runtime.status.display(),
+            status_display,
             model_id.as_ref().map_or("default", RadioId::as_str),
             effort.as_ref().map_or("default", RadioId::as_str),
-            runtime.cwd,
-            runtime.approval_policy,
-            runtime.sandbox_policy,
-            runtime.token_usage.as_deref().unwrap_or("unavailable"),
+            cwd,
+            approval_policy,
+            sandbox_policy,
+            token_usage.as_deref().unwrap_or("unavailable"),
             limits,
         ))?;
         let mut handshake = handshake;
         handshake.model = model_id.as_ref().map(|value| value.as_str().to_owned());
         handshake.reasoning_effort = effort.as_ref().map(|value| value.as_str().to_owned());
-        handshake.approval_policy = Some(runtime.approval_policy.clone());
-        handshake.sandbox_mode = Some(runtime.sandbox_policy.clone());
+        handshake.approval_policy = Some(approval_policy);
+        handshake.sandbox_mode = Some(sandbox_policy);
         self.status_handshake = Some(handshake);
         DriverEventEnvelope::new_thread(
             envelope.command_id.clone(),
             0,
             &self.route,
             thread_ref,
-            thread_generation,
+            active_target
+                .as_ref()
+                .map_or(thread_generation, |target| target.turn_generation),
             DriverEvent::Status {
                 text,
                 active_turn,
+                active_target,
                 model_id,
                 effort,
             },
@@ -2800,7 +2991,7 @@ impl NativeCodexDriver {
         value: Value,
     ) -> Result<Option<DriverEventEnvelope>, RadioError> {
         if value.get("method").is_some() && value.get("id").is_some() {
-            return self.process_server_request(value).map(Some);
+            return self.process_server_request(value);
         }
         let Some(method) = value.get("method").and_then(Value::as_str) else {
             return Ok(None);
@@ -2808,6 +2999,62 @@ impl NativeCodexDriver {
         let params = value.get("params").cloned().unwrap_or(Value::Null);
         match method {
             "thread/settings/updated" => self.process_thread_settings_updated(&params),
+            "turn/started" => {
+                let Some(thread_ref) = self.attached_notification_thread(&params)? else {
+                    return Ok(None);
+                };
+                let turn_ref = opaque_at(
+                    &params,
+                    "/turn/id",
+                    "turn-started notification omitted its turn identity",
+                )?;
+                if let Some(active) = self.active.as_ref() {
+                    if active.target.turn_ref == turn_ref {
+                        return Ok(None);
+                    }
+                    return Err(driver_error(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "app-server started another turn while one turn was already active",
+                    ));
+                }
+                let current_generation = self
+                    .attached_thread
+                    .as_ref()
+                    .filter(|(attached, _)| attached == &thread_ref)
+                    .map_or(0, |(_, generation)| *generation);
+                let turn_generation = current_generation.checked_add(1).ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "thread generation overflowed while observing a turn",
+                    )
+                })?;
+                let target = TurnTarget::new(turn_ref, turn_generation)?;
+                let command_id = observed_event_stream_id(&self.route, &thread_ref, &target)?;
+                self.pending.clear();
+                self.active = Some(ActiveDriverTurn {
+                    command_id: command_id.clone(),
+                    radio_owned: false,
+                    thread_ref: thread_ref.clone(),
+                    thread_generation: turn_generation,
+                    target: target.clone(),
+                    next_event_sequence: 1,
+                });
+                self.thread_generations
+                    .insert(thread_ref.clone(), turn_generation);
+                self.attached_thread = Some((thread_ref.clone(), turn_generation));
+                DriverEventEnvelope::new_thread(
+                    command_id,
+                    0,
+                    &self.route,
+                    thread_ref,
+                    turn_generation,
+                    DriverEvent::ActiveTurnObserved { turn: target },
+                    now(),
+                )
+                .map(Some)
+            }
             "thread/status/changed" => {
                 let Some(thread_ref) = self.attached_notification_thread(&params)? else {
                     return Ok(None);
@@ -2980,8 +3227,14 @@ impl NativeCodexDriver {
                 })?;
                 if let Some(request_ref) = self.pending.iter().find_map(|(request_ref, pending)| {
                     (&pending.upstream_id == request_id).then(|| request_ref.clone())
-                }) {
-                    self.pending.remove(&request_ref);
+                }) && let Some(pending) = self.pending.remove(&request_ref)
+                {
+                    return self
+                        .event_for_active(DriverEvent::ServerRequestResolved {
+                            target: pending.target,
+                            request_ref,
+                        })
+                        .map(Some);
                 }
                 Ok(None)
             }
@@ -3286,7 +3539,17 @@ impl NativeCodexDriver {
             .then_some(thread_ref))
     }
 
-    fn process_server_request(&mut self, value: Value) -> Result<DriverEventEnvelope, RadioError> {
+    fn process_server_request(
+        &mut self,
+        value: Value,
+    ) -> Result<Option<DriverEventEnvelope>, RadioError> {
+        let content_digest = Digest::of_json(&value).map_err(|_| {
+            driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "app-server request could not be fingerprinted",
+            )
+        })?;
         let method = value.get("method").and_then(Value::as_str).ok_or_else(|| {
             driver_error(
                 RadioErrorCode::DriverSession,
@@ -3305,7 +3568,17 @@ impl NativeCodexDriver {
         self.require_active_identity(&params)?;
         let target = self.active_target()?;
         let request_ref = opaque_request_ref(&upstream_id, method, &target)?;
-        match method {
+        if let Some(pending) = self.pending.get(&request_ref) {
+            if pending.content_digest == content_digest {
+                return Ok(None);
+            }
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "app-server reused a pending request identity with different content",
+            ));
+        }
+        let event = match method {
             "item/commandExecution/requestApproval" => {
                 if params.get("additionalPermissions").is_some_and(not_null)
                     || params
@@ -3319,26 +3592,28 @@ impl NativeCodexDriver {
                         "id": upstream_id,
                         "result": { "decision": "decline" }
                     }))?;
-                    return self.event_for_active(DriverEvent::ServerRequestResult {
+                    self.event_for_active(DriverEvent::ServerRequestResult {
                         target,
                         request_ref,
                         state: DriverServerRequestState::Denied,
-                    });
+                    })
+                } else {
+                    let text = approval_text(&params);
+                    self.pending.insert(
+                        request_ref.clone(),
+                        PendingRequest {
+                            upstream_id,
+                            kind: PendingRequestKind::CommandApproval,
+                            target: target.clone(),
+                            content_digest,
+                        },
+                    );
+                    self.event_for_active(DriverEvent::InnerApprovalRequest {
+                        target,
+                        request_ref,
+                        text,
+                    })
                 }
-                let text = approval_text(&params);
-                self.pending.insert(
-                    request_ref.clone(),
-                    PendingRequest {
-                        upstream_id,
-                        kind: PendingRequestKind::CommandApproval,
-                        target: target.clone(),
-                    },
-                );
-                self.event_for_active(DriverEvent::InnerApprovalRequest {
-                    target,
-                    request_ref,
-                    text,
-                })
             }
             "item/fileChange/requestApproval" => {
                 if params.get("grantRoot").is_some_and(not_null) {
@@ -3346,29 +3621,37 @@ impl NativeCodexDriver {
                         "id": upstream_id,
                         "result": { "decision": "decline" }
                     }))?;
-                    return self.event_for_active(DriverEvent::ServerRequestResult {
+                    self.event_for_active(DriverEvent::ServerRequestResult {
                         target,
                         request_ref,
                         state: DriverServerRequestState::Denied,
-                    });
+                    })
+                } else {
+                    self.pending.insert(
+                        request_ref.clone(),
+                        PendingRequest {
+                            upstream_id,
+                            kind: PendingRequestKind::FileApproval,
+                            target: target.clone(),
+                            content_digest,
+                        },
+                    );
+                    self.event_for_active(DriverEvent::InnerApprovalRequest {
+                        target,
+                        request_ref,
+                        text: approval_text(&params),
+                    })
                 }
-                self.pending.insert(
-                    request_ref.clone(),
-                    PendingRequest {
-                        upstream_id,
-                        kind: PendingRequestKind::FileApproval,
-                        target: target.clone(),
-                    },
-                );
-                self.event_for_active(DriverEvent::InnerApprovalRequest {
-                    target,
-                    request_ref,
-                    text: approval_text(&params),
-                })
             }
             "item/tool/requestUserInput" => {
                 let retained_id = upstream_id.clone();
-                match self.request_user_input(upstream_id, params, request_ref, target.clone()) {
+                match self.request_user_input(
+                    upstream_id,
+                    params,
+                    request_ref,
+                    target.clone(),
+                    content_digest,
+                ) {
                     Ok(event) => Ok(event),
                     Err(_) => self.fail_request_user_input(retained_id, target),
                 }
@@ -3387,7 +3670,8 @@ impl NativeCodexDriver {
                     state: DriverServerRequestState::Unsupported,
                 })
             }
-        }
+        }?;
+        Ok(Some(event))
     }
 
     fn request_user_input(
@@ -3396,6 +3680,7 @@ impl NativeCodexDriver {
         params: Value,
         request_ref: OpaqueRef,
         target: TurnTarget,
+        content_digest: Digest,
     ) -> Result<DriverEventEnvelope, RadioError> {
         if self.compatibility.request_user_input_capability()
             != RequestUserInputCapability::G1rAccepted
@@ -3515,6 +3800,7 @@ impl NativeCodexDriver {
                 upstream_id,
                 kind: PendingRequestKind::RequestUserInput { question_ids },
                 target: target.clone(),
+                content_digest,
             },
         );
         self.event_for_active(DriverEvent::RequestUserInput {
@@ -4030,6 +4316,26 @@ fn opaque_request_ref(
     OpaqueRef::new(format!("server-request-{}", digest.as_str()))
 }
 
+fn observed_event_stream_id(
+    route: &DriverRouteBinding,
+    thread_ref: &OpaqueRef,
+    target: &TurnTarget,
+) -> Result<RadioId, RadioError> {
+    let digest = Digest::of_json(&json!({
+        "driverRouteId": route.driver_route_id,
+        "threadRef": thread_ref,
+        "turn": target,
+    }))
+    .map_err(|_| {
+        driver_error(
+            RadioErrorCode::DriverSession,
+            false,
+            "observed turn identity could not be canonicalized",
+        )
+    })?;
+    RadioId::new(format!("observation:{}", &digest.as_str()[7..]))
+}
+
 fn approval_text(params: &Value) -> BoundedText {
     let text = params
         .get("reason")
@@ -4070,7 +4376,7 @@ fn preflight_rejection(command_id: RadioId, error: &RadioError) -> DriverPreflig
         RadioErrorCode::DriverEnforcement | RadioErrorCode::PlanDrift => {
             DriverPreflightErrorCode::Enforcement
         }
-        RadioErrorCode::DriverHandoff | RadioErrorCode::Lease => DriverPreflightErrorCode::Handoff,
+        RadioErrorCode::Lease => DriverPreflightErrorCode::Conflict,
         _ => DriverPreflightErrorCode::Session,
     };
     DriverPreflightRejection::new(
@@ -4095,10 +4401,10 @@ mod tests {
     use spacesuit_core::configuration::Digest;
 
     use super::{
-        AppServerWire, MappedAttachmentResolver, NativeCodexDriver, ObservedGoalStatus,
-        ObservedPlanStepStatus, PendingRequest, PendingRequestKind, StagedAttachmentResolver,
-        StatuslineConfiguration, ThreadSelection, WirePoll, parse_model_option,
-        radio_timestamp_from_epoch,
+        ActiveDriverTurn, AppServerWire, MappedAttachmentResolver, NativeCodexDriver,
+        ObservedGoalStatus, ObservedPlanStepStatus, PendingRequest, PendingRequestKind,
+        StagedAttachmentResolver, StatuslineConfiguration, ThreadSelection, WirePoll,
+        parse_model_option, radio_timestamp_from_epoch,
     };
     use crate::{
         AcceptedDriverCompatibility, BoundedText, DriverArchitecture, DriverBinding, DriverCommand,
@@ -4965,6 +5271,7 @@ mod tests {
             active_turn,
             model_id,
             effort,
+            ..
         } = &events[0].event
         else {
             panic!("expected status event");
@@ -4988,6 +5295,95 @@ mod tests {
                 "account/rateLimits/read"
             ]
         );
+    }
+
+    #[test]
+    fn status_preserves_an_external_turns_observation_stream_for_completion() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let idle_runtime = json!({
+            "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+            "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+            "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+        });
+        let active_runtime = json!({
+            "thread":{"id":thread,"status":{"type":"active","activeFlags":[]},"turns":[]},
+            "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+            "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+        });
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"id":"spacesuit-radio-2","result":idle_runtime}),
+            json!({"id":"spacesuit-radio-3","result":{"thread":{"id":thread,"status":{"type":"idle"}}}}),
+            json!({"id":"spacesuit-radio-4","result":active_runtime}),
+            json!({"id":"spacesuit-radio-5","result":{"thread":{
+                "id":thread,"status":{"type":"active","activeFlags":[]},
+                "turns":[{"id":turn,"status":"inProgress"}]
+            }}}),
+            json!({"id":"spacesuit-radio-6","result":{"config":{
+                "model":"gpt-test","model_reasoning_effort":"high",
+                "approval_policy":"never","sandbox_mode":"danger-full-access"
+            },"origins":{}}}),
+            json!({"id":"spacesuit-radio-7","result":{"rateLimits":{
+                "primary":null,"secondary":null,"credits":null
+            },"rateLimitsByLimitId":null,"rateLimitResetCredits":null}}),
+            json!({"method":"turn/completed","params":{
+                "threadId":thread,
+                "turn":{"id":turn,"status":"completed","items":[
+                    {"type":"agentMessage","id":"item-1","text":"external status completion"}
+                ]}
+            }}),
+        ];
+        let (mut driver, _, _) = driver(inbound);
+        driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-read-before-external-status"),
+                    id("idempotency-read-before-external-status"),
+                    0,
+                    DriverBinding::Existing(existing_binding(&compatibility())),
+                    DriverCommand::ReadThread,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let thread_ref = OpaqueRef::new(thread).unwrap();
+        let target = TurnTarget::new(OpaqueRef::new(turn).unwrap(), 2).unwrap();
+        let observation_id = id("observation:status-preserved");
+        driver.thread_generations.insert(thread_ref.clone(), 2);
+        driver.attached_thread = Some((thread_ref.clone(), 2));
+        driver.active = Some(ActiveDriverTurn {
+            command_id: observation_id.clone(),
+            radio_owned: false,
+            thread_ref: thread_ref.clone(),
+            thread_generation: 2,
+            target: target.clone(),
+            next_event_sequence: 1,
+        });
+        let existing =
+            crate::ExistingDriverThreadBinding::from_new(binding(&compatibility()), thread_ref, 2)
+                .unwrap();
+
+        let status = driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-external-status"),
+                    id("idempotency-external-status"),
+                    1,
+                    DriverBinding::Existing(existing),
+                    DriverCommand::Status,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(status[0].command_id, id("command-external-status"));
+        let terminal = driver.poll_event().unwrap().unwrap();
+        assert_eq!(terminal.command_id, observation_id);
+        assert_eq!(terminal.sequence, 1);
+        assert!(matches!(
+            terminal.event,
+            DriverEvent::Terminal { target: completed, .. } if completed == target
+        ));
     }
 
     #[test]
@@ -5278,7 +5674,7 @@ mod tests {
     }
 
     #[test]
-    fn cooperative_resume_rejects_an_active_exact_thread_before_resuming_it() {
+    fn resume_adopts_an_active_exact_thread_without_a_disconnect_gate() {
         let thread = "019c1234-1234-7000-8000-123456789abc";
         let turn = "019c1234-1234-7000-8000-abcdefabcdef";
         let runtime = json!({
@@ -5290,10 +5686,17 @@ mod tests {
             json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
             json!({"id":"spacesuit-radio-2","result":runtime}),
             json!({"id":"spacesuit-radio-3","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"method":"turn/started","params":{"threadId":thread,"turn":{"id":turn,"status":"inProgress","items":[]}}}),
             json!({"id":"spacesuit-radio-4","result":{"thread":{
                 "id":thread,"status":{"type":"active","activeFlags":[]},
                 "turns":[{"id":turn,"status":"inProgress"}]
             }}}),
+            json!({"id":"spacesuit-radio-5","result":{
+                "thread":{"id":thread,"status":{"type":"active","activeFlags":[]},"turns":[]},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-6","result":{"turn":{"id":turn}}}),
         ];
         let (mut driver, state, _) = driver(inbound);
         let existing = existing_binding(&compatibility());
@@ -5310,7 +5713,18 @@ mod tests {
             )
             .unwrap();
 
-        let rejected = driver
+        let observed = driver.poll_event().unwrap().unwrap();
+        assert!(matches!(
+            observed.event,
+            DriverEvent::ActiveTurnObserved { .. }
+        ));
+        let existing = crate::ExistingDriverThreadBinding::from_new(
+            binding(&compatibility()),
+            OpaqueRef::new(thread).unwrap(),
+            2,
+        )
+        .unwrap();
+        let accepted = driver
             .dispatch(
                 DriverCommandEnvelope::new(
                     id("command-resume-active"),
@@ -5322,9 +5736,9 @@ mod tests {
                 )
                 .unwrap(),
             )
-            .unwrap_err();
+            .unwrap();
 
-        assert_eq!(rejected.error_code, DriverPreflightErrorCode::Handoff);
+        assert!(matches!(accepted[0].event, DriverEvent::Accepted { .. }));
         assert_eq!(
             state
                 .lock()
@@ -5333,23 +5747,33 @@ mod tests {
                 .iter()
                 .map(|request| request["method"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            vec!["thread/read", "thread/resume", "thread/read", "thread/read"]
+            vec![
+                "thread/read",
+                "thread/resume",
+                "thread/read",
+                "thread/read",
+                "thread/resume",
+                "turn/start"
+            ]
         );
     }
 
     #[test]
-    fn cooperative_resume_rejects_a_thread_that_becomes_active_during_resume() {
+    fn resume_accepts_a_thread_that_becomes_active_during_attachment() {
         let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
         let inbound = vec![
             json!({"id":"spacesuit-radio-1","result":{"thread":{"id":thread,"status":{"type":"idle"},"turns":[]}}}),
+            json!({"method":"turn/started","params":{"threadId":thread,"turn":{"id":turn,"status":"inProgress","items":[]}}}),
             json!({"id":"spacesuit-radio-2","result":{
                 "thread":{"id":thread,"status":{"type":"active","activeFlags":[]},"turns":[]},
                 "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                 "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
             }}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":turn}}}),
         ];
         let (mut driver, state, _) = driver(inbound);
-        let rejected = driver
+        let accepted = driver
             .dispatch(
                 DriverCommandEnvelope::new(
                     id("command-resume-race"),
@@ -5361,9 +5785,14 @@ mod tests {
                 )
                 .unwrap(),
             )
-            .unwrap_err();
+            .unwrap();
 
-        assert_eq!(rejected.error_code, DriverPreflightErrorCode::Handoff);
+        assert!(matches!(
+            accepted.as_slice(),
+            [observed, accepted]
+                if matches!(observed.event, DriverEvent::ActiveTurnObserved { .. })
+                    && matches!(accepted.event, DriverEvent::Accepted { .. })
+        ));
         assert_eq!(
             state
                 .lock()
@@ -5372,27 +5801,49 @@ mod tests {
                 .iter()
                 .map(|request| request["method"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            vec!["thread/read", "thread/resume"]
+            vec!["thread/read", "thread/resume", "turn/start"]
         );
     }
 
     #[test]
-    fn cooperative_resume_rejects_local_pending_server_request_state_without_input() {
-        let (mut driver, state, _) = driver(Vec::new());
+    fn resume_clears_a_stale_observed_turn_when_thread_read_is_idle() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let stale_turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let new_turn = "019c1234-1234-7000-8000-fedcbafedcba";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{
+                "id":thread,"status":{"type":"idle"},"turns":[]
+            }}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":new_turn}}}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        let thread_ref = OpaqueRef::new(thread).unwrap();
+        let target = TurnTarget::new(OpaqueRef::new(stale_turn).unwrap(), 1).unwrap();
+        driver.attached_thread = Some((thread_ref.clone(), 1));
+        driver.active = Some(ActiveDriverTurn {
+            command_id: id("observation-stream"),
+            radio_owned: false,
+            thread_ref,
+            thread_generation: 1,
+            target: target.clone(),
+            next_event_sequence: 0,
+        });
         driver.pending.insert(
             OpaqueRef::new("pending-request-1").unwrap(),
             PendingRequest {
                 upstream_id: json!(77),
                 kind: PendingRequestKind::CommandApproval,
-                target: TurnTarget::new(
-                    OpaqueRef::new("019c1234-1234-7000-8000-abcdefabcdef").unwrap(),
-                    1,
-                )
-                .unwrap(),
+                target,
+                content_digest: Digest::of_text("pending request"),
             },
         );
 
-        let rejected = driver
+        let accepted = driver
             .dispatch(
                 DriverCommandEnvelope::new(
                     id("command-resume-pending"),
@@ -5404,10 +5855,94 @@ mod tests {
                 )
                 .unwrap(),
             )
-            .unwrap_err();
+            .unwrap();
 
-        assert_eq!(rejected.error_code, DriverPreflightErrorCode::Handoff);
-        assert!(state.lock().unwrap().outbound.is_empty());
+        assert!(matches!(accepted[0].event, DriverEvent::Accepted { .. }));
+        assert!(driver.pending.is_empty());
+        assert!(matches!(
+            driver.active.as_ref(),
+            Some(active)
+                if active.radio_owned
+                    && active.target
+                        == TurnTarget::new(OpaqueRef::new(new_turn).unwrap(), 2).unwrap()
+        ));
+        assert_eq!(
+            state
+                .lock()
+                .unwrap()
+                .outbound
+                .iter()
+                .map(|request| request["method"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["thread/read", "thread/resume", "turn/start"]
+        );
+    }
+
+    #[test]
+    fn resume_orders_an_observed_completion_before_a_new_turn_acceptance() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let observed_turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let new_turn = "019c1234-1234-7000-8000-fedcbafedcba";
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{
+                "id":thread,"status":{"type":"active","activeFlags":[]},
+                "turns":[{"id":observed_turn,"status":"inProgress"}]
+            }}}),
+            json!({"method":"turn/completed","params":{
+                "threadId":thread,
+                "turn":{"id":observed_turn,"status":"completed","items":[
+                    {"type":"agentMessage","id":"item-1","text":"upstream complete"}
+                ]}
+            }}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{"id":new_turn}}}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+
+        let events = driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-resume-after-observed-completion"),
+                    id("idempotency-resume-after-observed-completion"),
+                    0,
+                    DriverBinding::Existing(existing_binding(&compatibility())),
+                    DriverCommand::resume(Some(BoundedText::new("continue").unwrap()), vec![])
+                        .unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        assert!(matches!(
+            events.as_slice(),
+            [observed_event, completed_event, accepted_event]
+                if matches!(
+                    (&observed_event.event, &completed_event.event, &accepted_event.event),
+                    (
+                        DriverEvent::ActiveTurnObserved { turn: observed },
+                        DriverEvent::Terminal { target: completed, .. },
+                        DriverEvent::Accepted { turn: accepted },
+                    ) if observed.turn_generation == 2
+                        && completed == observed
+                        && accepted.turn_ref == OpaqueRef::new(new_turn).unwrap()
+                        && accepted.turn_generation == 3
+                )
+        ));
+        assert!(driver.poll_event().unwrap().is_none());
+        assert_eq!(
+            state
+                .lock()
+                .unwrap()
+                .outbound
+                .iter()
+                .map(|request| request["method"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["thread/read", "thread/resume", "turn/start"]
+        );
     }
 
     #[test]
@@ -5505,6 +6040,11 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
+        let observed = driver.poll_event().unwrap().unwrap();
+        assert!(matches!(
+            observed.event,
+            DriverEvent::ActiveTurnObserved { .. }
+        ));
         let request = driver.poll_event().unwrap().unwrap();
         let DriverEvent::InnerApprovalRequest {
             target,
@@ -5514,7 +6054,17 @@ mod tests {
         else {
             panic!("expected replayed approval request");
         };
-        assert!(driver.poll_event().unwrap().is_none());
+        let resolved = driver.poll_event().unwrap().unwrap();
+        assert!(matches!(
+            resolved.event,
+            DriverEvent::ServerRequestResolved { .. }
+        ));
+        let existing = crate::ExistingDriverThreadBinding::from_new(
+            binding(&compatibility),
+            OpaqueRef::new(thread).unwrap(),
+            2,
+        )
+        .unwrap();
         let result = driver
             .dispatch(
                 DriverCommandEnvelope::new(
@@ -5539,6 +6089,146 @@ mod tests {
             }
         ));
         assert_eq!(state.lock().unwrap().outbound.len(), 3);
+    }
+
+    #[test]
+    fn replayed_pending_server_request_emits_one_event_and_still_resolves() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let request = json!({"id":77,"method":"item/commandExecution/requestApproval","params":{
+            "threadId":thread,"turnId":turn,"reason":"approve once?"
+        }});
+        let inbound = vec![
+            request.clone(),
+            request,
+            json!({"method":"serverRequest/resolved","params":{"threadId":thread,"requestId":77}}),
+        ];
+        let (mut driver, _, _) = driver(inbound);
+        let thread_ref = OpaqueRef::new(thread).unwrap();
+        let target = TurnTarget::new(OpaqueRef::new(turn).unwrap(), 1).unwrap();
+        driver.attached_thread = Some((thread_ref.clone(), 1));
+        driver.active = Some(ActiveDriverTurn {
+            command_id: id("observation:replayed-request"),
+            radio_owned: false,
+            thread_ref,
+            thread_generation: 1,
+            target,
+            next_event_sequence: 0,
+        });
+
+        let first = driver.poll_event().unwrap().unwrap();
+        assert!(matches!(
+            first.event,
+            DriverEvent::InnerApprovalRequest { .. }
+        ));
+        assert!(driver.poll_event().unwrap().is_none());
+        assert_eq!(driver.pending.len(), 1);
+        let resolved = driver.poll_event().unwrap().unwrap();
+        assert!(matches!(
+            resolved.event,
+            DriverEvent::ServerRequestResolved { .. }
+        ));
+        assert!(driver.pending.is_empty());
+    }
+
+    #[test]
+    fn changed_replay_of_a_pending_server_request_fails_closed() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let first = json!({"id":77,"method":"item/commandExecution/requestApproval","params":{
+            "threadId":thread,"turnId":turn,"reason":"approve once?"
+        }});
+        let changed = json!({"id":77,"method":"item/commandExecution/requestApproval","params":{
+            "threadId":thread,"turnId":turn,"reason":"approve once?",
+            "additionalPermissions":{"network":true}
+        }});
+        let (mut driver, state, _) = driver(vec![first, changed]);
+        let thread_ref = OpaqueRef::new(thread).unwrap();
+        let target = TurnTarget::new(OpaqueRef::new(turn).unwrap(), 1).unwrap();
+        driver.attached_thread = Some((thread_ref.clone(), 1));
+        driver.active = Some(ActiveDriverTurn {
+            command_id: id("observation:changed-replayed-request"),
+            radio_owned: false,
+            thread_ref,
+            thread_generation: 1,
+            target,
+            next_event_sequence: 0,
+        });
+
+        let first_event = driver.poll_event().unwrap().unwrap();
+        assert!(matches!(
+            first_event.event,
+            DriverEvent::InnerApprovalRequest { .. }
+        ));
+        let retained_digest = driver
+            .pending
+            .values()
+            .next()
+            .unwrap()
+            .content_digest
+            .clone();
+
+        let error = driver.poll_event().unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::DriverConflict);
+        assert_eq!(driver.pending.len(), 1);
+        assert_eq!(
+            driver.pending.values().next().unwrap().content_digest,
+            retained_digest
+        );
+        assert!(state.lock().unwrap().outbound.is_empty());
+    }
+
+    fn assert_different_async_turn_is_rejected(radio_owned: bool) {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let active_turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let competing_turn = "019c1234-1234-7000-8000-fedcbafedcba";
+        let inbound = vec![json!({"method":"turn/started","params":{
+            "threadId":thread,
+            "turn":{"id":competing_turn,"status":"inProgress","items":[]}
+        }})];
+        let (mut driver, _, _) = driver(inbound);
+        let thread_ref = OpaqueRef::new(thread).unwrap();
+        let target = TurnTarget::new(OpaqueRef::new(active_turn).unwrap(), 1).unwrap();
+        driver.attached_thread = Some((thread_ref.clone(), 1));
+        driver.active = Some(ActiveDriverTurn {
+            command_id: if radio_owned {
+                id("command-owned-active")
+            } else {
+                id("observation:unowned-active")
+            },
+            radio_owned,
+            thread_ref,
+            thread_generation: 1,
+            target: target.clone(),
+            next_event_sequence: 0,
+        });
+        driver.pending.insert(
+            OpaqueRef::new("pending-request-preserved").unwrap(),
+            PendingRequest {
+                upstream_id: json!(77),
+                kind: PendingRequestKind::CommandApproval,
+                target: target.clone(),
+                content_digest: Digest::of_text("pending request"),
+            },
+        );
+
+        let error = driver.poll_event().unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::DriverConflict);
+        assert!(matches!(
+            driver.active.as_ref(),
+            Some(active) if active.target == target && active.radio_owned == radio_owned
+        ));
+        assert_eq!(driver.pending.len(), 1);
+    }
+
+    #[test]
+    fn different_async_turn_cannot_replace_a_radio_owned_active_turn() {
+        assert_different_async_turn_is_rejected(true);
+    }
+
+    #[test]
+    fn different_async_turn_cannot_replace_an_observed_active_turn() {
+        assert_different_async_turn_is_rejected(false);
     }
 
     #[test]
@@ -5699,10 +6389,9 @@ mod tests {
     }
 
     #[test]
-    fn restart_recovery_rejects_an_unowned_observed_turn_without_interrupting_it() {
+    fn restart_recovery_observes_an_upstream_active_turn_without_replay_or_interrupt() {
         let thread = "019c1234-1234-7000-8000-123456789abc";
         let observed_turn = "019c1234-1234-7000-8000-abcdefabcdef";
-        let retained_turn = "019c1234-1234-7000-8000-fedcbafedcba";
         let inbound = vec![
             json!({"id":"spacesuit-radio-1","result":{"thread":{
                 "id":thread,"status":{"type":"active","activeFlags":[]},
@@ -5713,27 +6402,77 @@ mod tests {
                 "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                 "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
             }}),
-            json!({"id":"spacesuit-radio-3","result":{}}),
+            json!({"id":"spacesuit-radio-3","result":{"thread":{
+                "id":thread,"status":{"type":"active","activeFlags":[]},
+                "turns":[{"id":observed_turn,"status":"inProgress"}]
+            }}}),
         ];
         let (mut driver, state, _) = driver(inbound);
         let thread_ref = OpaqueRef::new(thread).unwrap();
-        let retained = TurnTarget::new(OpaqueRef::new(retained_turn).unwrap(), 1).unwrap();
-        let error = driver
-            .restore_after_app_server_restart(
-                Some(&thread_ref),
-                1,
-                Some(&id("command-recovery")),
-                Some(&retained),
-                true,
-            )
-            .unwrap_err();
-        assert_eq!(error.code, RadioErrorCode::DriverHandoff);
+        assert!(
+            driver
+                .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, false,)
+                .unwrap()
+        );
+        let observed = driver.poll_event().unwrap().unwrap();
+        assert!(matches!(
+            observed.event,
+            DriverEvent::ActiveTurnObserved { turn }
+                if turn == TurnTarget::new(OpaqueRef::new(observed_turn).unwrap(), 2).unwrap()
+        ));
+        assert!(driver.poll_event().unwrap().is_none());
         let sent = &state.lock().unwrap().outbound;
         assert_eq!(
             sent.iter()
                 .map(|value| value["method"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            vec!["thread/read"]
+            vec!["thread/read", "thread/resume", "thread/read"]
+        );
+        assert!(sent.iter().all(|value| value["method"] != "turn/start"));
+        assert!(sent.iter().all(|value| value["method"] != "turn/interrupt"));
+    }
+
+    #[test]
+    fn restart_recovery_reconnects_to_the_exact_retained_upstream_turn() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let active_thread = || {
+            json!({"thread":{
+                "id":thread,"status":{"type":"active","activeFlags":[]},
+                "turns":[{"id":turn,"status":"inProgress"}]
+            }})
+        };
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":active_thread()}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"active","activeFlags":[]},"turns":[]},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-3","result":active_thread()}),
+        ];
+        let (mut driver, state, _) = driver(inbound);
+        let thread_ref = OpaqueRef::new(thread).unwrap();
+        let retained = TurnTarget::new(OpaqueRef::new(turn).unwrap(), 1).unwrap();
+
+        assert!(
+            driver
+                .restore_after_app_server_restart(
+                    Some(&thread_ref),
+                    1,
+                    None,
+                    Some(&retained),
+                    false,
+                )
+                .unwrap()
+        );
+        assert!(driver.poll_event().unwrap().is_none());
+        let sent = &state.lock().unwrap().outbound;
+        assert_eq!(
+            sent.iter()
+                .map(|value| value["method"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["thread/read", "thread/resume", "thread/read"]
         );
         assert!(sent.iter().all(|value| value["method"] != "turn/start"));
         assert!(sent.iter().all(|value| value["method"] != "turn/interrupt"));

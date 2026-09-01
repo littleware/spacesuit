@@ -217,12 +217,12 @@ attaches it to a new official app-server thread in the default running
 environment. Slack receives progress and the final result; replies continue
 that exact thread automatically.
 
-If you later open an official Codex client, it can continue the same app-server
-thread. Disconnect the prior client first. Spacesuit verifies that the exact
-thread has no active turn or pending app-server request before the receiving
-surface resumes it on the same app-server process. It never copies either
-transcript into a new conversation. Concurrent cross-client control is not
-supported in v1.
+If you later open an official Codex client, it can attach to and continue the
+same app-server thread without a prior disconnect. Spacesuit does not block the
+connection because another client, turn, or app-server request is active. It
+never copies either transcript into a new conversation. Upstream may retain
+both connections or cleanly displace the earlier client; a displaced client can
+later reconnect to the exact thread. Simultaneous presence is not guaranteed.
 
 ## 10. Detach, stop, and recover
 

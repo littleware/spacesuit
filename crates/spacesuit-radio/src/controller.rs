@@ -42,7 +42,7 @@ pub trait CodexDriverPort {
         _thread_ref: Option<&crate::OpaqueRef>,
         _thread_generation: u64,
         _recovery_command_id: Option<&RadioId>,
-        _owned_active: Option<&TurnTarget>,
+        _retained_active: Option<&TurnTarget>,
         _allow_active_retention: bool,
     ) -> Result<bool, RadioError> {
         Err(RadioError::new(
@@ -164,7 +164,7 @@ impl CodexDriverPort for NativeCodexDriver {
         thread_ref: Option<&crate::OpaqueRef>,
         thread_generation: u64,
         recovery_command_id: Option<&RadioId>,
-        owned_active: Option<&TurnTarget>,
+        retained_active: Option<&TurnTarget>,
         allow_active_retention: bool,
     ) -> Result<bool, RadioError> {
         Self::restore_after_app_server_restart(
@@ -172,7 +172,7 @@ impl CodexDriverPort for NativeCodexDriver {
             thread_ref,
             thread_generation,
             recovery_command_id,
-            owned_active,
+            retained_active,
             allow_active_retention,
         )
     }
@@ -307,10 +307,10 @@ impl<D: CodexDriverPort> RadioController<D> {
     }
 
     /// Restore a retained Radio attachment through a new authenticated driver
-    /// connection. Exact Hub-only retries may keep an active turn only when
-    /// `thread/read` proves its identity. Any advanced runtime generation, or
-    /// any unproved active turn, is terminalized once and surfaced through a
-    /// deterministic durable attention result. Recovery never starts a turn.
+    /// connection. Exact Hub-only retries may keep an active turn when
+    /// `thread/read` proves its identity. Radio-owned work with an uncertain
+    /// outcome is terminalized once; work started by another client is observed
+    /// without replay or interruption. Recovery never starts a turn.
     pub fn restore_after_app_server_restart(
         state_store: RadioStateStore,
         spool: crate::EncryptedSpool,
@@ -366,20 +366,39 @@ impl<D: CodexDriverPort> RadioController<D> {
         }
 
         let runtime_advanced = replacement != current;
-        let owned_active = core.active_turn().cloned();
-        let uncertain_before = core.uncertain_driver_job_ids().cloned().collect::<Vec<_>>();
-        let recovery_command_id = owned_active
+        let persisted_active = core.active_turn().cloned();
+        let owned_active = persisted_active
             .as_ref()
-            .and_then(|turn| core.job(&turn.job_id))
-            .or_else(|| uncertain_before.first().and_then(|job_id| core.job(job_id)))
-            .and_then(|job| job.command_id.clone());
-        let owned_target = owned_active.as_ref().map(|turn| {
+            .filter(|turn| turn.radio_job_id.is_some());
+        let uncertain_before = core.uncertain_driver_job_ids().cloned().collect::<Vec<_>>();
+        let recovery_command_id = if let Some(active) = owned_active {
+            active
+                .radio_job_id
+                .as_ref()
+                .and_then(|job_id| core.job(job_id))
+                .and_then(|job| job.command_id.clone())
+        } else if persisted_active.is_none() {
+            uncertain_before
+                .first()
+                .and_then(|job_id| core.job(job_id))
+                .and_then(|job| job.command_id.clone())
+        } else {
+            None
+        };
+        let mut retained_target = persisted_active.as_ref().map(|turn| {
             TurnTarget::new(turn.turn_ref.clone(), turn.turn_generation)
                 .expect("durable active turn has a positive generation")
         });
 
         let mut interrupted = if runtime_advanced {
             let interrupted = core.interrupt_uncertain_work_after_app_server_restart()?;
+            if persisted_active
+                .as_ref()
+                .is_some_and(|turn| turn.radio_job_id.is_none())
+            {
+                core.forget_observed_turn_for_reconnect();
+                retained_target = None;
+            }
             core.rebase_runtime_target(replacement)?;
             interrupted
         } else {
@@ -407,11 +426,14 @@ impl<D: CodexDriverPort> RadioController<D> {
             thread_ref.as_ref(),
             core.thread_generation(),
             recovery_command_id.as_ref(),
-            owned_target.as_ref(),
+            retained_target.as_ref(),
             !runtime_advanced,
         )?;
-        if !runtime_advanced && !retained && !core.is_quiescent_for_environment_restart() {
-            interrupted = core.interrupt_uncertain_work_after_app_server_restart()?;
+        if !runtime_advanced && !retained {
+            core.forget_observed_turn_for_reconnect();
+            if !core.is_quiescent_for_environment_restart() {
+                interrupted = core.interrupt_uncertain_work_after_app_server_restart()?;
+            }
         }
 
         let mut controller = Self {
@@ -425,6 +447,9 @@ impl<D: CodexDriverPort> RadioController<D> {
             last_progress_posted_at: None,
         };
         let mut attention = Vec::with_capacity(interrupted.len());
+        while let Some(event) = controller.driver.poll_event()? {
+            attention.extend(controller.process_event(event, observed_at)?);
+        }
         for job_id in interrupted {
             let job = controller
                 .core
@@ -560,13 +585,15 @@ impl<D: CodexDriverPort> RadioController<D> {
         };
         let target = TurnTarget::new(active.turn_ref.clone(), active.turn_generation)?;
         let fence = active.radio_fence.to_string();
+        let active_job_id = active.radio_job_id.as_ref();
+        let active_identity = active_job_id.map_or("observed", RadioId::as_str);
         let command_id = stable_id(
             "panic-command",
-            &[active.job_id.as_str(), active.turn_ref.as_str(), &fence],
+            &[active_identity, active.turn_ref.as_str(), &fence],
         )?;
         let idempotency_key = stable_id(
             "panic-idempotency",
-            &[active.job_id.as_str(), active.turn_ref.as_str(), &fence],
+            &[active_identity, active.turn_ref.as_str(), &fence],
         )?;
         let sequence = self.core.reserve_controller_driver_sequence()?;
         let command = DriverCommand::InterruptTurn {
@@ -595,13 +622,16 @@ impl<D: CodexDriverPort> RadioController<D> {
                     } if event_target == target
                 )
             });
-        let attachment_refs = if applied {
-            self.core.mark_active_cancel_requested(&active.job_id)?;
+        let attachment_refs = if applied && let Some(job_id) = active_job_id {
+            self.core.mark_active_cancel_requested(job_id)?;
             self.core.finalize_applied_panic_interrupt()?;
             self.core
-                .job(&active.job_id)
+                .job(job_id)
                 .map(|job| job.attachment_refs.clone())
                 .unwrap_or_default()
+        } else if applied {
+            self.core.finalize_applied_panic_interrupt()?;
+            Vec::new()
         } else {
             Vec::new()
         };
@@ -610,7 +640,9 @@ impl<D: CodexDriverPort> RadioController<D> {
             self.pending_progress = None;
             self.last_progress_posted_at = None;
             self.cleanup_attachment_refs(&attachment_refs)?;
-            self.release_ingress(&active.job_id)?;
+            if let Some(job_id) = active_job_id {
+                self.release_ingress(job_id)?;
+            }
         }
         Ok(applied)
     }
@@ -1068,6 +1100,9 @@ impl<D: CodexDriverPort> RadioController<D> {
         observed_at: RadioTimestamp,
     ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
         let mut outbound = Vec::new();
+        while let Some(event) = self.driver.poll_event()? {
+            outbound.extend(self.process_event(event, &observed_at)?);
+        }
         while let Some(job_id) = if self.core.workload_admission_open() {
             self.core.next_authorized_driver_job_id().cloned()
         } else {
@@ -1127,11 +1162,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                     outbound.push(envelope);
                 }
                 None => {
-                    self.core.register_pending_outbound(
-                        envelope.presentation_id.clone(),
-                        envelope.job_id.clone(),
-                        envelope.command_id.clone(),
-                    )?;
+                    self.register_pending_presentation(&envelope)?;
                     self.state_store.write(&self.core)?;
                     retained_results.extend_from_slice(result_descriptors(&envelope));
                     outbound.push(envelope);
@@ -1331,11 +1362,40 @@ impl<D: CodexDriverPort> RadioController<D> {
         event: DriverEventEnvelope,
         observed_at: &RadioTimestamp,
     ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
-        let command_job = self
-            .core
-            .job_by_command_id(&event.command_id)
-            .cloned()
-            .ok_or_else(|| unknown_job("driver event command is not a Radio job"))?;
+        let command_job = self.core.job_by_command_id(&event.command_id).cloned();
+        let event_target = match &event.event {
+            DriverEvent::Accepted { turn } | DriverEvent::ActiveTurnObserved { turn } => Some(turn),
+            DriverEvent::Progress { target, .. }
+            | DriverEvent::GoalBlocked { target, .. }
+            | DriverEvent::InnerApprovalRequest { target, .. }
+            | DriverEvent::RequestUserInput { target, .. }
+            | DriverEvent::ControlResult { target, .. }
+            | DriverEvent::ServerRequestResult { target, .. }
+            | DriverEvent::ServerRequestResolved { target, .. }
+            | DriverEvent::Terminal { target, .. } => Some(target),
+            _ => None,
+        };
+        let observed_stream = self.core.active_turn().is_some_and(|active| {
+            active.radio_job_id.is_none()
+                && event_target.is_some_and(|target| {
+                    active.turn_ref == target.turn_ref
+                        && active.turn_generation == target.turn_generation
+                })
+        });
+        if matches!(&event.event, DriverEvent::ActiveTurnObserved { .. })
+            || (observed_stream
+                && !matches!(
+                    &event.event,
+                    DriverEvent::Accepted { .. }
+                        | DriverEvent::Status { .. }
+                        | DriverEvent::ControlResult { .. }
+                        | DriverEvent::ServerRequestResult { .. }
+                ))
+        {
+            return self.process_observed_event(event, observed_at, command_job.as_ref());
+        }
+        let command_job =
+            command_job.ok_or_else(|| unknown_job("driver event command is not a Radio job"))?;
         let mut output = None;
         let mut accepted = false;
         let mut command_complete = false;
@@ -1356,7 +1416,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                 self.core.register_driver_turn(
                     thread_ref,
                     ActiveTurn {
-                        job_id: command_job.job_id.clone(),
+                        radio_job_id: Some(command_job.job_id.clone()),
                         turn_ref: turn.turn_ref.clone(),
                         turn_generation: turn.turn_generation,
                         app_server_process_generation: self
@@ -1570,17 +1630,76 @@ impl<D: CodexDriverPort> RadioController<D> {
                     "thread-operation",
                 ));
             }
-            DriverEvent::Status { text, .. } => {
+            DriverEvent::Status {
+                text,
+                active_target,
+                ..
+            } => {
                 command_complete = true;
                 self.core
                     .complete_driver_command(&command_job.job_id, true)?;
-                output = Some((
-                    OutboundPresentation::Status {
-                        text: self.text_with_statusline(text.as_str().to_owned())?,
-                    },
-                    NotificationHint::None,
-                    "codex-status",
-                ));
+                if let Some(target) = active_target {
+                    let thread_ref = event.thread_ref.clone().ok_or_else(|| {
+                        integrity("active status omitted its Codex thread identity")
+                    })?;
+                    self.core.register_observed_turn(
+                        thread_ref,
+                        ActiveTurn {
+                            radio_job_id: None,
+                            turn_ref: target.turn_ref.clone(),
+                            turn_generation: target.turn_generation,
+                            app_server_process_generation: self
+                                .core
+                                .binding()
+                                .target
+                                .app_server_process_generation,
+                            radio_fence: self.core.binding().radio_fence,
+                        },
+                    )?;
+                    let steer_source = crate::OpaqueRef::new(format!(
+                        "radio-steer-control:{}",
+                        event.command_id.as_str()
+                    ))?;
+                    let interrupt_source = crate::OpaqueRef::new(format!(
+                        "radio-interrupt-control:{}",
+                        event.command_id.as_str()
+                    ))?;
+                    let steer_correlation =
+                        self.spool.seal_interaction_correlation(&steer_source)?;
+                    let interrupt_correlation =
+                        self.spool.seal_interaction_correlation(&interrupt_source)?;
+                    self.core.register_pending_active_turn_controls(
+                        steer_correlation.clone(),
+                        interrupt_correlation.clone(),
+                        expires_at(observed_at, JOB_ADMISSION_TTL_SECONDS)?,
+                    )?;
+                    output = Some((
+                        OutboundPresentation::ActiveTurn {
+                            text: self.text_with_statusline(text.as_str().to_owned())?,
+                            steer_interaction_correlation_ref: steer_correlation,
+                            interrupt_interaction_correlation_ref: interrupt_correlation,
+                        },
+                        NotificationHint::None,
+                        "codex-status-active",
+                    ));
+                } else {
+                    if let Some(observed) = self
+                        .core
+                        .active_turn()
+                        .filter(|turn| turn.radio_job_id.is_none())
+                        .cloned()
+                    {
+                        let target = TurnTarget::new(observed.turn_ref, observed.turn_generation)?;
+                        self.core.clear_observed_turn(&target)?;
+                    }
+                    output = Some((
+                        OutboundPresentation::Status {
+                            text: self.text_with_statusline(text.as_str().to_owned())?,
+                        },
+                        NotificationHint::None,
+                        "codex-status",
+                    ));
+                }
             }
             DriverEvent::ModelCatalog { models } => {
                 command_complete = true;
@@ -1678,6 +1797,14 @@ impl<D: CodexDriverPort> RadioController<D> {
                         "interaction-refused",
                     ));
                 }
+            }
+            DriverEvent::ServerRequestResolved { request_ref, .. } => {
+                self.core.invalidate_resolved_server_request(request_ref);
+            }
+            DriverEvent::ActiveTurnObserved { .. } => {
+                return Err(integrity(
+                    "observed turn entered the Radio-command event path",
+                ));
             }
             DriverEvent::Terminal {
                 target,
@@ -1781,6 +1908,193 @@ impl<D: CodexDriverPort> RadioController<D> {
             self.release_ingress(&command_job.job_id)?;
         }
         Ok(outbound)
+    }
+
+    fn process_observed_event(
+        &mut self,
+        event: DriverEventEnvelope,
+        observed_at: &RadioTimestamp,
+        context_job: Option<&crate::RadioJob>,
+    ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        let mut output = None;
+        match &event.event {
+            DriverEvent::ActiveTurnObserved { turn } => {
+                let thread_ref = event
+                    .thread_ref
+                    .clone()
+                    .ok_or_else(|| integrity("observed turn omitted its Codex thread identity"))?;
+                let newly_observed = self.core.register_observed_turn(
+                    thread_ref,
+                    ActiveTurn {
+                        radio_job_id: None,
+                        turn_ref: turn.turn_ref.clone(),
+                        turn_generation: turn.turn_generation,
+                        app_server_process_generation: self
+                            .core
+                            .binding()
+                            .target
+                            .app_server_process_generation,
+                        radio_fence: self.core.binding().radio_fence,
+                    },
+                )?;
+                if newly_observed {
+                    let steer_source = crate::OpaqueRef::new(format!(
+                        "radio-steer-control:{}",
+                        event.command_id.as_str()
+                    ))?;
+                    let interrupt_source = crate::OpaqueRef::new(format!(
+                        "radio-interrupt-control:{}",
+                        event.command_id.as_str()
+                    ))?;
+                    let steer_correlation =
+                        self.spool.seal_interaction_correlation(&steer_source)?;
+                    let interrupt_correlation =
+                        self.spool.seal_interaction_correlation(&interrupt_source)?;
+                    self.core.register_pending_active_turn_controls(
+                        steer_correlation.clone(),
+                        interrupt_correlation.clone(),
+                        expires_at(observed_at, JOB_ADMISSION_TTL_SECONDS)?,
+                    )?;
+                    output = Some((
+                        OutboundPresentation::ActiveTurn {
+                            text: bounded("Codex is active in this thread.")?,
+                            steer_interaction_correlation_ref: steer_correlation,
+                            interrupt_interaction_correlation_ref: interrupt_correlation,
+                        },
+                        NotificationHint::None,
+                        "observed-active-turn",
+                    ));
+                }
+            }
+            DriverEvent::Progress { target, .. } | DriverEvent::GoalBlocked { target, .. } => {
+                self.ensure_active_target(target)?;
+            }
+            DriverEvent::InnerApprovalRequest {
+                target,
+                request_ref,
+                text,
+            } => {
+                self.ensure_active_target(target)?;
+                let correlation = self.spool.seal_interaction_correlation(request_ref)?;
+                self.core.register_pending_inner_approval(
+                    correlation.clone(),
+                    request_ref.clone(),
+                    expires_at(observed_at, JOB_ADMISSION_TTL_SECONDS)?,
+                )?;
+                output = Some((
+                    OutboundPresentation::InnerApproval {
+                        interaction_correlation_ref: correlation,
+                        text: text.clone(),
+                    },
+                    NotificationHint::Attention,
+                    "observed-inner-approval",
+                ));
+            }
+            DriverEvent::RequestUserInput {
+                target,
+                request_ref,
+                questions,
+            } => {
+                self.ensure_active_target(target)?;
+                let correlation = self.spool.seal_interaction_correlation(request_ref)?;
+                self.core.register_pending_request_user_input(
+                    correlation.clone(),
+                    request_ref.clone(),
+                    self.driver.request_user_input_qualified(),
+                    expires_at(observed_at, JOB_ADMISSION_TTL_SECONDS)?,
+                )?;
+                let questions = questions
+                    .iter()
+                    .map(|question| {
+                        let (mode, options) = match question.response_mode {
+                            QuestionResponseMode::SingleChoice => (
+                                ProviderQuestionResponseMode::SingleChoice,
+                                Some(question.options.clone()),
+                            ),
+                            QuestionResponseMode::MultipleChoice => (
+                                ProviderQuestionResponseMode::MultipleChoice,
+                                Some(question.options.clone()),
+                            ),
+                            QuestionResponseMode::FreeText => {
+                                (ProviderQuestionResponseMode::FreeText, None)
+                            }
+                        };
+                        ProviderInteractiveQuestion::new(
+                            question.question_id.clone(),
+                            question.text.clone(),
+                            mode,
+                            options,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                output = Some((
+                    OutboundPresentation::RequestUserInput {
+                        interaction_correlation_ref: correlation,
+                        questions,
+                    },
+                    NotificationHint::Attention,
+                    "observed-request-user-input",
+                ));
+            }
+            DriverEvent::ServerRequestResolved { request_ref, .. } => {
+                self.core.invalidate_resolved_server_request(request_ref);
+            }
+            DriverEvent::Terminal {
+                target,
+                outcome,
+                text,
+                ..
+            } => {
+                self.ensure_active_target(target)?;
+                self.core.clear_observed_turn(target)?;
+                output = Some((
+                    if *outcome == DriverTerminalOutcome::Succeeded {
+                        OutboundPresentation::Final {
+                            text: text.clone(),
+                            attachments: None,
+                        }
+                    } else {
+                        OutboundPresentation::Failure { text: text.clone() }
+                    },
+                    if *outcome == DriverTerminalOutcome::Succeeded {
+                        NotificationHint::Normal
+                    } else {
+                        NotificationHint::Attention
+                    },
+                    "observed-terminal",
+                ));
+            }
+            _ => {
+                return Err(integrity(
+                    "Radio-command result entered the observed-turn event path",
+                ));
+            }
+        }
+        self.state_store.write(&self.core)?;
+        output.map_or_else(
+            || Ok(Vec::new()),
+            |(presentation, notification, kind)| {
+                let stable_seed = format!("{kind}:{}", event.content_digest.as_str());
+                let envelope = match context_job {
+                    Some(job) => self.stage_job_presentation(
+                        job,
+                        Some(event.command_id.clone()),
+                        presentation,
+                        notification,
+                        observed_at,
+                        &stable_seed,
+                    )?,
+                    None => self.stage_observed_presentation(
+                        &event.command_id,
+                        presentation,
+                        notification,
+                        observed_at,
+                        &stable_seed,
+                    )?,
+                };
+                Ok(vec![envelope])
+            },
+        )
     }
 
     fn buffer_progress(
@@ -2129,6 +2443,33 @@ impl<D: CodexDriverPort> RadioController<D> {
         )
     }
 
+    fn stage_observed_presentation(
+        &mut self,
+        observation_id: &RadioId,
+        presentation: OutboundPresentation,
+        notification_hint: NotificationHint,
+        observed_at: &RadioTimestamp,
+        stable_seed: &str,
+    ) -> Result<ProviderOutboundEnvelope, RadioError> {
+        let binding = self.core.binding();
+        let conversation = crate::ProviderConversation::private(
+            binding.provider.clone(),
+            binding.conversation_id.clone(),
+            binding.provider_thread_id.clone(),
+        );
+        let correlation_id = stable_id("correlation", &[observation_id.as_str()])?;
+        self.stage_presentation_context(
+            observation_id,
+            &correlation_id,
+            &conversation,
+            Some(observation_id.clone()),
+            presentation,
+            notification_hint,
+            observed_at,
+            stable_seed,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn stage_presentation_context(
         &mut self,
@@ -2161,10 +2502,36 @@ impl<D: CodexDriverPort> RadioController<D> {
             &bytes,
             observed_at,
         )?;
-        self.core
-            .register_pending_outbound(presentation_id, job_id.clone(), command_id)?;
+        self.register_pending_presentation(&envelope)?;
         self.state_store.write(&self.core)?;
         Ok(envelope)
+    }
+
+    fn register_pending_presentation(
+        &mut self,
+        envelope: &ProviderOutboundEnvelope,
+    ) -> Result<(), RadioError> {
+        if self.core.job(&envelope.job_id).is_some() {
+            return self.core.register_pending_outbound(
+                envelope.presentation_id.clone(),
+                envelope.job_id.clone(),
+                envelope.command_id.clone(),
+            );
+        }
+        let observation_id = envelope.command_id.as_ref().ok_or_else(|| {
+            integrity("outbound presentation does not belong to a Radio job or observed turn")
+        })?;
+        if observation_id != &envelope.job_id
+            || !observation_id.as_str().starts_with("observation:")
+        {
+            return Err(integrity(
+                "outbound presentation has an invalid observed-turn identity",
+            ));
+        }
+        self.core.register_pending_observed_outbound(
+            envelope.presentation_id.clone(),
+            observation_id.clone(),
+        )
     }
 
     fn put_idempotent(
@@ -2476,16 +2843,16 @@ mod tests {
 
     use super::{CodexDriverPort, RadioController, model_catalog_text};
     use crate::{
-        AcknowledgementDisposition, ActionKind, ActionSource, BoundedText, ContentKeyStore,
-        DeliveryState, DriverBinding, DriverCommand, DriverCommandEnvelope, DriverControlState,
-        DriverEvent, DriverEventEnvelope, DriverModelOption, DriverModelServiceTier,
-        DriverOperationState, DriverPreflightRejection, DriverRouteBinding, DriverTerminalOutcome,
-        DriverThreadOperation, EncryptedSpool, InboundAction, JobState, LocalBindingTarget,
-        NotificationHint, OpaqueRef, OutboundAttachment, OutboundPresentation,
-        ProviderConversation, ProviderDeliveryReceipt, ProviderIdentity, ProviderInboundEnvelope,
-        ProviderOutboundEnvelope, RadioBinding, RadioError, RadioErrorCode, RadioFence, RadioId,
-        RadioJob, RadioStateStore, RadioTimestamp, RemotePrincipal, ResultArtifactSource,
-        SpoolScope, ThreadLifecycle, TurnTarget,
+        AcknowledgementDisposition, ActionKind, ActionSource, ApprovalDecision, BoundedText,
+        ContentKeyStore, DeliveryState, DriverBinding, DriverCommand, DriverCommandEnvelope,
+        DriverControlState, DriverEvent, DriverEventEnvelope, DriverModelOption,
+        DriverModelServiceTier, DriverOperationState, DriverPreflightRejection, DriverRouteBinding,
+        DriverServerRequestState, DriverTerminalOutcome, DriverThreadOperation, EncryptedSpool,
+        InboundAction, JobState, LocalBindingTarget, NotificationHint, OpaqueRef,
+        OutboundAttachment, OutboundPresentation, ProviderConversation, ProviderDeliveryReceipt,
+        ProviderIdentity, ProviderInboundEnvelope, ProviderOutboundEnvelope, RadioBinding,
+        RadioError, RadioErrorCode, RadioFence, RadioId, RadioJob, RadioStateStore, RadioTimestamp,
+        RemotePrincipal, ResultArtifactSource, SpoolScope, ThreadLifecycle, TurnTarget,
     };
 
     #[test]
@@ -2635,6 +3002,7 @@ mod tests {
                             )
                             .unwrap(),
                             active_turn: false,
+                            active_target: None,
                             model_id: Some(id("gpt-test")),
                             effort: Some(id("high")),
                         },
@@ -2749,12 +3117,175 @@ mod tests {
         }
     }
 
+    struct ResolutionOrderDriver {
+        inner: FakeDriver,
+        resolution_polled: bool,
+        approval_dispatch_saw_resolution: Option<bool>,
+    }
+
+    impl ResolutionOrderDriver {
+        fn active() -> Self {
+            Self {
+                inner: FakeDriver::active(),
+                resolution_polled: false,
+                approval_dispatch_saw_resolution: None,
+            }
+        }
+    }
+
+    impl CodexDriverPort for ResolutionOrderDriver {
+        fn request_user_input_qualified(&self) -> bool {
+            true
+        }
+
+        fn route_binding(&self) -> &DriverRouteBinding {
+            &self.inner.route
+        }
+
+        fn dispatch(
+            &mut self,
+            envelope: DriverCommandEnvelope,
+        ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
+            if let DriverCommand::ResolveInnerApproval {
+                target,
+                request_ref,
+                ..
+            } = &envelope.command
+            {
+                self.approval_dispatch_saw_resolution = Some(self.resolution_polled);
+                let thread_ref = envelope
+                    .binding
+                    .thread_ref()
+                    .expect("approval response is thread bound")
+                    .clone();
+                return Ok(vec![
+                    DriverEventEnvelope::new_thread(
+                        envelope.command_id,
+                        0,
+                        &self.inner.route,
+                        thread_ref,
+                        target.turn_generation,
+                        DriverEvent::ServerRequestResult {
+                            target: target.clone(),
+                            request_ref: request_ref.clone(),
+                            state: if self.resolution_polled {
+                                DriverServerRequestState::Stale
+                            } else {
+                                DriverServerRequestState::Applied
+                            },
+                        },
+                        timestamp(),
+                    )
+                    .unwrap(),
+                ]);
+            }
+            self.inner.dispatch(envelope)
+        }
+
+        fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
+            let event = self.inner.poll_event()?;
+            if event.as_ref().is_some_and(|event| {
+                matches!(event.event, DriverEvent::ServerRequestResolved { .. })
+            }) {
+                self.resolution_polled = true;
+            }
+            Ok(event)
+        }
+    }
+
+    struct ObservedAdoptionDriver {
+        inner: ResolutionOrderDriver,
+        thread_ref: OpaqueRef,
+        target: TurnTarget,
+    }
+
+    impl ObservedAdoptionDriver {
+        fn new() -> Self {
+            let inner = ResolutionOrderDriver::active();
+            let thread_ref = opaque("codex-thread-reference-observed-adoption");
+            let target =
+                TurnTarget::new(opaque("codex-turn-reference-observed-adoption"), 1).unwrap();
+            Self {
+                inner,
+                thread_ref,
+                target,
+            }
+        }
+    }
+
+    impl CodexDriverPort for ObservedAdoptionDriver {
+        fn request_user_input_qualified(&self) -> bool {
+            true
+        }
+
+        fn route_binding(&self) -> &DriverRouteBinding {
+            &self.inner.inner.route
+        }
+
+        fn dispatch(
+            &mut self,
+            envelope: DriverCommandEnvelope,
+        ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
+            if matches!(
+                &envelope.command,
+                DriverCommand::StartTurn { .. } | DriverCommand::ResumeTurn { .. }
+            ) {
+                let observation_id = id("observation:controller-adoption");
+                return Ok(vec![
+                    DriverEventEnvelope::new_thread(
+                        observation_id.clone(),
+                        0,
+                        &self.inner.inner.route,
+                        self.thread_ref.clone(),
+                        self.target.turn_generation,
+                        DriverEvent::ActiveTurnObserved {
+                            turn: self.target.clone(),
+                        },
+                        timestamp(),
+                    )
+                    .unwrap(),
+                    DriverEventEnvelope::new_thread(
+                        observation_id,
+                        1,
+                        &self.inner.inner.route,
+                        self.thread_ref.clone(),
+                        self.target.turn_generation,
+                        DriverEvent::InnerApprovalRequest {
+                            target: self.target.clone(),
+                            request_ref: opaque("approval-request-observed-adoption"),
+                            text: BoundedText::new("Allow the adopted turn action?").unwrap(),
+                        },
+                        timestamp(),
+                    )
+                    .unwrap(),
+                    DriverEventEnvelope::new_thread(
+                        envelope.command_id,
+                        0,
+                        &self.inner.inner.route,
+                        self.thread_ref.clone(),
+                        self.target.turn_generation,
+                        DriverEvent::Accepted {
+                            turn: self.target.clone(),
+                        },
+                        timestamp(),
+                    )
+                    .unwrap(),
+                ]);
+            }
+            self.inner.dispatch(envelope)
+        }
+
+        fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
+            self.inner.poll_event()
+        }
+    }
+
     #[derive(Clone, Debug, Eq, PartialEq)]
     struct RestartRecoveryCall {
         thread_ref: Option<OpaqueRef>,
         thread_generation: u64,
         recovery_command_id: Option<RadioId>,
-        owned_active: Option<TurnTarget>,
+        retained_active: Option<TurnTarget>,
         allow_active_retention: bool,
     }
 
@@ -2806,14 +3337,14 @@ mod tests {
             thread_ref: Option<&OpaqueRef>,
             thread_generation: u64,
             recovery_command_id: Option<&RadioId>,
-            owned_active: Option<&TurnTarget>,
+            retained_active: Option<&TurnTarget>,
             allow_active_retention: bool,
         ) -> Result<bool, RadioError> {
             self.calls.lock().unwrap().push(RestartRecoveryCall {
                 thread_ref: thread_ref.cloned(),
                 thread_generation,
                 recovery_command_id: recovery_command_id.cloned(),
-                owned_active: owned_active.cloned(),
+                retained_active: retained_active.cloned(),
                 allow_active_retention,
             });
             Ok(self.retained)
@@ -3804,6 +4335,480 @@ mod tests {
     }
 
     #[test]
+    fn idle_status_clears_a_durable_unowned_turn() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let thread_ref = opaque("codex-thread-reference-observed-idle");
+        let mut binding = binding();
+        binding.codex_thread_ref = Some(thread_ref.clone());
+        let mut core = crate::RadioCore::new(binding.clone());
+        core.register_observed_turn(
+            thread_ref,
+            crate::ActiveTurn {
+                radio_job_id: None,
+                turn_ref: opaque("codex-turn-reference-observed-idle"),
+                turn_generation: 2,
+                app_server_process_generation: 1,
+                radio_fence: binding.radio_fence,
+            },
+        )
+        .unwrap();
+        let state_path = root.path().join("idle-observed-state");
+        let mut controller = RadioController::create(
+            core,
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(root.path().join("idle-observed-spool"), &keys, true).unwrap(),
+            root.path().join("idle-observed-staging"),
+            FakeDriver::new(),
+        )
+        .unwrap();
+
+        controller
+            .ingest(
+                action_ingress(&binding, "idle-observed-status", InboundAction::Status),
+                timestamp(),
+            )
+            .unwrap();
+        let output = controller.pump(timestamp()).unwrap();
+
+        assert!(matches!(
+            &output[..],
+            [ProviderOutboundEnvelope {
+                presentation: OutboundPresentation::Status { .. },
+                ..
+            }]
+        ));
+        assert!(controller.core().active_turn().is_none());
+        assert!(
+            RadioStateStore::open(state_path)
+                .unwrap()
+                .read()
+                .unwrap()
+                .unwrap()
+                .active_turn()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn externally_observed_approval_recovers_resolves_and_completes_without_job_ownership() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("observed-approval-state");
+        let spool_path = root.path().join("observed-approval-spool");
+        let staging_path = root.path().join("observed-approval-staging");
+        let binding = binding();
+        let thread_ref = opaque("codex-thread-reference-external-approval");
+        let target = TurnTarget::new(opaque("codex-turn-reference-external-approval"), 1).unwrap();
+        let observation_id = id("observation:external-approval");
+        let request_ref = opaque("approval-request-external-client");
+        let route = driver_route();
+        let mut driver = ResolutionOrderDriver::active();
+        driver.inner.pending.extend([
+            DriverEventEnvelope::new_thread(
+                observation_id.clone(),
+                0,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::ActiveTurnObserved {
+                    turn: target.clone(),
+                },
+                timestamp(),
+            )
+            .unwrap(),
+            DriverEventEnvelope::new_thread(
+                observation_id.clone(),
+                1,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::InnerApprovalRequest {
+                    target: target.clone(),
+                    request_ref: request_ref.clone(),
+                    text: BoundedText::new("Allow the external turn action?").unwrap(),
+                },
+                timestamp(),
+            )
+            .unwrap(),
+        ]);
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+            &staging_path,
+            driver,
+        )
+        .unwrap();
+
+        let approval = controller.pump(timestamp()).unwrap();
+        let correlation = approval
+            .iter()
+            .find_map(|envelope| match envelope {
+                ProviderOutboundEnvelope {
+                    job_id,
+                    command_id: Some(command_id),
+                    presentation:
+                        OutboundPresentation::InnerApproval {
+                            interaction_correlation_ref,
+                            ..
+                        },
+                    notification_hint: NotificationHint::Attention,
+                    ..
+                } if job_id == &observation_id && command_id == &observation_id => {
+                    Some(interaction_correlation_ref.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("observed approval was not projected: {approval:?}"));
+        assert!(approval.iter().any(|envelope| matches!(
+            envelope.presentation,
+            OutboundPresentation::ActiveTurn { .. }
+        )));
+        assert!(controller.core().job(&observation_id).is_none());
+        assert_eq!(
+            controller
+                .core()
+                .active_turn()
+                .and_then(|turn| turn.radio_job_id.as_ref()),
+            None
+        );
+        drop(controller);
+
+        let mut controller = RadioController::restore(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            ResolutionOrderDriver::active(),
+        )
+        .unwrap();
+        assert_eq!(
+            controller.recover_pending_outbound(&timestamp()).unwrap(),
+            approval
+        );
+        let response_job_id = id("job-external-approval-response");
+        let response = ProviderInboundEnvelope::new(
+            response_job_id.clone(),
+            id("delivery-external-approval-response"),
+            id("message-external-approval-response"),
+            id("correlation-external-approval-response"),
+            timestamp(),
+            timestamp(),
+            RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            ActionSource::ControllerAuthoredInteraction,
+            InboundAction::InnerApprovalResponse {
+                interaction_correlation_ref: correlation,
+                decision: ApprovalDecision::ApproveWithinFrozenPlan,
+            },
+            Digest::of_text("external approval response"),
+        )
+        .unwrap();
+        controller.ingest(response, timestamp()).unwrap();
+        assert!(controller.pump(timestamp()).unwrap().is_empty());
+        assert_eq!(
+            controller.core().job(&response_job_id).unwrap().state,
+            JobState::Succeeded
+        );
+        assert!(controller.core().job(&observation_id).is_none());
+
+        controller.driver.inner.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                observation_id.clone(),
+                2,
+                &route,
+                thread_ref,
+                1,
+                DriverEvent::Terminal {
+                    target,
+                    outcome: DriverTerminalOutcome::Succeeded,
+                    text: BoundedText::new("external turn complete").unwrap(),
+                    error_code: None,
+                },
+                timestamp(),
+            )
+            .unwrap(),
+        );
+        let completion = controller.pump(timestamp()).unwrap();
+        assert!(matches!(
+            &completion[..],
+            [ProviderOutboundEnvelope {
+                job_id,
+                command_id: Some(command_id),
+                presentation: OutboundPresentation::Final { text, .. },
+                notification_hint: NotificationHint::Normal,
+                ..
+            }] if job_id == &observation_id
+                && command_id == &observation_id
+                && text.as_str() == "external turn complete"
+        ));
+        assert!(controller.core().active_turn().is_none());
+        assert!(controller.core().job(&observation_id).is_none());
+    }
+
+    #[test]
+    fn externally_observed_question_is_projected_without_job_ownership() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let binding = binding();
+        let thread_ref = opaque("codex-thread-reference-external-question");
+        let target = TurnTarget::new(opaque("codex-turn-reference-external-question"), 1).unwrap();
+        let observation_id = id("observation:external-question");
+        let route = driver_route();
+        let mut driver = FakeDriver::active();
+        driver.pending.extend([
+            DriverEventEnvelope::new_thread(
+                observation_id.clone(),
+                0,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::ActiveTurnObserved {
+                    turn: target.clone(),
+                },
+                timestamp(),
+            )
+            .unwrap(),
+            DriverEventEnvelope::new_thread(
+                observation_id.clone(),
+                1,
+                &route,
+                thread_ref,
+                1,
+                DriverEvent::RequestUserInput {
+                    target,
+                    request_ref: opaque("question-request-external-client"),
+                    questions: vec![crate::InteractiveQuestion {
+                        question_id: id("question-external-client"),
+                        text: BoundedText::new("Which path should Codex use?").unwrap(),
+                        response_mode: crate::QuestionResponseMode::SingleChoice,
+                        options: vec![
+                            BoundedText::new("first").unwrap(),
+                            BoundedText::new("second").unwrap(),
+                        ],
+                    }],
+                },
+                timestamp(),
+            )
+            .unwrap(),
+        ]);
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding),
+            RadioStateStore::open(root.path().join("observed-question-state")).unwrap(),
+            EncryptedSpool::open(root.path().join("observed-question-spool"), &keys, true).unwrap(),
+            root.path().join("observed-question-staging"),
+            driver,
+        )
+        .unwrap();
+
+        let question = controller.pump(timestamp()).unwrap();
+        assert!(question.iter().any(|envelope| matches!(
+            envelope,
+            ProviderOutboundEnvelope {
+                job_id,
+                command_id: Some(command_id),
+                presentation: OutboundPresentation::RequestUserInput { questions, .. },
+                notification_hint: NotificationHint::Attention,
+                ..
+            } if job_id == &observation_id
+                && command_id == &observation_id
+                && questions.len() == 1
+        )));
+        assert_eq!(
+            controller
+                .core()
+                .active_turn()
+                .and_then(|turn| turn.radio_job_id.as_ref()),
+            None
+        );
+        assert!(controller.core().job(&observation_id).is_none());
+    }
+
+    #[test]
+    fn externally_observed_turn_projects_single_use_steer_and_interrupt_controls_once() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let binding = binding();
+        let thread_ref = opaque("codex-thread-reference-external-controls");
+        let target = TurnTarget::new(opaque("codex-turn-reference-external-controls"), 1).unwrap();
+        let observation_id = id("observation:external-controls");
+        let route = driver_route();
+        let observed = |sequence| {
+            DriverEventEnvelope::new_thread(
+                observation_id.clone(),
+                sequence,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::ActiveTurnObserved {
+                    turn: target.clone(),
+                },
+                timestamp(),
+            )
+            .unwrap()
+        };
+        let mut driver = FakeDriver::active();
+        driver.pending.extend([observed(0), observed(1)]);
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("observed-controls-state")).unwrap(),
+            EncryptedSpool::open(root.path().join("observed-controls-spool"), &keys, true).unwrap(),
+            root.path().join("observed-controls-staging"),
+            driver,
+        )
+        .unwrap();
+
+        let output = controller.pump(timestamp()).unwrap();
+        let (steer_correlation, interrupt_correlation) = match &output[..] {
+            [
+                ProviderOutboundEnvelope {
+                    presentation:
+                        OutboundPresentation::ActiveTurn {
+                            steer_interaction_correlation_ref,
+                            interrupt_interaction_correlation_ref,
+                            ..
+                        },
+                    ..
+                },
+            ] => (
+                steer_interaction_correlation_ref.clone(),
+                interrupt_interaction_correlation_ref.clone(),
+            ),
+            other => panic!("expected exactly one active-turn projection, got {other:?}"),
+        };
+        for (suffix, action) in [
+            (
+                "external-steer",
+                InboundAction::interactive_steer(
+                    BoundedText::new("use the safer path").unwrap(),
+                    steer_correlation,
+                ),
+            ),
+            (
+                "external-interrupt",
+                InboundAction::interactive_interrupt(interrupt_correlation),
+            ),
+        ] {
+            let job_id = id(&format!("job-{suffix}"));
+            let envelope = ProviderInboundEnvelope::new(
+                job_id.clone(),
+                id(&format!("delivery-{suffix}")),
+                id(&format!("message-{suffix}")),
+                id(&format!("correlation-{suffix}")),
+                timestamp(),
+                timestamp(),
+                RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+                ProviderConversation::private(
+                    binding.provider.clone(),
+                    binding.conversation_id.clone(),
+                    binding.provider_thread_id.clone(),
+                ),
+                ActionSource::ControllerAuthoredInteraction,
+                action,
+                Digest::of_text(suffix),
+            )
+            .unwrap();
+            let (acknowledgement, immediate) = controller.ingest(envelope, timestamp()).unwrap();
+            assert_eq!(
+                acknowledgement.disposition,
+                AcknowledgementDisposition::Persisted
+            );
+            assert!(immediate.is_empty());
+            assert_eq!(
+                controller.core().job(&job_id).unwrap().control_target,
+                Some(crate::TargetedControl {
+                    radio_job_id: None,
+                    turn_ref: target.turn_ref.clone(),
+                    turn_generation: target.turn_generation,
+                    app_server_process_generation: 1,
+                    radio_fence: binding.radio_fence,
+                })
+            );
+        }
+        assert!(controller.core().job(&observation_id).is_none());
+    }
+
+    #[test]
+    fn radio_acceptance_adopts_an_observed_turn_and_preserves_its_pending_approval() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("observed-adoption-state");
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(root.path().join("observed-adoption-spool"), &keys, true).unwrap(),
+            root.path().join("observed-adoption-staging"),
+            ObservedAdoptionDriver::new(),
+        )
+        .unwrap();
+        controller.ingest(ingress(&binding), timestamp()).unwrap();
+
+        let output = controller.pump(timestamp()).unwrap();
+        let approval_correlation = output
+            .iter()
+            .find_map(|envelope| match &envelope.presentation {
+                OutboundPresentation::InnerApproval {
+                    interaction_correlation_ref,
+                    ..
+                } => Some(interaction_correlation_ref.clone()),
+                _ => None,
+            })
+            .expect("observed approval is projected before adoption");
+        assert_eq!(
+            controller
+                .core()
+                .active_turn()
+                .and_then(|turn| turn.radio_job_id.as_ref()),
+            Some(&id("job-1"))
+        );
+        assert_eq!(
+            controller.core().job(&id("job-1")).unwrap().state,
+            JobState::Running
+        );
+        assert!(
+            RadioStateStore::open(&state_path)
+                .unwrap()
+                .read()
+                .unwrap()
+                .is_some()
+        );
+
+        let response_job_id = id("job-observed-adoption-response");
+        let response = ProviderInboundEnvelope::new(
+            response_job_id.clone(),
+            id("delivery-observed-adoption-response"),
+            id("message-observed-adoption-response"),
+            id("correlation-observed-adoption-response"),
+            timestamp(),
+            timestamp(),
+            RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            ActionSource::ControllerAuthoredInteraction,
+            InboundAction::InnerApprovalResponse {
+                interaction_correlation_ref: approval_correlation,
+                decision: ApprovalDecision::ApproveWithinFrozenPlan,
+            },
+            Digest::of_text("observed adoption approval response"),
+        )
+        .unwrap();
+        controller.ingest(response, timestamp()).unwrap();
+        assert!(controller.pump(timestamp()).unwrap().is_empty());
+        assert_eq!(
+            controller.core().job(&response_job_id).unwrap().state,
+            JobState::Succeeded
+        );
+    }
+
+    #[test]
     fn cancelling_queued_work_releases_only_that_jobs_ingress() {
         let root = TestRoot::new();
         let keys = MemoryKeyStore::new();
@@ -3905,6 +4910,233 @@ mod tests {
             restored.job(&id("job-1")).unwrap().state,
             JobState::Interrupted
         );
+    }
+
+    #[test]
+    fn resolved_server_request_rejects_a_later_approval_response() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::active(),
+        )
+        .unwrap();
+        controller.ingest(ingress(&binding), timestamp()).unwrap();
+        controller.pump(timestamp()).unwrap();
+
+        let command_id = controller
+            .core()
+            .job(&id("job-1"))
+            .and_then(|job| job.command_id.clone())
+            .unwrap();
+        let thread_ref = opaque("codex-thread-reference-0001");
+        let target = TurnTarget::new(opaque("codex-turn-reference-00001"), 1).unwrap();
+        let request_ref = opaque("approval-request-reference-0001");
+        let route = controller.driver.route.clone();
+        controller.driver.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                command_id.clone(),
+                1,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::InnerApprovalRequest {
+                    target: target.clone(),
+                    request_ref: request_ref.clone(),
+                    text: BoundedText::new("Allow the bounded action?").unwrap(),
+                },
+                timestamp(),
+            )
+            .unwrap(),
+        );
+        let approval = controller.pump(timestamp()).unwrap();
+        let correlation = match &approval[..] {
+            [
+                ProviderOutboundEnvelope {
+                    presentation:
+                        OutboundPresentation::InnerApproval {
+                            interaction_correlation_ref,
+                            ..
+                        },
+                    ..
+                },
+            ] => interaction_correlation_ref.clone(),
+            other => panic!("expected one approval presentation, got {other:?}"),
+        };
+
+        controller.driver.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                command_id,
+                2,
+                &route,
+                thread_ref,
+                1,
+                DriverEvent::ServerRequestResolved {
+                    target,
+                    request_ref,
+                },
+                timestamp(),
+            )
+            .unwrap(),
+        );
+        assert!(controller.pump(timestamp()).unwrap().is_empty());
+
+        let late_response = ProviderInboundEnvelope::new(
+            id("job-late-approval"),
+            id("delivery-late-approval"),
+            id("message-late-approval"),
+            id("correlation-late-approval"),
+            timestamp(),
+            timestamp(),
+            RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            ActionSource::ControllerAuthoredInteraction,
+            InboundAction::InnerApprovalResponse {
+                interaction_correlation_ref: correlation,
+                decision: ApprovalDecision::ApproveWithinFrozenPlan,
+            },
+            Digest::of_text("late approval response"),
+        )
+        .unwrap();
+        let (acknowledgement, outbound) = controller.ingest(late_response, timestamp()).unwrap();
+        assert_eq!(
+            acknowledgement.disposition,
+            AcknowledgementDisposition::PermanentlyRejected
+        );
+        assert!(matches!(
+            &outbound[..],
+            [ProviderOutboundEnvelope {
+                presentation: OutboundPresentation::Rejection { text },
+                ..
+            }] if text.as_str().contains(RadioErrorCode::Authority.as_str())
+        ));
+    }
+
+    #[test]
+    fn queued_resolution_is_observed_before_an_admitted_approval_dispatch() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("resolution-order-state")).unwrap(),
+            EncryptedSpool::open(root.path().join("resolution-order-spool"), &keys, true).unwrap(),
+            root.path().join("resolution-order-staging"),
+            ResolutionOrderDriver::active(),
+        )
+        .unwrap();
+        controller.ingest(ingress(&binding), timestamp()).unwrap();
+        controller.pump(timestamp()).unwrap();
+
+        let active_command_id = controller
+            .core()
+            .job(&id("job-1"))
+            .and_then(|job| job.command_id.clone())
+            .unwrap();
+        let thread_ref = opaque("codex-thread-reference-0001");
+        let target = TurnTarget::new(opaque("codex-turn-reference-00001"), 1).unwrap();
+        let request_ref = opaque("approval-request-resolution-order");
+        let route = controller.driver.inner.route.clone();
+        controller.driver.inner.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                active_command_id.clone(),
+                1,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::InnerApprovalRequest {
+                    target: target.clone(),
+                    request_ref: request_ref.clone(),
+                    text: BoundedText::new("Allow the bounded action?").unwrap(),
+                },
+                timestamp(),
+            )
+            .unwrap(),
+        );
+        let approval = controller.pump(timestamp()).unwrap();
+        let correlation = match &approval[..] {
+            [
+                ProviderOutboundEnvelope {
+                    presentation:
+                        OutboundPresentation::InnerApproval {
+                            interaction_correlation_ref,
+                            ..
+                        },
+                    ..
+                },
+            ] => interaction_correlation_ref.clone(),
+            other => panic!("expected one approval presentation, got {other:?}"),
+        };
+
+        let response_job_id = id("job-resolution-order-response");
+        let response = ProviderInboundEnvelope::new(
+            response_job_id.clone(),
+            id("delivery-resolution-order-response"),
+            id("message-resolution-order-response"),
+            id("correlation-resolution-order-response"),
+            timestamp(),
+            timestamp(),
+            RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            ActionSource::ControllerAuthoredInteraction,
+            InboundAction::InnerApprovalResponse {
+                interaction_correlation_ref: correlation,
+                decision: ApprovalDecision::ApproveWithinFrozenPlan,
+            },
+            Digest::of_text("approval response admitted before resolution drain"),
+        )
+        .unwrap();
+        let (acknowledgement, immediate) = controller.ingest(response, timestamp()).unwrap();
+        assert_eq!(
+            acknowledgement.disposition,
+            AcknowledgementDisposition::Persisted
+        );
+        assert!(immediate.is_empty());
+
+        controller.driver.inner.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                active_command_id,
+                2,
+                &route,
+                thread_ref,
+                1,
+                DriverEvent::ServerRequestResolved {
+                    target,
+                    request_ref,
+                },
+                timestamp(),
+            )
+            .unwrap(),
+        );
+        let output = controller.pump(timestamp()).unwrap();
+
+        assert_eq!(
+            controller.driver.approval_dispatch_saw_resolution,
+            Some(true)
+        );
+        assert_eq!(
+            controller.core().job(&response_job_id).unwrap().state,
+            JobState::Failed
+        );
+        assert!(matches!(
+            &output[..],
+            [ProviderOutboundEnvelope {
+                presentation: OutboundPresentation::Failure { text },
+                ..
+            }] if text.as_str().contains("did not accept")
+        ));
     }
 
     #[test]
@@ -4379,7 +5611,7 @@ mod tests {
         assert_eq!(call.thread_ref, original_thread);
         assert_eq!(call.thread_generation, original_thread_generation);
         assert_eq!(call.recovery_command_id, original_command);
-        assert!(call.owned_active.is_some());
+        assert!(call.retained_active.is_some());
         assert!(!call.allow_active_retention);
         let outbox_count = restored.core().pending_outbound().count();
         drop(restored);
@@ -4419,7 +5651,12 @@ mod tests {
         let active = controller.core().active_turn().unwrap().clone();
         let original_command = controller
             .core()
-            .job(&active.job_id)
+            .job(
+                active
+                    .radio_job_id
+                    .as_ref()
+                    .expect("test turn is Radio-owned"),
+            )
             .unwrap()
             .command_id
             .clone();
@@ -4445,10 +5682,106 @@ mod tests {
         let call = calls.lock().unwrap()[0].clone();
         assert_eq!(call.recovery_command_id, original_command);
         assert_eq!(
-            call.owned_active,
+            call.retained_active,
             Some(TurnTarget::new(active.turn_ref, active.turn_generation).unwrap())
         );
         assert!(call.allow_active_retention);
+    }
+
+    #[test]
+    fn hub_only_restart_preserves_an_exact_upstream_active_turn() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("observed-hub-restart-state");
+        let spool_path = root.path().join("observed-hub-restart-spool");
+        let staging_path = root.path().join("observed-hub-restart-staging");
+        let thread_ref = opaque("codex-thread-reference-observed");
+        let mut expected_binding = binding();
+        expected_binding.codex_thread_ref = Some(thread_ref.clone());
+        let mut core = crate::RadioCore::new(expected_binding.clone());
+        let observed = crate::ActiveTurn {
+            radio_job_id: None,
+            turn_ref: opaque("codex-turn-reference-observed"),
+            turn_generation: 2,
+            app_server_process_generation: 1,
+            radio_fence: expected_binding.radio_fence,
+        };
+        core.register_observed_turn(thread_ref.clone(), observed.clone())
+            .unwrap();
+        let store = RadioStateStore::open(&state_path).unwrap();
+        store.write(&core).unwrap();
+
+        let (driver, calls) = RestartDriver::new(replacement_driver_route(1, 1, 2), true);
+        let (restored, attention) = RadioController::restore_after_app_server_restart(
+            store,
+            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+            &staging_path,
+            driver,
+            &expected_binding,
+            &timestamp(),
+        )
+        .unwrap();
+
+        assert!(attention.is_empty());
+        assert_eq!(restored.core().active_turn(), Some(&observed));
+        let call = calls.lock().unwrap()[0].clone();
+        assert_eq!(call.thread_ref, Some(thread_ref));
+        assert_eq!(call.thread_generation, 2);
+        assert_eq!(call.recovery_command_id, None);
+        assert_eq!(
+            call.retained_active,
+            Some(TurnTarget::new(observed.turn_ref, 2).unwrap())
+        );
+        assert!(call.allow_active_retention);
+    }
+
+    #[test]
+    fn app_server_replacement_reobserves_upstream_work_without_interrupting_it() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("observed-process-restart-state");
+        let spool_path = root.path().join("observed-process-restart-spool");
+        let staging_path = root.path().join("observed-process-restart-staging");
+        let thread_ref = opaque("codex-thread-reference-observed");
+        let mut original_binding = binding();
+        original_binding.codex_thread_ref = Some(thread_ref.clone());
+        let mut core = crate::RadioCore::new(original_binding.clone());
+        core.register_observed_turn(
+            thread_ref.clone(),
+            crate::ActiveTurn {
+                radio_job_id: None,
+                turn_ref: opaque("codex-turn-reference-observed"),
+                turn_generation: 2,
+                app_server_process_generation: 1,
+                radio_fence: original_binding.radio_fence,
+            },
+        )
+        .unwrap();
+        let store = RadioStateStore::open(&state_path).unwrap();
+        store.write(&core).unwrap();
+        let mut replacement_binding = original_binding;
+        replacement_binding.target.environment_generation = 2;
+        replacement_binding.target.app_server_process_generation = 2;
+
+        let (driver, calls) = RestartDriver::new(replacement_driver_route(2, 2, 2), true);
+        let (restored, attention) = RadioController::restore_after_app_server_restart(
+            store,
+            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+            &staging_path,
+            driver,
+            &replacement_binding,
+            &timestamp(),
+        )
+        .unwrap();
+
+        assert!(attention.is_empty());
+        assert!(restored.core().active_turn().is_none());
+        let call = calls.lock().unwrap()[0].clone();
+        assert_eq!(call.thread_ref, Some(thread_ref));
+        assert_eq!(call.thread_generation, 2);
+        assert_eq!(call.recovery_command_id, None);
+        assert_eq!(call.retained_active, None);
+        assert!(!call.allow_active_retention);
     }
 
     #[test]

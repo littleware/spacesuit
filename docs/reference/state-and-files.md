@@ -100,7 +100,7 @@ Radio data is user content, not logs or evidence:
   canonical state scope, backup, audit record, or recovery authority;
 - `radio-state` privately retains the immutable IDs and keyed digests needed
   for authorization, deduplication, ordering, Radio mutation generations,
-  cooperative handoff checks, and recovery;
+  exact thread/turn/request correlation, and reconnect recovery;
 - `radio-spool` encrypts every record independently with
   XChaCha20-Poly1305, a fresh non-repeating 192-bit nonce, and authenticated
   schema/scope/installation/binding/record identity; and

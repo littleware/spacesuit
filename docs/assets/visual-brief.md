@@ -109,8 +109,9 @@ departed setup-instance marker shows that namespace-scoped kernel
 policy was installed and proved before workload admission. Policy DNS and the
 pass-through gateway belong to the native host controller, with hostname routes
 through the gateway and direct arrows only for explicit IP or CIDR grants.
-Slack is a provider projection, not canonical storage, and its handoff with
-optional official Codex Remote is quiescent and continues the same thread.
+Slack is a provider projection, not canonical storage. Slack and optional
+official Codex Remote attach without a required prior disconnect and continue
+the same canonical thread; simultaneous presence is not guaranteed.
 
 The system stays diagrammatic, friendly, and technically precise across README,
 documentation, terminal, and release surfaces.

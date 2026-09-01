@@ -121,7 +121,7 @@ pub struct AcceptedDriverCapabilities {
     pub inner_approvals: InnerApprovalCapability,
     pub request_user_input: RequestUserInputCapability,
     pub same_thread: bool,
-    pub quiescent_handoff: bool,
+    pub uncoordinated_client_attachment: bool,
 }
 
 impl AcceptedDriverCapabilities {
@@ -148,7 +148,7 @@ impl AcceptedDriverCapabilities {
             inner_approvals: InnerApprovalCapability::NativeWithinFrozenPlan,
             request_user_input,
             same_thread: true,
-            quiescent_handoff: true,
+            uncoordinated_client_attachment: true,
         }
     }
 
@@ -171,7 +171,7 @@ impl AcceptedDriverCapabilities {
             && self.progress
             && self.final_result
             && self.same_thread
-            && self.quiescent_handoff
+            && self.uncoordinated_client_attachment
         {
             Ok(())
         } else {
@@ -996,8 +996,6 @@ pub enum DriverTerminalErrorCode {
     Terminal,
     #[serde(rename = "RAD_DRIVER_ENFORCEMENT")]
     Enforcement,
-    #[serde(rename = "RAD_DRIVER_HANDOFF")]
-    Handoff,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -1163,6 +1161,8 @@ pub enum DriverEvent {
         text: BoundedText,
         active_turn: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
+        active_target: Option<TurnTarget>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         model_id: Option<RadioId>,
         #[serde(skip_serializing_if = "Option::is_none")]
         effort: Option<RadioId>,
@@ -1183,6 +1183,13 @@ pub enum DriverEvent {
         target: TurnTarget,
         request_ref: OpaqueRef,
         state: DriverServerRequestState,
+    },
+    ServerRequestResolved {
+        target: TurnTarget,
+        request_ref: OpaqueRef,
+    },
+    ActiveTurnObserved {
+        turn: TurnTarget,
     },
     Terminal {
         target: TurnTarget,
@@ -1205,6 +1212,26 @@ impl DriverEvent {
                 thread_generation: result_generation,
                 ..
             } => result_ref == thread_ref && *result_generation == thread_generation,
+            Self::Status {
+                active_turn,
+                active_target,
+                ..
+            } => {
+                *active_turn == active_target.is_some()
+                    && active_target
+                        .as_ref()
+                        .is_none_or(|target| target.turn_generation == thread_generation)
+            }
+            Self::Accepted { turn }
+            | Self::ActiveTurnObserved { turn }
+            | Self::Progress { target: turn, .. }
+            | Self::GoalBlocked { target: turn, .. }
+            | Self::InnerApprovalRequest { target: turn, .. }
+            | Self::RequestUserInput { target: turn, .. }
+            | Self::ControlResult { target: turn, .. }
+            | Self::ServerRequestResult { target: turn, .. }
+            | Self::ServerRequestResolved { target: turn, .. }
+            | Self::Terminal { target: turn, .. } => turn.turn_generation == thread_generation,
             _ => true,
         }
     }
@@ -1241,6 +1268,14 @@ impl DriverEvent {
             } if *thread_generation == 0 => Err(invalid(
                 RadioErrorCode::DriverTerminal,
                 "driver thread result generation must be positive",
+            )),
+            Self::Status {
+                active_turn,
+                active_target,
+                ..
+            } if *active_turn != active_target.is_some() => Err(invalid(
+                RadioErrorCode::DriverTerminal,
+                "driver status active-turn state is contradictory",
             )),
             Self::ModelCatalog { models } => {
                 let model_ids = models
@@ -1538,8 +1573,6 @@ pub enum DriverPreflightErrorCode {
     Conflict,
     #[serde(rename = "RAD_DRIVER_ENFORCEMENT")]
     Enforcement,
-    #[serde(rename = "RAD_DRIVER_HANDOFF")]
-    Handoff,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -1616,7 +1649,9 @@ mod tests {
         DriverRouteBinding, ExistingDriverThreadBinding, NewDriverThreadBinding,
         RequestUserInputCapability,
     };
-    use crate::{BoundedText, OpaqueRef, RadioErrorCode, RadioFence, RadioId, RadioTimestamp};
+    use crate::{
+        BoundedText, OpaqueRef, RadioErrorCode, RadioFence, RadioId, RadioTimestamp, TurnTarget,
+    };
 
     fn id(value: &str) -> RadioId {
         RadioId::new(value).unwrap()
@@ -1677,6 +1712,7 @@ mod tests {
         assert_eq!(value["capabilities"]["fork"], true);
         assert_eq!(value["capabilities"]["listThreads"], true);
         assert_eq!(value["capabilities"]["modelCatalog"], true);
+        assert_eq!(value["capabilities"]["uncoordinatedClientAttachment"], true);
     }
 
     #[test]
@@ -1800,6 +1836,7 @@ mod tests {
             DriverEvent::Status {
                 text: BoundedText::new("ready").unwrap(),
                 active_turn: false,
+                active_target: None,
                 model_id: Some(id("gpt-5")),
                 effort: Some(id("high")),
             },
@@ -1809,5 +1846,23 @@ mod tests {
         let thread_value = serde_json::to_value(&thread_event).unwrap();
         assert_eq!(thread_value["threadGeneration"], 17);
         assert!(DriverEventEnvelope::from_json(&thread_value).is_ok());
+    }
+
+    #[test]
+    fn accepted_event_rejects_a_mismatched_thread_generation() {
+        let error = DriverEventEnvelope::new_thread(
+            id("command-accepted"),
+            0,
+            &route(),
+            opaque("thread-reference-1"),
+            17,
+            DriverEvent::Accepted {
+                turn: TurnTarget::new(opaque("turn-reference-1"), 18).unwrap(),
+            },
+            RadioTimestamp::new("2026-08-29T18:03:00Z").unwrap(),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.code, RadioErrorCode::DriverConflict);
     }
 }

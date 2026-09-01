@@ -242,13 +242,13 @@ app-server thread. Opening an official client does not copy Slack messages into
 a new session. Returning to Slack does not replay a client transcript. Each
 surface resumes the recorded upstream thread directly.
 
-V1 handoff is cooperative and sequential. Disconnect the prior official client
-first. Spacesuit reads the exact thread, verifies that it has no active turn or
-pending app-server request, and resumes it through the receiving surface on the
-same app-server process. The controller generation fences Radio turns,
-accepted questions and inner approvals, steer, interrupt, and cancellation; it
-does not enumerate, evict, or exclude official clients. Concurrent
-cross-client control is unsupported.
+No prior disconnect is required. Spacesuit reads and resumes the exact thread
+even when another client, turn, or app-server request is active. The controller
+generation fences Radio turns, accepted questions and inner approvals, steer,
+interrupt, and cancellation; it does not enumerate, evict, or exclude official
+clients. Upstream may preserve both connections or cleanly displace an earlier
+client. A displaced client can later reconnect to the exact thread;
+simultaneous presence is not guaranteed.
 
 ## Attachments and results
 

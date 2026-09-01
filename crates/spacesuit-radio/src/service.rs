@@ -354,6 +354,7 @@ mod tests {
                     DriverEvent::Status {
                         text: BoundedText::new("Codex exact status").unwrap(),
                         active_turn: false,
+                        active_target: None,
                         model_id: None,
                         effort: None,
                     },

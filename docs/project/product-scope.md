@@ -114,8 +114,8 @@ turning Spacesuit into a replacement agent UI or hosted service.
   available for accessibility and recovery.
 - Optional official Codex Remote through an authenticated host-loopback
   app-server WebSocket exposed by a controller-owned backend raw tunnel, with
-  no container port publication or general forwarding path and with serialized
-  quiescent handoff on the same canonical app-server thread.
+  no container port publication or general forwarding path and with
+  connect-at-any-time continuation on the same canonical app-server thread.
 - Slack as a provider projection and input surface, never canonical
   conversation, delivery, audit, backup, or recovery storage.
 - No remote configuration, grants, approval escalation, secret management,

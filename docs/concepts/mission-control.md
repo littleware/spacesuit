@@ -71,12 +71,12 @@ inside the frozen outer plan, and ordinary text never approves anything.
 Results, attachments, and native Slack notifications return in the bound
 thread.
 
-Slack and official Codex clients can continue the same canonical app-server
-thread cooperatively and sequentially. The owner disconnects the prior official
-client, Spacesuit verifies that the exact thread is quiescent, and the receiving
-surface resumes it on the same app-server process. The fence serializes Radio
-mutations only; Spacesuit does not enumerate or exclude official clients, and
-concurrent cross-client control is unsupported. Slack remains a provider
+Slack and official Codex clients can attach to and continue the same canonical
+app-server thread at any time. Spacesuit does not require a prior disconnect or
+reject an attachment because another client is present. The fence serializes
+Radio mutations only; Spacesuit does not enumerate, exclude, or lock official
+clients. Upstream may keep both connections or cleanly displace an earlier
+client, which can later reconnect to the exact thread. Slack remains a provider
 projection rather than conversation storage.
 
 Radio deliberately has less outer authority than the local CLI. It cannot

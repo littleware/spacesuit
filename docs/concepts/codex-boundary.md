@@ -116,17 +116,18 @@ versioned public app-server operations accepted for that exact release.
 ## Same-thread handoff
 
 One Hub attachment maps the Slack provider thread to one canonical app-server
-thread. Official Codex Remote can attach to that same thread, and Radio can
-continue it after the terminal detaches. No prompt replay, transcript import,
-or conversation fork is used for handoff.
+thread. Official Codex clients and Radio can attach to that exact thread at any
+time. No prompt replay, transcript import, or conversation fork is used for
+continuation.
 
-V1 handoff is cooperative and sequential. The owner disconnects the prior
-official client, Spacesuit reads the exact thread and verifies that it has no
-active turn or pending app-server request, and the receiving surface resumes
-that thread on the same app-server process. The Radio fence serializes Radio
-mutations and rejects stale Radio controls; it does not enumerate, evict, or
-exclude official clients. Concurrent cross-client control is unsupported, and
-handoff never copies a transcript or creates a second conversation.
+Spacesuit never requires a prior-client disconnect or rejects an attachment
+only because another client is connected, a turn is active, or an app-server
+request is pending. The Radio fence serializes Radio mutations and rejects
+stale Radio controls; it does not enumerate, evict, or exclude official
+clients. Upstream may retain both connections or cleanly displace an earlier
+client. A displaced client can later reconnect to the same thread. Simultaneous
+client presence is not guaranteed, and continuation never creates a second
+conversation.
 
 ## Failure behavior
 

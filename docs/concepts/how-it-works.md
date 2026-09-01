@@ -136,13 +136,13 @@ These surfaces do not copy files among themselves. They operate on the same
 managed filesystem, so editor changes, Codex changes, the Git index, tools,
 services, and tests are immediately consistent.
 
-Slack and official Codex clients can also continue the same app-server thread.
-The Radio Hub records the provider-thread attachment and fences Radio turns,
-steering, interruption, and cancellation. For a cross-client handoff, the
-owner disconnects the prior official client and Spacesuit verifies the exact
-thread is quiescent before the receiving surface resumes it on the same
-app-server process. V1 does not exclude concurrent official clients; concurrent
-cross-client control is unsupported.
+Slack and official Codex clients can also attach to and continue the same
+app-server thread at any time. The Radio Hub records the provider-thread
+attachment and fences Radio turns, steering, interruption, and cancellation.
+It never requires a prior disconnect or rejects a connection because another
+client is present. Upstream may preserve both connections or displace an
+earlier client; the displaced client can later reconnect to the exact thread.
+V1 does not guarantee simultaneous client presence.
 
 ## Policy and proof
 
