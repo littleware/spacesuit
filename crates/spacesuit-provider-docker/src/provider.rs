@@ -11830,20 +11830,30 @@ fn parse_app_servers(output: &[u8]) -> Result<Vec<ObservedAppServer>, ()> {
         };
         let arguments = fields.next().unwrap_or_default();
         let tokens = arguments.split_ascii_whitespace().collect::<Vec<_>>();
-        let Some(codex_index) = tokens.windows(2).position(|pair| {
-            (pair[0] == "codex" || pair[0].ends_with("/codex")) && pair[1] == "app-server"
-        }) else {
+        if tokens.first().copied() != Some(CODEX_INSTALL_PATH)
+            || tokens.get(1).copied() != Some("app-server")
+        {
+            if tokens.windows(2).any(|pair| {
+                (pair[0] == "codex" || pair[0].ends_with("/codex")) && pair[1] == "app-server"
+            }) {
+                return Err(());
+            }
             continue;
-        };
-        let app_server = &tokens[codex_index..];
-        let listen_index = app_server
-            .iter()
-            .position(|token| *token == "--listen")
-            .ok_or(())?;
-        let socket_path = app_server
-            .get(listen_index + 1)
+        }
+        if tokens.len() == 5
+            && tokens[2] == "proxy"
+            && tokens[3] == "--sock"
+            && is_managed_app_server_socket(tokens[4])
+        {
+            continue;
+        }
+        if tokens.len() != 4 || tokens[2] != "--listen" {
+            return Err(());
+        }
+        let socket_path = tokens
+            .get(3)
             .and_then(|value| value.strip_prefix("unix://"))
-            .filter(|value| value.starts_with(APP_SERVER_ROOT))
+            .filter(|value| is_managed_app_server_socket(value))
             .ok_or(())?;
         observed.push(ObservedAppServer {
             pid,
@@ -11851,6 +11861,14 @@ fn parse_app_servers(output: &[u8]) -> Result<Vec<ObservedAppServer>, ()> {
         });
     }
     Ok(observed)
+}
+
+fn is_managed_app_server_socket(path: &str) -> bool {
+    path.strip_prefix(APP_SERVER_ROOT)
+        .and_then(|suffix| suffix.strip_prefix('/'))
+        .is_some_and(|name| {
+            name.ends_with(".sock") && !name.contains('/') && !name.chars().any(char::is_control)
+        })
 }
 
 pub(super) fn digest_file(path: &Path) -> Result<Digest, ()> {
@@ -11948,14 +11966,7 @@ fn recorded_proxy_target_matches(
         && process.process_generation != 0
         && process.pid.is_some_and(|pid| pid != 0)
         && process.primary_container_id == resources.container_ownership.resource_id
-        && process
-            .socket_path
-            .strip_prefix(&format!("{APP_SERVER_ROOT}/"))
-            .is_some_and(|name| {
-                name.ends_with(".sock")
-                    && !name.contains('/')
-                    && !name.chars().any(char::is_control)
-            })
+        && is_managed_app_server_socket(&process.socket_path)
 }
 
 fn normalize_engine_architecture(value: &str) -> Option<&'static str> {
@@ -13070,7 +13081,7 @@ mod tests {
             {
                 self.network_output.clone()
             } else if arguments.iter().any(|argument| argument == "pid,args") {
-                b"  41 /opt/spacesuit/codex app-server --listen unix:///tmp/spacesuit-app-server/app-server-1.sock\n"
+                b"  41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/app-server-1.sock\n"
                     .to_vec()
             } else if arguments.iter().any(|argument| argument == "test")
                 && arguments.iter().any(|argument| argument == "-S")
@@ -15909,7 +15920,7 @@ mod tests {
     #[test]
     fn app_server_inspection_accepts_only_exact_owned_socket_processes() {
         let observed = parse_app_servers(
-            b"  41 /opt/spacesuit/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n  52 sleep infinity\n",
+            b"  41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n  52 sleep infinity\n",
         )
         .unwrap();
         assert_eq!(
@@ -15919,8 +15930,65 @@ mod tests {
                 socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
             }]
         );
-        assert!(parse_app_servers(b"41 codex app-server --listen ws://0.0.0.0:4500\n").is_err());
-        assert!(parse_app_servers(b"41 codex app-server\n").is_err());
+        assert!(
+            parse_app_servers(
+                b"41 /opt/spacesuit/codex-package/bin/codex app-server --listen ws://0.0.0.0:4500\n"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_app_servers(b"41 /opt/spacesuit/codex-package/bin/codex app-server\n").is_err()
+        );
+        assert!(
+            parse_app_servers(
+                b"41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/foreign/app-server.sock\n"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn app_server_inspection_ignores_exact_proxy_processes() {
+        for output in [
+            b"  41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n  52 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n".as_slice(),
+            b"  41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n  52 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n  53 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n".as_slice(),
+        ] {
+            assert_eq!(
+                parse_app_servers(output).unwrap(),
+                vec![ObservedAppServer {
+                    pid: 41,
+                    socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
+                }]
+            );
+        }
+        for output in [
+            b"41 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/foreign/app-server.sock\n".as_slice(),
+            b"41 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server2/abc-1.sock\n".as_slice(),
+            b"41 /tmp/fake/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n".as_slice(),
+            b"41 /bin/sh -c /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n".as_slice(),
+        ] {
+            assert!(parse_app_servers(output).is_err());
+        }
+    }
+
+    #[test]
+    fn app_server_inspection_preserves_additional_listener_conflicts() {
+        assert_eq!(
+            parse_app_servers(
+                b"41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n42 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/other-1.sock\n"
+            )
+            .unwrap(),
+            vec![
+                ObservedAppServer {
+                    pid: 41,
+                    socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
+                },
+                ObservedAppServer {
+                    pid: 42,
+                    socket_path: "/tmp/spacesuit-app-server/other-1.sock".to_owned(),
+                },
+            ]
+        );
     }
 
     #[test]

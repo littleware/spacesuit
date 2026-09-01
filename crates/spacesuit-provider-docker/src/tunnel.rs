@@ -51,6 +51,7 @@ impl Drop for SecretToken {
 pub struct RemoteTunnel {
     endpoint: String,
     token: Arc<SecretToken>,
+    host_workspace: PathBuf,
     shutdown: Arc<AtomicBool>,
     failure: Arc<Mutex<Option<CodexError>>>,
     worker: Option<JoinHandle<()>>,
@@ -100,6 +101,7 @@ impl RemoteTunnel {
         let worker_token = Arc::clone(&token);
         let worker_shutdown = Arc::clone(&shutdown);
         let worker_failure = Arc::clone(&failure);
+        let worker_host_workspace = host_workspace.clone();
         let worker = thread::Builder::new()
             .name("spacesuit-codex-remote".to_owned())
             .spawn(move || {
@@ -108,7 +110,7 @@ impl RemoteTunnel {
                     provider,
                     resources,
                     process,
-                    host_workspace,
+                    worker_host_workspace,
                     worker_token,
                     worker_shutdown,
                 ) && let Ok(mut slot) = worker_failure.lock()
@@ -120,6 +122,7 @@ impl RemoteTunnel {
         Ok(Self {
             endpoint: format!("ws://{address}"),
             token,
+            host_workspace,
             shutdown,
             failure,
             worker: Some(worker),
@@ -149,8 +152,13 @@ impl RemoteTunnel {
         arguments: &ArgumentPassthrough,
     ) -> Result<RemoteClientExit, CodexError> {
         self.check_health()?;
-        let exit =
-            run_native_remote_client(native_client, self.endpoint(), self.auth_token(), arguments)?;
+        let exit = run_native_remote_client(
+            native_client,
+            &self.host_workspace,
+            self.endpoint(),
+            self.auth_token(),
+            arguments,
+        )?;
         self.check_health()?;
         Ok(exit)
     }
@@ -161,6 +169,7 @@ impl RemoteTunnel {
 /// per-project controller process; the bearer token never appears in argv.
 pub fn run_native_remote_client(
     native_client: &Path,
+    host_workspace: &Path,
     endpoint: &str,
     auth_token: &str,
     arguments: &ArgumentPassthrough,
@@ -170,6 +179,11 @@ pub fn run_native_remote_client(
         .map_err(|_| integrity_error("native Codex client is unavailable"))?;
     if !native_client.is_file() {
         return Err(integrity_error("native Codex client is not a regular file"));
+    }
+    if !host_workspace.is_absolute() || !host_workspace.is_dir() {
+        return Err(integrity_error(
+            "native Codex client project directory is unavailable",
+        ));
     }
     validate_remote_endpoint(endpoint)?;
     if auth_token.len() < 32
@@ -192,7 +206,8 @@ pub fn run_native_remote_client(
             "/workspace",
         ])
         .args(arguments.arguments())
-        .env(REMOTE_AUTH_TOKEN_ENV, auth_token);
+        .env(REMOTE_AUTH_TOKEN_ENV, auth_token)
+        .current_dir(host_workspace);
     for name in [
         "PATH",
         "PATHEXT",

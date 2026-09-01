@@ -242,7 +242,7 @@ impl LaunchCommand {
                 request.rebuild,
             )?;
             if let Some(native_client) = &native_client {
-                return native_client.run_with_controller(&controller);
+                return native_client.run_with_controller(&controller, &host_workspace);
             }
             return render_launch_result(
                 controller.resources(),
