@@ -21,8 +21,10 @@ use crate::contract::QuestionAnswer;
 use crate::mission_control::validate_slack_app_home;
 use crate::slack::{
     MISSION_CONTROL_ENVIRONMENT_ACTION_ID, MISSION_CONTROL_INTERRUPT_ACTION_ID,
-    MISSION_CONTROL_MORE_ACTION_ID, MISSION_CONTROL_MORE_ARCHIVE, MISSION_CONTROL_MORE_FORK,
-    MISSION_CONTROL_MORE_MODELS, MISSION_CONTROL_STATUS_ACTION_ID, MISSION_CONTROL_STEER_ACTION_ID,
+    MISSION_CONTROL_LIFECYCLE_ACTION_ID, MISSION_CONTROL_MORE_ACTION_ID,
+    MISSION_CONTROL_MORE_ARCHIVE, MISSION_CONTROL_MORE_FORK, MISSION_CONTROL_MORE_MODELS,
+    MISSION_CONTROL_NAVIGATION_ACTION_ID, MISSION_CONTROL_STATUS_ACTION_ID,
+    MISSION_CONTROL_STEER_ACTION_ID,
 };
 use crate::{
     APP_TOKEN_SCOPES, AcquiredAttachment, ActionSource, ApprovalDecision, AttachmentAcquisition,
@@ -374,6 +376,13 @@ pub struct SlackHubLifecycleDelivery {
     pub provider_thread_id: RadioId,
     pub principal_id: RadioId,
     pub is_new_root: bool,
+    /// App Home interactions are acknowledged before replaceable Web API
+    /// presentation; ordinary message deliveries remain unacknowledged until
+    /// their lifecycle intent is durable in Hub state.
+    pub provider_acknowledged: bool,
+    pub expected_environment_generation: Option<u64>,
+    pub expected_app_server_process_generation: Option<u64>,
+    pub controller_capability_revision: Option<Digest>,
     pub content_digest: Digest,
     pub action: HubLifecycleAction,
     pub environment_id: Option<RadioId>,
@@ -417,6 +426,38 @@ pub struct SlackMissionControlEnvironmentControl {
     pub owner_user_id: RadioId,
     pub chooser_correlation: RadioId,
     pub content_digest: Digest,
+}
+
+/// One App Home environment-lifecycle selection after Socket Mode
+/// authentication and before the Hub resolves its opaque correlation to an
+/// exact current local-launch registration.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SlackMissionControlLifecycleControl {
+    pub delivery_id: RadioId,
+    pub job_id: RadioId,
+    pub provider: crate::ProviderIdentity,
+    pub owner_user_id: RadioId,
+    pub route_correlation: RadioId,
+    pub action: HubLifecycleAction,
+    pub content_digest: Digest,
+}
+
+/// One App Home navigation action after Socket Mode authentication and before
+/// the Hub resolves its opaque correlation against the exact current view.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SlackMissionControlNavigation {
+    pub delivery_id: RadioId,
+    pub request_id: RadioId,
+    pub provider: crate::ProviderIdentity,
+    pub owner_user_id: RadioId,
+    pub route_correlation: RadioId,
+    pub content_digest: Digest,
+}
+
+struct AuthenticatedAppHomeAction<'a> {
+    action: &'a Value,
+    provider: crate::ProviderIdentity,
+    owner_user_id: RadioId,
 }
 
 pub enum SlackMissionControlAgentAction {
@@ -537,6 +578,8 @@ pub enum SlackRouteReceive {
     Delivery(SlackRoutableDelivery),
     AppHomeOpened(SlackAppHomeOpened),
     MissionControlEnvironmentControl(SlackMissionControlEnvironmentControl),
+    MissionControlLifecycleControl(SlackMissionControlLifecycleControl),
+    MissionControlNavigation(SlackMissionControlNavigation),
     MissionControlAgentControl(SlackMissionControlAgentControl),
     PermanentlyRejected(RadioId),
     Idle,
@@ -1922,6 +1965,36 @@ impl SlackConnection {
                     {
                         return Ok(SlackRouteReceive::AppHomeOpened(opened));
                     }
+                    match delivery
+                        .mission_control_navigation_candidate(&self.identity, application_id)
+                    {
+                        Ok(Some(request)) => {
+                            return Ok(SlackRouteReceive::MissionControlNavigation(request));
+                        }
+                        Ok(None) => {}
+                        Err(error) if error.code == RadioErrorCode::Identity => return Err(error),
+                        Err(error) if !error.retryable => {
+                            return Ok(SlackRouteReceive::PermanentlyRejected(
+                                delivery.delivery_id,
+                            ));
+                        }
+                        Err(error) => return Err(error),
+                    }
+                    match delivery
+                        .mission_control_lifecycle_control_candidate(&self.identity, application_id)
+                    {
+                        Ok(Some(request)) => {
+                            return Ok(SlackRouteReceive::MissionControlLifecycleControl(request));
+                        }
+                        Ok(None) => {}
+                        Err(error) if error.code == RadioErrorCode::Identity => return Err(error),
+                        Err(error) if !error.retryable => {
+                            return Ok(SlackRouteReceive::PermanentlyRejected(
+                                delivery.delivery_id,
+                            ));
+                        }
+                        Err(error) => return Err(error),
+                    }
                     match delivery.mission_control_environment_control_candidate(
                         &self.identity,
                         application_id,
@@ -2180,7 +2253,21 @@ impl SlackConnection {
             "views.publish",
             &json!({"user_id": opened.owner_user_id, "view": view}),
         )?;
-        self.socket.acknowledge(&opened.delivery_id)
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn refresh_app_home(
+        &mut self,
+        owner_user_id: &RadioId,
+        view: &Value,
+    ) -> Result<(), RadioError> {
+        validate_slack_app_home(view)?;
+        self.transport.call_bot(
+            "views.publish",
+            &json!({"user_id": owner_user_id, "view": view}),
+        )?;
+        Ok(())
     }
 
     #[cfg(unix)]
@@ -2435,6 +2522,151 @@ impl SlackSocketDelivery {
         }))
     }
 
+    fn authenticated_app_home_action<'a>(
+        &'a self,
+        identity: &SlackAuthIdentity,
+        application_id: &RadioId,
+        expected_action_id: &str,
+    ) -> Result<Option<AuthenticatedAppHomeAction<'a>>, RadioError> {
+        if self.kind != SlackSocketPayloadKind::Interactive
+            || self.payload.get("type").and_then(Value::as_str) != Some("block_actions")
+        {
+            return Ok(None);
+        }
+        let actions = self
+            .payload
+            .get("actions")
+            .and_then(Value::as_array)
+            .ok_or_else(|| malformed_provider("Slack App Home action is malformed"))?;
+        let Some(action_id) = actions
+            .first()
+            .and_then(|action| action.get("action_id"))
+            .and_then(Value::as_str)
+        else {
+            return Ok(None);
+        };
+        if action_id != expected_action_id {
+            return Ok(None);
+        }
+        let (origin_error, identity_error) =
+            if expected_action_id == MISSION_CONTROL_NAVIGATION_ACTION_ID {
+                (
+                    "Slack Mission Control navigation is not from App Home",
+                    "Slack Mission Control navigation changed installation identity",
+                )
+            } else if expected_action_id == MISSION_CONTROL_LIFECYCLE_ACTION_ID {
+                (
+                    "Slack Mission Control lifecycle action is not from App Home",
+                    "Slack Mission Control lifecycle action changed installation identity",
+                )
+            } else if expected_action_id == MISSION_CONTROL_ENVIRONMENT_ACTION_ID {
+                (
+                    "Slack Mission Control environment action is not from App Home",
+                    "Slack Mission Control environment action changed installation identity",
+                )
+            } else {
+                (
+                    "Slack Mission Control agent action is not from App Home",
+                    "Slack Mission Control agent action changed installation identity",
+                )
+            };
+        if actions.len() != 1
+            || self
+                .payload
+                .pointer("/container/type")
+                .and_then(Value::as_str)
+                != Some("view")
+            || self.payload.pointer("/view/type").and_then(Value::as_str) != Some("home")
+        {
+            return Err(malformed_provider(origin_error));
+        }
+        let api_app_id = json_id(&self.payload, "/api_app_id")?;
+        let team_id = json_id(&self.payload, "/team/id")?;
+        if api_app_id != *application_id || team_id != identity.team_id {
+            return Err(provider_error(
+                RadioErrorCode::Identity,
+                false,
+                identity_error,
+            ));
+        }
+        Ok(Some(AuthenticatedAppHomeAction {
+            action: &actions[0],
+            provider: crate::ProviderIdentity::slack(
+                stable_slack_id("installation", &[team_id.as_str(), application_id.as_str()])?,
+                team_id,
+                api_app_id,
+            ),
+            owner_user_id: json_id(&self.payload, "/user/id")?,
+        }))
+    }
+
+    fn mission_control_navigation_candidate(
+        &self,
+        identity: &SlackAuthIdentity,
+        application_id: &RadioId,
+    ) -> Result<Option<SlackMissionControlNavigation>, RadioError> {
+        let Some(authenticated) = self.authenticated_app_home_action(
+            identity,
+            application_id,
+            MISSION_CONTROL_NAVIGATION_ACTION_ID,
+        )?
+        else {
+            return Ok(None);
+        };
+        let AuthenticatedAppHomeAction {
+            action,
+            provider,
+            owner_user_id,
+        } = authenticated;
+        let direct_value = action.get("value").and_then(Value::as_str);
+        let selected_value = action
+            .pointer("/selected_option/value")
+            .and_then(Value::as_str);
+        let correlation = match (direct_value, selected_value) {
+            (Some(value), None) | (None, Some(value))
+                if value.chars().count() <= MAX_SLACK_ACTION_VALUE_CHARACTERS =>
+            {
+                value
+            }
+            _ => {
+                return Err(malformed_provider(
+                    "Slack Mission Control navigation correlation is malformed",
+                ));
+            }
+        };
+        let route_correlation = RadioId::new(correlation.to_owned()).map_err(|_| {
+            malformed_provider("Slack Mission Control navigation correlation is malformed")
+        })?;
+        let action_timestamp = json_id_value(action, "action_ts")?;
+        let content_digest = Digest::of_json(&json!({
+            "kind": "spacesuit-slack-mission-control-navigation-v1",
+            "installationId": &provider.installation_id,
+            "ownerUserId": &owner_user_id,
+            "routeCorrelation": &route_correlation,
+            "actionTimestamp": &action_timestamp,
+        }))
+        .map_err(|_| {
+            malformed_provider("Slack Mission Control navigation cannot be canonicalized")
+        })?;
+        let request_id = stable_slack_id(
+            "mission-control-navigation",
+            &[
+                provider.installation_id.as_str(),
+                owner_user_id.as_str(),
+                route_correlation.as_str(),
+                action_timestamp.as_str(),
+            ],
+        )?;
+        Ok(Some(SlackMissionControlNavigation {
+            delivery_id: self.delivery_id.clone(),
+            request_id,
+            provider,
+            owner_user_id,
+            route_correlation,
+            content_digest,
+        }))
+    }
+
     fn mission_control_agent_control_candidate(
         &self,
         identity: &SlackAuthIdentity,
@@ -2479,34 +2711,16 @@ impl SlackSocketDelivery {
         ) {
             return Ok(None);
         }
-        if actions.len() != 1
-            || self
-                .payload
-                .pointer("/container/type")
-                .and_then(Value::as_str)
-                != Some("view")
-            || self.payload.pointer("/view/type").and_then(Value::as_str) != Some("home")
-        {
-            return Err(malformed_provider(
-                "Slack Mission Control agent action is not from App Home",
-            ));
-        }
-        let api_app_id = json_id(&self.payload, "/api_app_id")?;
-        let team_id = json_id(&self.payload, "/team/id")?;
-        if api_app_id != *application_id || team_id != identity.team_id {
-            return Err(provider_error(
-                RadioErrorCode::Identity,
-                false,
-                "Slack Mission Control agent action changed installation identity",
-            ));
-        }
-        let provider = crate::ProviderIdentity::slack(
-            stable_slack_id("installation", &[team_id.as_str(), application_id.as_str()])?,
-            team_id,
-            api_app_id,
-        );
-        let owner_user_id = json_id(&self.payload, "/user/id")?;
-        let action = &actions[0];
+        let Some(authenticated) =
+            self.authenticated_app_home_action(identity, application_id, action_id)?
+        else {
+            return Ok(None);
+        };
+        let AuthenticatedAppHomeAction {
+            action,
+            provider,
+            owner_user_id,
+        } = authenticated;
         let (route_correlation, normalized_action, normalized_kind) = match action_id {
             MISSION_CONTROL_STEER_ACTION_ID => {
                 let interaction_correlation_ref = action
@@ -2647,59 +2861,97 @@ impl SlackSocketDelivery {
         }))
     }
 
+    fn mission_control_lifecycle_control_candidate(
+        &self,
+        identity: &SlackAuthIdentity,
+        application_id: &RadioId,
+    ) -> Result<Option<SlackMissionControlLifecycleControl>, RadioError> {
+        let Some(authenticated) = self.authenticated_app_home_action(
+            identity,
+            application_id,
+            MISSION_CONTROL_LIFECYCLE_ACTION_ID,
+        )?
+        else {
+            return Ok(None);
+        };
+        let AuthenticatedAppHomeAction {
+            action: slack_action,
+            provider,
+            owner_user_id,
+        } = authenticated;
+        let selected = slack_action
+            .pointer("/selected_option/value")
+            .and_then(Value::as_str)
+            .filter(|value| value.chars().count() <= MAX_SLACK_ACTION_VALUE_CHARACTERS)
+            .ok_or_else(|| {
+                malformed_provider("Slack Mission Control lifecycle selection is malformed")
+            })?;
+        let (operation, correlation) = selected.split_once('|').ok_or_else(|| {
+            malformed_provider("Slack Mission Control lifecycle selection is malformed")
+        })?;
+        let action = match operation {
+            "stop" => HubLifecycleAction::Stop,
+            "restart" => HubLifecycleAction::Restart,
+            _ => {
+                return Err(malformed_provider(
+                    "Slack Mission Control lifecycle operation is unsupported",
+                ));
+            }
+        };
+        let route_correlation = RadioId::new(correlation.to_owned()).map_err(|_| {
+            malformed_provider("Slack Mission Control lifecycle correlation is malformed")
+        })?;
+        let action_timestamp = json_id_value(slack_action, "action_ts")?;
+        let content_digest = Digest::of_json(&json!({
+            "kind": "spacesuit-slack-mission-control-lifecycle-v1",
+            "installationId": &provider.installation_id,
+            "ownerUserId": &owner_user_id,
+            "routeCorrelation": &route_correlation,
+            "action": operation,
+            "actionTimestamp": &action_timestamp,
+        }))
+        .map_err(|_| {
+            malformed_provider("Slack Mission Control lifecycle action cannot be canonicalized")
+        })?;
+        let job_id = stable_slack_id(
+            "mission-control-lifecycle",
+            &[
+                provider.installation_id.as_str(),
+                owner_user_id.as_str(),
+                route_correlation.as_str(),
+                operation,
+                action_timestamp.as_str(),
+            ],
+        )?;
+        Ok(Some(SlackMissionControlLifecycleControl {
+            delivery_id: self.delivery_id.clone(),
+            job_id,
+            provider,
+            owner_user_id,
+            route_correlation,
+            action,
+            content_digest,
+        }))
+    }
+
     fn mission_control_environment_control_candidate(
         &self,
         identity: &SlackAuthIdentity,
         application_id: &RadioId,
     ) -> Result<Option<SlackMissionControlEnvironmentControl>, RadioError> {
-        if self.kind != SlackSocketPayloadKind::Interactive
-            || self.payload.get("type").and_then(Value::as_str) != Some("block_actions")
-        {
-            return Ok(None);
-        }
-        let actions = self
-            .payload
-            .get("actions")
-            .and_then(Value::as_array)
-            .ok_or_else(|| malformed_provider("Slack App Home action is malformed"))?;
-        let Some(action_id) = actions
-            .first()
-            .and_then(|action| action.get("action_id"))
-            .and_then(Value::as_str)
+        let Some(authenticated) = self.authenticated_app_home_action(
+            identity,
+            application_id,
+            MISSION_CONTROL_ENVIRONMENT_ACTION_ID,
+        )?
         else {
             return Ok(None);
         };
-        if action_id != MISSION_CONTROL_ENVIRONMENT_ACTION_ID {
-            return Ok(None);
-        }
-        if actions.len() != 1
-            || self
-                .payload
-                .pointer("/container/type")
-                .and_then(Value::as_str)
-                != Some("view")
-            || self.payload.pointer("/view/type").and_then(Value::as_str) != Some("home")
-        {
-            return Err(malformed_provider(
-                "Slack Mission Control environment action is not from App Home",
-            ));
-        }
-        let api_app_id = json_id(&self.payload, "/api_app_id")?;
-        let team_id = json_id(&self.payload, "/team/id")?;
-        if api_app_id != *application_id || team_id != identity.team_id {
-            return Err(provider_error(
-                RadioErrorCode::Identity,
-                false,
-                "Slack Mission Control environment action changed installation identity",
-            ));
-        }
-        let provider = crate::ProviderIdentity::slack(
-            stable_slack_id("installation", &[team_id.as_str(), application_id.as_str()])?,
-            team_id,
-            api_app_id,
-        );
-        let owner_user_id = json_id(&self.payload, "/user/id")?;
-        let action = &actions[0];
+        let AuthenticatedAppHomeAction {
+            action,
+            provider,
+            owner_user_id,
+        } = authenticated;
         let chooser_correlation = RadioId::new(
             action
                 .pointer("/selected_option/value")
@@ -3186,6 +3438,10 @@ impl SlackSocketDelivery {
             provider_thread_id: candidate.provider_thread_id.clone(),
             principal_id: candidate.owner_user_id.clone(),
             is_new_root: candidate.is_new_root,
+            provider_acknowledged: false,
+            expected_environment_generation: None,
+            expected_app_server_process_generation: None,
+            controller_capability_revision: None,
             content_digest,
             action,
             environment_id,
@@ -4990,7 +5246,10 @@ mod tests {
         ProviderModelOption, ProviderOutboundEnvelope, ProviderQuestionResponseMode,
         ProviderReconciliation, RadioBinding, RadioErrorCode, RadioFence, RadioId, RadioTimestamp,
         SlackMissionControlAgentAction,
-        slack::{MISSION_CONTROL_ENVIRONMENT_ACTION_ID, MISSION_CONTROL_STATUS_ACTION_ID},
+        slack::{
+            MISSION_CONTROL_ENVIRONMENT_ACTION_ID, MISSION_CONTROL_LIFECYCLE_ACTION_ID,
+            MISSION_CONTROL_NAVIGATION_ACTION_ID, MISSION_CONTROL_STATUS_ACTION_ID,
+        },
     };
 
     fn id(value: &str) -> RadioId {
@@ -5510,6 +5769,180 @@ mod tests {
                 .code,
             RadioErrorCode::Identity
         );
+    }
+
+    #[test]
+    fn mission_control_navigation_preserves_only_one_authenticated_opaque_value() {
+        let identity = super::SlackAuthIdentity {
+            team_id: id("T123"),
+            bot_user_id: id("B123"),
+            bot_id: id("BOT123"),
+        };
+        let frame = |team: &str, action: serde_json::Value| {
+            json!({
+                "type": "interactive",
+                "envelope_id": "delivery-mission-navigation",
+                "payload": {
+                    "type": "block_actions",
+                    "api_app_id": "A123",
+                    "team": {"id": team},
+                    "user": {"id": "U123"},
+                    "container": {"type": "view", "view_id": "V123"},
+                    "view": {"type": "home", "id": "V123"},
+                    "actions": [action]
+                }
+            })
+            .to_string()
+        };
+        for action in [
+            json!({
+                "action_id": MISSION_CONTROL_NAVIGATION_ACTION_ID,
+                "action_ts": "1700000004.000009",
+                "value": "mission-navigation-opaque"
+            }),
+            json!({
+                "action_id": MISSION_CONTROL_NAVIGATION_ACTION_ID,
+                "action_ts": "1700000004.000009",
+                "selected_option": {"value": "mission-navigation-opaque"}
+            }),
+        ] {
+            let SlackSocketFrame::Delivery(delivery) =
+                parse_socket_frame(&frame("T123", action)).unwrap()
+            else {
+                panic!("expected a Mission Control navigation delivery");
+            };
+            let request = delivery
+                .mission_control_navigation_candidate(&identity, &id("A123"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(request.route_correlation, id("mission-navigation-opaque"));
+            assert_eq!(request.owner_user_id, id("U123"));
+            assert_eq!(request.provider.tenant_id, id("T123"));
+        }
+
+        let crossed = frame(
+            "T999",
+            json!({
+                "action_id": MISSION_CONTROL_NAVIGATION_ACTION_ID,
+                "action_ts": "1700000004.000009",
+                "value": "mission-navigation-opaque"
+            }),
+        );
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&crossed).unwrap() else {
+            panic!("expected a crossed Mission Control navigation delivery");
+        };
+        assert_eq!(
+            delivery
+                .mission_control_navigation_candidate(&identity, &id("A123"))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Identity
+        );
+
+        let ambiguous = frame(
+            "T123",
+            json!({
+                "action_id": MISSION_CONTROL_NAVIGATION_ACTION_ID,
+                "action_ts": "1700000004.000009",
+                "value": "mission-navigation-opaque",
+                "selected_option": {"value": "mission-navigation-opaque"}
+            }),
+        );
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&ambiguous).unwrap() else {
+            panic!("expected an ambiguous Mission Control navigation delivery");
+        };
+        assert_eq!(
+            delivery
+                .mission_control_navigation_candidate(&identity, &id("A123"))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Malformed
+        );
+    }
+
+    #[test]
+    fn mission_control_lifecycle_selection_is_typed_opaque_and_installation_bound() {
+        let identity = super::SlackAuthIdentity {
+            team_id: id("T123"),
+            bot_user_id: id("B123"),
+            bot_id: id("BOT123"),
+        };
+        let frame = |team: &str, selection: &str| {
+            json!({
+                "type": "interactive",
+                "envelope_id": "delivery-lifecycle-selection",
+                "payload": {
+                    "type": "block_actions",
+                    "api_app_id": "A123",
+                    "team": {"id": team},
+                    "user": {"id": "U123"},
+                    "container": {"type": "view", "view_id": "V123"},
+                    "view": {"type": "home", "id": "V123"},
+                    "actions": [{
+                        "action_id": MISSION_CONTROL_LIFECYCLE_ACTION_ID,
+                        "action_ts": "1700000004.000008",
+                        "selected_option": {"value": selection}
+                    }]
+                }
+            })
+            .to_string()
+        };
+
+        let mut job_ids = Vec::new();
+        for (selection, expected) in [
+            ("stop|mcc.stop-correlation", HubLifecycleAction::Stop),
+            (
+                "restart|mcc.restart-correlation",
+                HubLifecycleAction::Restart,
+            ),
+        ] {
+            let SlackSocketFrame::Delivery(delivery) =
+                parse_socket_frame(&frame("T123", selection)).unwrap()
+            else {
+                panic!("expected a lifecycle selection delivery");
+            };
+            let request = delivery
+                .mission_control_lifecycle_control_candidate(&identity, &id("A123"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(request.action, expected);
+            assert_eq!(
+                request.route_correlation,
+                id(selection.split_once('|').unwrap().1)
+            );
+            assert_eq!(request.owner_user_id, id("U123"));
+            assert_eq!(request.provider.tenant_id, id("T123"));
+            job_ids.push(request.job_id);
+        }
+        assert_ne!(job_ids[0], job_ids[1]);
+
+        let SlackSocketFrame::Delivery(crossed) =
+            parse_socket_frame(&frame("T999", "stop|mcc.stop-correlation")).unwrap()
+        else {
+            panic!("expected a crossed lifecycle selection delivery");
+        };
+        assert_eq!(
+            crossed
+                .mission_control_lifecycle_control_candidate(&identity, &id("A123"))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Identity
+        );
+
+        for malformed in ["stop", "purge|mcc.correlation", "stop|", "stop|mcc.one|two"] {
+            let SlackSocketFrame::Delivery(delivery) =
+                parse_socket_frame(&frame("T123", malformed)).unwrap()
+            else {
+                panic!("expected a malformed lifecycle selection delivery");
+            };
+            assert_eq!(
+                delivery
+                    .mission_control_lifecycle_control_candidate(&identity, &id("A123"))
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Malformed
+            );
+        }
     }
 
     #[test]

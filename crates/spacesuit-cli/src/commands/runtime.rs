@@ -56,6 +56,7 @@ use spacesuit_core::{
         prepare_git_context_checkout, prepare_projection_set_with_git_contexts_and_manager,
         projection_target_claims, resolve_declared_forward_secret, resolve_declared_ssh_material,
     },
+    runtime_control::{RuntimeControllerOutcome, RuntimeControllerReceipt},
     workspace::{GitRemoteKind, prepare_workspace},
 };
 use spacesuit_provider_docker::{
@@ -121,6 +122,8 @@ pub(crate) struct DockerOperationRecord {
     environment_instance_id: EnvironmentInstanceId,
     #[serde(default = "initial_environment_generation")]
     environment_generation: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_server_process_generation: Option<u64>,
     configuration_digest: Digest,
     plan_fingerprint: Digest,
     target: DockerTarget,
@@ -145,6 +148,7 @@ impl DockerOperationRecord {
             contract_version: "1.0.0".to_owned(),
             environment_instance_id,
             environment_generation,
+            app_server_process_generation: None,
             configuration_digest,
             plan_fingerprint,
             target,
@@ -159,6 +163,7 @@ impl DockerOperationRecord {
     fn validate(&self) -> Result<(), HostControlError> {
         if self.contract_version != "1.0.0"
             || self.environment_generation == 0
+            || self.app_server_process_generation == Some(0)
             || self.environment_instance_id != self.resources.environment_instance_id
             || self.target.fingerprint() != &self.resources.target_fingerprint
             || self.resources.owner_id != self.resources.container_ownership.owner_id
@@ -192,6 +197,11 @@ impl DockerOperationRecord {
     #[must_use]
     pub(crate) const fn environment_generation(&self) -> u64 {
         self.environment_generation
+    }
+
+    #[must_use]
+    pub(crate) const fn app_server_process_generation(&self) -> Option<u64> {
+        self.app_server_process_generation
     }
 
     #[must_use]
@@ -246,6 +256,24 @@ impl DockerOperationRecord {
     #[must_use]
     pub(crate) fn codex_runtime(&self) -> Option<&CodexRuntimeIdentity> {
         self.codex_runtime.as_ref()
+    }
+
+    fn set_runtime_generations(
+        &mut self,
+        environment_generation: u64,
+        app_server_process_generation: u64,
+    ) -> Result<(), HostControlError> {
+        if environment_generation < self.environment_generation
+            || app_server_process_generation == 0
+            || self
+                .app_server_process_generation
+                .is_some_and(|current| app_server_process_generation < current)
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        self.environment_generation = environment_generation;
+        self.app_server_process_generation = Some(app_server_process_generation);
+        self.validate()
     }
 }
 
@@ -913,8 +941,64 @@ impl ActiveDockerEnvironment {
     }
 
     #[must_use]
+    pub const fn app_server_process_generation(&self) -> Option<u64> {
+        self.operation_record.app_server_process_generation()
+    }
+
+    #[must_use]
     pub fn plan_fingerprint(&self) -> &Digest {
         self.operation_record.plan_fingerprint()
+    }
+
+    /// Reconcile local launch state with one exact Controller observation
+    /// produced after a retained remote restart. The Controller has already
+    /// re-observed provider ownership and the app-server identity; local state
+    /// may only move forward to that same registered generation.
+    pub fn reconcile_runtime_controller_observation(
+        &mut self,
+        receipt: &RuntimeControllerReceipt,
+    ) -> Result<Option<u64>, CommandError> {
+        receipt.validate()?;
+        if receipt.outcome == RuntimeControllerOutcome::Failed
+            && receipt.error_code
+                == Some(spacesuit_core::runtime_control::RuntimeControllerErrorCode::Registration)
+        {
+            return Ok(None);
+        }
+        let ownership_fingerprint = Digest::of_json(
+            &serde_json::to_value(&self.resources.container_ownership)
+                .map_err(|_| HostControlError::provider_contract_mismatch())?,
+        )?;
+        let environment_generation = receipt
+            .environment_generation
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        let app_server_process_generation = receipt
+            .app_server_process_generation
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        if receipt.outcome != RuntimeControllerOutcome::Observed
+            || receipt.project_id.as_ref() != Some(&self.resources.owner_id)
+            || receipt.environment_id != self.resources.environment_id
+            || receipt.running != Some(true)
+            || receipt.retained_workspace != Some(true)
+            || receipt.retained_codex_home != Some(true)
+            || receipt.ownership_fingerprint.as_ref() != Some(&ownership_fingerprint)
+        {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        let changed = self.operation_record.environment_generation != environment_generation
+            || self.operation_record.app_server_process_generation
+                != Some(app_server_process_generation);
+        self.operation_record
+            .set_runtime_generations(environment_generation, app_server_process_generation)?;
+        if changed {
+            persist_docker_operation_state(
+                &self.store,
+                &mut self.state,
+                &self.operation_record,
+                LifecycleState::Ready,
+            )?;
+        }
+        Ok(Some(app_server_process_generation))
     }
 
     fn inspect_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
@@ -1117,8 +1201,26 @@ impl ActiveDockerEnvironment {
         &mut self,
         runtime_digest: Digest,
     ) -> Result<AppServerProcess, CommandError> {
+        self.start_app_server_with_generation(runtime_digest, None)
+    }
+
+    pub fn start_app_server_with_generation(
+        &mut self,
+        runtime_digest: Digest,
+        reconciled_generation: Option<u64>,
+    ) -> Result<AppServerProcess, CommandError> {
         let instance_id = Id::new(format!("app-server-{}", self.resources.environment_id))?;
-        let known_generation = successful_app_server_generation(&self.journal);
+        if reconciled_generation == Some(0) {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        let known_generation = [
+            successful_app_server_generation(&self.journal),
+            self.operation_record.app_server_process_generation(),
+            reconciled_generation,
+        ]
+        .into_iter()
+        .flatten()
+        .max();
         let inspected_generation = known_generation.unwrap_or(1);
         let inspection = AppServerRequest::new(
             self.resources.clone(),
@@ -1145,7 +1247,11 @@ impl ActiveDockerEnvironment {
             _ => return Err(HostControlError::provider_contract_mismatch().into()),
         };
         if inspected.running {
+            self.record_app_server_process(&inspected)?;
             return Ok(inspected);
+        }
+        if reconciled_generation.is_some() {
+            return Err(HostControlError::provider_contract_mismatch().into());
         }
 
         let generation = match known_generation {
@@ -1175,9 +1281,42 @@ impl ActiveDockerEnvironment {
             DockerFoundationRequest::StartAppServer(request),
         )?;
         match response.payload {
-            DockerFoundationResponse::AppServer(process) => Ok(process),
+            DockerFoundationResponse::AppServer(process) => {
+                self.record_app_server_process(&process)?;
+                Ok(process)
+            }
             _ => Err(HostControlError::provider_contract_mismatch().into()),
         }
+    }
+
+    fn record_app_server_process(
+        &mut self,
+        process: &AppServerProcess,
+    ) -> Result<(), CommandError> {
+        if !process.running
+            || process.process_generation == 0
+            || process.primary_container_id != self.resources.container_ownership.resource_id
+            || process.app_server_instance_id
+                != Id::new(format!("app-server-{}", self.resources.environment_id))?
+            || self
+                .operation_record
+                .app_server_process_generation()
+                .is_some_and(|current| process.process_generation < current)
+        {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        if self.operation_record.app_server_process_generation() != Some(process.process_generation)
+        {
+            self.operation_record.app_server_process_generation = Some(process.process_generation);
+            self.operation_record.validate()?;
+            persist_docker_operation_state(
+                &self.store,
+                &mut self.state,
+                &self.operation_record,
+                LifecycleState::Ready,
+            )?;
+        }
+        Ok(())
     }
 
     pub fn start_desktop_ssh(
@@ -1259,6 +1398,24 @@ pub(crate) fn activate_persistent_for_project_instance_with_configuration(
     )
 }
 
+pub(crate) fn validate_activation_configuration(
+    configuration: &ConfigurationDocument,
+    rebuild: bool,
+) -> Result<(), CommandError> {
+    if rebuild && !configuration.compose_build_enabled() {
+        return Err(
+            HostControlError::invalid("--rebuild requires container.compose_build: true").into(),
+        );
+    }
+    if configuration.network_control_enabled() && configuration.host_engine_access() == "raw" {
+        return Err(HostControlError::invalid(
+            "strong network control cannot coexist with a raw host engine endpoint; select host engine deny or the private engine",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 fn activate_for_project_with_configuration(
     project_root: &Path,
     configuration: ConfigurationDocument,
@@ -1266,20 +1423,10 @@ fn activate_for_project_with_configuration(
     rebuild: bool,
     private_control_ingress: Option<PrivateControlIngress>,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
+    validate_activation_configuration(&configuration, rebuild)?;
     let strong_network_control = configuration.network_control_enabled();
     let codex_auto_update = configuration.codex_auto_update_enabled();
     let compose_build = configuration.compose_build_enabled();
-    if rebuild && !compose_build {
-        return Err(
-            HostControlError::invalid("--rebuild requires container.compose_build: true").into(),
-        );
-    }
-    if strong_network_control && configuration.host_engine_access() == "raw" {
-        return Err(HostControlError::invalid(
-            "strong network control cannot coexist with a raw host engine endpoint; select host engine deny or the private engine",
-        )
-        .into());
-    }
     let target = selected_target(&configuration)?;
     let runtime_security = configured_runtime_security(&configuration, &target)?;
     let private_engine_plan = configured_private_engine_plan(&configuration)?;
@@ -1620,6 +1767,12 @@ fn activate_for_project_with_configuration(
                 && record.resources.image.digest() == resources.image.digest()
         })
         .and_then(|record| record.codex_runtime.clone());
+    let prior_app_server_process_generation = prior_operation_record
+        .as_ref()
+        .filter(|record| {
+            record.target == target && compute_instance_was_reused(&record.resources, &resources)
+        })
+        .and_then(DockerOperationRecord::app_server_process_generation);
     let prior_codex_compatibility = prior_state
         .as_ref()
         .and_then(|state| state.codex.clone())
@@ -1639,6 +1792,9 @@ fn activate_for_project_with_configuration(
         resources.clone(),
         prior_authentication_source_version,
     )?;
+    if let Some(generation) = prior_app_server_process_generation {
+        operation_record.set_runtime_generations(environment_generation, generation)?;
+    }
     if let Some(runtime) = prior_codex_runtime {
         operation_record.set_codex_runtime(runtime)?;
     }
@@ -3266,4 +3422,38 @@ network:
         };
         assert!(fetch_git_context(&declaration, &remote, Some(&rejected)).is_err());
     }
+}
+
+#[test]
+fn activation_preflight_rejects_raw_host_engine_only_in_strong_mode() {
+    let configuration = |network_mode: &str, host_engine: &str| {
+        ConfigurationDocument::from_yaml_bytes(
+            format!(
+                r#"
+schema_version: "1"
+project:
+  name: activation-preflight
+workspace:
+  mode: local-only
+container:
+  engine:
+    host: {host_engine}
+network:
+  mode: {network_mode}
+"#,
+            )
+            .as_bytes(),
+        )
+        .unwrap()
+    };
+
+    assert!(
+        validate_activation_configuration(&configuration("default-deny", "raw"), false,).is_err()
+    );
+    assert!(
+        validate_activation_configuration(&configuration("default-allow", "raw"), false,).is_ok()
+    );
+    assert!(
+        validate_activation_configuration(&configuration("default-deny", "deny"), false,).is_ok()
+    );
 }

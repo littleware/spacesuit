@@ -1341,6 +1341,7 @@ impl<D: CodexDriverPort> RadioController<D> {
         let mut command_complete = false;
         let mut terminal = false;
         let mut result_publication_failed = false;
+        let mut output_stable_seed = None;
         match &event.event {
             DriverEvent::Accepted { turn } => {
                 accepted = true;
@@ -1402,6 +1403,20 @@ impl<D: CodexDriverPort> RadioController<D> {
                     event.content_digest.clone(),
                     observed_at,
                 )?;
+            }
+            DriverEvent::GoalBlocked {
+                target,
+                goal_updated_at,
+            } => {
+                self.ensure_active_target(target)?;
+                output_stable_seed = Some(format!("goal-blocked-v1:{}", goal_updated_at.as_str()));
+                output = Some((
+                    OutboundPresentation::Status {
+                        text: bounded("Codex reported that the goal is blocked.")?,
+                    },
+                    NotificationHint::Attention,
+                    "goal-blocked",
+                ));
             }
             DriverEvent::InnerApprovalRequest {
                 target,
@@ -1731,14 +1746,18 @@ impl<D: CodexDriverPort> RadioController<D> {
             self.release_ingress(&command_job.job_id)?;
         }
         let mut outbound = match output {
-            Some((presentation, notification, kind)) => Ok(vec![self.stage_job_presentation(
-                &command_job,
-                Some(event.command_id.clone()),
-                presentation,
-                notification,
-                observed_at,
-                &format!("{kind}:{}", event.content_digest.as_str()),
-            )?]),
+            Some((presentation, notification, kind)) => {
+                let stable_seed = output_stable_seed
+                    .unwrap_or_else(|| format!("{kind}:{}", event.content_digest.as_str()));
+                Ok(vec![self.stage_job_presentation(
+                    &command_job,
+                    Some(event.command_id.clone()),
+                    presentation,
+                    notification,
+                    observed_at,
+                    &stable_seed,
+                )?])
+            }
             None => Ok(Vec::new()),
         }?;
         if result_publication_failed {
@@ -4014,6 +4033,134 @@ mod tests {
                 ..
             }] if text.as_str() == "done"
         ));
+    }
+
+    #[test]
+    fn blocked_goal_attention_keeps_the_job_active_and_coalesces_by_revision() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::active(),
+        )
+        .unwrap();
+        controller.ingest(ingress(&binding), timestamp()).unwrap();
+        controller.pump(timestamp()).unwrap();
+
+        let job = controller.core().job(&id("job-1")).unwrap().clone();
+        let command_id = job.command_id.unwrap();
+        let thread_ref = opaque("codex-thread-reference-0001");
+        let target = TurnTarget::new(opaque("codex-turn-reference-00001"), 1).unwrap();
+        let route = controller.driver.route.clone();
+        let first_revision = RadioTimestamp::new("2026-08-23T18:00:01Z").unwrap();
+        controller.driver.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                command_id.clone(),
+                1,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::GoalBlocked {
+                    target: target.clone(),
+                    goal_updated_at: first_revision.clone(),
+                },
+                first_revision.clone(),
+            )
+            .unwrap(),
+        );
+
+        let first = controller.pump(first_revision.clone()).unwrap();
+        assert!(matches!(
+            &first[..],
+            [ProviderOutboundEnvelope {
+                presentation: OutboundPresentation::Status { text },
+                notification_hint: NotificationHint::Attention,
+                ..
+            }] if text.as_str() == "Codex reported that the goal is blocked."
+        ));
+        assert_eq!(
+            controller.core().job(&id("job-1")).unwrap().state,
+            JobState::Running
+        );
+        assert!(controller.core().active_turn().is_some());
+        let first_presentation_id = first[0].presentation_id.clone();
+        controller
+            .record_delivery(
+                &ProviderDeliveryReceipt::new(
+                    first[0].presentation_id.clone(),
+                    first[0].job_id.clone(),
+                    first[0].command_id.clone(),
+                    DeliveryState::Delivered,
+                    Some(id("provider-blocked-1")),
+                    first_revision,
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        let replayed_at = RadioTimestamp::new("2026-08-23T18:00:02Z").unwrap();
+        controller.driver.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                command_id.clone(),
+                2,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::GoalBlocked {
+                    target: target.clone(),
+                    goal_updated_at: RadioTimestamp::new("2026-08-23T18:00:01Z").unwrap(),
+                },
+                replayed_at.clone(),
+            )
+            .unwrap(),
+        );
+        let replay = controller.pump(replayed_at.clone()).unwrap();
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay[0].presentation_id, first_presentation_id);
+        controller
+            .record_delivery(
+                &ProviderDeliveryReceipt::new(
+                    replay[0].presentation_id.clone(),
+                    replay[0].job_id.clone(),
+                    replay[0].command_id.clone(),
+                    DeliveryState::Delivered,
+                    Some(id("provider-blocked-replay")),
+                    replayed_at,
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        let later_revision = RadioTimestamp::new("2026-08-23T18:00:03Z").unwrap();
+        controller.driver.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                command_id,
+                3,
+                &route,
+                thread_ref,
+                1,
+                DriverEvent::GoalBlocked {
+                    target,
+                    goal_updated_at: later_revision.clone(),
+                },
+                later_revision.clone(),
+            )
+            .unwrap(),
+        );
+        let later = controller.pump(later_revision).unwrap();
+        assert_eq!(later.len(), 1);
+        assert_ne!(later[0].presentation_id, first_presentation_id);
+        assert_eq!(
+            controller.core().job(&id("job-1")).unwrap().state,
+            JobState::Running
+        );
+        assert!(controller.core().active_turn().is_some());
     }
 
     #[test]

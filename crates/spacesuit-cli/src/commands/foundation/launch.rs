@@ -226,6 +226,7 @@ impl LaunchCommand {
     pub fn run(self) -> Result<(), CommandError> {
         let request = self.normalize();
         let prepared = prepare_project(&request.project_root, &request.overrides)?;
+        runtime::validate_activation_configuration(&prepared.configuration, request.rebuild)?;
         let host_workspace = prepared.canonical_root.clone();
         let statusline = prepared.configuration.codex_statusline();
         let native_client = request
@@ -366,7 +367,15 @@ pub(crate) fn activate_prepared_project(
         private_control_ingress,
     )?;
     let runtime = active.activate_codex_runtime()?;
-    let process = active.start_app_server(runtime.runtime_digest.clone())?;
+    let remote_reconciliation = if radio_configuration.is_some() {
+        radio::reconcile_remote_lifecycle(&project, &mut active)?
+    } else {
+        radio::RemoteLifecycleReconciliation::default()
+    };
+    let process = active.start_app_server_with_generation(
+        runtime.runtime_digest.clone(),
+        remote_reconciliation.app_server_process_generation,
+    )?;
     let identity = desktop_ssh::prepare_identity(
         &project,
         active.environment_instance_id(),
@@ -383,10 +392,14 @@ pub(crate) fn activate_prepared_project(
         (Some(_), Some(error)) => {
             RadioPreparation::Unavailable(RadioLaunchStatus::unavailable(Some(&error)))
         }
+        (Some(_), None) if remote_reconciliation.radio_route_unavailable => {
+            RadioPreparation::Unavailable(RadioLaunchStatus::unavailable(None))
+        }
         (Some(configuration), None) => match radio::prepare_environment_credential(
             configuration,
             &active.resources.environment_id,
             active.environment_generation(),
+            remote_reconciliation.retained_credential_ref.as_ref(),
         ) {
             Ok(Some(credential)) => RadioPreparation::Ready(credential),
             Ok(None) => RadioPreparation::Unavailable(RadioLaunchStatus::unavailable(None)),

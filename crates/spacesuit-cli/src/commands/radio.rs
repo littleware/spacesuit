@@ -11,7 +11,10 @@ use spacesuit_core::{
         SupervisionLimits,
     },
     runtime_control::{
-        RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeControllerQuota,
+        RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile,
+        RuntimeControllerControlRequest, RuntimeControllerControlResponse,
+        RuntimeControllerOperation, RuntimeControllerOutcome, RuntimeControllerQuota,
+        RuntimeControllerRequest,
     },
 };
 use spacesuit_provider_docker::{
@@ -118,8 +121,8 @@ struct RegisterProviderCommand {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 enum NotificationPolicyArgument {
     Off,
-    #[default]
     NeedsAttention,
+    #[default]
     NeedsAttentionAndCompletion,
 }
 
@@ -184,6 +187,22 @@ pub(crate) struct RadioEnvironmentCredential {
     pub public_key: Vec<u8>,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct RemoteLifecycleReconciliation {
+    pub app_server_process_generation: Option<u64>,
+    pub retained_credential_ref: Option<RadioId>,
+    pub radio_route_unavailable: bool,
+}
+
+struct RetainedLifecycleRouteExpectation {
+    project_id: RadioId,
+    environment_id: RadioId,
+    maximum_environment_generation: u64,
+    maximum_process_generation: Option<u64>,
+    container_host: RadioId,
+    resource_set_fingerprint: Digest,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RemoteLifecycleRegistration {
     Disabled,
@@ -218,7 +237,7 @@ fn remote_lifecycle(command: RemoteLifecycleCommand) -> Result<(), CommandError>
         }
         RemoteLifecycleAction::Disable => {
             system.stop_runtime_controller()?;
-            println!("Remote lifecycle is disabled; the Runtime Controller is stopped.");
+            println!("Remote lifecycle is disabled; the Runtime Controller is removed.");
         }
         RemoteLifecycleAction::Status => match system.runtime_controller_status()? {
             DockerRadioHubStatus::Absent => println!("Runtime Controller is absent."),
@@ -261,10 +280,150 @@ pub(crate) fn ensure_hub_for_launch() -> Result<(), CommandError> {
     Ok(())
 }
 
+/// Reconcile the native launcher's local generation after one retained remote
+/// restart. Observation adds no lifecycle authority and is accepted only from
+/// the exact locally enabled Controller registration. The existing Hub
+/// credential remains bound to that retained environment independently of
+/// current Controller health.
+pub(crate) fn reconcile_remote_lifecycle(
+    project_id: &str,
+    active: &mut runtime::ActiveDockerEnvironment,
+) -> Result<RemoteLifecycleReconciliation, CommandError> {
+    let system = radio_system()?;
+    let project_id = RadioId::new(project_id.to_owned())?;
+    let environment_id = RadioId::new(active.resources.environment_id.as_str().to_owned())?;
+    let route_state = match (
+        existing_environment_route(&system, &environment_id),
+        existing_lifecycle_profile(&system, &project_id, &environment_id),
+    ) {
+        (Ok(route), Ok(profile)) => Some((route, profile)),
+        _ => None,
+    };
+    let radio_route_unavailable = route_state.is_none();
+
+    let mut observed_process_generation = None;
+    if matches!(
+        system.runtime_controller_status(),
+        Ok(DockerRadioHubStatus::Healthy)
+    ) {
+        let identity = Digest::of_json(&json!({
+            "kind": "local-launch-runtime-observation",
+            "runtimeId": LOCAL_RUNTIME_ID,
+            "environmentId": active.resources.environment_id,
+        }))?;
+        let request = RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: RuntimeControllerOperation::ObserveEnvironment,
+            runtime_id: Id::new(LOCAL_RUNTIME_ID)?,
+            project_id: None,
+            environment_id: active.resources.environment_id.clone(),
+            profile_generation: None,
+            expected_environment_generation: None,
+            idempotency_key: Id::new(format!(
+                "local-observe-{}",
+                &identity.as_str().trim_start_matches("sha256:")[..24]
+            ))?,
+            retain_state: None,
+        };
+        let control = RuntimeControllerControlRequest::Runtime {
+            request: Box::new(request.clone()),
+        };
+        if let Ok(RuntimeControllerControlResponse::Runtime { receipt }) =
+            system.controller_request(&control)
+        {
+            let receipt = *receipt;
+            if receipt.validate_for_request(&request).is_ok()
+                && receipt.outcome == RuntimeControllerOutcome::Observed
+            {
+                observed_process_generation = active
+                    .reconcile_runtime_controller_observation(&receipt)
+                    .ok()
+                    .flatten();
+            }
+        }
+    }
+
+    let retained_credential_ref = match route_state {
+        Some((route, profile)) => {
+            let container_host = RadioId::new(active.resources.container_name.clone())?;
+            let resource_set_fingerprint =
+                DockerRuntimeRealization::fingerprint_imported_resources(&active.resources)?;
+            let expectation = RetainedLifecycleRouteExpectation {
+                project_id: project_id.clone(),
+                environment_id: environment_id.clone(),
+                maximum_environment_generation: active.environment_generation(),
+                maximum_process_generation: observed_process_generation
+                    .or(active.app_server_process_generation()),
+                container_host,
+                resource_set_fingerprint,
+            };
+            match retained_lifecycle_credential(&expectation, route.as_ref(), profile.as_ref()) {
+                Ok(credential_ref) => credential_ref,
+                Err(_) => {
+                    return Ok(RemoteLifecycleReconciliation {
+                        app_server_process_generation: observed_process_generation,
+                        retained_credential_ref: None,
+                        radio_route_unavailable: true,
+                    });
+                }
+            }
+        }
+        None => None,
+    };
+    Ok(RemoteLifecycleReconciliation {
+        app_server_process_generation: observed_process_generation,
+        retained_credential_ref,
+        radio_route_unavailable,
+    })
+}
+
+fn retained_lifecycle_credential(
+    expected: &RetainedLifecycleRouteExpectation,
+    route: Option<&HubEnvironmentRoute>,
+    profile: Option<&HubLifecycleProfile>,
+) -> Result<Option<RadioId>, RadioError> {
+    let (Some(route), Some(profile)) = (route, profile) else {
+        if route.is_none() && profile.is_some() {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                "a retained lifecycle profile has no matching environment route",
+            ));
+        }
+        return Ok(None);
+    };
+    let runtime_id = RadioId::new(LOCAL_RUNTIME_ID)?;
+    let app_server_instance_id = RadioId::new(format!("app-server-{}", expected.environment_id))?;
+    let valid = route.project_id == expected.project_id
+        && route.environment_id == expected.environment_id
+        && route.route_generation > 0
+        && route.environment_generation > 0
+        && route.environment_generation <= expected.maximum_environment_generation
+        && route.app_server_instance_id == app_server_instance_id
+        && route.app_server_process_generation > 0
+        && expected
+            .maximum_process_generation
+            .is_some_and(|maximum| route.app_server_process_generation <= maximum)
+        && route.session.host == expected.container_host
+        && profile.project_id == expected.project_id
+        && profile.runtime_id == runtime_id
+        && profile.profile_generation > 0
+        && profile.environment_id == expected.environment_id
+        && profile.resource_set_fingerprint == expected.resource_set_fingerprint
+        && profile.environment_credential_ref == route.session.credential_ref;
+    if !valid {
+        return Err(radio_error(
+            RadioErrorCode::Conflict,
+            "the retained lifecycle route does not match the active environment",
+        ));
+    }
+    Ok(Some(route.session.credential_ref.clone()))
+}
+
 pub(crate) fn prepare_environment_credential(
     configuration: &ConfigurationDocument,
     environment_id: &Id,
     environment_generation: u64,
+    retained_credential_ref: Option<&RadioId>,
 ) -> Result<Option<RadioEnvironmentCredential>, CommandError> {
     if !configuration.radio_enabled() {
         return Ok(None);
@@ -286,7 +445,12 @@ pub(crate) fn prepare_environment_credential(
         install_credentials_and_enable(&system, configuration)?;
     }
 
-    let credential_ref = environment_credential_ref(environment_id, environment_generation)?;
+    let credential_ref = retained_credential_ref
+        .cloned()
+        .unwrap_or(environment_credential_ref(
+            environment_id,
+            environment_generation,
+        )?);
     let body = json!({ "credentialRef": &credential_ref });
     let response = admin_json(&system, ["ensure-environment-credential"], Some(&body))?;
     let Some(HubAdminResult::EnvironmentCredential {
@@ -305,6 +469,32 @@ pub(crate) fn prepare_environment_credential(
     }))
 }
 
+fn existing_environment_route(
+    system: &DockerRadioSystem,
+    environment_id: &RadioId,
+) -> Result<Option<HubEnvironmentRoute>, CommandError> {
+    let query = json!({ "environmentId": environment_id });
+    match admin_json(system, ["get-environment"], Some(&query))?.result {
+        Some(HubAdminResult::EnvironmentRoute { route }) => Ok(route.map(|route| *route)),
+        _ => Err(HostControlError::backend_failure(false).into()),
+    }
+}
+
+fn existing_lifecycle_profile(
+    system: &DockerRadioSystem,
+    project_id: &RadioId,
+    environment_id: &RadioId,
+) -> Result<Option<HubLifecycleProfile>, CommandError> {
+    let query = json!({
+        "projectId": project_id,
+        "environmentId": environment_id,
+    });
+    match admin_json(system, ["get-lifecycle-profile"], Some(&query))?.result {
+        Some(HubAdminResult::LifecycleProfile { profile }) => Ok(profile.map(|profile| *profile)),
+        _ => Err(HostControlError::backend_failure(false).into()),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn register_environment(
     credential: &RadioEnvironmentCredential,
@@ -320,11 +510,7 @@ pub(crate) fn register_environment(
     let system = radio_system()?;
     let project_id = RadioId::new(project_id.to_owned())?;
     let environment_id = RadioId::new(environment_id.as_str().to_owned())?;
-    let query = json!({ "environmentId": &environment_id });
-    let existing = match admin_json(&system, ["get-environment"], Some(&query))?.result {
-        Some(HubAdminResult::EnvironmentRoute { route }) => route.map(|route| *route),
-        _ => return Err(HostControlError::backend_failure(false).into()),
-    };
+    let existing = existing_environment_route(&system, &environment_id)?;
     if existing
         .as_ref()
         .is_some_and(|route| route.project_id != project_id)
@@ -855,13 +1041,25 @@ mod tests {
         configuration::Digest, host_control::Id, runtime_control::RuntimeControllerQuota,
     };
     use spacesuit_provider_docker::DockerControllerAdminResponse;
-    use spacesuit_radio::{RadioErrorCode, RadioId};
+    use spacesuit_radio::{
+        DriverArchitecture, HubEnvironmentRoute, HubEnvironmentSessionRoute, HubLifecycleProfile,
+        RadioErrorCode, RadioId, accepted_driver_compatibility,
+    };
 
     use super::{
-        environment_credential_ref, next_lifecycle_profile,
+        NotificationPolicyArgument, RetainedLifecycleRouteExpectation, environment_credential_ref,
+        next_lifecycle_profile, retained_lifecycle_credential,
         validated_runtime_controller_project_quota,
     };
     use crate::commands::Cli;
+
+    #[test]
+    fn project_registration_defaults_to_attention_and_completion_notifications() {
+        assert_eq!(
+            NotificationPolicyArgument::default(),
+            NotificationPolicyArgument::NeedsAttentionAndCompletion
+        );
+    }
 
     #[test]
     fn one_shot_hub_actions_parse() {
@@ -952,6 +1150,90 @@ mod tests {
         assert_eq!(first, same);
         assert_ne!(first, replacement);
         assert!(environment_credential_ref(&environment, 0).is_err());
+    }
+
+    fn retained_route_fixture() -> (HubEnvironmentRoute, HubLifecycleProfile) {
+        let project_id = RadioId::new("project-1").unwrap();
+        let environment_id = RadioId::new("environment-1").unwrap();
+        let credential_ref = RadioId::new("credential-1").unwrap();
+        let plan_fingerprint = Digest::of_text("retained-plan");
+        let resource_set_fingerprint = Digest::of_text("retained-resources");
+        let route = HubEnvironmentRoute {
+            project_id: project_id.clone(),
+            environment_id: environment_id.clone(),
+            route_generation: 1,
+            environment_generation: 1,
+            app_server_instance_id: RadioId::new("app-server-environment-1").unwrap(),
+            app_server_process_generation: 1,
+            plan_fingerprint: plan_fingerprint.clone(),
+            driver_compatibility: accepted_driver_compatibility(
+                "0.151.0",
+                &Digest::of_text("runtime"),
+                DriverArchitecture::LinuxAmd64,
+            )
+            .unwrap(),
+            session: HubEnvironmentSessionRoute {
+                host: RadioId::new("environment-container").unwrap(),
+                port: 2222,
+                user: RadioId::new("developer").unwrap(),
+                credential_ref: credential_ref.clone(),
+            },
+        };
+        let profile = HubLifecycleProfile {
+            project_id,
+            runtime_id: RadioId::new("local-runtime").unwrap(),
+            profile_id: RadioId::new("profile-1").unwrap(),
+            profile_generation: 2,
+            environment_id,
+            plan_fingerprint,
+            resource_set_fingerprint,
+            environment_credential_ref: credential_ref,
+        };
+        (route, profile)
+    }
+
+    fn retained_route_expectation() -> RetainedLifecycleRouteExpectation {
+        RetainedLifecycleRouteExpectation {
+            project_id: RadioId::new("project-1").unwrap(),
+            environment_id: RadioId::new("environment-1").unwrap(),
+            maximum_environment_generation: 2,
+            maximum_process_generation: Some(2),
+            container_host: RadioId::new("environment-container").unwrap(),
+            resource_set_fingerprint: Digest::of_text("retained-resources"),
+        }
+    }
+
+    #[test]
+    fn retained_lifecycle_route_accepts_a_stale_generation_for_repair() {
+        let (mut route, profile) = retained_route_fixture();
+        route.plan_fingerprint = Digest::of_text("newer-local-plan");
+        let credential = retained_lifecycle_credential(
+            &retained_route_expectation(),
+            Some(&route),
+            Some(&profile),
+        )
+        .unwrap();
+
+        assert_eq!(credential, Some(RadioId::new("credential-1").unwrap()));
+    }
+
+    #[test]
+    fn retained_lifecycle_route_rejects_crossed_or_ahead_state() {
+        let (route, profile) = retained_route_fixture();
+        let expectation = retained_route_expectation();
+
+        let mut ahead = route.clone();
+        ahead.environment_generation = 3;
+        assert!(
+            retained_lifecycle_credential(&expectation, Some(&ahead), Some(&profile),).is_err()
+        );
+
+        let mut crossed = route;
+        crossed.project_id = RadioId::new("other-project").unwrap();
+        assert!(
+            retained_lifecycle_credential(&expectation, Some(&crossed), Some(&profile),).is_err()
+        );
+        assert!(retained_lifecycle_credential(&expectation, None, Some(&profile),).is_err());
     }
 
     #[test]

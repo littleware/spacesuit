@@ -9,10 +9,11 @@ use crate::{
 };
 
 use super::{
-    RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeControllerError,
-    RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerOutcome,
-    RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRequest,
-    RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
+    RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure,
+    RuntimeControllerCapabilitySnapshot, RuntimeControllerEnvironmentCapability,
+    RuntimeControllerError, RuntimeControllerErrorCode, RuntimeControllerOperation,
+    RuntimeControllerOutcome, RuntimeControllerQuota, RuntimeControllerReceipt,
+    RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
     contract::RUNTIME_CONTROLLER_CONTRACT_VERSION,
     store::{
         DurableControllerState, MutationJournalProgress, PendingMutation, RuntimeControllerStore,
@@ -181,6 +182,54 @@ impl RuntimeController {
     #[must_use]
     pub fn installation_quota(&self) -> RuntimeControllerQuota {
         self.state.installation_quota
+    }
+
+    /// Returns the exact bounded lifecycle authority currently registered in
+    /// durable Controller state. Every entry is re-bound to its profile before
+    /// publication so corrupted or crossed state fails closed.
+    pub fn capability_snapshot(
+        &self,
+    ) -> Result<RuntimeControllerCapabilitySnapshot, HostControlError> {
+        self.state.validate()?;
+        let mut environments = Vec::with_capacity(self.state.environments.len());
+        for environment in self.state.environments.values() {
+            let profile = self
+                .state
+                .profiles
+                .get(&environment.profile_id)
+                .ok_or_else(|| {
+                    HostControlError::invalid(
+                        "runtime-controller capability has no registered profile",
+                    )
+                })?;
+            if profile.runtime_id != environment.runtime_id
+                || profile.project_id != environment.project_id
+                || profile.profile_id != environment.profile_id
+                || profile.generation != environment.profile_generation
+            {
+                return Err(HostControlError::invalid(
+                    "runtime-controller capability crosses its registered profile",
+                ));
+            }
+            environments.push(RuntimeControllerEnvironmentCapability {
+                runtime_id: environment.runtime_id.clone(),
+                project_id: environment.project_id.clone(),
+                environment_id: environment.environment_id.clone(),
+                profile_id: environment.profile_id.clone(),
+                profile_generation: environment.profile_generation,
+                environment_generation: environment.environment_generation,
+                app_server_process_generation: environment.app_server_process_generation,
+                running: environment.running,
+            });
+        }
+        let snapshot = RuntimeControllerCapabilitySnapshot {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            runtime_id: self.state.runtime_id.clone(),
+            installation_quota: self.state.installation_quota,
+            environments,
+        };
+        snapshot.validate()?;
+        Ok(snapshot)
     }
 
     pub fn handle<B: RuntimeBackend>(
@@ -1121,6 +1170,32 @@ mod tests {
         assert_eq!(recovered.installation_quota(), configured);
     }
 
+    #[test]
+    fn capability_snapshot_is_derived_from_exact_durable_registration() {
+        let directory = TestDirectory::new();
+        let controller = controller(&directory);
+
+        let snapshot = controller.capability_snapshot().unwrap();
+
+        assert_eq!(snapshot.runtime_id, id("runtime-1"));
+        assert_eq!(snapshot.installation_quota, quota());
+        assert_eq!(snapshot.environments.len(), 1);
+        assert_eq!(
+            snapshot.environments[0],
+            RuntimeControllerEnvironmentCapability {
+                runtime_id: id("runtime-1"),
+                project_id: id("project-1"),
+                environment_id: id("env-project-1"),
+                profile_id: id("profile-1"),
+                profile_generation: 1,
+                environment_generation: 1,
+                app_server_process_generation: 1,
+                running: true,
+            }
+        );
+        assert!(snapshot.validate().is_ok());
+    }
+
     fn imported_environment(
         profile: &RegisteredEnvironmentProfile,
         environment_id: &str,
@@ -1148,9 +1223,34 @@ mod tests {
 
     #[test]
     fn strict_request_shape_rejects_unknown_and_cross_operation_fields() {
-        let mut value = serde_json::to_value(restart("key-1")).unwrap();
-        value["command"] = serde_json::json!(["sh"]);
-        assert!(serde_json::from_value::<RuntimeControllerRequest>(value).is_err());
+        for field in [
+            "projectLaunchProfile",
+            "environmentInstance",
+            "refOverride",
+            "resourceOverride",
+            "image",
+            "mount",
+            "sessionAuthorization",
+            "creationNonce",
+            "privateClientKey",
+            "privateHostKey",
+            "publicKeyOptions",
+            "publicKeyComment",
+            "command",
+            "network",
+            "device",
+            "privilege",
+            "manifest",
+            "engineFlag",
+            "purge",
+        ] {
+            let mut value = serde_json::to_value(restart("key-1")).unwrap();
+            value[field] = serde_json::json!("must-not-cross");
+            assert!(
+                serde_json::from_value::<RuntimeControllerRequest>(value).is_err(),
+                "forbidden field {field} entered the closed request"
+            );
+        }
 
         let mut invalid = restart("key-2");
         invalid.retain_state = Some(true);

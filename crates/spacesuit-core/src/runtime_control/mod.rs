@@ -5,8 +5,9 @@ mod wire;
 
 pub use contract::{
     RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
-    RuntimeBackendFailure, RuntimeControllerControlFailure, RuntimeControllerControlRequest,
-    RuntimeControllerControlResponse, RuntimeControllerError, RuntimeControllerErrorCode,
+    RuntimeBackendFailure, RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
+    RuntimeControllerControlRequest, RuntimeControllerControlResponse,
+    RuntimeControllerEnvironmentCapability, RuntimeControllerError, RuntimeControllerErrorCode,
     RuntimeControllerOperation, RuntimeControllerOutcome, RuntimeControllerQuota,
     RuntimeControllerReceipt, RuntimeControllerRequest, RuntimeEnvironmentObservation,
     RuntimeEnvironmentRecord,

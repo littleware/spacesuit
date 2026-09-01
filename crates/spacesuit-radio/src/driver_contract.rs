@@ -1133,6 +1133,10 @@ pub enum DriverEvent {
         target: TurnTarget,
         text: BoundedText,
     },
+    GoalBlocked {
+        target: TurnTarget,
+        goal_updated_at: RadioTimestamp,
+    },
     InnerApprovalRequest {
         target: TurnTarget,
         request_ref: OpaqueRef,

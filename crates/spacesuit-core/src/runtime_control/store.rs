@@ -18,15 +18,14 @@ use crate::{
 use super::{
     RegisteredEnvironmentProfile, RuntimeControllerOutcome, RuntimeControllerQuota,
     RuntimeControllerReceipt, RuntimeControllerRequest, RuntimeEnvironmentRecord,
-    contract::RUNTIME_CONTROLLER_CONTRACT_VERSION,
+    contract::{MAX_RUNTIME_CONTROLLER_ENVIRONMENTS, RUNTIME_CONTROLLER_CONTRACT_VERSION},
 };
 
 const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_JOURNAL_RECORDS: usize = 32_768;
 const MAX_JOURNAL_RECORD_BYTES: u64 = 2 * 1024;
-const MAX_ENVIRONMENTS: usize = 4_096;
-const MAX_PROFILES: usize = MAX_ENVIRONMENTS;
+const MAX_PROFILES: usize = MAX_RUNTIME_CONTROLLER_ENVIRONMENTS;
 const MAX_RECEIPTS: usize = 16_384;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -85,9 +84,10 @@ impl DurableControllerState {
         self.installation_quota.validate()?;
         if self.contract_version != RUNTIME_CONTROLLER_CONTRACT_VERSION
             || self.profiles.len() > MAX_PROFILES
-            || self.environments.len() > MAX_ENVIRONMENTS
+            || self.environments.len() > MAX_RUNTIME_CONTROLLER_ENVIRONMENTS
             || self.receipts.len() > MAX_RECEIPTS
-            || self.installation_quota.max_environments as usize > MAX_ENVIRONMENTS
+            || self.installation_quota.max_environments as usize
+                > MAX_RUNTIME_CONTROLLER_ENVIRONMENTS
         {
             return Err(HostControlError::invalid(
                 "runtime-controller state is invalid or exceeds its bound",

@@ -135,12 +135,13 @@ spacesuit radio register-project-channel \
   --provider-registration-id slack-primary \
   --channel-id <channel-id> \
   --authorized-principal <owner-user-id> \
-  --notifications attention
+  --notifications needs-attention-and-completion
 ```
 
 `--project-name` is display-only; immutable IDs still select every route.
-`--authorized-principal` may be repeated. `--notifications` accepts `none`,
-`attention`, or `all` and defaults to `attention`. You may supply
+`--authorized-principal` may be repeated. `--notifications` accepts `off`,
+`needs-attention`, or `needs-attention-and-completion` and defaults to
+`needs-attention-and-completion`. You may supply
 `--default-environment-id`; otherwise `spacesuit launch` registers the running
 environment and makes the primary environment the project default.
 
@@ -150,7 +151,7 @@ channel registration:
 ```console
 spacesuit radio set-project-notifications \
   --project-id <project-id> \
-  --policy attention
+  --policy needs-attention-and-completion
 ```
 
 There is no per-thread pairing or binding exchange. An authorized top-level
@@ -297,7 +298,7 @@ environment to be reachable.
 ```console
 spacesuit radio status
 spacesuit radio stop
-spacesuit radio set-project-notifications --project-id <project-id> --policy attention
+spacesuit radio set-project-notifications --project-id <project-id> --policy needs-attention-and-completion
 spacesuit radio detach-project-channel --project-id <project-id>
 spacesuit radio disable
 spacesuit radio panic

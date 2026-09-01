@@ -13,7 +13,10 @@ use spacesuit_core::{
         CancellationToken, NativeCommand, NativeProcessTermination, SupervisedProcessOutcome,
         SupervisedTermination, SupervisionLimits,
     },
-    runtime_control::MAX_RUNTIME_CONTROLLER_FRAME_BYTES,
+    runtime_control::{
+        MAX_RUNTIME_CONTROLLER_FRAME_BYTES, RuntimeControllerControlRequest,
+        RuntimeControllerControlResponse,
+    },
 };
 use zeroize::Zeroizing;
 
@@ -81,10 +84,12 @@ const RUNTIME_CONTROLLER_UP_ARGUMENTS: [&str; 8] = [
     "missing",
     "runtime-controller",
 ];
-const RUNTIME_CONTROLLER_STOP_ARGUMENTS: [&str; 4] = [
+const RUNTIME_CONTROLLER_DISABLE_ARGUMENTS: [&str; 6] = [
     "--profile",
     REMOTE_LIFECYCLE_PROFILE,
-    "stop",
+    "rm",
+    "--force",
+    "--stop",
     "runtime-controller",
 ];
 const RUNTIME_CONTROLLER_ADMIN_ARGUMENTS: [&str; 6] = [
@@ -94,6 +99,14 @@ const RUNTIME_CONTROLLER_ADMIN_ARGUMENTS: [&str; 6] = [
     RUNTIME_CONTROLLER_CONTAINER,
     "/usr/local/bin/spacesuit-runtime-controller",
     "admin",
+];
+const RUNTIME_CONTROLLER_REQUEST_ARGUMENTS: [&str; 6] = [
+    "container",
+    "exec",
+    "--interactive",
+    RUNTIME_CONTROLLER_CONTAINER,
+    "/usr/local/bin/spacesuit-runtime-controller",
+    "request",
 ];
 
 /// Installation-scoped Docker realization for the Radio system stack.
@@ -198,11 +211,12 @@ impl DockerRadioSystem {
         require_success(&run(self.compose_command(["stop", "radio-hub"])?, None)?)
     }
 
-    /// Stop only Runtime Controller compute. Its journal and control volume are
-    /// retained, and the unprivileged Hub remains running.
+    /// Remove Runtime Controller compute and its engine-socket authority. Its
+    /// journal and private control volume are retained, and the unprivileged
+    /// Hub remains running.
     pub fn stop_runtime_controller(&self) -> Result<(), HostControlError> {
         require_success(&run(
-            self.compose_command(RUNTIME_CONTROLLER_STOP_ARGUMENTS)?,
+            self.compose_command(RUNTIME_CONTROLLER_DISABLE_ARGUMENTS)?,
             None,
         )?)
     }
@@ -238,6 +252,34 @@ impl DockerRadioSystem {
             (DockerControllerAdminResponse::InstallationQuota { .. }, true)
             | (DockerControllerAdminResponse::Registered { .. }, true)
             | (DockerControllerAdminResponse::Failed { .. }, false) => Ok(response),
+            _ => Err(HostControlError::backend_failure(false)),
+        }
+    }
+
+    /// Send one typed request through the Controller's private socket client.
+    /// The host CLI uses this only to reconcile an already registered local
+    /// environment after a remote retained restart; it does not add an
+    /// alternate lifecycle authority.
+    pub fn controller_request(
+        &self,
+        request: &RuntimeControllerControlRequest,
+    ) -> Result<RuntimeControllerControlResponse, HostControlError> {
+        let body =
+            serde_json::to_vec(request).map_err(|_| HostControlError::backend_failure(false))?;
+        let body = bounded_controller_admin_body(body)?;
+        let outcome = run(
+            self.docker_command(RUNTIME_CONTROLLER_REQUEST_ARGUMENTS)?,
+            Some(body),
+        )?;
+        if outcome.stdout.is_empty() || outcome.stdout.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
+            return Err(HostControlError::backend_failure(false));
+        }
+        let response: RuntimeControllerControlResponse = serde_json::from_slice(&outcome.stdout)
+            .map_err(|_| HostControlError::backend_failure(false))?;
+        match (&response, success(&outcome)) {
+            (RuntimeControllerControlResponse::Healthy { .. }, true)
+            | (RuntimeControllerControlResponse::Runtime { .. }, true)
+            | (RuntimeControllerControlResponse::Failed { .. }, false) => Ok(response),
             _ => Err(HostControlError::backend_failure(false)),
         }
     }
@@ -493,8 +535,8 @@ mod tests {
         RADIO_HUB_SECRETS_DIRECTORY, RADIO_HUB_SECRETS_VOLUME, RADIO_HUB_STATE_DIRECTORY,
         RADIO_HUB_STATE_VOLUME, RADIO_HUB_SYSTEM_NETWORK, REMOTE_LIFECYCLE_PROFILE,
         RUNTIME_CONTROLLER_ADMIN_ARGUMENTS, RUNTIME_CONTROLLER_CONTROL_DIRECTORY,
-        RUNTIME_CONTROLLER_CONTROL_VOLUME, RUNTIME_CONTROLLER_IMAGE_ENV,
-        RUNTIME_CONTROLLER_STOP_ARGUMENTS, RUNTIME_CONTROLLER_UP_ARGUMENTS,
+        RUNTIME_CONTROLLER_CONTROL_VOLUME, RUNTIME_CONTROLLER_DISABLE_ARGUMENTS,
+        RUNTIME_CONTROLLER_IMAGE_ENV, RUNTIME_CONTROLLER_UP_ARGUMENTS,
         bounded_controller_admin_body, publish_compose_file, validate_image_reference,
     };
     use spacesuit_core::runtime_control::MAX_RUNTIME_CONTROLLER_FRAME_BYTES;
@@ -615,11 +657,13 @@ mod tests {
             ]
         );
         assert_eq!(
-            RUNTIME_CONTROLLER_STOP_ARGUMENTS,
+            RUNTIME_CONTROLLER_DISABLE_ARGUMENTS,
             [
                 "--profile",
                 REMOTE_LIFECYCLE_PROFILE,
-                "stop",
+                "rm",
+                "--force",
+                "--stop",
                 "runtime-controller",
             ]
         );

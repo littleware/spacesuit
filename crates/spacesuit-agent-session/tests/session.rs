@@ -6,7 +6,11 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     rc::Rc,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc, Barrier, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
 };
 
 use serde_json::json;
@@ -78,6 +82,48 @@ impl AppServerPort for FakePort {
             .polls
             .pop_front()
             .unwrap_or(AppServerPoll::Idle))
+    }
+}
+
+#[derive(Clone)]
+struct ConcurrentPort {
+    sent: Arc<Mutex<Vec<Vec<u8>>>>,
+    send_barrier: Arc<Barrier>,
+}
+
+impl AppServerPort for ConcurrentPort {
+    fn send(&mut self, frame: &[u8]) -> Result<(), SessionError> {
+        self.send_barrier.wait();
+        self.sent.lock().unwrap().push(frame.to_vec());
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Result<AppServerPoll, SessionError> {
+        Ok(AppServerPoll::Idle)
+    }
+}
+
+#[derive(Default)]
+struct DisconnectAfterHandshake {
+    bytes: Vec<u8>,
+    writes: usize,
+}
+
+impl std::io::Write for DisconnectAfterHandshake {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.writes >= 2 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "test transport disconnected",
+            ));
+        }
+        self.writes += 1;
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -215,7 +261,7 @@ fn handshake_requires_exact_version_identity_and_positive_generations() {
 
     let roots = TestRoots::new();
     let port = FakePort::default();
-    let mut engine = SessionEngine::new(identity(1), 9, port, roots.store()).unwrap();
+    let mut engine = SessionEngine::new(identity(1), 9, port.clone(), roots.store()).unwrap();
     let wrong_identity = encode_session(&SessionHello::new(identity(2)), &[]);
     let mut output = Vec::new();
     assert_eq!(
@@ -226,6 +272,7 @@ fn handshake_requires_exact_version_identity_and_positive_generations() {
         SessionErrorCode::Identity
     );
     assert!(output.is_empty());
+    assert!(port.0.borrow().sent.is_empty());
 
     let roots = TestRoots::new();
     let mut wrong_version = SessionHello::new(identity(1));
@@ -336,6 +383,108 @@ fn reconnect_starts_a_fresh_duplicate_domain_without_replay() {
             .unwrap();
     }
     assert_eq!(port.0.borrow().sent.len(), 2);
+}
+
+#[test]
+fn simultaneous_authorized_connections_are_independently_fenced() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let send_barrier = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+
+    for (connection_generation, body) in [
+        (11, br#"{"method":"one"}"#.to_vec()),
+        (12, br#"{"method":"two"}"#.to_vec()),
+    ] {
+        let port = ConcurrentPort {
+            sent: Arc::clone(&sent),
+            send_barrier: Arc::clone(&send_barrier),
+        };
+        handles.push(thread::spawn(move || {
+            let roots = TestRoots::new();
+            let input = encode_session(
+                &SessionHello::new(identity(1)),
+                &[(
+                    request("request-1", Operation::AppServerSend, None, &body),
+                    body,
+                )],
+            );
+            let mut output = Vec::new();
+            SessionEngine::new(identity(1), connection_generation, port, roots.store())
+                .unwrap()
+                .serve(Cursor::new(input), &mut output)
+                .unwrap();
+            let (accepted, responses) = decode_session(output);
+            assert_eq!(responses.len(), 1);
+            assert_eq!(responses[0].0.outcome, ResponseOutcome::Succeeded);
+            accepted.connection_generation
+        }));
+    }
+
+    let mut generations = handles
+        .into_iter()
+        .map(|handle| handle.join().unwrap())
+        .collect::<Vec<_>>();
+    generations.sort_unstable();
+    assert_eq!(generations, vec![11, 12]);
+    let mut sent = sent.lock().unwrap().clone();
+    sent.sort();
+    assert_eq!(
+        sent,
+        vec![
+            br#"{"method":"one"}"#.to_vec(),
+            br#"{"method":"two"}"#.to_vec()
+        ]
+    );
+}
+
+#[test]
+fn reconnect_reads_accepted_app_server_state_without_replaying_lost_request() {
+    let port = FakePort::default();
+    port.0
+        .borrow_mut()
+        .polls
+        .push_back(AppServerPoll::Message(br#"{"event":"accepted"}"#.to_vec()));
+    let body = br#"{"method":"thread/start"}"#.to_vec();
+    let first_input = encode_session(
+        &SessionHello::new(identity(1)),
+        &[(
+            request("request-1", Operation::AppServerSend, None, &body),
+            body.clone(),
+        )],
+    );
+    let roots = TestRoots::new();
+    let mut disconnected = DisconnectAfterHandshake::default();
+    assert_eq!(
+        SessionEngine::new(identity(1), 21, port.clone(), roots.store())
+            .unwrap()
+            .serve(Cursor::new(first_input), &mut disconnected)
+            .unwrap_err()
+            .code(),
+        SessionErrorCode::Frame
+    );
+    let accepted = FrameReader::new(Cursor::new(disconnected.bytes))
+        .read_header::<SessionAccepted>()
+        .unwrap()
+        .unwrap();
+    assert_eq!(accepted.connection_generation, 21);
+
+    let second_input = encode_session(
+        &SessionHello::new(identity(1)),
+        &[(
+            request("request-1", Operation::AppServerPoll, None, &[]),
+            Vec::new(),
+        )],
+    );
+    let mut output = Vec::new();
+    SessionEngine::new(identity(1), 22, port.clone(), roots.store())
+        .unwrap()
+        .serve(Cursor::new(second_input), &mut output)
+        .unwrap();
+    let (accepted, responses) = decode_session(output);
+    assert_eq!(accepted.connection_generation, 22);
+    assert_eq!(responses.len(), 1);
+    assert_eq!(responses[0].1, br#"{"event":"accepted"}"#);
+    assert_eq!(port.0.borrow().sent, vec![body]);
 }
 
 #[test]

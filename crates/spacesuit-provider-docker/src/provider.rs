@@ -6583,8 +6583,7 @@ impl DockerFoundationProvider {
             && helper.config.user == "0"
             && helper.config.entrypoint == ["/usr/bin/sleep"]
             && helper.config.cmd == ["infinity"]
-            && helper.config.env.len() == 1
-            && helper.config.env[0].starts_with("PATH=")
+            && helper.config.has_exact_runtime_path()
             && labels_match(&helper.config.labels, expected_labels, true)
             && helper.host_config.network_mode == format!("container:{}", primary.id)
             && helper.host_config.is_restricted_network_helper()
@@ -6785,8 +6784,7 @@ impl DockerFoundationProvider {
             && created.config.user == resources.runtime_user.as_str()
             && created.config.entrypoint == [entrypoint]
             && created.config.cmd == argv
-            && created.config.env.len() == 1
-            && created.config.env[0].starts_with("PATH=")
+            && created.config.has_exact_runtime_path()
             && labels_match(&created.config.labels, &labels, true)
             && created.host_config.network_mode == format!("container:{}", primary.id)
             && created.host_config.is_restricted_network_probe()
@@ -12193,6 +12191,18 @@ impl ContainerHealthcheck {
 }
 
 impl ContainerConfig {
+    fn has_exact_runtime_path(&self) -> bool {
+        // Helpers inherit the immutable image's authored environment, but the
+        // provider supplies no projected runtime environment to them. Custom
+        // project images may therefore add variables while still requiring
+        // exactly one usable executable-search path.
+        self.env
+            .iter()
+            .filter(|value| value.starts_with("PATH=") && value.len() > "PATH=".len())
+            .count()
+            == 1
+    }
+
     fn is_exact_admission_supervisor(
         &self,
         supervisor_identity_digest: &Digest,
@@ -12203,16 +12213,10 @@ impl ContainerConfig {
     }
 
     fn is_bound_admission_supervisor(&self) -> bool {
-        let exact_runtime_path = self
-            .env
-            .iter()
-            .filter(|value| value.starts_with("PATH=") && value.len() > "PATH=".len())
-            .count()
-            == 1;
         self.user == "0"
             && self.entrypoint == ["/usr/bin/tini", "--"]
             && self.cmd == [ADMISSION_SUPERVISOR_PATH]
-            && exact_runtime_path
+            && self.has_exact_runtime_path()
             && self.open_stdin
             && self.stdin_once
     }

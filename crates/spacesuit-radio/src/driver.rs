@@ -2900,10 +2900,26 @@ impl NativeCodexDriver {
                         })?,
                     "thread goal notification update time is invalid",
                 )?;
+                let mut transitioned_to_blocked = false;
                 if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                    transitioned_to_blocked = goal_status == ObservedGoalStatus::Blocked
+                        && runtime.goal_status != Some(ObservedGoalStatus::Blocked);
                     runtime.objective = Some(objective);
                     runtime.goal_status = Some(goal_status);
-                    runtime.updated_at = Some(updated_at);
+                    runtime.updated_at = Some(updated_at.clone());
+                }
+                let active_target = self
+                    .active
+                    .as_ref()
+                    .filter(|active| active.thread_ref == thread_ref)
+                    .map(|active| active.target.clone());
+                if transitioned_to_blocked && let Some(target) = active_target {
+                    return self
+                        .event_for_active(DriverEvent::GoalBlocked {
+                            target,
+                            goal_updated_at: updated_at,
+                        })
+                        .map(Some);
                 }
                 Ok(None)
             }
@@ -4082,6 +4098,7 @@ mod tests {
         AppServerWire, MappedAttachmentResolver, NativeCodexDriver, ObservedGoalStatus,
         ObservedPlanStepStatus, PendingRequest, PendingRequestKind, StagedAttachmentResolver,
         StatuslineConfiguration, ThreadSelection, WirePoll, parse_model_option,
+        radio_timestamp_from_epoch,
     };
     use crate::{
         AcceptedDriverCompatibility, BoundedText, DriverArchitecture, DriverBinding, DriverCommand,
@@ -4816,6 +4833,89 @@ mod tests {
         assert_eq!(runtime.plan[0].step, "Qualify Windows");
         assert_eq!(runtime.plan[0].status, ObservedPlanStepStatus::InProgress);
         assert_eq!(runtime.latest.as_deref(), Some("Controller is healthy"));
+    }
+
+    #[test]
+    fn blocked_goal_emits_once_per_state_edge_and_later_revision() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let goal = |status: &str, updated_at: i64| {
+            json!({"method":"thread/goal/updated","params":{
+                "threadId":thread,"turnId":turn,"goal":{
+                    "threadId":thread,"objective":"Finish the Docker control plane",
+                    "status":status,"createdAt":1788000000,"updatedAt":updated_at,
+                    "timeUsedSeconds":1,"tokensUsed":10,"tokenBudget":null
+                }
+            }})
+        };
+        let inbound = vec![
+            json!({"id":"spacesuit-radio-1","result":{
+                "thread":{"id":thread,"status":{"type":"idle"}},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
+            goal("active", 1788000001),
+            goal("blocked", 1788000002),
+            goal("blocked", 1788000002),
+            goal("active", 1788000003),
+            goal("blocked", 1788000004),
+        ];
+        let (mut driver, _, binding) = driver(inbound);
+        let envelope = DriverCommandEnvelope::new(
+            id("command-blocked-goal"),
+            id("idempotency-blocked-goal"),
+            0,
+            DriverBinding::New(binding),
+            DriverCommand::start(Some(BoundedText::new("work").unwrap()), vec![]).unwrap(),
+        )
+        .unwrap();
+        let accepted = driver.dispatch(envelope).unwrap();
+        let DriverEvent::Accepted { turn: target } = accepted[0].event.clone() else {
+            panic!("expected an accepted turn");
+        };
+
+        assert!(driver.poll_event().unwrap().is_none());
+        let first = driver.poll_event().unwrap().unwrap();
+        assert!(matches!(
+            &first.event,
+            DriverEvent::GoalBlocked {
+                target: event_target,
+                goal_updated_at,
+            } if event_target == &target
+                && goal_updated_at
+                    == &radio_timestamp_from_epoch(
+                        1788000002,
+                        "test goal timestamp is valid",
+                    )
+                    .unwrap()
+        ));
+        assert!(driver.poll_event().unwrap().is_none());
+        assert!(driver.poll_event().unwrap().is_none());
+        let later = driver.poll_event().unwrap().unwrap();
+        assert!(matches!(
+            &later.event,
+            DriverEvent::GoalBlocked {
+                target: event_target,
+                goal_updated_at,
+            } if event_target == &target
+                && goal_updated_at
+                    == &radio_timestamp_from_epoch(
+                        1788000004,
+                        "test goal timestamp is valid",
+                    )
+                    .unwrap()
+        ));
+        assert_eq!(first.sequence, 1);
+        assert_eq!(later.sequence, 2);
+        assert_eq!(
+            driver
+                .thread_runtime
+                .get(&OpaqueRef::new(thread).unwrap())
+                .unwrap()
+                .goal_status,
+            Some(ObservedGoalStatus::Blocked)
+        );
     }
 
     #[test]

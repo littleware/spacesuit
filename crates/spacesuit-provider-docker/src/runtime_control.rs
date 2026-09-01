@@ -13,9 +13,10 @@ use spacesuit_core::{
     network_control::PrivateControlIngress,
     runtime_control::{
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
-        RuntimeBackendFailure, RuntimeController, RuntimeControllerControlFailure,
-        RuntimeControllerOperation, RuntimeControllerQuota, RuntimeControllerReceipt,
-        RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
+        RuntimeBackendFailure, RuntimeController, RuntimeControllerCapabilitySnapshot,
+        RuntimeControllerControlFailure, RuntimeControllerOperation, RuntimeControllerQuota,
+        RuntimeControllerReceipt, RuntimeControllerRequest, RuntimeEnvironmentObservation,
+        RuntimeEnvironmentRecord,
     },
 };
 
@@ -1152,6 +1153,12 @@ impl DockerRuntimeControllerService {
         self.controller.installation_quota()
     }
 
+    pub fn capability_snapshot(
+        &self,
+    ) -> Result<RuntimeControllerCapabilitySnapshot, HostControlError> {
+        self.controller.capability_snapshot()
+    }
+
     pub fn handle(
         &mut self,
         request: RuntimeControllerRequest,
@@ -1966,6 +1973,17 @@ mod tests {
             .unwrap();
         assert_eq!(service.backend.state.realizations.len(), 1);
         assert_eq!(service.backend.state.environments.len(), 1);
+        let capability = service.capability_snapshot().unwrap();
+        assert_eq!(capability.runtime_id, Id::new("runtime-1").unwrap());
+        assert_eq!(capability.environments.len(), 1);
+        assert_eq!(
+            capability.environments[0].environment_id,
+            Id::new("env-project-1").unwrap()
+        );
+        assert_eq!(capability.environments[0].profile_generation, 1);
+        assert_eq!(capability.environments[0].environment_generation, 1);
+        assert_eq!(capability.environments[0].app_server_process_generation, 3);
+        assert!(!capability.environments[0].running);
 
         let restart = request(
             RuntimeControllerOperation::RestartEnvironment,
