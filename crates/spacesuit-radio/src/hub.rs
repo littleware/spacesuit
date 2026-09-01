@@ -8719,7 +8719,7 @@ mod tests {
         core.register_driver_turn(
             binding.codex_thread_ref.clone().unwrap(),
             ActiveTurn {
-                job_id: active_job,
+                radio_job_id: Some(active_job),
                 turn_ref: OpaqueRef::new("turn-mission-control-active").unwrap(),
                 turn_generation: 2,
                 app_server_process_generation: 1,
