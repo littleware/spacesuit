@@ -5839,7 +5839,7 @@ impl DockerFoundationProvider {
                     .map_err(observation_failure)?;
                 exists = observed.is_some();
                 Ok(observed.is_some_and(|observed| {
-                    !labels_match(&observed.config.labels, &expected.container_labels, true)
+                    !labels_match(&observed.config.labels, &expected.container_labels, false)
                 }))
             },
         )?;
@@ -13743,6 +13743,57 @@ mod tests {
             .unwrap(),
             Some(eight)
         );
+    }
+
+    #[test]
+    fn owned_short_name_is_reused_across_creation_operations() {
+        let plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        let request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+        let current_metadata = RequestMetadata {
+            operation_id: Id::new("operation-2").unwrap(),
+            idempotency_key: Id::new("idempotency-2").unwrap(),
+            intent_digest: Digest::of_text("intent"),
+        };
+        let mut expected = ExpectedWorkspace::new(
+            &target(),
+            &current_metadata,
+            &request,
+            Id::new(plan.workspace_id()).unwrap(),
+            super::digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+        let expected_name = expected.container_name.clone();
+        let (_, volume_output, codex_session_volume_output, container_output, network_output) =
+            recorded_resources();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(CleanupRunner {
+                calls,
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                network_output,
+                volume_present: true,
+                container_present: true,
+                network_present: true,
+            }),
+        );
+
+        assert_eq!(
+            provider
+                .select_environment_container_name(&mut expected, None)
+                .unwrap(),
+            Some(true)
+        );
+        assert_eq!(expected.container_name, expected_name);
     }
 
     #[test]
