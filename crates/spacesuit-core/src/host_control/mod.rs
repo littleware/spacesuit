@@ -28,7 +28,7 @@ pub use output::{
     MACHINE_SCHEMA, MachineEnvelope, OperationOutcome, OperationStatus, ProcessDisposition,
     ProcessOperationResult,
 };
-pub use ownership::{OwnershipProof, require_exact_ownership};
+pub use ownership::{OwnershipProof, require_exact_ownership, require_same_ownership_lineage};
 
 pub(crate) use identity::derived_project_id;
 

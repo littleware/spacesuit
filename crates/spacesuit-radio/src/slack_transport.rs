@@ -1263,6 +1263,7 @@ fn normalize_history_messages(
     binding: &RadioBinding,
     bot_user_id: &RadioId,
     anchor: &RadioId,
+    include_anchor: bool,
     received_at: RadioTimestamp,
 ) -> Result<ProviderReconciliation, RadioError> {
     let mut unique = BTreeMap::new();
@@ -1292,7 +1293,8 @@ fn normalize_history_messages(
     });
     let mut items = Vec::new();
     for (message_id, (timestamp, message)) in ordered {
-        if (timestamp.instant(), &message_id) <= anchor_position {
+        let position = (timestamp.instant(), &message_id);
+        if position < anchor_position || (!include_anchor && position == anchor_position) {
             continue;
         }
         if message
@@ -1923,6 +1925,7 @@ impl SlackConnection {
             binding,
             &self.identity.bot_user_id,
             anchor,
+            watermark.is_none(),
             received_at,
         )
     }
@@ -6928,6 +6931,7 @@ mod tests {
             &binding(),
             &id("B123"),
             &id("1700000000.000001"),
+            false,
             RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
         )
         .unwrap() else {
@@ -6950,6 +6954,60 @@ mod tests {
     }
 
     #[test]
+    fn history_replays_an_owner_root_only_without_a_prior_watermark() {
+        let messages = vec![
+            json!({
+                "type": "message",
+                "user": "U123",
+                "text": "owner root",
+                "ts": "1700000000.000001"
+            }),
+            json!({
+                "type": "message",
+                "user": "U123",
+                "text": "owner reply",
+                "thread_ts": "1700000000.000001",
+                "ts": "1700000001.000002"
+            }),
+        ];
+        let received_at = RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap();
+
+        let ProviderReconciliation::Complete { items, .. } = normalize_history_messages(
+            messages.clone(),
+            &binding(),
+            &id("B123"),
+            &id("1700000000.000001"),
+            true,
+            received_at.clone(),
+        )
+        .unwrap() else {
+            panic!("initial history was reported as a gap");
+        };
+        assert_eq!(items.len(), 2);
+        let ProviderHistoryItem::Delivery(root) = &items[0] else {
+            panic!("owner root was not replayed");
+        };
+        assert_eq!(root.message_id, id("1700000000.000001"));
+
+        let ProviderReconciliation::Complete { items, .. } = normalize_history_messages(
+            messages,
+            &binding(),
+            &id("B123"),
+            &id("1700000000.000001"),
+            false,
+            received_at,
+        )
+        .unwrap() else {
+            panic!("watermarked history was reported as a gap");
+        };
+        assert_eq!(items.len(), 1);
+        let ProviderHistoryItem::Delivery(reply) = &items[0] else {
+            panic!("owner reply was not replayed");
+        };
+        assert_eq!(reply.message_id, id("1700000001.000002"));
+    }
+
+    #[test]
     fn missing_or_conflicting_history_anchor_is_a_closed_gap() {
         let missing = normalize_history_messages(
             vec![json!({
@@ -6962,6 +7020,7 @@ mod tests {
             &binding(),
             &id("B123"),
             &id("1700000000.000001"),
+            false,
             RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
         )
         .unwrap();
@@ -6975,6 +7034,7 @@ mod tests {
             &binding(),
             &id("B123"),
             &id("1700000000.000001"),
+            false,
             RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
         )
         .unwrap();

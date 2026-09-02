@@ -432,7 +432,11 @@ fn render_project<'a>(
             ));
         }
     }
-    blocks.push(json!({"type": "actions", "elements": navigation_actions}));
+    blocks.extend(
+        navigation_actions
+            .into_iter()
+            .map(|element| json!({"type": "actions", "elements": [element]})),
+    );
 
     for agent in agents.items {
         let intent = MissionControlNavigationIntent::Thread {
@@ -460,9 +464,8 @@ fn render_thread<'a>(
         "type": "header",
         "text": {"type": "plain_text", "text": bounded_text(&project.display_name, 150)}
     }));
-    blocks.push(json!({
-        "type": "actions",
-        "elements": [
+    blocks.extend(
+        [
             navigation_button(
                 "Project",
                 navigation_value(
@@ -479,7 +482,9 @@ fn render_thread<'a>(
                 navigation_value(navigation, MissionControlNavigationIntent::Overview)?,
             ),
         ]
-    }));
+        .into_iter()
+        .map(|element| json!({"type": "actions", "elements": [element]})),
+    );
     push_agent_card(&mut blocks, agent, None);
     Ok(blocks)
 }
@@ -1037,6 +1042,8 @@ fn malformed_home() -> RadioError {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{
         MAX_HOME_BLOCKS, MAX_TASK_REPORT_CHARACTERS, MissionControlAgent, MissionControlAgentState,
         MissionControlEnvironment, MissionControlEnvironmentState, MissionControlNavigation,
@@ -1077,6 +1084,24 @@ mod tests {
                 })
             })
         })
+    }
+
+    fn assert_unique_action_ids_per_block(view: &Value) {
+        for block in view["blocks"].as_array().unwrap() {
+            let Some(elements) = block["elements"].as_array() else {
+                continue;
+            };
+            let mut action_ids = BTreeSet::new();
+            for action_id in elements
+                .iter()
+                .filter_map(|element| element["action_id"].as_str())
+            {
+                assert!(
+                    action_ids.insert(action_id),
+                    "duplicate action_id {action_id:?} in one Slack block"
+                );
+            }
+        }
     }
 
     fn render_view(
@@ -1767,5 +1792,51 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn navigation_action_ids_are_unique_within_every_actions_block() {
+        let snapshot = MissionControlSnapshot {
+            radio_enabled: true,
+            runtime_controller_available: false,
+            projects: vec![sample_project(0, 19, 53)],
+        };
+        let project = &snapshot.projects[0];
+        let views = [
+            render_view(&snapshot, MissionControlNavigationIntent::Overview),
+            render_view(
+                &snapshot,
+                MissionControlNavigationIntent::Project {
+                    project_id: &project.project_id,
+                    environment_after: Some(&project.environments[7].environment_id),
+                    agent_after: Some(&project.agents[23].codex_thread_id),
+                },
+            ),
+            render_view(
+                &snapshot,
+                MissionControlNavigationIntent::Thread {
+                    project_id: &project.project_id,
+                    codex_thread_id: &project.agents[0].codex_thread_id,
+                },
+            ),
+        ];
+
+        for view in &views {
+            assert_unique_action_ids_per_block(view);
+        }
+
+        let thread_navigation_blocks = views[2]["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|block| {
+                block["elements"].as_array().is_some_and(|elements| {
+                    elements
+                        .iter()
+                        .any(|element| element["action_id"] == MISSION_CONTROL_NAVIGATION_ACTION_ID)
+                })
+            })
+            .count();
+        assert_eq!(thread_navigation_blocks, 2);
     }
 }

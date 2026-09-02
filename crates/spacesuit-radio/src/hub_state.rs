@@ -2331,6 +2331,10 @@ fn lifecycle_availability_matches(state: &HubState, job: &HubLifecycleJob) -> bo
     if !latest_lifecycle_job_is(state, job) {
         return true;
     }
+    if terminal_unknown_lifecycle_is_superseded(state, job) {
+        return state.environments.contains_key(&job.environment_id)
+            && !state.unavailable_environments.contains(&job.environment_id);
+    }
     let environment_exists = state.environments.contains_key(&job.environment_id);
     let unavailable = state.unavailable_environments.contains(&job.environment_id);
     let expected_availability =
@@ -2411,6 +2415,9 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
     if !latest_lifecycle_job_is(state, job) {
         return true;
     }
+    if terminal_unknown_lifecycle_is_superseded(state, job) {
+        return true;
+    }
     let Some(route) = state
         .environments
         .get(&job.environment_id)
@@ -2431,6 +2438,27 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
                 && route.app_server_process_generation == job.expected_app_server_process_generation
         }
     }
+}
+
+fn terminal_unknown_lifecycle_is_superseded(state: &HubState, job: &HubLifecycleJob) -> bool {
+    matches!(
+        job.result,
+        Some(HubLifecycleResult::ClientFailure {
+            failure: RuntimeControllerClientErrorCode::OutcomeUnknown,
+        })
+    ) && job.presentation_terminal()
+        && state
+            .environments
+            .get(&job.environment_id)
+            .filter(|route| route.project_id == job.project_id)
+            .is_some_and(|route| {
+                route.environment_generation >= job.expected_environment_generation
+                    && route.app_server_process_generation
+                        >= job.expected_app_server_process_generation
+                    && (route.environment_generation > job.expected_environment_generation
+                        || route.app_server_process_generation
+                            > job.expected_app_server_process_generation)
+            })
 }
 
 fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) -> bool {
@@ -3242,6 +3270,97 @@ mod tests {
             HubState::restore(&controller_uncertain.bytes().unwrap()).unwrap(),
             controller_uncertain
         );
+    }
+
+    #[test]
+    fn forward_local_registration_supersedes_only_a_delivered_unknown_outcome() {
+        let job = lifecycle_job(HubLifecycleAction::Restart);
+        let mut recovered = lifecycle_state();
+        recovered.accept_lifecycle_job(job.clone()).unwrap();
+        recovered
+            .record_lifecycle_controller_cycle(&job.job_id)
+            .unwrap();
+        recovered
+            .complete_lifecycle_controller(
+                &job.job_id,
+                HubLifecycleResult::ClientFailure {
+                    failure: RuntimeControllerClientErrorCode::OutcomeUnknown,
+                },
+            )
+            .unwrap();
+        recovered
+            .record_lifecycle_delivery_attempt(&job.job_id, true)
+            .unwrap();
+        recovered
+            .complete_lifecycle_delivery(&job.job_id, id("provider-message-1"))
+            .unwrap();
+        let retained_job = recovered.lifecycle_job(&job.job_id).unwrap().clone();
+
+        recovered
+            .bind_environment(Some(1), environment("p1", "environment-p1", 2))
+            .unwrap();
+        assert!(recovered.environment_ready(&job.environment_id));
+        assert_eq!(recovered.lifecycle_job(&job.job_id), Some(&retained_job));
+        assert_eq!(
+            HubState::restore(&recovered.bytes().unwrap()).unwrap(),
+            recovered
+        );
+
+        let mut same_generation = lifecycle_state();
+        same_generation.accept_lifecycle_job(job.clone()).unwrap();
+        same_generation
+            .record_lifecycle_controller_cycle(&job.job_id)
+            .unwrap();
+        same_generation
+            .complete_lifecycle_controller(
+                &job.job_id,
+                HubLifecycleResult::ClientFailure {
+                    failure: RuntimeControllerClientErrorCode::OutcomeUnknown,
+                },
+            )
+            .unwrap();
+        same_generation
+            .record_lifecycle_delivery_attempt(&job.job_id, true)
+            .unwrap();
+        same_generation
+            .complete_lifecycle_delivery(&job.job_id, id("provider-message-1"))
+            .unwrap();
+        let same_generation_bytes = same_generation.bytes().unwrap();
+        let mut changed_plan_only = environment("p1", "environment-p1", 2);
+        changed_plan_only.environment_generation = 1;
+        changed_plan_only.app_server_process_generation = 1;
+        changed_plan_only.plan_fingerprint = Digest::of_text("changed-plan");
+        assert_eq!(
+            same_generation
+                .bind_environment(Some(1), changed_plan_only)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Integrity
+        );
+        assert_eq!(same_generation.bytes().unwrap(), same_generation_bytes);
+        assert!(!same_generation.environment_ready(&job.environment_id));
+
+        let mut undelivered = lifecycle_state();
+        undelivered.accept_lifecycle_job(job.clone()).unwrap();
+        undelivered
+            .record_lifecycle_controller_cycle(&job.job_id)
+            .unwrap();
+        undelivered
+            .complete_lifecycle_controller(
+                &job.job_id,
+                HubLifecycleResult::ClientFailure {
+                    failure: RuntimeControllerClientErrorCode::OutcomeUnknown,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            undelivered
+                .bind_environment(Some(1), environment("p1", "environment-p1", 2))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert!(!undelivered.environment_ready(&job.environment_id));
     }
 
     #[test]

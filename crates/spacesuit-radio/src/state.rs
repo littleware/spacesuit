@@ -48,13 +48,14 @@ pub struct LocalBindingTarget {
 }
 
 impl LocalBindingTarget {
+    /// Whether two runtime targets name the same logical app-server. Resolved
+    /// plan and driver-compatibility digests describe the current realization
+    /// and may change when that app-server is re-registered.
     #[must_use]
     pub fn same_stable_target(&self, other: &Self) -> bool {
         self.project_id == other.project_id
             && self.environment_id == other.environment_id
             && self.stable_app_server_id == other.stable_app_server_id
-            && self.plan_fingerprint == other.plan_fingerprint
-            && self.driver_compatibility_key == other.driver_compatibility_key
     }
 }
 
@@ -106,7 +107,7 @@ impl RadioBinding {
     }
 
     /// Exact provider/thread ownership must survive a compute replacement;
-    /// only the two runtime generations may advance.
+    /// only the current runtime realization may change.
     #[must_use]
     pub fn same_route_across_runtime_replacement(&self, other: &Self) -> bool {
         self.binding_id == other.binding_id
@@ -200,6 +201,13 @@ pub enum JobState {
 }
 
 impl JobState {
+    const fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::Succeeded | Self::Failed | Self::Interrupted | Self::Cancelled | Self::Expired
+        )
+    }
+
     const fn permits(self, next: Self) -> bool {
         use JobState::{
             AttachmentPending, Authorized, CancelRequested, Cancelled, Dispatched, Expired, Failed,
@@ -1965,7 +1973,7 @@ impl RadioCore {
 
     /// Whether the environment may be replaced without making an admitted
     /// driver operation uncertain. Queued work and pending provider output are
-    /// durable and deliberately do not prevent a replacement.
+    /// durable and deliberately do not prevent a generation-only replacement.
     #[must_use]
     pub fn is_quiescent_for_environment_restart(&self) -> bool {
         self.active_turn.is_none()
@@ -1980,7 +1988,7 @@ impl RadioCore {
 
     /// Rebind durable Radio state to a replacement realization of the same
     /// logical environment. An exact retry is idempotent; a real rebase must
-    /// move generations only forward and requires quiescent driver state.
+    /// never move generations backward and requires quiescent driver state.
     pub fn rebase_runtime_target(
         &mut self,
         target: LocalBindingTarget,
@@ -2011,6 +2019,20 @@ impl RadioCore {
                 false,
                 "runtime generations cannot advance while driver work is active",
             ));
+        }
+        let plan_changed = current.plan_fingerprint != target.plan_fingerprint;
+        let authorization_changed =
+            plan_changed || current.driver_compatibility_key != target.driver_compatibility_key;
+        let admitted_work_is_waiting = self.jobs.values().any(|job| !job.state.is_terminal());
+        if authorization_changed && admitted_work_is_waiting {
+            return Err(RadioError::new(
+                RadioErrorCode::PlanDrift,
+                false,
+                "runtime authorization cannot change while admitted work is waiting",
+            ));
+        }
+        if plan_changed {
+            self.current_plan_fingerprint = target.plan_fingerprint.clone();
         }
         self.binding.target = target;
         Ok(true)
@@ -2466,8 +2488,9 @@ mod tests {
     };
     use crate::{
         ActionSource, ApprovalDecision, BoundedText, InboundAction, OpaqueRef,
-        ProviderConversation, ProviderIdentity, ProviderInboundEnvelope, RadioErrorCode,
-        RadioFence, RadioId, RadioTimestamp, RemotePrincipal,
+        ProviderAttachmentIntent, ProviderAttachmentMetadata, ProviderConversation,
+        ProviderIdentity, ProviderInboundEnvelope, RadioErrorCode, RadioFence, RadioId,
+        RadioTimestamp, RemotePrincipal,
     };
 
     fn id(value: &str) -> RadioId {
@@ -2540,6 +2563,28 @@ mod tests {
 
     fn message(text: &str) -> InboundAction {
         InboundAction::message(Some(BoundedText::new(text).unwrap()), vec![]).unwrap()
+    }
+
+    fn attachment_intent() -> ProviderAttachmentIntent {
+        let provider = provider();
+        ProviderAttachmentIntent::new(
+            id("job-attachment"),
+            id("delivery-attachment"),
+            id("message-attachment"),
+            id("correlation-attachment"),
+            RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+            RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+            RemotePrincipal::owner(provider.clone(), id("owner-1")),
+            ProviderConversation::private(provider, id("channel-1"), id("root-1")),
+            ActionSource::OrdinaryMessage,
+            Some(BoundedText::new("inspect the attachment").unwrap()),
+            vec![
+                ProviderAttachmentMetadata::new(id("provider-file-1"), 1, "attachment-1").unwrap(),
+            ],
+            Digest::of_text("attachment-intent"),
+            b"private-provider-reference".to_vec(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -3081,14 +3126,22 @@ mod tests {
         assert_eq!(core.binding().target.environment_generation, 2);
         assert_eq!(core.binding().target.app_server_process_generation, 2);
 
-        let mut stale = restarted.clone();
+        let mut refreshed = restarted.clone();
+        refreshed.plan_fingerprint = Digest::of_text("plan-2");
+        refreshed.driver_compatibility_key = Digest::of_text("driver-2");
+        assert!(restarted.same_stable_target(&refreshed));
+        assert!(core.rebase_runtime_target(refreshed.clone()).unwrap());
+        assert_eq!(core.binding().target, refreshed);
+        assert!(core.workload_admission_open());
+
+        let mut stale = refreshed.clone();
         stale.environment_generation = 1;
         assert_eq!(
             core.rebase_runtime_target(stale).unwrap_err().code,
             RadioErrorCode::DriverConflict
         );
 
-        let mut wrong_target = restarted.clone();
+        let mut wrong_target = refreshed.clone();
         wrong_target.stable_app_server_id = id("other-app-server");
         assert_eq!(
             core.rebase_runtime_target(wrong_target).unwrap_err().code,
@@ -3103,7 +3156,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(core.take_next_queued(), Some(id("job-1")));
-        let mut next = restarted;
+        let mut next = refreshed;
         next.environment_generation = 3;
         next.app_server_process_generation = 3;
         assert_eq!(
@@ -3111,6 +3164,75 @@ mod tests {
             RadioErrorCode::DriverConflict
         );
         assert_eq!(core.binding().target.app_server_process_generation, 2);
+    }
+
+    #[test]
+    fn authorization_refresh_rejects_queued_and_attachment_pending_work() {
+        let mut refreshed = binding().target;
+        refreshed.plan_fingerprint = Digest::of_text("plan-2");
+        refreshed.driver_compatibility_key = Digest::of_text("driver-2");
+
+        let mut queued = RadioCore::new(binding());
+        queued
+            .ingest(envelope(
+                "job-queued",
+                "message-queued",
+                "2026-08-23T18:00:00Z",
+                message("run under the admitted plan"),
+            ))
+            .unwrap();
+        let queued_before = queued.snapshot_bytes().unwrap();
+        assert_eq!(
+            queued
+                .rebase_runtime_target(refreshed.clone())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::PlanDrift
+        );
+        assert_eq!(queued.snapshot_bytes().unwrap(), queued_before);
+
+        let mut attachment_pending = RadioCore::new(binding());
+        assert!(matches!(
+            attachment_pending
+                .register_attachment_intent(&attachment_intent())
+                .unwrap(),
+            super::AttachmentIntentDisposition::Pending { .. }
+        ));
+        let attachment_before = attachment_pending.snapshot_bytes().unwrap();
+        assert_eq!(
+            attachment_pending
+                .rebase_runtime_target(refreshed)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::PlanDrift
+        );
+        assert_eq!(
+            attachment_pending.snapshot_bytes().unwrap(),
+            attachment_before
+        );
+    }
+
+    #[test]
+    fn generation_only_rebase_preserves_detected_plan_drift_with_queued_work() {
+        let mut core = RadioCore::new(binding());
+        core.ingest(envelope(
+            "job-queued",
+            "message-queued",
+            "2026-08-23T18:00:00Z",
+            message("remain fenced after plan drift"),
+        ))
+        .unwrap();
+        let drifted_plan = Digest::of_text("plan-2");
+        core.set_current_plan_fingerprint(drifted_plan.clone());
+
+        let mut restarted = core.binding().target.clone();
+        restarted.environment_generation = 2;
+        restarted.app_server_process_generation = 2;
+        assert!(core.rebase_runtime_target(restarted).unwrap());
+
+        assert_eq!(core.current_plan_fingerprint, drifted_plan);
+        assert!(!core.workload_admission_open());
+        assert_eq!(core.job(&id("job-queued")).unwrap().state, JobState::Queued);
     }
 
     #[test]

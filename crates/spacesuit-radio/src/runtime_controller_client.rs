@@ -22,6 +22,11 @@ use spacesuit_core::runtime_control::{
 pub const DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET: &str =
     "/run/spacesuit/runtime-controller/control.sock";
 
+#[cfg(unix)]
+const HEALTH_IO_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(unix)]
+const LIFECYCLE_IO_TIMEOUT: Duration = Duration::from_secs(60);
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RuntimeControllerClientErrorCode {
@@ -121,13 +126,7 @@ impl RuntimeControllerClient {
     ) -> Result<RuntimeControllerControlResponse, RuntimeControllerClientError> {
         let lifecycle_request = matches!(request, RuntimeControllerControlRequest::Runtime { .. });
         let mut stream = UnixStream::connect(&self.socket).map_err(|_| unavailable())?;
-        let timeout = Some(Duration::from_secs(5));
-        stream
-            .set_read_timeout(timeout)
-            .map_err(|_| unavailable())?;
-        stream
-            .set_write_timeout(timeout)
-            .map_err(|_| unavailable())?;
+        configure_io_timeout(&stream, request)?;
         write_runtime_controller_frame(&mut stream, request).map_err(|_| {
             if lifecycle_request {
                 outcome_unknown()
@@ -154,6 +153,21 @@ impl RuntimeControllerClient {
             }
         })
     }
+}
+
+#[cfg(unix)]
+fn configure_io_timeout(
+    stream: &UnixStream,
+    request: &RuntimeControllerControlRequest,
+) -> Result<(), RuntimeControllerClientError> {
+    let timeout = Some(match request {
+        RuntimeControllerControlRequest::Health => HEALTH_IO_TIMEOUT,
+        RuntimeControllerControlRequest::Runtime { .. } => LIFECYCLE_IO_TIMEOUT,
+    });
+    stream
+        .set_read_timeout(timeout)
+        .map_err(|_| unavailable())?;
+    stream.set_write_timeout(timeout).map_err(|_| unavailable())
 }
 
 #[cfg(any(unix, test))]
@@ -472,6 +486,35 @@ mod tests {
         assert_eq!(client.request(expected_request).unwrap(), receipt());
         server.join().unwrap();
         fs::remove_file(socket).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_client_bounds_health_and_lifecycle_io_separately() {
+        use std::os::unix::net::UnixStream;
+
+        let (health, _) = UnixStream::pair().unwrap();
+        configure_io_timeout(&health, &RuntimeControllerControlRequest::Health).unwrap();
+        assert_eq!(health.read_timeout().unwrap(), Some(HEALTH_IO_TIMEOUT));
+        assert_eq!(health.write_timeout().unwrap(), Some(HEALTH_IO_TIMEOUT));
+
+        let (lifecycle, _) = UnixStream::pair().unwrap();
+        configure_io_timeout(
+            &lifecycle,
+            &RuntimeControllerControlRequest::Runtime {
+                request: Box::new(request()),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            lifecycle.read_timeout().unwrap(),
+            Some(LIFECYCLE_IO_TIMEOUT)
+        );
+        assert_eq!(
+            lifecycle.write_timeout().unwrap(),
+            Some(LIFECYCLE_IO_TIMEOUT)
+        );
+        assert!(LIFECYCLE_IO_TIMEOUT > HEALTH_IO_TIMEOUT);
     }
 
     #[cfg(unix)]

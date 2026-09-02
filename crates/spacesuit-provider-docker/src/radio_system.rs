@@ -1,7 +1,7 @@
 use std::{
     ffi::{OsStr, OsString},
-    fs::{self, OpenOptions},
-    io::Write as _,
+    fs::{self, File, OpenOptions},
+    io::{Read as _, Write as _},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -20,9 +20,10 @@ use spacesuit_core::{
 };
 use zeroize::Zeroizing;
 
+use crate::provider::DockerRadioHubAttachmentRestoreOutcome;
 use crate::{
-    DockerControllerAdminRequest, DockerControllerAdminResponse, DockerEndpointKind, DockerProduct,
-    DockerTarget,
+    DockerControllerAdminRequest, DockerControllerAdminResponse, DockerEndpointKind,
+    DockerFoundationProvider, DockerProduct, DockerResourceSet, DockerTarget,
 };
 
 const SYSTEM_PROJECT: &str = "spacesuit-system";
@@ -69,6 +70,7 @@ const RUNTIME_CONTROLLER_PRODUCT_ENV: &str = "SPACESUIT_DOCKER_PRODUCT";
 const RUNTIME_CONTROLLER_CONTEXT_ENV: &str = "SPACESUIT_DOCKER_CONTEXT";
 const RUNTIME_CONTROLLER_ENDPOINT_KIND_ENV: &str = "SPACESUIT_DOCKER_ENDPOINT_KIND";
 const COMPOSE_FILE: &str = "spacesuit-system.compose.yaml";
+const PROJECT_CONTROL_CHECKPOINT: &str = "radio-hub-project-controls.checkpoint";
 const COMPOSE_BYTES: &[u8] = include_bytes!("../../../images/system/spacesuit-system.compose.yaml");
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
@@ -117,6 +119,31 @@ pub struct DockerRadioSystem {
     compose_file: PathBuf,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DockerRadioHubEnsureOutcome {
+    Unchanged,
+    Recreated,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DockerRadioHubEnsure {
+    outcome: DockerRadioHubEnsureOutcome,
+    container_id: String,
+    recovery_required: bool,
+}
+
+impl DockerRadioHubEnsure {
+    #[must_use]
+    pub const fn outcome(&self) -> DockerRadioHubEnsureOutcome {
+        self.outcome
+    }
+
+    #[must_use]
+    pub const fn project_control_recovery_required(&self) -> bool {
+        self.recovery_required
+    }
+}
+
 impl DockerRadioSystem {
     pub fn open(target: DockerTarget, root: impl Into<PathBuf>) -> Result<Self, HostControlError> {
         let root = root.into();
@@ -135,8 +162,12 @@ impl DockerRadioSystem {
         })
     }
 
-    pub fn ensure_hub(&self, image: Option<&str>) -> Result<(), HostControlError> {
+    pub fn ensure_hub(
+        &self,
+        image: Option<&str>,
+    ) -> Result<DockerRadioHubEnsure, HostControlError> {
         validate_image_reference(image, "Radio Hub")?;
+        let prior_id = self.container_observation(RADIO_HUB_CONTAINER)?.1;
         let mut command = self.compose_command([
             "up",
             "--detach",
@@ -151,20 +182,73 @@ impl DockerRadioSystem {
         require_success(&run(command, None)?)?;
         let deadline = Instant::now() + HUB_READY_TIMEOUT;
         loop {
-            match self.hub_status()? {
-                DockerRadioHubStatus::Healthy => return Ok(()),
-                DockerRadioHubStatus::Unhealthy => {
+            match self.container_observation(RADIO_HUB_CONTAINER)? {
+                (DockerRadioHubStatus::Healthy, Some(current_id)) => {
+                    let checkpoint = read_project_control_checkpoint(
+                        &self.root.join(PROJECT_CONTROL_CHECKPOINT),
+                    )?;
+                    return Ok(DockerRadioHubEnsure {
+                        outcome: hub_ensure_outcome(prior_id.as_deref(), &current_id),
+                        recovery_required: checkpoint.as_deref() != Some(current_id.as_str()),
+                        container_id: current_id,
+                    });
+                }
+                (DockerRadioHubStatus::Healthy, None) => {
                     return Err(HostControlError::backend_failure(true));
                 }
-                DockerRadioHubStatus::Absent | DockerRadioHubStatus::Starting
+                (DockerRadioHubStatus::Unhealthy, _) => {
+                    return Err(HostControlError::backend_failure(true));
+                }
+                (DockerRadioHubStatus::Absent | DockerRadioHubStatus::Starting, _)
                     if Instant::now() < deadline =>
                 {
                     thread::sleep(Duration::from_millis(250));
                 }
-                DockerRadioHubStatus::Absent | DockerRadioHubStatus::Starting => {
+                (DockerRadioHubStatus::Absent | DockerRadioHubStatus::Starting, _) => {
                     return Err(HostControlError::backend_failure(true));
                 }
             }
+        }
+    }
+
+    /// Restore only recorded project-control attachments after Compose has
+    /// recreated an otherwise healthy Hub container.
+    pub fn reattach_project_controls(
+        &self,
+        resources: &[DockerResourceSet],
+    ) -> Result<(), HostControlError> {
+        let mut provider = DockerFoundationProvider::new(self.target.clone());
+        for resources in resources
+            .iter()
+            .filter(|resources| resources.target_fingerprint == *self.target.fingerprint())
+        {
+            match provider
+                .restore_radio_hub_attachment(resources)
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+            {
+                DockerRadioHubAttachmentRestoreOutcome::Complete
+                | DockerRadioHubAttachmentRestoreOutcome::Stale => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Publish the exact Hub generation only after every recorded attachment
+    /// has been reconciled. A crash or partial failure leaves the prior value.
+    pub fn complete_project_control_recovery(
+        &self,
+        ensured: &DockerRadioHubEnsure,
+    ) -> Result<(), HostControlError> {
+        match self.container_observation(RADIO_HUB_CONTAINER)? {
+            (DockerRadioHubStatus::Healthy, Some(current_id))
+                if current_id == ensured.container_id =>
+            {
+                publish_project_control_checkpoint(
+                    &self.root.join(PROJECT_CONTROL_CHECKPOINT),
+                    &ensured.container_id,
+                )
+            }
+            _ => Err(HostControlError::backend_failure(true)),
         }
     }
 
@@ -285,28 +369,42 @@ impl DockerRadioSystem {
     }
 
     fn container_status(&self, container: &str) -> Result<DockerRadioHubStatus, HostControlError> {
+        Ok(self.container_observation(container)?.0)
+    }
+
+    fn container_observation(
+        &self,
+        container: &str,
+    ) -> Result<(DockerRadioHubStatus, Option<String>), HostControlError> {
         let outcome = run(
             self.docker_command([
                 "container",
                 "inspect",
                 "--format",
-                "{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}{{else}}stopped{{end}}",
+                "{{.Id}}\t{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}{{else}}stopped{{end}}",
                 container,
             ])?,
             None,
         )?;
         if !success(&outcome) {
-            return Ok(DockerRadioHubStatus::Absent);
+            return Ok((DockerRadioHubStatus::Absent, None));
         }
         let value = std::str::from_utf8(&outcome.stdout)
             .map_err(|_| HostControlError::backend_failure(false))?
             .trim();
-        match value {
-            "healthy" => Ok(DockerRadioHubStatus::Healthy),
-            "starting" | "running" => Ok(DockerRadioHubStatus::Starting),
-            "unhealthy" | "stopped" => Ok(DockerRadioHubStatus::Unhealthy),
-            _ => Err(HostControlError::backend_failure(false)),
+        let (id, status) = value
+            .split_once('\t')
+            .ok_or_else(|| HostControlError::backend_failure(false))?;
+        if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(HostControlError::backend_failure(false));
         }
+        let status = match status {
+            "healthy" => DockerRadioHubStatus::Healthy,
+            "starting" | "running" => DockerRadioHubStatus::Starting,
+            "unhealthy" | "stopped" => DockerRadioHubStatus::Unhealthy,
+            _ => return Err(HostControlError::backend_failure(false)),
+        };
+        Ok((status, Some(id.to_owned())))
     }
 
     /// Invoke the Hub's local in-container admin client. The optional body is
@@ -375,6 +473,14 @@ impl DockerRadioSystem {
             }
         }
         Ok(command)
+    }
+}
+
+fn hub_ensure_outcome(prior_id: Option<&str>, current_id: &str) -> DockerRadioHubEnsureOutcome {
+    if prior_id == Some(current_id) {
+        DockerRadioHubEnsureOutcome::Unchanged
+    } else {
+        DockerRadioHubEnsureOutcome::Recreated
     }
 }
 
@@ -509,6 +615,109 @@ fn publish_compose_file(path: &Path) -> Result<(), HostControlError> {
     Ok(())
 }
 
+fn read_project_control_checkpoint(path: &Path) -> Result<Option<String>, HostControlError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err(HostControlError::invalid(
+                "Radio system recovery checkpoint is not a regular file",
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(HostControlError::backend_failure(false)),
+    }
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(HostControlError::backend_failure(false)),
+    };
+    let metadata = file
+        .metadata()
+        .map_err(|_| HostControlError::backend_failure(false))?;
+    if !metadata.is_file() || metadata.len() != 64 {
+        return Ok(None);
+    }
+    let mut bytes = Vec::with_capacity(64);
+    file.take(65)
+        .read_to_end(&mut bytes)
+        .map_err(|_| HostControlError::backend_failure(false))?;
+    if bytes.len() != 64 || !bytes.iter().all(u8::is_ascii_hexdigit) {
+        return Ok(None);
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| HostControlError::backend_failure(false))
+}
+
+fn publish_project_control_checkpoint(
+    path: &Path,
+    container_id: &str,
+) -> Result<(), HostControlError> {
+    if container_id.len() != 64 || !container_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(HostControlError::backend_failure(false));
+    }
+    if read_project_control_checkpoint(path)?.as_deref() == Some(container_id) {
+        return Ok(());
+    }
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| HostControlError::backend_failure(false))?;
+    let mut temporary_name = file_name.to_os_string();
+    temporary_name.push(format!(".new-{}", std::process::id()));
+    let temporary = path.with_file_name(temporary_name);
+    match fs::symlink_metadata(&temporary) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err(HostControlError::invalid(
+                "Radio system recovery checkpoint staging target is not a regular file",
+            ));
+        }
+        Ok(_) => {
+            fs::remove_file(&temporary).map_err(|_| HostControlError::backend_failure(false))?
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(HostControlError::backend_failure(false)),
+    }
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temporary)
+        .map_err(|_| HostControlError::backend_failure(false))?;
+    file.write_all(container_id.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|_| HostControlError::backend_failure(false))?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            let _ = fs::remove_file(&temporary);
+            return Err(HostControlError::invalid(
+                "Radio system recovery checkpoint is not a regular file",
+            ));
+        }
+        Ok(_) => {
+            fs::remove_file(path).map_err(|_| HostControlError::backend_failure(false))?;
+            sync_parent_directory(path)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(HostControlError::backend_failure(false)),
+    }
+    fs::rename(&temporary, path).map_err(|_| HostControlError::backend_failure(false))?;
+    sync_parent_directory(path)
+}
+
+#[cfg(unix)]
+fn sync_parent_directory(path: &Path) -> Result<(), HostControlError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| HostControlError::backend_failure(false))?;
+    File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|_| HostControlError::backend_failure(false))
+}
+
+#[cfg(not(unix))]
+fn sync_parent_directory(_path: &Path) -> Result<(), HostControlError> {
+    Ok(())
+}
+
 fn reject_regular_file(path: &Path) -> Result<(), HostControlError> {
     let metadata =
         fs::symlink_metadata(path).map_err(|_| HostControlError::backend_failure(false))?;
@@ -530,14 +739,17 @@ mod tests {
     };
 
     use super::{
-        COMPOSE_BYTES, RADIO_HUB_CONTAINER, RADIO_HUB_CONTRACT, RADIO_HUB_CONTRACT_LABEL,
+        COMPOSE_BYTES, DockerRadioHubEnsureOutcome, PROJECT_CONTROL_CHECKPOINT,
+        RADIO_HUB_CONTAINER, RADIO_HUB_CONTRACT, RADIO_HUB_CONTRACT_LABEL,
         RADIO_HUB_HEALTHCHECK_SOCKET, RADIO_HUB_ROLE, RADIO_HUB_ROLE_LABEL, RADIO_HUB_RUNTIME_USER,
         RADIO_HUB_SECRETS_DIRECTORY, RADIO_HUB_SECRETS_VOLUME, RADIO_HUB_STATE_DIRECTORY,
         RADIO_HUB_STATE_VOLUME, RADIO_HUB_SYSTEM_NETWORK, REMOTE_LIFECYCLE_PROFILE,
         RUNTIME_CONTROLLER_ADMIN_ARGUMENTS, RUNTIME_CONTROLLER_CONTROL_DIRECTORY,
         RUNTIME_CONTROLLER_CONTROL_VOLUME, RUNTIME_CONTROLLER_DISABLE_ARGUMENTS,
         RUNTIME_CONTROLLER_IMAGE_ENV, RUNTIME_CONTROLLER_UP_ARGUMENTS,
-        bounded_controller_admin_body, publish_compose_file, validate_image_reference,
+        bounded_controller_admin_body, hub_ensure_outcome, publish_compose_file,
+        publish_project_control_checkpoint, read_project_control_checkpoint,
+        validate_image_reference,
     };
     use spacesuit_core::runtime_control::MAX_RUNTIME_CONTROLLER_FRAME_BYTES;
 
@@ -571,6 +783,60 @@ mod tests {
         assert!(!controller.contains("radio-hub-secrets"));
         assert!(!controller.to_ascii_lowercase().contains("slack"));
         assert!(!text.contains(".devcontainer"));
+    }
+
+    #[test]
+    fn hub_generation_changes_only_when_the_immutable_container_changes() {
+        assert_eq!(
+            hub_ensure_outcome(Some("container-a"), "container-a"),
+            DockerRadioHubEnsureOutcome::Unchanged
+        );
+        assert_eq!(
+            hub_ensure_outcome(Some("container-a"), "container-b"),
+            DockerRadioHubEnsureOutcome::Recreated
+        );
+        assert_eq!(
+            hub_ensure_outcome(None, "container-a"),
+            DockerRadioHubEnsureOutcome::Recreated
+        );
+    }
+
+    #[test]
+    fn project_control_checkpoint_retries_after_partial_failure_and_unchanged_ensure() {
+        let root = unique_temp_root();
+        fs::create_dir(&root).unwrap();
+        let checkpoint = root.join(PROJECT_CONTROL_CHECKPOINT);
+        let prior = "a".repeat(64);
+        let current = "b".repeat(64);
+
+        publish_project_control_checkpoint(&checkpoint, &prior).unwrap();
+        assert_eq!(
+            read_project_control_checkpoint(&checkpoint).unwrap(),
+            Some(prior)
+        );
+        // A partial restoration publishes nothing. A later unchanged ensure
+        // observes the same mismatch and therefore retries the exact scan.
+        assert_ne!(
+            read_project_control_checkpoint(&checkpoint)
+                .unwrap()
+                .as_deref(),
+            Some(current.as_str())
+        );
+        assert_ne!(
+            read_project_control_checkpoint(&checkpoint)
+                .unwrap()
+                .as_deref(),
+            Some(current.as_str())
+        );
+        publish_project_control_checkpoint(&checkpoint, &current).unwrap();
+        assert_eq!(
+            read_project_control_checkpoint(&checkpoint)
+                .unwrap()
+                .as_deref(),
+            Some(current.as_str())
+        );
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

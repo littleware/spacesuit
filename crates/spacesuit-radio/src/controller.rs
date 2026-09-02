@@ -5693,6 +5693,66 @@ mod tests {
     }
 
     #[test]
+    fn replacement_accepts_current_plan_and_driver_compatibility_for_the_same_target() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("refreshed-route-state");
+        let spool_path = root.path().join("refreshed-route-spool");
+        let staging_path = root.path().join("refreshed-route-staging");
+        let original = binding();
+        drop(
+            RadioController::create(
+                crate::RadioCore::new(original.clone()),
+                RadioStateStore::open(&state_path).unwrap(),
+                EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+                &staging_path,
+                FakeDriver::new(),
+            )
+            .unwrap(),
+        );
+
+        let mut expected = original;
+        expected.target.plan_fingerprint = Digest::of_text("refreshed-plan");
+        expected.target.driver_compatibility_key = Digest::of_text("refreshed-compatibility");
+
+        let mismatched_driver = replacement_driver_route(1, 1, 2);
+        let (driver, calls) = RestartDriver::new(mismatched_driver, false);
+        let error = match RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            driver,
+            &expected,
+            &timestamp(),
+        ) {
+            Ok(_) => panic!("mismatched current driver route was restored"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code, RadioErrorCode::DriverConflict);
+        assert!(calls.lock().unwrap().is_empty());
+
+        let mut current_driver = replacement_driver_route(1, 1, 2);
+        current_driver.plan_fingerprint = expected.target.plan_fingerprint.clone();
+        current_driver.driver_compatibility_digest =
+            expected.target.driver_compatibility_key.clone();
+        let (driver, calls) = RestartDriver::new(current_driver, false);
+        let (restored, attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            driver,
+            &expected,
+            &timestamp(),
+        )
+        .unwrap();
+
+        assert!(attention.is_empty());
+        assert_eq!(restored.core().binding(), &expected);
+        assert!(restored.core().workload_admission_open());
+        assert_eq!(calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
     fn hub_only_restart_preserves_an_exact_upstream_active_turn() {
         let root = TestRoot::new();
         let keys = MemoryKeyStore::new();

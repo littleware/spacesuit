@@ -1342,8 +1342,6 @@ impl NativeCodexDriver {
     }
 
     fn initialize(&mut self) -> Result<(), RadioError> {
-        let experimental = self.compatibility.request_user_input_capability()
-            == RequestUserInputCapability::G1rAccepted;
         let result = self.request(
             "initialize",
             json!({
@@ -1353,7 +1351,8 @@ impl NativeCodexDriver {
                     "version": env!("CARGO_PKG_VERSION")
                 },
                 "capabilities": {
-                    "experimentalApi": experimental,
+                    // Model and effort selection uses the experimental thread/settings/update API.
+                    "experimentalApi": true,
                     "requestAttestation": false,
                     "mcpServerOpenaiFormElicitation": false,
                     "optOutNotificationMethods": [],
@@ -4648,6 +4647,7 @@ mod tests {
         ];
         let (mut driver, state, _) = driver(inbound);
         driver.initialize().unwrap();
+        assert!(!driver.request_user_input_qualified());
         let statusline = driver
             .status_handshake()
             .unwrap()
@@ -4681,7 +4681,7 @@ mod tests {
         );
         let sent = &state.lock().unwrap().outbound;
         assert_eq!(sent[0]["method"], "initialize");
-        assert_eq!(sent[0]["params"]["capabilities"]["experimentalApi"], false);
+        assert_eq!(sent[0]["params"]["capabilities"]["experimentalApi"], true);
         assert_eq!(sent[1], json!({"method":"initialized"}));
         assert_eq!(sent[2]["method"], "config/read");
         assert_eq!(sent[2]["params"]["cwd"], "/workspace");

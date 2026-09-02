@@ -29,7 +29,9 @@ pub use provider::{
     DockerFoundationProvider, DockerProxyConnection, DockerResultFile, DockerWorkspaceExporter,
     local_interface_inventory_digest,
 };
-pub use radio_system::{DockerRadioHubStatus, DockerRadioSystem};
+pub use radio_system::{
+    DockerRadioHubEnsure, DockerRadioHubEnsureOutcome, DockerRadioHubStatus, DockerRadioSystem,
+};
 pub use runtime_control::{
     DOCKER_RUNTIME_BACKEND_KIND, DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,
     DockerControllerAdminResponse, DockerEnvironmentReadinessRegistration,

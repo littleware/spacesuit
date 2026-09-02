@@ -204,10 +204,17 @@ lowercase command:
 
 ```text
 @spacesuit status
+@spacesuit /status
 @spacesuit steer Focus on the database transaction boundary.
 @spacesuit interrupt
 @spacesuit cancel radio-job-01J...
 ```
+
+The optional slash after the app mention preserves the familiar Codex command
+spelling. Do not rely on a bare Slack `/command`: Slack reserves some of those
+names and can consume them before Spacesuit receives the message. The exact
+app mention makes every supported Codex command unambiguous and routable to
+the selected thread.
 
 - `status` is read-only and works even when the app-server is unhealthy.
 - `steer` targets the exact active Codex turn and fails visibly when there is

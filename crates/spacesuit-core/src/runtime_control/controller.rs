@@ -4,7 +4,7 @@ use crate::{
     configuration::Digest,
     host_control::{
         HostControlError, Id, JournalEvent, ProviderDisposition, TerminalDisposition,
-        require_exact_ownership,
+        require_exact_ownership, require_same_ownership_lineage,
     },
 };
 
@@ -109,10 +109,26 @@ impl RuntimeController {
             ));
         }
         if let Some(current) = self.state.environments.get(&environment.environment_id) {
+            let exact_environment = current.environment_generation
+                == environment.environment_generation
+                && require_exact_ownership(&current.ownership, &environment.ownership).is_ok();
+            let successor_environment = current
+                .environment_generation
+                .checked_add(1)
+                .is_some_and(|next| next == environment.environment_generation)
+                && current
+                    .app_server_process_generation
+                    .checked_add(1)
+                    .is_some_and(|next| next == environment.app_server_process_generation)
+                && current
+                    .profile_generation
+                    .checked_add(1)
+                    .is_some_and(|next| next == environment.profile_generation)
+                && require_same_ownership_lineage(&current.ownership, &environment.ownership)
+                    .is_ok();
             if current.project_id != environment.project_id
                 || current.profile_id != environment.profile_id
-                || current.environment_generation != environment.environment_generation
-                || require_exact_ownership(&current.ownership, &environment.ownership).is_err()
+                || (!exact_environment && !successor_environment)
             {
                 return Err(HostControlError::invalid(
                     "imported runtime environment changes its retained identity",
@@ -1354,6 +1370,49 @@ mod tests {
             Some(RuntimeControllerErrorCode::Ownership)
         );
         assert_eq!(backend.restarts, 0);
+    }
+
+    #[test]
+    fn local_import_accepts_only_an_exact_compute_successor() {
+        let directory = TestDirectory::new();
+        let mut controller = controller(&directory);
+        let mut successor_profile = profile();
+        successor_profile.generation = 2;
+        successor_profile.realization_digest = Digest::of_text("replacement-realization");
+        let mut successor = imported_environment(&successor_profile, "env-project-1");
+        successor.environment_generation = 2;
+        successor.app_server_process_generation = 2;
+        successor.ownership = ownership("replacement-compute");
+
+        assert!(
+            controller
+                .validate_imported_environment_registration(&successor_profile, &successor)
+                .is_ok()
+        );
+
+        let mut jumped_process = successor.clone();
+        jumped_process.app_server_process_generation = 3;
+        assert!(
+            controller
+                .validate_imported_environment_registration(&successor_profile, &jumped_process,)
+                .is_err()
+        );
+
+        let mut crossed_lineage = successor.clone();
+        crossed_lineage.ownership.creation_nonce = id("other-nonce");
+        assert!(
+            controller
+                .validate_imported_environment_registration(&successor_profile, &crossed_lineage,)
+                .is_err()
+        );
+
+        controller
+            .register_imported_environment(successor_profile, successor)
+            .unwrap();
+        let registered = controller.environment(&id("env-project-1")).unwrap();
+        assert_eq!(registered.profile_generation, 2);
+        assert_eq!(registered.environment_generation, 2);
+        assert_eq!(registered.app_server_process_generation, 2);
     }
 
     #[test]

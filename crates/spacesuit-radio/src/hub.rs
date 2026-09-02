@@ -4174,7 +4174,6 @@ fn authorize_mission_control_navigation(
     let mut selected = None;
     for target in mission_control_navigation_intents(snapshot, source)? {
         let claims = mission_control_navigation_claims(
-            snapshot,
             provider_registration_id,
             &request.owner_user_id,
             source,
@@ -5410,7 +5409,6 @@ fn app_home_revision(
 
 #[cfg(unix)]
 fn mission_control_navigation_claims(
-    snapshot: &MissionControlSnapshot,
     provider_registration_id: &RadioId,
     owner_user_id: &RadioId,
     source: MissionControlNavigationIntent<'_>,
@@ -5420,7 +5418,6 @@ fn mission_control_navigation_claims(
         "kind": "spacesuit-mission-control-navigation-v1",
         "providerRegistrationId": provider_registration_id,
         "ownerUserId": owner_user_id,
-        "snapshotRevision": mission_control_revision(snapshot)?,
         "source": source,
         "target": target,
     }))
@@ -5454,7 +5451,6 @@ fn render_current_mission_control_view(
                     MissionControlCorrelationPurpose::Navigation,
                     MissionControlStaticAction::Navigate,
                     &mission_control_navigation_claims(
-                        snapshot,
                         provider_registration_id,
                         owner_user_id,
                         source,
@@ -8235,7 +8231,76 @@ mod tests {
     }
 
     #[test]
-    fn mission_control_navigation_is_bound_to_current_view_snapshot_and_owner() {
+    fn persisted_attachment_rebases_to_current_realization_of_the_same_app_server() {
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(provider()).unwrap();
+        state.register_project(project()).unwrap();
+        state.bind_environment(None, environment()).unwrap();
+        let attachment_id = RadioId::new("attachment-rebase-1").unwrap();
+        let codex_thread_id = RadioId::new("codex-thread-rebase-1").unwrap();
+        state
+            .reserve_provider_attachment(HubProviderAttachment {
+                provider_attachment_id: attachment_id.clone(),
+                project_id: RadioId::new("project-1").unwrap(),
+                environment_id: RadioId::new("environment-1").unwrap(),
+                provider_registration_id: RadioId::new("provider-1").unwrap(),
+                conversation_id: RadioId::new("channel-1").unwrap(),
+                provider_thread_id: RadioId::new("provider-thread-rebase-1").unwrap(),
+                principal_id: RadioId::new("owner-1").unwrap(),
+                target: HubAttachmentTarget::Reserved {
+                    environment_route_generation: 1,
+                },
+            })
+            .unwrap();
+        state
+            .bind_thread(
+                RadioId::new("project-1").unwrap(),
+                RadioId::new("environment-1").unwrap(),
+                codex_thread_id.clone(),
+                attachment_id.clone(),
+                None,
+                1,
+                1,
+                RadioFence::new(1).unwrap(),
+            )
+            .unwrap();
+        state
+            .finalize_provider_attachment(&attachment_id, &codex_thread_id, 1)
+            .unwrap();
+        let attachment = state.provider_attachment(&attachment_id).unwrap().clone();
+        let original = persisted_attachment_binding(&state, &attachment).unwrap();
+
+        let mut refreshed = environment();
+        refreshed.route_generation = 2;
+        refreshed.plan_fingerprint = Digest::of_text("refreshed-plan");
+        refreshed.driver_compatibility = crate::AcceptedDriverCompatibility::new(
+            "0.151.0",
+            Digest::of_text("refreshed-runtime"),
+            crate::DriverArchitecture::LinuxAmd64,
+            crate::RequestUserInputCapability::UnsupportedFailVisible,
+        )
+        .unwrap();
+        state.bind_environment(Some(1), refreshed).unwrap();
+
+        let current = persisted_attachment_binding(&state, &attachment).unwrap();
+        assert!(original.same_route_across_runtime_replacement(&current));
+        assert_ne!(
+            original.target.plan_fingerprint,
+            current.target.plan_fingerprint
+        );
+        assert_ne!(
+            original.target.driver_compatibility_key,
+            current.target.driver_compatibility_key
+        );
+        let mut core = RadioCore::new(original);
+        assert!(core.rebase_runtime_target(current.target.clone()).unwrap());
+        assert_eq!(core.binding(), &current);
+        assert!(core.workload_admission_open());
+    }
+
+    #[test]
+    fn mission_control_thread_navigation_survives_volatile_updates_and_rejects_invalid_targets() {
         let mut state = HubState::new();
         state.local_enable();
         let provider = provider();
@@ -8243,6 +8308,37 @@ mod tests {
         state.register_provider(provider.clone()).unwrap();
         state.register_project(project.clone()).unwrap();
         state.bind_environment(None, environment()).unwrap();
+        let attachment_id = RadioId::new("attachment-navigation").unwrap();
+        let codex_thread_id = RadioId::new("codex-thread-navigation").unwrap();
+        state
+            .reserve_provider_attachment(HubProviderAttachment {
+                provider_attachment_id: attachment_id.clone(),
+                project_id: project.project_id.clone(),
+                environment_id: RadioId::new("environment-1").unwrap(),
+                provider_registration_id: provider.provider_registration_id.clone(),
+                conversation_id: project.conversation_id.clone(),
+                provider_thread_id: RadioId::new("provider-thread-navigation").unwrap(),
+                principal_id: provider.owner_user_id.clone(),
+                target: HubAttachmentTarget::Reserved {
+                    environment_route_generation: 1,
+                },
+            })
+            .unwrap();
+        state
+            .bind_thread(
+                project.project_id.clone(),
+                RadioId::new("environment-1").unwrap(),
+                codex_thread_id.clone(),
+                attachment_id.clone(),
+                None,
+                1,
+                1,
+                RadioFence::new(1).unwrap(),
+            )
+            .unwrap();
+        state
+            .finalize_provider_attachment(&attachment_id, &codex_thread_id, 1)
+            .unwrap();
 
         let owner = provider.owner_user_id.clone();
         let provider_registration_id = provider.provider_registration_id.clone();
@@ -8258,18 +8354,29 @@ mod tests {
             None,
         )
         .unwrap();
-        let source = MissionControlNavigationIntent::Overview;
+        let source = MissionControlNavigationIntent::Project {
+            project_id: &project.project_id,
+            environment_after: None,
+            agent_after: None,
+        };
         let target = mission_control_navigation_intents(&snapshot, source)
             .unwrap()
             .into_iter()
-            .next()
+            .find(|intent| {
+                matches!(
+                    intent,
+                    MissionControlNavigationIntent::Thread {
+                        codex_thread_id: current,
+                        ..
+                    } if *current == &codex_thread_id
+                )
+            })
             .unwrap();
         let route_correlation = key
             .issue(
                 MissionControlCorrelationPurpose::Navigation,
                 MissionControlStaticAction::Navigate,
                 &mission_control_navigation_claims(
-                    &snapshot,
                     &provider_registration_id,
                     &owner,
                     source,
@@ -8291,31 +8398,93 @@ mod tests {
             route_correlation: route_correlation.clone(),
             content_digest: Digest::of_text("navigation"),
         };
+        let mut refreshed = snapshot.clone();
+        let agent = &mut refreshed.projects[0].agents[0];
+        agent.state = MissionControlAgentState::Working;
+        agent.current_step = Some("A newer volatile status".to_owned());
+        agent.updated_at = Some(RadioTimestamp::new("2026-08-30T01:00:01Z").unwrap());
+        assert_ne!(
+            mission_control_revision(&snapshot).unwrap(),
+            mission_control_revision(&refreshed).unwrap()
+        );
         let selected = authorize_mission_control_navigation(
             &state,
-            &snapshot,
+            &refreshed,
             &key,
             &provider_registration_id,
-            &MissionControlViewState::Overview,
+            &MissionControlViewState::Project {
+                project_id: project.project_id.clone(),
+                environment_after: None,
+                agent_after: None,
+            },
             &request,
             &observed_at,
         )
         .unwrap();
         assert!(matches!(
             selected,
-            MissionControlViewState::Project { ref project_id, .. }
-                if project_id == &project.project_id
+            MissionControlViewState::Thread {
+                ref project_id,
+                codex_thread_id: ref selected_thread,
+            } if project_id == &project.project_id && selected_thread == &codex_thread_id
         ));
+
+        let mut removed = refreshed.clone();
+        removed.projects[0].agents.clear();
+        assert_eq!(
+            authorize_mission_control_navigation(
+                &state,
+                &removed,
+                &key,
+                &provider_registration_id,
+                &MissionControlViewState::Project {
+                    project_id: project.project_id.clone(),
+                    environment_after: None,
+                    agent_after: None,
+                },
+                &request,
+                &observed_at,
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::Authority
+        );
+
+        let mut crossed_target = refreshed.clone();
+        crossed_target.projects[0].agents[0].codex_thread_id =
+            RadioId::new("codex-thread-crossed").unwrap();
+        assert_eq!(
+            authorize_mission_control_navigation(
+                &state,
+                &crossed_target,
+                &key,
+                &provider_registration_id,
+                &MissionControlViewState::Project {
+                    project_id: project.project_id.clone(),
+                    environment_after: None,
+                    agent_after: None,
+                },
+                &request,
+                &observed_at,
+            )
+            .unwrap_err()
+            .code,
+            RadioErrorCode::Authority
+        );
 
         let mut crossed_owner = request.clone();
         crossed_owner.owner_user_id = RadioId::new("owner-2").unwrap();
         assert_eq!(
             authorize_mission_control_navigation(
                 &state,
-                &snapshot,
+                &refreshed,
                 &key,
                 &provider_registration_id,
-                &MissionControlViewState::Overview,
+                &MissionControlViewState::Project {
+                    project_id: project.project_id.clone(),
+                    environment_after: None,
+                    agent_after: None,
+                },
                 &crossed_owner,
                 &observed_at,
             )
@@ -8324,18 +8493,13 @@ mod tests {
             RadioErrorCode::Authority
         );
 
-        let wrong_source = MissionControlViewState::Project {
-            project_id: project.project_id,
-            environment_after: None,
-            agent_after: None,
-        };
         assert_eq!(
             authorize_mission_control_navigation(
                 &state,
-                &snapshot,
+                &refreshed,
                 &key,
                 &provider_registration_id,
-                &wrong_source,
+                &MissionControlViewState::Overview,
                 &request,
                 &observed_at,
             )
@@ -8349,10 +8513,14 @@ mod tests {
         assert_eq!(
             authorize_mission_control_navigation(
                 &state,
-                &snapshot,
+                &refreshed,
                 &key,
                 &provider_registration_id,
-                &MissionControlViewState::Overview,
+                &MissionControlViewState::Project {
+                    project_id: project.project_id,
+                    environment_after: None,
+                    agent_after: None,
+                },
                 &forged,
                 &observed_at,
             )

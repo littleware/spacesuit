@@ -1366,11 +1366,60 @@ fn native_docker_keeps_two_owned_environments_independent() {
         String::from_utf8_lossy(&removed_hub.stderr)
     );
     let radio_system = DockerRadioSystem::open(target, temporary.join("radio-system")).unwrap();
-    radio_system.ensure_hub(Some(&hub_image)).unwrap();
+    let recreated = radio_system.ensure_hub(Some(&hub_image)).unwrap();
+    assert_eq!(
+        recreated.outcome(),
+        spacesuit_provider_docker::DockerRadioHubEnsureOutcome::Recreated
+    );
+    assert!(recreated.project_control_recovery_required());
+    let project_controls = [a.clone(), b.clone()];
+    let mut crossed_project_control = b.clone();
+    crossed_project_control.workspace_id = a.workspace_id.clone();
+    assert!(
+        radio_system
+            .reattach_project_controls(&[a.clone(), crossed_project_control])
+            .is_err()
+    );
+    assert_eq!(
+        network_member_names(&context, a.network_name.as_deref().unwrap()),
+        BTreeSet::from([a.container_name.clone(), "spacesuit-radio-hub".to_owned(),])
+    );
+    assert_eq!(
+        network_member_names(&context, b.network_name.as_deref().unwrap()),
+        BTreeSet::from([b.container_name.clone()])
+    );
+    let retry = radio_system.ensure_hub(Some(&hub_image)).unwrap();
+    assert_eq!(
+        retry.outcome(),
+        spacesuit_provider_docker::DockerRadioHubEnsureOutcome::Unchanged
+    );
+    assert!(retry.project_control_recovery_required());
+    radio_system
+        .reattach_project_controls(&project_controls)
+        .unwrap();
     assert_eq!(
         radio_system.hub_status().unwrap(),
         DockerRadioHubStatus::Healthy
     );
+    for environment in [a, b] {
+        let network = environment.network_name.as_deref().unwrap();
+        assert_eq!(
+            network_member_names(&context, network),
+            BTreeSet::from([
+                environment.container_name.clone(),
+                "spacesuit-radio-hub".to_owned(),
+            ])
+        );
+    }
+    radio_system
+        .complete_project_control_recovery(&retry)
+        .unwrap();
+    let settled = radio_system.ensure_hub(Some(&hub_image)).unwrap();
+    assert_eq!(
+        settled.outcome(),
+        spacesuit_provider_docker::DockerRadioHubEnsureOutcome::Unchanged
+    );
+    assert!(!settled.project_control_recovery_required());
 
     let environment_a = workspace_response(invoke_operation(
         &mut provider_a,
