@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use clap::Args;
+use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     configuration::{Digest, ProjectConfigurationOverrides},
@@ -35,6 +35,16 @@ pub struct LaunchCommand {
     #[arg(short = 'c', long)]
     connect: bool,
 
+    /// Select concise human output or the complete JSON result.
+    #[arg(
+        long = "format",
+        value_name = "FORMAT",
+        value_enum,
+        default_value_t = LaunchOutputFormat::Human,
+        conflicts_with = "connect"
+    )]
+    launch_format: LaunchOutputFormat,
+
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
 
@@ -52,8 +62,16 @@ pub struct LaunchRequest {
     pub overrides: ProjectOverrideArguments,
     pub rebuild: bool,
     pub connect: bool,
+    pub output_format: LaunchOutputFormat,
     pub codex_arguments: Vec<OsString>,
     pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum LaunchOutputFormat {
+    #[default]
+    Human,
+    Json,
 }
 
 #[derive(Serialize)]
@@ -207,9 +225,14 @@ impl LaunchCommand {
             overrides: self.overrides,
             rebuild: self.rebuild,
             connect: self.connect,
+            output_format: self.launch_format,
             codex_arguments: self.codex_arguments,
             environment_instance: self.session.selected(),
         }
+    }
+
+    pub(crate) const fn output_format(&self) -> LaunchOutputFormat {
+        self.launch_format
     }
 
     pub fn run(self) -> Result<(), CommandError> {
@@ -245,6 +268,7 @@ impl LaunchCommand {
                 controller.codex_update().cloned(),
                 controller.environment_instance_id().clone(),
                 controller.environment_generation(),
+                request.output_format,
             );
         }
         let mut launched =
@@ -263,6 +287,7 @@ impl LaunchCommand {
             codex_update,
             launched.active.environment_instance_id().clone(),
             launched.active.environment_generation(),
+            request.output_format,
         )
     }
 }
@@ -278,6 +303,7 @@ fn render_launch_result(
     codex_update: Option<runtime::CodexUpdateResult>,
     environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
     environment_generation: u64,
+    output_format: LaunchOutputFormat,
 ) -> Result<(), CommandError> {
     let resource_digest = Digest::of_json(
         &serde_json::to_value(resources).expect("the typed environment resources always serialize"),
@@ -304,11 +330,70 @@ fn render_launch_result(
         remote_lifecycle,
         records: vec![resource_record],
     };
-    println!(
-        "{}",
-        serde_json::to_string(&result).expect("the typed launch result always serializes")
-    );
+    match output_format {
+        LaunchOutputFormat::Human => println!(
+            "{}",
+            human_launch_result(&result, &resources.owner_id, &resources.container_name)
+        ),
+        LaunchOutputFormat::Json => println!(
+            "{}",
+            serde_json::to_string(&result).expect("the typed launch result always serializes")
+        ),
+    }
     Ok(())
+}
+
+fn human_launch_result(result: &LaunchResult, project: &Id, container: &str) -> String {
+    [
+        "Spacesuit environment is ready.".to_owned(),
+        format!("  Project: {project}"),
+        format!("  Session: {}", result.environment_instance),
+        format!("  Container: {container}"),
+        format!("  Codex: {}", result.codex_release),
+        format!("  Desktop/Remote SSH: {}", result.desktop_ssh_host),
+        format!(
+            "  Slack Radio: {}",
+            human_status(
+                result.radio.state.as_str(),
+                result.radio.error_code.as_deref()
+            )
+        ),
+        format!(
+            "  Remote lifecycle: {}",
+            human_status(
+                result.remote_lifecycle.state.as_str(),
+                result.remote_lifecycle.error_code.as_deref(),
+            )
+        ),
+    ]
+    .join("\n")
+}
+
+fn human_status(state: &str, error_code: Option<&str>) -> String {
+    match error_code {
+        Some(code) => format!("{state} ({code})"),
+        None => state.to_owned(),
+    }
+}
+
+impl RadioLaunchState {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Ready => "ready",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+impl RemoteLifecycleLaunchState {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Ready => "ready",
+            Self::Unavailable => "unavailable",
+        }
+    }
 }
 
 pub(crate) fn prepare_project(
@@ -516,12 +601,49 @@ pub(crate) fn activate_prepared_project(
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use spacesuit_core::host_control::HostControlError;
+    use spacesuit_core::{
+        environment::EnvironmentInstanceId,
+        host_control::{HostControlError, Id},
+        operations::LifecycleState,
+    };
     use spacesuit_radio::{RadioError, RadioErrorCode};
 
     use crate::commands::radio;
 
-    use super::{CommandError, RadioLaunchStatus, RemoteLifecycleLaunchStatus};
+    use super::{
+        CommandError, LaunchResult, LaunchResultKind, RadioLaunchStatus,
+        RemoteLifecycleLaunchStatus, human_launch_result,
+    };
+
+    #[test]
+    fn human_launch_output_is_concise_and_explains_degraded_services() {
+        let result = LaunchResult {
+            kind: LaunchResultKind::Launch,
+            environment_instance: EnvironmentInstanceId::default(),
+            environment_id: Id::new("environment-1").unwrap(),
+            environment_generation: 1,
+            state: LifecycleState::Ready,
+            app_server_instance_id: Id::new("app-server-1").unwrap(),
+            app_server_generation: 1,
+            codex_release: "0.151.0".to_owned(),
+            codex_update: None,
+            desktop_ssh_host: "spacesuit-example".to_owned(),
+            radio: RadioLaunchStatus::unavailable(Some(&CommandError::from(
+                HostControlError::backend_failure(true),
+            ))),
+            remote_lifecycle: RemoteLifecycleLaunchStatus::ready(),
+            records: Vec::new(),
+        };
+
+        assert_eq!(
+            human_launch_result(
+                &result,
+                &Id::new("example").unwrap(),
+                "spacesuit-example-a1b2c3",
+            ),
+            "Spacesuit environment is ready.\n  Project: example\n  Session: default\n  Container: spacesuit-example-a1b2c3\n  Codex: 0.151.0\n  Desktop/Remote SSH: spacesuit-example\n  Slack Radio: unavailable (OPS_BACKEND_FAILURE)\n  Remote lifecycle: ready"
+        );
+    }
 
     #[test]
     fn radio_launch_status_is_typed_and_content_free() {

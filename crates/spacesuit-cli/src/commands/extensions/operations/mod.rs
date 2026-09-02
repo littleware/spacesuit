@@ -1551,7 +1551,7 @@ mod tests {
     fn global_version_accepts_human_and_json_without_a_project() {
         assert!(Cli::try_parse_from(["spacesuit", "--version"]).is_ok());
         assert!(Cli::try_parse_from(["spacesuit", "--version", "--format", "json"]).is_ok());
-        assert!(Cli::try_parse_from(["spacesuit", "--format", "json"]).is_err());
+        assert!(Cli::try_parse_from(["spacesuit", "--format", "json"]).is_ok());
     }
 
     #[test]

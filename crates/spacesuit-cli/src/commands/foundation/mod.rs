@@ -13,7 +13,7 @@ use spacesuit_core::{
 
 pub(crate) use controller::{NetworkControllerCommand, ensure as ensure_network_controller};
 pub use init::InitCommand;
-pub use launch::LaunchCommand;
+pub use launch::{LaunchCommand, LaunchOutputFormat};
 pub(crate) use launch::{
     LaunchedProject, PreparedProject, RadioLaunchStatus, activate_prepared_project,
     prepare_project, resolve_project_root,
@@ -257,6 +257,24 @@ mod tests {
             .unwrap();
         assert!(long.connect);
         assert!(long.codex_arguments.is_empty());
+        assert!(
+            Cli::try_parse_from(["spacesuit", "launch", "--connect", "--format", "json",]).is_err()
+        );
+    }
+
+    #[test]
+    fn launch_defaults_to_human_output_and_json_is_explicit() {
+        let human = Cli::try_parse_from(["spacesuit", "launch"])
+            .unwrap()
+            .into_launch_request()
+            .unwrap();
+        assert_eq!(human.output_format, super::LaunchOutputFormat::Human);
+
+        let json = Cli::try_parse_from(["spacesuit", "launch", "--format", "json"])
+            .unwrap()
+            .into_launch_request()
+            .unwrap();
+        assert_eq!(json.output_format, super::LaunchOutputFormat::Json);
     }
 
     #[test]

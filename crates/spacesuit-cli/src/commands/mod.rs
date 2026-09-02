@@ -31,10 +31,6 @@ pub struct Cli {
     #[arg(long)]
     version: bool,
 
-    /// Select human or versioned JSON output for --version.
-    #[arg(long = "format", value_enum, requires = "version")]
-    version_format: Option<extensions::operations::VersionFormat>,
-
     #[command(flatten)]
     default_launch: foundation::LaunchCommand,
 
@@ -93,8 +89,13 @@ enum Command {
 impl Cli {
     pub fn run(self) -> Result<(), CommandError> {
         if self.version {
-            return extensions::operations::render_version(self.version_format.unwrap_or_default())
-                .map_err(Into::into);
+            let format = match self.default_launch.output_format() {
+                foundation::LaunchOutputFormat::Human => {
+                    extensions::operations::VersionFormat::Human
+                }
+                foundation::LaunchOutputFormat::Json => extensions::operations::VersionFormat::Json,
+            };
+            return extensions::operations::render_version(format).map_err(Into::into);
         }
         match self.command.unwrap_or(Command::Launch(self.default_launch)) {
             Command::NetworkController(command) => command.run(),
