@@ -1,8 +1,8 @@
 # Environments and state
 
 A Spacesuit environment is a managed development workstation, not a disposable
-command wrapper. Compute can be recreated; the state the developer expects to
-keep has an explicit durability contract.
+command wrapper. Compute can be recreated; the state the developer
+expects to keep has an explicit durability contract.
 
 ## State scopes
 
@@ -23,9 +23,10 @@ keep has an explicit durability contract.
 | `radio-spool` | durable with bounded content TTL | Encrypted accepted ingress and pending egress user content |
 | `radio-staging` | replaceable, ephemeral | Verified inbound files and per-job result staging |
 
-Durability says what survives; it does not authorize deletion. Reset, remove,
-garbage collection, migration, and uninstall have separate scope selection and
-destructive authorization.
+Durability says what survives; it does not authorize deletion. Reset, recreate,
+recovery, garbage collection, and uninstall have separate scope selection and
+destructive authorization. Removal uses an ownership-proven preview followed by
+interactive confirmation or `--yes`; it does not expose an authorization token.
 
 ## Environment lifecycle
 
@@ -41,7 +42,9 @@ destructive authorization.
 - **Recreate** replaces selected replaceable resources while preserving
   declared durable scopes.
 - **Reset** previews and resets only explicitly named scopes.
-- **Remove** deletes only separately authorized, ownership-proven scopes.
+- **Remove** deletes one environment's selected ownership-proven `compute`,
+  `workspace`, `codex-session`, and `engine` components. Omission selects all
+  four. Shared services have separate commands.
 
 Controller, runtime, or host restart does not turn a dirty workspace into a
 fresh clone. Reconciliation inspects journal intent, provider receipts, and

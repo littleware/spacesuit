@@ -1,4 +1,8 @@
-use std::path::PathBuf;
+use std::{
+    collections::BTreeSet,
+    io::{self, IsTerminal as _, Write as _},
+    path::PathBuf,
+};
 
 use clap::{Args, Subcommand, ValueEnum};
 use spacesuit_core::{
@@ -10,11 +14,12 @@ use spacesuit_core::{
         DiagnosticDestination, DiagnosticPreview, DiagnosticSnapshot, DoctorCheck,
         DoctorInspection, DurabilityScope, EnvironmentCompatibilityReport, EnvironmentStateRecord,
         ExportPreview, LifecycleState, OperationScope, OperationsStore, RecoveryInspection,
-        ResolvedSchemaVersions, VersionReport, current_timestamp,
+        ResolvedSchemaVersions, ResourceActivity, VersionReport, current_timestamp,
     },
 };
 use spacesuit_provider_docker::{
     DockerFoundationProvider, DockerFoundationRequest, DockerWorkspaceExporter,
+    RADIO_HUB_SYSTEM_NETWORK,
 };
 
 use crate::commands::{CommandError, foundation::ProjectOverrideArguments, runtime};
@@ -626,8 +631,592 @@ macro_rules! destructive_command {
     };
 }
 
-destructive_command!(RemoveCommand, DestructiveOperation::Remove);
 destructive_command!(ResetCommand, DestructiveOperation::Reset);
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, ValueEnum, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum RemoveComponent {
+    Compute,
+    Workspace,
+    CodexSession,
+    Engine,
+}
+
+impl RemoveComponent {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Compute => "compute",
+            Self::Workspace => "workspace",
+            Self::CodexSession => "codex-session",
+            Self::Engine => "engine",
+        }
+    }
+}
+
+impl From<RemoveComponent> for DurabilityScope {
+    fn from(value: RemoveComponent) -> Self {
+        match value {
+            RemoveComponent::Compute => Self::Compute,
+            RemoveComponent::Workspace => Self::Workspace,
+            RemoveComponent::CodexSession => Self::CodexSession,
+            RemoveComponent::Engine => Self::Engine,
+        }
+    }
+}
+
+const ALL_REMOVE_COMPONENTS: [RemoveComponent; 4] = [
+    RemoveComponent::Compute,
+    RemoveComponent::Workspace,
+    RemoveComponent::CodexSession,
+    RemoveComponent::Engine,
+];
+
+#[derive(Clone, Debug, Subcommand)]
+enum RemoveTarget {
+    /// Remove the Radio Hub runtime but retain its configuration and credentials.
+    Hub,
+    /// Remove the Runtime Controller runtime but retain its installation state.
+    Controller,
+    /// Remove every project environment plus the Hub and Runtime Controller runtimes.
+    All,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct RemoveCommand {
+    /// Remove one installation-scoped service or every Spacesuit runtime.
+    #[command(subcommand)]
+    target: Option<RemoveTarget>,
+
+    /// Select a registered project name instead of the current project.
+    #[arg(long, value_name = "NAME")]
+    project: Option<String>,
+
+    /// Select a named session; omission means the literal `default` session.
+    #[arg(long, value_name = "NAME")]
+    session: Option<EnvironmentInstanceId>,
+
+    /// Remove only the selected components; omission selects all four.
+    #[arg(short = 'c', long = "component", value_enum, value_delimiter = ',')]
+    components: Vec<RemoveComponent>,
+
+    /// Show the exact selected resources without changing them.
+    #[arg(long, global = true)]
+    dry_run: bool,
+
+    /// Confirm removal noninteractively.
+    #[arg(short = 'y', long, global = true, conflicts_with = "dry_run")]
+    yes: bool,
+
+    /// Select human or closed JSON output.
+    #[arg(long, value_enum, default_value_t = project::OperationFormat::Human, global = true)]
+    format: project::OperationFormat,
+}
+
+impl RemoveCommand {
+    pub fn run(self) -> Result<(), CommandError> {
+        if self.target.is_some()
+            && (self.project.is_some() || self.session.is_some() || !self.components.is_empty())
+        {
+            return Err(HostControlError::invalid(
+                "remove hub, remove controller, and remove all do not accept project, session, or component selectors",
+            )
+            .into());
+        }
+        match self.target {
+            Some(RemoveTarget::Hub) => {
+                run_system_remove("hub", self.dry_run, self.yes, self.format, || {
+                    crate::commands::radio::remove_hub_runtime()
+                })
+            }
+            Some(RemoveTarget::Controller) => run_system_remove(
+                "controller",
+                self.dry_run,
+                self.yes,
+                self.format,
+                crate::commands::radio::remove_runtime_controller,
+            ),
+            Some(RemoveTarget::All) => run_remove_all(self.dry_run, self.yes, self.format),
+            None => run_project_remove(
+                self.project,
+                self.session,
+                self.components,
+                self.dry_run,
+                self.yes,
+                self.format,
+            ),
+        }
+    }
+}
+
+fn run_project_remove(
+    project: Option<String>,
+    session: Option<EnvironmentInstanceId>,
+    components: Vec<RemoveComponent>,
+    dry_run: bool,
+    yes: bool,
+    format: project::OperationFormat,
+) -> Result<(), CommandError> {
+    let selected_session = session.unwrap_or_default();
+    let project_id = match project {
+        Some(project) => Id::new(project)?,
+        None => Id::new(
+            ConfigurationDocument::from_path(current_project_configuration()?)
+                .map_err(|_| {
+                    HostControlError::invalid(
+                        "remove could not read the current project's configuration",
+                    )
+                })?
+                .project_id(),
+        )?,
+    };
+    let environment_id = Id::new(
+        derive_environment_id(project_id.as_str(), &selected_session).map_err(|_| {
+            HostControlError::invalid("selected session could not be mapped to an environment")
+        })?,
+    )?;
+    let store = OperationsStore::for_current_user()?;
+    let mut state = store
+        .read_environment(&project_id, &environment_id)?
+        .ok_or_else(|| {
+            HostControlError::invalid("the selected project session has no recorded environment")
+        })?;
+    let components = if components.is_empty() {
+        ALL_REMOVE_COMPONENTS.into_iter().collect::<BTreeSet<_>>()
+    } else {
+        components.into_iter().collect()
+    };
+    validate_removal_state(&state, &components)?;
+    let removal_preview = environment_remove_preview(&state, &components)?;
+    let selected_resources = removal_preview
+        .selected_candidates()
+        .map(|candidate| candidate.ownership.resource_id.as_str())
+        .collect::<Vec<_>>();
+    let retained_resources = removal_preview.candidates.len() - selected_resources.len();
+    let preview = serde_json::json!({
+        "schema": "spacesuit.remove-preview/v1",
+        "mode": "environment",
+        "projectId": state.project_id,
+        "environmentId": state.environment_id,
+        "lifecycle": state.lifecycle,
+        "session": selected_session,
+        "components": components,
+        "ownership": removal_preview,
+        "sharedServices": "retained"
+    });
+    let preview_human = format!(
+        "Remove project {} session {} components: {}. Selected resources: [{}]; retained resources: {}. Shared services will be retained.",
+        state.project_id,
+        selected_session,
+        component_names(&components),
+        selected_resources.join(","),
+        retained_resources
+    );
+    if dry_run {
+        render_remove(format, &preview, &preview_human)?;
+        return Ok(());
+    }
+    render_remove_before_apply(format, &preview, &preview_human)?;
+    if !yes
+        && !confirm_remove(&format!(
+            "Remove project {} session {} and its selected resources?",
+            state.project_id, selected_session
+        ))?
+    {
+        return render_remove_cancelled(format);
+    }
+    remove_environment(&store, &mut state, &removal_preview)?;
+    let result = serde_json::json!({
+        "schema": "spacesuit.remove/v1",
+        "mode": "environment",
+        "projectId": state.project_id,
+        "environmentId": state.environment_id,
+        "components": components,
+        "preview": preview,
+        "remainingResources": state.resources,
+        "sharedServices": "retained"
+    });
+    let human = if state.resources.is_empty() {
+        "Project environment removed; shared services retained.".to_owned()
+    } else {
+        format!(
+            "Selected components removed; {} owned resources remain. Shared services retained.",
+            state.resources.len()
+        )
+    };
+    render_remove(format, &result, &human)?;
+    Ok(())
+}
+
+fn run_remove_all(
+    dry_run: bool,
+    yes: bool,
+    format: project::OperationFormat,
+) -> Result<(), CommandError> {
+    let store = OperationsStore::for_current_user()?;
+    let _environment_set = (!dry_run)
+        .then(|| store.lock_environment_set())
+        .transpose()?;
+    let mut states = store.all_environment_states()?;
+    let components = ALL_REMOVE_COMPONENTS.into_iter().collect::<BTreeSet<_>>();
+    for state in &states {
+        validate_removal_state(state, &components)?;
+    }
+    let environment_previews = states
+        .iter()
+        .map(|state| environment_remove_preview(state, &components))
+        .collect::<Result<Vec<_>, _>>()?;
+    let preview = serde_json::json!({
+        "schema": "spacesuit.remove-preview/v1",
+        "mode": "all",
+        "environments": environment_previews,
+        "systemRuntimes": ["hub", "controller"],
+        "sharedSystemNetwork": RADIO_HUB_SYSTEM_NETWORK,
+        "retained": ["system-state", "system-secrets", "system-routes", "system-journals", "images"]
+    });
+    let selected = if states.is_empty() {
+        "none".to_owned()
+    } else {
+        states
+            .iter()
+            .map(|state| format!("{}/{}", state.project_id, state.environment_id))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let preview_human = format!(
+        "Remove all preview: project environments [{selected}]; Radio Hub runtime; Runtime Controller runtime; shared system network {RADIO_HUB_SYSTEM_NETWORK}. Installation configuration and credentials will be retained."
+    );
+    if dry_run {
+        render_remove(format, &preview, &preview_human)?;
+        return Ok(());
+    }
+    render_remove_before_apply(format, &preview, &preview_human)?;
+    if !yes && !confirm_remove_all()? {
+        return render_remove_cancelled(format);
+    }
+    for (state, removal_preview) in states.iter_mut().zip(&environment_previews) {
+        remove_environment(&store, state, removal_preview)?;
+    }
+    if !store.all_environment_states()?.is_empty() {
+        return Err(HostControlError::invalid(
+            "environment state changed during remove all; shared services were retained",
+        )
+        .into());
+    }
+    crate::commands::radio::remove_all_system_runtimes()?;
+    let result = serde_json::json!({
+        "schema": "spacesuit.remove/v1",
+        "mode": "all",
+        "removedEnvironments": states.len(),
+        "preview": preview,
+        "sharedSystemNetworkRemoved": RADIO_HUB_SYSTEM_NETWORK,
+        "systemRuntimesRemoved": ["hub", "controller"],
+        "systemStateRetained": true
+    });
+    render_remove(
+        format,
+        &result,
+        "All project environments, the Radio Hub runtime, and the Runtime Controller runtime were removed; installation configuration and credentials were retained.",
+    )
+}
+
+fn run_system_remove(
+    target: &'static str,
+    dry_run: bool,
+    yes: bool,
+    format: project::OperationFormat,
+    apply: impl FnOnce() -> Result<(), CommandError>,
+) -> Result<(), CommandError> {
+    let preview = serde_json::json!({
+        "schema": "spacesuit.remove-preview/v1",
+        "mode": target,
+        "runtime": target,
+        "installationState": "retained"
+    });
+    if dry_run {
+        return render_remove(
+            format,
+            &preview,
+            &format!("Would remove the {target} runtime; installation state would be retained."),
+        );
+    }
+    render_remove_before_apply(
+        format,
+        &preview,
+        &format!("Remove the {target} runtime; installation state will be retained."),
+    )?;
+    if !yes && !confirm_remove(&format!("Remove the {target} runtime?"))? {
+        return render_remove_cancelled(format);
+    }
+    apply()?;
+    let result = serde_json::json!({
+        "schema": "spacesuit.remove/v1",
+        "mode": target,
+        "preview": preview,
+        "runtimeRemoved": target,
+        "installationState": "retained"
+    });
+    render_remove(
+        format,
+        &result,
+        &format!("The {target} runtime was removed; installation state was retained."),
+    )
+}
+
+fn remove_environment(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+    preview: &DestructivePreview,
+) -> Result<(), CommandError> {
+    if state.lifecycle == LifecycleState::Absent {
+        require_current_remove_preview(state, preview)?;
+        store.remove_inert_environment(state)?;
+        return Ok(());
+    }
+    if state.lifecycle == LifecycleState::Ready {
+        project::stop_environment(store, state)?;
+    }
+    if state.lifecycle != LifecycleState::Stopped {
+        return Err(HostControlError::invalid(
+            "removal requires a ready, stopped, or already absent environment",
+        )
+        .into());
+    }
+    require_current_remove_preview(state, preview)?;
+    if preview.selected_candidates().next().is_none() {
+        return Ok(());
+    }
+    runtime::apply_docker_cleanup(store, state, preview, &preview.destructive_authorization_id)?;
+    if state.lifecycle == LifecycleState::Absent {
+        store.remove_inert_environment(state)?;
+    }
+    Ok(())
+}
+
+fn environment_remove_preview(
+    state: &EnvironmentStateRecord,
+    components: &BTreeSet<RemoveComponent>,
+) -> Result<DestructivePreview, CommandError> {
+    // Confirmation must precede the stop. Bind the recorded immutable resource
+    // identities to their required stopped state; the Docker provider observes
+    // and proves those exact identities again immediately before deletion.
+    let mut observations = state.resources.clone();
+    for observation in &mut observations {
+        observation.activity = ResourceActivity::Inactive;
+    }
+    let preview = DestructivePreview::new(
+        DestructiveOperation::Remove,
+        OperationScope::Environment {
+            project_id: state.project_id.clone(),
+            environment_id: state.environment_id.clone(),
+        },
+        state.plan_fingerprint.clone(),
+        components
+            .iter()
+            .copied()
+            .map(DurabilityScope::from)
+            .collect(),
+        &observations,
+    )?;
+    let requested = observations
+        .iter()
+        .filter(|resource| {
+            resource_component(resource).is_some_and(|value| components.contains(&value))
+        })
+        .count();
+    if preview.selected_candidates().count() != requested {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    Ok(preview)
+}
+
+fn require_current_remove_preview(
+    state: &EnvironmentStateRecord,
+    expected: &DestructivePreview,
+) -> Result<(), CommandError> {
+    // Stopping changes activity only. Every immutable identity must still
+    // reproduce the preview that the owner confirmed.
+    let mut observations = state.resources.clone();
+    for observation in &mut observations {
+        observation.activity = ResourceActivity::Inactive;
+    }
+    let current = DestructivePreview::new(
+        DestructiveOperation::Remove,
+        OperationScope::Environment {
+            project_id: state.project_id.clone(),
+            environment_id: state.environment_id.clone(),
+        },
+        state.plan_fingerprint.clone(),
+        expected.selected_scopes.clone(),
+        &observations,
+    )?;
+    if current.preview_digest != expected.preview_digest
+        || current.destructive_authorization_id != expected.destructive_authorization_id
+    {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    Ok(())
+}
+
+fn validate_removal_state(
+    state: &EnvironmentStateRecord,
+    components: &BTreeSet<RemoveComponent>,
+) -> Result<(), CommandError> {
+    if state.lifecycle == LifecycleState::Absent {
+        return Ok(());
+    }
+    if !matches!(
+        state.lifecycle,
+        LifecycleState::Ready | LifecycleState::Stopped
+    ) {
+        return Err(HostControlError::invalid(
+            "removal requires a ready, stopped, or already absent environment",
+        )
+        .into());
+    }
+    let has_compute = state
+        .resources
+        .iter()
+        .any(|resource| resource.durability.scope == DurabilityScope::Compute);
+    if has_compute && !components.contains(&RemoveComponent::Compute) {
+        return Err(HostControlError::invalid(
+            "remove compute before removing a component mounted by the environment container",
+        )
+        .into());
+    }
+    let has_engine = state
+        .resources
+        .iter()
+        .any(|resource| resource.durability.scope == DurabilityScope::Engine);
+    if has_compute && has_engine && !components.contains(&RemoveComponent::Engine) {
+        return Err(HostControlError::invalid(
+            "an environment with a private engine must remove compute and engine together",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn resource_component(
+    resource: &spacesuit_core::operations::ResourceObservation,
+) -> Option<RemoveComponent> {
+    match resource.durability.scope {
+        DurabilityScope::Compute => Some(RemoveComponent::Compute),
+        DurabilityScope::Workspace => Some(RemoveComponent::Workspace),
+        DurabilityScope::CodexSession => Some(RemoveComponent::CodexSession),
+        DurabilityScope::Engine => Some(RemoveComponent::Engine),
+        _ => None,
+    }
+}
+
+fn current_project_configuration() -> Result<PathBuf, CommandError> {
+    let current = std::env::current_dir()
+        .map_err(|_| HostControlError::invalid("current directory is unavailable"))?;
+    for directory in current.ancestors() {
+        let candidate = directory.join(".devcontainer/spacesuit.yaml");
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    Err(HostControlError::invalid(
+        "no current Spacesuit project was found; select one with --project NAME",
+    )
+    .into())
+}
+
+fn render_remove(
+    format: project::OperationFormat,
+    value: &serde_json::Value,
+    human: &str,
+) -> Result<(), CommandError> {
+    match format {
+        project::OperationFormat::Human => println!("{human}"),
+        project::OperationFormat::Json => print_json!(value),
+    }
+    Ok(())
+}
+
+fn render_remove_before_apply(
+    format: project::OperationFormat,
+    value: &serde_json::Value,
+    human: &str,
+) -> Result<(), CommandError> {
+    match format {
+        project::OperationFormat::Human => println!("{human}"),
+        project::OperationFormat::Json => eprintln!(
+            "{}",
+            serde_json::to_string(value).expect("the validated removal preview always serializes")
+        ),
+    }
+    Ok(())
+}
+
+fn render_remove_cancelled(format: project::OperationFormat) -> Result<(), CommandError> {
+    render_remove(
+        format,
+        &serde_json::json!({
+            "schema": "spacesuit.remove/v1",
+            "cancelled": true,
+            "changed": false
+        }),
+        "Removal cancelled; nothing was changed.",
+    )
+}
+
+fn component_names(components: &BTreeSet<RemoveComponent>) -> String {
+    components
+        .iter()
+        .map(|component| component.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn confirm_remove(question: &str) -> Result<bool, CommandError> {
+    if !io::stdin().is_terminal() {
+        return Err(HostControlError::invalid(
+            "removal requires an interactive confirmation or --yes",
+        )
+        .into());
+    }
+    eprintln!("{question}");
+    eprint!("Continue? [y/N] ");
+    io::stderr()
+        .flush()
+        .map_err(|_| HostControlError::invalid("removal confirmation output failed"))?;
+    let mut response = String::new();
+    io::stdin()
+        .read_line(&mut response)
+        .map_err(|_| HostControlError::invalid("removal confirmation input failed"))?;
+    Ok(confirmation_is_yes(&response))
+}
+
+fn confirm_remove_all() -> Result<bool, CommandError> {
+    if !io::stdin().is_terminal() {
+        return Err(HostControlError::invalid(
+            "remove all requires typing `remove all` interactively or passing --yes",
+        )
+        .into());
+    }
+    eprintln!(
+        "This removes every Spacesuit project environment and all project Codex session history, plus the Hub and Runtime Controller runtimes. Installation configuration and credentials are retained."
+    );
+    eprint!("Type `remove all` to continue: ");
+    io::stderr()
+        .flush()
+        .map_err(|_| HostControlError::invalid("removal confirmation output failed"))?;
+    let mut response = String::new();
+    io::stdin()
+        .read_line(&mut response)
+        .map_err(|_| HostControlError::invalid("removal confirmation input failed"))?;
+    Ok(confirmation_is_remove_all(&response))
+}
+
+fn confirmation_is_remove_all(response: &str) -> bool {
+    response.trim() == "remove all"
+}
+
+fn confirmation_is_yes(response: &str) -> bool {
+    matches!(response.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
 
 #[derive(Clone, Debug, Args)]
 pub struct RecreateCommand {
@@ -956,6 +1545,7 @@ mod tests {
     use clap::Parser;
 
     use super::super::super::Cli;
+    use super::{confirmation_is_remove_all, confirmation_is_yes};
 
     #[test]
     fn global_version_accepts_human_and_json_without_a_project() {
@@ -982,7 +1572,7 @@ mod tests {
     }
 
     #[test]
-    fn status_and_removal_accept_sessions_but_not_ambiguous_selectors() {
+    fn status_and_removal_accept_named_sessions() {
         assert!(Cli::try_parse_from(["spacesuit", "status", "--session", "review-a"]).is_ok());
         assert!(
             Cli::try_parse_from([
@@ -990,26 +1580,34 @@ mod tests {
                 "remove",
                 "--session",
                 "review-a",
-                "--scope",
-                "compute",
+                "--component",
+                "compute,engine",
                 "--dry-run",
             ])
             .is_ok()
         );
-        for command in ["status", "remove"] {
-            let mut arguments = vec![
+        assert!(
+            Cli::try_parse_from([
                 "spacesuit",
-                command,
+                "status",
                 "--session",
                 "review-a",
                 "--environment",
                 "environment-1",
-            ];
-            if command == "remove" {
-                arguments.extend(["--scope", "compute", "--dry-run"]);
-            }
-            assert!(Cli::try_parse_from(arguments).is_err());
-        }
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "spacesuit",
+                "remove",
+                "--session",
+                "review-a",
+                "--environment",
+                "environment-1",
+            ])
+            .is_err()
+        );
     }
 
     #[test]
@@ -1059,8 +1657,62 @@ mod tests {
     }
 
     #[test]
-    fn destructive_commands_require_explicit_scopes() {
-        for command in ["remove", "reset", "recreate"] {
+    fn remove_has_distinct_environment_system_and_global_forms() {
+        for arguments in [
+            vec!["spacesuit", "remove", "--dry-run"],
+            vec![
+                "spacesuit",
+                "remove",
+                "--project",
+                "project-1",
+                "--session",
+                "review-a",
+                "--component",
+                "compute,engine",
+                "--format",
+                "json",
+                "--dry-run",
+            ],
+            vec!["spacesuit", "remove", "hub", "--dry-run"],
+            vec!["spacesuit", "remove", "--dry-run", "hub"],
+            vec!["spacesuit", "remove", "controller", "--yes"],
+            vec![
+                "spacesuit",
+                "remove",
+                "all",
+                "--format",
+                "json",
+                "--dry-run",
+            ],
+            vec![
+                "spacesuit",
+                "remove",
+                "--format",
+                "json",
+                "--dry-run",
+                "all",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(arguments).is_ok());
+        }
+        for arguments in [
+            vec!["spacesuit", "remove", "all", "--session", "review-a"],
+            vec!["spacesuit", "remove", "all", "--project", "project-1"],
+            vec!["spacesuit", "remove", "hub", "--component", "compute"],
+        ] {
+            assert!(Cli::try_parse_from(arguments).is_err());
+        }
+        assert!(
+            Cli::try_parse_from(["spacesuit", "remove", "--project", "project-1", "all",])
+                .unwrap()
+                .run()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn reset_and_recreate_still_require_exact_scopes() {
+        for command in ["reset", "recreate"] {
             assert!(
                 Cli::try_parse_from([
                     "spacesuit",
@@ -1076,18 +1728,40 @@ mod tests {
                 .is_ok()
             );
         }
-        assert!(
-            Cli::try_parse_from([
-                "spacesuit",
-                "remove",
-                "--project",
-                "project-1",
-                "--environment",
-                "environment-1",
-                "--dry-run",
-            ])
-            .is_err()
-        );
+        for command in ["reset", "recreate"] {
+            assert!(
+                Cli::try_parse_from([
+                    "spacesuit",
+                    command,
+                    "--project",
+                    "project-1",
+                    "--environment",
+                    "environment-1",
+                    "--dry-run",
+                ])
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn full_removal_confirmation_accepts_only_an_explicit_yes() {
+        for accepted in ["y", "Y", "yes", " YES "] {
+            assert!(confirmation_is_yes(accepted));
+        }
+        for refused in ["", "n", "no", "true", "yes please"] {
+            assert!(!confirmation_is_yes(refused));
+        }
+    }
+
+    #[test]
+    fn remove_all_confirmation_requires_the_exact_phrase() {
+        for accepted in ["remove all", " remove all\r\n"] {
+            assert!(confirmation_is_remove_all(accepted));
+        }
+        for refused in ["", "yes", "remove", "REMOVE ALL", "remove all now"] {
+            assert!(!confirmation_is_remove_all(refused));
+        }
     }
 }
 mod project;

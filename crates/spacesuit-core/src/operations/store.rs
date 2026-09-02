@@ -6,7 +6,7 @@ use std::{
 
 use crate::host_control::{HostControlError, Id, Journal, JournalRecord};
 
-use super::{ContractRecordReference, EnvironmentStateRecord};
+use super::{ContractRecordReference, EnvironmentStateRecord, LifecycleState};
 
 const MAX_CONTRACT_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -14,6 +14,19 @@ const MAX_CONTRACT_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 /// through a recoverable staging/backup sequence while the file is locked.
 pub struct OperationsStore {
     root: PathBuf,
+}
+
+/// Holds the installation-wide lock that serializes environment activation
+/// against removal of the complete environment set.
+#[must_use]
+pub struct EnvironmentSetGuard {
+    lock: File,
+}
+
+impl Drop for EnvironmentSetGuard {
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 impl OperationsStore {
@@ -33,6 +46,13 @@ impl OperationsStore {
         }
         inspect_optional_directory(&root)?;
         Ok(Self { root })
+    }
+
+    pub fn lock_environment_set(&self) -> Result<EnvironmentSetGuard, HostControlError> {
+        ensure_directory(&self.root)?;
+        Ok(EnvironmentSetGuard {
+            lock: locked_file(&self.root.join("environment-set.lock"))?,
+        })
     }
 
     pub fn write_environment(
@@ -123,6 +143,145 @@ impl OperationsStore {
         Ok(result)
     }
 
+    /// Read every recorded environment for one project in stable environment
+    /// identity order. A record disappearing between listing and reading is a
+    /// concurrent state change, so callers must retry rather than acting on a
+    /// partial snapshot.
+    pub fn environment_states(
+        &self,
+        project_id: &Id,
+    ) -> Result<Vec<EnvironmentStateRecord>, HostControlError> {
+        let mut states = Vec::new();
+        for environment_id in self.environment_ids(project_id)? {
+            let state = self
+                .read_environment(project_id, &environment_id)?
+                .ok_or_else(|| {
+                    HostControlError::invalid(
+                        "recorded environment state changed during enumeration",
+                    )
+                })?;
+            states.push(state);
+        }
+        Ok(states)
+    }
+
+    /// Read every recorded environment in stable project and environment
+    /// identity order.
+    pub fn all_environment_states(&self) -> Result<Vec<EnvironmentStateRecord>, HostControlError> {
+        let mut states = Vec::new();
+        for project_id in self.project_ids()? {
+            states.extend(self.environment_states(&project_id)?);
+        }
+        Ok(states)
+    }
+
+    /// Remove one exact inert environment record and its operation journal.
+    /// The per-environment lock file remains as the stable synchronization
+    /// object for any concurrent or later operation using the same identity.
+    pub fn remove_inert_environment(
+        &self,
+        expected: &EnvironmentStateRecord,
+    ) -> Result<(), HostControlError> {
+        expected.validate()?;
+        if expected.lifecycle != LifecycleState::Absent
+            || expected.plan_fingerprint.is_some()
+            || expected.backend.is_some()
+            || expected.image.is_some()
+            || expected.codex.is_some()
+            || expected.session.is_some()
+            || !expected.resources.is_empty()
+        {
+            return Err(HostControlError::invalid(
+                "environment state removal requires an absent record with no retained state",
+            ));
+        }
+        let Some(directory) = self.project_directory(&expected.project_id, false)? else {
+            return Ok(());
+        };
+        let path = directory.join(format!("{}.json", expected.environment_id));
+        let journal_path = directory.join(format!("{}.journal.jsonl", expected.environment_id));
+        let lock_path = directory.join(format!("{}.lock", expected.environment_id));
+        let lock = locked_file(&lock_path)?;
+        recover_interrupted_replace(&path)?;
+
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                return Err(HostControlError::invalid(
+                    "environment state is not a regular file",
+                ));
+            }
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                lock.unlock()
+                    .map_err(|error| HostControlError::io("state lock release", &error))?;
+                return Ok(());
+            }
+            Err(error) => {
+                return Err(HostControlError::io(
+                    "environment state removal inspection",
+                    &error,
+                ));
+            }
+        };
+        let expected_bytes = serde_json::to_vec(expected)
+            .map_err(|_| HostControlError::invalid("environment state could not be serialized"))?;
+        let mut file = File::open(&path)
+            .map_err(|error| HostControlError::io("environment state removal read", &error))?;
+        let mut actual_bytes = Vec::with_capacity(metadata.len() as usize);
+        file.read_to_end(&mut actual_bytes)
+            .map_err(|error| HostControlError::io("environment state removal read", &error))?;
+        drop(file);
+        if actual_bytes.len() as u64 != metadata.len() {
+            return Err(HostControlError::invalid(
+                "environment state changed while it was read for removal",
+            ));
+        }
+        let actual: EnvironmentStateRecord =
+            serde_json::from_slice(&actual_bytes).map_err(|_| {
+                HostControlError::invalid("environment state is corrupt or unsupported")
+            })?;
+        actual.validate()?;
+        if actual.project_id != expected.project_id
+            || actual.environment_id != expected.environment_id
+        {
+            return Err(HostControlError::invalid(
+                "environment state identity does not match its selected location",
+            ));
+        }
+        if actual != *expected || actual_bytes != expected_bytes {
+            return Err(HostControlError::invalid(
+                "environment state changed before removal",
+            ));
+        }
+
+        let journal_exists = match fs::symlink_metadata(&journal_path) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                return Err(HostControlError::invalid(
+                    "operation journal is not a regular file",
+                ));
+            }
+            Ok(_) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => {
+                return Err(HostControlError::io(
+                    "operation journal removal inspection",
+                    &error,
+                ));
+            }
+        };
+        if journal_exists {
+            fs::remove_file(&journal_path)
+                .map_err(|error| HostControlError::io("operation journal removal", &error))?;
+            sync_directory(&directory);
+        }
+        fs::remove_file(&path)
+            .map_err(|error| HostControlError::io("environment state removal", &error))?;
+        sync_directory(&directory);
+        lock.unlock()
+            .map_err(|error| HostControlError::io("state lock release", &error))?;
+        Ok(())
+    }
+
     pub fn environment_ids(&self, project_id: &Id) -> Result<Vec<Id>, HostControlError> {
         let Some(directory) = self.project_directory(project_id, false)? else {
             return Ok(Vec::new());
@@ -143,7 +302,11 @@ impl OperationsStore {
             let Some(name) = name.to_str() else {
                 continue;
             };
-            let Some(id) = name.strip_suffix(".json") else {
+            let id = name
+                .strip_suffix(".json")
+                .or_else(|| name.strip_suffix(".json.new"))
+                .or_else(|| name.strip_suffix(".json.previous"));
+            let Some(id) = id else {
                 continue;
             };
             if let Ok(id) = Id::new(id) {
@@ -177,7 +340,9 @@ impl OperationsStore {
             let Some(name) = name.to_str() else {
                 continue;
             };
-            if let Ok(id) = Id::new(name) {
+            if let Ok(id) = Id::new(name)
+                && !self.environment_ids(&id)?.is_empty()
+            {
                 ids.push(id);
             }
         }
@@ -543,6 +708,16 @@ mod tests {
     }
 
     #[test]
+    fn environment_set_lock_serializes_activation_and_global_removal() {
+        let directory = TestDirectory::new();
+        let store = OperationsStore::open(directory.path().join("state")).unwrap();
+        let first = store.lock_environment_set().unwrap();
+        assert!(store.lock_environment_set().is_err());
+        drop(first);
+        assert!(store.lock_environment_set().is_ok());
+    }
+
+    #[test]
     fn state_replace_and_replay_are_identity_checked() {
         let directory = TestDirectory::new();
         let store = OperationsStore::open(directory.path().join("state")).unwrap();
@@ -579,6 +754,108 @@ mod tests {
     }
 
     #[test]
+    fn inert_environment_removal_deletes_exact_state_and_journal_but_keeps_lock() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("state");
+        let store = OperationsStore::open(&root).unwrap();
+        let expected = state();
+        store.write_environment(&expected).unwrap();
+        drop(
+            store
+                .open_or_create_journal(&expected.project_id, &expected.environment_id)
+                .unwrap(),
+        );
+        let environment_directory = root.join("environments").join("project-1");
+        let state_path = environment_directory.join("environment-1.json");
+        let journal_path = environment_directory.join("environment-1.journal.jsonl");
+        let lock_path = environment_directory.join("environment-1.lock");
+        let stage_path = state_path.with_extension("json.new");
+        let backup_path = state_path.with_extension("json.previous");
+        fs::rename(&state_path, &backup_path).unwrap();
+        fs::write(&stage_path, b"partial").unwrap();
+
+        store.remove_inert_environment(&expected).unwrap();
+
+        assert!(!state_path.exists());
+        assert!(!stage_path.exists());
+        assert!(!backup_path.exists());
+        assert!(!journal_path.exists());
+        assert!(lock_path.is_file());
+    }
+
+    #[test]
+    fn inert_environment_removal_is_idempotent_when_state_is_absent() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("state");
+        let store = OperationsStore::open(&root).unwrap();
+        let expected = state();
+
+        store.remove_inert_environment(&expected).unwrap();
+        store.write_environment(&expected).unwrap();
+        store.remove_inert_environment(&expected).unwrap();
+        store.remove_inert_environment(&expected).unwrap();
+    }
+
+    #[test]
+    fn inert_environment_removal_refuses_changed_state() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("state");
+        let store = OperationsStore::open(&root).unwrap();
+        let expected = state();
+        let mut changed = expected.clone();
+        changed.updated_at = "2026-08-22T12:00:01Z".to_owned();
+        store.write_environment(&changed).unwrap();
+        drop(
+            store
+                .open_or_create_journal(&expected.project_id, &expected.environment_id)
+                .unwrap(),
+        );
+
+        assert!(store.remove_inert_environment(&expected).is_err());
+        assert_eq!(
+            store
+                .read_environment(&expected.project_id, &expected.environment_id)
+                .unwrap(),
+            Some(changed)
+        );
+        assert!(
+            store
+                .open_existing_journal(&expected.project_id, &expected.environment_id)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn inert_environment_removal_refuses_non_absent_state() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("state");
+        let store = OperationsStore::open(&root).unwrap();
+        let mut expected = state();
+        expected.lifecycle = LifecycleState::Stopped;
+        store.write_environment(&expected).unwrap();
+        drop(
+            store
+                .open_or_create_journal(&expected.project_id, &expected.environment_id)
+                .unwrap(),
+        );
+
+        assert!(store.remove_inert_environment(&expected).is_err());
+        assert_eq!(
+            store
+                .read_environment(&expected.project_id, &expected.environment_id)
+                .unwrap(),
+            Some(expected.clone())
+        );
+        assert!(
+            store
+                .open_existing_journal(&expected.project_id, &expected.environment_id)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
     fn project_listing_is_identity_checked_and_sorted() {
         let directory = TestDirectory::new();
         let store = OperationsStore::open(directory.path().join("state")).unwrap();
@@ -591,6 +868,83 @@ mod tests {
             store.project_ids().unwrap(),
             vec![Id::new("project-0").unwrap(), Id::new("project-1").unwrap()]
         );
+    }
+
+    #[test]
+    fn project_listing_ignores_directories_that_only_retain_operation_locks() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("state");
+        let store = OperationsStore::open(&root).unwrap();
+        let expected = state();
+        store.write_environment(&expected).unwrap();
+        store.remove_inert_environment(&expected).unwrap();
+
+        assert!(store.project_ids().unwrap().is_empty());
+    }
+
+    #[test]
+    fn project_environment_enumeration_returns_validated_states_in_identity_order() {
+        let directory = TestDirectory::new();
+        let store = OperationsStore::open(directory.path().join("state")).unwrap();
+        let mut later = state();
+        later.environment_id = Id::new("environment-2").unwrap();
+        let mut earlier = state();
+        earlier.environment_id = Id::new("environment-0").unwrap();
+        store.write_environment(&later).unwrap();
+        store.write_environment(&earlier).unwrap();
+
+        assert_eq!(
+            store
+                .environment_states(&Id::new("project-1").unwrap())
+                .unwrap(),
+            vec![earlier, later]
+        );
+        assert!(
+            store
+                .environment_states(&Id::new("unrecorded-project").unwrap())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn global_environment_enumeration_is_stable_across_projects() {
+        let directory = TestDirectory::new();
+        let store = OperationsStore::open(directory.path().join("state")).unwrap();
+        let last = state();
+        let mut first = state();
+        first.project_id = Id::new("project-0").unwrap();
+        first.environment_id = Id::new("environment-2").unwrap();
+        let mut middle = first.clone();
+        middle.environment_id = Id::new("environment-3").unwrap();
+        store.write_environment(&last).unwrap();
+        store.write_environment(&middle).unwrap();
+        store.write_environment(&first).unwrap();
+
+        assert_eq!(
+            store.all_environment_states().unwrap(),
+            vec![first, middle, last]
+        );
+    }
+
+    #[test]
+    fn environment_enumeration_recovers_an_interrupted_state_replace() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("state");
+        let store = OperationsStore::open(&root).unwrap();
+        let expected = state();
+        store.write_environment(&expected).unwrap();
+        let state_path = root
+            .join("environments")
+            .join("project-1")
+            .join("environment-1.json");
+        fs::rename(&state_path, state_path.with_extension("json.previous")).unwrap();
+        fs::write(state_path.with_extension("json.new"), b"partial").unwrap();
+
+        assert_eq!(store.all_environment_states().unwrap(), vec![expected]);
+        assert!(state_path.is_file());
+        assert!(!state_path.with_extension("json.new").exists());
+        assert!(!state_path.with_extension("json.previous").exists());
     }
 
     #[test]

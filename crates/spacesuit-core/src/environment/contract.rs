@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 
 use super::EnvironmentError;
 
-pub const PRIMARY_ENVIRONMENT_INSTANCE: &str = "primary-v1";
+pub const DEFAULT_ENVIRONMENT_INSTANCE: &str = "default";
 
 /// A user-selected, stable instance within one project. This is deliberately
 /// separate from the derived environment ID: the former is convenient input,
@@ -41,14 +41,14 @@ impl EnvironmentInstanceId {
     }
 
     #[must_use]
-    pub fn is_primary(&self) -> bool {
-        self.0 == PRIMARY_ENVIRONMENT_INSTANCE
+    pub fn is_default(&self) -> bool {
+        self.0 == DEFAULT_ENVIRONMENT_INSTANCE
     }
 }
 
 impl Default for EnvironmentInstanceId {
     fn default() -> Self {
-        Self(PRIMARY_ENVIRONMENT_INSTANCE.to_owned())
+        Self(DEFAULT_ENVIRONMENT_INSTANCE.to_owned())
     }
 }
 
@@ -106,6 +106,11 @@ pub struct ResourceLimits {
 #[cfg(test)]
 mod tests {
     use super::EnvironmentInstanceId;
+
+    #[test]
+    fn default_environment_instance_has_the_literal_user_facing_name() {
+        assert_eq!(EnvironmentInstanceId::default().as_str(), "default");
+    }
 
     #[test]
     fn environment_instance_deserialization_enforces_the_portable_identifier_contract() {

@@ -16,7 +16,7 @@ reads credentials.
 
 The Dev Container descriptor is an attach-only adapter, not an authority
 source or a second container definition. Its `initializeCommand` invokes
-`spacesuit launch --project-root ${localWorkspaceFolder}`, its standard
+`spacesuit launch --project ${localWorkspaceFolder}`, its standard
 discovery labels identify the existing managed
 primary container, and its shutdown behavior does not delete Spacesuit state.
 

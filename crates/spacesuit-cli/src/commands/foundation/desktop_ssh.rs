@@ -84,7 +84,7 @@ fn identity_names(
     environment_instance: &EnvironmentInstanceId,
     environment_id: &spacesuit_core::host_control::Id,
 ) -> (String, String) {
-    if environment_instance.is_primary() {
+    if environment_instance.is_default() {
         (project.to_owned(), format!("spacesuit-{project}"))
     } else {
         (
@@ -404,12 +404,12 @@ mod tests {
     use super::identity_names;
 
     #[test]
-    fn primary_ssh_names_remain_compatible_and_named_instances_are_disjoint() {
+    fn default_ssh_names_are_readable_and_named_instances_are_disjoint() {
         let project = "project-a";
-        let primary = identity_names(
+        let default = identity_names(
             project,
             &EnvironmentInstanceId::default(),
-            &Id::new("env-primary").unwrap(),
+            &Id::new("env-default").unwrap(),
         );
         let isolated = identity_names(
             project,
@@ -423,10 +423,10 @@ mod tests {
         );
 
         assert_eq!(
-            primary,
+            default,
             ("project-a".to_owned(), "spacesuit-project-a".to_owned())
         );
-        assert_ne!(primary, isolated);
+        assert_ne!(default, isolated);
         assert_ne!(isolated, other);
         assert_eq!(isolated.0, "env-review-a");
         assert_eq!(isolated.1, "spacesuit-project-a-review-a");

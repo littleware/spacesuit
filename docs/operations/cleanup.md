@@ -15,10 +15,10 @@ Preview is read-only. It inventories candidates with typed provider/resource
 identity, owner, operation nonce, receipt, state scope, disposition, current
 lifecycle, selection reason, age, dependencies, and estimated size.
 
-Candidates may include stopped replaceable compute, expired ephemeral objects,
-replaced images, eligible caches and log segments, abandoned automatic ports,
-and owned partial staging. A running, durable, or pending-delivery resource is
-not garbage merely because it is old.
+Candidates may include stopped replaceable compute, expired
+ephemeral objects, replaced images, eligible caches and log segments,
+abandoned automatic ports, and owned partial staging. A running, durable, or
+pending-delivery resource is not garbage merely because it is old.
 
 Apply requires destructive authorization bound to the exact operation, scope,
 accepted plan where applicable, and previewed candidate set. If any candidate
@@ -42,13 +42,57 @@ manual follow-up. Cleanup never weakens the proof to make progress.
 
 `spacesuit reset` retains the environment identity and removes only selected
 resettable scopes. `spacesuit recreate` replaces only the selected scopes whose
-contract permits recreation. `spacesuit remove` removes the environment and
-only the selected proven-owned scopes.
+contract permits recreation. Both keep their exact preview and authorization
+contract.
 
-Each operation has a read-only preview and exact authorization. Omitted scopes
-remain retained; an unavoidable impact to an omitted scope rejects the whole
-operation. The durable host-owned controller journal is never a provider
-destructive scope.
+`spacesuit remove` removes one environment. Without selectors it discovers the
+current initialized project and selects the literal session name `default`.
+Use `--project <registered-name>` to select a project shown by `spacesuit list`
+without supplying its filesystem path, and `--session <name>` to select a
+different environment. Selection still uses immutable ownership records, not
+the readable container name.
+
+The optional `-c` or `--component` list accepts only:
+
+- `compute`: the project container, environment network, and transient process
+  state;
+- `workspace`: the managed workspace volume;
+- `codex-session`: complete official Codex session storage; and
+- `engine`: the environment-private engine and its state.
+
+Omitting the list selects all four. The inert host lifecycle record is removed
+only after all four are absent. Selecting fewer components leaves the omitted
+components and lifecycle record intact. Environment removal never removes the
+shared Radio Hub or Runtime Controller.
+
+Shared workloads use explicit commands:
+
+```text
+spacesuit remove hub
+spacesuit remove controller
+```
+
+Each removes only that workload container and its workload-only Docker
+resources. Its installation configuration, authentication, routes, journals,
+and named volumes remain so the service can be recreated without setup. The
+shared system network remains; only `spacesuit remove all` removes it.
+
+`spacesuit remove all` is the deliberate installation-wide resource cleanup. It
+accepts no project, session, or component selector. It removes every owned
+project environment, both shared workload containers, and their now-unused
+shared system network. It retains
+installation configuration and authentication, durable Hub/Controller named
+volumes, images, build cache, the installed Spacesuit binary, and project
+`.devcontainer` definitions. New environments must be launched afterward, and
+the removed project workspace and Codex-session history is lost.
+Environment activation and `remove all` share one operation-scoped installation
+lock, so a new environment cannot appear between inventory and system teardown.
+
+Every form supports `--dry-run`, `-y`/`--yes`, and `--format human|json`.
+Preview names the exact ownership-proven effects and retained state. A JSON
+apply writes that preview to stderr before mutation, then embeds the same
+preview in its result while keeping stdout to one closed JSON
+document. An unavoidable impact to an omitted component rejects the operation.
 
 Dedicated workspace and Codex-session state, durable service/engine state, and
 Radio durable state are not ordinary garbage. Cleanup never crosses from one
@@ -58,7 +102,7 @@ independently owned environment into another.
 
 Radio lifecycle actions intentionally differ:
 
-- `radio stop` stops Hub compute but retains routes, queued/delivery state, and
+- `radio stop` stops the Hub workload but retains routes, queued/delivery state, and
   Hub-only secrets;
 - `radio detach-project-channel --project-id <id>` removes an unused project
   route and refuses one that still has environments or thread attachments;
@@ -72,10 +116,14 @@ does not erase durable route, attachment, or delivery state.
 
 ## Noninteractive safety
 
-Human mode displays the exact diff and asks for confirmation. Noninteractive
-apply requires an authorization identity produced for the same preview. Closed
-or redirected stdin never means yes, and authorization for a different
-operation or changed set cannot be replayed.
+Environment, Hub, and Controller removal display their exact effects and ask
+once for confirmation. Noninteractive removal requires `--yes`; closed or
+redirected stdin never means yes. Interactive `remove all` requires the user to
+type exactly `remove all`; `--yes` is its noninteractive acknowledgement.
+Removal exposes no separate authorization-token ceremony. Reset, recreate,
+recovery, and garbage collection retain authorization bound to the same exact
+preview, and authorization for a different operation or changed set cannot be
+replayed.
 
 ## Removing the application
 

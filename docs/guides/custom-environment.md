@@ -84,7 +84,7 @@ Spacesuit-managed environment:
   "initializeCommand": [
     "spacesuit",
     "launch",
-    "--project-root",
+    "--project",
     "${localWorkspaceFolder}"
   ],
   "workspaceFolder": "/workspace",

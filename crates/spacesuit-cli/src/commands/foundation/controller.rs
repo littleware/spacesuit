@@ -39,7 +39,7 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, Eq, PartialEq, Args)]
 pub(crate) struct NetworkControllerCommand {
-    #[arg(long, value_parser = super::super::native_path::parse)]
+    #[arg(long = "project", value_name = "PATH", value_parser = super::super::native_path::parse)]
     project_root: PathBuf,
 
     #[arg(long)]
@@ -490,7 +490,7 @@ fn spawn_controller(
         .map_err(|_| HostControlError::invalid("the Spacesuit executable is unavailable"))?;
     let mut arguments = vec![
         OsString::from("__network-controller"),
-        OsString::from("--project-root"),
+        OsString::from("--project"),
         project_root.as_os_str().to_owned(),
         OsString::from("--session"),
         OsString::from(environment_instance.as_str()),

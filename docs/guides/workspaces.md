@@ -146,15 +146,17 @@ rewrite workspace bytes fails safe when such work exists. It never
 silently stashes, cleans, resets, rebases, discards, or force-pushes it. The
 owner must first publish the result to an explicitly configured remote or
 export it to a reviewed destination, then request any remaining
-destructive effect through its exact preview and authorization flow.
+destructive effect through its exact preview and consent flow.
 
 Concurrent work uses separate durable workspaces owned by separate top-level
 environments. Cleanup, reset, recreate, or removal of one environment never
 authorizes mutation of another.
 
-A recreate, reset, or remove operation previews the exact state scopes and
-requires destructive authorization bound to the operation, environment, and
-accepted plan. Ambiguous storage ownership blocks mutation.
+A recreate or reset operation previews the exact state scopes and requires
+destructive authorization bound to the operation, environment, and accepted
+plan. Removal previews the exact selected environment components and requires
+interactive confirmation or `--yes`; it exposes no authorization token.
+Ambiguous storage ownership blocks every mutation.
 
 ## Export
 

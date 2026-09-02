@@ -31,7 +31,7 @@ use crate::commands::{
 use super::selected_state;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
-enum OperationFormat {
+pub(super) enum OperationFormat {
     #[default]
     Human,
     Json,
@@ -95,7 +95,15 @@ impl ListCommand {
                         .project_id(),
                 )?],
             ),
-            (None, Some(project)) => ("project", vec![Id::new(project)?]),
+            (None, Some(project)) => {
+                let project_id = Id::new(project)?;
+                if !store.project_ids()?.contains(&project_id) {
+                    return Err(HostControlError::invalid(
+                        "the selected project has no recorded environment",
+                    ));
+                }
+                ("project", vec![project_id])
+            }
             (Some(_), Some(_)) => unreachable!("clap rejects conflicting project selectors"),
         };
         let mut projects = Vec::new();
@@ -199,35 +207,7 @@ pub struct StopCommand {
 impl StopCommand {
     pub fn run(self) -> Result<(), CommandError> {
         let (store, mut state) = selected_environment(&self.selection)?;
-        if !matches!(
-            state.lifecycle,
-            LifecycleState::Ready | LifecycleState::Stopped
-        ) {
-            return Err(HostControlError::invalid(
-                "stop requires a ready or already stopped owned environment",
-            )
-            .into());
-        }
-        let mut record = load_docker_operation_record(&store, &state)?;
-        let mut provider = DockerFoundationProvider::new(record.target().clone());
-        let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
-        let intent = Digest::of_json(&json!({
-            "kind": "stop-workspace",
-            "planFingerprint": record.plan_fingerprint(),
-            "resources": record.resources(),
-        }))?;
-        let resources = workspace_response(invoke_foundation(
-            &mut provider,
-            &mut journal,
-            "stop-workspace",
-            intent,
-            DockerFoundationRequest::Stop(record.resources().clone()),
-        )?)?;
-        if resources.running {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        }
-        record.replace_resources(resources)?;
-        persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Stopped)?;
+        let record = stop_environment(&store, &mut state)?;
         match self.format {
             OperationFormat::Human => println!(
                 "environment {} id={} generation={} stopped; durable workspace and Codex session retained",
@@ -246,6 +226,42 @@ impl StopCommand {
         }
         Ok(())
     }
+}
+
+pub(super) fn stop_environment(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+) -> Result<DockerOperationRecord, CommandError> {
+    if !matches!(
+        state.lifecycle,
+        LifecycleState::Ready | LifecycleState::Stopped
+    ) {
+        return Err(HostControlError::invalid(
+            "stop requires a ready or already stopped owned environment",
+        )
+        .into());
+    }
+    let mut record = load_docker_operation_record(store, state)?;
+    let mut provider = DockerFoundationProvider::new(record.target().clone());
+    let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+    let intent = Digest::of_json(&json!({
+        "kind": "stop-workspace",
+        "planFingerprint": record.plan_fingerprint(),
+        "resources": record.resources(),
+    }))?;
+    let resources = workspace_response(invoke_foundation(
+        &mut provider,
+        &mut journal,
+        "stop-workspace",
+        intent,
+        DockerFoundationRequest::Stop(record.resources().clone()),
+    )?)?;
+    if resources.running {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
+    record.replace_resources(resources)?;
+    persist_docker_operation_state(store, state, &record, LifecycleState::Stopped)?;
+    Ok(record)
 }
 
 #[derive(Clone, Debug, Args)]

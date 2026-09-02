@@ -40,7 +40,7 @@ const DEVCONTAINER_TEMPLATE: &str = r#"{
   "initializeCommand": [
     "spacesuit",
     "launch",
-    "--project-root",
+    "--project",
     "${localWorkspaceFolder}"
   ],
   "workspaceFolder": "/workspace",

@@ -905,6 +905,20 @@ fn radio_system() -> Result<DockerRadioSystem, CommandError> {
     )?)
 }
 
+pub(crate) fn remove_hub_runtime() -> Result<(), CommandError> {
+    radio_system()?.remove_hub_runtime().map_err(Into::into)
+}
+
+pub(crate) fn remove_runtime_controller() -> Result<(), CommandError> {
+    radio_system()?
+        .remove_runtime_controller()
+        .map_err(Into::into)
+}
+
+pub(crate) fn remove_all_system_runtimes() -> Result<(), CommandError> {
+    radio_system()?.remove_all_runtimes().map_err(Into::into)
+}
+
 fn ensure_radio_system(image: Option<&str>) -> Result<DockerRadioSystem, CommandError> {
     let system = radio_system()?;
     let ensured = system.ensure_hub(image)?;

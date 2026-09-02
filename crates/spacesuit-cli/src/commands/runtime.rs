@@ -1389,6 +1389,8 @@ pub(crate) fn activate_persistent_for_project_instance_with_configuration(
     rebuild: bool,
     private_control_ingress: Option<PrivateControlIngress>,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
+    let store = OperationsStore::for_current_user()?;
+    let _environment_set = store.lock_environment_set()?;
     activate_for_project_with_configuration(
         project_root,
         configuration,
@@ -2166,7 +2168,19 @@ pub(crate) fn apply_docker_cleanup(
     if record.resources().running {
         return Err(HostControlError::provider_contract_mismatch().into());
     }
-    let recorded_observations = resource_observations(record.resources())?;
+    // The immutable operation record remains the ownership ledger after a
+    // component-only removal. Compare only the resources that the current
+    // lifecycle state still records so a later removal can safely use that
+    // ledger without pretending an already removed component still exists.
+    let current_resource_ids = state
+        .resources
+        .iter()
+        .map(|resource| resource.recorded_ownership.resource_id.clone())
+        .collect::<BTreeSet<_>>();
+    let recorded_observations = resource_observations(record.resources())?
+        .into_iter()
+        .filter(|resource| current_resource_ids.contains(&resource.recorded_ownership.resource_id))
+        .collect::<Vec<_>>();
     let recorded = DestructivePreview::new(
         preview.operation,
         current.scope.clone(),
@@ -2230,13 +2244,18 @@ pub(crate) fn apply_docker_cleanup(
     state
         .resources
         .retain(|resource| !removed.contains(&resource.recorded_ownership.resource_id));
-    state.lifecycle = if state.resources.is_empty() {
+    let environment_absent = state.resources.is_empty();
+    state.lifecycle = if environment_absent {
         LifecycleState::Absent
     } else {
         LifecycleState::Stopped
     };
-    state.codex = None;
-    state.session = None;
+    if environment_absent || docker_scopes.contains(&DockerCleanupScope::Compute) {
+        state.codex = None;
+        state.session = None;
+    } else if docker_scopes.contains(&DockerCleanupScope::CodexSession) {
+        state.session = None;
+    }
     state.updated_at = current_timestamp();
     let removed_record = if state.resources.is_empty() {
         let reference = state.image.as_ref().map(|image| image.evidence.clone());

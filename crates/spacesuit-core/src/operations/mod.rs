@@ -34,4 +34,4 @@ pub use logs::{
 pub use recovery::{
     RecoveryAction, RecoveryActionKind, RecoveryApplyResult, RecoveryInspection, RecoveryReason,
 };
-pub use store::OperationsStore;
+pub use store::{EnvironmentSetGuard, OperationsStore};

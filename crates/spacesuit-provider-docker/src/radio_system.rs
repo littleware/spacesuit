@@ -33,7 +33,7 @@ pub(crate) const RADIO_HUB_ROLE: &str = "radio-hub";
 pub(crate) const RADIO_HUB_CONTRACT_LABEL: &str = "dev.spacesuit.system-contract";
 pub(crate) const RADIO_HUB_CONTRACT: &str = "1";
 pub(crate) const RADIO_HUB_RUNTIME_USER: &str = "10001:10001";
-pub(crate) const RADIO_HUB_SYSTEM_NETWORK: &str = "spacesuit-radio-system";
+pub const RADIO_HUB_SYSTEM_NETWORK: &str = "spacesuit-radio-system";
 pub(crate) const RADIO_HUB_STATE_VOLUME: &str = "spacesuit-radio-hub-state";
 pub(crate) const RADIO_HUB_STATE_DIRECTORY: &str = "/var/lib/spacesuit/state";
 pub(crate) const RADIO_HUB_SECRETS_VOLUME: &str = "spacesuit-radio-hub-secrets";
@@ -94,6 +94,16 @@ const RUNTIME_CONTROLLER_DISABLE_ARGUMENTS: [&str; 6] = [
     "--stop",
     "runtime-controller",
 ];
+const RADIO_HUB_REMOVE_ARGUMENTS: [&str; 4] = ["rm", "--force", "--stop", "radio-hub"];
+const RUNTIME_CONTROLLER_REMOVE_ARGUMENTS: [&str; 6] = [
+    "--profile",
+    REMOTE_LIFECYCLE_PROFILE,
+    "rm",
+    "--force",
+    "--stop",
+    "runtime-controller",
+];
+const ALL_RUNTIME_REMOVE_ARGUMENTS: [&str; 3] = ["--profile", REMOTE_LIFECYCLE_PROFILE, "down"];
 const RUNTIME_CONTROLLER_ADMIN_ARGUMENTS: [&str; 6] = [
     "container",
     "exec",
@@ -305,6 +315,50 @@ impl DockerRadioSystem {
         )?)
     }
 
+    /// Remove the installation-scoped Hub runtime while retaining every named
+    /// state, secret, and control volume.
+    pub fn remove_hub_runtime(&self) -> Result<(), HostControlError> {
+        require_success(&run(
+            self.compose_command(RADIO_HUB_REMOVE_ARGUMENTS)?,
+            None,
+        )?)?;
+        if self.hub_status()? != DockerRadioHubStatus::Absent {
+            return Err(HostControlError::backend_failure(true));
+        }
+        Ok(())
+    }
+
+    /// Remove the installation-scoped Runtime Controller while retaining every
+    /// named state and control volume.
+    pub fn remove_runtime_controller(&self) -> Result<(), HostControlError> {
+        require_success(&run(
+            self.compose_command(RUNTIME_CONTROLLER_REMOVE_ARGUMENTS)?,
+            None,
+        )?)?;
+        if self.runtime_controller_status()? != DockerRadioHubStatus::Absent {
+            return Err(HostControlError::backend_failure(true));
+        }
+        Ok(())
+    }
+
+    /// Remove all installation-scoped system runtimes and the shared network
+    /// while retaining every named state, secret, and control volume.
+    pub fn remove_all_runtimes(&self) -> Result<(), HostControlError> {
+        require_success(&run(
+            self.compose_command(ALL_RUNTIME_REMOVE_ARGUMENTS)?,
+            None,
+        )?)?;
+        for container in [RADIO_HUB_CONTAINER, RUNTIME_CONTROLLER_CONTAINER] {
+            if self.container_status(container)? != DockerRadioHubStatus::Absent {
+                return Err(HostControlError::backend_failure(true));
+            }
+        }
+        if self.system_network_exists()? {
+            return Err(HostControlError::backend_failure(true));
+        }
+        Ok(())
+    }
+
     pub fn hub_status(&self) -> Result<DockerRadioHubStatus, HostControlError> {
         self.container_status(RADIO_HUB_CONTAINER)
     }
@@ -370,6 +424,29 @@ impl DockerRadioSystem {
 
     fn container_status(&self, container: &str) -> Result<DockerRadioHubStatus, HostControlError> {
         Ok(self.container_observation(container)?.0)
+    }
+
+    fn system_network_exists(&self) -> Result<bool, HostControlError> {
+        let outcome = run(
+            self.docker_command([
+                "network",
+                "inspect",
+                "--format",
+                "{{.Id}}",
+                RADIO_HUB_SYSTEM_NETWORK,
+            ])?,
+            None,
+        )?;
+        if !success(&outcome) {
+            return Ok(false);
+        }
+        let id = std::str::from_utf8(&outcome.stdout)
+            .map_err(|_| HostControlError::backend_failure(false))?
+            .trim();
+        if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(HostControlError::backend_failure(false));
+        }
+        Ok(true)
     }
 
     fn container_observation(
@@ -739,14 +816,15 @@ mod tests {
     };
 
     use super::{
-        COMPOSE_BYTES, DockerRadioHubEnsureOutcome, PROJECT_CONTROL_CHECKPOINT,
-        RADIO_HUB_CONTAINER, RADIO_HUB_CONTRACT, RADIO_HUB_CONTRACT_LABEL,
-        RADIO_HUB_HEALTHCHECK_SOCKET, RADIO_HUB_ROLE, RADIO_HUB_ROLE_LABEL, RADIO_HUB_RUNTIME_USER,
-        RADIO_HUB_SECRETS_DIRECTORY, RADIO_HUB_SECRETS_VOLUME, RADIO_HUB_STATE_DIRECTORY,
-        RADIO_HUB_STATE_VOLUME, RADIO_HUB_SYSTEM_NETWORK, REMOTE_LIFECYCLE_PROFILE,
-        RUNTIME_CONTROLLER_ADMIN_ARGUMENTS, RUNTIME_CONTROLLER_CONTROL_DIRECTORY,
-        RUNTIME_CONTROLLER_CONTROL_VOLUME, RUNTIME_CONTROLLER_DISABLE_ARGUMENTS,
-        RUNTIME_CONTROLLER_IMAGE_ENV, RUNTIME_CONTROLLER_UP_ARGUMENTS,
+        ALL_RUNTIME_REMOVE_ARGUMENTS, COMPOSE_BYTES, DockerRadioHubEnsureOutcome,
+        PROJECT_CONTROL_CHECKPOINT, RADIO_HUB_CONTAINER, RADIO_HUB_CONTRACT,
+        RADIO_HUB_CONTRACT_LABEL, RADIO_HUB_HEALTHCHECK_SOCKET, RADIO_HUB_REMOVE_ARGUMENTS,
+        RADIO_HUB_ROLE, RADIO_HUB_ROLE_LABEL, RADIO_HUB_RUNTIME_USER, RADIO_HUB_SECRETS_DIRECTORY,
+        RADIO_HUB_SECRETS_VOLUME, RADIO_HUB_STATE_DIRECTORY, RADIO_HUB_STATE_VOLUME,
+        RADIO_HUB_SYSTEM_NETWORK, REMOTE_LIFECYCLE_PROFILE, RUNTIME_CONTROLLER_ADMIN_ARGUMENTS,
+        RUNTIME_CONTROLLER_CONTROL_DIRECTORY, RUNTIME_CONTROLLER_CONTROL_VOLUME,
+        RUNTIME_CONTROLLER_DISABLE_ARGUMENTS, RUNTIME_CONTROLLER_IMAGE_ENV,
+        RUNTIME_CONTROLLER_REMOVE_ARGUMENTS, RUNTIME_CONTROLLER_UP_ARGUMENTS,
         bounded_controller_admin_body, hub_ensure_outcome, publish_compose_file,
         publish_project_control_checkpoint, read_project_control_checkpoint,
         validate_image_reference,
@@ -933,6 +1011,40 @@ mod tests {
                 "runtime-controller",
             ]
         );
+    }
+
+    #[test]
+    fn hub_removal_uses_service_scoped_compose_rm_without_removing_volumes() {
+        assert_eq!(
+            RADIO_HUB_REMOVE_ARGUMENTS,
+            ["rm", "--force", "--stop", "radio-hub"]
+        );
+        assert!(!RADIO_HUB_REMOVE_ARGUMENTS.contains(&"--volumes"));
+    }
+
+    #[test]
+    fn controller_removal_uses_service_scoped_compose_rm_without_removing_volumes() {
+        assert_eq!(
+            RUNTIME_CONTROLLER_REMOVE_ARGUMENTS,
+            [
+                "--profile",
+                REMOTE_LIFECYCLE_PROFILE,
+                "rm",
+                "--force",
+                "--stop",
+                "runtime-controller"
+            ]
+        );
+        assert!(!RUNTIME_CONTROLLER_REMOVE_ARGUMENTS.contains(&"--volumes"));
+    }
+
+    #[test]
+    fn all_runtime_teardown_uses_profiled_compose_down_without_removing_volumes() {
+        assert_eq!(
+            ALL_RUNTIME_REMOVE_ARGUMENTS,
+            ["--profile", REMOTE_LIFECYCLE_PROFILE, "down"]
+        );
+        assert!(!ALL_RUNTIME_REMOVE_ARGUMENTS.contains(&"--volumes"));
     }
 
     #[test]

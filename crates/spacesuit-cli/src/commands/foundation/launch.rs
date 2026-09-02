@@ -1,4 +1,7 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use clap::Args;
 use serde::{Deserialize, Serialize};
@@ -14,15 +17,15 @@ use crate::commands::{CommandError, radio, runtime};
 
 use super::{ProjectOverrideArguments, SessionArguments, controller, desktop_ssh, native_client};
 
-#[derive(Clone, Debug, Eq, PartialEq, Args)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
 pub struct LaunchCommand {
-    /// Root of the initialized project to realize.
+    /// Exact initialized project root; omission discovers the nearest ancestor.
     #[arg(
-        long,
-        default_value = ".",
+        long = "project",
+        value_name = "PATH",
         value_parser = super::super::native_path::parse
     )]
-    project_root: PathBuf,
+    project_root: Option<PathBuf>,
 
     /// Rebuild the Compose project image once before launching.
     #[arg(long)]
@@ -43,23 +46,10 @@ pub struct LaunchCommand {
     codex_arguments: Vec<OsString>,
 }
 
-impl Default for LaunchCommand {
-    fn default() -> Self {
-        Self {
-            project_root: PathBuf::from("."),
-            rebuild: false,
-            connect: false,
-            overrides: ProjectOverrideArguments::default(),
-            session: SessionArguments::default(),
-            codex_arguments: Vec::new(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LaunchRequest {
-    pub project_root: PathBuf,
-    pub overrides: ProjectConfigurationOverrides,
+    pub project_root: Option<PathBuf>,
+    pub overrides: ProjectOverrideArguments,
     pub rebuild: bool,
     pub connect: bool,
     pub codex_arguments: Vec<OsString>,
@@ -212,10 +202,9 @@ pub(crate) struct PreparedProject {
 impl LaunchCommand {
     #[must_use]
     pub fn normalize(self) -> LaunchRequest {
-        let overrides = self.overrides.resolve(&self.project_root);
         LaunchRequest {
             project_root: self.project_root,
-            overrides,
+            overrides: self.overrides,
             rebuild: self.rebuild,
             connect: self.connect,
             codex_arguments: self.codex_arguments,
@@ -225,7 +214,9 @@ impl LaunchCommand {
 
     pub fn run(self) -> Result<(), CommandError> {
         let request = self.normalize();
-        let prepared = prepare_project(&request.project_root, &request.overrides)?;
+        let project_root = resolve_project_root(request.project_root.as_deref())?;
+        let overrides = request.overrides.resolve(&project_root);
+        let prepared = prepare_project(&project_root, &overrides)?;
         runtime::validate_activation_configuration(&prepared.configuration, request.rebuild)?;
         let host_workspace = prepared.canonical_root.clone();
         let statusline = prepared.configuration.codex_statusline();
@@ -237,7 +228,7 @@ impl LaunchCommand {
             let radio_enabled = prepared.configuration.radio_enabled();
             let controller = controller::ensure(
                 &prepared,
-                &request.overrides,
+                &overrides,
                 &request.environment_instance,
                 request.rebuild,
             )?;
@@ -329,6 +320,15 @@ pub(crate) fn prepare_project(
     if !canonical_project_root.is_dir() {
         return Err(HostControlError::invalid("project root is not a directory").into());
     }
+    if !canonical_project_root
+        .join(".devcontainer/spacesuit.yaml")
+        .is_file()
+    {
+        return Err(HostControlError::invalid(
+            "the selected path is not an initialized Spacesuit project root",
+        )
+        .into());
+    }
     let configuration =
         spacesuit_core::configuration::ConfigurationDocument::from_path_with_overrides(
             canonical_project_root.join(".devcontainer/spacesuit.yaml"),
@@ -338,6 +338,49 @@ pub(crate) fn prepare_project(
         canonical_root: canonical_project_root,
         configuration,
     })
+}
+
+pub(crate) fn resolve_project_root(selected: Option<&Path>) -> Result<PathBuf, CommandError> {
+    match selected {
+        Some(path) => resolve_project_root_from(Some(path), Path::new(".")),
+        None => {
+            let current = std::env::current_dir()
+                .map_err(|_| HostControlError::invalid("current directory is unavailable"))?;
+            resolve_project_root_from(None, &current)
+        }
+    }
+}
+
+pub(super) fn resolve_project_root_from(
+    selected: Option<&Path>,
+    current: &Path,
+) -> Result<PathBuf, CommandError> {
+    let selected = match selected {
+        Some(path) => {
+            let root = std::fs::canonicalize(path)
+                .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
+            if !root.is_dir() || !root.join(".devcontainer/spacesuit.yaml").is_file() {
+                return Err(HostControlError::invalid(
+                    "the selected path is not an initialized Spacesuit project root",
+                )
+                .into());
+            }
+            return Ok(root);
+        }
+        None => current.to_path_buf(),
+    };
+    let selected = std::fs::canonicalize(selected)
+        .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
+    selected
+        .ancestors()
+        .find(|directory| directory.join(".devcontainer/spacesuit.yaml").is_file())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            HostControlError::invalid(
+                "no initialized Spacesuit project was found at or above the current directory",
+            )
+            .into()
+        })
 }
 
 pub(crate) fn activate_prepared_project(
@@ -438,7 +481,7 @@ pub(crate) fn activate_prepared_project(
                 &runtime,
                 &process,
                 &ready,
-                active.environment_instance_id().is_primary(),
+                active.environment_instance_id().is_default(),
             ) {
                 Ok(()) => (
                     RadioLaunchStatus::ready(),
