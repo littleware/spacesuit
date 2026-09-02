@@ -19,6 +19,7 @@ spacesuit
 spacesuit launch
 spacesuit launch --connect
 spacesuit launch --project C:\path\to\project
+spacesuit launch --format json
 ```
 
 Inside an initialized project tree, bare `spacesuit` is exactly the same
@@ -27,7 +28,8 @@ ancestor, create or reuse its default environment, start the image-owned app-
 server, and return without attaching a client. From elsewhere, use `--project
 <path>` to select the initialized project root. Add `-c` or `--connect` to
 `launch` when the same command should also open the installed official native
-Codex CLI.
+Codex CLI. Launch prints a concise human summary by default. Use `--format
+json` only when a script needs the complete typed result.
 
 ```text
 spacesuit init [--project PATH]
@@ -44,7 +46,7 @@ Docker, create an environment, read credentials, or start Codex.
 
 | Command | Purpose |
 | --- | --- |
-| `spacesuit launch [--project PATH] [--session NAME] [-c\|--connect]` | Create or reuse the selected environment and start its image-owned Codex app-server. Add `-c` or `--connect` to attach the installed official native Codex TUI. Bare `spacesuit` is the non-attaching form. |
+| `spacesuit launch [--project PATH] [--session NAME] [-c\|--connect] [--format human\|json]` | Create or reuse the selected environment and start its image-owned Codex app-server. Human output is the default; select JSON explicitly for automation. Add `-c` or `--connect` to attach the installed official native Codex TUI. Bare `spacesuit` is the non-attaching form. |
 | `spacesuit codex [--project PATH] [--session NAME] (--prompt TEXT \| --prompt-file FILE \| --stdin) -- [Codex exec options]` | Invoke official headless Codex with exactly one prompt source and preserve unrelated options as literal arguments. |
 | `spacesuit exec [--project PATH] [--session NAME] -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |
 | `spacesuit stop [--session NAME]` | Stop selected compute while retaining state according to its declared disposition. |
