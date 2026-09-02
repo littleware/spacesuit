@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use clap::{Args, ValueEnum};
 use spacesuit_core::{
     host_control::{
@@ -30,6 +32,15 @@ impl From<RefKind> for WorkspaceRefKind {
 
 #[derive(Clone, Debug, Eq, PartialEq, Args)]
 pub struct InitCommand {
+    /// Project directory to initialize; omission means the current directory.
+    #[arg(
+        long = "project",
+        value_name = "PATH",
+        default_value = ".",
+        value_parser = super::super::native_path::parse
+    )]
+    project_root: PathBuf,
+
     /// Initialize a local-only workspace instead of using Git origin.
     #[arg(long)]
     local_only: bool,
@@ -50,8 +61,11 @@ pub struct InitCommand {
 
 impl InitCommand {
     pub fn run(self) -> Result<(), HostControlError> {
-        let project_root = std::env::current_dir()
+        let project_root = std::fs::canonicalize(&self.project_root)
             .map_err(|_| HostControlError::initialization_source_invalid())?;
+        if !project_root.is_dir() {
+            return Err(HostControlError::initialization_source_invalid());
+        }
         let source = self.resolve_source(&project_root)?;
         let result = apply_resolved(&project_root, source)?;
         println!(

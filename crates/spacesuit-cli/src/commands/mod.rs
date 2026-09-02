@@ -78,7 +78,7 @@ enum Command {
     Recover(extensions::operations::RecoverCommand),
     /// Export the selected owned workspace to a new local archive.
     Export(extensions::operations::ExportCommand),
-    /// Remove only explicitly selected, authorized, proven-owned scopes.
+    /// Remove project environments or explicitly selected shared service runtimes.
     Remove(extensions::operations::RemoveCommand),
     /// Reset only explicitly selected, authorized, proven-owned scopes.
     Reset(extensions::operations::ResetCommand),

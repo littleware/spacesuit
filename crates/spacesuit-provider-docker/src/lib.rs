@@ -31,6 +31,7 @@ pub use provider::{
 };
 pub use radio_system::{
     DockerRadioHubEnsure, DockerRadioHubEnsureOutcome, DockerRadioHubStatus, DockerRadioSystem,
+    RADIO_HUB_SYSTEM_NETWORK,
 };
 pub use runtime_control::{
     DOCKER_RUNTIME_BACKEND_KIND, DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,

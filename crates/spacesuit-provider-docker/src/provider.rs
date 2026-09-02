@@ -4729,6 +4729,12 @@ impl DockerFoundationProvider {
                 "cleanup scopes do not match the recorded Docker resource dependencies",
             ));
         }
+        if !request
+            .authorized_scopes
+            .contains(&DockerCleanupScope::Compute)
+        {
+            return self.remove_retained_volumes(request);
+        }
         let resources = match self.observe_recorded(&request.resources) {
             Ok(resources) => resources,
             Err(ObservationIssue::Mismatch) => {
@@ -4808,6 +4814,118 @@ impl DockerFoundationProvider {
             environment_id: resources.environment_id,
             workspace_id: resources.workspace_id,
             creation_nonce: resources.creation_nonce,
+            removed_resources: removed,
+        }))
+    }
+
+    fn remove_retained_volumes(
+        &mut self,
+        request: RemoveWorkspaceRequest,
+    ) -> Result<Handled, ProviderFailure> {
+        let resources = &request.resources;
+        if !recorded_resource_contract_matches(resources, &self.target) {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrOwnershipMismatch,
+                "cleanup refused because the recorded Docker resource identity is invalid",
+            ));
+        }
+
+        if request
+            .authorized_scopes
+            .contains(&DockerCleanupScope::CodexSession)
+        {
+            match self.observe_volume(&resources.codex_session_volume_name) {
+                Ok(Some(observed))
+                    if recorded_matches_codex_session_volume(
+                        resources,
+                        &observed,
+                        &self.target,
+                    ) => {}
+                Ok(_) | Err(ObservationIssue::Mismatch) => {
+                    return Ok(Handled::rejected(
+                        FoundationRejectionCode::DkrOwnershipMismatch,
+                        "cleanup refused because recorded and observed Docker ownership differ",
+                    ));
+                }
+                Err(ObservationIssue::Failure(failure)) => return Err(failure),
+            }
+        }
+        if request
+            .authorized_scopes
+            .contains(&DockerCleanupScope::Workspace)
+        {
+            match self.observe_volume(&resources.volume_name) {
+                Ok(Some(observed))
+                    if recorded_matches_volume(resources, &observed, &self.target) => {}
+                Ok(_) | Err(ObservationIssue::Mismatch) => {
+                    return Ok(Handled::rejected(
+                        FoundationRejectionCode::DkrOwnershipMismatch,
+                        "cleanup refused because recorded and observed Docker ownership differ",
+                    ));
+                }
+                Err(ObservationIssue::Failure(failure)) => return Err(failure),
+            }
+        }
+
+        match self.observe_container(&resources.container_name) {
+            Ok(None) => {}
+            Ok(Some(observed)) => {
+                if require_fresh_ownership(
+                    &self.target,
+                    &resources.container_name,
+                    &observed.config.labels,
+                    &resources.container_ownership,
+                )
+                .is_err()
+                {
+                    return Ok(Handled::rejected(
+                        FoundationRejectionCode::DkrOwnershipMismatch,
+                        "cleanup refused because recorded and observed Docker ownership differ",
+                    ));
+                }
+                return Ok(Handled::rejected(
+                    FoundationRejectionCode::DkrProcessConflict,
+                    "workspace and Codex session volumes cannot be removed while compute exists",
+                ));
+            }
+            Err(ObservationIssue::Mismatch) => {
+                return Ok(Handled::rejected(
+                    FoundationRejectionCode::DkrOwnershipMismatch,
+                    "cleanup refused because recorded and observed Docker ownership differ",
+                ));
+            }
+            Err(ObservationIssue::Failure(failure)) => return Err(failure),
+        }
+
+        let mut removed = Vec::with_capacity(2);
+        if request
+            .authorized_scopes
+            .contains(&DockerCleanupScope::CodexSession)
+        {
+            self.remove_owned_volume(
+                &resources.codex_session_volume_name,
+                &resources.codex_session_volume_ownership,
+            )
+            .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
+            removed.push(resources.codex_session_volume_ownership.clone());
+        }
+        if request
+            .authorized_scopes
+            .contains(&DockerCleanupScope::Workspace)
+        {
+            self.remove_owned_volume(&resources.volume_name, &resources.volume_ownership)
+                .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
+            removed.push(resources.volume_ownership.clone());
+        }
+
+        Handled::success(DockerFoundationResponse::Cleanup(DockerCleanupReceipt {
+            destructive_authorization_id: request.destructive_authorization_id,
+            authorized_scopes: request.authorized_scopes,
+            target_fingerprint: resources.target_fingerprint.clone(),
+            owner_id: resources.owner_id.clone(),
+            environment_id: resources.environment_id.clone(),
+            workspace_id: resources.workspace_id.clone(),
+            creation_nonce: resources.creation_nonce.clone(),
             removed_resources: removed,
         }))
     }
@@ -8139,41 +8257,7 @@ impl DockerFoundationProvider {
         &mut self,
         recorded: &DockerResourceSet,
     ) -> Result<DockerResourceSet, ObservationIssue> {
-        if recorded.target_fingerprint != *self.target.fingerprint()
-            || recorded
-                .engine_authority
-                .validate_for(&self.target)
-                .is_err()
-            || !matches!(
-                (
-                    recorded.engine_authority.private().access(),
-                    recorded.private_engine.as_ref(),
-                ),
-                (DockerPrivateEngineAccess::Deny, None)
-                    | (DockerPrivateEngineAccess::Allow, Some(_))
-            )
-            || recorded
-                .private_control_ingress
-                .as_ref()
-                .is_some_and(|route| {
-                    !PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected)
-                })
-            || recorded.volume_name
-                != resource_name(
-                    "workspace",
-                    &recorded.owner_id,
-                    &recorded.environment_id,
-                    &recorded.workspace_id,
-                )
-            || recorded.codex_session_volume_name
-                != resource_name(
-                    "codex-session",
-                    &recorded.owner_id,
-                    &recorded.environment_id,
-                    &recorded.workspace_id,
-                )
-            || !recorded_environment_container_name_matches(recorded)
-        {
+        if !recorded_resource_contract_matches(recorded, &self.target) {
             return Err(ObservationIssue::Mismatch);
         }
         let volume = self
@@ -8250,6 +8334,8 @@ impl DockerFoundationProvider {
                 if recorded.private_control_ingress.is_none() {
                     named_hub_members == 0
                         && network.containers.len() == primary_members.unwrap_or_default()
+                } else if named_hub_members == 0 {
+                    network.containers.len() == primary_members.unwrap_or_default()
                 } else if named_hub_members == 1 {
                     match self.observe_container(RADIO_HUB_CONTAINER)? {
                         Some(hub) if radio_hub_container_is_verified(&hub, false) => {
@@ -10487,6 +10573,39 @@ fn recorded_dev_container_attach_matches(labels: &BTreeMap<String, String>) -> b
     }
 }
 
+fn recorded_resource_contract_matches(recorded: &DockerResourceSet, target: &DockerTarget) -> bool {
+    recorded.target_fingerprint == *target.fingerprint()
+        && recorded.engine_authority.validate_for(target).is_ok()
+        && matches!(
+            (
+                recorded.engine_authority.private().access(),
+                recorded.private_engine.as_ref(),
+            ),
+            (DockerPrivateEngineAccess::Deny, None) | (DockerPrivateEngineAccess::Allow, Some(_))
+        )
+        && recorded
+            .private_control_ingress
+            .as_ref()
+            .is_none_or(|route| {
+                PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected)
+            })
+        && recorded.volume_name
+            == resource_name(
+                "workspace",
+                &recorded.owner_id,
+                &recorded.environment_id,
+                &recorded.workspace_id,
+            )
+        && recorded.codex_session_volume_name
+            == resource_name(
+                "codex-session",
+                &recorded.owner_id,
+                &recorded.environment_id,
+                &recorded.workspace_id,
+            )
+        && recorded_environment_container_name_matches(recorded)
+}
+
 fn recorded_labels_match(
     recorded: &DockerResourceSet,
     labels: &BTreeMap<String, String>,
@@ -10906,7 +11025,7 @@ fn environment_container_name_with_suffix_length(
     const SLUG_LIMIT: usize = 13;
 
     let owner_slug = readable_resource_slug(owner.as_str(), SLUG_LIMIT);
-    let prefix = if environment_instance.is_primary() {
+    let prefix = if environment_instance.is_default() {
         format!("spacesuit-{owner_slug}")
     } else {
         let instance_slug = readable_resource_slug(environment_instance.as_str(), SLUG_LIMIT);
@@ -13679,9 +13798,9 @@ mod tests {
     fn readable_container_names_are_collision_resistant_and_compose_safe() {
         let default_owner = Id::new("foo-bar").unwrap();
         let named_owner = Id::new("foo").unwrap();
-        let primary = EnvironmentInstanceId::default();
+        let default_instance = EnvironmentInstanceId::default();
         let named = EnvironmentInstanceId::new("bar").unwrap();
-        let default_name = environment_container_name(&default_owner, &primary);
+        let default_name = environment_container_name(&default_owner, &default_instance);
         let named_name = environment_container_name(&named_owner, &named);
 
         assert!(default_name.starts_with("spacesuit-foo-bar-"));
@@ -15125,6 +15244,152 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_removes_owned_retained_volumes_after_compute_is_absent() {
+        for (suffix, scope) in [
+            ("workspace", DockerCleanupScope::Workspace),
+            ("codex-session", DockerCleanupScope::CodexSession),
+        ] {
+            let (
+                resources,
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                network_output,
+            ) = stopped_recorded_resources();
+            let expected_name = match scope {
+                DockerCleanupScope::Workspace => resources.volume_name.clone(),
+                DockerCleanupScope::CodexSession => resources.codex_session_volume_name.clone(),
+                _ => unreachable!("test covers retained volume scopes"),
+            };
+            let expected_ownership = match scope {
+                DockerCleanupScope::Workspace => resources.volume_ownership.clone(),
+                DockerCleanupScope::CodexSession => {
+                    resources.codex_session_volume_ownership.clone()
+                }
+                _ => unreachable!("test covers retained volume scopes"),
+            };
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(CleanupRunner {
+                    calls: Arc::clone(&calls),
+                    volume_output,
+                    codex_session_volume_output,
+                    container_output,
+                    network_output,
+                    volume_present: true,
+                    container_present: false,
+                    network_present: false,
+                }),
+            );
+            let response = provider
+                .invoke(ProviderRequest {
+                    operation_id: Id::new(format!("cleanup-retained-{suffix}-operation")).unwrap(),
+                    idempotency_key: Id::new(format!("cleanup-retained-{suffix}-idempotency"))
+                        .unwrap(),
+                    intent_digest: Digest::of_text(&format!("cleanup-retained-{suffix}-intent")),
+                    payload: DockerFoundationRequest::Remove(
+                        RemoveWorkspaceRequest::new(
+                            resources,
+                            Id::new(format!("cleanup-retained-{suffix}-authorization")).unwrap(),
+                            [scope],
+                        )
+                        .unwrap(),
+                    ),
+                })
+                .unwrap();
+            assert_eq!(response.status, ProviderStatus::Succeeded);
+            let DockerFoundationResponse::Cleanup(receipt) = response.payload else {
+                panic!("provider did not return a cleanup receipt");
+            };
+            assert_eq!(receipt.removed_resources, [expected_ownership]);
+
+            let calls = calls.lock().unwrap();
+            assert!(calls.iter().any(|call| {
+                call.windows(2).any(|pair| pair == ["volume", "rm"])
+                    && call.iter().any(|value| value == &expected_name)
+            }));
+            assert!(calls.iter().all(|call| {
+                !call
+                    .windows(2)
+                    .any(|pair| pair == ["container", "rm"] || pair == ["network", "rm"])
+                    && (!call.windows(2).any(|pair| pair == ["volume", "rm"])
+                        || call.iter().any(|value| value == &expected_name))
+            }));
+        }
+    }
+
+    #[test]
+    fn cleanup_retained_volume_preflight_rejects_compute_and_ownership_conflicts() {
+        for (suffix, forge_ownership, expected_code) in [
+            (
+                "compute-exists",
+                false,
+                FoundationRejectionCode::DkrProcessConflict,
+            ),
+            (
+                "ownership-mismatch",
+                true,
+                FoundationRejectionCode::DkrOwnershipMismatch,
+            ),
+        ] {
+            let (
+                mut resources,
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                network_output,
+            ) = stopped_recorded_resources();
+            if forge_ownership {
+                resources.volume_ownership.creation_nonce =
+                    Id::new("forged-retained-volume-nonce").unwrap();
+            }
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(CleanupRunner {
+                    calls: Arc::clone(&calls),
+                    volume_output,
+                    codex_session_volume_output,
+                    container_output,
+                    network_output,
+                    volume_present: true,
+                    container_present: true,
+                    network_present: true,
+                }),
+            );
+            let response = provider
+                .invoke(ProviderRequest {
+                    operation_id: Id::new(format!("cleanup-retained-{suffix}-operation")).unwrap(),
+                    idempotency_key: Id::new(format!("cleanup-retained-{suffix}-idempotency"))
+                        .unwrap(),
+                    intent_digest: Digest::of_text(&format!("cleanup-retained-{suffix}-intent")),
+                    payload: DockerFoundationRequest::Remove(
+                        RemoveWorkspaceRequest::new(
+                            resources,
+                            Id::new(format!("cleanup-retained-{suffix}-authorization")).unwrap(),
+                            [DockerCleanupScope::Workspace],
+                        )
+                        .unwrap(),
+                    ),
+                })
+                .unwrap();
+            assert_eq!(response.status, ProviderStatus::Failed);
+            let DockerFoundationResponse::Rejected(rejection) = response.payload else {
+                panic!("provider did not reject unsafe retained-volume cleanup");
+            };
+            assert_eq!(rejection.code, expected_code);
+            assert!(calls.lock().unwrap().iter().all(|call| {
+                !call.windows(2).any(|pair| {
+                    pair == ["container", "rm"]
+                        || pair == ["volume", "rm"]
+                        || pair == ["network", "rm"]
+                })
+            }));
+        }
+    }
+
+    #[test]
     fn cleanup_rejects_scope_or_ownership_widening_before_mutation() {
         let (
             resources,
@@ -15138,7 +15403,15 @@ mod tests {
             RemoveWorkspaceRequest::new(
                 resources.clone(),
                 authorization.clone(),
-                [DockerCleanupScope::Workspace],
+                BTreeSet::<DockerCleanupScope>::new(),
+            )
+            .is_err()
+        );
+        assert!(
+            RemoveWorkspaceRequest::new(
+                resources.clone(),
+                authorization.clone(),
+                [DockerCleanupScope::Engine],
             )
             .is_err()
         );
@@ -15193,6 +15466,63 @@ mod tests {
                 pair == ["container", "rm"] || pair == ["volume", "rm"] || pair == ["network", "rm"]
             })
         }));
+    }
+
+    #[test]
+    fn recorded_private_control_without_hub_accepts_only_exact_primary_membership() {
+        let (
+            mut resources,
+            volume_output,
+            codex_session_volume_output,
+            container_output,
+            network_output,
+        ) = recorded_resources();
+        resources.private_control_ingress = Some(PrivateControlIngress::radio_hub_ssh().unwrap());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(CleanupRunner {
+                calls: Arc::clone(&calls),
+                volume_output: volume_output.clone(),
+                codex_session_volume_output: codex_session_volume_output.clone(),
+                container_output: container_output.clone(),
+                network_output: network_output.clone(),
+                volume_present: true,
+                container_present: true,
+                network_present: true,
+            }),
+        );
+        assert!(provider.observe_recorded(&resources).is_ok());
+        assert!(calls.lock().unwrap().iter().all(|call| {
+            !call
+                .iter()
+                .any(|argument| argument == super::RADIO_HUB_CONTAINER)
+        }));
+
+        let mut widened: serde_json::Value = serde_json::from_slice(&network_output).unwrap();
+        widened["Containers"]["foreign-container-id"] = json!({
+            "Name": "foreign-container",
+            "EndpointID": "foreign-endpoint-id",
+            "IPv4Address": "198.18.0.3/28",
+            "IPv6Address": ""
+        });
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(CleanupRunner {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                network_output: serde_json::to_vec(&widened).unwrap(),
+                volume_present: true,
+                container_present: true,
+                network_present: true,
+            }),
+        );
+        assert!(matches!(
+            provider.observe_recorded(&resources),
+            Err(super::ObservationIssue::Mismatch)
+        ));
     }
 
     #[test]

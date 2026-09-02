@@ -18,34 +18,38 @@ variables, and output options cannot add authority.
 spacesuit
 spacesuit launch
 spacesuit launch --connect
+spacesuit launch --project C:\path\to\project
 ```
 
-Inside an initialized project, bare `spacesuit` is exactly the same operation
-as `spacesuit launch`: both discover the project, create or reuse its default
-environment, start the image-owned app-server, and return without attaching a
-client. Add `-c` or `--connect` to `launch` when the same command should also
-open the installed official native Codex CLI.
+Inside an initialized project tree, bare `spacesuit` is exactly the same
+operation as `spacesuit launch`: both discover the nearest initialized
+ancestor, create or reuse its default environment, start the image-owned app-
+server, and return without attaching a client. From elsewhere, use `--project
+<path>` to select the initialized project root. Add `-c` or `--connect` to
+`launch` when the same command should also open the installed official native
+Codex CLI.
 
 ```text
-spacesuit init
+spacesuit init [--project PATH]
 ```
 
-`init` previews and atomically creates exactly the project settings, Compose
-service, customization Dockerfile, Docker ignore, Dev Containers adapter, and local
-gitignore under `.devcontainer/`. It refuses every existing or conflicting
-target. It does not compile a plan, contact Docker, create an environment, read
-credentials, or start Codex.
+`init` uses the current directory as its target root unless `--project <path>`
+selects another directory. It previews and atomically creates exactly the
+project settings, Compose service, customization Dockerfile, Docker ignore,
+Dev Containers adapter, and local gitignore under `.devcontainer/`. It refuses
+every existing or conflicting target. It does not compile a plan, contact
+Docker, create an environment, read credentials, or start Codex.
 
 ## Environment and Codex operations
 
 | Command | Purpose |
 | --- | --- |
-| `spacesuit launch [--session NAME] [-c\|--connect]` | Create or reuse the selected environment and start its image-owned Codex app-server. Add `-c` or `--connect` to attach the installed official native Codex TUI. Bare `spacesuit` is the non-attaching form. |
-| `spacesuit codex [--session NAME] (--prompt TEXT \| --prompt-file FILE \| --stdin) -- [Codex exec options]` | Invoke official headless Codex with exactly one prompt source and preserve unrelated options as literal arguments. |
-| `spacesuit exec [--session NAME] -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |
+| `spacesuit launch [--project PATH] [--session NAME] [-c\|--connect]` | Create or reuse the selected environment and start its image-owned Codex app-server. Add `-c` or `--connect` to attach the installed official native Codex TUI. Bare `spacesuit` is the non-attaching form. |
+| `spacesuit codex [--project PATH] [--session NAME] (--prompt TEXT \| --prompt-file FILE \| --stdin) -- [Codex exec options]` | Invoke official headless Codex with exactly one prompt source and preserve unrelated options as literal arguments. |
+| `spacesuit exec [--project PATH] [--session NAME] -- PROGRAM [ARG...]` | Run one argument vector inside the selected environment; no shell is implied. |
 | `spacesuit stop [--session NAME]` | Stop selected compute while retaining state according to its declared disposition. |
 
-Omitting `--session` selects the project's default environment. A named
+Omitting `--session` is exactly shorthand for `--session default`. A named
 session is an independent environment for the same project. Readable container
 names include the project, the session when present, and a short derived
 identity suffix that prevents ambiguous valid names from colliding. Names are
@@ -101,7 +105,10 @@ authority and voids verified policy containment.
 | `spacesuit recover inspect [--session NAME]` | Compare the host journal, immutable receipts, and fresh provider inspection and return supported recovery actions. |
 | `spacesuit recover apply [--session NAME]` | Apply one exact recovery action from the current inspection result. |
 | `spacesuit reset [--session NAME]` | Remove explicitly selected resettable scopes while retaining the environment identity. |
-| `spacesuit remove [--session NAME]` | Remove the selected environment and only the authorized, proven-owned scopes. |
+| `spacesuit remove [--project NAME] [--session NAME] [-c\|--component compute,workspace,codex-session,engine] [--dry-run] [-y\|--yes] [--format human\|json]` | Remove the selected environment components. Omitted project means the current initialized project; omitted session means `default`; omitted components means all four. Shared services remain. |
+| `spacesuit remove hub [--dry-run] [-y\|--yes] [--format human\|json]` | Remove only the Radio Hub workload while retaining its installation configuration, authentication, routes, journals, and named volumes. |
+| `spacesuit remove controller [--dry-run] [-y\|--yes] [--format human\|json]` | Remove only the Runtime Controller workload while retaining its installation state and named volumes. |
+| `spacesuit remove all [--dry-run] [-y\|--yes] [--format human\|json]` | Remove every project environment, both shared workloads, and their now-unused system network. No project, session, or component selector is accepted. Protected installation state, images, and project definitions remain. |
 | `spacesuit recreate [--session NAME]` | Recreate selected replaceable scopes after exact preview and authorization. |
 | `spacesuit gc preview [--session NAME]` | Inventory ownership-proven cleanup candidates without mutation. |
 | `spacesuit gc apply [--session NAME]` | Remove only the authorized candidates that still pass ownership and liveness checks. |
@@ -114,8 +121,19 @@ ownership immediately before streaming and records the archive digest in the
 operation journal and receipt.
 
 `stop` is not `remove`. Durable workspace, Codex-session, service, engine,
-controller-journal, and Radio state remain separate from replaceable
-compute and caches.
+controller-journal, and Radio state remain separate from replaceable compute
+and caches.
+
+For `remove`, `--project` is a registered project name shown by `spacesuit
+list`, not a filesystem path. This permits cleanup outside the project tree.
+The only selectable environment components are `compute`, `workspace`,
+`codex-session`, and `engine`. Partial component removal retains the lifecycle
+record; full environment removal deletes that inert record after all four
+components are absent. `remove all` is deliberately unfiltered and destroys
+all managed project workspace and Codex-session history. It retains Spacesuit
+installation configuration and authentication, Hub/Controller durable named
+volumes, images, build cache, the installed binary, and project
+`.devcontainer` files.
 
 ## Headless work
 
@@ -161,13 +179,13 @@ relay.
 | `spacesuit radio enable [--image IMAGE]` | Installation (reads current project configuration) | Ensure the Hub, resolve the configured literal, `env://`, or `op://` Slack tokens without prompting, install them in Hub-only secret storage, and enable Radio. |
 | `spacesuit radio status` | Installation | Report whether the Hub is absent, starting, unhealthy, or healthy; a healthy Hub reports its ready/enabled/panic state and bounded provider, project, environment, thread, attachment, and outbox counts. |
 | `spacesuit radio remote-lifecycle enable [--image IMAGE]` | Installation | Explicitly start the separate privileged Runtime Controller and wait for it to become healthy. The image override applies only to this invocation. |
-| `spacesuit radio remote-lifecycle disable` | Installation | Remove Runtime Controller compute and its engine-socket mount while leaving the unprivileged Hub and retained controller state unchanged. |
+| `spacesuit radio remote-lifecycle disable` | Installation | Remove the Runtime Controller workload and its engine-socket mount while leaving the unprivileged Hub and retained controller state unchanged. |
 | `spacesuit radio remote-lifecycle status` | Installation | Report the Runtime Controller container's actual absent, starting, healthy, or unhealthy state. |
 | `spacesuit radio register-provider --provider-registration-id ID [--provider-kind slack] --installation-id ID --tenant-id ID --application-id ID --owner-user-id ID [--credential-ref ID]` | Installation | Register one immutable Slack installation and owner against installed Hub credentials. `--provider-kind` defaults to `slack`; `--credential-ref` defaults to `slack-primary`. |
 | `spacesuit radio register-project-channel --project-id ID --project-name NAME --registration-id ID --provider-registration-id ID --channel-id ID --authorized-principal USER_ID [--authorized-principal USER_ID...] [--default-environment-id ID] [--notifications off\|needs-attention\|needs-attention-and-completion]` | Installation | Register one immutable project channel, its owner-authored Mission Control display name, authorized Slack users, optional default running environment, and notification policy. The display name never participates in routing. |
 | `spacesuit radio set-project-notifications --project-id ID --policy off\|needs-attention\|needs-attention-and-completion` | Installation | Change one registered project's notification policy; project registration defaults to notifications for attention and completion. |
 | `spacesuit radio detach-project-channel --project-id ID` | Installation | Detach a project channel only when it has no retained environment or thread attachments. |
-| `spacesuit radio stop` | Installation | Stop Hub compute while retaining registered routes and secrets. |
+| `spacesuit radio stop` | Installation | Stop the Hub workload while retaining registered routes and secrets. |
 | `spacesuit radio disable` | Installation | Disable provider processing while retaining the Hub and its state. |
 | `spacesuit radio panic` | Installation | Disable and panic-lock Radio until a local `enable`. |
 
@@ -193,13 +211,22 @@ Upstream may keep both connections or cleanly displace an earlier client, which
 can later reconnect to the exact thread. Simultaneous presence is not
 guaranteed.
 
-## Destructive authorization
+## Destructive confirmation and authorization
 
-`remove`, `reset`, `recreate`, `recover apply`, and `gc apply` require
-authorization bound to the exact operation, scope, accepted plan where
-applicable, and current candidate set. A noninteractive request without that
-authorization returns a refusal and performs zero mutation. Authorization for
-another operation or a changed candidate set cannot be replayed.
+Every `remove` form computes an exact ownership-proven preview before mutation.
+Human apply shows it before confirmation; JSON apply writes it to stderr before
+mutation and embeds the same preview in one closed result payload. `--dry-run`
+performs zero mutation. Environment,
+Hub, and Controller removal require interactive confirmation or `-y`/`--yes`.
+Interactive `remove all` requires the exact typed phrase `remove all`; `--yes`
+is the explicit noninteractive acknowledgement. Removal has no public
+authorization-token ceremony.
+
+`reset`, `recreate`, `recover apply`, and `gc apply` retain authorization bound
+to the exact operation, scope, accepted plan where applicable, and current
+candidate set. A request without its required confirmation or authorization
+performs zero mutation. Authorization for another operation or a changed
+candidate set cannot be replayed.
 
 ## Output and color
 
@@ -223,10 +250,13 @@ Codex, timeout, cancellation, destructive refusal, and internal failures. See
 ## Scope and environment variables
 
 Every request normalizes to one closed global, project, or environment scope.
-Project discovery starts from exactly one
-`.devcontainer/spacesuit.yaml`; environment
-identities come from Spacesuit records. Conflicting scopes are rejected rather
-than resolved by precedence.
+The `launch`, `codex`, and `exec` commands discover the nearest ancestor
+containing `.devcontainer/spacesuit.yaml` when `--project` is omitted. An
+explicit `--project <path>` selects that exact initialized project root.
+Initialization uses `--project <path>` as its target root. Removal instead uses
+`--project <registered-name>` to select existing state. Environment identities
+come from Spacesuit records, and omitted sessions normalize to literal
+`default`. Conflicting scopes are rejected rather than resolved by precedence.
 
 Host environment variables do not grant capabilities or enter the environment
 implicitly. A named host variable can supply a secret only through an explicit

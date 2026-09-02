@@ -87,10 +87,12 @@ registries or define a project-local registry service.
 ## Inspection and ordered cleanup
 
 Cleanup uses immutable ownership receipts, never familiar Docker names or a
-label-wide sweep. A stopped environment may authorize these closed scopes:
+label-wide sweep. Environment removal accepts these closed components:
 
-- `compute` is always required;
-- `workspace` selects the workspace volume; and
+- `compute` selects the project container, environment network, and transient
+  process state;
+- `workspace` selects the workspace volume;
+- `codex-session` selects complete official Codex session storage; and
 - `engine` is required exactly when a private engine exists.
 
 The provider verifies the complete recorded set first, then rechecks ownership

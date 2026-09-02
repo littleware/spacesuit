@@ -1648,12 +1648,12 @@ mod tests {
             )
             .unwrap(),
             durability: DockerEngineDurability::Durable,
-            container_name: "private-engine-primary-v1".to_owned(),
-            state_volume_name: "private-engine-state-primary-v1".to_owned(),
-            socket_volume_name: "private-engine-socket-primary-v1".to_owned(),
-            container_ownership: private_proof("private-engine-primary-v1"),
-            state_volume_ownership: private_proof("private-engine-state-primary-v1"),
-            socket_volume_ownership: private_proof("private-engine-socket-primary-v1"),
+            container_name: "private-engine-default".to_owned(),
+            state_volume_name: "private-engine-state-default".to_owned(),
+            socket_volume_name: "private-engine-socket-default".to_owned(),
+            container_ownership: private_proof("private-engine-default"),
+            state_volume_ownership: private_proof("private-engine-state-default"),
+            socket_volume_ownership: private_proof("private-engine-socket-default"),
             running: false,
         });
 

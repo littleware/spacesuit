@@ -15,7 +15,8 @@ pub(crate) use controller::{NetworkControllerCommand, ensure as ensure_network_c
 pub use init::InitCommand;
 pub use launch::LaunchCommand;
 pub(crate) use launch::{
-    LaunchedProject, PreparedProject, RadioLaunchStatus, activate_prepared_project, prepare_project,
+    LaunchedProject, PreparedProject, RadioLaunchStatus, activate_prepared_project,
+    prepare_project, resolve_project_root,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
@@ -89,7 +90,11 @@ pub use launch::LaunchRequest;
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
 
     use clap::Parser;
     use spacesuit_core::host_control::InitSource;
@@ -100,8 +105,12 @@ mod tests {
 
     impl TestDirectory {
         fn new() -> Self {
-            let path = std::env::temp_dir()
-                .join(format!("spacesuit-cli-wp003-test-{}", std::process::id()));
+            static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "spacesuit-cli-wp003-test-{}-{}",
+                std::process::id(),
+                NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
+            ));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir(&path).unwrap();
             Self(path)
@@ -186,17 +195,13 @@ mod tests {
     #[test]
     fn launch_normalizes_the_exact_project_root_from_the_adapter() {
         let root = PathBuf::from(r"D:\projects\example project");
-        let request = Cli::try_parse_from([
-            "spacesuit",
-            "launch",
-            "--project-root",
-            root.to_str().unwrap(),
-        ])
-        .unwrap()
-        .into_launch_request()
-        .unwrap();
+        let request =
+            Cli::try_parse_from(["spacesuit", "launch", "--project", root.to_str().unwrap()])
+                .unwrap()
+                .into_launch_request()
+                .unwrap();
 
-        assert_eq!(request.project_root, root);
+        assert_eq!(request.project_root, Some(root));
         assert!(!request.rebuild);
         assert!(!request.connect);
         assert_eq!(
@@ -205,7 +210,25 @@ mod tests {
                 .into_launch_request()
                 .unwrap()
                 .project_root,
-            PathBuf::from(".")
+            None
+        );
+    }
+
+    #[test]
+    fn explicit_launch_project_path_never_climbs_to_an_ancestor() {
+        let root = TestDirectory::new();
+        apply_resolved(root.path(), InitSource::LocalOnly).unwrap();
+        let child = root.path().join("child");
+        fs::create_dir(&child).unwrap();
+
+        assert_eq!(
+            super::resolve_project_root(Some(root.path())).unwrap(),
+            fs::canonicalize(root.path()).unwrap()
+        );
+        assert!(super::resolve_project_root(Some(&child)).is_err());
+        assert_eq!(
+            super::launch::resolve_project_root_from(None, &child).unwrap(),
+            fs::canonicalize(root.path()).unwrap()
         );
     }
 
@@ -237,12 +260,12 @@ mod tests {
     }
 
     #[test]
-    fn primary_is_default_and_named_session_selection_is_shared() {
+    fn omitted_session_is_literal_default_and_named_selection_is_shared() {
         let default_launch = Cli::try_parse_from(["spacesuit", "launch"])
             .unwrap()
             .into_launch_request()
             .unwrap();
-        assert_eq!(default_launch.environment_instance.as_str(), "primary-v1");
+        assert_eq!(default_launch.environment_instance.as_str(), "default");
 
         let launch = Cli::try_parse_from(["spacesuit", "launch", "--session", "review-a"])
             .unwrap()
@@ -268,14 +291,15 @@ mod tests {
         .into_launch_request()
         .unwrap();
 
+        let overrides = launch.overrides.resolve(std::path::Path::new("."));
         assert_eq!(
-            launch.overrides.repository.as_deref(),
+            overrides.repository.as_deref(),
             Some("https://github.com/example/project.git")
         );
         assert_eq!(
-            launch.overrides.repository_ref.as_deref(),
+            overrides.repository_ref.as_deref(),
             Some("branch:feature/work")
         );
-        assert_eq!(launch.overrides.assignments, ["network.mode=default-deny"]);
+        assert_eq!(overrides.assignments, ["network.mode=default-deny"]);
     }
 }

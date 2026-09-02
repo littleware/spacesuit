@@ -221,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn configuration_changes_reuse_the_primary_environment_identity() {
+    fn configuration_changes_reuse_the_default_environment_identity() {
         let first_value = example_value();
         let mut second_value = first_value.clone();
         second_value["environment"]["runtime"]["resources"]["cpuMilli"] = json!(3000);
@@ -261,18 +261,18 @@ mod tests {
     }
 
     #[test]
-    fn primary_instance_preserves_the_existing_default_identity() {
+    fn omitted_instance_selects_the_literal_default_identity() {
         let configuration = document(&example_value());
         let resolved = compile_test_plan(&configuration);
         let implicit = prepare_environment(&configuration, &resolved).unwrap();
         let explicit = prepare_environment_instance(
             &configuration,
             &resolved,
-            &EnvironmentInstanceId::new("primary-v1").unwrap(),
+            &EnvironmentInstanceId::new("default").unwrap(),
         )
         .unwrap();
         assert_eq!(implicit, explicit);
-        assert!(implicit.instance_id().is_primary());
+        assert!(implicit.instance_id().is_default());
     }
 
     #[test]

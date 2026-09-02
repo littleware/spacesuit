@@ -35,7 +35,7 @@ project settings, Compose service, customization Dockerfile, Docker ignore, Dev
 Containers adapter, and local gitignore. It preserves unrelated files in an
 existing real `.devcontainer` directory and never contacts Docker. The
 Compose service contains the documented stable image default. The descriptor invokes
-`spacesuit launch --project-root ${localWorkspaceFolder}` so VS Code realizes
+`spacesuit launch --project ${localWorkspaceFolder}` so VS Code realizes
 the selected managed environment without launching an interactive client.
 
 ## Choose the narrowest connection

@@ -1293,9 +1293,15 @@ impl RemoveWorkspaceRequest {
             .contains(&DockerCleanupScope::Compute);
         let engine = self.authorized_scopes.contains(&DockerCleanupScope::Engine);
         let private_engine = self.resources.private_engine.is_some();
-        if !compute || engine != private_engine {
+        let valid = !self.authorized_scopes.is_empty()
+            && if compute {
+                engine == private_engine
+            } else {
+                !engine
+            };
+        if !valid {
             return Err(HostControlError::invalid(
-                "Docker cleanup must authorize compute, optional workspace deletion, and engine exactly when private-engine resources exist",
+                "Docker cleanup must authorize at least one scope, must include engine with compute exactly when private-engine resources exist, and cannot remove engine without compute",
             ));
         }
         Ok(())

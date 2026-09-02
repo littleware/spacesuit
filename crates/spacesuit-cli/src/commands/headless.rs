@@ -58,13 +58,13 @@ impl From<OutputFormat> for HeadlessOutputMode {
         .args(["prompt", "prompt_file", "stdin"])
 ))]
 pub struct CodexCommand {
-    /// Root of the initialized project to use.
+    /// Exact initialized project root; omission discovers the nearest ancestor.
     #[arg(
-        long,
-        default_value = ".",
+        long = "project",
+        value_name = "PATH",
         value_parser = super::native_path::parse
     )]
-    project_root: PathBuf,
+    project_root: Option<PathBuf>,
 
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
@@ -158,7 +158,7 @@ impl CodexCommand {
     }
 
     pub fn run(self) -> Result<(), crate::commands::CommandError> {
-        let project_root = self.project_root.clone();
+        let project_root = super::foundation::resolve_project_root(self.project_root.as_deref())?;
         let overrides = self.overrides.resolve(&project_root);
         let environment_instance = self.session.selected();
         if let Some(action) = self.action {
@@ -252,13 +252,13 @@ impl CodexCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq, Args)]
 pub struct ExecCommand {
-    /// Root of the initialized project to use.
+    /// Exact initialized project root; omission discovers the nearest ancestor.
     #[arg(
-        long,
-        default_value = ".",
+        long = "project",
+        value_name = "PATH",
         value_parser = super::native_path::parse
     )]
-    project_root: PathBuf,
+    project_root: Option<PathBuf>,
 
     #[command(flatten)]
     overrides: ProjectOverrideArguments,
@@ -332,7 +332,7 @@ impl ExecCommand {
     }
 
     pub fn run(self) -> Result<(), crate::commands::CommandError> {
-        let project_root = self.project_root.clone();
+        let project_root = super::foundation::resolve_project_root(self.project_root.as_deref())?;
         let overrides = self.overrides.resolve(&project_root);
         let environment_instance = self.session.selected();
         let request = self.normalize()?;
@@ -458,6 +458,8 @@ impl ActivatedProject {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use clap::Parser;
 
     use super::{CodexCommand, ExecCommand};
@@ -541,7 +543,7 @@ mod tests {
         assert_eq!(
             codex
                 .overrides
-                .resolve(&codex.project_root)
+                .resolve(codex.project_root.as_deref().unwrap_or(Path::new(".")))
                 .repository_ref
                 .as_deref(),
             Some("branch:feature/work")
@@ -550,10 +552,39 @@ mod tests {
         let exec = exec(&["spacesuit", "exec", "--branch", "feature/work", "--", "pwd"]);
         assert_eq!(
             exec.overrides
-                .resolve(&exec.project_root)
+                .resolve(exec.project_root.as_deref().unwrap_or(Path::new(".")))
                 .repository_ref
                 .as_deref(),
             Some("branch:feature/work")
+        );
+    }
+
+    #[test]
+    fn container_launching_commands_share_the_project_path_flag() {
+        let codex = codex(&[
+            "spacesuit",
+            "codex",
+            "--project",
+            r"D:\projects\example",
+            "--prompt",
+            "DONE",
+        ]);
+        assert_eq!(
+            codex.project_root.as_deref(),
+            Some(Path::new(r"D:\projects\example"))
+        );
+
+        let exec = exec(&[
+            "spacesuit",
+            "exec",
+            "--project",
+            r"D:\projects\example",
+            "--",
+            "pwd",
+        ]);
+        assert_eq!(
+            exec.project_root.as_deref(),
+            Some(Path::new(r"D:\projects\example"))
         );
     }
 
