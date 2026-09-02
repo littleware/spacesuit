@@ -81,10 +81,10 @@ pub use hub_ssh::{HubSshConnection, HubSshCredentialStore, HubSshReader, HubSshW
 pub use hub_state::{
     HUB_STATE_VERSION, HubAttachmentTarget, HubEnvironmentRoute, HubEnvironmentSessionRoute,
     HubLifecycleAction, HubLifecycleJob, HubLifecycleProfile, HubLifecycleResult,
-    HubOutboxMetadata, HubProjectRoute, HubProviderAttachment, HubProviderRegistration,
-    HubRadioMode, HubState, HubStateStore, HubThreadRoute, MAX_HUB_EVENT_DEDUP,
-    MAX_HUB_LIFECYCLE_CYCLES, MAX_HUB_LIFECYCLE_JOBS, MAX_HUB_OUTBOX_METADATA,
-    ProjectNotificationPolicy,
+    HubLifecycleRetryProof, HubOutboxMetadata, HubOwnerLease, HubProjectRoute,
+    HubProviderAttachment, HubProviderRegistration, HubRadioMode, HubState, HubStateStore,
+    HubThreadRoute, MAX_HUB_EVENT_DEDUP, MAX_HUB_LIFECYCLE_CYCLES, MAX_HUB_LIFECYCLE_JOBS,
+    MAX_HUB_OUTBOX_METADATA, ProjectNotificationPolicy,
 };
 pub use lifecycle::{RadioUninstallInventory, RadioUninstallPreview, RadioUninstallScope};
 pub use result::{CollectedResultFile, ResultArtifactSource};

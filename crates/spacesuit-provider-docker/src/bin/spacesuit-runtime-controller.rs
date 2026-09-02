@@ -19,8 +19,8 @@ use spacesuit_core::runtime_control::{
 use spacesuit_core::host_control::HostControlErrorCode;
 #[cfg(unix)]
 use spacesuit_core::runtime_control::{
-    RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerControlFailure,
-    RuntimeControllerControlResponse, read_bounded_runtime_controller_json,
+    RuntimeControllerControlFailure, RuntimeControllerControlResponse,
+    read_bounded_runtime_controller_json,
 };
 #[cfg(unix)]
 use spacesuit_provider_docker::{
@@ -284,8 +284,13 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                 }
             };
         let response = match request {
-            RuntimeControllerControlRequest::Health => RuntimeControllerControlResponse::Healthy {
-                contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            RuntimeControllerControlRequest::Health => match service.capability_snapshot() {
+                Ok(capability) => RuntimeControllerControlResponse::Healthy {
+                    capability: Box::new(capability),
+                },
+                Err(error) => RuntimeControllerControlResponse::Failed {
+                    failure: classify_error(&error),
+                },
             },
             RuntimeControllerControlRequest::Runtime { request } => {
                 match service.handle(*request) {
@@ -388,10 +393,15 @@ fn health(socket: PathBuf) -> Result<(), Box<dyn Error>> {
     write_runtime_controller_frame(&mut stream, &RuntimeControllerControlRequest::Health)?;
     stream.shutdown(Shutdown::Write)?;
     let response: RuntimeControllerControlResponse = read_runtime_controller_frame(&mut stream)?;
-    if matches!(response, RuntimeControllerControlResponse::Healthy { .. }) {
-        Ok(())
-    } else {
-        Err("runtime controller health check failed".into())
+    match response {
+        RuntimeControllerControlResponse::Healthy { capability } => {
+            capability.validate()?;
+            Ok(())
+        }
+        RuntimeControllerControlResponse::Runtime { .. }
+        | RuntimeControllerControlResponse::Failed { .. } => {
+            Err("runtime controller health check failed".into())
+        }
     }
 }
 

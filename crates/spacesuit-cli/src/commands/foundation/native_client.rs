@@ -1,4 +1,8 @@
-use std::{env, ffi::OsString, path::PathBuf};
+use std::{
+    env,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use spacesuit_core::{
     codex::{ArgumentPassthrough, protect_remote_arguments},
@@ -36,9 +40,11 @@ impl PreparedNativeClient {
     pub(crate) fn run_with_controller(
         &self,
         controller: &ControllerHandle,
+        host_workspace: &Path,
     ) -> Result<(), CommandError> {
         let exit = run_native_remote_client(
             &self.installed.path,
+            host_workspace,
             controller.remote_endpoint(),
             controller.remote_token(),
             &self.arguments,

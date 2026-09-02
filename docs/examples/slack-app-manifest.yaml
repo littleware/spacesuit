@@ -3,6 +3,8 @@ _metadata:
 display_information:
   name: Spacesuit Radio
 features:
+  app_home:
+    home_tab_enabled: true
   bot_user:
     display_name: Spacesuit
     always_online: false
@@ -19,6 +21,7 @@ settings:
     is_enabled: true
   event_subscriptions:
     bot_events:
+      - app_home_opened
       - app_mention
       - message.groups
   org_deploy_enabled: false

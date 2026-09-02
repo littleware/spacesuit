@@ -31,8 +31,16 @@ use crate::{AppServerProcess, DockerFoundationProvider, DockerProxyConnection, D
 
 pub const REMOTE_AUTH_TOKEN_ENV: &str = "SPACESUIT_CODEX_REMOTE_TOKEN";
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const MAX_CONCURRENT_REMOTE_CLIENTS: usize = 16;
 
 struct SecretToken(String);
+
+enum ConnectionWorkerFailure {
+    Local,
+    Shared(CodexError),
+}
+
+type ConnectionWorker = JoinHandle<Result<(), ConnectionWorkerFailure>>;
 
 impl Drop for SecretToken {
     fn drop(&mut self) {
@@ -43,6 +51,7 @@ impl Drop for SecretToken {
 pub struct RemoteTunnel {
     endpoint: String,
     token: Arc<SecretToken>,
+    host_workspace: PathBuf,
     shutdown: Arc<AtomicBool>,
     failure: Arc<Mutex<Option<CodexError>>>,
     worker: Option<JoinHandle<()>>,
@@ -92,6 +101,7 @@ impl RemoteTunnel {
         let worker_token = Arc::clone(&token);
         let worker_shutdown = Arc::clone(&shutdown);
         let worker_failure = Arc::clone(&failure);
+        let worker_host_workspace = host_workspace.clone();
         let worker = thread::Builder::new()
             .name("spacesuit-codex-remote".to_owned())
             .spawn(move || {
@@ -100,9 +110,9 @@ impl RemoteTunnel {
                     provider,
                     resources,
                     process,
-                    &host_workspace,
+                    worker_host_workspace,
                     worker_token,
-                    &worker_shutdown,
+                    worker_shutdown,
                 ) && let Ok(mut slot) = worker_failure.lock()
                 {
                     *slot = Some(error);
@@ -112,6 +122,7 @@ impl RemoteTunnel {
         Ok(Self {
             endpoint: format!("ws://{address}"),
             token,
+            host_workspace,
             shutdown,
             failure,
             worker: Some(worker),
@@ -141,8 +152,13 @@ impl RemoteTunnel {
         arguments: &ArgumentPassthrough,
     ) -> Result<RemoteClientExit, CodexError> {
         self.check_health()?;
-        let exit =
-            run_native_remote_client(native_client, self.endpoint(), self.auth_token(), arguments)?;
+        let exit = run_native_remote_client(
+            native_client,
+            &self.host_workspace,
+            self.endpoint(),
+            self.auth_token(),
+            arguments,
+        )?;
         self.check_health()?;
         Ok(exit)
     }
@@ -153,6 +169,7 @@ impl RemoteTunnel {
 /// per-project controller process; the bearer token never appears in argv.
 pub fn run_native_remote_client(
     native_client: &Path,
+    host_workspace: &Path,
     endpoint: &str,
     auth_token: &str,
     arguments: &ArgumentPassthrough,
@@ -162,6 +179,11 @@ pub fn run_native_remote_client(
         .map_err(|_| integrity_error("native Codex client is unavailable"))?;
     if !native_client.is_file() {
         return Err(integrity_error("native Codex client is not a regular file"));
+    }
+    if !host_workspace.is_absolute() || !host_workspace.is_dir() {
+        return Err(integrity_error(
+            "native Codex client project directory is unavailable",
+        ));
     }
     validate_remote_endpoint(endpoint)?;
     if auth_token.len() < 32
@@ -184,7 +206,8 @@ pub fn run_native_remote_client(
             "/workspace",
         ])
         .args(arguments.arguments())
-        .env(REMOTE_AUTH_TOKEN_ENV, auth_token);
+        .env(REMOTE_AUTH_TOKEN_ENV, auth_token)
+        .current_dir(host_workspace);
     for name in [
         "PATH",
         "PATHEXT",
@@ -236,14 +259,92 @@ impl Drop for RemoteTunnel {
 #[allow(clippy::result_large_err)] // Required by tungstenite's server callback signature.
 fn accept_loop(
     listener: TcpListener,
-    mut provider: DockerFoundationProvider,
+    provider: DockerFoundationProvider,
     resources: DockerResourceSet,
     process: AppServerProcess,
-    host_workspace: &Path,
+    host_workspace: PathBuf,
     token: Arc<SecretToken>,
-    shutdown: &AtomicBool,
+    shutdown: Arc<AtomicBool>,
 ) -> Result<(), CodexError> {
-    while !shutdown.load(Ordering::Acquire) {
+    let provider = Arc::new(Mutex::new(provider));
+    let resources = Arc::new(resources);
+    let process = Arc::new(process);
+    let host_workspace = Arc::new(host_workspace);
+    serve_accepted_connections(listener, Arc::clone(&shutdown), move |stream| {
+        let provider = Arc::clone(&provider);
+        let resources = Arc::clone(&resources);
+        let process = Arc::clone(&process);
+        let token = Arc::clone(&token);
+        let worker_shutdown = Arc::clone(&shutdown);
+        let worker_workspace = Arc::clone(&host_workspace);
+        let worker = thread::Builder::new()
+            .name("spacesuit-codex-remote-client".to_owned())
+            .spawn(move || {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .map_err(|_| ConnectionWorkerFailure::Local)?;
+                let callback = move |request: &Request, response: Response| {
+                    let authorized = request
+                        .headers()
+                        .get("authorization")
+                        .and_then(|value| value.to_str().ok())
+                        .is_some_and(|value| {
+                            let provided = value.strip_prefix("Bearer ").unwrap_or_default();
+                            constant_time_equal(provided.as_bytes(), token.0.as_bytes())
+                        });
+                    if authorized {
+                        Ok(response)
+                    } else {
+                        Err(unauthorized_response())
+                    }
+                };
+                let mut websocket =
+                    match accept_hdr_with_config(stream, callback, Some(websocket_config())) {
+                        Ok(websocket) => websocket,
+                        Err(_) => return Ok(()),
+                    };
+                websocket
+                    .get_mut()
+                    .set_read_timeout(Some(Duration::from_millis(20)))
+                    .map_err(|_| ConnectionWorkerFailure::Local)?;
+                let connection = provider
+                    .lock()
+                    .map_err(|_| {
+                        ConnectionWorkerFailure::Shared(transport_error(
+                            "app-server proxy provider is unavailable",
+                        ))
+                    })?
+                    .reopen_app_server_proxy(&resources, &process)
+                    .map_err(|_| ConnectionWorkerFailure::Local)?;
+                bridge(
+                    websocket,
+                    connection,
+                    &worker_workspace,
+                    worker_shutdown.as_ref(),
+                )
+                .map_err(|_| ConnectionWorkerFailure::Local)
+            })
+            .map_err(|_| transport_error("Remote tunnel client worker could not start"))?;
+        Ok(Some(worker))
+    })
+}
+
+fn serve_accepted_connections<F>(
+    listener: TcpListener,
+    shutdown: Arc<AtomicBool>,
+    mut establish: F,
+) -> Result<(), CodexError>
+where
+    F: FnMut(TcpStream) -> Result<Option<ConnectionWorker>, CodexError>,
+{
+    let mut workers = Vec::new();
+    let outcome = loop {
+        if let Err(error) = reap_finished_workers(&mut workers) {
+            break Err(error);
+        }
+        if shutdown.load(Ordering::Acquire) {
+            break Ok(());
+        }
         let stream = match listener.accept() {
             Ok((stream, peer)) if peer.ip().is_loopback() => stream,
             Ok(_) => continue,
@@ -251,43 +352,55 @@ fn accept_loop(
                 thread::sleep(Duration::from_millis(20));
                 continue;
             }
-            Err(_) => return Err(transport_error("Remote tunnel accept failed")),
+            Err(_) => break Err(transport_error("Remote tunnel accept failed")),
         };
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .map_err(|_| transport_error("Remote handshake timeout could not be set"))?;
-        let expected = Arc::clone(&token);
-        let callback = move |request: &Request, response: Response| {
-            let authorized = request
-                .headers()
-                .get("authorization")
-                .and_then(|value| value.to_str().ok())
-                .is_some_and(|value| {
-                    let provided = value.strip_prefix("Bearer ").unwrap_or_default();
-                    constant_time_equal(provided.as_bytes(), expected.0.as_bytes())
-                });
-            if authorized {
-                Ok(response)
-            } else {
-                Err(unauthorized_response())
-            }
-        };
-        let mut websocket = match accept_hdr_with_config(stream, callback, Some(websocket_config()))
-        {
-            Ok(websocket) => websocket,
-            Err(_) if shutdown.load(Ordering::Acquire) => break,
-            Err(_) => continue,
-        };
-        websocket
-            .get_mut()
-            .set_read_timeout(Some(Duration::from_millis(20)))
-            .map_err(|_| transport_error("Remote transport timeout could not be set"))?;
-        let connection = provider
-            .reopen_app_server_proxy(&resources, &process)
-            .map_err(|_| transport_error("in-container app-server proxy could not attach"))?;
-        bridge(websocket, connection, host_workspace, shutdown)?;
+        if workers.len() >= MAX_CONCURRENT_REMOTE_CLIENTS {
+            continue;
+        }
+        match establish(stream) {
+            Ok(Some(worker)) => workers.push(worker),
+            Ok(None) => {}
+            Err(error) => break Err(error),
+        }
+    };
+
+    if outcome.is_err() {
+        shutdown.store(true, Ordering::Release);
+    }
+    let cleanup = join_connection_workers(workers);
+    outcome.and(cleanup)
+}
+
+fn reap_finished_workers(workers: &mut Vec<ConnectionWorker>) -> Result<(), CodexError> {
+    let mut index = 0;
+    while index < workers.len() {
+        if workers[index].is_finished() {
+            let worker = workers.swap_remove(index);
+            join_connection_worker(worker)?;
+        } else {
+            index += 1;
+        }
     }
     Ok(())
+}
+
+fn join_connection_workers(workers: Vec<ConnectionWorker>) -> Result<(), CodexError> {
+    let mut failure = None;
+    for worker in workers {
+        if let Err(error) = join_connection_worker(worker)
+            && failure.is_none()
+        {
+            failure = Some(error);
+        }
+    }
+    failure.map_or(Ok(()), Err)
+}
+
+fn join_connection_worker(worker: ConnectionWorker) -> Result<(), CodexError> {
+    match worker.join() {
+        Ok(Ok(())) | Ok(Err(ConnectionWorkerFailure::Local)) | Err(_) => Ok(()),
+        Ok(Err(ConnectionWorkerFailure::Shared(error))) => Err(error),
+    }
 }
 
 fn bridge(
@@ -1226,10 +1339,21 @@ fn integrity_error(message: &'static str) -> CodexError {
 #[cfg(test)]
 mod tests {
     use super::{
-        PathMetadataNormalizer, constant_time_equal, generate_token, remote_client_disconnected,
+        ConnectionWorkerFailure, PathMetadataNormalizer, constant_time_equal, generate_token,
+        remote_client_disconnected, serve_accepted_connections,
     };
     use spacesuit_core::codex::CodexErrorCode;
-    use std::{io, path::Path};
+    use std::{
+        io::{self, Read, Write},
+        net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream},
+        path::Path,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+        thread,
+        time::Duration,
+    };
     use tungstenite::{Error as WebSocketError, error::ProtocolError};
 
     fn windows_linux_normalizer() -> PathMetadataNormalizer {
@@ -1283,6 +1407,119 @@ mod tests {
         assert!(!remote_client_disconnected(&WebSocketError::Io(
             io::Error::from(io::ErrorKind::PermissionDenied),
         )));
+    }
+
+    #[test]
+    fn second_remote_connection_attaches_while_the_first_remains_active() {
+        let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let active = Arc::new(AtomicUsize::new(0));
+        let server_shutdown = Arc::clone(&shutdown);
+        let worker_shutdown = Arc::clone(&shutdown);
+        let worker_active = Arc::clone(&active);
+        let server = thread::spawn(move || {
+            serve_accepted_connections(listener, server_shutdown, move |mut stream| {
+                let shutdown = Arc::clone(&worker_shutdown);
+                let active = Arc::clone(&worker_active);
+                let worker = thread::spawn(move || {
+                    active.fetch_add(1, Ordering::AcqRel);
+                    stream
+                        .write_all(b"ready")
+                        .map_err(|_| ConnectionWorkerFailure::Local)?;
+                    while !shutdown.load(Ordering::Acquire) {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    active.fetch_sub(1, Ordering::AcqRel);
+                    Ok(())
+                });
+                Ok(Some(worker))
+            })
+        });
+
+        let mut first = TcpStream::connect(address).unwrap();
+        first
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut first_ready = [0_u8; 5];
+        first.read_exact(&mut first_ready).unwrap();
+        assert_eq!(&first_ready, b"ready");
+
+        let mut second = TcpStream::connect(address).unwrap();
+        second
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut second_ready = [0_u8; 5];
+        let second_result = second.read_exact(&mut second_ready);
+        let active_while_both_connected = active.load(Ordering::Acquire);
+
+        shutdown.store(true, Ordering::Release);
+        let server_result = server.join().unwrap();
+
+        assert!(second_result.is_ok());
+        assert_eq!(&second_ready, b"ready");
+        assert_eq!(active_while_both_connected, 2);
+        server_result.unwrap();
+        assert_eq!(active.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn one_remote_connection_failure_does_not_stop_later_clients() {
+        let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let ordinal = Arc::new(AtomicUsize::new(0));
+        let server_shutdown = Arc::clone(&shutdown);
+        let worker_shutdown = Arc::clone(&shutdown);
+        let worker_ordinal = Arc::clone(&ordinal);
+        let server = thread::spawn(move || {
+            serve_accepted_connections(listener, server_shutdown, move |mut stream| {
+                let connection = worker_ordinal.fetch_add(1, Ordering::AcqRel);
+                let shutdown = Arc::clone(&worker_shutdown);
+                let worker = thread::spawn(move || {
+                    if connection == 0 {
+                        stream
+                            .write_all(b"failed")
+                            .map_err(|_| ConnectionWorkerFailure::Local)?;
+                        return Err(ConnectionWorkerFailure::Local);
+                    }
+                    stream
+                        .write_all(b"ready")
+                        .map_err(|_| ConnectionWorkerFailure::Local)?;
+                    while !shutdown.load(Ordering::Acquire) {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(())
+                });
+                Ok(Some(worker))
+            })
+        });
+
+        let mut first = TcpStream::connect(address).unwrap();
+        first
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut failed = [0_u8; 6];
+        first.read_exact(&mut failed).unwrap();
+        assert_eq!(&failed, b"failed");
+        thread::sleep(Duration::from_millis(50));
+
+        let mut second = TcpStream::connect(address).unwrap();
+        second
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut ready = [0_u8; 5];
+        let second_result = second.read_exact(&mut ready);
+
+        shutdown.store(true, Ordering::Release);
+        let server_result = server.join().unwrap();
+
+        assert!(second_result.is_ok());
+        assert_eq!(&ready, b"ready");
+        assert_eq!(ordinal.load(Ordering::Acquire), 2);
+        server_result.unwrap();
     }
 
     #[test]

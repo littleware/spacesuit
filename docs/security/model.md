@@ -201,10 +201,11 @@ authority, or destructive authorization.
 
 The official app-server thread is canonical conversation state. The host Radio
 state and controller journal are canonical for accepted provider commands,
-ordering, delivery, and Radio mutation fencing. Cooperative cross-client
-handoff additionally depends on the exact live app-server thread being
-quiescent on the same app-server process after the prior official client
-disconnects. The encrypted spool holds bounded in-flight content under hard
+ordering, delivery, and Radio mutation fencing. Cross-client attachment does
+not require a prior disconnect or an idle thread. Spacesuit never rejects a
+connection solely because another client is connected; upstream may retain or
+cleanly displace an earlier connection, which can later reconnect to the exact
+thread. The encrypted spool holds bounded in-flight content under hard
 retention limits. Slack is a provider projection and input surface whose
 retention, edits, deletions, and availability cannot rewrite those local
 records.

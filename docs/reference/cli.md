@@ -161,11 +161,11 @@ relay.
 | `spacesuit radio enable [--image IMAGE]` | Installation (reads current project configuration) | Ensure the Hub, resolve the configured literal, `env://`, or `op://` Slack tokens without prompting, install them in Hub-only secret storage, and enable Radio. |
 | `spacesuit radio status` | Installation | Report whether the Hub is absent, starting, unhealthy, or healthy; a healthy Hub reports its ready/enabled/panic state and bounded provider, project, environment, thread, attachment, and outbox counts. |
 | `spacesuit radio remote-lifecycle enable [--image IMAGE]` | Installation | Explicitly start the separate privileged Runtime Controller and wait for it to become healthy. The image override applies only to this invocation. |
-| `spacesuit radio remote-lifecycle disable` | Installation | Physically stop Runtime Controller compute while leaving the unprivileged Hub and retained controller state unchanged. |
-| `spacesuit radio remote-lifecycle status` | Installation | Report the Runtime Controller container's actual absent, starting, healthy, or stopped/unhealthy state. |
+| `spacesuit radio remote-lifecycle disable` | Installation | Remove Runtime Controller compute and its engine-socket mount while leaving the unprivileged Hub and retained controller state unchanged. |
+| `spacesuit radio remote-lifecycle status` | Installation | Report the Runtime Controller container's actual absent, starting, healthy, or unhealthy state. |
 | `spacesuit radio register-provider --provider-registration-id ID [--provider-kind slack] --installation-id ID --tenant-id ID --application-id ID --owner-user-id ID [--credential-ref ID]` | Installation | Register one immutable Slack installation and owner against installed Hub credentials. `--provider-kind` defaults to `slack`; `--credential-ref` defaults to `slack-primary`. |
-| `spacesuit radio register-project-channel --project-id ID --project-name NAME --registration-id ID --provider-registration-id ID --channel-id ID --authorized-principal USER_ID [--authorized-principal USER_ID...] [--default-environment-id ID] [--notifications none\|attention\|all]` | Installation | Register one immutable project channel, its owner-authored Mission Control display name, authorized Slack users, optional default running environment, and notification policy. The display name never participates in routing. |
-| `spacesuit radio set-project-notifications --project-id ID --policy none\|attention\|all` | Installation | Change the notification policy for one registered project. |
+| `spacesuit radio register-project-channel --project-id ID --project-name NAME --registration-id ID --provider-registration-id ID --channel-id ID --authorized-principal USER_ID [--authorized-principal USER_ID...] [--default-environment-id ID] [--notifications off\|needs-attention\|needs-attention-and-completion]` | Installation | Register one immutable project channel, its owner-authored Mission Control display name, authorized Slack users, optional default running environment, and notification policy. The display name never participates in routing. |
+| `spacesuit radio set-project-notifications --project-id ID --policy off\|needs-attention\|needs-attention-and-completion` | Installation | Change one registered project's notification policy; project registration defaults to notifications for attention and completion. |
 | `spacesuit radio detach-project-channel --project-id ID` | Installation | Detach a project channel only when it has no retained environment or thread attachments. |
 | `spacesuit radio stop` | Installation | Stop Hub compute while retaining registered routes and secrets. |
 | `spacesuit radio disable` | Installation | Disable provider processing while retaining the Hub and its state. |
@@ -173,8 +173,9 @@ relay.
 
 Remote lifecycle is opt-in and independent of ordinary Radio thread control.
 Only the local `remote-lifecycle enable` command activates the Compose profile
-that mounts runtime-engine authority. Disabling it stops that controller; it
-does not stop the Hub or running project environments.
+that mounts runtime-engine authority. Disabling it removes that controller and
+its engine-socket mount; it does not stop the Hub or running project
+environments.
 
 There is no per-thread pair/bind step. After provider and project-channel
 registration, `spacesuit launch` registers the running environment and makes a
@@ -183,13 +184,14 @@ the registered channel is durably attached to a new Codex thread; replies route
 to that exact thread automatically. Slack events and agent processes cannot
 invoke the installation administration commands.
 
-Radio and official Codex clients continue the same app-server thread. Handoff
-does not copy a transcript or create a new Codex session: the owner disconnects
-the prior official client, Spacesuit verifies the exact thread has no active
-turn or pending app-server request, and the receiving surface resumes it on the
-same app-server process. The Radio fence rejects overlapping or stale Radio
-mutations but does not exclude official clients; concurrent cross-client
-control is unsupported.
+Radio and official Codex clients attach to and continue the same app-server
+thread without copying a transcript or creating a new Codex session. Spacesuit
+does not require a prior disconnect and does not reject an attachment because a
+client, turn, or app-server request is already active. The Radio fence rejects
+overlapping or stale Radio mutations but does not exclude official clients.
+Upstream may keep both connections or cleanly displace an earlier client, which
+can later reconnect to the exact thread. Simultaneous presence is not
+guaranteed.
 
 ## Destructive authorization
 

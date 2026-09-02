@@ -47,7 +47,8 @@ evicted, or locked out by Radio.
 
 The app-server thread is the source of truth for the Codex conversation. The
 durable Hub Radio state and controller journal are the source of truth for
-accepted commands, ordering, authorization, delivery, and handoff. The
+accepted commands, ordering, authorization, delivery, and cross-client
+attachment state. The
 encrypted spool holds bounded in-flight content under hard retention limits;
 it is not a transcript. The Slack thread is a provider projection and input
 surface, not canonical storage. Edits and deletions never rewrite accepted
@@ -83,14 +84,14 @@ Malformed controls are rejected visibly. Attachments on a control message are
 also rejected rather than ignored or reinterpreted. Model-authored text cannot
 create Slack controls, buttons, mentions, or rich-action payloads.
 
-The owner may move cooperatively between official Codex clients and Slack. The
-owner first disconnects the prior official client. Spacesuit then reads the
-exact thread, verifies there is no active turn or pending app-server request,
-and resumes it on the same app-server process. The Radio journal persists its
-boundary and advances its own fence before another Radio mutation. Spacesuit
-does not prevent an official client from reconnecting, so concurrent
-cross-client control is unsupported. Handoff never copies a transcript or
-creates a second thread.
+Official Codex clients and Slack may attach to the same exact thread at any
+time. Spacesuit does not require a prior disconnect and never rejects an
+attachment only because another client is connected, a turn is active, or an
+app-server request is pending. The Radio journal fences Radio mutations only.
+The upstream app-server or client transport may keep both connections or
+cleanly displace an earlier client; a displaced client can reconnect to the
+same authoritative thread. Simultaneous client presence is not guaranteed, and
+continuation never copies a transcript or creates a second thread.
 
 ## Availability and privacy
 

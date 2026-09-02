@@ -114,12 +114,13 @@ routes and cancels Radio-owned work where safe; re-entry requires local
 enablement.
 
 Recovery also fences Radio mutations. Slack and official Codex clients may
-cooperatively resume the same app-server thread, but a stale Radio generation
-cannot submit a turn, steer, interrupt, or cancel. An uncertain handoff remains
-blocked until the exact thread is proven quiescent on the same app-server
-process after the owner disconnects the prior official client. Recovery cannot
-evict or exclude official clients, so concurrent cross-client control remains
-unsupported.
+attach to the same app-server thread without a required prior disconnect, but a
+stale Radio generation cannot submit a turn, steer, interrupt, or cancel.
+Recovery reads the exact thread and adopts its authoritative active turn and
+pending requests without claiming ownership of work started elsewhere. It
+never blocks connection or reconnection based on client presence, and cannot
+evict or exclude official clients. Upstream displacement is acceptable only
+when the displaced client can later reconnect to the exact thread.
 
 Radio-only recovery uses app-server standard input and output over backend
 exec/attach and never creates a Remote WebSocket listener. Loss of the optional

@@ -34,11 +34,33 @@ pub fn require_exact_ownership(
     }
 }
 
+/// Prove that two provider observations belong to successive compute objects
+/// in the same locally-created environment lineage. Generation fencing and
+/// retained-resource checks remain the caller's responsibility.
+pub fn require_same_ownership_lineage(
+    recorded: &OwnershipProof,
+    replacement: &OwnershipProof,
+) -> Result<(), HostControlError> {
+    if recorded.owner_id == replacement.owner_id
+        && recorded.provider_id == replacement.provider_id
+        && recorded.creation_nonce == replacement.creation_nonce
+    {
+        Ok(())
+    } else {
+        Err(HostControlError::new(
+            HostControlErrorCode::OwnershipUnproven,
+            ErrorCategory::Policy,
+            "recorded and replacement ownership do not share one environment lineage",
+            false,
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::configuration::Digest;
 
-    use super::{Id, OwnershipProof, require_exact_ownership};
+    use super::{Id, OwnershipProof, require_exact_ownership, require_same_ownership_lineage};
 
     fn proof() -> OwnershipProof {
         OwnershipProof {
@@ -59,6 +81,18 @@ mod tests {
         forged.creation_nonce = Id::new("nonce-2").unwrap();
         let error = require_exact_ownership(&recorded, &forged).unwrap_err();
         assert_eq!(error.code.as_str(), "OPS_OWNERSHIP_UNPROVEN");
+    }
+
+    #[test]
+    fn replacement_lineage_preserves_owner_provider_and_creation_nonce() {
+        let recorded = proof();
+        let mut replacement = proof();
+        replacement.resource_id = Id::new("resource-2").unwrap();
+        replacement.receipt_digest = Digest::of_text("replacement-receipt");
+        assert!(require_same_ownership_lineage(&recorded, &replacement).is_ok());
+
+        replacement.creation_nonce = Id::new("nonce-2").unwrap();
+        assert!(require_same_ownership_lineage(&recorded, &replacement).is_err());
     }
 
     #[test]

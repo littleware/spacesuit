@@ -12,10 +12,21 @@ const VERSION: u8 = 1;
 const TTL_SECONDS: u64 = 10 * 60;
 const PAYLOAD_BYTES: usize = 1 + 1 + 1 + 8 + 8 + 24 + 16;
 
+pub(crate) fn mission_control_correlation_refresh_epoch(observed_at: &RadioTimestamp) -> i64 {
+    let refresh_seconds =
+        i64::try_from(TTL_SECONDS / 2).expect("correlation refresh interval fits in i64");
+    observed_at
+        .instant()
+        .as_second()
+        .div_euclid(refresh_seconds)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum MissionControlCorrelationPurpose {
     Environment = 1,
     Agent = 2,
+    Navigation = 3,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,6 +37,9 @@ pub(crate) enum MissionControlStaticAction {
     Fork = 3,
     Models = 4,
     Archive = 5,
+    StopEnvironment = 6,
+    RestartEnvironment = 7,
+    Navigate = 8,
 }
 
 pub(crate) struct MissionControlCorrelationKey(Zeroizing<[u8; 32]>);
@@ -147,6 +161,7 @@ fn correlation_error() -> RadioError {
 mod tests {
     use super::{
         MissionControlCorrelationKey, MissionControlCorrelationPurpose, MissionControlStaticAction,
+        mission_control_correlation_refresh_epoch,
     };
     use crate::{RadioId, RadioTimestamp};
 
@@ -221,6 +236,93 @@ mod tests {
                 )
                 .is_err()
             );
+        }
+    }
+
+    #[test]
+    fn refresh_epoch_rotates_before_existing_correlations_expire() {
+        let key = MissionControlCorrelationKey::from_bytes([11_u8; 32]);
+        let issued = RadioTimestamp::new("2026-08-30T01:00:00Z").unwrap();
+        let before_refresh = RadioTimestamp::new("2026-08-30T01:04:59Z").unwrap();
+        let refresh_due = RadioTimestamp::new("2026-08-30T01:05:00Z").unwrap();
+        let expiry = RadioTimestamp::new("2026-08-30T01:10:00Z").unwrap();
+        let claims = b"route";
+        let token = key
+            .issue(
+                MissionControlCorrelationPurpose::Environment,
+                MissionControlStaticAction::SelectEnvironment,
+                claims,
+                &issued,
+            )
+            .unwrap();
+
+        assert_eq!(
+            mission_control_correlation_refresh_epoch(&issued),
+            mission_control_correlation_refresh_epoch(&before_refresh)
+        );
+        assert_ne!(
+            mission_control_correlation_refresh_epoch(&issued),
+            mission_control_correlation_refresh_epoch(&refresh_due)
+        );
+        assert!(
+            key.authenticates(
+                &token,
+                MissionControlCorrelationPurpose::Environment,
+                MissionControlStaticAction::SelectEnvironment,
+                claims,
+                &refresh_due,
+            )
+            .unwrap()
+        );
+        assert!(
+            key.authenticates(
+                &token,
+                MissionControlCorrelationPurpose::Environment,
+                MissionControlStaticAction::SelectEnvironment,
+                claims,
+                &expiry,
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn environment_lifecycle_correlations_separate_stop_restart_and_route_claims() {
+        let key = MissionControlCorrelationKey::from_bytes([10_u8; 32]);
+        let observed = RadioTimestamp::new("2026-08-30T01:00:00Z").unwrap();
+        let exact_claims = b"exact-provider-project-owner-environment-profile-capability";
+        let crossed_claims = b"crossed-provider-project-owner-environment-profile-capability";
+        let authenticates = |token: &RadioId, action: MissionControlStaticAction, claims: &[u8]| {
+            key.authenticates(
+                token,
+                MissionControlCorrelationPurpose::Environment,
+                action,
+                claims,
+                &observed,
+            )
+        };
+
+        for (action, crossed_action) in [
+            (
+                MissionControlStaticAction::StopEnvironment,
+                MissionControlStaticAction::RestartEnvironment,
+            ),
+            (
+                MissionControlStaticAction::RestartEnvironment,
+                MissionControlStaticAction::StopEnvironment,
+            ),
+        ] {
+            let token = key
+                .issue(
+                    MissionControlCorrelationPurpose::Environment,
+                    action,
+                    exact_claims,
+                    &observed,
+                )
+                .unwrap();
+            assert!(authenticates(&token, action, exact_claims).unwrap());
+            assert!(authenticates(&token, crossed_action, exact_claims).is_err());
+            assert!(!authenticates(&token, action, crossed_claims).unwrap());
         }
     }
 

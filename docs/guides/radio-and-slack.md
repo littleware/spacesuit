@@ -135,12 +135,13 @@ spacesuit radio register-project-channel \
   --provider-registration-id slack-primary \
   --channel-id <channel-id> \
   --authorized-principal <owner-user-id> \
-  --notifications attention
+  --notifications needs-attention-and-completion
 ```
 
 `--project-name` is display-only; immutable IDs still select every route.
-`--authorized-principal` may be repeated. `--notifications` accepts `none`,
-`attention`, or `all` and defaults to `attention`. You may supply
+`--authorized-principal` may be repeated. `--notifications` accepts `off`,
+`needs-attention`, or `needs-attention-and-completion` and defaults to
+`needs-attention-and-completion`. You may supply
 `--default-environment-id`; otherwise `spacesuit launch` registers the running
 environment and makes the primary environment the project default.
 
@@ -150,7 +151,7 @@ channel registration:
 ```console
 spacesuit radio set-project-notifications \
   --project-id <project-id> \
-  --policy attention
+  --policy needs-attention-and-completion
 ```
 
 There is no per-thread pairing or binding exchange. An authorized top-level
@@ -203,10 +204,17 @@ lowercase command:
 
 ```text
 @spacesuit status
+@spacesuit /status
 @spacesuit steer Focus on the database transaction boundary.
 @spacesuit interrupt
 @spacesuit cancel radio-job-01J...
 ```
+
+The optional slash after the app mention preserves the familiar Codex command
+spelling. Do not rely on a bare Slack `/command`: Slack reserves some of those
+names and can consume them before Spacesuit receives the message. The exact
+app mention makes every supported Codex command unambiguous and routable to
+the selected thread.
 
 - `status` is read-only and works even when the app-server is unhealthy.
 - `steer` targets the exact active Codex turn and fails visibly when there is
@@ -241,13 +249,13 @@ app-server thread. Opening an official client does not copy Slack messages into
 a new session. Returning to Slack does not replay a client transcript. Each
 surface resumes the recorded upstream thread directly.
 
-V1 handoff is cooperative and sequential. Disconnect the prior official client
-first. Spacesuit reads the exact thread, verifies that it has no active turn or
-pending app-server request, and resumes it through the receiving surface on the
-same app-server process. The controller generation fences Radio turns,
-accepted questions and inner approvals, steer, interrupt, and cancellation; it
-does not enumerate, evict, or exclude official clients. Concurrent
-cross-client control is unsupported.
+No prior disconnect is required. Spacesuit reads and resumes the exact thread
+even when another client, turn, or app-server request is active. The controller
+generation fences Radio turns, accepted questions and inner approvals, steer,
+interrupt, and cancellation; it does not enumerate, evict, or exclude official
+clients. Upstream may preserve both connections or cleanly displace an earlier
+client. A displaced client can later reconnect to the exact thread;
+simultaneous presence is not guaranteed.
 
 ## Attachments and results
 
@@ -297,7 +305,7 @@ environment to be reachable.
 ```console
 spacesuit radio status
 spacesuit radio stop
-spacesuit radio set-project-notifications --project-id <project-id> --policy attention
+spacesuit radio set-project-notifications --project-id <project-id> --policy needs-attention-and-completion
 spacesuit radio detach-project-channel --project-id <project-id>
 spacesuit radio disable
 spacesuit radio panic

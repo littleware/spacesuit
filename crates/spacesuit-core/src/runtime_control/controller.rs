@@ -4,15 +4,16 @@ use crate::{
     configuration::Digest,
     host_control::{
         HostControlError, Id, JournalEvent, ProviderDisposition, TerminalDisposition,
-        require_exact_ownership,
+        require_exact_ownership, require_same_ownership_lineage,
     },
 };
 
 use super::{
-    RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeControllerError,
-    RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerOutcome,
-    RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRequest,
-    RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
+    RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure,
+    RuntimeControllerCapabilitySnapshot, RuntimeControllerEnvironmentCapability,
+    RuntimeControllerError, RuntimeControllerErrorCode, RuntimeControllerOperation,
+    RuntimeControllerOutcome, RuntimeControllerQuota, RuntimeControllerReceipt,
+    RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
     contract::RUNTIME_CONTROLLER_CONTRACT_VERSION,
     store::{
         DurableControllerState, MutationJournalProgress, PendingMutation, RuntimeControllerStore,
@@ -108,10 +109,26 @@ impl RuntimeController {
             ));
         }
         if let Some(current) = self.state.environments.get(&environment.environment_id) {
+            let exact_environment = current.environment_generation
+                == environment.environment_generation
+                && require_exact_ownership(&current.ownership, &environment.ownership).is_ok();
+            let successor_environment = current
+                .environment_generation
+                .checked_add(1)
+                .is_some_and(|next| next == environment.environment_generation)
+                && current
+                    .app_server_process_generation
+                    .checked_add(1)
+                    .is_some_and(|next| next == environment.app_server_process_generation)
+                && current
+                    .profile_generation
+                    .checked_add(1)
+                    .is_some_and(|next| next == environment.profile_generation)
+                && require_same_ownership_lineage(&current.ownership, &environment.ownership)
+                    .is_ok();
             if current.project_id != environment.project_id
                 || current.profile_id != environment.profile_id
-                || current.environment_generation != environment.environment_generation
-                || require_exact_ownership(&current.ownership, &environment.ownership).is_err()
+                || (!exact_environment && !successor_environment)
             {
                 return Err(HostControlError::invalid(
                     "imported runtime environment changes its retained identity",
@@ -181,6 +198,54 @@ impl RuntimeController {
     #[must_use]
     pub fn installation_quota(&self) -> RuntimeControllerQuota {
         self.state.installation_quota
+    }
+
+    /// Returns the exact bounded lifecycle authority currently registered in
+    /// durable Controller state. Every entry is re-bound to its profile before
+    /// publication so corrupted or crossed state fails closed.
+    pub fn capability_snapshot(
+        &self,
+    ) -> Result<RuntimeControllerCapabilitySnapshot, HostControlError> {
+        self.state.validate()?;
+        let mut environments = Vec::with_capacity(self.state.environments.len());
+        for environment in self.state.environments.values() {
+            let profile = self
+                .state
+                .profiles
+                .get(&environment.profile_id)
+                .ok_or_else(|| {
+                    HostControlError::invalid(
+                        "runtime-controller capability has no registered profile",
+                    )
+                })?;
+            if profile.runtime_id != environment.runtime_id
+                || profile.project_id != environment.project_id
+                || profile.profile_id != environment.profile_id
+                || profile.generation != environment.profile_generation
+            {
+                return Err(HostControlError::invalid(
+                    "runtime-controller capability crosses its registered profile",
+                ));
+            }
+            environments.push(RuntimeControllerEnvironmentCapability {
+                runtime_id: environment.runtime_id.clone(),
+                project_id: environment.project_id.clone(),
+                environment_id: environment.environment_id.clone(),
+                profile_id: environment.profile_id.clone(),
+                profile_generation: environment.profile_generation,
+                environment_generation: environment.environment_generation,
+                app_server_process_generation: environment.app_server_process_generation,
+                running: environment.running,
+            });
+        }
+        let snapshot = RuntimeControllerCapabilitySnapshot {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            runtime_id: self.state.runtime_id.clone(),
+            installation_quota: self.state.installation_quota,
+            environments,
+        };
+        snapshot.validate()?;
+        Ok(snapshot)
     }
 
     pub fn handle<B: RuntimeBackend>(
@@ -1121,6 +1186,32 @@ mod tests {
         assert_eq!(recovered.installation_quota(), configured);
     }
 
+    #[test]
+    fn capability_snapshot_is_derived_from_exact_durable_registration() {
+        let directory = TestDirectory::new();
+        let controller = controller(&directory);
+
+        let snapshot = controller.capability_snapshot().unwrap();
+
+        assert_eq!(snapshot.runtime_id, id("runtime-1"));
+        assert_eq!(snapshot.installation_quota, quota());
+        assert_eq!(snapshot.environments.len(), 1);
+        assert_eq!(
+            snapshot.environments[0],
+            RuntimeControllerEnvironmentCapability {
+                runtime_id: id("runtime-1"),
+                project_id: id("project-1"),
+                environment_id: id("env-project-1"),
+                profile_id: id("profile-1"),
+                profile_generation: 1,
+                environment_generation: 1,
+                app_server_process_generation: 1,
+                running: true,
+            }
+        );
+        assert!(snapshot.validate().is_ok());
+    }
+
     fn imported_environment(
         profile: &RegisteredEnvironmentProfile,
         environment_id: &str,
@@ -1148,9 +1239,34 @@ mod tests {
 
     #[test]
     fn strict_request_shape_rejects_unknown_and_cross_operation_fields() {
-        let mut value = serde_json::to_value(restart("key-1")).unwrap();
-        value["command"] = serde_json::json!(["sh"]);
-        assert!(serde_json::from_value::<RuntimeControllerRequest>(value).is_err());
+        for field in [
+            "projectLaunchProfile",
+            "environmentInstance",
+            "refOverride",
+            "resourceOverride",
+            "image",
+            "mount",
+            "sessionAuthorization",
+            "creationNonce",
+            "privateClientKey",
+            "privateHostKey",
+            "publicKeyOptions",
+            "publicKeyComment",
+            "command",
+            "network",
+            "device",
+            "privilege",
+            "manifest",
+            "engineFlag",
+            "purge",
+        ] {
+            let mut value = serde_json::to_value(restart("key-1")).unwrap();
+            value[field] = serde_json::json!("must-not-cross");
+            assert!(
+                serde_json::from_value::<RuntimeControllerRequest>(value).is_err(),
+                "forbidden field {field} entered the closed request"
+            );
+        }
 
         let mut invalid = restart("key-2");
         invalid.retain_state = Some(true);
@@ -1254,6 +1370,49 @@ mod tests {
             Some(RuntimeControllerErrorCode::Ownership)
         );
         assert_eq!(backend.restarts, 0);
+    }
+
+    #[test]
+    fn local_import_accepts_only_an_exact_compute_successor() {
+        let directory = TestDirectory::new();
+        let mut controller = controller(&directory);
+        let mut successor_profile = profile();
+        successor_profile.generation = 2;
+        successor_profile.realization_digest = Digest::of_text("replacement-realization");
+        let mut successor = imported_environment(&successor_profile, "env-project-1");
+        successor.environment_generation = 2;
+        successor.app_server_process_generation = 2;
+        successor.ownership = ownership("replacement-compute");
+
+        assert!(
+            controller
+                .validate_imported_environment_registration(&successor_profile, &successor)
+                .is_ok()
+        );
+
+        let mut jumped_process = successor.clone();
+        jumped_process.app_server_process_generation = 3;
+        assert!(
+            controller
+                .validate_imported_environment_registration(&successor_profile, &jumped_process,)
+                .is_err()
+        );
+
+        let mut crossed_lineage = successor.clone();
+        crossed_lineage.ownership.creation_nonce = id("other-nonce");
+        assert!(
+            controller
+                .validate_imported_environment_registration(&successor_profile, &crossed_lineage,)
+                .is_err()
+        );
+
+        controller
+            .register_imported_environment(successor_profile, successor)
+            .unwrap();
+        let registered = controller.environment(&id("env-project-1")).unwrap();
+        assert_eq!(registered.profile_generation, 2);
+        assert_eq!(registered.environment_generation, 2);
+        assert_eq!(registered.app_server_process_generation, 2);
     }
 
     #[test]

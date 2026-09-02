@@ -883,6 +883,12 @@ pub struct DockerFoundationProvider {
     borrowed_network_admissions: BTreeMap<String, Digest>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DockerRadioHubAttachmentRestoreOutcome {
+    Complete,
+    Stale,
+}
+
 /// One local archive export for a single already-inspected Docker workspace.
 /// The destination path remains in this host adapter and never enters the
 /// host-control contract.
@@ -4312,7 +4318,36 @@ impl DockerFoundationProvider {
         if let Some(network) = &expected.network {
             if network_exists {
                 match self.observe_network(&network.name) {
-                    Ok(Some(observed)) if network.structure_matches(&observed, true) => {}
+                    Ok(Some(observed)) => {
+                        let empty_exact_creation = observed.containers.is_empty()
+                            && network.structure_matches(&observed, true);
+                        let exact_radio_remainder = if !empty_exact_creation
+                            && network.structure_matches(&observed, false)
+                            && PrivateControlIngress::radio_hub_ssh().is_ok_and(|route| {
+                                expected.private_control_ingress.as_ref() == Some(&route)
+                            }) {
+                            self.observe_container(RADIO_HUB_CONTAINER)
+                                .map_err(observation_failure)?
+                                .is_some_and(|hub| {
+                                    radio_hub_container_is_verified(&hub, true)
+                                        && Self::radio_hub_is_only_network_member(
+                                            &observed,
+                                            &expected.owner_id,
+                                            &expected.environment_id,
+                                            &expected.workspace_id,
+                                            &hub,
+                                        )
+                                })
+                        } else {
+                            false
+                        };
+                        if !empty_exact_creation && !exact_radio_remainder {
+                            return Ok(Handled::rejected(
+                                FoundationRejectionCode::DkrOwnershipMismatch,
+                                "partial network does not match this exact creation intent",
+                            ));
+                        }
+                    }
                     Ok(_) | Err(ObservationIssue::Mismatch) => {
                         return Ok(Handled::rejected(
                             FoundationRejectionCode::DkrOwnershipMismatch,
@@ -5931,6 +5966,20 @@ impl DockerFoundationProvider {
         network_member && container_endpoint
     }
 
+    fn radio_hub_is_only_network_member(
+        network: &NetworkObservation,
+        owner_id: &Id,
+        environment_id: &Id,
+        workspace_id: &Id,
+        hub: &ContainerObservation,
+    ) -> bool {
+        network.containers.len() == 1
+            && Self::radio_hub_attachment(network, owner_id, environment_id, workspace_id, hub)
+                .is_ok_and(|attachment| {
+                    Self::radio_hub_attachment_matches(network, hub, &attachment)
+                })
+    }
+
     fn ensure_radio_hub_attachment(
         &mut self,
         expected: &ExpectedWorkspace,
@@ -5946,6 +5995,69 @@ impl DockerFoundationProvider {
         if !expected_network.structure_matches(&network, false) {
             return Err(provider_contract());
         }
+        self.ensure_radio_hub_attachment_to_network(
+            &network,
+            &expected.owner_id,
+            &expected.environment_id,
+            &expected.workspace_id,
+        )
+    }
+
+    pub(crate) fn restore_radio_hub_attachment(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<DockerRadioHubAttachmentRestoreOutcome, ProviderFailure> {
+        let Some(route) = recorded.private_control_ingress.as_ref() else {
+            return Ok(DockerRadioHubAttachmentRestoreOutcome::Complete);
+        };
+        if !PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected)
+            || recorded.target_fingerprint != *self.target.fingerprint()
+        {
+            return Err(provider_contract());
+        }
+        let network_name = recorded
+            .network_name
+            .as_ref()
+            .ok_or_else(provider_contract)?;
+        let Some(network) = self
+            .observe_network(network_name)
+            .map_err(observation_failure)?
+        else {
+            return Ok(DockerRadioHubAttachmentRestoreOutcome::Stale);
+        };
+        let Some(primary) = self
+            .observe_container(&recorded.container_name)
+            .map_err(observation_failure)?
+        else {
+            return if missing_recorded_radio_control_primary_is_stale(
+                recorded,
+                &network,
+                &self.target,
+            ) {
+                Ok(DockerRadioHubAttachmentRestoreOutcome::Stale)
+            } else {
+                Err(provider_contract())
+            };
+        };
+        if !recorded_radio_control_resources_match(recorded, &primary, &network, &self.target) {
+            return Err(provider_contract());
+        }
+        self.ensure_radio_hub_attachment_to_network(
+            &network,
+            &recorded.owner_id,
+            &recorded.environment_id,
+            &recorded.workspace_id,
+        )?;
+        Ok(DockerRadioHubAttachmentRestoreOutcome::Complete)
+    }
+
+    fn ensure_radio_hub_attachment_to_network(
+        &mut self,
+        network: &NetworkObservation,
+        owner_id: &Id,
+        environment_id: &Id,
+        workspace_id: &Id,
+    ) -> Result<(), ProviderFailure> {
         let hub = self
             .observe_container(RADIO_HUB_CONTAINER)
             .map_err(observation_failure)?
@@ -5953,13 +6065,8 @@ impl DockerFoundationProvider {
         if !radio_hub_container_is_verified(&hub, true) {
             return Err(provider_contract());
         }
-        let attachment = Self::radio_hub_attachment(
-            &network,
-            &expected.owner_id,
-            &expected.environment_id,
-            &expected.workspace_id,
-            &hub,
-        )?;
+        let attachment =
+            Self::radio_hub_attachment(network, owner_id, environment_id, workspace_id, &hub)?;
         let named_hub_members = network
             .containers
             .values()
@@ -5967,7 +6074,7 @@ impl DockerFoundationProvider {
             .count();
         if named_hub_members != 0 || hub.network_settings.networks.contains_key(&network.name) {
             return if named_hub_members == 1
-                && Self::radio_hub_attachment_matches(&network, &hub, &attachment)
+                && Self::radio_hub_attachment_matches(network, &hub, &attachment)
             {
                 Ok(())
             } else {
@@ -5985,13 +6092,13 @@ impl DockerFoundationProvider {
                 &attachment.ipv4.to_string(),
                 "--alias",
                 attachment.alias.as_str(),
-                expected_network.name.as_str(),
+                network.name.as_str(),
                 attachment.container_id.as_str(),
             ]),
             true,
         )?;
-        let network = self
-            .observe_network(&expected_network.name)
+        let observed_network = self
+            .observe_network(&network.name)
             .map_err(|_| uncertain())?
             .ok_or_else(uncertain)?;
         let hub = self
@@ -5999,7 +6106,7 @@ impl DockerFoundationProvider {
             .map_err(|_| uncertain())?
             .ok_or_else(uncertain)?;
         if !radio_hub_container_is_verified(&hub, true)
-            || !Self::radio_hub_attachment_matches(&network, &hub, &attachment)
+            || !Self::radio_hub_attachment_matches(&observed_network, &hub, &attachment)
         {
             return Err(uncertain());
         }
@@ -6583,8 +6690,7 @@ impl DockerFoundationProvider {
             && helper.config.user == "0"
             && helper.config.entrypoint == ["/usr/bin/sleep"]
             && helper.config.cmd == ["infinity"]
-            && helper.config.env.len() == 1
-            && helper.config.env[0].starts_with("PATH=")
+            && helper.config.has_exact_runtime_path()
             && labels_match(&helper.config.labels, expected_labels, true)
             && helper.host_config.network_mode == format!("container:{}", primary.id)
             && helper.host_config.is_restricted_network_helper()
@@ -6785,8 +6891,7 @@ impl DockerFoundationProvider {
             && created.config.user == resources.runtime_user.as_str()
             && created.config.entrypoint == [entrypoint]
             && created.config.cmd == argv
-            && created.config.env.len() == 1
-            && created.config.env[0].starts_with("PATH=")
+            && created.config.has_exact_runtime_path()
             && labels_match(&created.config.labels, &labels, true)
             && created.host_config.network_mode == format!("container:{}", primary.id)
             && created.host_config.is_restricted_network_probe()
@@ -10712,7 +10817,10 @@ fn resource_name(kind: &str, owner: &Id, environment: &Id, workspace: &Id) -> St
 }
 
 fn environment_container_name(owner: &Id, environment_instance: &EnvironmentInstanceId) -> String {
-    const SLUG_LIMIT: usize = 32;
+    // The complete name is also the container's Docker DNS name. Keep both
+    // readable identity segments bounded so a named environment remains one
+    // valid DNS label (63 bytes) while the digest preserves uniqueness.
+    const SLUG_LIMIT: usize = 13;
 
     let owner_slug = readable_resource_slug(owner.as_str(), SLUG_LIMIT);
     let suffix = Digest::of_json(&json!({
@@ -11357,6 +11465,36 @@ fn recorded_matches_network(
     require_exact_ownership(recorded_proof, &proof).is_ok()
 }
 
+fn recorded_radio_control_resources_match(
+    recorded: &DockerResourceSet,
+    primary: &ContainerObservation,
+    network: &NetworkObservation,
+    target: &DockerTarget,
+) -> bool {
+    let Some(primary_members) = network.exact_primary_member_count(primary, &network.name) else {
+        return false;
+    };
+    let hub_members = network
+        .containers
+        .values()
+        .filter(|member| member.name == RADIO_HUB_CONTAINER)
+        .count();
+    PrivateControlIngress::radio_hub_ssh()
+        .is_ok_and(|expected| recorded.private_control_ingress.as_ref() == Some(&expected))
+        && recorded_matches_container(recorded, primary, target)
+        && recorded_matches_network(recorded, network, target)
+        && hub_members <= 1
+        && network.containers.len() == primary_members + hub_members
+}
+
+fn missing_recorded_radio_control_primary_is_stale(
+    recorded: &DockerResourceSet,
+    network: &NetworkObservation,
+    target: &DockerTarget,
+) -> bool {
+    recorded_matches_network(recorded, network, target)
+}
+
 fn publication_argument(
     publication: &spacesuit_core::network_control::RequestedPublication,
 ) -> String {
@@ -11832,20 +11970,30 @@ fn parse_app_servers(output: &[u8]) -> Result<Vec<ObservedAppServer>, ()> {
         };
         let arguments = fields.next().unwrap_or_default();
         let tokens = arguments.split_ascii_whitespace().collect::<Vec<_>>();
-        let Some(codex_index) = tokens.windows(2).position(|pair| {
-            (pair[0] == "codex" || pair[0].ends_with("/codex")) && pair[1] == "app-server"
-        }) else {
+        if tokens.first().copied() != Some(CODEX_INSTALL_PATH)
+            || tokens.get(1).copied() != Some("app-server")
+        {
+            if tokens.windows(2).any(|pair| {
+                (pair[0] == "codex" || pair[0].ends_with("/codex")) && pair[1] == "app-server"
+            }) {
+                return Err(());
+            }
             continue;
-        };
-        let app_server = &tokens[codex_index..];
-        let listen_index = app_server
-            .iter()
-            .position(|token| *token == "--listen")
-            .ok_or(())?;
-        let socket_path = app_server
-            .get(listen_index + 1)
+        }
+        if tokens.len() == 5
+            && tokens[2] == "proxy"
+            && tokens[3] == "--sock"
+            && is_managed_app_server_socket(tokens[4])
+        {
+            continue;
+        }
+        if tokens.len() != 4 || tokens[2] != "--listen" {
+            return Err(());
+        }
+        let socket_path = tokens
+            .get(3)
             .and_then(|value| value.strip_prefix("unix://"))
-            .filter(|value| value.starts_with(APP_SERVER_ROOT))
+            .filter(|value| is_managed_app_server_socket(value))
             .ok_or(())?;
         observed.push(ObservedAppServer {
             pid,
@@ -11853,6 +12001,14 @@ fn parse_app_servers(output: &[u8]) -> Result<Vec<ObservedAppServer>, ()> {
         });
     }
     Ok(observed)
+}
+
+fn is_managed_app_server_socket(path: &str) -> bool {
+    path.strip_prefix(APP_SERVER_ROOT)
+        .and_then(|suffix| suffix.strip_prefix('/'))
+        .is_some_and(|name| {
+            name.ends_with(".sock") && !name.contains('/') && !name.chars().any(char::is_control)
+        })
 }
 
 pub(super) fn digest_file(path: &Path) -> Result<Digest, ()> {
@@ -11950,14 +12106,7 @@ fn recorded_proxy_target_matches(
         && process.process_generation != 0
         && process.pid.is_some_and(|pid| pid != 0)
         && process.primary_container_id == resources.container_ownership.resource_id
-        && process
-            .socket_path
-            .strip_prefix(&format!("{APP_SERVER_ROOT}/"))
-            .is_some_and(|name| {
-                name.ends_with(".sock")
-                    && !name.contains('/')
-                    && !name.chars().any(char::is_control)
-            })
+        && is_managed_app_server_socket(&process.socket_path)
 }
 
 fn normalize_engine_architecture(value: &str) -> Option<&'static str> {
@@ -12193,6 +12342,18 @@ impl ContainerHealthcheck {
 }
 
 impl ContainerConfig {
+    fn has_exact_runtime_path(&self) -> bool {
+        // Helpers inherit the immutable image's authored environment, but the
+        // provider supplies no projected runtime environment to them. Custom
+        // project images may therefore add variables while still requiring
+        // exactly one usable executable-search path.
+        self.env
+            .iter()
+            .filter(|value| value.starts_with("PATH=") && value.len() > "PATH=".len())
+            .count()
+            == 1
+    }
+
     fn is_exact_admission_supervisor(
         &self,
         supervisor_identity_digest: &Digest,
@@ -12203,16 +12364,10 @@ impl ContainerConfig {
     }
 
     fn is_bound_admission_supervisor(&self) -> bool {
-        let exact_runtime_path = self
-            .env
-            .iter()
-            .filter(|value| value.starts_with("PATH=") && value.len() > "PATH=".len())
-            .count()
-            == 1;
         self.user == "0"
             && self.entrypoint == ["/usr/bin/tini", "--"]
             && self.cmd == [ADMISSION_SUPERVISOR_PATH]
-            && exact_runtime_path
+            && self.has_exact_runtime_path()
             && self.open_stdin
             && self.stdin_once
     }
@@ -13066,7 +13221,7 @@ mod tests {
             {
                 self.network_output.clone()
             } else if arguments.iter().any(|argument| argument == "pid,args") {
-                b"  41 /opt/spacesuit/codex app-server --listen unix:///tmp/spacesuit-app-server/app-server-1.sock\n"
+                b"  41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/app-server-1.sock\n"
                     .to_vec()
             } else if arguments.iter().any(|argument| argument == "test")
                 && arguments.iter().any(|argument| argument == "-S")
@@ -13421,8 +13576,8 @@ mod tests {
         let mixed_owner = Id::new("Acme.Tools_One").unwrap();
         let review = EnvironmentInstanceId::new("review.one").unwrap();
         let mixed_name = environment_container_name(&mixed_owner, &review);
-        assert!(mixed_name.starts_with("spacesuit-acme-tools-one-review-one-"));
-        assert!(mixed_name.len() <= 99);
+        assert!(mixed_name.starts_with("spacesuit-acme-tools-on-review-one-"));
+        assert!(mixed_name.len() <= 63);
         assert!(
             mixed_name
                 .bytes()
@@ -13434,6 +13589,12 @@ mod tests {
                 .is_some_and(|(_, suffix)| suffix.len() == 24
                     && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()))
         );
+
+        let long_name = environment_container_name(
+            &Id::new("spacesuit-wp021-project-b").unwrap(),
+            &EnvironmentInstanceId::new("wp021-qualification").unwrap(),
+        );
+        assert!(long_name.len() <= 63, "{long_name} ({})", long_name.len());
     }
 
     #[test]
@@ -13861,9 +14022,25 @@ mod tests {
     }
 
     #[test]
-    fn radio_hub_attachment_cannot_take_over_the_hub_default_route() {
+    fn partial_network_recovery_accepts_only_the_exact_radio_hub_attachment() {
         let (resources, _, _, _, network_output) = recorded_resources();
         let mut network: NetworkObservation = serde_json::from_slice(&network_output).unwrap();
+        let mut successor_labels = network.labels.clone();
+        successor_labels.insert(
+            super::LABEL_OPERATION.to_owned(),
+            "successor-operation".to_owned(),
+        );
+        successor_labels.insert(
+            super::LABEL_IDEMPOTENCY.to_owned(),
+            "successor-idempotency".to_owned(),
+        );
+        let successor = super::ExpectedNetwork {
+            name: network.name.clone(),
+            restricted: None,
+            labels: successor_labels,
+        };
+        assert!(!successor.structure_matches(&network, true));
+        assert!(successor.structure_matches(&network, false));
         let ipv4 = super::radio_hub_ipv4(&network).unwrap();
         let alias = super::radio_hub_alias(
             &resources.owner_id,
@@ -13915,6 +14092,34 @@ mod tests {
             &hub,
             &attachment,
         ));
+        network
+            .containers
+            .remove(resources.compute_instance_id.as_ref().unwrap().as_str())
+            .unwrap();
+        assert!(DockerFoundationProvider::radio_hub_is_only_network_member(
+            &network,
+            &resources.owner_id,
+            &resources.environment_id,
+            &resources.workspace_id,
+            &hub,
+        ));
+        network.containers.insert(
+            "foreign-container-id".to_owned(),
+            NetworkContainerObservation {
+                name: "foreign-container".to_owned(),
+                endpoint_id: "foreign-endpoint-id".to_owned(),
+                ipv4_address: "198.18.0.3/28".to_owned(),
+                ipv6_address: String::new(),
+            },
+        );
+        assert!(!DockerFoundationProvider::radio_hub_is_only_network_member(
+            &network,
+            &resources.owner_id,
+            &resources.environment_id,
+            &resources.workspace_id,
+            &hub,
+        ));
+        network.containers.remove("foreign-container-id");
         hub.network_settings
             .networks
             .get_mut(&network.name)
@@ -13924,6 +14129,58 @@ mod tests {
             &network,
             &hub,
             &attachment,
+        ));
+        assert!(!DockerFoundationProvider::radio_hub_is_only_network_member(
+            &network,
+            &resources.owner_id,
+            &resources.environment_id,
+            &resources.workspace_id,
+            &hub,
+        ));
+    }
+
+    #[test]
+    fn hub_recovery_accepts_only_recorded_radio_control_resources() {
+        let (mut resources, _, _, container, network) = recorded_resources();
+        let primary: ContainerObservation = serde_json::from_slice(&container).unwrap();
+        let network: NetworkObservation = serde_json::from_slice(&network).unwrap();
+        resources.private_control_ingress = Some(PrivateControlIngress::radio_hub_ssh().unwrap());
+        assert!(super::missing_recorded_radio_control_primary_is_stale(
+            &resources,
+            &network,
+            &target(),
+        ));
+        assert!(super::recorded_radio_control_resources_match(
+            &resources,
+            &primary,
+            &network,
+            &target(),
+        ));
+
+        resources.private_control_ingress = None;
+        assert!(!super::recorded_radio_control_resources_match(
+            &resources,
+            &primary,
+            &network,
+            &target(),
+        ));
+
+        let (mut crossed, _, _, _, crossed_network) = recorded_resources();
+        crossed.private_control_ingress = Some(PrivateControlIngress::radio_hub_ssh().unwrap());
+        crossed.workspace_id = Id::new("crossed-workspace").unwrap();
+        assert!(!super::missing_recorded_radio_control_primary_is_stale(
+            &crossed,
+            &serde_json::from_slice(&crossed_network).unwrap(),
+            &target(),
+        ));
+
+        let (mut stopped, _, _, primary, network) = stopped_recorded_resources();
+        stopped.private_control_ingress = Some(PrivateControlIngress::radio_hub_ssh().unwrap());
+        assert!(super::recorded_radio_control_resources_match(
+            &stopped,
+            &serde_json::from_slice(&primary).unwrap(),
+            &serde_json::from_slice(&network).unwrap(),
+            &target(),
         ));
     }
 
@@ -15905,7 +16162,7 @@ mod tests {
     #[test]
     fn app_server_inspection_accepts_only_exact_owned_socket_processes() {
         let observed = parse_app_servers(
-            b"  41 /opt/spacesuit/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n  52 sleep infinity\n",
+            b"  41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n  52 sleep infinity\n",
         )
         .unwrap();
         assert_eq!(
@@ -15915,8 +16172,65 @@ mod tests {
                 socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
             }]
         );
-        assert!(parse_app_servers(b"41 codex app-server --listen ws://0.0.0.0:4500\n").is_err());
-        assert!(parse_app_servers(b"41 codex app-server\n").is_err());
+        assert!(
+            parse_app_servers(
+                b"41 /opt/spacesuit/codex-package/bin/codex app-server --listen ws://0.0.0.0:4500\n"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_app_servers(b"41 /opt/spacesuit/codex-package/bin/codex app-server\n").is_err()
+        );
+        assert!(
+            parse_app_servers(
+                b"41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/foreign/app-server.sock\n"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn app_server_inspection_ignores_exact_proxy_processes() {
+        for output in [
+            b"  41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n  52 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n".as_slice(),
+            b"  41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n  52 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n  53 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n".as_slice(),
+        ] {
+            assert_eq!(
+                parse_app_servers(output).unwrap(),
+                vec![ObservedAppServer {
+                    pid: 41,
+                    socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
+                }]
+            );
+        }
+        for output in [
+            b"41 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/foreign/app-server.sock\n".as_slice(),
+            b"41 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server2/abc-1.sock\n".as_slice(),
+            b"41 /tmp/fake/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n".as_slice(),
+            b"41 /bin/sh -c /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n".as_slice(),
+        ] {
+            assert!(parse_app_servers(output).is_err());
+        }
+    }
+
+    #[test]
+    fn app_server_inspection_preserves_additional_listener_conflicts() {
+        assert_eq!(
+            parse_app_servers(
+                b"41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n42 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/other-1.sock\n"
+            )
+            .unwrap(),
+            vec![
+                ObservedAppServer {
+                    pid: 41,
+                    socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
+                },
+                ObservedAppServer {
+                    pid: 42,
+                    socket_path: "/tmp/spacesuit-app-server/other-1.sock".to_owned(),
+                },
+            ]
+        );
     }
 
     #[test]

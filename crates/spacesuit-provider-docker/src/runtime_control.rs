@@ -9,13 +9,14 @@ use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
     configuration::Digest,
-    host_control::{HostControlError, Id, require_exact_ownership},
+    host_control::{HostControlError, Id, require_exact_ownership, require_same_ownership_lineage},
     network_control::PrivateControlIngress,
     runtime_control::{
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
-        RuntimeBackendFailure, RuntimeController, RuntimeControllerControlFailure,
-        RuntimeControllerOperation, RuntimeControllerQuota, RuntimeControllerReceipt,
-        RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
+        RuntimeBackendFailure, RuntimeController, RuntimeControllerCapabilitySnapshot,
+        RuntimeControllerControlFailure, RuntimeControllerOperation, RuntimeControllerQuota,
+        RuntimeControllerReceipt, RuntimeControllerRequest, RuntimeEnvironmentObservation,
+        RuntimeEnvironmentRecord,
     },
 };
 
@@ -643,14 +644,97 @@ impl DockerRuntimeBackend {
             ));
         }
         if let Some(current) = self.state.environments.get(&observed.environment_id) {
-            if current.environment_generation != environment_generation
-                || current.readiness != readiness
-                || require_exact_ownership(
+            let exact_environment = current.environment_generation == environment_generation
+                && current.readiness == readiness
+                && require_exact_ownership(
                     &current.resources.container_ownership,
                     &observed.container_ownership,
                 )
-                .is_err()
-            {
+                .is_ok();
+            let same_compute_profile_successor = self
+                .state
+                .realizations
+                .get(&current.realization_digest)
+                .is_some_and(|prior_realization| {
+                    current.environment_generation == environment_generation
+                        && current.readiness.app_server_process_generation
+                            == readiness.app_server_process_generation
+                        && prior_realization
+                            .profile_generation
+                            .checked_add(1)
+                            .is_some_and(|next| next == realization.profile_generation)
+                        && current.resources == observed
+                        && current.readiness.app_server_instance_id
+                            == readiness.app_server_instance_id
+                        && current.readiness.app_server_runtime_digest
+                            == readiness.app_server_runtime_digest
+                        && current.readiness.ssh_endpoint == readiness.ssh_endpoint
+                        && current.readiness.ssh_host_public_key == readiness.ssh_host_public_key
+                        && current.readiness.desktop_authorized_public_key
+                            == readiness.desktop_authorized_public_key
+                });
+            let successor_environment = self
+                .state
+                .realizations
+                .get(&current.realization_digest)
+                .is_some_and(|prior_realization| {
+                    current
+                        .environment_generation
+                        .checked_add(1)
+                        .is_some_and(|next| next == environment_generation)
+                        && current
+                            .readiness
+                            .app_server_process_generation
+                            .checked_add(1)
+                            .is_some_and(|next| next == readiness.app_server_process_generation)
+                        && prior_realization
+                            .profile_generation
+                            .checked_add(1)
+                            .is_some_and(|next| next == realization.profile_generation)
+                        && current.readiness.app_server_instance_id
+                            == readiness.app_server_instance_id
+                        && current.readiness.ssh_host_public_key == readiness.ssh_host_public_key
+                        && current.readiness.desktop_authorized_public_key
+                            == readiness.desktop_authorized_public_key
+                        && current.resources.environment_instance_id
+                            == observed.environment_instance_id
+                        && current.resources.workspace_id == observed.workspace_id
+                        && current.resources.creation_nonce == observed.creation_nonce
+                        && current.resources.runtime_user == observed.runtime_user
+                        && current.resources.volume_name == observed.volume_name
+                        && current.resources.codex_session_volume_name
+                            == observed.codex_session_volume_name
+                        && current.resources.network_name == observed.network_name
+                        && current.resources.private_control_ingress
+                            == observed.private_control_ingress
+                        && current.resources.private_engine == observed.private_engine
+                        && require_exact_ownership(
+                            &current.resources.volume_ownership,
+                            &observed.volume_ownership,
+                        )
+                        .is_ok()
+                        && require_exact_ownership(
+                            &current.resources.codex_session_volume_ownership,
+                            &observed.codex_session_volume_ownership,
+                        )
+                        .is_ok()
+                        && match (
+                            &current.resources.network_ownership,
+                            &observed.network_ownership,
+                        ) {
+                            (Some(recorded), Some(replacement)) => {
+                                require_exact_ownership(recorded, replacement).is_ok()
+                            }
+                            (None, None) => true,
+                            (Some(_), None) | (None, Some(_)) => false,
+                        }
+                        && require_same_ownership_lineage(
+                            &current.resources.container_ownership,
+                            &observed.container_ownership,
+                        )
+                        .is_ok()
+                });
+            if !exact_environment && !same_compute_profile_successor && !successor_environment {
                 return Err(HostControlError::invalid(
                     "imported Docker environment changes retained ownership",
                 ));
@@ -666,12 +750,25 @@ impl DockerRuntimeBackend {
             readiness,
             resources: observed,
         };
+        let previous_realization = self
+            .state
+            .environments
+            .get(&environment.resources.environment_id)
+            .map(|current| current.realization_digest.clone());
         let mut next = self.state.clone();
         next.realizations.insert(digest, realization);
         next.environments.insert(
             environment.resources.environment_id.clone(),
             environment.clone(),
         );
+        if let Some(previous) = previous_realization
+            && !next
+                .environments
+                .values()
+                .any(|current| current.realization_digest == previous)
+        {
+            next.realizations.remove(&previous);
+        }
         self.store.save(&next)?;
         self.state = next;
         Ok(RuntimeEnvironmentRecord {
@@ -1150,6 +1247,12 @@ impl DockerRuntimeControllerService {
     #[must_use]
     pub fn installation_quota(&self) -> RuntimeControllerQuota {
         self.controller.installation_quota()
+    }
+
+    pub fn capability_snapshot(
+        &self,
+    ) -> Result<RuntimeControllerCapabilitySnapshot, HostControlError> {
+        self.controller.capability_snapshot()
     }
 
     pub fn handle(
@@ -1917,6 +2020,193 @@ mod tests {
     }
 
     #[test]
+    fn local_import_accepts_only_compute_or_radio_profile_successors() {
+        let target = target();
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-docker-runtime-successor-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let first_resources = fake_resources(&target, false);
+        let first_readiness = readiness(&first_resources, 1);
+        let fake = Arc::new(Mutex::new(FakeDockerState {
+            environments: BTreeMap::from([(
+                first_resources.environment_id.clone(),
+                first_resources.clone(),
+            )]),
+            ..FakeDockerState::default()
+        }));
+        let backend = DockerRuntimeBackend::open_with_provider(
+            root.join("docker"),
+            target.clone(),
+            Box::new(FakeDockerLifecycle {
+                state: Arc::clone(&fake),
+            }),
+        )
+        .unwrap();
+        let mut service = DockerRuntimeControllerService {
+            controller: RuntimeController::open(
+                root.join("controller"),
+                Id::new("runtime-1").unwrap(),
+                RuntimeControllerQuota {
+                    max_environments: 2,
+                    max_running_environments: 2,
+                },
+            )
+            .unwrap(),
+            backend,
+        };
+        service
+            .import_environment(
+                profile(&target, &first_resources),
+                realization(&target, &first_resources),
+                1,
+                first_readiness.clone(),
+                first_resources.clone(),
+            )
+            .unwrap();
+
+        let mut replacement = first_resources.clone();
+        replacement.container_name = "replacement-environment".to_owned();
+        replacement.compute_instance_id = Some(Id::new("replacement-compute").unwrap());
+        replacement.container_ownership.resource_id = Id::new("replacement-environment").unwrap();
+        replacement.container_ownership.receipt_digest =
+            Digest::of_text("replacement-environment-receipt");
+        let mut successor_readiness = first_readiness;
+        successor_readiness.app_server_process_generation = 2;
+        successor_readiness.app_server_runtime_digest = Digest::of_text("codex-runtime-2");
+        successor_readiness.ssh_endpoint.host_port = 22023;
+        successor_readiness.radio_authorized_public_key = public_key(9);
+
+        let successor_contract = |resources: &DockerResourceSet, generation| {
+            let mut realization = realization(&target, resources);
+            realization.profile_generation = generation;
+            realization.plan_fingerprint =
+                Digest::of_text(&format!("resolved-project-plan-{generation}"));
+            let mut profile = profile(&target, resources);
+            profile.generation = generation;
+            profile.realization_digest = realization.digest().unwrap();
+            (profile, realization)
+        };
+
+        let mut drifted = replacement.clone();
+        drifted.volume_ownership.receipt_digest = Digest::of_text("crossed-workspace");
+        fake.lock()
+            .unwrap()
+            .environments
+            .insert(drifted.environment_id.clone(), drifted.clone());
+        let (drifted_profile, drifted_realization) = successor_contract(&drifted, 2);
+        assert!(
+            service
+                .import_environment(
+                    drifted_profile,
+                    drifted_realization,
+                    2,
+                    successor_readiness.clone(),
+                    drifted,
+                )
+                .is_err()
+        );
+        assert_eq!(
+            service.capability_snapshot().unwrap().environments[0].environment_generation,
+            1
+        );
+
+        fake.lock()
+            .unwrap()
+            .environments
+            .insert(replacement.environment_id.clone(), replacement.clone());
+        let (successor_profile, successor_realization) = successor_contract(&replacement, 2);
+        service
+            .import_environment(
+                successor_profile,
+                successor_realization,
+                2,
+                successor_readiness.clone(),
+                replacement.clone(),
+            )
+            .unwrap();
+        let capability = service.capability_snapshot().unwrap();
+        assert_eq!(capability.environments[0].profile_generation, 2);
+        assert_eq!(capability.environments[0].environment_generation, 2);
+        assert_eq!(capability.environments[0].app_server_process_generation, 2);
+        assert_eq!(service.backend.state.realizations.len(), 1);
+
+        let mut refreshed_readiness = successor_readiness;
+        refreshed_readiness.radio_authorized_public_key = public_key(10);
+        let (refreshed_profile, refreshed_realization) = successor_contract(&replacement, 3);
+
+        let mut crossed_readiness = refreshed_readiness.clone();
+        crossed_readiness.desktop_authorized_public_key = public_key(11);
+        assert!(
+            service
+                .import_environment(
+                    refreshed_profile.clone(),
+                    refreshed_realization.clone(),
+                    2,
+                    crossed_readiness,
+                    replacement.clone(),
+                )
+                .is_err()
+        );
+
+        let mut drifted_resources = replacement.clone();
+        drifted_resources
+            .runtime_resources
+            .as_mut()
+            .unwrap()
+            .cpu_milli = 2_000;
+        fake.lock().unwrap().environments.insert(
+            drifted_resources.environment_id.clone(),
+            drifted_resources.clone(),
+        );
+        let (drifted_profile, drifted_realization) = successor_contract(&drifted_resources, 3);
+        assert!(
+            service
+                .import_environment(
+                    drifted_profile,
+                    drifted_realization,
+                    2,
+                    refreshed_readiness.clone(),
+                    drifted_resources,
+                )
+                .is_err()
+        );
+
+        fake.lock()
+            .unwrap()
+            .environments
+            .insert(replacement.environment_id.clone(), replacement.clone());
+        service
+            .import_environment(
+                refreshed_profile,
+                refreshed_realization,
+                2,
+                refreshed_readiness.clone(),
+                replacement,
+            )
+            .unwrap();
+        let capability = service.capability_snapshot().unwrap();
+        assert_eq!(capability.environments[0].profile_generation, 3);
+        assert_eq!(capability.environments[0].environment_generation, 2);
+        assert_eq!(capability.environments[0].app_server_process_generation, 2);
+        assert_eq!(
+            service
+                .backend
+                .state
+                .environments
+                .get(&Id::new("env-project-1").unwrap())
+                .unwrap()
+                .readiness
+                .radio_authorized_public_key,
+            refreshed_readiness.radio_authorized_public_key
+        );
+        assert_eq!(service.backend.state.realizations.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn retained_restart_is_idempotent_and_fails_closed_on_missing_or_drifted_compute() {
         let target = target();
         let root = std::env::temp_dir().join(format!(
@@ -1966,6 +2256,17 @@ mod tests {
             .unwrap();
         assert_eq!(service.backend.state.realizations.len(), 1);
         assert_eq!(service.backend.state.environments.len(), 1);
+        let capability = service.capability_snapshot().unwrap();
+        assert_eq!(capability.runtime_id, Id::new("runtime-1").unwrap());
+        assert_eq!(capability.environments.len(), 1);
+        assert_eq!(
+            capability.environments[0].environment_id,
+            Id::new("env-project-1").unwrap()
+        );
+        assert_eq!(capability.environments[0].profile_generation, 1);
+        assert_eq!(capability.environments[0].environment_generation, 1);
+        assert_eq!(capability.environments[0].app_server_process_generation, 3);
+        assert!(!capability.environments[0].running);
 
         let restart = request(
             RuntimeControllerOperation::RestartEnvironment,
