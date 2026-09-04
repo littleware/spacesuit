@@ -311,6 +311,7 @@ mod tests {
                 environment_generation: 1,
                 app_server_process_generation: 1,
                 running: true,
+                restart_supported: true,
             }],
         }
     }

@@ -73,9 +73,7 @@ struct ControllerRecord {
     controller_release: String,
     project_root: PathBuf,
     configuration_digest: Digest,
-    #[serde(default)]
     environment_instance_id: EnvironmentInstanceId,
-    #[serde(default = "initial_environment_generation")]
     environment_generation: u64,
     process_id: u32,
     control_endpoint: String,
@@ -89,16 +87,9 @@ struct ControllerRecord {
     app_server: AppServerProcess,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     codex_update: Option<runtime::CodexUpdateResult>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    desktop_ssh: Option<desktop_ssh::DesktopSshRegistration>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    radio: Option<RadioLaunchStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    remote_lifecycle: Option<RemoteLifecycleLaunchStatus>,
-}
-
-const fn initial_environment_generation() -> u64 {
-    1
+    desktop_ssh: desktop_ssh::DesktopSshRegistration,
+    radio: RadioLaunchStatus,
+    remote_lifecycle: RemoteLifecycleLaunchStatus,
 }
 
 pub(crate) struct ControllerHandle {
@@ -146,35 +137,15 @@ impl ControllerHandle {
     }
 
     pub(crate) fn desktop_ssh(&self) -> &desktop_ssh::DesktopSshRegistration {
-        self.record
-            .desktop_ssh
-            .as_ref()
-            .expect("a matched controller record has Desktop SSH registration")
+        &self.record.desktop_ssh
     }
 
-    pub(crate) fn radio_status(&self, configured: bool) -> RadioLaunchStatus {
-        self.record.radio.clone().unwrap_or_else(|| {
-            // Before this field existed, a controller record could be published
-            // only after an enabled Radio route registered successfully.
-            if configured {
-                RadioLaunchStatus::ready()
-            } else {
-                RadioLaunchStatus::disabled()
-            }
-        })
+    pub(crate) fn radio_status(&self) -> &RadioLaunchStatus {
+        &self.record.radio
     }
 
-    pub(crate) fn remote_lifecycle_status(
-        &self,
-        radio_configured: bool,
-    ) -> RemoteLifecycleLaunchStatus {
-        self.record.remote_lifecycle.clone().unwrap_or_else(|| {
-            if radio_configured {
-                RemoteLifecycleLaunchStatus::unavailable(None)
-            } else {
-                RemoteLifecycleLaunchStatus::disabled()
-            }
-        })
+    pub(crate) fn remote_lifecycle_status(&self) -> &RemoteLifecycleLaunchStatus {
+        &self.record.remote_lifecycle
     }
 
     pub(crate) fn remote_endpoint(&self) -> &str {
@@ -343,9 +314,9 @@ fn run_controller(
         runtime: launched.runtime.clone(),
         app_server: launched.process.clone(),
         codex_update,
-        desktop_ssh: Some(launched.desktop_ssh.clone()),
-        radio: Some(launched.radio.clone()),
-        remote_lifecycle: Some(launched.remote_lifecycle.clone()),
+        desktop_ssh: launched.desktop_ssh.clone(),
+        radio: launched.radio.clone(),
+        remote_lifecycle: launched.remote_lifecycle.clone(),
     };
     write_record(&paths.record, &record)?;
 
@@ -379,6 +350,7 @@ fn controller_loop(
                 let shutdown = matches!(request.action, ControlAction::Shutdown);
                 if let ControlAction::RecordNativeClient { release } = request.action {
                     validate_release(&release)?;
+                    let _environment_set = launched.active.lock_unchanged_environment()?;
                     launched
                         .active
                         .record_native_client_compatibility(&release, &launched.runtime)?;
@@ -477,7 +449,6 @@ fn record_matches(
         && record.process_id != 0
         && record.resources.running
         && record.app_server.running
-        && record.desktop_ssh.is_some()
 }
 
 fn spawn_controller(

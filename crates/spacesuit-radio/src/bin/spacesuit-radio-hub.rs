@@ -6,7 +6,8 @@ use std::{
 
 use clap::{Args, Parser, Subcommand};
 use spacesuit_radio::{
-    HubAdminResult, HubConfig, MAX_HUB_ADMIN_BODY_BYTES, invoke_hub_admin, run_hub,
+    HubAdminResult, HubConfig, MAX_HUB_ADMIN_BODY_BYTES, invoke_hub_admin, invoke_hub_admin_once,
+    run_hub,
 };
 use zeroize::Zeroizing;
 
@@ -32,6 +33,8 @@ enum Command {
     Health(SocketArgs),
     /// Execute one local administrative operation; request bodies come from stdin.
     Admin(AdminArgs),
+    /// Execute one operation directly against retained state, then exit.
+    AdminOnce(AdminOnceArgs),
 }
 
 #[derive(Args)]
@@ -58,6 +61,16 @@ struct AdminArgs {
     action: String,
 }
 
+#[derive(Args)]
+struct AdminOnceArgs {
+    #[arg(long, default_value = DEFAULT_STATE_ROOT)]
+    state_root: PathBuf,
+    #[arg(long, default_value = DEFAULT_SECRETS_ROOT)]
+    secrets_root: PathBuf,
+    /// status, enable, disable, panic, shutdown, or a registered routing action.
+    action: String,
+}
+
 fn main() -> ExitCode {
     match execute(Cli::parse()) {
         Ok(true) => ExitCode::SUCCESS,
@@ -76,11 +89,8 @@ fn execute(cli: Cli) -> Result<bool, Box<dyn std::error::Error>> {
         socket: DEFAULT_SOCKET.into(),
     })) {
         Command::Run(args) => {
-            run_hub(HubConfig::new(
-                args.state_root,
-                args.secrets_root,
-                args.socket,
-            )?)?;
+            let config = HubConfig::new(args.state_root, args.secrets_root, args.socket)?;
+            run_hub(config)?;
             Ok(true)
         }
         Command::Health(args) => {
@@ -93,16 +103,28 @@ fn execute(cli: Cli) -> Result<bool, Box<dyn std::error::Error>> {
             Ok(response.ok && ready)
         }
         Command::Admin(args) => {
-            let mut body = Zeroizing::new(Vec::new());
-            io::stdin()
-                .take((MAX_HUB_ADMIN_BODY_BYTES + 1) as u64)
-                .read_to_end(&mut body)?;
-            if body.len() > MAX_HUB_ADMIN_BODY_BYTES {
-                return Err("Hub admin stdin exceeds its bound".into());
-            }
+            let body = read_admin_body()?;
             let response = invoke_hub_admin(&args.socket, &args.action, &body)?;
             println!("{}", serde_json::to_string(&response)?);
             Ok(response.ok)
         }
+        Command::AdminOnce(args) => {
+            let body = read_admin_body()?;
+            let config = HubConfig::new(args.state_root, args.secrets_root, DEFAULT_SOCKET)?;
+            let response = invoke_hub_admin_once(&config, &args.action, &body)?;
+            println!("{}", serde_json::to_string(&response)?);
+            Ok(response.ok)
+        }
     }
+}
+
+fn read_admin_body() -> Result<Zeroizing<Vec<u8>>, Box<dyn std::error::Error>> {
+    let mut body = Zeroizing::new(Vec::new());
+    io::stdin()
+        .take((MAX_HUB_ADMIN_BODY_BYTES + 1) as u64)
+        .read_to_end(&mut body)?;
+    if body.len() > MAX_HUB_ADMIN_BODY_BYTES {
+        return Err("Hub admin stdin exceeds its bound".into());
+    }
+    Ok(body)
 }

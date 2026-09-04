@@ -3,7 +3,7 @@ use std::{error::Error, path::PathBuf};
 #[cfg(unix)]
 use std::io::{self, Write};
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use spacesuit_core::{
     host_control::{HostControlError, Id},
     runtime_control::RuntimeControllerQuota,
@@ -12,15 +12,15 @@ use spacesuit_provider_docker::{DockerEndpointKind, DockerProduct};
 
 #[cfg(any(unix, test))]
 use spacesuit_core::runtime_control::{
-    RuntimeControllerControlRequest, read_runtime_controller_frame, write_runtime_controller_frame,
+    RuntimeControllerControlFailure, RuntimeControllerControlRequest,
+    read_runtime_controller_frame, write_runtime_controller_frame,
 };
 
 #[cfg(unix)]
 use spacesuit_core::host_control::HostControlErrorCode;
 #[cfg(unix)]
 use spacesuit_core::runtime_control::{
-    RuntimeControllerControlFailure, RuntimeControllerControlResponse,
-    read_bounded_runtime_controller_json,
+    RuntimeControllerControlResponse, read_bounded_runtime_controller_json,
 };
 #[cfg(unix)]
 use spacesuit_provider_docker::{
@@ -43,20 +43,8 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     Serve {
-        #[arg(long, default_value = DEFAULT_STATE_ROOT)]
-        state_root: PathBuf,
-        #[arg(long, default_value = "local-runtime")]
-        runtime_id: String,
-        #[arg(long, default_value = "docker-desktop")]
-        product: String,
-        #[arg(long, default_value = "default")]
-        context: String,
-        #[arg(long, default_value = "unix-socket")]
-        endpoint_kind: String,
-        #[arg(long, default_value_t = 32)]
-        max_environments: u32,
-        #[arg(long, default_value_t = 16)]
-        max_running_environments: u32,
+        #[command(flatten)]
+        runtime: RuntimeArguments,
         #[arg(long, default_value = DEFAULT_CONTROL_SOCKET)]
         socket: PathBuf,
         #[arg(long, default_value = DEFAULT_ADMIN_SOCKET)]
@@ -74,6 +62,34 @@ enum Command {
         #[arg(long, default_value = DEFAULT_ADMIN_SOCKET)]
         socket: PathBuf,
     },
+    /// Execute one administrative operation directly against retained state.
+    AdminOnce {
+        #[command(flatten)]
+        runtime: RuntimeArguments,
+    },
+    /// Execute one lifecycle request directly against retained state.
+    RequestOnce {
+        #[command(flatten)]
+        runtime: RuntimeArguments,
+    },
+}
+
+#[derive(Debug, Args)]
+struct RuntimeArguments {
+    #[arg(long, default_value = DEFAULT_STATE_ROOT)]
+    state_root: PathBuf,
+    #[arg(long, default_value = "local-runtime")]
+    runtime_id: String,
+    #[arg(long, default_value = "docker-desktop")]
+    product: String,
+    #[arg(long, default_value = "default")]
+    context: String,
+    #[arg(long, default_value = "unix-socket")]
+    endpoint_kind: String,
+    #[arg(long, default_value_t = 32)]
+    max_environments: u32,
+    #[arg(long, default_value_t = 16)]
+    max_running_environments: u32,
 }
 
 fn main() {
@@ -86,43 +102,52 @@ fn main() {
 fn run(cli: Cli) -> Result<(), Box<dyn Error>> {
     match cli.command {
         Command::Serve {
-            state_root,
-            runtime_id,
-            product,
-            context,
-            endpoint_kind,
-            max_environments,
-            max_running_environments,
+            runtime,
             socket,
             admin_socket,
         } => serve(ServeConfiguration {
-            state_root,
-            runtime_id: Id::new(runtime_id)?,
-            product: parse_product(&product)?,
-            context,
-            endpoint_kind: parse_endpoint_kind(&endpoint_kind)?,
-            quota: RuntimeControllerQuota {
-                max_environments,
-                max_running_environments,
-            },
+            runtime: runtime.resolve()?,
             socket,
             admin_socket,
         }),
         Command::Health { socket } => health(socket),
         Command::Request { socket } => control_request(socket),
         Command::Admin { socket } => admin(socket),
+        Command::AdminOnce { runtime } => admin_once(runtime.resolve()?),
+        Command::RequestOnce { runtime } => request_once(runtime.resolve()?),
     }
 }
 
 struct ServeConfiguration {
+    runtime: RuntimeConfiguration,
+    socket: PathBuf,
+    admin_socket: PathBuf,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+struct RuntimeConfiguration {
     state_root: PathBuf,
     runtime_id: Id,
     product: DockerProduct,
     context: String,
     endpoint_kind: DockerEndpointKind,
     quota: RuntimeControllerQuota,
-    socket: PathBuf,
-    admin_socket: PathBuf,
+}
+
+impl RuntimeArguments {
+    fn resolve(self) -> Result<RuntimeConfiguration, HostControlError> {
+        Ok(RuntimeConfiguration {
+            state_root: self.state_root,
+            runtime_id: Id::new(self.runtime_id)?,
+            product: parse_product(&self.product)?,
+            context: self.context,
+            endpoint_kind: parse_endpoint_kind(&self.endpoint_kind)?,
+            quota: RuntimeControllerQuota {
+                max_environments: self.max_environments,
+                max_running_environments: self.max_running_environments,
+            },
+        })
+    }
 }
 
 fn parse_product(value: &str) -> Result<DockerProduct, HostControlError> {
@@ -145,6 +170,15 @@ fn parse_endpoint_kind(value: &str) -> Result<DockerEndpointKind, HostControlErr
     }
 }
 
+#[cfg(any(unix, test))]
+fn try_admin_lock<T>(
+    owner: &std::sync::Mutex<T>,
+) -> Result<std::sync::MutexGuard<'_, T>, RuntimeControllerControlFailure> {
+    owner
+        .try_lock()
+        .map_err(|_| RuntimeControllerControlFailure::Unavailable)
+}
+
 #[cfg(unix)]
 fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
     use std::{
@@ -152,54 +186,68 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
             fs::{FileTypeExt as _, PermissionsExt as _},
             net::{UnixListener, UnixStream},
         },
+        sync::{Arc, Mutex, mpsc},
         thread,
         time::Duration,
     };
 
-    let target = DockerTarget::new_for_host_endpoint(
-        configuration.product,
-        configuration.context,
-        configuration.endpoint_kind,
-    )?;
-    let mut service = DockerRuntimeControllerService::open_mounted_engine(
-        configuration.state_root,
-        configuration.runtime_id,
-        configuration.quota,
-        target,
-    )?;
+    let service = open_service(configuration.runtime)?;
     // The socket volume itself is private to Hub and Controller. World mode
     // inside that volume lets the non-root Hub connect without inheriting the
     // engine socket's privileged group.
     let control = bind_socket(&configuration.socket, 0o711, 0o666)?;
     let admin = bind_socket(&configuration.admin_socket, 0o700, 0o600)?;
-    control.set_nonblocking(true)?;
-    admin.set_nonblocking(true)?;
+    let service = Arc::new(Mutex::new(service));
+    let (failure_sender, failure_receiver) = mpsc::sync_channel(2);
 
-    loop {
-        let mut handled = false;
-        match control.accept() {
-            Ok((mut stream, _)) => {
-                handled = true;
-                stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-                stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-                let _ = handle_control(&mut service, &mut stream);
+    let control_service = Arc::clone(&service);
+    let control_failure = failure_sender.clone();
+    thread::Builder::new()
+        .name("spacesuit-controller-control".to_owned())
+        .spawn(move || {
+            loop {
+                match control.accept() {
+                    Ok((mut stream, _)) => {
+                        if configure_stream(&stream).is_ok() {
+                            let _ = handle_control(&control_service, &mut stream);
+                        }
+                    }
+                    Err(error) => {
+                        let _ = control_failure.send(error);
+                        break;
+                    }
+                }
             }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-            Err(error) => return Err(error.into()),
-        }
-        match admin.accept() {
-            Ok((mut stream, _)) => {
-                handled = true;
-                stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-                stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-                let _ = handle_admin(&mut service, &mut stream);
+        })?;
+
+    let admin_service = Arc::clone(&service);
+    let admin_failure = failure_sender.clone();
+    thread::Builder::new()
+        .name("spacesuit-controller-admin".to_owned())
+        .spawn(move || {
+            loop {
+                match admin.accept() {
+                    Ok((mut stream, _)) => {
+                        if configure_stream(&stream).is_ok() {
+                            let _ = handle_admin(&admin_service, &mut stream);
+                        }
+                    }
+                    Err(error) => {
+                        let _ = admin_failure.send(error);
+                        break;
+                    }
+                }
             }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-            Err(error) => return Err(error.into()),
-        }
-        if !handled {
-            thread::sleep(Duration::from_millis(25));
-        }
+        })?;
+    drop(failure_sender);
+    let failure = failure_receiver
+        .recv()
+        .map_err(|_| io::Error::other("controller listener stopped unexpectedly"))?;
+    return Err(failure.into());
+
+    fn configure_stream(stream: &UnixStream) -> io::Result<()> {
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))
     }
 
     fn bind_socket(
@@ -268,7 +316,7 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
     }
 
     fn handle_control(
-        service: &mut DockerRuntimeControllerService,
+        service: &Mutex<DockerRuntimeControllerService>,
         stream: &mut UnixStream,
     ) -> io::Result<()> {
         let request: RuntimeControllerControlRequest =
@@ -283,31 +331,23 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                     );
                 }
             };
-        let response = match request {
-            RuntimeControllerControlRequest::Health => match service.capability_snapshot() {
-                Ok(capability) => RuntimeControllerControlResponse::Healthy {
-                    capability: Box::new(capability),
-                },
-                Err(error) => RuntimeControllerControlResponse::Failed {
-                    failure: classify_error(&error),
-                },
-            },
-            RuntimeControllerControlRequest::Runtime { request } => {
-                match service.handle(*request) {
-                    Ok(receipt) => RuntimeControllerControlResponse::Runtime {
-                        receipt: Box::new(receipt),
+        let mut service = match service.lock() {
+            Ok(service) => service,
+            Err(_) => {
+                return write_runtime_controller_frame(
+                    stream,
+                    &RuntimeControllerControlResponse::Failed {
+                        failure: RuntimeControllerControlFailure::Unavailable,
                     },
-                    Err(error) => RuntimeControllerControlResponse::Failed {
-                        failure: classify_error(&error),
-                    },
-                }
+                );
             }
         };
+        let response = control_response(&mut service, request);
         write_runtime_controller_frame(stream, &response)
     }
 
     fn handle_admin(
-        service: &mut DockerRuntimeControllerService,
+        service: &Mutex<DockerRuntimeControllerService>,
         stream: &mut UnixStream,
     ) -> io::Result<()> {
         let request: DockerControllerAdminRequest =
@@ -322,67 +362,181 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                     );
                 }
             };
-        let response = match request {
-            DockerControllerAdminRequest::QueryInstallationQuota => {
-                DockerControllerAdminResponse::InstallationQuota {
-                    quota: service.installation_quota(),
-                }
+        let mut service = match try_admin_lock(service) {
+            Ok(service) => service,
+            Err(failure) => {
+                return write_runtime_controller_frame(
+                    stream,
+                    &DockerControllerAdminResponse::Failed { failure },
+                );
             }
-            DockerControllerAdminRequest::ImportEnvironment {
+        };
+        let response = admin_response(&mut service, request);
+        write_runtime_controller_frame(stream, &response)
+    }
+}
+
+#[cfg(unix)]
+fn open_service(
+    configuration: RuntimeConfiguration,
+) -> Result<DockerRuntimeControllerService, HostControlError> {
+    let target = DockerTarget::new_for_host_endpoint(
+        configuration.product,
+        configuration.context,
+        configuration.endpoint_kind,
+    )?;
+    DockerRuntimeControllerService::open_mounted_engine(
+        configuration.state_root,
+        configuration.runtime_id,
+        configuration.quota,
+        target,
+    )
+}
+
+#[cfg(unix)]
+fn control_response(
+    service: &mut DockerRuntimeControllerService,
+    request: RuntimeControllerControlRequest,
+) -> RuntimeControllerControlResponse {
+    match request {
+        RuntimeControllerControlRequest::Health => match service.capability_snapshot() {
+            Ok(capability) => RuntimeControllerControlResponse::Healthy {
+                capability: Box::new(capability),
+            },
+            Err(error) => RuntimeControllerControlResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
+        RuntimeControllerControlRequest::Runtime { request } => match service.handle(*request) {
+            Ok(receipt) => RuntimeControllerControlResponse::Runtime {
+                receipt: Box::new(receipt),
+            },
+            Err(error) => RuntimeControllerControlResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
+    }
+}
+
+#[cfg(unix)]
+fn admin_response(
+    service: &mut DockerRuntimeControllerService,
+    request: DockerControllerAdminRequest,
+) -> DockerControllerAdminResponse {
+    match request {
+        DockerControllerAdminRequest::QueryInstallationQuota => {
+            DockerControllerAdminResponse::InstallationQuota {
+                quota: service.installation_quota(),
+            }
+        }
+        DockerControllerAdminRequest::ImportEnvironment {
+            profile,
+            realization,
+            environment_generation,
+            readiness,
+            resources,
+        } => {
+            let profile_id = profile.profile_id.clone();
+            let profile_generation = profile.generation;
+            let app_server_process_generation = readiness.app_server_process_generation;
+            match service.import_environment(
                 profile,
                 realization,
                 environment_generation,
                 readiness,
-                resources,
-            } => {
-                let profile_id = profile.profile_id.clone();
-                let profile_generation = profile.generation;
-                let app_server_process_generation = readiness.app_server_process_generation;
-                match service.import_environment(
-                    profile,
-                    realization,
-                    environment_generation,
-                    readiness,
-                    *resources,
-                ) {
-                    Ok(()) => DockerControllerAdminResponse::Registered {
-                        profile_id,
-                        profile_generation,
-                        app_server_process_generation,
-                    },
-                    Err(error) => DockerControllerAdminResponse::Failed {
-                        failure: classify_error(&error),
-                    },
-                }
+                *resources,
+            ) {
+                Ok(()) => DockerControllerAdminResponse::Registered {
+                    profile_id,
+                    profile_generation,
+                    app_server_process_generation,
+                },
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
             }
-        };
-        write_runtime_controller_frame(stream, &response)
+        }
+        DockerControllerAdminRequest::UnregisterEnvironment {
+            runtime_id,
+            project_id,
+            environment_id,
+            fences,
+        } => {
+            match service.unregister_environment(&runtime_id, &project_id, &environment_id, &fences)
+            {
+                Ok(removed) => DockerControllerAdminResponse::Unregistered {
+                    runtime_id,
+                    project_id,
+                    environment_id,
+                    fences,
+                    removed,
+                },
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
     }
 }
 
 #[cfg(not(unix))]
 fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
     let ServeConfiguration {
-        state_root,
-        runtime_id,
-        product,
-        context,
-        endpoint_kind,
-        quota,
+        runtime,
         socket,
         admin_socket,
     } = configuration;
-    drop((
-        state_root,
-        runtime_id,
-        product,
-        context,
-        endpoint_kind,
-        quota,
-        socket,
-        admin_socket,
-    ));
+    drop((runtime, socket, admin_socket));
     Err("the runtime controller executable must run in its Linux container".into())
+}
+
+#[cfg(unix)]
+fn request_once(configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>> {
+    let request: RuntimeControllerControlRequest =
+        read_bounded_runtime_controller_json(io::stdin().lock())?;
+    let response = control_response(&mut open_service(configuration)?, request);
+    write_one_shot_response(
+        &response,
+        matches!(response, RuntimeControllerControlResponse::Failed { .. }),
+        "runtime controller rejected the request",
+    )
+}
+
+#[cfg(not(unix))]
+fn request_once(_configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>> {
+    Err("the runtime controller executable must run in its Linux container".into())
+}
+
+#[cfg(unix)]
+fn admin_once(configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>> {
+    let request: DockerControllerAdminRequest =
+        read_bounded_runtime_controller_json(io::stdin().lock())?;
+    let response = admin_response(&mut open_service(configuration)?, request);
+    write_one_shot_response(
+        &response,
+        matches!(response, DockerControllerAdminResponse::Failed { .. }),
+        "runtime controller rejected the local registration",
+    )
+}
+
+#[cfg(not(unix))]
+fn admin_once(_configuration: RuntimeConfiguration) -> Result<(), Box<dyn Error>> {
+    Err("the runtime controller executable must run in its Linux container".into())
+}
+
+#[cfg(unix)]
+fn write_one_shot_response<T: serde::Serialize>(
+    response: &T,
+    failed: bool,
+    failure_message: &'static str,
+) -> Result<(), Box<dyn Error>> {
+    serde_json::to_writer(io::stdout().lock(), response)?;
+    io::stdout().lock().write_all(b"\n")?;
+    if failed {
+        Err(failure_message.into())
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(unix)]
@@ -469,7 +623,7 @@ fn classify_error(error: &HostControlError) -> RuntimeControllerControlFailure {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
+    use std::{io::Cursor, sync::Mutex};
 
     use super::*;
 
@@ -501,5 +655,34 @@ mod tests {
         );
         assert_eq!(parse_product("orbstack").unwrap(), DockerProduct::OrbStack);
         assert!(parse_product("remote-endpoint").is_err());
+    }
+
+    #[test]
+    fn one_shot_commands_use_the_same_closed_runtime_arguments() {
+        for command in ["admin-once", "request-once"] {
+            let parsed = Cli::try_parse_from([
+                "spacesuit-runtime-controller",
+                command,
+                "--runtime-id",
+                "local-runtime",
+                "--product",
+                "docker-desktop",
+                "--context",
+                "default",
+                "--endpoint-kind",
+                "unix-socket",
+            ]);
+            assert!(parsed.is_ok(), "{command} did not parse");
+        }
+    }
+
+    #[test]
+    fn busy_admin_owner_returns_unavailable_without_waiting() {
+        let owner = Mutex::new(());
+        let _active_mutation = owner.lock().unwrap();
+        assert_eq!(
+            try_admin_lock(&owner).unwrap_err(),
+            RuntimeControllerControlFailure::Unavailable
+        );
     }
 }

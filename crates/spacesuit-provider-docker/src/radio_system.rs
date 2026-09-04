@@ -65,14 +65,18 @@ pub(crate) const RADIO_HUB_COMPOSE_SERVICE: &str = "radio-hub";
 pub(crate) const RADIO_HUB_RESTART_POLICY: &str = "unless-stopped";
 const RUNTIME_CONTROLLER_CONTAINER: &str = "spacesuit-runtime-controller";
 const REMOTE_LIFECYCLE_PROFILE: &str = "remote-lifecycle";
+const RADIO_HUB_IMAGE_ENV: &str = "SPACESUIT_RADIO_HUB_IMAGE";
 const RUNTIME_CONTROLLER_IMAGE_ENV: &str = "SPACESUIT_RUNTIME_CONTROLLER_IMAGE";
 const RUNTIME_CONTROLLER_PRODUCT_ENV: &str = "SPACESUIT_DOCKER_PRODUCT";
 const RUNTIME_CONTROLLER_CONTEXT_ENV: &str = "SPACESUIT_DOCKER_CONTEXT";
 const RUNTIME_CONTROLLER_ENDPOINT_KIND_ENV: &str = "SPACESUIT_DOCKER_ENDPOINT_KIND";
 const COMPOSE_FILE: &str = "spacesuit-system.compose.yaml";
+const RADIO_HUB_IMAGE_FILE: &str = "radio-hub.image";
+const RUNTIME_CONTROLLER_IMAGE_FILE: &str = "runtime-controller.image";
 const PROJECT_CONTROL_CHECKPOINT: &str = "radio-hub-project-controls.checkpoint";
 const COMPOSE_BYTES: &[u8] = include_bytes!("../../../images/system/spacesuit-system.compose.yaml");
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_IMAGE_REFERENCE_BYTES: u64 = 4 * 1024;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const HUB_READY_TIMEOUT: Duration = Duration::from_secs(30);
 const RUNTIME_CONTROLLER_READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -120,7 +124,26 @@ const RUNTIME_CONTROLLER_REQUEST_ARGUMENTS: [&str; 6] = [
     "/usr/local/bin/spacesuit-runtime-controller",
     "request",
 ];
-
+const HUB_ONE_SHOT_ARGUMENTS: [&str; 9] = [
+    "run",
+    "--rm",
+    "--no-deps",
+    "--no-TTY",
+    "radio-hub",
+    "admin-once",
+    "--state-root",
+    RADIO_HUB_STATE_DIRECTORY,
+    "--secrets-root",
+];
+const CONTROLLER_ONE_SHOT_ARGUMENTS: [&str; 7] = [
+    "--profile",
+    REMOTE_LIFECYCLE_PROFILE,
+    "run",
+    "--rm",
+    "--no-deps",
+    "--no-TTY",
+    "runtime-controller",
+];
 /// Installation-scoped Docker realization for the Radio system stack.
 /// Every child process is bounded and this type hosts no long-running service.
 pub struct DockerRadioSystem {
@@ -177,8 +200,11 @@ impl DockerRadioSystem {
         image: Option<&str>,
     ) -> Result<DockerRadioHubEnsure, HostControlError> {
         validate_image_reference(image, "Radio Hub")?;
+        if let Some(image) = image {
+            publish_configured_image(&self.root.join(RADIO_HUB_IMAGE_FILE), image)?;
+        }
         let prior_id = self.container_observation(RADIO_HUB_CONTAINER)?.1;
-        let mut command = self.compose_command([
+        let command = self.compose_command([
             "up",
             "--detach",
             "--no-build",
@@ -186,9 +212,6 @@ impl DockerRadioSystem {
             "missing",
             "radio-hub",
         ])?;
-        if let Some(image) = image {
-            command = command.env("SPACESUIT_RADIO_HUB_IMAGE", image);
-        }
         require_success(&run(command, None)?)?;
         let deadline = Instant::now() + HUB_READY_TIMEOUT;
         loop {
@@ -206,7 +229,7 @@ impl DockerRadioSystem {
                 (DockerRadioHubStatus::Healthy, None) => {
                     return Err(HostControlError::backend_failure(true));
                 }
-                (DockerRadioHubStatus::Unhealthy, _) => {
+                (DockerRadioHubStatus::Stopped | DockerRadioHubStatus::Unhealthy, _) => {
                     return Err(HostControlError::backend_failure(true));
                 }
                 (DockerRadioHubStatus::Absent | DockerRadioHubStatus::Starting, _)
@@ -266,7 +289,10 @@ impl DockerRadioSystem {
     /// The Compose profile is activated only by this explicit lifecycle call.
     pub fn ensure_runtime_controller(&self, image: Option<&str>) -> Result<(), HostControlError> {
         validate_image_reference(image, "Runtime Controller")?;
-        let mut command = self
+        if let Some(image) = image {
+            publish_configured_image(&self.root.join(RUNTIME_CONTROLLER_IMAGE_FILE), image)?;
+        }
+        let command = self
             .compose_command(RUNTIME_CONTROLLER_UP_ARGUMENTS)?
             .env(
                 RUNTIME_CONTROLLER_PRODUCT_ENV,
@@ -277,15 +303,12 @@ impl DockerRadioSystem {
                 RUNTIME_CONTROLLER_ENDPOINT_KIND_ENV,
                 docker_endpoint_kind_name(self.target.endpoint_kind()),
             );
-        if let Some(image) = image {
-            command = command.env(RUNTIME_CONTROLLER_IMAGE_ENV, image);
-        }
         require_success(&run(command, None)?)?;
         let deadline = Instant::now() + RUNTIME_CONTROLLER_READY_TIMEOUT;
         loop {
             match self.runtime_controller_status()? {
                 DockerRadioHubStatus::Healthy => return Ok(()),
-                DockerRadioHubStatus::Unhealthy => {
+                DockerRadioHubStatus::Stopped | DockerRadioHubStatus::Unhealthy => {
                     return Err(HostControlError::backend_failure(true));
                 }
                 DockerRadioHubStatus::Absent | DockerRadioHubStatus::Starting
@@ -381,17 +404,22 @@ impl DockerRadioSystem {
             self.docker_command(RUNTIME_CONTROLLER_ADMIN_ARGUMENTS)?,
             Some(body),
         )?;
-        if outcome.stdout.is_empty() || outcome.stdout.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
-            return Err(HostControlError::backend_failure(false));
-        }
-        let response: DockerControllerAdminResponse = serde_json::from_slice(&outcome.stdout)
-            .map_err(|_| HostControlError::backend_failure(false))?;
-        match (&response, success(&outcome)) {
-            (DockerControllerAdminResponse::InstallationQuota { .. }, true)
-            | (DockerControllerAdminResponse::Registered { .. }, true)
-            | (DockerControllerAdminResponse::Failed { .. }, false) => Ok(response),
-            _ => Err(HostControlError::backend_failure(false)),
-        }
+        decode_controller_admin_response(outcome)
+    }
+
+    /// Execute one bounded administrative request against retained Controller
+    /// state without starting its long-lived, engine-authorized service.
+    pub fn controller_admin_once(
+        &self,
+        request: &DockerControllerAdminRequest,
+    ) -> Result<DockerControllerAdminResponse, HostControlError> {
+        let body =
+            serde_json::to_vec(request).map_err(|_| HostControlError::backend_failure(false))?;
+        let outcome = run(
+            self.controller_one_shot_command("admin-once")?,
+            Some(bounded_controller_admin_body(body)?),
+        )?;
+        decode_controller_admin_response(outcome)
     }
 
     /// Send one typed request through the Controller's private socket client.
@@ -409,17 +437,22 @@ impl DockerRadioSystem {
             self.docker_command(RUNTIME_CONTROLLER_REQUEST_ARGUMENTS)?,
             Some(body),
         )?;
-        if outcome.stdout.is_empty() || outcome.stdout.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
-            return Err(HostControlError::backend_failure(false));
-        }
-        let response: RuntimeControllerControlResponse = serde_json::from_slice(&outcome.stdout)
-            .map_err(|_| HostControlError::backend_failure(false))?;
-        match (&response, success(&outcome)) {
-            (RuntimeControllerControlResponse::Healthy { .. }, true)
-            | (RuntimeControllerControlResponse::Runtime { .. }, true)
-            | (RuntimeControllerControlResponse::Failed { .. }, false) => Ok(response),
-            _ => Err(HostControlError::backend_failure(false)),
-        }
+        decode_controller_response(outcome)
+    }
+
+    /// Execute one bounded lifecycle request against retained Controller state
+    /// without leaving the privileged service running.
+    pub fn controller_request_once(
+        &self,
+        request: &RuntimeControllerControlRequest,
+    ) -> Result<RuntimeControllerControlResponse, HostControlError> {
+        let body =
+            serde_json::to_vec(request).map_err(|_| HostControlError::backend_failure(false))?;
+        let outcome = run(
+            self.controller_one_shot_command("request-once")?,
+            Some(bounded_controller_admin_body(body)?),
+        )?;
+        decode_controller_response(outcome)
     }
 
     fn container_status(&self, container: &str) -> Result<DockerRadioHubStatus, HostControlError> {
@@ -427,60 +460,64 @@ impl DockerRadioSystem {
     }
 
     fn system_network_exists(&self) -> Result<bool, HostControlError> {
+        let filter = format!("name=^{RADIO_HUB_SYSTEM_NETWORK}$");
         let outcome = run(
             self.docker_command([
                 "network",
-                "inspect",
+                "ls",
+                "--no-trunc",
+                "--filter",
+                filter.as_str(),
                 "--format",
-                "{{.Id}}",
-                RADIO_HUB_SYSTEM_NETWORK,
+                "{{.ID}}\t{{.Name}}",
             ])?,
             None,
         )?;
-        if !success(&outcome) {
-            return Ok(false);
-        }
-        let id = std::str::from_utf8(&outcome.stdout)
-            .map_err(|_| HostControlError::backend_failure(false))?
-            .trim();
-        if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(HostControlError::backend_failure(false));
-        }
-        Ok(true)
+        Ok(parse_named_resource_listing(&outcome, RADIO_HUB_SYSTEM_NETWORK)?.is_some())
     }
 
     fn container_observation(
         &self,
         container: &str,
     ) -> Result<(DockerRadioHubStatus, Option<String>), HostControlError> {
+        let filter = format!("name=^/{container}$");
+        let listing = run(
+            self.docker_command([
+                "container",
+                "ls",
+                "--all",
+                "--no-trunc",
+                "--filter",
+                filter.as_str(),
+                "--format",
+                "{{.ID}}\t{{.Names}}",
+            ])?,
+            None,
+        )?;
+        let Some(listed_id) = parse_named_resource_listing(&listing, container)? else {
+            return Ok((DockerRadioHubStatus::Absent, None));
+        };
         let outcome = run(
             self.docker_command([
                 "container",
                 "inspect",
                 "--format",
                 "{{.Id}}\t{{if .State.Running}}{{if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}{{else}}stopped{{end}}",
-                container,
+                listed_id.as_str(),
             ])?,
             None,
         )?;
-        if !success(&outcome) {
-            return Ok((DockerRadioHubStatus::Absent, None));
-        }
+        require_success(&outcome)?;
         let value = std::str::from_utf8(&outcome.stdout)
             .map_err(|_| HostControlError::backend_failure(false))?
             .trim();
         let (id, status) = value
             .split_once('\t')
             .ok_or_else(|| HostControlError::backend_failure(false))?;
-        if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if id != listed_id || id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(HostControlError::backend_failure(false));
         }
-        let status = match status {
-            "healthy" => DockerRadioHubStatus::Healthy,
-            "starting" | "running" => DockerRadioHubStatus::Starting,
-            "unhealthy" | "stopped" => DockerRadioHubStatus::Unhealthy,
-            _ => return Err(HostControlError::backend_failure(false)),
-        };
+        let status = parse_container_status(status)?;
         Ok((status, Some(id.to_owned())))
     }
 
@@ -501,8 +538,47 @@ impl DockerRadioSystem {
         ])?;
         command = command.args(arguments.into_iter().map(|value| value.as_ref().to_owned()));
         let outcome = run(command, Some(body))?;
-        require_success(&outcome)?;
-        Ok(outcome.stdout)
+        natural_bounded_output(outcome, MAX_OUTPUT_BYTES as usize)
+    }
+
+    /// Execute one Hub administration action against retained named volumes
+    /// and exit without starting its provider-facing runtime.
+    pub fn hub_admin_once(
+        &self,
+        arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
+        body: Zeroizing<Vec<u8>>,
+    ) -> Result<Vec<u8>, HostControlError> {
+        let mut command = self.compose_command(HUB_ONE_SHOT_ARGUMENTS)?;
+        command = command
+            .arg(RADIO_HUB_SECRETS_DIRECTORY)
+            .args(arguments.into_iter().map(|value| value.as_ref().to_owned()));
+        natural_bounded_output(run(command, Some(body))?, MAX_OUTPUT_BYTES as usize)
+    }
+
+    fn controller_one_shot_command(
+        &self,
+        action: &'static str,
+    ) -> Result<NativeCommand, HostControlError> {
+        Ok(self
+            .compose_command(CONTROLLER_ONE_SHOT_ARGUMENTS)?
+            .arg(action)
+            .arg("--runtime-id")
+            .arg("local-runtime")
+            .arg("--product")
+            .arg(docker_product_name(self.target.product()))
+            .arg("--context")
+            .arg(self.target.context())
+            .arg("--endpoint-kind")
+            .arg(docker_endpoint_kind_name(self.target.endpoint_kind()))
+            .env(
+                RUNTIME_CONTROLLER_PRODUCT_ENV,
+                docker_product_name(self.target.product()),
+            )
+            .env(RUNTIME_CONTROLLER_CONTEXT_ENV, self.target.context())
+            .env(
+                RUNTIME_CONTROLLER_ENDPOINT_KIND_ENV,
+                docker_endpoint_kind_name(self.target.endpoint_kind()),
+            ))
     }
 
     fn compose_command<I, S>(&self, arguments: I) -> Result<NativeCommand, HostControlError>
@@ -520,6 +596,9 @@ impl DockerRadioSystem {
         command = command
             .args(arguments.into_iter().map(|value| value.as_ref().to_owned()))
             .current_dir(&self.root);
+        for (name, image) in configured_image_environment(&self.root)? {
+            command = command.env(name, image);
+        }
         Ok(command)
     }
 
@@ -575,6 +654,54 @@ const fn docker_endpoint_kind_name(kind: DockerEndpointKind) -> &'static str {
     }
 }
 
+fn decode_controller_admin_response(
+    outcome: SupervisedProcessOutcome,
+) -> Result<DockerControllerAdminResponse, HostControlError> {
+    if outcome.stdout.is_empty() || outcome.stdout.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
+        return Err(HostControlError::backend_failure(false));
+    }
+    let response: DockerControllerAdminResponse = serde_json::from_slice(&outcome.stdout)
+        .map_err(|_| HostControlError::backend_failure(false))?;
+    match (&response, success(&outcome)) {
+        (DockerControllerAdminResponse::InstallationQuota { .. }, true)
+        | (DockerControllerAdminResponse::Registered { .. }, true)
+        | (DockerControllerAdminResponse::Unregistered { .. }, true)
+        | (DockerControllerAdminResponse::Failed { .. }, false) => Ok(response),
+        _ => Err(HostControlError::backend_failure(false)),
+    }
+}
+
+fn decode_controller_response(
+    outcome: SupervisedProcessOutcome,
+) -> Result<RuntimeControllerControlResponse, HostControlError> {
+    if outcome.stdout.is_empty() || outcome.stdout.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
+        return Err(HostControlError::backend_failure(false));
+    }
+    let response: RuntimeControllerControlResponse = serde_json::from_slice(&outcome.stdout)
+        .map_err(|_| HostControlError::backend_failure(false))?;
+    match (&response, success(&outcome)) {
+        (RuntimeControllerControlResponse::Healthy { .. }, true)
+        | (RuntimeControllerControlResponse::Runtime { .. }, true)
+        | (RuntimeControllerControlResponse::Failed { .. }, false) => Ok(response),
+        _ => Err(HostControlError::backend_failure(false)),
+    }
+}
+
+fn natural_bounded_output(
+    outcome: SupervisedProcessOutcome,
+    maximum: usize,
+) -> Result<Vec<u8>, HostControlError> {
+    if outcome.termination != SupervisedTermination::Natural
+        || !matches!(outcome.process, NativeProcessTermination::Exit { .. })
+        || outcome.stdout.is_empty()
+        || outcome.stdout.len() > maximum
+    {
+        Err(HostControlError::backend_failure(true))
+    } else {
+        Ok(outcome.stdout)
+    }
+}
+
 fn bounded_controller_admin_body(body: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, HostControlError> {
     if body.is_empty() || body.len() > MAX_RUNTIME_CONTROLLER_FRAME_BYTES {
         Err(HostControlError::invalid(
@@ -588,18 +715,203 @@ fn bounded_controller_admin_body(body: Vec<u8>) -> Result<Zeroizing<Vec<u8>>, Ho
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DockerRadioHubStatus {
     Absent,
+    Stopped,
     Starting,
     Healthy,
     Unhealthy,
 }
 
+fn parse_named_resource_listing(
+    outcome: &SupervisedProcessOutcome,
+    expected_name: &str,
+) -> Result<Option<String>, HostControlError> {
+    require_success(outcome)?;
+    let value = std::str::from_utf8(&outcome.stdout)
+        .map_err(|_| HostControlError::backend_failure(false))?
+        .trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if value.lines().count() != 1 {
+        return Err(HostControlError::backend_failure(false));
+    }
+    let (id, name) = value
+        .split_once('\t')
+        .ok_or_else(|| HostControlError::backend_failure(false))?;
+    if name != expected_name || id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(HostControlError::backend_failure(false));
+    }
+    Ok(Some(id.to_owned()))
+}
+
+fn parse_container_status(status: &str) -> Result<DockerRadioHubStatus, HostControlError> {
+    match status {
+        "healthy" => Ok(DockerRadioHubStatus::Healthy),
+        "starting" | "running" => Ok(DockerRadioHubStatus::Starting),
+        "stopped" => Ok(DockerRadioHubStatus::Stopped),
+        "unhealthy" => Ok(DockerRadioHubStatus::Unhealthy),
+        _ => Err(HostControlError::backend_failure(false)),
+    }
+}
+
 fn validate_image_reference(image: Option<&str>, component: &str) -> Result<(), HostControlError> {
-    if image.is_some_and(|value| value.is_empty() || value.chars().any(char::is_whitespace)) {
+    if image.is_some_and(|value| {
+        value.is_empty()
+            || value.len() > MAX_IMAGE_REFERENCE_BYTES as usize
+            || value
+                .chars()
+                .any(|character| character.is_control() || character.is_whitespace())
+    }) {
         Err(HostControlError::invalid(format!(
             "{component} image reference is invalid"
         )))
     } else {
         Ok(())
+    }
+}
+
+fn configured_image_environment(
+    root: &Path,
+) -> Result<Vec<(&'static str, String)>, HostControlError> {
+    let mut configured = Vec::with_capacity(2);
+    for (name, path, component) in [
+        (
+            RADIO_HUB_IMAGE_ENV,
+            root.join(RADIO_HUB_IMAGE_FILE),
+            "Radio Hub",
+        ),
+        (
+            RUNTIME_CONTROLLER_IMAGE_ENV,
+            root.join(RUNTIME_CONTROLLER_IMAGE_FILE),
+            "Runtime Controller",
+        ),
+    ] {
+        if let Some(image) = read_configured_image(&path, component)? {
+            configured.push((name, image));
+        }
+    }
+    Ok(configured)
+}
+
+fn read_configured_image(path: &Path, component: &str) -> Result<Option<String>, HostControlError> {
+    recover_configured_image(path)?;
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(HostControlError::backend_failure(false)),
+    };
+    let metadata = file
+        .metadata()
+        .map_err(|_| HostControlError::backend_failure(false))?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_IMAGE_REFERENCE_BYTES {
+        return Err(HostControlError::invalid(format!(
+            "{component} configured image record is invalid"
+        )));
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(MAX_IMAGE_REFERENCE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| HostControlError::backend_failure(false))?;
+    let image = String::from_utf8(bytes).map_err(|_| {
+        HostControlError::invalid(format!("{component} configured image record is invalid"))
+    })?;
+    validate_image_reference(Some(&image), component)?;
+    Ok(Some(image))
+}
+
+fn publish_configured_image(path: &Path, image: &str) -> Result<(), HostControlError> {
+    validate_image_reference(Some(image), "system component")?;
+    if read_configured_image(path, "system component")?.as_deref() == Some(image) {
+        return Ok(());
+    }
+    let temporary = sidecar_path(path, &format!("new-{}", std::process::id()))?;
+    let backup = sidecar_path(path, "previous")?;
+    remove_regular_file_if_present(&temporary, "configured image staging target")?;
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temporary)
+        .map_err(|_| HostControlError::backend_failure(false))?;
+    if file
+        .write_all(image.as_bytes())
+        .and_then(|()| file.sync_all())
+        .is_err()
+    {
+        let _ = fs::remove_file(&temporary);
+        return Err(HostControlError::backend_failure(false));
+    }
+
+    remove_regular_file_if_present(&backup, "configured image backup")?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            let _ = fs::remove_file(&temporary);
+            return Err(HostControlError::invalid(
+                "configured image target is not a regular file",
+            ));
+        }
+        Ok(_) => {
+            fs::rename(path, &backup).map_err(|_| HostControlError::backend_failure(false))?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(HostControlError::backend_failure(false)),
+    }
+    if fs::rename(&temporary, path).is_err() {
+        if backup.exists() && !path.exists() {
+            let _ = fs::rename(&backup, path);
+        }
+        let _ = fs::remove_file(&temporary);
+        return Err(HostControlError::backend_failure(false));
+    }
+    sync_parent_directory(path)?;
+    remove_regular_file_if_present(&backup, "configured image backup")?;
+    sync_parent_directory(path)
+}
+
+fn recover_configured_image(path: &Path) -> Result<(), HostControlError> {
+    let backup = sidecar_path(path, "previous")?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err(HostControlError::invalid(
+                "configured image target is not a regular file",
+            ));
+        }
+        Ok(_) => {
+            remove_regular_file_if_present(&backup, "configured image backup")?;
+            return Ok(());
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(HostControlError::backend_failure(false)),
+    }
+    match fs::symlink_metadata(&backup) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Err(
+            HostControlError::invalid("configured image backup is not a regular file"),
+        ),
+        Ok(_) => {
+            fs::rename(&backup, path).map_err(|_| HostControlError::backend_failure(false))?;
+            sync_parent_directory(path)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(HostControlError::backend_failure(false)),
+    }
+}
+
+fn sidecar_path(path: &Path, suffix: &str) -> Result<PathBuf, HostControlError> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| HostControlError::backend_failure(false))?;
+    let mut sidecar = file_name.to_os_string();
+    sidecar.push(format!(".{suffix}"));
+    Ok(path.with_file_name(sidecar))
+}
+
+fn remove_regular_file_if_present(path: &Path, description: &str) -> Result<(), HostControlError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Err(
+            HostControlError::invalid(format!("{description} is not a regular file")),
+        ),
+        Ok(_) => fs::remove_file(path).map_err(|_| HostControlError::backend_failure(false)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(HostControlError::backend_failure(false)),
     }
 }
 
@@ -816,20 +1128,26 @@ mod tests {
     };
 
     use super::{
-        ALL_RUNTIME_REMOVE_ARGUMENTS, COMPOSE_BYTES, DockerRadioHubEnsureOutcome,
-        PROJECT_CONTROL_CHECKPOINT, RADIO_HUB_CONTAINER, RADIO_HUB_CONTRACT,
-        RADIO_HUB_CONTRACT_LABEL, RADIO_HUB_HEALTHCHECK_SOCKET, RADIO_HUB_REMOVE_ARGUMENTS,
-        RADIO_HUB_ROLE, RADIO_HUB_ROLE_LABEL, RADIO_HUB_RUNTIME_USER, RADIO_HUB_SECRETS_DIRECTORY,
-        RADIO_HUB_SECRETS_VOLUME, RADIO_HUB_STATE_DIRECTORY, RADIO_HUB_STATE_VOLUME,
-        RADIO_HUB_SYSTEM_NETWORK, REMOTE_LIFECYCLE_PROFILE, RUNTIME_CONTROLLER_ADMIN_ARGUMENTS,
-        RUNTIME_CONTROLLER_CONTROL_DIRECTORY, RUNTIME_CONTROLLER_CONTROL_VOLUME,
-        RUNTIME_CONTROLLER_DISABLE_ARGUMENTS, RUNTIME_CONTROLLER_IMAGE_ENV,
+        ALL_RUNTIME_REMOVE_ARGUMENTS, COMPOSE_BYTES, CONTROLLER_ONE_SHOT_ARGUMENTS,
+        DockerRadioHubEnsureOutcome, HUB_ONE_SHOT_ARGUMENTS, PROJECT_CONTROL_CHECKPOINT,
+        RADIO_HUB_CONTAINER, RADIO_HUB_CONTRACT, RADIO_HUB_CONTRACT_LABEL,
+        RADIO_HUB_HEALTHCHECK_SOCKET, RADIO_HUB_IMAGE_ENV, RADIO_HUB_IMAGE_FILE,
+        RADIO_HUB_REMOVE_ARGUMENTS, RADIO_HUB_ROLE, RADIO_HUB_ROLE_LABEL, RADIO_HUB_RUNTIME_USER,
+        RADIO_HUB_SECRETS_DIRECTORY, RADIO_HUB_SECRETS_VOLUME, RADIO_HUB_STATE_DIRECTORY,
+        RADIO_HUB_STATE_VOLUME, RADIO_HUB_SYSTEM_NETWORK, REMOTE_LIFECYCLE_PROFILE,
+        RUNTIME_CONTROLLER_ADMIN_ARGUMENTS, RUNTIME_CONTROLLER_CONTROL_DIRECTORY,
+        RUNTIME_CONTROLLER_CONTROL_VOLUME, RUNTIME_CONTROLLER_DISABLE_ARGUMENTS,
+        RUNTIME_CONTROLLER_IMAGE_ENV, RUNTIME_CONTROLLER_IMAGE_FILE,
         RUNTIME_CONTROLLER_REMOVE_ARGUMENTS, RUNTIME_CONTROLLER_UP_ARGUMENTS,
-        bounded_controller_admin_body, hub_ensure_outcome, publish_compose_file,
-        publish_project_control_checkpoint, read_project_control_checkpoint,
-        validate_image_reference,
+        bounded_controller_admin_body, configured_image_environment, hub_ensure_outcome,
+        natural_bounded_output, parse_container_status, parse_named_resource_listing,
+        publish_compose_file, publish_configured_image, publish_project_control_checkpoint,
+        read_project_control_checkpoint, sidecar_path, validate_image_reference,
     };
-    use spacesuit_core::runtime_control::MAX_RUNTIME_CONTROLLER_FRAME_BYTES;
+    use spacesuit_core::{
+        process::{NativeProcessTermination, SupervisedProcessOutcome, SupervisedTermination},
+        runtime_control::MAX_RUNTIME_CONTROLLER_FRAME_BYTES,
+    };
 
     #[test]
     fn embedded_stack_keeps_engine_authority_in_the_optional_controller() {
@@ -877,6 +1195,49 @@ mod tests {
             hub_ensure_outcome(None, "container-a"),
             DockerRadioHubEnsureOutcome::Recreated
         );
+    }
+
+    #[test]
+    fn stopped_and_unhealthy_container_states_remain_distinct() {
+        assert_eq!(
+            parse_container_status("stopped").unwrap(),
+            super::DockerRadioHubStatus::Stopped
+        );
+        assert_eq!(
+            parse_container_status("unhealthy").unwrap(),
+            super::DockerRadioHubStatus::Unhealthy
+        );
+    }
+
+    #[test]
+    fn only_a_successful_empty_listing_means_resource_absence() {
+        let outcome = process_outcome(SupervisedTermination::Natural, 0, Vec::new());
+        assert_eq!(
+            parse_named_resource_listing(&outcome, "spacesuit-radio-hub").unwrap(),
+            None
+        );
+
+        let id = "a".repeat(64);
+        let outcome = process_outcome(
+            SupervisedTermination::Natural,
+            0,
+            format!("{id}\tspacesuit-radio-hub\n").into_bytes(),
+        );
+        assert_eq!(
+            parse_named_resource_listing(&outcome, "spacesuit-radio-hub").unwrap(),
+            Some(id)
+        );
+
+        for outcome in [
+            process_outcome(SupervisedTermination::Natural, 1, Vec::new()),
+            process_outcome(SupervisedTermination::TimedOut, 0, Vec::new()),
+        ] {
+            assert!(
+                parse_named_resource_listing(&outcome, "spacesuit-radio-hub")
+                    .unwrap_err()
+                    .retryable
+            );
+        }
     }
 
     #[test]
@@ -1071,6 +1432,47 @@ mod tests {
     }
 
     #[test]
+    fn one_shot_admin_uses_ephemeral_no_dependency_compose_runs() {
+        assert_eq!(
+            HUB_ONE_SHOT_ARGUMENTS[..5],
+            ["run", "--rm", "--no-deps", "--no-TTY", "radio-hub"]
+        );
+        assert_eq!(
+            CONTROLLER_ONE_SHOT_ARGUMENTS,
+            [
+                "--profile",
+                REMOTE_LIFECYCLE_PROFILE,
+                "run",
+                "--rm",
+                "--no-deps",
+                "--no-TTY",
+                "runtime-controller",
+            ]
+        );
+    }
+
+    #[test]
+    fn hub_admin_preserves_typed_failure_output_but_not_unknown_termination() {
+        let body = br#"{"ok":false,"error":{"code":"HUB_BUSY"}}"#.to_vec();
+        assert_eq!(
+            natural_bounded_output(
+                process_outcome(SupervisedTermination::Natural, 1, body.clone()),
+                1024,
+            )
+            .unwrap(),
+            body
+        );
+        assert!(
+            natural_bounded_output(
+                process_outcome(SupervisedTermination::TimedOut, 1, b"partial".to_vec()),
+                1024,
+            )
+            .unwrap_err()
+            .retryable
+        );
+    }
+
+    #[test]
     fn controller_image_override_uses_the_same_bounded_validation_as_the_hub() {
         assert!(validate_image_reference(None, "Runtime Controller").is_ok());
         assert!(
@@ -1084,6 +1486,38 @@ mod tests {
         assert!(
             validate_image_reference(Some("image with whitespace"), "Runtime Controller").is_err()
         );
+        assert!(validate_image_reference(Some("image\0tag"), "Runtime Controller").is_err());
+    }
+
+    #[test]
+    fn configured_system_images_are_reused_by_every_compose_transport() {
+        let root = unique_temp_root();
+        fs::create_dir_all(&root).unwrap();
+        let hub = "example.test/spacesuit-radio-hub:reviewed";
+        let controller = "example.test/spacesuit-runtime-controller:reviewed";
+
+        publish_configured_image(&root.join(RADIO_HUB_IMAGE_FILE), hub).unwrap();
+        publish_configured_image(&root.join(RUNTIME_CONTROLLER_IMAGE_FILE), controller).unwrap();
+        assert_eq!(
+            configured_image_environment(&root).unwrap(),
+            vec![
+                (RADIO_HUB_IMAGE_ENV, hub.to_owned()),
+                (RUNTIME_CONTROLLER_IMAGE_ENV, controller.to_owned()),
+            ]
+        );
+
+        // A process interrupted between moving the current selection aside and
+        // publishing its replacement recovers the prior exact image rather
+        // than silently falling back to the Compose default.
+        let hub_path = root.join(RADIO_HUB_IMAGE_FILE);
+        let backup = sidecar_path(&hub_path, "previous").unwrap();
+        fs::rename(&hub_path, &backup).unwrap();
+        assert_eq!(
+            configured_image_environment(&root).unwrap()[0],
+            (RADIO_HUB_IMAGE_ENV, hub.to_owned())
+        );
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1109,5 +1543,20 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ))
+    }
+
+    fn process_outcome(
+        termination: SupervisedTermination,
+        exit_code: u32,
+        stdout: Vec<u8>,
+    ) -> SupervisedProcessOutcome {
+        SupervisedProcessOutcome {
+            termination,
+            process: NativeProcessTermination::Exit { exit_code },
+            retained_bytes: stdout.len() as u64,
+            buffer_high_water_bytes: stdout.len() as u64,
+            stdout,
+            stderr: Vec::new(),
+        }
     }
 }

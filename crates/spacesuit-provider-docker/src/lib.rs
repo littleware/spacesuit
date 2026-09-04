@@ -35,7 +35,8 @@ pub use radio_system::{
 };
 pub use runtime_control::{
     DOCKER_RUNTIME_BACKEND_KIND, DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,
-    DockerControllerAdminResponse, DockerEnvironmentReadinessRegistration,
+    DockerControllerAdminResponse, DockerControllerEnvironmentFence,
+    DockerControllerUnregistrationFences, DockerEnvironmentReadinessRegistration,
     DockerRuntimeControllerService, DockerRuntimeRealization,
 };
 pub use tunnel::{REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, run_native_remote_client};

@@ -70,6 +70,7 @@ impl PreparedNativeClient {
         )?;
         let exit = tunnel.run_native_client(&self.installed.path, &self.arguments)?;
         if exit.exit_code == Some(0) {
+            let _environment_set = launched.active.lock_unchanged_environment()?;
             launched
                 .active
                 .record_native_client_compatibility(&self.installed.release, &launched.runtime)?;

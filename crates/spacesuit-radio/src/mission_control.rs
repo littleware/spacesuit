@@ -339,19 +339,19 @@ fn project_overview_card(project: &MissionControlProject) -> Value {
     let last_update = project
         .last_update
         .as_ref()
-        .map_or("Unavailable", RadioTimestamp::as_str);
+        .map_or("No thread activity", RadioTimestamp::as_str);
     json!({
         "type": "section",
         "text": {
             "type": "mrkdwn",
             "text": format!(
-                "*{}* · \x60{}\x60\nHealth: {}\nThreads: {} working · {} idle · {} waiting · {} failed · {} completed · {} unavailable\nUpdated: {} · Notifications: {}",
+                "*{}* · \x60{}\x60\nRadio sessions: {}\nThreads: {} working · {} idle · {} waiting · {} failed · {} completed · {} unavailable\nUpdated: {} · Notifications: {}",
                 bounded_text(
                     &escape_slack_text(&project.display_name),
                     MAX_PROJECT_CARD_TITLE_CHARACTERS,
                 ),
                 bounded_text(project.project_id.as_str(), MAX_PROJECT_CARD_ID_CHARACTERS),
-                project_session_health(project),
+                project_radio_session_status(project),
                 project.threads.working,
                 project.threads.idle,
                 project.threads.waiting,
@@ -529,7 +529,7 @@ fn project_summary(
     project: &MissionControlProject,
     environments: &KeysetPage<'_, MissionControlEnvironment>,
 ) -> Value {
-    let session_health = project_session_health(project);
+    let session_status = project_radio_session_status(project);
     let environment_details = if environments.items.is_empty() {
         "No registered environments".to_owned()
     } else {
@@ -566,16 +566,16 @@ fn project_summary(
     let last_update = project
         .last_update
         .as_ref()
-        .map_or("Unavailable", RadioTimestamp::as_str);
+        .map_or("No thread activity", RadioTimestamp::as_str);
     json!({
         "type": "section",
         "text": {
             "type": "mrkdwn",
             "text": format!(
-                "{} environment{} · sessions {}\n{}\nRuntime Controller: {} · {} registered environment{}\nThreads: {} working · {} idle · {} waiting · {} failed · {} completed · {} unavailable\nNotifications: {}\nUpdated: {}",
+                "{} environment{} · Radio sessions: {}\n{}\nRuntime Controller: {} · {} registered environment{}\nThreads: {} working · {} idle · {} waiting · {} failed · {} completed · {} unavailable\nNotifications: {}\nUpdated: {}",
                 project.environment_count,
                 plural(project.environment_count),
-                session_health,
+                session_status,
                 environment_details,
                 if snapshot.runtime_controller_available { "available" } else { "unavailable" },
                 lifecycle_environment_count,
@@ -593,17 +593,16 @@ fn project_summary(
     })
 }
 
-fn project_session_health(project: &MissionControlProject) -> String {
-    if project.environment_count == 0 {
-        "unavailable".to_owned()
-    } else if project.live_session_count == project.environment_count {
-        "available".to_owned()
-    } else {
-        format!(
-            "{} of {} available",
-            project.live_session_count, project.environment_count
-        )
-    }
+fn project_radio_session_status(project: &MissionControlProject) -> String {
+    let available_environments = project
+        .environments
+        .iter()
+        .filter(|environment| environment.state == MissionControlEnvironmentState::Available)
+        .count();
+    format!(
+        "{} active · {} of {} environments available",
+        project.live_session_count, available_environments, project.environment_count
+    )
 }
 
 fn push_environment_actions(
@@ -1681,11 +1680,11 @@ mod tests {
         let cards = blocks
             .iter()
             .filter_map(|block| block["text"]["text"].as_str())
-            .filter(|text| text.contains("\nHealth:"))
+            .filter(|text| text.contains("\nRadio sessions:"))
             .collect::<Vec<_>>();
         assert_eq!(cards.len(), 64);
         assert!(cards[0].starts_with("*Project &lt;000&gt;* · `project-000`"));
-        assert!(cards[0].contains("Health: 1 of 2 available"));
+        assert!(cards[0].contains("Radio sessions: 1 active · 2 of 2 environments available"));
         assert!(cards[0].contains(
             "Threads: 1 working · 2 idle · 3 waiting · 4 failed · 5 completed · 6 unavailable"
         ));
@@ -1695,8 +1694,8 @@ mod tests {
             )
         );
         assert!(cards[63].starts_with("*Project 063* · `project-063`"));
-        assert!(cards[63].contains("Health: unavailable"));
-        assert!(cards[63].contains("Updated: Unavailable · Notifications: Needs attention"));
+        assert!(cards[63].contains("Radio sessions: 0 active · 0 of 0 environments available"));
+        assert!(cards[63].contains("Updated: No thread activity · Notifications: Needs attention"));
     }
 
     #[test]

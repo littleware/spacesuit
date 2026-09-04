@@ -33,51 +33,54 @@ impl HubSshCredentialStore {
     /// Create the client identity once and return only its public key.
     pub fn ensure_identity(&self, credential_ref: &RadioId) -> Result<String, RadioError> {
         let directory = self.directory(credential_ref);
+        self.remove_identity_stage(credential_ref)?;
         if directory.exists() {
             return self.read_public_key(&directory);
         }
 
-        let stage = self.staging_directory(credential_ref)?;
+        let stage = self.staging_directory(credential_ref);
         fs::create_dir(&stage).map_err(|_| storage("SSH identity staging failed"))?;
-        set_mode(&stage, 0o700)?;
-        let private_key = stage.join("id_ed25519");
-        let outcome = NativeCommand::new(SSH_KEYGEN)
-            .map_err(|_| session("OpenSSH key generator is unavailable"))?
-            .args([
-                "-q",
-                "-t",
-                "ed25519",
-                "-N",
-                "",
-                "-C",
-                &format!("spacesuit-radio:{}", credential_ref.as_str()),
-                "-f",
-            ])
-            .arg(private_key.as_os_str())
-            .run()
-            .map_err(|_| session("OpenSSH key generation failed"))?;
-        if outcome.exit_code != Some(0) || outcome.stdout_truncated || outcome.stderr_truncated {
-            remove_owned_stage(&self.root, &stage);
-            return Err(session("OpenSSH key generation failed"));
-        }
-        set_mode(&private_key, 0o600)?;
-        set_mode(&private_key.with_extension("pub"), 0o600)?;
-        let public_key = self.read_public_key(&stage)?;
-        match fs::rename(&stage, &directory) {
-            Ok(()) => Ok(public_key),
-            Err(_) if directory.exists() => {
-                remove_owned_stage(&self.root, &stage);
-                self.read_public_key(&directory)
+        let result = (|| {
+            set_mode(&stage, 0o700)?;
+            let private_key = stage.join("id_ed25519");
+            let outcome = NativeCommand::new(SSH_KEYGEN)
+                .map_err(|_| session("OpenSSH key generator is unavailable"))?
+                .args([
+                    "-q",
+                    "-t",
+                    "ed25519",
+                    "-N",
+                    "",
+                    "-C",
+                    &format!("spacesuit-radio:{}", credential_ref.as_str()),
+                    "-f",
+                ])
+                .arg(private_key.as_os_str())
+                .run()
+                .map_err(|_| session("OpenSSH key generation failed"))?;
+            if outcome.exit_code != Some(0) || outcome.stdout_truncated || outcome.stderr_truncated
+            {
+                return Err(session("OpenSSH key generation failed"));
             }
-            Err(_) => {
-                remove_owned_stage(&self.root, &stage);
-                Err(storage("SSH identity publication failed"))
+            set_mode(&private_key, 0o600)?;
+            set_mode(&private_key.with_extension("pub"), 0o600)?;
+            let public_key = self.read_public_key(&stage)?;
+            match fs::rename(&stage, &directory) {
+                Ok(()) => Ok(public_key),
+                Err(_) if directory.exists() => self.read_public_key(&directory),
+                Err(_) => Err(storage("SSH identity publication failed")),
             }
+        })();
+        let cleanup = self.remove_identity_stage(credential_ref);
+        match (result, cleanup) {
+            (_, Err(error)) => Err(error),
+            (result, Ok(())) => result,
         }
     }
 
     /// Pin the host key returned by the trusted runtime provider after SSH is
-    /// started. Replacing it is explicit and fenced by the caller's route update.
+    /// started. Exact retries and repair of an empty interrupted write succeed;
+    /// replacing a different pinned key fails closed.
     pub fn install_known_host(
         &self,
         credential_ref: &RadioId,
@@ -92,7 +95,30 @@ impl HubSshCredentialStore {
         let directory = self.directory(credential_ref);
         self.read_public_key(&directory)?;
         let line = format!("[{}]:{} {}\n", host.as_str(), port, key);
-        replace_private_file(&directory.join("known_hosts"), line.as_bytes())
+        let known_hosts = directory.join("known_hosts");
+        match fs::symlink_metadata(&known_hosts) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink()
+                    || !metadata.is_file()
+                    || metadata.len() > MAX_PUBLIC_KEY_BYTES
+                {
+                    return Err(integrity("SSH pinned host key path is unsafe"));
+                }
+                let current = fs::read(&known_hosts)
+                    .map_err(|_| storage("SSH pinned host key cannot be read"))?;
+                if current == line.as_bytes() {
+                    return Ok(());
+                }
+                if !current.is_empty() {
+                    return Err(conflict(
+                        "SSH pinned host key conflicts with existing state",
+                    ));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(storage("SSH pinned host key inspection failed")),
+        }
+        replace_private_file(&known_hosts, line.as_bytes())
     }
 
     /// Validate that both halves of the opaque credential bundle are present
@@ -109,6 +135,21 @@ impl HubSshCredentialStore {
             return Err(storage("SSH pinned host key is missing"));
         }
         Ok(())
+    }
+
+    /// Remove one exact Hub-owned environment identity. Missing identities are
+    /// successful retries; links and non-directory replacements fail closed.
+    pub fn remove_identity(&self, credential_ref: &RadioId) -> Result<(), RadioError> {
+        self.remove_identity_stage(credential_ref)?;
+        let directory = self.directory(credential_ref);
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                fs::remove_dir_all(directory).map_err(|_| storage("SSH identity removal failed"))
+            }
+            Ok(_) => Err(integrity("SSH identity path is unsafe")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(storage("SSH identity inspection failed")),
+        }
     }
 
     pub fn connect(
@@ -161,16 +202,22 @@ impl HubSshCredentialStore {
         self.root.join(credential_ref.as_str())
     }
 
-    fn staging_directory(&self, credential_ref: &RadioId) -> Result<PathBuf, RadioError> {
-        let mut random = [0_u8; 16];
-        getrandom::getrandom(&mut random).map_err(|_| storage("SSH staging entropy failed"))?;
-        let suffix = random
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        Ok(self
-            .root
-            .join(format!(".{}.stage-{suffix}", credential_ref.as_str())))
+    fn staging_directory(&self, credential_ref: &RadioId) -> PathBuf {
+        self.root
+            .join(format!(".{}.stage", credential_ref.as_str()))
+    }
+
+    fn remove_identity_stage(&self, credential_ref: &RadioId) -> Result<(), RadioError> {
+        let stage = self.staging_directory(credential_ref);
+        match fs::symlink_metadata(&stage) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                fs::remove_dir_all(stage)
+                    .map_err(|_| storage("SSH identity staging cleanup failed"))
+            }
+            Ok(_) => Err(integrity("SSH identity staging path is unsafe")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(storage("SSH identity staging inspection failed")),
+        }
     }
 
     fn read_public_key(&self, directory: &Path) -> Result<String, RadioError> {
@@ -353,37 +400,44 @@ fn exact_regular_file(path: &Path, maximum: Option<u64>) -> Result<PathBuf, Radi
 }
 
 fn replace_private_file(path: &Path, bytes: &[u8]) -> Result<(), RadioError> {
-    let mut random = [0_u8; 16];
-    getrandom::getrandom(&mut random).map_err(|_| storage("SSH file staging entropy failed"))?;
-    let suffix = random
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    let stage = path.with_extension(format!("stage-{suffix}"));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&stage)
-        .map_err(|_| storage("SSH file staging failed"))?;
-    set_mode(&stage, 0o600)?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|_| storage("SSH file staging failed"))?;
-    if path.exists() {
-        let _ = exact_regular_file(path, None)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| storage("SSH file path has no parent"))?;
+    let stage = path.with_extension("stage");
+    match fs::symlink_metadata(&stage) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+            fs::remove_file(&stage)
+                .map_err(|_| storage("SSH stale staging file removal failed"))?;
+        }
+        Ok(_) => return Err(storage("SSH staging path is unsafe")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(storage("SSH staging path inspection failed")),
     }
-    fs::rename(&stage, path).map_err(|_| storage("SSH file publication failed"))
-}
-
-fn remove_owned_stage(root: &Path, stage: &Path) {
-    if stage.parent() == Some(root)
-        && stage
-            .file_name()
-            .and_then(|value| value.to_str())
-            .is_some_and(|value| value.starts_with('.') && value.contains(".stage-"))
+    let outcome = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&stage)
+            .map_err(|_| storage("SSH file staging failed"))?;
+        set_mode(&stage, 0o600)?;
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|_| storage("SSH file staging failed"))?;
+        if path.exists() {
+            exact_regular_file(path, None)?;
+        }
+        fs::rename(&stage, path).map_err(|_| storage("SSH file publication failed"))?;
+        fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|_| storage("SSH file publication hardening failed"))
+    })();
+    if outcome.is_err()
+        && fs::symlink_metadata(&stage)
+            .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
     {
-        let _ = fs::remove_dir_all(stage);
+        let _ = fs::remove_file(&stage);
     }
+    outcome
 }
 
 #[cfg(unix)]
@@ -402,18 +456,31 @@ fn storage(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::Storage, false, message)
 }
 
+fn integrity(message: &'static str) -> RadioError {
+    RadioError::new(RadioErrorCode::Integrity, false, message)
+}
+
+fn conflict(message: &'static str) -> RadioError {
+    RadioError::new(RadioErrorCode::Conflict, false, message)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{canonical_public_key, ssh_arguments};
+    use super::{HubSshCredentialStore, canonical_public_key, ssh_arguments};
+    use crate::{RadioErrorCode, RadioId};
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use std::path::Path;
+    use std::{fs, path::Path};
 
     fn public_key() -> String {
+        public_key_with_byte(7)
+    }
+
+    fn public_key_with_byte(value: u8) -> String {
         let mut wire = Vec::new();
         wire.extend_from_slice(&11_u32.to_be_bytes());
         wire.extend_from_slice(b"ssh-ed25519");
         wire.extend_from_slice(&32_u32.to_be_bytes());
-        wire.extend_from_slice(&[7_u8; 32]);
+        wire.extend_from_slice(&[value; 32]);
         format!("ssh-ed25519 {} comment", STANDARD.encode(wire))
     }
 
@@ -444,5 +511,65 @@ mod tests {
             assert!(arguments.iter().any(|value| value == required));
         }
         assert!(!arguments.iter().any(|value| value == "-A" || value == "-L"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn known_host_retries_repair_empty_state_and_identity_removal_is_idempotent() {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-hub-ssh-{}-known-host-retry",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let store = HubSshCredentialStore::open(&root).unwrap();
+        let credential = RadioId::new("credential-1").unwrap();
+        let host = RadioId::new("environment.internal").unwrap();
+        let directory = store.directory(&credential);
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join("id_ed25519"), b"private").unwrap();
+        fs::write(directory.join("id_ed25519.pub"), public_key()).unwrap();
+        let stage = store.staging_directory(&credential);
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("partial"), b"private").unwrap();
+        assert_eq!(
+            store.ensure_identity(&credential).unwrap(),
+            canonical_public_key(&public_key()).unwrap()
+        );
+        assert!(!stage.exists());
+
+        store
+            .install_known_host(&credential, &host, 22, &public_key())
+            .unwrap();
+        store
+            .install_known_host(&credential, &host, 22, &public_key())
+            .unwrap();
+        fs::write(directory.join("known_hosts"), b"").unwrap();
+        fs::write(directory.join("known_hosts.stage"), b"interrupted-secret").unwrap();
+        store
+            .install_known_host(&credential, &host, 22, &public_key())
+            .unwrap();
+        assert!(!directory.join("known_hosts.stage").exists());
+        assert!(
+            !fs::read(directory.join("known_hosts"))
+                .unwrap()
+                .windows(b"interrupted-secret".len())
+                .any(|window| window == b"interrupted-secret")
+        );
+        assert_eq!(
+            store
+                .install_known_host(&credential, &host, 22, &public_key_with_byte(8))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("partial"), b"private").unwrap();
+        store.remove_identity(&credential).unwrap();
+        assert!(!stage.exists());
+        store.remove_identity(&credential).unwrap();
+        assert!(!directory.exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 }

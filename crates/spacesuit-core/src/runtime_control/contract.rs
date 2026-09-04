@@ -87,8 +87,9 @@ impl RuntimeControllerCapabilitySnapshot {
     }
 }
 
-/// One exact environment for which the Controller currently holds the closed
-/// observe, retained-stop, and restart authority.
+/// One exact environment for which the Controller currently holds closed
+/// observe and retained-stop authority. `restart_supported` reports whether
+/// the imported realization can also use the closed restart operation.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeControllerEnvironmentCapability {
@@ -100,6 +101,7 @@ pub struct RuntimeControllerEnvironmentCapability {
     pub environment_generation: u64,
     pub app_server_process_generation: u64,
     pub running: bool,
+    pub restart_supported: bool,
 }
 
 impl RuntimeControllerEnvironmentCapability {
@@ -517,6 +519,7 @@ pub struct RuntimeEnvironmentRecord {
     pub environment_generation: u64,
     pub app_server_process_generation: u64,
     pub running: bool,
+    pub restart_supported: bool,
     pub retained_workspace: bool,
     pub retained_codex_home: bool,
     pub ownership: OwnershipProof,
@@ -663,6 +666,7 @@ mod tests {
             environment_generation: 1,
             app_server_process_generation: 1,
             running: true,
+            restart_supported: true,
         }
     }
 
@@ -709,6 +713,24 @@ mod tests {
         let mut over_quota = valid;
         over_quota.installation_quota.max_environments = 1;
         assert!(over_quota.validate().is_err());
+    }
+
+    #[test]
+    fn capability_wire_requires_explicit_restart_support() {
+        let response = RuntimeControllerControlResponse::Healthy {
+            capability: Box::new(capability_snapshot()),
+        };
+        let mut value = serde_json::to_value(&response).unwrap();
+        assert_eq!(
+            value["capability"]["environments"][0]["restartSupported"],
+            true
+        );
+
+        value["capability"]["environments"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("restartSupported");
+        assert!(serde_json::from_value::<RuntimeControllerControlResponse>(value).is_err());
     }
 
     #[test]

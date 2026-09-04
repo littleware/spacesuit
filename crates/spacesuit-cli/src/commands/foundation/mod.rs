@@ -16,7 +16,7 @@ pub use init::InitCommand;
 pub use launch::{LaunchCommand, LaunchOutputFormat};
 pub(crate) use launch::{
     LaunchedProject, PreparedProject, RadioLaunchStatus, activate_prepared_project,
-    prepare_project, resolve_project_root,
+    activate_prepared_project_locked, prepare_project, resolve_project_root,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Args)]

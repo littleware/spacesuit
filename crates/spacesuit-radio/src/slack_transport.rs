@@ -43,7 +43,7 @@ const MAX_SLACK_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_SLACK_MESSAGE_CHARACTERS: usize = 39_000;
 const MAX_SLACK_BLOCK_TEXT_CHARACTERS: usize = 3_000;
 const MAX_SLACK_RETRY_AFTER_SECONDS: u64 = 3_600;
-const SOCKET_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const SOCKET_READ_TIMEOUT: Duration = Duration::from_millis(250);
 const SLACK_HISTORY_PAGE_LIMIT: usize = 200;
 const MAX_SLACK_HISTORY_PAGES: usize = 5;
 const APPROVE_ACTION_ID: &str = "spacesuit_radio_approve";
@@ -1934,7 +1934,17 @@ impl SlackConnection {
     /// or let provider wire data enter the Radio core before authorization.
     pub fn receive_routable(&mut self) -> Result<SlackRouteReceive, RadioError> {
         loop {
-            match self.socket.read()? {
+            let frame = match self.socket.read() {
+                Ok(frame) => frame,
+                // A broken Socket Mode byte stream is a transport disconnect,
+                // not a failure of every environment service that shares it.
+                // The Hub reconnects this socket in place.
+                Err(error) if error.code == RadioErrorCode::ProviderUnavailable => {
+                    return Ok(SlackRouteReceive::Disconnect);
+                }
+                Err(error) => return Err(error),
+            };
+            match frame {
                 SlackSocketFrame::Idle => return Ok(SlackRouteReceive::Idle),
                 SlackSocketFrame::Hello { application_id } => {
                     if self
@@ -2462,10 +2472,10 @@ impl SlackSocket {
 
 fn set_socket_timeout(socket: &mut WebSocket<MaybeTlsStream<TcpStream>>) -> Result<(), RadioError> {
     let result = match socket.get_mut() {
-        MaybeTlsStream::Plain(stream) => stream.set_read_timeout(Some(SOCKET_POLL_INTERVAL)),
-        MaybeTlsStream::Rustls(stream) => stream
-            .get_ref()
-            .set_read_timeout(Some(SOCKET_POLL_INTERVAL)),
+        MaybeTlsStream::Plain(stream) => stream.set_read_timeout(Some(SOCKET_READ_TIMEOUT)),
+        MaybeTlsStream::Rustls(stream) => {
+            stream.get_ref().set_read_timeout(Some(SOCKET_READ_TIMEOUT))
+        }
         _ => {
             return Err(provider_error(
                 RadioErrorCode::Unsupported,
@@ -2478,7 +2488,7 @@ fn set_socket_timeout(socket: &mut WebSocket<MaybeTlsStream<TcpStream>>) -> Resu
         provider_error(
             RadioErrorCode::ProviderUnavailable,
             true,
-            "Slack Socket Mode polling could not be configured",
+            "Slack Socket Mode receive timeout could not be configured",
         )
     })
 }

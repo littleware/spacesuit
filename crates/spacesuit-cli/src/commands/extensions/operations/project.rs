@@ -21,14 +21,14 @@ use spacesuit_core::{
 use spacesuit_provider_docker::{DockerFoundationProvider, DockerFoundationRequest};
 
 use crate::commands::{
-    CommandError,
+    CommandError, radio,
     runtime::{
         DockerOperationRecord, invoke_foundation, load_docker_operation_record,
         persist_docker_operation_state, provider_failure, workspace_response,
     },
 };
 
-use super::selected_state;
+use super::{lock_unchanged_environment, selected_state};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 pub(super) enum OperationFormat {
@@ -206,7 +206,13 @@ pub struct StopCommand {
 
 impl StopCommand {
     pub fn run(self) -> Result<(), CommandError> {
-        let (store, mut state) = selected_environment(&self.selection)?;
+        let (store, selected) = selected_environment(&self.selection)?;
+        let _environment_set = store.lock_environment_set()?;
+        let mut state = store
+            .read_environment(&selected.project_id, &selected.environment_id)?
+            .ok_or_else(|| {
+                HostControlError::invalid("the selected environment no longer exists")
+            })?;
         let record = stop_environment(&store, &mut state)?;
         match self.format {
             OperationFormat::Human => println!(
@@ -242,6 +248,38 @@ pub(super) fn stop_environment(
         .into());
     }
     let mut record = load_docker_operation_record(store, state)?;
+    if record.resources().private_control_ingress.is_some()
+        && record.radio_credential_ref().is_some()
+    {
+        let observation = radio::reconcile_environment_before_local_stop(
+            &state.project_id,
+            &state.environment_id,
+            record.plan_fingerprint(),
+            record.environment_generation(),
+            record.app_server_process_generation(),
+            record.runtime_controller_registration(),
+        )?;
+        if observation.capability.is_some() || observation.receipt.is_some() {
+            crate::commands::runtime::reconcile_docker_operation_controller_state(
+                store,
+                state,
+                &mut record,
+                observation.capability.as_ref(),
+                observation.receipt.as_ref(),
+            )?;
+        }
+        radio::unregister_controller_before_local_stop(
+            &state.project_id,
+            &state.environment_id,
+            record.environment_generation(),
+            record.runtime_controller_registration(),
+        )?;
+        crate::commands::runtime::complete_docker_operation_controller_unregistration(
+            store,
+            state,
+            &mut record,
+        )?;
+    }
     let mut provider = DockerFoundationProvider::new(record.target().clone());
     let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
     let intent = Digest::of_json(&json!({
@@ -275,6 +313,8 @@ pub struct SyncCommand {
 impl SyncCommand {
     pub fn run(self) -> Result<(), CommandError> {
         let (store, mut state) = selected_environment(&self.selection)?;
+        let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
+        state = current;
         require_ready(&state)?;
         let record = load_docker_operation_record(&store, &state)?;
         let configuration = selected_configuration(&self.selection.config, &state, &record)?;
@@ -451,6 +491,8 @@ struct AuthRefreshCommand {
 impl AuthRefreshCommand {
     fn run(self) -> Result<(), CommandError> {
         let (store, mut state) = selected_environment(&self.selection)?;
+        let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
+        state = current;
         require_ready(&state)?;
         let mut record = load_docker_operation_record(&store, &state)?;
         let configuration = selected_configuration(&self.selection.config, &state, &record)?;
