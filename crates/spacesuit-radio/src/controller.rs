@@ -280,6 +280,11 @@ impl<D: CodexDriverPort> RadioController<D> {
         &self.driver
     }
 
+    #[cfg(unix)]
+    pub(crate) fn driver_mut(&mut self) -> &mut D {
+        &mut self.driver
+    }
+
     pub fn restore(
         state_store: RadioStateStore,
         spool: crate::EncryptedSpool,

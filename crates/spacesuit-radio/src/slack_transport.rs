@@ -12,9 +12,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use spacesuit_core::configuration::Digest;
 use tungstenite::{Message, WebSocket, client::IntoClientRequest, stream::MaybeTlsStream};
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-use zeroize::Zeroize;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::contract::QuestionAnswer;
 #[cfg(unix)]
@@ -394,6 +392,13 @@ pub struct SlackHubResumeDelivery {
     pub principal_id: RadioId,
     pub is_new_root: bool,
     pub codex_thread_id: RadioId,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg(any(unix, test))]
+pub struct SlackRemotePairDelivery {
+    pub delivery_id: RadioId,
+    pub message_id: RadioId,
 }
 
 /// One App Home agent-card control after Socket Mode authentication and before
@@ -1308,6 +1313,15 @@ fn normalize_history_messages(
             .get("files")
             .and_then(Value::as_array)
             .is_some_and(|files| !files.is_empty());
+        if crate::slack::is_remote_pair_command(
+            message
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            bot_user_id,
+        ) {
+            continue;
+        }
         let supported_subtype = if has_attachments {
             !message
                 .as_object()
@@ -1349,6 +1363,8 @@ fn normalize_history_messages(
         )?;
         let delivery = SlackSocketDelivery {
             delivery_id,
+            #[cfg(any(unix, test))]
+            retry: false,
             kind: SlackSocketPayloadKind::EventsApi,
             payload: json!({
                 "api_app_id": binding.provider.application_id,
@@ -2082,6 +2098,14 @@ impl SlackConnection {
             .normalize_hub_resume(&routed.candidate, &self.identity.bot_user_id)
     }
 
+    #[cfg(unix)]
+    pub(crate) fn classify_remote_pair(
+        &self,
+        routed: &SlackRoutableDelivery,
+    ) -> Result<Option<SlackRemotePairDelivery>, RadioError> {
+        routed.delivery.remote_pair(&self.identity.bot_user_id)
+    }
+
     /// Normalize one route-selected delivery only after the Hub has supplied
     /// the exact authorized binding. `None` means the adapter consumed a
     /// controller-authored launcher after acknowledging it and opening its
@@ -2227,6 +2251,22 @@ impl SlackConnection {
             ));
         }
         json_id(&response.value, "/ts")
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn post_remote_pair_notice(
+        &self,
+        binding: &RadioBinding,
+        text: &str,
+    ) -> Result<(), RadioError> {
+        // Ephemeral delivery is deliberately single-attempt: neither codes nor
+        // failed deliveries enter the durable outbox or ordinary channel history.
+        let mut body = remote_pair_notice(binding, text);
+        let result = self.transport.call_bot("chat.postEphemeral", &body);
+        if let Some(Value::String(text)) = body.get_mut("text") {
+            text.zeroize();
+        }
+        result.and_then(|response| remote_pair_receipt(response.value))
     }
 
     #[cfg(unix)]
@@ -2406,6 +2446,8 @@ pub enum SlackSocketFrame {
 pub struct SlackSocketDelivery {
     pub delivery_id: RadioId,
     pub kind: SlackSocketPayloadKind,
+    #[cfg(any(unix, test))]
+    retry: bool,
     payload: Value,
 }
 
@@ -2494,6 +2536,48 @@ fn set_socket_timeout(socket: &mut WebSocket<MaybeTlsStream<TcpStream>>) -> Resu
 }
 
 impl SlackSocketDelivery {
+    #[cfg(any(unix, test))]
+    fn remote_pair(
+        &self,
+        bot_user_id: &RadioId,
+    ) -> Result<Option<SlackRemotePairDelivery>, RadioError> {
+        if self.kind != SlackSocketPayloadKind::EventsApi {
+            return Ok(None);
+        }
+        let event = &self.payload["event"];
+        if !crate::slack::is_remote_pair_command(
+            event
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            bot_user_id,
+        ) {
+            return Ok(None);
+        }
+        if self.retry
+            || event.get("subtype").is_some()
+            || event.get("edited").is_some()
+            || event.get("hidden").and_then(Value::as_bool) == Some(true)
+            || event.get("bot_id").is_some()
+            || !matches!(
+                event.get("type").and_then(Value::as_str),
+                Some("message" | "app_mention")
+            )
+            || event
+                .get("files")
+                .and_then(Value::as_array)
+                .is_some_and(|files| !files.is_empty())
+        {
+            return Err(malformed_provider(
+                "Remote pairing requires a fresh owner message without attachments",
+            ));
+        }
+        Ok(Some(SlackRemotePairDelivery {
+            delivery_id: self.delivery_id.clone(),
+            message_id: json_id_value(event, "ts")?,
+        }))
+    }
+
     fn app_home_opened_candidate(
         &self,
         identity: &SlackAuthIdentity,
@@ -4055,6 +4139,11 @@ fn parse_socket_frame(text: &str) -> Result<SlackSocketFrame, RadioError> {
                 .ok_or_else(|| malformed_provider("Slack Socket Mode delivery has no payload"))?;
             Ok(SlackSocketFrame::Delivery(SlackSocketDelivery {
                 delivery_id,
+                #[cfg(any(unix, test))]
+                retry: value
+                    .get("retry_attempt")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|attempt| attempt > 0),
                 kind: if kind == "events_api" {
                     SlackSocketPayloadKind::EventsApi
                 } else {
@@ -4067,6 +4156,24 @@ fn parse_socket_frame(text: &str) -> Result<SlackSocketFrame, RadioError> {
             "Slack Socket Mode frame kind is unsupported",
         )),
     }
+}
+
+#[cfg(any(unix, test))]
+fn remote_pair_notice(binding: &RadioBinding, text: &str) -> Value {
+    json!({
+        "channel": binding.conversation_id,
+        "thread_ts": binding.provider_thread_id,
+        "user": binding.owner_user_id,
+        "text": text,
+        "mrkdwn": false,
+    })
+}
+
+#[cfg(any(unix, test))]
+fn remote_pair_receipt(response: Value) -> Result<(), RadioError> {
+    let response = validate_api_response("chat.postEphemeral", response, None)?;
+    slack_timestamp(&json_id(&response, "/message_ts")?)?;
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -5304,6 +5411,92 @@ mod tests {
             RadioFence::new(1).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn remote_pair_command_requires_exact_fresh_message_and_private_reply() {
+        let frame = json!({"type":"events_api", "envelope_id":"delivery-pair", "payload":{
+            "api_app_id":"A123", "team_id":"T123", "event":{"type":"message", "user":"U123",
+            "channel":"C123", "thread_ts":"1700000000.000001", "ts":"1700000001.000002", "text":"<@B123> /remote pair"}
+        }});
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&frame.to_string()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            delivery
+                .remote_pair(&id("B123"))
+                .unwrap()
+                .unwrap()
+                .message_id,
+            id("1700000001.000002")
+        );
+        let notice = super::remote_pair_notice(&binding(), "Use your temporary code");
+        assert_eq!(notice["user"], "U123");
+        assert_eq!(notice["channel"], "C123");
+        assert_eq!(notice["thread_ts"], "1700000000.000001");
+        assert_eq!(notice["text"], "Use your temporary code");
+        assert_eq!(notice["mrkdwn"], false);
+        assert_eq!(notice.as_object().unwrap().len(), 5);
+        for text in [
+            "please /remote pair",
+            "<@OTHER> /remote pair",
+            "<@B123> /remote pair now",
+            "<@B123> //remote pair",
+        ] {
+            let mut other = frame.clone();
+            other["payload"]["event"]["text"] = text.into();
+            let SlackSocketFrame::Delivery(delivery) =
+                parse_socket_frame(&other.to_string()).unwrap()
+            else {
+                panic!()
+            };
+            assert!(delivery.remote_pair(&id("B123")).unwrap().is_none());
+        }
+        for path in ["retry_attempt", "files", "edited"] {
+            let mut rejected = frame.clone();
+            if path == "retry_attempt" {
+                rejected[path] = json!(1);
+            } else {
+                rejected["payload"]["event"][path] = json!([{}]);
+            }
+            let SlackSocketFrame::Delivery(delivery) =
+                parse_socket_frame(&rejected.to_string()).unwrap()
+            else {
+                panic!()
+            };
+            assert!(delivery.remote_pair(&id("B123")).is_err());
+        }
+    }
+
+    #[test]
+    fn remote_pair_command_is_excluded_from_reconciled_history() {
+        let binding = binding();
+        let result = normalize_history_messages(vec![
+            json!({"type":"message","user":"U123","ts":"1700000000.000001","text":"<@B123> /remote pair"}),
+        ], &binding, &id("B123"), &binding.provider_thread_id, true,
+            RadioTimestamp::new("2026-09-04T00:00:00Z").unwrap()).unwrap();
+        let ProviderReconciliation::Complete { items, watermark } = result else {
+            panic!()
+        };
+        assert!(items.is_empty());
+        assert!(watermark.is_some());
+    }
+
+    #[test]
+    fn remote_pair_private_receipt_requires_confirmation_and_hides_error_content() {
+        super::remote_pair_receipt(json!({"ok": true, "message_ts": "1700000001.000002"})).unwrap();
+        for response in [
+            json!({"ok": true}),
+            json!({"ok": true, "message_ts": null}),
+            json!({"ok": true, "message_ts": "not-a-timestamp"}),
+            json!({"ok": false, "error": "user_not_in_channel", "text": "temporary secret"}),
+            json!({"ok": false, "error": "temporary secret"}),
+            json!({"ok": false, "error": "ratelimited"}),
+        ] {
+            let error = super::remote_pair_receipt(response).unwrap_err();
+            assert!(!error.to_string().contains("temporary secret"));
+        }
     }
 
     #[test]

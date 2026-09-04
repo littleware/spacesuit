@@ -235,6 +235,11 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         &self.controller
     }
 
+    #[cfg(unix)]
+    pub(crate) fn controller_mut(&mut self) -> &mut RadioController<D> {
+        &mut self.controller
+    }
+
     #[must_use]
     #[cfg(unix)]
     pub(crate) const fn provider(&self) -> &P {

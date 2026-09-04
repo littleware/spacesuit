@@ -9,6 +9,7 @@ use std::{
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use spacesuit_agent_session::AgentSessionIdentity;
+use spacesuit_core::codex::{RemotePairing, remote_control_error};
 use spacesuit_core::configuration::{Digest, StatuslineConfiguration};
 
 use crate::{
@@ -819,6 +820,8 @@ pub struct NativeCodexDriver {
     result_staging: ResultStaging,
     result_drops: BTreeMap<RadioId, PreparedResultDrop>,
     next_request_id: u64,
+    remote_pairing: Option<PendingRemotePairing>,
+    remote_pairing_result: Option<Result<RemotePairing, RadioError>>,
     active: Option<ActiveDriverTurn>,
     pending: BTreeMap<OpaqueRef, PendingRequest>,
     buffered_events: VecDeque<DriverEventEnvelope>,
@@ -834,7 +837,122 @@ pub struct NativeCodexDriver {
     test_result_root: Option<PathBuf>,
 }
 
+struct PendingRemotePairing {
+    request_id: String,
+    enabling: bool,
+    deadline: Instant,
+}
+
 impl NativeCodexDriver {
+    #[cfg(any(unix, test))]
+    pub(crate) fn start_remote_pairing(&mut self) -> Result<(), RadioError> {
+        if self.remote_pairing.is_some() || self.remote_pairing_result.is_some() {
+            return Err(driver_error(
+                RadioErrorCode::Conflict,
+                false,
+                "Remote pairing is already pending",
+            ));
+        }
+        let request_id = self.next_wire_request_id()?;
+        self.wire
+            .send(&json!({"id": request_id, "method": "remoteControl/enable", "params": {}}))?;
+        self.remote_pairing = Some(PendingRemotePairing {
+            request_id,
+            enabling: true,
+            deadline: Instant::now() + RESPONSE_TIMEOUT,
+        });
+        Ok(())
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn remote_pairing_pending(&self) -> bool {
+        self.remote_pairing.is_some() || self.remote_pairing_result.is_some()
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn abandon_remote_pairing(&mut self) -> Option<&'static str> {
+        let pending = self.remote_pairing_pending();
+        self.remote_pairing = None;
+        self.remote_pairing_result = None;
+        pending.then_some(
+            "Remote pairing was interrupted before private delivery could be confirmed. Request @Spacesuit /remote pair again for a fresh code.",
+        )
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn take_remote_pairing(&mut self) -> Option<Result<RemotePairing, RadioError>> {
+        if self
+            .remote_pairing
+            .as_ref()
+            .is_some_and(|pending| Instant::now() >= pending.deadline)
+        {
+            self.remote_pairing = None;
+            self.remote_pairing_result = Some(Err(driver_error(
+                RadioErrorCode::DriverSession,
+                false,
+                "Remote pairing timed out; request a new code explicitly",
+            )));
+        }
+        self.remote_pairing_result.take()
+    }
+
+    fn process_remote_pairing_response(&mut self, value: &Value) -> bool {
+        let Some(pending) = self.remote_pairing.as_ref().filter(|pending| {
+            value.get("method").is_none()
+                && value.get("id").and_then(Value::as_str) == Some(pending.request_id.as_str())
+        }) else {
+            return false;
+        };
+        let enabling = pending.enabling;
+        let deadline = pending.deadline;
+        self.remote_pairing = None;
+        let result = (|| {
+            if let Some(error) = value.get("error") {
+                return Err(driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    remote_control_error(error).message(),
+                ));
+            }
+            let response = value
+                .get("result")
+                .filter(|_| Instant::now() < deadline)
+                .ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverSession,
+                        false,
+                        "Remote pairing was rejected or timed out; request a new code explicitly",
+                    )
+                })?;
+            if enabling {
+                let request_id = self.next_wire_request_id()?;
+                self.wire.send(&json!({"id": request_id, "method": "remoteControl/pairing/start", "params": {"manualCode": true}}))?;
+                self.remote_pairing = Some(PendingRemotePairing {
+                    request_id,
+                    enabling: false,
+                    deadline,
+                });
+                Ok(None)
+            } else {
+                RemotePairing::from_response(response)
+                    .map(Some)
+                    .map_err(|_| {
+                        driver_error(
+                            RadioErrorCode::DriverSession,
+                            false,
+                            "Remote pairing returned an invalid response",
+                        )
+                    })
+            }
+        })();
+        match result {
+            Ok(Some(pairing)) => self.remote_pairing_result = Some(Ok(pairing)),
+            Err(error) => self.remote_pairing_result = Some(Err(error)),
+            Ok(None) => {}
+        }
+        true
+    }
+
     #[must_use]
     pub const fn request_user_input_qualified(&self) -> bool {
         matches!(
@@ -1323,6 +1441,8 @@ impl NativeCodexDriver {
             result_staging: ResultStaging::open(result_staging_root)?,
             result_drops: BTreeMap::new(),
             next_request_id: 1,
+            remote_pairing: None,
+            remote_pairing_result: None,
             active: None,
             pending: BTreeMap::new(),
             buffered_events: VecDeque::new(),
@@ -2998,6 +3118,9 @@ impl NativeCodexDriver {
         &mut self,
         value: Value,
     ) -> Result<Option<DriverEventEnvelope>, RadioError> {
+        if self.process_remote_pairing_response(&value) {
+            return Ok(None);
+        }
         if value.get("method").is_some() && value.get("id").is_some() {
             return self.process_server_request(value);
         }
@@ -4050,6 +4173,8 @@ impl NativeCodexDriver {
                 .expect("test result staging"),
             result_drops: BTreeMap::new(),
             next_request_id: 1,
+            remote_pairing: None,
+            remote_pairing_result: None,
             active: None,
             pending: BTreeMap::new(),
             buffered_events: VecDeque::new(),
@@ -4426,6 +4551,7 @@ mod tests {
     struct FakeState {
         inbound: VecDeque<Value>,
         outbound: Vec<Value>,
+        closed: bool,
     }
 
     struct FakeWire(Arc<Mutex<FakeState>>);
@@ -4437,13 +4563,13 @@ mod tests {
         }
 
         fn poll(&mut self) -> Result<WirePoll, RadioError> {
-            Ok(self
-                .0
-                .lock()
-                .unwrap()
-                .inbound
-                .pop_front()
-                .map_or(WirePoll::Idle, WirePoll::Message))
+            let mut state = self.0.lock().unwrap();
+            let empty = if state.closed {
+                WirePoll::Closed
+            } else {
+                WirePoll::Idle
+            };
+            Ok(state.inbound.pop_front().map_or(empty, WirePoll::Message))
         }
     }
 
@@ -4608,6 +4734,7 @@ mod tests {
         let state = Arc::new(Mutex::new(FakeState {
             inbound: inbound.into(),
             outbound: vec![],
+            closed: false,
         }));
         let wire = Box::new(FakeWire(Arc::clone(&state)));
         let driver = NativeCodexDriver::with_wire(
@@ -4617,6 +4744,100 @@ mod tests {
             Box::<MappedAttachmentResolver>::default() as Box<dyn StagedAttachmentResolver>,
         );
         (driver, state, binding)
+    }
+
+    #[test]
+    fn remote_pairing_uses_existing_wire_without_turns_or_blocking() {
+        let expiry = jiff::Timestamp::now().as_second() + 60;
+        let (mut driver, state, _) = driver(vec![
+            json!({"id":"unrelated-response","result":{}}),
+            json!({"id":"spacesuit-radio-1","result":{"enabled":true}}),
+            json!({"id":"spacesuit-radio-2","result":{"manualPairingCode":"AB12-CD34","environmentId":"env_remote","expiresAt":expiry}}),
+        ]);
+        driver.start_remote_pairing().unwrap();
+        assert!(driver.remote_pairing_pending());
+        assert!(driver.start_remote_pairing().is_err());
+        assert!(driver.take_remote_pairing().is_none());
+        for _ in 0..3 {
+            assert!(driver.poll_event().unwrap().is_none());
+        }
+        let pairing = driver.take_remote_pairing().unwrap().unwrap();
+        assert_eq!(pairing.manual_code(), "AB12-CD34");
+        assert!(!driver.remote_pairing_pending());
+        assert!(driver.take_remote_pairing().is_none());
+        assert!(driver.active.is_none());
+        assert_eq!(
+            state.lock().unwrap().outbound,
+            vec![
+                json!({"id":"spacesuit-radio-1","method":"remoteControl/enable","params":{}}),
+                json!({"id":"spacesuit-radio-2","method":"remoteControl/pairing/start","params":{"manualCode":true}}),
+            ]
+        );
+    }
+
+    #[test]
+    fn remote_pairing_errors_and_timeout_never_resend_or_leak_server_text() {
+        let (mut driver, state, _) = driver(vec![
+            json!({"id":"spacesuit-radio-1","error":{"message":"sensitive server data"}}),
+        ]);
+        driver.start_remote_pairing().unwrap();
+        driver.poll_event().unwrap();
+        let error = driver.take_remote_pairing().unwrap().unwrap_err();
+        assert!(!error.to_string().contains("sensitive server data"));
+        assert_eq!(state.lock().unwrap().outbound.len(), 1);
+        driver.start_remote_pairing().unwrap();
+        driver.remote_pairing.as_mut().unwrap().deadline = std::time::Instant::now();
+        assert!(driver.take_remote_pairing().unwrap().is_err());
+        assert!(driver.take_remote_pairing().is_none());
+        assert_eq!(state.lock().unwrap().outbound.len(), 2);
+    }
+
+    #[test]
+    fn remote_pairing_disconnect_retains_one_sanitized_failure_without_replay() {
+        // TC-ACC-RADIO-003: interrupted pairing is visible without retaining its code.
+        for code_received in [false, true] {
+            let (mut driver, state, _) = driver(vec![]);
+            driver.start_remote_pairing().unwrap();
+            if code_received {
+                let expiry = jiff::Timestamp::now().as_second() + 60;
+                state.lock().unwrap().inbound.extend([
+                    json!({"id":"spacesuit-radio-1","result":{}}),
+                    json!({"id":"spacesuit-radio-2","result":{"manualPairingCode":"PRIVATE-CODE","environmentId":"env_remote","expiresAt":expiry}}),
+                ]);
+                driver.poll_event().unwrap();
+                driver.poll_event().unwrap();
+            }
+            state.lock().unwrap().closed = true;
+            assert_eq!(
+                driver.poll_event().unwrap_err().code,
+                RadioErrorCode::DriverSession
+            );
+            let sent = state.lock().unwrap().outbound.len();
+            let notice = driver.abandon_remote_pairing().unwrap();
+            assert!(notice.contains("Request @Spacesuit /remote pair again"));
+            assert!(!notice.contains("PRIVATE-CODE"));
+            assert!(!driver.remote_pairing_pending());
+            assert!(driver.take_remote_pairing().is_none());
+            assert!(driver.abandon_remote_pairing().is_none());
+            assert_eq!(state.lock().unwrap().outbound.len(), sent);
+        }
+    }
+
+    #[test]
+    fn remote_pairing_rejects_missing_or_expired_codes() {
+        for result in [
+            json!({}),
+            json!({"manualPairingCode":"EXPIRED","environmentId":"env","expiresAt":1}),
+        ] {
+            let (mut driver, _, _) = driver(vec![
+                json!({"id":"spacesuit-radio-1","result":{}}),
+                json!({"id":"spacesuit-radio-2","result":result}),
+            ]);
+            driver.start_remote_pairing().unwrap();
+            driver.poll_event().unwrap();
+            driver.poll_event().unwrap();
+            assert!(driver.take_remote_pairing().unwrap().is_err());
+        }
     }
 
     #[test]

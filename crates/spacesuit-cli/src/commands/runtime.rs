@@ -443,6 +443,8 @@ pub(crate) struct DockerOperationRecord {
     codex_runtime: Option<CodexRuntimeIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     authentication_source_version: Option<String>,
+    #[serde(default)]
+    remote_pairing_offered: bool,
 }
 
 impl DockerOperationRecord {
@@ -468,6 +470,7 @@ impl DockerOperationRecord {
             runtime_controller: DockerRuntimeControllerRegistration::Unregistered,
             codex_runtime: None,
             authentication_source_version,
+            remote_pairing_offered: false,
         };
         record.validate()?;
         Ok(record)
@@ -636,7 +639,14 @@ impl DockerOperationRecord {
         }
         self.radio_credential = previous.radio_credential.clone();
         self.runtime_controller = previous.runtime_controller.clone();
+        self.remote_pairing_offered = previous.remote_pairing_offered
+            && self.resources.codex_session_volume_ownership
+                == previous.resources.codex_session_volume_ownership;
         self.validate()
+    }
+
+    pub(crate) const fn remote_pairing_offered(&self) -> bool {
+        self.remote_pairing_offered
     }
 
     fn resolve_runtime_controller_registration(
@@ -1542,6 +1552,21 @@ impl ActiveDockerEnvironment {
         lock_unchanged_docker_environment(&self.store, &self.state, &self.operation_record)
     }
 
+    pub(crate) const fn remote_pairing_offered(&self) -> bool {
+        self.operation_record.remote_pairing_offered
+    }
+
+    pub(crate) fn mark_remote_pairing_offered(&mut self) -> Result<(), CommandError> {
+        let _environment_set = self.lock_unchanged_environment()?;
+        self.operation_record.remote_pairing_offered = true;
+        persist_docker_operation_state(
+            &self.store,
+            &mut self.state,
+            &self.operation_record,
+            LifecycleState::Ready,
+        )
+    }
+
     pub(crate) fn complete_radio_credential_replacement(
         &mut self,
         retired: &Id,
@@ -1762,7 +1787,13 @@ impl ActiveDockerEnvironment {
         if let Some(snapshot) = self.authentication.take() {
             published_authentication_source_version = Some(snapshot.source_version().clone());
             self.provider
-                .publish_codex_authentication(&self.resources, snapshot)
+                .seed_codex_authentication(
+                    &self.resources,
+                    snapshot,
+                    self.operation_record
+                        .authentication_source_version()?
+                        .as_ref(),
+                )
                 .map_err(provider_failure)?;
         }
 
@@ -2440,9 +2471,14 @@ fn activate_for_project_with_configuration(
     let prior_authentication_source_version = prior_operation_record
         .as_ref()
         .filter(|record| {
-            record.configuration_digest == *configuration.configuration_digest()
-                && record.plan_fingerprint == *plan.fingerprint()
-                && record.target == target
+            record.target == target
+                && record.resources.codex_session_volume_ownership
+                    == resources.codex_session_volume_ownership
+                && prior_state.as_ref().is_some_and(|state| {
+                    state.resources.iter().any(|resource| {
+                        resource.recorded_ownership == resources.codex_session_volume_ownership
+                    })
+                })
         })
         .and_then(|record| record.authentication_source_version.clone());
     let prior_codex_runtime = prior_operation_record
@@ -2480,6 +2516,14 @@ fn activate_for_project_with_configuration(
     )?;
     if let Some(previous) = &prior_operation_record {
         operation_record.carry_remote_registration_state(previous)?;
+    }
+    if !prior_state.as_ref().is_some_and(|state| {
+        state
+            .resources
+            .iter()
+            .any(|resource| resource.recorded_ownership == resources.codex_session_volume_ownership)
+    }) {
+        operation_record.remote_pairing_offered = false;
     }
     if let Some(generation) = prior_app_server_process_generation {
         operation_record.set_runtime_generations(environment_generation, generation)?;
@@ -4163,6 +4207,7 @@ mod tests {
         )
         .unwrap();
         record.set_runtime_generations(1, 1).unwrap();
+        record.remote_pairing_offered = true;
         let registration =
             DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 1, 1).unwrap();
         record
@@ -4307,6 +4352,23 @@ mod tests {
         );
 
         let environment_set = lock_unchanged_docker_environment(&store, &state, &record).unwrap();
+        assert!(recovered.remote_pairing_offered());
+        let mut relaunched = recovered.clone();
+        relaunched.runtime_controller = DockerRuntimeControllerRegistration::Unregistered;
+        relaunched.remote_pairing_offered = false;
+        relaunched
+            .carry_remote_registration_state(&recovered)
+            .unwrap();
+        assert!(relaunched.remote_pairing_offered());
+        relaunched.runtime_controller = DockerRuntimeControllerRegistration::Unregistered;
+        relaunched
+            .resources
+            .codex_session_volume_ownership
+            .creation_nonce = Id::new("new-session-state").unwrap();
+        relaunched
+            .carry_remote_registration_state(&recovered)
+            .unwrap();
+        assert!(!relaunched.remote_pairing_offered());
         assert!(store.lock_environment_set().is_err());
         drop(environment_set);
         let expected_state = state.clone();

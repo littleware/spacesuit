@@ -39,4 +39,7 @@ pub use runtime_control::{
     DockerControllerUnregistrationFences, DockerEnvironmentReadinessRegistration,
     DockerRuntimeControllerService, DockerRuntimeRealization,
 };
-pub use tunnel::{REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, run_native_remote_client};
+pub use tunnel::{
+    REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, app_server_requests,
+    run_native_remote_client,
+};

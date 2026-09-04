@@ -21,6 +21,20 @@ requires the current accepted plan and destructive authorization bound to the
 same environment, action, scope, and candidate set. If any fact changes,
 Spacesuit refuses the apply and requires a new inspection.
 
+## Direct Remote enrollment
+
+Codex retains Remote enrollment in its own state volume. Use Spacesuit's
+supported retained stop/launch or eligible Runtime Controller restart to
+restore app-server and SSH. Do not treat a bare `docker restart` as equivalent:
+the current normal-mode container does not automatically restart processes
+that setup launched through Docker exec. Autonomous recovery from that
+out-of-band restart is a separate open lifecycle issue. Strong-mode restart
+still requires its existing local admission process.
+
+Preserve the Codex volume and authentication to retain enrollment. A connected
+relay is not evidence that a particular phone is paired; inspect the phone
+separately. Disabling Remote does not revoke upstream device grants.
+
 ## Journal and receipts
 
 Before mutation, the controller acquires the minimum affected lock and durably

@@ -634,6 +634,86 @@ mod tests {
         assert_eq!(error.code.as_str(), "NET_RULE_UNSUPPORTED");
     }
 
+    #[test]
+    fn remote_relay_with_custom_model_keeps_explicit_egress_and_default_denial() {
+        use crate::network_control::{DefaultEgress, Destination, EnforcementAction, NetworkRoute};
+        use crate::projections::CodexAuthenticationMode;
+        use serde_json::json;
+
+        let mut value = configuration().resolved_value().clone();
+        value["capabilities"]["engines"]["enabled"] = json!(false);
+        value["codex"]["configuration"] = json!({
+            "model_provider": "custom",
+            "model_providers": {"custom": {"base_url": "https://model.example.test/v1"}}
+        });
+        value["capabilities"]["network"]["egress"]["routes"] = json!([{
+            "id": "phone-remote", "destination": {"kind": "dns-name", "value": "chatgpt.com"},
+            "protocols": ["tcp"], "ports": [443]
+        }]);
+        let configuration = ConfigurationDocument::from_yaml_bytes(
+            serde_yaml_ng::to_string(&value).unwrap().as_bytes(),
+        )
+        .unwrap();
+        let plan = compile_test_plan(&configuration);
+        let report = plan.policy_report("2026-09-04T00:00:00Z", &[]).unwrap();
+        let compiled = compile_network_control(
+            &configuration,
+            &plan,
+            NetworkCompilationInputs {
+                policy_report: &report,
+                governed_origins: vec![GovernedOrigin {
+                    origin_id: NetworkId::new("primary").unwrap(),
+                    class: OriginClass::PrimaryRuntime,
+                    provider: NetworkProvider::Docker,
+                    ownership_id: NetworkId::new("owner").unwrap(),
+                    control_handle: NetworkId::new("container").unwrap(),
+                }],
+                interface_inventory_digest: Digest::of_text("interfaces"),
+                installer_image_digest: Digest::of_text("project-image"),
+                codex_egress: crate::network_control::resolve_active_codex_egress(
+                    &configuration,
+                    CodexAuthenticationMode::Chatgpt,
+                )
+                .unwrap(),
+                remote_transport: RemoteAppServerTransport::Disabled,
+                private_control_ingress: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(compiled.policy.input.default_egress, DefaultEgress::Deny);
+        assert_eq!(
+            compiled.policy.rules.last().unwrap().action,
+            EnforcementAction::DenyDefault
+        );
+        assert_eq!(
+            compiled.publications.requests,
+            vec![super::RequestedPublication::codex_desktop_ssh().unwrap()]
+        );
+        let managed = compiled.policy.input.codex_egress.routes();
+        assert_eq!(managed.len(), 2);
+        assert!(
+            managed
+                .iter()
+                .any(|route| route.destination_dns_name.as_str() == "model.example.test")
+        );
+        assert!(
+            managed
+                .iter()
+                .any(|route| route.destination_dns_name.as_str() == "auth.openai.com")
+        );
+        let [NetworkRoute::Transport(relay)] = compiled.policy.input.routes.as_slice() else {
+            panic!()
+        };
+        assert_eq!(
+            relay.destination,
+            Destination::DnsName {
+                value: DnsName::new("chatgpt.com").unwrap()
+            }
+        );
+        assert_eq!(relay.ports, vec![443]);
+        assert_eq!(relay.protocols, vec![super::TransportProtocol::Tcp]);
+    }
+
     fn validate_against_canonical_schema(value: &impl serde::Serialize) {
         let canonical = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../spec/system/interfaces/network-control/schema.json");

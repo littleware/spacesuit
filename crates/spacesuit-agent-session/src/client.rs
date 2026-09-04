@@ -4,8 +4,9 @@ use serde_json::Value;
 
 use crate::{
     AgentSessionIdentity, Digest, FrameReader, FrameWriter, Identifier, Operation,
-    REQUEST_BODY_MAX, RESPONSE_BODY_MAX, ResponseOutcome, SessionAccepted, SessionError,
-    SessionErrorCode, SessionHello, SessionRequest, SessionResponse,
+    REPLAY_RESPONSE_BYTES_MAX, REPLAY_RESPONSE_COUNT_MAX, REQUEST_BODY_MAX, RESPONSE_BODY_MAX,
+    ResponseOutcome, SessionAccepted, SessionError, SessionErrorCode, SessionHello, SessionRequest,
+    SessionResponse,
 };
 
 /// One validated response from the exact authenticated environment session.
@@ -27,6 +28,7 @@ pub struct SessionClient<R, W> {
     identity: AgentSessionIdentity,
     connection_generation: u64,
     next_request: u64,
+    response_bytes: usize,
     usable: bool,
 }
 
@@ -66,6 +68,7 @@ impl<R: Read, W: Write> SessionClient<R, W> {
             identity: expected_identity,
             connection_generation: accepted.connection_generation,
             next_request: 1,
+            response_bytes: 0,
             usable: true,
         })
     }
@@ -78,6 +81,15 @@ impl<R: Read, W: Write> SessionClient<R, W> {
     #[must_use]
     pub const fn connection_generation(&self) -> u64 {
         self.connection_generation
+    }
+
+    /// Let consumers retire the transport before another request exceeds the
+    /// endpoint's connection-local replay capacity. This does not change errors
+    /// returned by the endpoint or retry any prior operation.
+    #[must_use]
+    pub const fn replay_capacity_exhausted(&self) -> bool {
+        self.next_request > REPLAY_RESPONSE_COUNT_MAX as u64
+            || self.response_bytes >= REPLAY_RESPONSE_BYTES_MAX
     }
 
     /// Execute one bounded operation. Any uncertain transport/protocol failure
@@ -122,6 +134,7 @@ impl<R: Read, W: Write> SessionClient<R, W> {
             .reader
             .read_body(response.body_length, RESPONSE_BODY_MAX)?;
         validate_response(&request_id, &response, &response_body)?;
+        self.response_bytes = self.response_bytes.saturating_add(response_body.len());
         self.usable = true;
 
         if response.outcome == ResponseOutcome::Failed {
@@ -298,6 +311,42 @@ mod tests {
         let second: SessionRequest = reader.read_header().unwrap().unwrap();
         assert_eq!(second.request_id, id("request-2"));
         assert!(reader.read_header::<serde_json::Value>().unwrap().is_none());
+    }
+
+    #[test]
+    fn replay_capacity_tracks_count_and_observed_bytes_without_changing_errors() {
+        let mut inbound = encode(&accepted(identity()), &[], 0);
+        let response =
+            SessionResponse::success(id("request-1"), ResponseOutcome::Succeeded, b"one", None)
+                .unwrap();
+        inbound.extend(encode(&response, b"one", RESPONSE_BODY_MAX));
+        let mut client =
+            SessionClient::connect(Cursor::new(inbound), Vec::new(), identity()).unwrap();
+        assert!(!client.replay_capacity_exhausted());
+        client.request(Operation::AppServerPoll, None, &[]).unwrap();
+        assert_eq!(client.response_bytes, 3);
+        assert!(!client.replay_capacity_exhausted());
+        client.next_request = crate::REPLAY_RESPONSE_COUNT_MAX as u64;
+        assert!(!client.replay_capacity_exhausted());
+        client.next_request += 1;
+        assert!(client.replay_capacity_exhausted());
+        client.next_request = 2;
+        client.response_bytes = crate::REPLAY_RESPONSE_BYTES_MAX - 1;
+        assert!(!client.replay_capacity_exhausted());
+        client.response_bytes += 1;
+        assert!(client.replay_capacity_exhausted());
+
+        let error = crate::SessionError::new(SessionErrorCode::Limit, false, "bound exceeded");
+        let failure = SessionResponse::failure(id("request-1"), &error);
+        let mut inbound = encode(&accepted(identity()), &[], 0);
+        inbound.extend(encode(&failure, &[], RESPONSE_BODY_MAX));
+        let mut client =
+            SessionClient::connect(Cursor::new(inbound), Vec::new(), identity()).unwrap();
+        let error = client
+            .request(Operation::AppServerPoll, None, &[])
+            .unwrap_err();
+        assert_eq!(error.code(), SessionErrorCode::Limit);
+        assert!(!error.retryable());
     }
 
     #[test]

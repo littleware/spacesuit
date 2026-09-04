@@ -173,6 +173,14 @@ pub fn parse_slack_hub_resume(
     thread_id.map(Some).map_err(|_| malformed_control())
 }
 
+/// Pairing is a Hub control and must never become agent input or history replay.
+pub(crate) fn is_remote_pair_command(text: &str, bot_user_id: &RadioId) -> bool {
+    leading_control(text, bot_user_id)
+        .ok()
+        .flatten()
+        .is_some_and(|command| command == "/remote pair")
+}
+
 /// Select an ordinary attachment-bearing message without fabricating a
 /// staged descriptor. An exact leading control mention remains closed because
 /// controls never accept files.
