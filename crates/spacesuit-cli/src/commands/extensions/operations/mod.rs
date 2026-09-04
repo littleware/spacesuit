@@ -796,11 +796,8 @@ fn run_project_remove(
     let (full_removal, components) = remove_component_selection(components);
     validate_removal_state(&state, &components)?;
     let removal_preview = environment_remove_preview(&state, &components)?;
-    let selected_resources = removal_preview
-        .selected_candidates()
-        .map(|candidate| candidate.ownership.resource_id.as_str())
-        .collect::<Vec<_>>();
-    let retained_resources = removal_preview.candidates.len() - selected_resources.len();
+    let selected_resource_count = removal_preview.selected_candidates().count();
+    let retained_resources = removal_preview.candidates.len() - selected_resource_count;
     let preview = serde_json::json!({
         "schema": "spacesuit.remove-preview/v1",
         "mode": "environment",
@@ -813,25 +810,19 @@ fn run_project_remove(
         "ownership": removal_preview,
         "sharedServices": "retained"
     });
-    let preview_human = format!(
-        "Remove project {} session {} components: {}. Selected resources: [{}]; retained resources: {}. Shared services will be retained.",
-        state.project_id,
-        selected_session,
-        component_names(&components),
-        selected_resources.join(","),
-        retained_resources
+    let preview_human = environment_remove_human_preview(
+        &state,
+        &selected_session,
+        &components,
+        &removal_preview,
+        retained_resources,
     );
     if dry_run {
         render_remove(format, &preview, &preview_human)?;
         return Ok(());
     }
     render_remove_before_apply(format, &preview, &preview_human)?;
-    if !yes
-        && !confirm_remove(&format!(
-            "Remove project {} session {} and its selected resources?",
-            state.project_id, selected_session
-        ))?
-    {
+    if !yes && !confirm_remove("Permanently remove these resources?")? {
         return render_remove_cancelled(format);
     }
     let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
@@ -994,7 +985,7 @@ fn remove_environment(
     if state.lifecycle == LifecycleState::Absent {
         require_current_remove_preview(state, preview)?;
         if full_removal {
-            reconcile_absent_environment(store, state)?;
+            reconcile_absent_environment(store, state).map_err(shared_service_cleanup_pending)?;
             store.remove_inert_environment(state)?;
         }
         return Ok(());
@@ -1003,7 +994,11 @@ fn remove_environment(
         state.lifecycle,
         LifecycleState::Ready | LifecycleState::Stopped
     ) {
-        project::stop_environment(store, state)?;
+        if full_removal {
+            project::stop_environment_for_removal(store, state)?;
+        } else {
+            project::stop_environment(store, state)?;
+        }
     }
     if state.lifecycle != LifecycleState::Stopped {
         return Err(HostControlError::invalid(
@@ -1017,7 +1012,7 @@ fn remove_environment(
     }
     runtime::apply_docker_cleanup(store, state, preview, &preview.destructive_authorization_id)?;
     if full_removal && state.lifecycle == LifecycleState::Absent {
-        reconcile_absent_environment(store, state)?;
+        reconcile_absent_environment(store, state).map_err(shared_service_cleanup_pending)?;
         store.remove_inert_environment(state)?;
     }
     Ok(())
@@ -1299,7 +1294,51 @@ fn component_names(components: &BTreeSet<RemoveComponent>) -> String {
         .iter()
         .map(|component| component.as_str())
         .collect::<Vec<_>>()
-        .join(",")
+        .join(", ")
+}
+
+fn shared_service_cleanup_pending(error: CommandError) -> HostControlError {
+    HostControlError::backend_rejected(format!(
+        "local project resources were removed, but shared-service cleanup remains pending; run the same remove command again ({error})"
+    ))
+}
+
+fn environment_remove_human_preview(
+    state: &EnvironmentStateRecord,
+    session: &EnvironmentInstanceId,
+    components: &BTreeSet<RemoveComponent>,
+    preview: &DestructivePreview,
+    retained_resources: usize,
+) -> String {
+    let selected = preview
+        .selected_candidates()
+        .map(|candidate| {
+            let kind = match candidate.resource_kind.as_str() {
+                "primary-container" => "Container",
+                "environment-network" => "Network",
+                "workspace-volume" => "Workspace volume",
+                "codex-session-volume" => "Codex session volume",
+                "private-engine-container" => "Private engine container",
+                "private-engine-state-volume" => "Private engine state volume",
+                "private-engine-socket-volume" => "Private engine socket volume",
+                other => other,
+            };
+            format!("    - {kind}: {}", candidate.ownership.resource_id)
+        })
+        .collect::<Vec<_>>();
+    let resources = if selected.is_empty() {
+        "    - None".to_owned()
+    } else {
+        selected.join("\n")
+    };
+    format!(
+        "Remove Spacesuit environment\n\n  Project: {}\n  Session: {}\n  Components: {}\n  Resources to remove:\n{}\n  Resources retained: {}\n  Shared services: retained",
+        state.project_id,
+        session,
+        component_names(components),
+        resources,
+        retained_resources
+    )
 }
 
 fn confirm_remove(question: &str) -> Result<bool, CommandError> {
@@ -1689,6 +1728,7 @@ mod tests {
     use clap::Parser;
     use spacesuit_core::{
         configuration::Digest,
+        environment::EnvironmentInstanceId,
         host_control::{Id, OwnershipProof},
         operations::{
             DestructiveOperation, DestructivePreview, DurabilityDecision, DurabilityDisposition,
@@ -1700,9 +1740,9 @@ mod tests {
     use super::super::super::Cli;
     use super::{
         ALL_REMOVE_COMPONENTS, RemoveComponent, confirmation_is_remove_all, confirmation_is_yes,
-        environment_remove_preview, inactive_resources, lock_unchanged_environment,
-        remote_cleanup_credential, remove_component_selection, remove_environment,
-        require_stopped_destructive_state, require_unchanged_environment_set,
+        environment_remove_human_preview, environment_remove_preview, inactive_resources,
+        lock_unchanged_environment, remote_cleanup_credential, remove_component_selection,
+        remove_environment, require_stopped_destructive_state, require_unchanged_environment_set,
         require_unchanged_remove_state,
     };
     use crate::commands::CommandError;
@@ -1717,6 +1757,57 @@ mod tests {
         assert!(remote_cleanup_credential(None, false).unwrap().is_none());
         assert!(remote_cleanup_credential(None, true).is_err());
         assert!(remote_cleanup_credential(Some(&credential), false).is_err());
+    }
+
+    #[test]
+    fn project_remove_preview_is_structured_for_human_review() {
+        let ownership = OwnershipProof {
+            owner_id: Id::new("project-1").unwrap(),
+            resource_id: Id::new("spacesuit-project-1-a1b2c3").unwrap(),
+            provider_id: Id::new("docker").unwrap(),
+            creation_nonce: Id::new("nonce-1").unwrap(),
+            receipt_digest: Digest::of_text("container"),
+        };
+        let state = EnvironmentStateRecord::new(
+            Id::new("project-1").unwrap(),
+            Id::new("environment-1").unwrap(),
+            LifecycleState::Ready,
+            Some(Digest::of_text("plan")),
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            vec![ResourceObservation {
+                resource_kind: Id::new("primary-container").unwrap(),
+                recorded_ownership: ownership.clone(),
+                observed_ownership: Some(ownership),
+                durability: DurabilityDecision::new(
+                    DurabilityScope::Compute,
+                    DurabilityDisposition::Replaceable,
+                    true,
+                )
+                .unwrap(),
+                activity: ResourceActivity::Active,
+                retained_dependency: false,
+                estimated_bytes: None,
+            }],
+            "2026-09-02T00:00:00Z",
+        )
+        .unwrap();
+        let components = [RemoveComponent::Compute].into_iter().collect();
+        let preview = environment_remove_preview(&state, &components).unwrap();
+
+        assert_eq!(
+            environment_remove_human_preview(
+                &state,
+                &EnvironmentInstanceId::default(),
+                &components,
+                &preview,
+                0,
+            ),
+            "Remove Spacesuit environment\n\n  Project: project-1\n  Session: default\n  Components: compute\n  Resources to remove:\n    - Container: spacesuit-project-1-a1b2c3\n  Resources retained: 0\n  Shared services: retained"
+        );
     }
 
     #[test]

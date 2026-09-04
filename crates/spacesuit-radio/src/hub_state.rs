@@ -2734,7 +2734,6 @@ fn completed_lifecycle_is_locally_revalidated(state: &HubState, job: &HubLifecyc
     job.result.is_some()
         && !job.controller_outcome_unknown
         && !job.blocks_environment_registration()
-        && state.environment_ready(&job.environment_id)
         && state
             .environments
             .get(&job.environment_id)
@@ -4081,6 +4080,39 @@ mod tests {
                 .unwrap()
                 .presentation_pending()
         );
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+    }
+
+    #[test]
+    fn completed_restart_history_does_not_block_a_later_local_removal_fence() {
+        let mut state = lifecycle_state();
+        let job = lifecycle_job(HubLifecycleAction::Restart);
+        state.accept_lifecycle_job(job.clone()).unwrap();
+        state
+            .record_lifecycle_controller_cycle(&job.job_id)
+            .unwrap();
+        let durable = state.lifecycle_job(&job.job_id).unwrap().clone();
+        state
+            .apply_lifecycle_receipt(
+                &job.job_id,
+                controller_receipt(&durable, RuntimeControllerOutcome::Restarted, 2, 2),
+            )
+            .unwrap();
+        state.complete_lifecycle_recovery(&job.job_id).unwrap();
+        state
+            .record_lifecycle_delivery_attempt(&job.job_id, true)
+            .unwrap();
+        state
+            .complete_lifecycle_delivery(&job.job_id, id("lifecycle-restart-message"))
+            .unwrap();
+
+        assert!(state.environment_ready(&job.environment_id));
+        assert!(
+            state
+                .mark_environment_unavailable(&id("p1"), &job.environment_id, 2)
+                .unwrap()
+        );
+        assert!(!state.environment_ready(&job.environment_id));
         assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
     }
 
