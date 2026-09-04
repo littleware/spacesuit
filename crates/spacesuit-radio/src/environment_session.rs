@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use spacesuit_agent_session::{
     AgentSessionIdentity, Digest as SessionDigest, Identifier, Operation, ResponseOutcome,
-    SessionClient, SessionError, SessionErrorCode, decode_strict_json,
+    SessionClient, SessionError, SessionErrorCode, SessionReply, decode_strict_json,
 };
 use spacesuit_core::configuration::Digest;
 
@@ -53,22 +53,36 @@ impl<R: Read, W: Write> EnvironmentSession<R, W> {
         self.client.connection_generation()
     }
 
+    fn request(
+        &mut self,
+        operation: Operation,
+        metadata: Option<Value>,
+        body: &[u8],
+    ) -> Result<SessionReply, RadioError> {
+        if self.client.replay_capacity_exhausted() {
+            // Retire locally before dispatch. The Hub's existing transport
+            // recovery reconnects and reconciles without replaying this request.
+            return Err(RadioError::new(
+                RadioErrorCode::DriverSession,
+                true,
+                "environment session needs to reconnect before continuing",
+            ));
+        }
+        self.client
+            .request(operation, metadata, body)
+            .map_err(map_session_error)
+    }
+
     pub fn send_app_server(&mut self, value: &Value) -> Result<(), RadioError> {
         let body = serde_json::to_vec(value).map_err(|_| {
             session_contract("app-server request could not be encoded as strict JSON")
         })?;
-        let reply = self
-            .client
-            .request(Operation::AppServerSend, None, &body)
-            .map_err(map_session_error)?;
+        let reply = self.request(Operation::AppServerSend, None, &body)?;
         require_empty_success(reply.outcome, &reply.body, reply.metadata.as_ref())
     }
 
     pub fn poll_app_server(&mut self) -> Result<EnvironmentAppServerPoll, RadioError> {
-        let reply = self
-            .client
-            .request(Operation::AppServerPoll, None, &[])
-            .map_err(map_session_error)?;
+        let reply = self.request(Operation::AppServerPoll, None, &[])?;
         match reply.outcome {
             ResponseOutcome::Succeeded if reply.metadata.is_none() => {
                 decode_strict_json(&reply.body)
@@ -110,18 +124,15 @@ impl<R: Read, W: Write> EnvironmentSession<R, W> {
             .as_str()
             .parse::<SessionDigest>()
             .map_err(map_session_error)?;
-        let reply = self
-            .client
-            .request(
-                Operation::StageAttachment,
-                Some(json!({
-                    "attachmentId": attachment_id,
-                    "length": expected_length,
-                    "fileDigest": session_digest,
-                })),
-                &bytes,
-            )
-            .map_err(map_session_error)?;
+        let reply = self.request(
+            Operation::StageAttachment,
+            Some(json!({
+                "attachmentId": attachment_id,
+                "length": expected_length,
+                "fileDigest": session_digest,
+            })),
+            &bytes,
+        )?;
         let expected_path = derived_environment_path(INBOX_ROOT, "attachment", &attachment_id);
         require_path_success(reply.outcome, &reply.body, reply.metadata, &expected_path)?;
         Ok(expected_path)
@@ -129,27 +140,21 @@ impl<R: Read, W: Write> EnvironmentSession<R, W> {
 
     pub fn remove_attachment(&mut self, owned_id: &str) -> Result<(), RadioError> {
         let attachment_id = derived_identifier("attachment", owned_id)?;
-        let reply = self
-            .client
-            .request(
-                Operation::RemoveAttachment,
-                Some(json!({"attachmentId": attachment_id})),
-                &[],
-            )
-            .map_err(map_session_error)?;
+        let reply = self.request(
+            Operation::RemoveAttachment,
+            Some(json!({"attachmentId": attachment_id})),
+            &[],
+        )?;
         require_empty_success(reply.outcome, &reply.body, reply.metadata.as_ref())
     }
 
     pub fn prepare_result_drop(&mut self, owned_id: &str) -> Result<String, RadioError> {
         let result_drop_id = derived_identifier("result", owned_id)?;
-        let reply = self
-            .client
-            .request(
-                Operation::PrepareResultDrop,
-                Some(json!({"resultDropId": result_drop_id})),
-                &[],
-            )
-            .map_err(map_session_error)?;
+        let reply = self.request(
+            Operation::PrepareResultDrop,
+            Some(json!({"resultDropId": result_drop_id})),
+            &[],
+        )?;
         let expected_path = derived_environment_path(OUTBOX_ROOT, "result", &result_drop_id);
         require_path_success(reply.outcome, &reply.body, reply.metadata, &expected_path)?;
         Ok(expected_path)
@@ -160,14 +165,11 @@ impl<R: Read, W: Write> EnvironmentSession<R, W> {
         owned_id: &str,
     ) -> Result<Vec<CollectedResultFile>, RadioError> {
         let result_drop_id = derived_identifier("result", owned_id)?;
-        let reply = self
-            .client
-            .request(
-                Operation::CollectResultFiles,
-                Some(json!({"resultDropId": result_drop_id})),
-                &[],
-            )
-            .map_err(map_session_error)?;
+        let reply = self.request(
+            Operation::CollectResultFiles,
+            Some(json!({"resultDropId": result_drop_id})),
+            &[],
+        )?;
         if reply.outcome != ResponseOutcome::Succeeded {
             return Err(session_contract(
                 "environment session returned an inconsistent result collection",
@@ -183,14 +185,11 @@ impl<R: Read, W: Write> EnvironmentSession<R, W> {
 
     pub fn remove_result_drop(&mut self, owned_id: &str) -> Result<(), RadioError> {
         let result_drop_id = derived_identifier("result", owned_id)?;
-        let reply = self
-            .client
-            .request(
-                Operation::RemoveResultDrop,
-                Some(json!({"resultDropId": result_drop_id})),
-                &[],
-            )
-            .map_err(map_session_error)?;
+        let reply = self.request(
+            Operation::RemoveResultDrop,
+            Some(json!({"resultDropId": result_drop_id})),
+            &[],
+        )?;
         require_empty_success(reply.outcome, &reply.body, reply.metadata.as_ref())
     }
 }
@@ -472,6 +471,71 @@ mod tests {
         assert_eq!(sent["method"], "initialize");
         let poll: SessionRequest = reader.read_header().unwrap().unwrap();
         assert_eq!(poll.operation, Operation::AppServerPoll);
+    }
+
+    #[test]
+    fn replay_capacity_retirement_precedes_dispatch_and_allows_fresh_session() {
+        // TC-CON-ENVIRONMENT-002: rotate the transport without replaying a command.
+        let capacity = spacesuit_agent_session::REPLAY_RESPONSE_COUNT_MAX;
+        for generation in [9, 10] {
+            let mut inbound = frame(
+                json!({
+                    "kind":"session-accepted", "contractVersion":"1.0.0",
+                    "identity":identity(), "connectionGeneration":generation,
+                }),
+                &[],
+                0,
+            );
+            for index in 1..=capacity {
+                inbound.extend(frame(
+                    json!({
+                        "kind":"session-response", "requestId":format!("request-{index}"),
+                        "outcome":"idle", "bodyLength":0,
+                    }),
+                    &[],
+                    spacesuit_agent_session::RESPONSE_BODY_MAX,
+                ));
+            }
+            let mut session =
+                EnvironmentSession::connect(Cursor::new(inbound), Vec::new(), identity()).unwrap();
+            assert_eq!(session.connection_generation(), generation);
+            for _ in 0..capacity {
+                assert!(matches!(
+                    session.poll_app_server().unwrap(),
+                    EnvironmentAppServerPoll::Idle
+                ));
+            }
+            let error = session
+                .send_app_server(&json!({
+                    "id":1, "method":"turn/start",
+                    "params":{"threadId":"codex-thread-retained", "input":[
+                        {"type":"text", "text":"Continue the retained thread"},
+                    ]},
+                }))
+                .unwrap_err();
+            assert_eq!(error.code, crate::RadioErrorCode::DriverSession);
+            assert!(error.retryable);
+            let (_, outbound) = session.client.into_parts();
+            let mut reader = FrameReader::new(Cursor::new(outbound));
+            let _: SessionHello = reader.read_header().unwrap().unwrap();
+            for _ in 0..capacity {
+                let request: SessionRequest = reader.read_header().unwrap().unwrap();
+                assert_eq!(request.operation, Operation::AppServerPoll);
+                assert_eq!(request.body_length, 0);
+            }
+            assert!(reader.read_header::<SessionRequest>().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn endpoint_limit_failures_remain_nonretryable() {
+        let error = super::map_session_error(spacesuit_agent_session::SessionError::new(
+            spacesuit_agent_session::SessionErrorCode::Limit,
+            false,
+            "bound exceeded",
+        ));
+        assert_eq!(error.code, crate::RadioErrorCode::DriverSession);
+        assert!(!error.retryable);
     }
 
     #[test]
