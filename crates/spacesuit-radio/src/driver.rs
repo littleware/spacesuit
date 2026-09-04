@@ -870,6 +870,16 @@ impl NativeCodexDriver {
     }
 
     #[cfg(any(unix, test))]
+    pub(crate) fn abandon_remote_pairing(&mut self) -> Option<&'static str> {
+        let pending = self.remote_pairing_pending();
+        self.remote_pairing = None;
+        self.remote_pairing_result = None;
+        pending.then_some(
+            "Remote pairing was interrupted before private delivery could be confirmed. Request @Spacesuit /remote pair again for a fresh code.",
+        )
+    }
+
+    #[cfg(any(unix, test))]
     pub(crate) fn take_remote_pairing(&mut self) -> Option<Result<RemotePairing, RadioError>> {
         if self
             .remote_pairing
@@ -4541,6 +4551,7 @@ mod tests {
     struct FakeState {
         inbound: VecDeque<Value>,
         outbound: Vec<Value>,
+        closed: bool,
     }
 
     struct FakeWire(Arc<Mutex<FakeState>>);
@@ -4552,13 +4563,13 @@ mod tests {
         }
 
         fn poll(&mut self) -> Result<WirePoll, RadioError> {
-            Ok(self
-                .0
-                .lock()
-                .unwrap()
-                .inbound
-                .pop_front()
-                .map_or(WirePoll::Idle, WirePoll::Message))
+            let mut state = self.0.lock().unwrap();
+            let empty = if state.closed {
+                WirePoll::Closed
+            } else {
+                WirePoll::Idle
+            };
+            Ok(state.inbound.pop_front().map_or(empty, WirePoll::Message))
         }
     }
 
@@ -4723,6 +4734,7 @@ mod tests {
         let state = Arc::new(Mutex::new(FakeState {
             inbound: inbound.into(),
             outbound: vec![],
+            closed: false,
         }));
         let wire = Box::new(FakeWire(Arc::clone(&state)));
         let driver = NativeCodexDriver::with_wire(
@@ -4778,6 +4790,37 @@ mod tests {
         assert!(driver.take_remote_pairing().unwrap().is_err());
         assert!(driver.take_remote_pairing().is_none());
         assert_eq!(state.lock().unwrap().outbound.len(), 2);
+    }
+
+    #[test]
+    fn remote_pairing_disconnect_retains_one_sanitized_failure_without_replay() {
+        // TC-ACC-RADIO-003: interrupted pairing is visible without retaining its code.
+        for code_received in [false, true] {
+            let (mut driver, state, _) = driver(vec![]);
+            driver.start_remote_pairing().unwrap();
+            if code_received {
+                let expiry = jiff::Timestamp::now().as_second() + 60;
+                state.lock().unwrap().inbound.extend([
+                    json!({"id":"spacesuit-radio-1","result":{}}),
+                    json!({"id":"spacesuit-radio-2","result":{"manualPairingCode":"PRIVATE-CODE","environmentId":"env_remote","expiresAt":expiry}}),
+                ]);
+                driver.poll_event().unwrap();
+                driver.poll_event().unwrap();
+            }
+            state.lock().unwrap().closed = true;
+            assert_eq!(
+                driver.poll_event().unwrap_err().code,
+                RadioErrorCode::DriverSession
+            );
+            let sent = state.lock().unwrap().outbound.len();
+            let notice = driver.abandon_remote_pairing().unwrap();
+            assert!(notice.contains("Request @Spacesuit /remote pair again"));
+            assert!(!notice.contains("PRIVATE-CODE"));
+            assert!(!driver.remote_pairing_pending());
+            assert!(driver.take_remote_pairing().is_none());
+            assert!(driver.abandon_remote_pairing().is_none());
+            assert_eq!(state.lock().unwrap().outbound.len(), sent);
+        }
     }
 
     #[test]

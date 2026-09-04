@@ -1293,6 +1293,20 @@ fn remote_pair_binding(
 }
 
 #[cfg(unix)]
+fn remote_pair_binding_is_current(state: &HubState, binding: &RadioBinding) -> bool {
+    let candidate = ProviderRouteCandidate {
+        provider: binding.provider.clone(),
+        owner_user_id: binding.owner_user_id.clone(),
+        conversation_id: binding.conversation_id.clone(),
+        provider_thread_id: binding.provider_thread_id.clone(),
+        is_new_root: false,
+    };
+    authorize_hub_slack_project(state, &candidate)
+        .and_then(|project| remote_pair_binding(state, &project, &candidate))
+        .is_ok_and(|current| current == *binding)
+}
+
+#[cfg(unix)]
 pub fn select_hub_slack_binding(
     state: &mut HubState,
     store: &HubStateStore,
@@ -3147,7 +3161,17 @@ impl HubLiveSlack {
                 .expect("collected Hub service remains present")
                 .step_with_store(&mut runtime.state, &runtime.store, observed_at.clone());
             if let Err(error) = result {
-                self.services.remove(&service_id);
+                let pairing_notice = self.services.remove(&service_id).and_then(|mut service| {
+                    service
+                        .service
+                        .controller_mut()
+                        .driver_mut()
+                        .abandon_remote_pairing()
+                });
+                // Check before recovery may fence the failed environment unavailable.
+                // The failure notice contains neither a code nor upstream error text.
+                let pairing_notice = pairing_notice
+                    .filter(|_| remote_pair_binding_is_current(&runtime.state, &binding));
                 if schedule_or_fence_failed_service(
                     runtime,
                     &mut self.retry_after,
@@ -3159,6 +3183,9 @@ impl HubLiveSlack {
                         &runtime.state,
                         &binding.target.environment_id,
                     );
+                }
+                if let Some(notice) = pairing_notice {
+                    self.router.post_remote_pair_notice(&binding, notice)?;
                 }
                 continue;
             }
@@ -3175,17 +3202,7 @@ impl HubLiveSlack {
             {
                 // Validate the route again after asynchronous enrollment. Route
                 // replacement drops the pending driver; revoked users get no code.
-                let candidate = ProviderRouteCandidate {
-                    provider: binding.provider.clone(),
-                    owner_user_id: binding.owner_user_id.clone(),
-                    conversation_id: binding.conversation_id.clone(),
-                    provider_thread_id: binding.provider_thread_id.clone(),
-                    is_new_root: false,
-                };
-                let valid = authorize_hub_slack_project(&runtime.state, &candidate)
-                    .and_then(|project| remote_pair_binding(&runtime.state, &project, &candidate))
-                    .is_ok_and(|current| current == binding);
-                if valid {
+                if remote_pair_binding_is_current(&runtime.state, &binding) {
                     let project_name = runtime
                         .state
                         .project(&binding.target.project_id)
@@ -11280,6 +11297,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(binding.target.environment_id.as_str(), "environment-1");
+        // Pairing completion and interrupted-delivery notices recheck the exact owner route.
+        assert!(remote_pair_binding_is_current(&state, &binding));
+        let mut revoked = serde_json::to_value(&state).unwrap();
+        revoked["projects"][project.project_id.as_str()]["authorizedPrincipals"] =
+            serde_json::json!(["replacement-owner"]);
+        let revoked: HubState = serde_json::from_value(revoked).unwrap();
+        assert!(!remote_pair_binding_is_current(&revoked, &binding));
+        let mut stale = binding.clone();
+        stale.target.app_server_process_generation += 1;
+        assert!(!remote_pair_binding_is_current(&state, &stale));
         assert_eq!(
             binding.codex_thread_ref.as_ref().unwrap().as_str(),
             "codex-thread-pair"
@@ -11321,6 +11348,7 @@ mod tests {
             .set_environment_ready(&project.project_id, &binding.target.environment_id, false)
             .unwrap();
         assert!(remote_pair_binding(&state, &project, &owner).is_err());
+        assert!(!remote_pair_binding_is_current(&state, &binding));
         let receipt_id = RadioId::new("1712345.000002").unwrap();
         let digest = Digest::of_text("remote pairing request");
         assert!(
