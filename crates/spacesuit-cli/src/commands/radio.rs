@@ -587,6 +587,15 @@ fn require_accepted_action(
             result: Some(HubAdminResult::Accepted { action }),
             error: None,
         } if action == expected_action => Ok(()),
+        HubAdminResponse {
+            ok: false,
+            result: None,
+            error: Some(error),
+        } => Err(HostControlError::backend_rejected(format!(
+            "Radio Hub rejected {expected_action} ({}): {}",
+            error.code, error.message
+        ))
+        .into()),
         _ => Err(HostControlError::backend_failure(false).into()),
     }
 }
@@ -901,6 +910,27 @@ pub(crate) fn reconcile_environment_before_local_stop(
             .into());
         }
         Ok(observation)
+    })
+}
+
+/// Observe only the Runtime Controller before an ownership-proven full
+/// removal. Hub route cleanup occurs after the local resources are gone, so an
+/// unavailable Hub cannot prevent an authority-reducing local delete.
+pub(crate) fn reconcile_controller_before_local_removal(
+    project_id: &Id,
+    environment_id: &Id,
+    controller_registration: &runtime::DockerRuntimeControllerRegistration,
+) -> Result<ControllerEnvironmentObservation, CommandError> {
+    let system = radio_system()?;
+    reconcile_registered_controller(controller_registration, || {
+        let transport = controller_reconciliation_transport(&system)?;
+        observe_controller_registration(&system, transport, project_id, environment_id)
+    })
+    .map(|observation| {
+        observation.unwrap_or(ControllerEnvironmentObservation {
+            capability: None,
+            receipt: None,
+        })
     })
 }
 
@@ -2106,7 +2136,7 @@ mod tests {
         RetainedRadioRouteExpectation, decode_environment_route_response,
         enabled_controller_reconciliation_transport, environment_credential_ref, hub_is_busy,
         next_lifecycle_profile, reconcile_recorded_project_controls,
-        reconcile_registered_controller, removal_active_credential,
+        reconcile_registered_controller, removal_active_credential, require_accepted_action,
         required_reconciliation_transport, retained_radio_credential, retry_hub_quiescence,
         retry_reconciliation, route_for_registration, route_registration_retry_fence,
         validate_controller_registration_response, validate_controller_unregistration_response,
@@ -2137,6 +2167,29 @@ mod tests {
         .unwrap();
         assert!(store.lock_environment_set().is_ok());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejected_hub_action_preserves_the_bounded_provider_diagnostic() {
+        let error = require_accepted_action(
+            HubAdminResponse {
+                ok: false,
+                result: None,
+                error: Some(HubAdminFailure {
+                    code: "RAD_INTEGRITY".to_owned(),
+                    message: "Hub state is inconsistent".to_owned(),
+                }),
+            },
+            "mark-environment-unavailable",
+        )
+        .unwrap_err();
+
+        assert!(matches!(
+            error,
+            CommandError::HostControl(error)
+                if error.message
+                    == "Radio Hub rejected mark-environment-unavailable (RAD_INTEGRITY): Hub state is inconsistent"
+        ));
     }
 
     #[test]

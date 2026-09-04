@@ -238,6 +238,21 @@ pub(super) fn stop_environment(
     store: &OperationsStore,
     state: &mut EnvironmentStateRecord,
 ) -> Result<DockerOperationRecord, CommandError> {
+    stop_environment_with_control_plane(store, state, true)
+}
+
+pub(super) fn stop_environment_for_removal(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+) -> Result<DockerOperationRecord, CommandError> {
+    stop_environment_with_control_plane(store, state, false)
+}
+
+fn stop_environment_with_control_plane(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+    fence_hub_route: bool,
+) -> Result<DockerOperationRecord, CommandError> {
     if !matches!(
         state.lifecycle,
         LifecycleState::Ready | LifecycleState::Stopped
@@ -251,14 +266,22 @@ pub(super) fn stop_environment(
     if record.resources().private_control_ingress.is_some()
         && record.radio_credential_ref().is_some()
     {
-        let observation = radio::reconcile_environment_before_local_stop(
-            &state.project_id,
-            &state.environment_id,
-            record.plan_fingerprint(),
-            record.environment_generation(),
-            record.app_server_process_generation(),
-            record.runtime_controller_registration(),
-        )?;
+        let observation = if fence_hub_route {
+            radio::reconcile_environment_before_local_stop(
+                &state.project_id,
+                &state.environment_id,
+                record.plan_fingerprint(),
+                record.environment_generation(),
+                record.app_server_process_generation(),
+                record.runtime_controller_registration(),
+            )?
+        } else {
+            radio::reconcile_controller_before_local_removal(
+                &state.project_id,
+                &state.environment_id,
+                record.runtime_controller_registration(),
+            )?
+        };
         if observation.capability.is_some() || observation.receipt.is_some() {
             crate::commands::runtime::reconcile_docker_operation_controller_state(
                 store,
