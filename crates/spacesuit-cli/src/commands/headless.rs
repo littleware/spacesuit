@@ -13,6 +13,7 @@ use spacesuit_core::{
         PreparedHeadlessInvocation,
     },
     host_control::{HostControlError, Id},
+    operations::EnvironmentSetGuard,
     process::{
         CancellationToken, NativeProcessTermination, SupervisedTermination, SupervisionLimits,
         supervise_child,
@@ -26,7 +27,7 @@ use crate::commands::{
     foundation::{
         ProjectOverrideArguments, SessionArguments, ensure_network_controller, prepare_project,
     },
-    runtime,
+    radio, runtime,
 };
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 30 * 60;
@@ -166,7 +167,10 @@ impl CodexCommand {
                 CodexAction::Update => {
                     let mut active =
                         activate_project(&project_root, &overrides, &environment_instance)?;
-                    let result = active.update_codex_runtime_explicit()?;
+                    let result = {
+                        let _environment_set = active.lock_unchanged_environment()?;
+                        active.update_codex_runtime_explicit()?
+                    };
                     serde_json::to_writer(std::io::stdout().lock(), &result).map_err(|_| {
                         HostControlError::invalid("Codex update result could not be rendered")
                     })?;
@@ -192,7 +196,10 @@ impl CodexCommand {
         };
         let request = self.normalize(stdin)?;
         let mut active = activate_project(&project_root, &overrides, &environment_instance)?;
-        let runtime = active.activate_codex_runtime()?;
+        let runtime = {
+            let _environment_set = active.lock_unchanged_environment()?;
+            active.activate_codex_runtime()?
+        };
         let started_at = jiff::Timestamp::now().to_string();
         let run_digest = spacesuit_core::configuration::Digest::of_json(&serde_json::json!({
             "environment": active.resources().environment_id,
@@ -398,12 +405,14 @@ fn activate_project(
             runtime: controller.runtime().clone(),
         })));
     }
+    let private_control_ingress =
+        radio::private_control_ingress_for_activation(prepared.configuration.radio_enabled())?;
     runtime::activate_persistent_for_project_instance_with_configuration(
         &prepared.canonical_root,
         prepared.configuration,
         environment_instance,
         false,
-        None,
+        private_control_ingress,
     )
     .map(|active| ActivatedProject::Direct(Box::new(active)))
 }
@@ -420,6 +429,15 @@ struct ControlledProject {
 }
 
 impl ActivatedProject {
+    fn lock_unchanged_environment(
+        &self,
+    ) -> Result<Option<EnvironmentSetGuard>, crate::commands::CommandError> {
+        match self {
+            Self::Direct(active) => active.lock_unchanged_environment().map(Some),
+            Self::Controlled(_) => Ok(None),
+        }
+    }
+
     fn resources(&self) -> &DockerResourceSet {
         match self {
             Self::Direct(active) => &active.resources,
@@ -458,7 +476,7 @@ impl ActivatedProject {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{cell::Cell, path::Path};
 
     use clap::Parser;
 
@@ -602,6 +620,32 @@ mod tests {
 
         let exec = exec(&["spacesuit", "exec", "--session", "review-b", "--", "pwd"]);
         assert_eq!(exec.session.selected().as_str(), "review-b");
+    }
+
+    #[test]
+    fn named_session_exec_activation_preserves_radio_private_control_ingress() {
+        let command = exec(&[
+            "spacesuit",
+            "exec",
+            "--session",
+            "review-radio",
+            "--",
+            "pwd",
+        ]);
+        let ensured = Cell::new(false);
+        let ingress = crate::commands::radio::private_control_ingress_with(true, || {
+            ensured.set(true);
+            Ok(())
+        })
+        .unwrap()
+        .expect("Radio activation has a private control route");
+
+        assert_eq!(command.session.selected().as_str(), "review-radio");
+        assert!(ensured.get());
+        assert_eq!(
+            ingress,
+            spacesuit_core::network_control::PrivateControlIngress::radio_hub_ssh().unwrap()
+        );
     }
 
     #[test]

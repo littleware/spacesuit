@@ -271,6 +271,14 @@ impl RuntimeControllerStore {
     }
 
     pub fn save(&self, state: &DurableControllerState) -> Result<(), HostControlError> {
+        self.save_with_directory_sync(state, sync_directory)
+    }
+
+    fn save_with_directory_sync(
+        &self,
+        state: &DurableControllerState,
+        sync: impl FnOnce(&Path) -> Result<(), HostControlError>,
+    ) -> Result<(), HostControlError> {
         state.validate()?;
         let bytes = serde_json::to_vec(state)
             .map_err(|_| HostControlError::invalid("runtime-controller state cannot serialize"))?;
@@ -302,7 +310,7 @@ impl RuntimeControllerStore {
                 &error,
             ));
         }
-        sync_directory(&self.root);
+        sync(&self.root)?;
         if backup.exists() {
             fs::remove_file(&backup).map_err(|error| {
                 HostControlError::io("runtime-controller backup cleanup", &error)
@@ -621,6 +629,9 @@ fn recover_replace(path: &Path) -> Result<(), HostControlError> {
             })?;
         }
         if backup.exists() {
+            sync_directory(path.parent().ok_or_else(|| {
+                HostControlError::invalid("runtime-controller state has no parent")
+            })?)?;
             fs::remove_file(&backup).map_err(|error| {
                 HostControlError::io("runtime-controller stale backup cleanup", &error)
             })?;
@@ -628,6 +639,11 @@ fn recover_replace(path: &Path) -> Result<(), HostControlError> {
     } else if backup.exists() {
         fs::rename(&backup, path)
             .map_err(|error| HostControlError::io("runtime-controller state recovery", &error))?;
+        sync_directory(
+            path.parent().ok_or_else(|| {
+                HostControlError::invalid("runtime-controller state has no parent")
+            })?,
+        )?;
         if stage.exists() {
             fs::remove_file(&stage).map_err(|error| {
                 HostControlError::io("runtime-controller orphan stage cleanup", &error)
@@ -657,8 +673,60 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), HostControlError> {
         .map_err(|error| HostControlError::io("runtime-controller state write", &error))
 }
 
-fn sync_directory(path: &Path) {
-    if let Ok(directory) = File::open(path) {
-        let _ = directory.sync_all();
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> Result<(), HostControlError> {
+    File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| HostControlError::io("runtime-controller directory sync", &error))
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> Result<(), HostControlError> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
+
+    #[test]
+    fn failed_directory_sync_retains_the_previous_controller_snapshot() {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-controller-state-sync-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let runtime_id = Id::new("runtime-1").unwrap();
+        let quota = RuntimeControllerQuota {
+            max_environments: 2,
+            max_running_environments: 2,
+        };
+        let (store, state) =
+            RuntimeControllerStore::open(&root, runtime_id.clone(), quota).unwrap();
+        store.save(&state).unwrap();
+
+        assert!(
+            store
+                .save_with_directory_sync(&state, |_| {
+                    Err(HostControlError::backend_failure(false))
+                })
+                .is_err()
+        );
+        let state_path = root.join("controller-state.json");
+        let backup = state_path.with_extension("json.previous");
+        assert!(state_path.is_file());
+        assert!(backup.is_file());
+
+        fs::remove_file(&state_path).unwrap();
+        drop(store);
+        let (reopened, recovered) = RuntimeControllerStore::open(&root, runtime_id, quota).unwrap();
+        assert_eq!(recovered, state);
+        drop(reopened);
+        fs::remove_dir_all(root).unwrap();
     }
 }

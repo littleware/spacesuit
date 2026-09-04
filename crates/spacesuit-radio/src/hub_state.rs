@@ -155,7 +155,6 @@ pub struct HubThreadRoute {
     pub route_generation: u64,
     pub thread_generation: u64,
     pub radio_fence: RadioFence,
-    #[serde(default)]
     pub lifecycle: ThreadLifecycle,
 }
 
@@ -254,6 +253,13 @@ pub struct HubLifecycleJob {
 
 impl HubLifecycleJob {
     #[must_use]
+    fn blocks_environment_registration(&self) -> bool {
+        self.result.is_none()
+            || self.recovery_pending()
+            || (self.controller_outcome_unknown && !self.presentation_terminal())
+    }
+
+    #[must_use]
     pub fn recovery_pending(&self) -> bool {
         matches!(
             &self.result,
@@ -337,14 +343,25 @@ fn lifecycle_capability_revision(job: &HubLifecycleJob) -> Result<Digest, RadioE
         environment_generation: job.expected_environment_generation,
         app_server_process_generation: job.expected_app_server_process_generation,
         running: job.controller_capability_running,
+        restart_supported: false,
     };
-    let value = serde_json::to_value(capability).map_err(|_| {
-        error(
-            RadioErrorCode::Integrity,
-            "lifecycle capability cannot be encoded",
-        )
-    })?;
-    Digest::of_json(&value).map_err(|_| {
+    runtime_controller_capability_revision(&capability)
+}
+
+pub(crate) fn runtime_controller_capability_revision(
+    capability: &RuntimeControllerEnvironmentCapability,
+) -> Result<Digest, RadioError> {
+    Digest::of_json(&serde_json::json!({
+        "runtimeId": &capability.runtime_id,
+        "projectId": &capability.project_id,
+        "environmentId": &capability.environment_id,
+        "profileId": &capability.profile_id,
+        "profileGeneration": capability.profile_generation,
+        "environmentGeneration": capability.environment_generation,
+        "appServerProcessGeneration": capability.app_server_process_generation,
+        "running": capability.running,
+    }))
+    .map_err(|_| {
         error(
             RadioErrorCode::Integrity,
             "lifecycle capability cannot be canonicalized",
@@ -368,16 +385,14 @@ pub struct HubState {
     mode: HubRadioMode,
     providers: BTreeMap<RadioId, HubProviderRegistration>,
     projects: BTreeMap<RadioId, HubProjectRoute>,
-    #[serde(default)]
     lifecycle_profiles: BTreeMap<RadioId, HubLifecycleProfile>,
     environments: BTreeMap<RadioId, HubEnvironmentRoute>,
-    #[serde(default)]
     unavailable_environments: BTreeSet<RadioId>,
+    cleanup_pending_environments: BTreeSet<RadioId>,
     threads: BTreeMap<RadioId, HubThreadRoute>,
     attachments: BTreeMap<RadioId, HubProviderAttachment>,
     event_dedup: VecDeque<EventReceipt>,
     outbox: BTreeMap<RadioId, HubOutboxMetadata>,
-    #[serde(default)]
     lifecycle_jobs: VecDeque<HubLifecycleJob>,
 }
 
@@ -398,6 +413,7 @@ impl HubState {
             lifecycle_profiles: BTreeMap::new(),
             environments: BTreeMap::new(),
             unavailable_environments: BTreeSet::new(),
+            cleanup_pending_environments: BTreeSet::new(),
             threads: BTreeMap::new(),
             attachments: BTreeMap::new(),
             event_dedup: VecDeque::new(),
@@ -655,7 +671,26 @@ impl HubState {
         route: HubEnvironmentRoute,
     ) -> Result<(), RadioError> {
         let mut next = self.clone();
-        next.bind_environment_in_place(expected, route, None)?;
+        let exact_revalidation = next.environments.get(&route.environment_id) == Some(&route);
+        if exact_revalidation {
+            if expected != Some(route.route_generation)
+                || next
+                    .cleanup_pending_environments
+                    .contains(&route.environment_id)
+                || next.lifecycle_jobs.iter().any(|job| {
+                    job.environment_id == route.environment_id
+                        && job.blocks_environment_registration()
+                })
+            {
+                return Err(error(
+                    RadioErrorCode::Conflict,
+                    "environment route recovery is incomplete or stale",
+                ));
+            }
+            next.unavailable_environments.remove(&route.environment_id);
+        } else {
+            next.bind_environment_in_place(expected, route, None)?;
+        }
         next.validate()?;
         *self = next;
         Ok(())
@@ -698,12 +733,18 @@ impl HubState {
             }
             if self.lifecycle_jobs.iter().any(|job| {
                 job.environment_id == key
-                    && !job.presentation_terminal()
+                    && job.blocks_environment_registration()
                     && lifecycle_owner != Some(&job.job_id)
             }) {
                 return Err(error(
                     RadioErrorCode::Conflict,
                     "environment route recovery is incomplete",
+                ));
+            }
+            if self.cleanup_pending_environments.contains(&key) {
+                return Err(error(
+                    RadioErrorCode::Conflict,
+                    "environment cleanup is incomplete",
                 ));
             }
             if expected != Some(old.route_generation)
@@ -1187,11 +1228,197 @@ impl HubState {
             .get(environment_id)
             .filter(|environment| &environment.project_id == project_id)
             .ok_or_else(|| error(RadioErrorCode::Binding, "environment route is missing"))?;
+        if ready && self.cleanup_pending_environments.contains(environment_id) {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "environment cleanup is incomplete",
+            ));
+        }
         Ok(if ready {
             self.unavailable_environments.remove(environment_id)
         } else {
             self.unavailable_environments.insert(environment_id.clone())
         })
+    }
+
+    /// Fence one exact environment route after its local runtime stops. Exact
+    /// retries are idempotent; a moved route cannot be fenced by stale work.
+    /// An admitted lifecycle operation must finish first.
+    pub fn mark_environment_unavailable(
+        &mut self,
+        project_id: &RadioId,
+        environment_id: &RadioId,
+        expected_route_generation: u64,
+    ) -> Result<bool, RadioError> {
+        let route = self
+            .environments
+            .get(environment_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "environment route is missing"))?;
+        if expected_route_generation == 0
+            || &route.project_id != project_id
+            || route.route_generation != expected_route_generation
+        {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "environment route is stale",
+            ));
+        }
+        if self.lifecycle_jobs.iter().any(|job| {
+            &job.environment_id == environment_id
+                && (job.result.is_none() || job.recovery_pending())
+        }) {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "environment lifecycle work is still active",
+            ));
+        }
+        if self.unavailable_environments.contains(environment_id) {
+            return Ok(false);
+        }
+
+        let mut next = self.clone();
+        next.unavailable_environments.insert(environment_id.clone());
+        next.validate()?;
+        *self = next;
+        Ok(true)
+    }
+
+    #[must_use]
+    pub fn environment_cleanup_pending(&self, environment_id: &RadioId) -> bool {
+        self.cleanup_pending_environments.contains(environment_id)
+    }
+
+    /// Durably fence one exact unavailable route before its Hub-owned physical
+    /// artifacts are removed. The retained route and attachment records make
+    /// every crash-boundary retry exact and idempotent.
+    pub fn begin_environment_cleanup(
+        &mut self,
+        project_id: &RadioId,
+        environment_id: &RadioId,
+        expected_route_generation: u64,
+        expected_credential_ref: &RadioId,
+    ) -> Result<bool, RadioError> {
+        let route = self
+            .environments
+            .get(environment_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "environment route is missing"))?;
+        if expected_route_generation == 0
+            || &route.project_id != project_id
+            || route.route_generation != expected_route_generation
+            || &route.session.credential_ref != expected_credential_ref
+            || !self.unavailable_environments.contains(environment_id)
+        {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "environment cleanup fence is stale",
+            ));
+        }
+        if self.lifecycle_jobs.iter().any(|job| {
+            &job.environment_id == environment_id
+                && (job.result.is_none() || job.recovery_pending())
+        }) {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "environment lifecycle work is still active",
+            ));
+        }
+        if self.cleanup_pending_environments.contains(environment_id) {
+            return Ok(false);
+        }
+
+        let mut next = self.clone();
+        next.cleanup_pending_environments
+            .insert(environment_id.clone());
+        next.validate()?;
+        *self = next;
+        Ok(true)
+    }
+
+    /// Remove one exact environment route and every Hub record owned only by
+    /// that environment. Provider and project registrations, notification
+    /// policy, and project-channel event deduplication remain installed.
+    ///
+    /// A missing route is an absence-fenced cleanup of any retained lifecycle
+    /// metadata and returns `None`. A present route requires its exact
+    /// generation and returns the Hub-owned SSH credential reference.
+    pub fn unregister_environment(
+        &mut self,
+        project_id: &RadioId,
+        environment_id: &RadioId,
+        expected_route_generation: Option<u64>,
+        expected_credential_ref: &RadioId,
+    ) -> Result<Option<RadioId>, RadioError> {
+        if expected_route_generation == Some(0) {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "environment route is stale",
+            ));
+        }
+        let credential_ref = match self.environments.get(environment_id) {
+            Some(route) => {
+                if &route.project_id != project_id
+                    || expected_route_generation != Some(route.route_generation)
+                    || &route.session.credential_ref != expected_credential_ref
+                    || !self.cleanup_pending_environments.contains(environment_id)
+                {
+                    return Err(error(
+                        RadioErrorCode::Conflict,
+                        "environment route is stale",
+                    ));
+                }
+                Some(route.session.credential_ref.clone())
+            }
+            None => {
+                let retained_profile = self.lifecycle_profiles.get(environment_id);
+                if retained_profile.is_some_and(|profile| {
+                    &profile.project_id != project_id
+                        || &profile.environment_credential_ref != expected_credential_ref
+                }) {
+                    return Err(error(
+                        RadioErrorCode::Conflict,
+                        "environment lifecycle profile is stale or belongs to another project",
+                    ));
+                }
+                None
+            }
+        };
+        if self.environments.iter().any(|(id, route)| {
+            id != environment_id && &route.session.credential_ref == expected_credential_ref
+        }) || self.lifecycle_profiles.iter().any(|(id, profile)| {
+            id != environment_id && &profile.environment_credential_ref == expected_credential_ref
+        }) {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "environment credential is still owned by another environment",
+            ));
+        }
+        let attachment_ids = self
+            .attachments
+            .values()
+            .filter(|attachment| &attachment.environment_id == environment_id)
+            .map(|attachment| attachment.provider_attachment_id.clone())
+            .collect::<BTreeSet<_>>();
+        let mut next = self.clone();
+        if let Some(project) = next.projects.get_mut(project_id)
+            && project.default_environment_id.as_ref() == Some(environment_id)
+        {
+            project.default_environment_id = None;
+        }
+        next.lifecycle_profiles.remove(environment_id);
+        next.unavailable_environments.remove(environment_id);
+        next.cleanup_pending_environments.remove(environment_id);
+        next.outbox
+            .retain(|_, item| !attachment_ids.contains(&item.provider_attachment_id));
+        next.attachments
+            .retain(|_, attachment| &attachment.environment_id != environment_id);
+        next.threads
+            .retain(|_, thread| &thread.environment_id != environment_id);
+        next.lifecycle_jobs
+            .retain(|job| &job.environment_id != environment_id);
+        next.environments.remove(environment_id);
+        next.validate()?;
+        *self = next;
+        Ok(credential_ref)
     }
 
     #[must_use]
@@ -1427,6 +1654,45 @@ impl HubState {
             self.unavailable_environments.insert(environment_id);
         }
         Ok(cycles)
+    }
+
+    /// Close new work for one exact lifecycle target before waiting for its
+    /// already-admitted driver work to finish. This is a durable pre-dispatch
+    /// fence: no Controller cycle has started and an exact retry is idempotent.
+    pub fn fence_lifecycle_environment(&mut self, job_id: &RadioId) -> Result<(), RadioError> {
+        let job = self
+            .lifecycle_job(job_id)
+            .cloned()
+            .ok_or_else(|| error(RadioErrorCode::Binding, "lifecycle job is missing"))?;
+        if job.result.is_some()
+            || job.controller_outcome_unknown
+            || job.controller_cycles >= MAX_HUB_LIFECYCLE_CYCLES
+            || !latest_lifecycle_job_is(self, &job)
+            || self
+                .environments
+                .get(&job.environment_id)
+                .is_none_or(|route| {
+                    route.project_id != job.project_id
+                        || route.environment_generation != job.expected_environment_generation
+                        || route.app_server_process_generation
+                            != job.expected_app_server_process_generation
+                })
+        {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "lifecycle environment fence is stale",
+            ));
+        }
+        if self.unavailable_environments.contains(&job.environment_id) {
+            return Ok(());
+        }
+
+        let mut next = self.clone();
+        next.unavailable_environments
+            .insert(job.environment_id.clone());
+        next.validate()?;
+        *self = next;
+        Ok(())
     }
 
     /// Reopen an unchanged route between bounded retries only after exact
@@ -1963,6 +2229,9 @@ impl HubState {
                 || route.environment_generation != job.expected_environment_generation
                 || route.app_server_process_generation != job.expected_app_server_process_generation
         }) || job.profile_generation == 0
+            || self
+                .cleanup_pending_environments
+                .contains(&job.environment_id)
             || job.expected_environment_generation == 0
             || job.expected_app_server_process_generation == 0
             || self.environment_ready(&job.environment_id) != job.controller_capability_running
@@ -2082,6 +2351,7 @@ impl HubState {
             || self.lifecycle_profiles.len() > MAX_ENVIRONMENTS
             || self.environments.len() > MAX_ENVIRONMENTS
             || self.unavailable_environments.len() > self.environments.len()
+            || self.cleanup_pending_environments.len() > self.unavailable_environments.len()
             || self.threads.len() > MAX_THREADS
             || self.attachments.len() > MAX_ATTACHMENTS
             || self.event_dedup.len() > MAX_HUB_EVENT_DEDUP
@@ -2140,6 +2410,10 @@ impl HubState {
                 .unavailable_environments
                 .iter()
                 .any(|id| !self.environments.contains_key(id))
+            || self
+                .cleanup_pending_environments
+                .iter()
+                .any(|id| !self.unavailable_environments.contains(id))
             || self.threads.iter().any(|(id, route)| {
                 id != &route.codex_thread_id
                     || route.route_generation == 0
@@ -2331,6 +2605,9 @@ fn lifecycle_availability_matches(state: &HubState, job: &HubLifecycleJob) -> bo
     if !latest_lifecycle_job_is(state, job) {
         return true;
     }
+    if completed_lifecycle_is_locally_revalidated(state, job) {
+        return true;
+    }
     if terminal_unknown_lifecycle_is_superseded(state, job) {
         return state.environments.contains_key(&job.environment_id)
             && !state.unavailable_environments.contains(&job.environment_id);
@@ -2340,7 +2617,9 @@ fn lifecycle_availability_matches(state: &HubState, job: &HubLifecycleJob) -> bo
     let expected_availability =
         environment_exists && unavailable != job.controller_capability_running;
     match &job.result {
-        None if !job.controller_outcome_unknown => expected_availability,
+        None if !job.controller_outcome_unknown => {
+            expected_availability || lifecycle_waits_for_quiescence(state, job)
+        }
         None => !environment_exists || unavailable,
         Some(HubLifecycleResult::Controller {
             receipt,
@@ -2359,6 +2638,14 @@ fn lifecycle_availability_matches(state: &HubState, job: &HubLifecycleJob) -> bo
         Some(HubLifecycleResult::ClientFailure { .. }) => expected_availability,
         _ => !environment_exists || unavailable,
     }
+}
+
+fn lifecycle_waits_for_quiescence(state: &HubState, job: &HubLifecycleJob) -> bool {
+    job.result.is_none()
+        && !job.controller_outcome_unknown
+        && job.controller_cycles < MAX_HUB_LIFECYCLE_CYCLES
+        && state.environments.contains_key(&job.environment_id)
+        && state.unavailable_environments.contains(&job.environment_id)
 }
 
 fn lifecycle_job_matches(state: &HubState, job: &HubLifecycleJob) -> bool {
@@ -2415,6 +2702,9 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
     if !latest_lifecycle_job_is(state, job) {
         return true;
     }
+    if completed_lifecycle_is_locally_revalidated(state, job) {
+        return true;
+    }
     if terminal_unknown_lifecycle_is_superseded(state, job) {
         return true;
     }
@@ -2438,6 +2728,22 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
                 && route.app_server_process_generation == job.expected_app_server_process_generation
         }
     }
+}
+
+fn completed_lifecycle_is_locally_revalidated(state: &HubState, job: &HubLifecycleJob) -> bool {
+    job.result.is_some()
+        && !job.controller_outcome_unknown
+        && !job.blocks_environment_registration()
+        && state.environment_ready(&job.environment_id)
+        && state
+            .environments
+            .get(&job.environment_id)
+            .filter(|route| route.project_id == job.project_id)
+            .is_some_and(|route| {
+                route.environment_generation >= job.expected_environment_generation
+                    && route.app_server_process_generation
+                        >= job.expected_app_server_process_generation
+            })
 }
 
 fn terminal_unknown_lifecycle_is_superseded(state: &HubState, job: &HubLifecycleJob) -> bool {
@@ -3076,7 +3382,7 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_acceptance_remains_ready_until_the_controller_cycle_begins() {
+    fn lifecycle_quiescence_fence_precedes_the_controller_cycle() {
         let mut state = lifecycle_state();
         assert!(
             state
@@ -3087,8 +3393,20 @@ mod tests {
         assert!(HubState::restore(&state.bytes().unwrap()).is_ok());
 
         state
+            .fence_lifecycle_environment(&id("lifecycle-job-1"))
+            .unwrap();
+        let fenced = state.lifecycle_job(&id("lifecycle-job-1")).unwrap();
+        assert_eq!(fenced.controller_cycles, 0);
+        assert!(!fenced.controller_outcome_unknown);
+        assert!(!state.environment_ready(&id("environment-p1")));
+        assert!(HubState::restore(&state.bytes().unwrap()).is_ok());
+
+        state
             .record_lifecycle_controller_cycle(&id("lifecycle-job-1"))
             .unwrap();
+        let dispatched = state.lifecycle_job(&id("lifecycle-job-1")).unwrap();
+        assert_eq!(dispatched.controller_cycles, 1);
+        assert!(dispatched.controller_outcome_unknown);
         assert!(!state.environment_ready(&id("environment-p1")));
 
         let mut crossed: serde_json::Value =
@@ -3414,6 +3732,38 @@ mod tests {
     }
 
     #[test]
+    fn delivered_stop_allows_a_restart_from_the_stopped_capability() {
+        let mut state = lifecycle_state();
+        let stop = lifecycle_job(HubLifecycleAction::Stop);
+        state.accept_lifecycle_job(stop.clone()).unwrap();
+        state
+            .record_lifecycle_controller_cycle(&stop.job_id)
+            .unwrap();
+        let durable = state.lifecycle_job(&stop.job_id).unwrap().clone();
+        state
+            .apply_lifecycle_receipt(
+                &stop.job_id,
+                controller_receipt(&durable, RuntimeControllerOutcome::StoppedRetained, 1, 1),
+            )
+            .unwrap();
+        state
+            .record_lifecycle_delivery_attempt(&stop.job_id, true)
+            .unwrap();
+        state
+            .complete_lifecycle_delivery(&stop.job_id, id("lifecycle-stop-message"))
+            .unwrap();
+
+        let mut restart = lifecycle_job(HubLifecycleAction::Restart);
+        restart.job_id = id("lifecycle-job-restart-after-stop");
+        restart.provider_thread_id = id("provider-thread-restart-after-stop");
+        restart.content_digest = Digest::of_text("restart-after-stop");
+        restart.controller_capability_running = false;
+        restart.controller_capability_revision = lifecycle_capability_revision(&restart).unwrap();
+
+        assert!(state.accept_lifecycle_job(restart).unwrap());
+    }
+
+    #[test]
     fn busy_stop_rejection_atomically_reopens_the_unmodified_environment() {
         let mut state = lifecycle_state();
         let job = lifecycle_job(HubLifecycleAction::Stop);
@@ -3634,6 +3984,382 @@ mod tests {
             .bind_environment(Some(1), environment("p1", "environment-p1", 2))
             .unwrap();
         assert!(state.environment_ready(&id("environment-p1")));
+    }
+
+    #[test]
+    fn exact_local_registration_revalidates_without_advancing_route_fences() {
+        let mut state = populated();
+        let route = state.environment(&id("environment-p1")).unwrap().clone();
+        state
+            .mark_environment_unavailable(&id("p1"), &id("environment-p1"), 1)
+            .unwrap();
+        let threads = state.threads.clone();
+        let attachments = state.attachments.clone();
+
+        state.bind_environment(Some(1), route.clone()).unwrap();
+        assert!(state.environment_ready(&id("environment-p1")));
+        assert_eq!(state.environment(&id("environment-p1")), Some(&route));
+        assert_eq!(state.threads, threads);
+        assert_eq!(state.attachments, attachments);
+
+        let unchanged = state.clone();
+        state.bind_environment(Some(1), route).unwrap();
+        assert_eq!(state, unchanged);
+    }
+
+    #[test]
+    fn cleanup_pending_environment_cannot_be_rebound() {
+        let mut state = lifecycle_state();
+        let route = state.environment(&id("environment-p1")).unwrap().clone();
+        state
+            .mark_environment_unavailable(&id("p1"), &id("environment-p1"), 1)
+            .unwrap();
+        state
+            .begin_environment_cleanup(
+                &id("p1"),
+                &id("environment-p1"),
+                1,
+                &id("credential-environment-p1"),
+            )
+            .unwrap();
+        let fenced = state.clone();
+
+        assert_eq!(
+            state.bind_environment(Some(1), route).unwrap_err().code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(
+            state
+                .bind_environment(Some(1), environment("p1", "environment-p1", 2))
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        let mut job = lifecycle_job(HubLifecycleAction::Restart);
+        job.controller_capability_running = false;
+        job.controller_capability_revision = lifecycle_capability_revision(&job).unwrap();
+        assert_eq!(
+            state.accept_lifecycle_job(job).unwrap_err().code,
+            RadioErrorCode::Authority
+        );
+        assert_eq!(state, fenced);
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+    }
+
+    #[test]
+    fn completed_stop_does_not_wait_for_slack_before_local_revalidation() {
+        let mut state = lifecycle_state();
+        let route = state.environment(&id("environment-p1")).unwrap().clone();
+        let job = lifecycle_job(HubLifecycleAction::Stop);
+        state.accept_lifecycle_job(job.clone()).unwrap();
+        state
+            .record_lifecycle_controller_cycle(&job.job_id)
+            .unwrap();
+        let receipt = controller_receipt(
+            state.lifecycle_job(&job.job_id).unwrap(),
+            RuntimeControllerOutcome::StoppedRetained,
+            1,
+            1,
+        );
+        state.apply_lifecycle_receipt(&job.job_id, receipt).unwrap();
+        assert!(
+            state
+                .lifecycle_job(&job.job_id)
+                .unwrap()
+                .presentation_pending()
+        );
+        assert!(!state.environment_ready(&route.environment_id));
+
+        state
+            .bind_environment(Some(route.route_generation), route.clone())
+            .unwrap();
+
+        assert!(state.environment_ready(&route.environment_id));
+        assert!(
+            state
+                .lifecycle_job(&job.job_id)
+                .unwrap()
+                .presentation_pending()
+        );
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+    }
+
+    #[test]
+    fn environment_unavailable_transition_is_idempotent_generation_fenced_and_isolated() {
+        let mut state = populated();
+        let before = state.clone();
+        assert_eq!(
+            state
+                .mark_environment_unavailable(&id("p1"), &id("environment-p1"), 2)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(state, before);
+        assert_eq!(
+            state
+                .mark_environment_unavailable(&id("p2"), &id("environment-p1"), 1)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(state, before);
+
+        assert!(
+            state
+                .mark_environment_unavailable(&id("p1"), &id("environment-p1"), 1)
+                .unwrap()
+        );
+        assert!(
+            !state
+                .mark_environment_unavailable(&id("p1"), &id("environment-p1"), 1)
+                .unwrap()
+        );
+        assert!(!state.environment_ready(&id("environment-p1")));
+        assert!(state.environment_ready(&id("environment-p2")));
+
+        state
+            .bind_environment(Some(1), environment("p1", "environment-p1", 2))
+            .unwrap();
+        assert!(state.environment_ready(&id("environment-p1")));
+    }
+
+    #[test]
+    fn environment_unregister_cascades_only_environment_owned_state() {
+        let mut state = populated();
+        state
+            .register_lifecycle_profile(None, lifecycle_profile("p1", 1))
+            .unwrap();
+        state
+            .register_lifecycle_profile(None, lifecycle_profile("p2", 1))
+            .unwrap();
+
+        let p1_job = lifecycle_job(HubLifecycleAction::Stop);
+        state.accept_lifecycle_job(p1_job.clone()).unwrap();
+        let mut p2_job = p1_job.clone();
+        p2_job.job_id = id("lifecycle-job-2");
+        p2_job.project_id = id("p2");
+        p2_job.provider_thread_id = id("provider-thread-a2");
+        p2_job.content_digest = Digest::of_text("stop-p2");
+        p2_job.environment_id = id("environment-p2");
+        p2_job.profile_id = id("profile-p2-environment-p2");
+        p2_job.controller_capability_revision = lifecycle_capability_revision(&p2_job).unwrap();
+        state.accept_lifecycle_job(p2_job.clone()).unwrap();
+
+        for (presentation_id, attachment_id) in [("out-p1", "a1"), ("out-p2", "a2")] {
+            state
+                .queue_outbound(HubOutboxMetadata {
+                    presentation_id: id(presentation_id),
+                    provider_attachment_id: id(attachment_id),
+                    environment_route_generation: 1,
+                    thread_route_generation: 1,
+                    delivery_attempts: 0,
+                    delivery_unknown: false,
+                })
+                .unwrap();
+        }
+        for project_id in ["p1", "p2"] {
+            state
+                .remember_event(
+                    &id("provider-1"),
+                    &id(format!("channel-{project_id}")),
+                    id(format!("event-{project_id}")),
+                    Digest::of_text(project_id),
+                )
+                .unwrap();
+        }
+
+        let provider = state.provider(&id("provider-1")).unwrap().clone();
+        let p2_project = state.project(&id("p2")).unwrap().clone();
+        let p2_environment = state.environment(&id("environment-p2")).unwrap().clone();
+        let p2_profile = state
+            .lifecycle_profile(&id("p2"), &id("environment-p2"))
+            .unwrap()
+            .clone();
+        let event_dedup = state.event_dedup.clone();
+        let before_stale = state.clone();
+        assert_eq!(
+            state
+                .unregister_environment(
+                    &id("p2"),
+                    &id("environment-p1"),
+                    Some(1),
+                    &id("credential-environment-p1"),
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(state, before_stale);
+        assert_eq!(
+            state
+                .unregister_environment(
+                    &id("p1"),
+                    &id("environment-p1"),
+                    Some(2),
+                    &id("credential-environment-p1"),
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(state, before_stale);
+
+        state.fence_lifecycle_environment(&p1_job.job_id).unwrap();
+        state
+            .record_lifecycle_controller_cycle(&p1_job.job_id)
+            .unwrap();
+        let receipt = controller_receipt(
+            state.lifecycle_job(&p1_job.job_id).unwrap(),
+            RuntimeControllerOutcome::StoppedRetained,
+            1,
+            1,
+        );
+        state
+            .apply_lifecycle_receipt(&p1_job.job_id, receipt)
+            .unwrap();
+        state
+            .begin_environment_cleanup(
+                &id("p1"),
+                &id("environment-p1"),
+                1,
+                &id("credential-environment-p1"),
+            )
+            .unwrap();
+        assert_eq!(
+            state
+                .unregister_environment(
+                    &id("p1"),
+                    &id("environment-p1"),
+                    Some(1),
+                    &id("credential-environment-p1"),
+                )
+                .unwrap(),
+            Some(id("credential-environment-p1"))
+        );
+        assert_eq!(state.provider(&id("provider-1")), Some(&provider));
+        assert!(state.project(&id("p1")).is_some());
+        assert_eq!(
+            state.project(&id("p1")).unwrap().default_environment_id,
+            None
+        );
+        assert_eq!(state.project(&id("p2")), Some(&p2_project));
+        assert!(state.environment(&id("environment-p1")).is_none());
+        assert_eq!(
+            state.environment(&id("environment-p2")),
+            Some(&p2_environment)
+        );
+        assert!(
+            state
+                .lifecycle_profile(&id("p1"), &id("environment-p1"))
+                .is_none()
+        );
+        assert_eq!(
+            state.lifecycle_profile(&id("p2"), &id("environment-p2")),
+            Some(&p2_profile)
+        );
+        assert!(
+            state
+                .thread_routes()
+                .all(|thread| thread.environment_id == id("environment-p2"))
+        );
+        assert!(state.provider_attachment(&id("a1")).is_none());
+        assert!(state.provider_attachment(&id("a2")).is_some());
+        assert!(!state.outbox.contains_key(&id("out-p1")));
+        assert!(state.outbox.contains_key(&id("out-p2")));
+        assert!(state.lifecycle_job(&id("lifecycle-job-1")).is_none());
+        assert_eq!(state.lifecycle_job(&id("lifecycle-job-2")), Some(&p2_job));
+        assert_eq!(state.event_dedup, event_dedup);
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+
+        let removed = state.clone();
+        assert_eq!(
+            state
+                .unregister_environment(
+                    &id("p1"),
+                    &id("environment-p1"),
+                    Some(1),
+                    &id("credential-environment-p1"),
+                )
+                .unwrap(),
+            None
+        );
+        assert_eq!(state, removed);
+
+        let retained_profile = lifecycle_profile("p1", 1);
+        state
+            .lifecycle_profiles
+            .insert(id("environment-p1"), retained_profile);
+        state.validate().unwrap();
+        let retained = state.clone();
+        assert_eq!(
+            state
+                .unregister_environment(
+                    &id("p1"),
+                    &id("environment-p1"),
+                    None,
+                    &id("credential-environment-p1-generation-2"),
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(state, retained);
+        assert_eq!(
+            state
+                .unregister_environment(
+                    &id("p1"),
+                    &id("environment-p1"),
+                    None,
+                    &id("credential-environment-p1"),
+                )
+                .unwrap(),
+            None
+        );
+        assert!(
+            state
+                .lifecycle_profile(&id("p1"), &id("environment-p1"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn absent_environment_cannot_remove_another_environments_credential() {
+        let mut state = populated();
+        state
+            .mark_environment_unavailable(&id("p1"), &id("environment-p1"), 1)
+            .unwrap();
+        state
+            .begin_environment_cleanup(
+                &id("p1"),
+                &id("environment-p1"),
+                1,
+                &id("credential-environment-p1"),
+            )
+            .unwrap();
+        state
+            .unregister_environment(
+                &id("p1"),
+                &id("environment-p1"),
+                Some(1),
+                &id("credential-environment-p1"),
+            )
+            .unwrap();
+        let before = state.clone();
+
+        assert_eq!(
+            state
+                .unregister_environment(
+                    &id("p1"),
+                    &id("environment-missing"),
+                    None,
+                    &id("credential-environment-p2"),
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(state, before);
     }
 
     #[test]
@@ -4118,9 +4844,12 @@ mod tests {
         let bytes = fs::read(path).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(bytes, canonical_json_bytes(&value).unwrap());
-        let mut prior = value.clone();
-        prior.as_object_mut().unwrap().remove("lifecycleProfiles");
-        assert!(HubState::restore(&serde_json::to_vec(&prior).unwrap()).is_ok());
+        let mut incomplete = value.clone();
+        incomplete
+            .as_object_mut()
+            .unwrap()
+            .remove("lifecycleProfiles");
+        assert!(HubState::restore(&serde_json::to_vec(&incomplete).unwrap()).is_err());
         assert_eq!(
             HubStateStore::open("relative").unwrap_err().code,
             RadioErrorCode::Storage

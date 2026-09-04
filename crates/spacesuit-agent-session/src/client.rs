@@ -42,7 +42,7 @@ impl<R: Read, W: Write> SessionClient<R, W> {
         let accepted: SessionAccepted = reader.read_header()?.ok_or_else(|| {
             SessionError::new(
                 SessionErrorCode::Frame,
-                false,
+                true,
                 "environment session closed before its handshake",
             )
         })?;
@@ -311,6 +311,15 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(error.code(), SessionErrorCode::Identity);
+    }
+
+    #[test]
+    fn connection_closed_before_handshake_can_be_retried() {
+        let error = SessionClient::connect(Cursor::new(Vec::<u8>::new()), Vec::new(), identity())
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), SessionErrorCode::Frame);
+        assert!(error.retryable());
     }
 
     #[test]

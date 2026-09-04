@@ -8,12 +8,13 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
-    io::{Read, Write},
+    io::{Cursor, Read, Write},
+    os::unix::net::UnixStream,
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError},
     },
     thread,
     time::{Duration, Instant},
@@ -27,10 +28,12 @@ use spacesuit_agent_session::{AgentSessionIdentity, Identifier, decode_strict_js
 #[cfg(unix)]
 use spacesuit_core::configuration::Digest;
 #[cfg(unix)]
+use spacesuit_core::host_control::Id as HostControlId;
+#[cfg(unix)]
 use spacesuit_core::runtime_control::{
     RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerCapabilitySnapshot,
-    RuntimeControllerEnvironmentCapability, RuntimeControllerOutcome, RuntimeControllerReceipt,
-    RuntimeControllerRequest,
+    RuntimeControllerEnvironmentCapability, RuntimeControllerErrorCode, RuntimeControllerOutcome,
+    RuntimeControllerReceipt, RuntimeControllerRequest,
 };
 #[cfg(unix)]
 use zeroize::{Zeroize, Zeroizing};
@@ -84,24 +87,46 @@ const MAX_ADMIN_RESPONSE_BYTES: usize = 16 * 1024;
 #[cfg(unix)]
 const ADMIN_IO_TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(unix)]
+const ADMIN_UNREGISTER_READ_TIMEOUT: Duration = Duration::from_secs(110);
+#[cfg(unix)]
 const APP_HOME_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 #[cfg(unix)]
-const RUNTIME_CONTROLLER_CAPABILITY_TTL: Duration = Duration::from_secs(10);
+const RUNTIME_CONTROLLER_CAPABILITY_TTL: Duration = Duration::from_secs(10 * 60);
+#[cfg(unix)]
+const ENVIRONMENT_SESSION_RECOVERY_WINDOW: Duration = Duration::from_secs(15);
 
 #[derive(Debug)]
 pub struct HubRuntimeError {
     code: &'static str,
     message: &'static str,
+    #[cfg(unix)]
+    fail_stop: bool,
 }
 
 impl HubRuntimeError {
     const fn new(code: &'static str, message: &'static str) -> Self {
-        Self { code, message }
+        Self {
+            code,
+            message,
+            #[cfg(unix)]
+            fail_stop: false,
+        }
+    }
+
+    #[cfg(unix)]
+    const fn fail_stop(mut self) -> Self {
+        self.fail_stop = true;
+        self
     }
 
     #[must_use]
     pub const fn code(&self) -> &'static str {
         self.code
+    }
+
+    #[cfg(unix)]
+    const fn requires_fail_stop(&self) -> bool {
+        self.fail_stop
     }
 }
 
@@ -251,6 +276,7 @@ enum AdminAction {
     Shutdown,
     InstallSlackCredentials,
     EnsureEnvironmentCredential,
+    RetireEnvironmentCredential,
     InstallEnvironmentKnownHost,
     GetEnvironment,
     GetLifecycleProfile,
@@ -261,6 +287,8 @@ enum AdminAction {
     DetachProjectChannel,
     RegisterEnvironment,
     SetDefaultEnvironment,
+    MarkEnvironmentUnavailable,
+    UnregisterEnvironment,
 }
 
 #[cfg(unix)]
@@ -274,6 +302,7 @@ impl AdminAction {
             "shutdown" => Ok(Self::Shutdown),
             "install-slack-credentials" => Ok(Self::InstallSlackCredentials),
             "ensure-environment-credential" => Ok(Self::EnsureEnvironmentCredential),
+            "retire-environment-credential" => Ok(Self::RetireEnvironmentCredential),
             "install-environment-known-host" => Ok(Self::InstallEnvironmentKnownHost),
             "get-environment" => Ok(Self::GetEnvironment),
             "get-lifecycle-profile" => Ok(Self::GetLifecycleProfile),
@@ -284,6 +313,8 @@ impl AdminAction {
             "detach-project-channel" => Ok(Self::DetachProjectChannel),
             "register-environment" => Ok(Self::RegisterEnvironment),
             "set-default-environment" => Ok(Self::SetDefaultEnvironment),
+            "mark-environment-unavailable" => Ok(Self::MarkEnvironmentUnavailable),
+            "unregister-environment" => Ok(Self::UnregisterEnvironment),
             _ => Err(HubRuntimeError::new(
                 "HUB_ACTION",
                 "Hub admin action is not supported",
@@ -300,6 +331,7 @@ impl AdminAction {
             Self::Shutdown => "shutdown",
             Self::InstallSlackCredentials => "install-slack-credentials",
             Self::EnsureEnvironmentCredential => "ensure-environment-credential",
+            Self::RetireEnvironmentCredential => "retire-environment-credential",
             Self::InstallEnvironmentKnownHost => "install-environment-known-host",
             Self::GetEnvironment => "get-environment",
             Self::GetLifecycleProfile => "get-lifecycle-profile",
@@ -310,6 +342,8 @@ impl AdminAction {
             Self::DetachProjectChannel => "detach-project-channel",
             Self::RegisterEnvironment => "register-environment",
             Self::SetDefaultEnvironment => "set-default-environment",
+            Self::MarkEnvironmentUnavailable => "mark-environment-unavailable",
+            Self::UnregisterEnvironment => "unregister-environment",
         }
     }
 
@@ -318,6 +352,7 @@ impl AdminAction {
             self,
             Self::InstallSlackCredentials
                 | Self::EnsureEnvironmentCredential
+                | Self::RetireEnvironmentCredential
                 | Self::InstallEnvironmentKnownHost
                 | Self::GetEnvironment
                 | Self::GetLifecycleProfile
@@ -328,13 +363,19 @@ impl AdminAction {
                 | Self::DetachProjectChannel
                 | Self::RegisterEnvironment
                 | Self::SetDefaultEnvironment
+                | Self::MarkEnvironmentUnavailable
+                | Self::UnregisterEnvironment
         )
     }
 
     const fn reconfigures_live_runtime(self) -> bool {
         !matches!(
             self,
-            Self::Status | Self::Shutdown | Self::GetEnvironment | Self::GetLifecycleProfile
+            Self::Status
+                | Self::Shutdown
+                | Self::GetEnvironment
+                | Self::GetLifecycleProfile
+                | Self::RetireEnvironmentCredential
         )
     }
 }
@@ -395,6 +436,18 @@ struct EnvironmentCredentialBody {
 }
 
 #[cfg(unix)]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EnvironmentCredentialRetirementBody {
+    project_id: RadioId,
+    environment_id: RadioId,
+    expected_route_generation: u64,
+    expected_environment_generation: u64,
+    active_credential_ref: RadioId,
+    retired_credential_ref: RadioId,
+}
+
+#[cfg(unix)]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct EnvironmentIdBody {
@@ -447,6 +500,9 @@ pub enum HubSlackPumpStep {
     },
     Navigation {
         request: SlackMissionControlNavigation,
+    },
+    LifecycleCapabilityRequired {
+        profile: HubLifecycleProfile,
     },
     Lifecycle {
         project: HubProjectRoute,
@@ -525,14 +581,43 @@ impl HubSlackRouter {
         })
     }
 
+    /// Discard only queues that can no longer belong to the current committed
+    /// routes. Existing route ports and the shared Socket Mode connection stay
+    /// alive.
+    fn reconcile_attachment_routes(&self, eligible: &BTreeSet<RadioId>, reset: &BTreeSet<RadioId>) {
+        let mut shared = self.shared.borrow_mut();
+        shared.queues.retain(|attachment_id, queue| {
+            if !eligible.contains(attachment_id) {
+                return false;
+            }
+            if reset.contains(attachment_id) {
+                queue.clear();
+            }
+            true
+        });
+        shared
+            .claimed_routes
+            .retain(|attachment_id| eligible.contains(attachment_id));
+    }
+
+    fn discard_attachment_routes(&self, discarded: &BTreeSet<RadioId>) {
+        let mut shared = self.shared.borrow_mut();
+        shared
+            .queues
+            .retain(|attachment_id, _| !discarded.contains(attachment_id));
+        shared
+            .claimed_routes
+            .retain(|attachment_id| !discarded.contains(attachment_id));
+    }
+
     /// Authorize and normalize one provider delivery, then enqueue it only for
     /// the selected attachment controller. The selector must durably reserve a
     /// new root before returning its binding.
-    pub(crate) fn route_once(
+    fn route_once(
         &self,
         observed_at: RadioTimestamp,
         state: &mut HubState,
-        store: &HubStateStore,
+        store: &dyn HubStateAccess,
         services: &BTreeMap<RadioId, HubRadioService>,
         mission_control_correlations: &MissionControlCorrelationKey,
         runtime_controller_capability: Option<&RuntimeControllerCapabilitySnapshot>,
@@ -549,6 +634,7 @@ impl HubSlackRouter {
             }
             SlackRouteReceive::MissionControlLifecycleControl(request) => {
                 let delivery_id = request.delivery_id.clone();
+                let capability_required = runtime_controller_capability.is_none();
                 let choice = match authorize_mission_control_lifecycle_control(
                     state,
                     mission_control_correlations,
@@ -566,6 +652,16 @@ impl HubSlackRouter {
                     }
                     Err(error) => return Err(error),
                 };
+                if capability_required {
+                    let profile = state
+                        .active_lifecycle_profile(
+                            &choice.project.project_id,
+                            &choice.environment.environment_id,
+                        )
+                        .cloned()
+                        .expect("authorized lifecycle choice retains its exact profile");
+                    return Ok(HubSlackPumpStep::LifecycleCapabilityRequired { profile });
+                }
                 let action_label = match request.action {
                     HubLifecycleAction::Stop => "Stop",
                     HubLifecycleAction::Restart => "Restart",
@@ -796,7 +892,7 @@ impl HubSlackRouter {
             Err(error) => return Err(error),
             Ok(None) => {}
         }
-        let binding = match select_hub_slack_binding(state, store, routed.candidate()) {
+        let binding = match select_hub_slack_binding_with_store(state, store, routed.candidate()) {
             Ok(binding) => binding,
             Err(error) if !error.retryable => {
                 self.shared
@@ -1131,6 +1227,15 @@ fn authorize_hub_slack_project(
 pub fn select_hub_slack_binding(
     state: &mut HubState,
     store: &HubStateStore,
+    candidate: &ProviderRouteCandidate,
+) -> Result<RadioBinding, RadioError> {
+    select_hub_slack_binding_with_store(state, store, candidate)
+}
+
+#[cfg(unix)]
+fn select_hub_slack_binding_with_store(
+    state: &mut HubState,
+    store: &dyn HubStateAccess,
     candidate: &ProviderRouteCandidate,
 ) -> Result<RadioBinding, RadioError> {
     if !state.mode().enabled() {
@@ -1833,6 +1938,7 @@ impl ContentKeyStore for HubContentKeyStore {
 #[cfg(unix)]
 pub struct HubRadioService {
     provider_attachment_id: RadioId,
+    environment_route_generation: u64,
     service: RadioService<NativeCodexDriver, HubSlackRoutePort>,
 }
 
@@ -1849,6 +1955,15 @@ impl HubRadioService {
         store: &HubStateStore,
         observed_at: RadioTimestamp,
     ) -> Result<usize, RadioError> {
+        self.recover_with_store(state, store, observed_at)
+    }
+
+    fn recover_with_store(
+        &mut self,
+        state: &mut HubState,
+        store: &dyn HubStateAccess,
+        observed_at: RadioTimestamp,
+    ) -> Result<usize, RadioError> {
         self.sync_thread_binding(state, store)?;
         self.sync_thread_tombstone(state, store)?;
         let presentations = self.service.recover(observed_at)?;
@@ -1861,6 +1976,15 @@ impl HubRadioService {
         &mut self,
         state: &mut HubState,
         store: &HubStateStore,
+        observed_at: RadioTimestamp,
+    ) -> Result<RadioServiceStep, RadioError> {
+        self.step_with_store(state, store, observed_at)
+    }
+
+    fn step_with_store(
+        &mut self,
+        state: &mut HubState,
+        store: &dyn HubStateAccess,
         observed_at: RadioTimestamp,
     ) -> Result<RadioServiceStep, RadioError> {
         let provider_attachment_id = self.provider_attachment_id.clone();
@@ -1884,7 +2008,7 @@ impl HubRadioService {
     fn sync_thread_tombstone(
         &self,
         state: &mut HubState,
-        store: &HubStateStore,
+        store: &dyn HubStateAccess,
     ) -> Result<(), RadioError> {
         let core = self.service.controller().core();
         let lifecycle = core.thread_lifecycle();
@@ -2009,10 +2133,27 @@ impl HubRadioService {
             .is_quiescent_for_environment_restart()
     }
 
+    fn matches_committed_route(
+        &self,
+        state: &HubState,
+        expected: &RadioBinding,
+        notification_policy: ProjectNotificationPolicy,
+        owner_user_id: &RadioId,
+    ) -> bool {
+        state
+            .environment(&expected.target.environment_id)
+            .is_some_and(|environment| {
+                environment.route_generation == self.environment_route_generation
+            })
+            && self.service.controller().core().binding() == expected
+            && self.service.provider().notification_policy == notification_policy
+            && &self.service.provider().owner_user_id == owner_user_id
+    }
+
     fn sync_thread_binding(
         &self,
         state: &mut HubState,
-        store: &HubStateStore,
+        store: &dyn HubStateAccess,
     ) -> Result<(), RadioError> {
         let binding = self.service.controller().core().binding();
         finalize_hub_thread(
@@ -2028,7 +2169,7 @@ impl HubRadioService {
 #[cfg(unix)]
 fn finalize_hub_thread(
     state: &mut HubState,
-    store: &HubStateStore,
+    store: &dyn HubStateAccess,
     provider_attachment_id: &RadioId,
     binding: &RadioBinding,
     thread_generation: u64,
@@ -2322,6 +2463,7 @@ fn open_hub_radio_service_with_recovery(
     controller.set_enabled(state.mode().enabled())?;
     Ok(HubRadioService {
         provider_attachment_id: binding.binding_id,
+        environment_route_generation: environment.route_generation,
         service: RadioService::new(controller, provider),
     })
 }
@@ -2356,17 +2498,25 @@ enum RuntimeControllerWorkerResult {
 }
 
 #[cfg(unix)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RuntimeControllerWorkerSendError {
+    Full,
+    Disconnected,
+}
+
+#[cfg(unix)]
 struct RuntimeControllerWorker {
-    requests: SyncSender<RuntimeControllerWorkerRequest>,
+    requests: Option<SyncSender<RuntimeControllerWorkerRequest>>,
     results: Receiver<RuntimeControllerWorkerResult>,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 #[cfg(unix)]
 impl RuntimeControllerWorker {
     fn start(client: RuntimeControllerClient) -> Result<Self, RadioError> {
         let (request_sender, request_receiver) = mpsc::sync_channel(1);
-        let (result_sender, result_receiver) = mpsc::sync_channel(1);
-        thread::Builder::new()
+        let (result_sender, result_receiver) = mpsc::channel();
+        let worker = thread::Builder::new()
             .name("spacesuit-runtime-controller-client".to_owned())
             .spawn(move || {
                 while let Ok(request) = request_receiver.recv() {
@@ -2394,9 +2544,34 @@ impl RuntimeControllerWorker {
                 )
             })?;
         Ok(Self {
-            requests: request_sender,
+            requests: Some(request_sender),
             results: result_receiver,
+            worker: Some(worker),
         })
+    }
+
+    fn try_send(
+        &self,
+        request: RuntimeControllerWorkerRequest,
+    ) -> Result<(), RuntimeControllerWorkerSendError> {
+        self.requests
+            .as_ref()
+            .expect("live Runtime Controller worker retains its request channel")
+            .try_send(request)
+            .map_err(|error| match error {
+                TrySendError::Full(_) => RuntimeControllerWorkerSendError::Full,
+                TrySendError::Disconnected(_) => RuntimeControllerWorkerSendError::Disconnected,
+            })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for RuntimeControllerWorker {
+    fn drop(&mut self) {
+        self.requests.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -2471,6 +2646,7 @@ struct HubLiveSlack {
     runtime_controller: RuntimeControllerWorker,
     services: BTreeMap<RadioId, HubRadioService>,
     retry_after: BTreeMap<RadioId, Instant>,
+    retry_started_at: BTreeMap<RadioId, Instant>,
     lifecycle_retry_after: BTreeMap<RadioId, Instant>,
     runtime_controller_capability: Option<(RuntimeControllerCapabilitySnapshot, Instant)>,
     runtime_controller_probe_in_flight: bool,
@@ -2484,7 +2660,7 @@ struct HubLiveSlack {
 #[cfg(unix)]
 impl HubLiveSlack {
     fn open(runtime: &HubRuntime, config: &HubConfig) -> Result<Option<Self>, RadioError> {
-        if !runtime.state.mode().enabled() {
+        if !slack_connection_required(&runtime.state) {
             return Ok(None);
         }
         let mut providers = runtime
@@ -2524,6 +2700,7 @@ impl HubLiveSlack {
             runtime_controller,
             services: BTreeMap::new(),
             retry_after: BTreeMap::new(),
+            retry_started_at: BTreeMap::new(),
             lifecycle_retry_after: BTreeMap::new(),
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
@@ -2538,7 +2715,6 @@ impl HubLiveSlack {
     fn step(&mut self, runtime: &mut HubRuntime, config: &HubConfig) -> Result<(), RadioError> {
         let observed_at = current_radio_timestamp()?;
         self.drain_runtime_controller_results(runtime)?;
-        self.schedule_runtime_controller_capability_probe();
         self.drive_one_lifecycle(runtime, config, observed_at.clone())?;
         self.ensure_persisted_services(runtime, config);
         let runtime_controller_capability = self.fresh_runtime_controller_capability().cloned();
@@ -2559,6 +2735,7 @@ impl HubLiveSlack {
                     &request,
                 ) {
                     Ok(()) => {
+                        self.schedule_demanded_lifecycle_capability_probe(&runtime.state);
                         // Socket Mode delivery must be acknowledged before the
                         // replaceable Web API projection can block or rate-limit.
                         self.router.acknowledge(&request.delivery_id)?;
@@ -2624,6 +2801,7 @@ impl HubLiveSlack {
                     &observed_at,
                 ) {
                     Ok(next_view) => {
+                        self.schedule_demanded_lifecycle_capability_probe(&runtime.state);
                         self.router.acknowledge(&request.delivery_id)?;
                         self.mission_control_view = next_view;
                         let view = render_current_mission_control_view(
@@ -2656,9 +2834,16 @@ impl HubLiveSlack {
                     Err(error) => return Err(error),
                 }
             }
+            HubSlackPumpStep::LifecycleCapabilityRequired { profile } => {
+                self.schedule_runtime_controller_capability_probe(
+                    &runtime.state,
+                    None,
+                    Some(&profile),
+                );
+            }
             HubSlackPumpStep::Routed { binding }
             | HubSlackPumpStep::ControllerInteraction { binding } => {
-                self.ensure_service(runtime, config, binding);
+                self.ensure_service(runtime, config, binding, true);
             }
             HubSlackPumpStep::Resume { project, delivery } => {
                 let context = match hub_resume_context(&runtime.state, &project, &delivery) {
@@ -2699,7 +2884,7 @@ impl HubLiveSlack {
                         "Hub resume attachment permissions could not be restricted",
                     )
                 })?;
-                self.ensure_service(runtime, config, binding);
+                self.ensure_service(runtime, config, binding, true);
                 self.router.acknowledge(&delivery.delivery_id)?;
             }
             HubSlackPumpStep::Lifecycle { project, delivery } => {
@@ -2743,12 +2928,23 @@ impl HubLiveSlack {
                     )?;
                     return Ok(());
                 };
-                let capability = self
-                    .fresh_runtime_controller_capability()
-                    .and_then(|snapshot| {
-                        controller_capability_for_environment(snapshot, &environment, &profile)
-                    })
-                    .cloned();
+                let Some(capability_snapshot) = self.fresh_runtime_controller_capability() else {
+                    self.schedule_runtime_controller_capability_probe(
+                        &runtime.state,
+                        None,
+                        Some(&profile),
+                    );
+                    // Leave the Socket Mode delivery unacknowledged. Slack will
+                    // redeliver it after the bounded capability request, so a
+                    // stopped environment does not require idle Controller polling.
+                    return Ok(());
+                };
+                let capability = controller_capability_for_environment(
+                    capability_snapshot,
+                    &environment,
+                    &profile,
+                )
+                .cloned();
                 let Some(capability) = capability else {
                     self.reject_lifecycle_delivery(
                         &runtime.state,
@@ -2814,15 +3010,29 @@ impl HubLiveSlack {
 
         let service_ids = self.services.keys().cloned().collect::<Vec<_>>();
         for service_id in service_ids {
+            let Some(service) = self.services.get(&service_id) else {
+                continue;
+            };
+            let binding = service.service.controller().core().binding().clone();
             let result = self
                 .services
                 .get_mut(&service_id)
                 .expect("collected Hub service remains present")
-                .step(&mut runtime.state, &runtime.store, observed_at.clone());
+                .step_with_store(&mut runtime.state, &runtime.store, observed_at.clone());
             if let Err(error) = result {
                 self.services.remove(&service_id);
-                self.retry_after
-                    .insert(service_id, Instant::now() + live_retry_delay(&error));
+                if schedule_or_fence_failed_service(
+                    runtime,
+                    &mut self.retry_after,
+                    &mut self.retry_started_at,
+                    &binding,
+                    &error,
+                ) {
+                    self.suspend_environment_services(
+                        &runtime.state,
+                        &binding.target.environment_id,
+                    );
+                }
                 continue;
             }
             self.materialize_pending_fork(runtime, &service_id)?;
@@ -2838,7 +3048,15 @@ impl HubLiveSlack {
             .map(|(capability, _)| capability)
     }
 
-    fn schedule_runtime_controller_capability_probe(&mut self) {
+    fn schedule_runtime_controller_capability_probe(
+        &mut self,
+        state: &HubState,
+        lifecycle_job: Option<&HubLifecycleJob>,
+        demanded_profile: Option<&HubLifecycleProfile>,
+    ) {
+        if !runtime_controller_probe_is_authorized(state, lifecycle_job, demanded_profile) {
+            return;
+        }
         let now = Instant::now();
         if now < self.next_runtime_controller_health_check
             || self.runtime_controller_probe_in_flight
@@ -2849,15 +3067,24 @@ impl HubLiveSlack {
         self.next_runtime_controller_health_check = now + APP_HOME_REFRESH_INTERVAL;
         match self
             .runtime_controller
-            .requests
             .try_send(RuntimeControllerWorkerRequest::Capabilities)
         {
             Ok(()) => self.runtime_controller_probe_in_flight = true,
-            Err(TrySendError::Full(_)) => {}
-            Err(TrySendError::Disconnected(_)) => {
+            Err(RuntimeControllerWorkerSendError::Full) => {}
+            Err(RuntimeControllerWorkerSendError::Disconnected) => {
                 self.runtime_controller_capability = None;
             }
         }
+    }
+
+    fn schedule_demanded_lifecycle_capability_probe(&mut self, state: &HubState) {
+        if self.fresh_runtime_controller_capability().is_some() {
+            return;
+        }
+        let profile = state
+            .lifecycle_profiles()
+            .find(|profile| exact_lifecycle_profile_is_active(state, profile));
+        self.schedule_runtime_controller_capability_probe(state, None, profile);
     }
 
     fn drain_runtime_controller_results(
@@ -2907,6 +3134,10 @@ impl HubLiveSlack {
                             )?;
                         }
                     }
+                    // A lifecycle result can change whether an environment is
+                    // running and can advance its generations. Never issue the
+                    // next lifecycle control from the pre-mutation snapshot.
+                    self.runtime_controller_capability = None;
                     self.next_runtime_controller_health_check = Instant::now();
                 }
                 Err(TryRecvError::Empty) => return Ok(()),
@@ -2941,7 +3172,9 @@ impl HubLiveSlack {
         observed_at: &RadioTimestamp,
     ) -> Result<(), RadioError> {
         let now = Instant::now();
-        if now < self.next_app_home_refresh_check {
+        if now < self.next_app_home_refresh_check
+            || !app_home_refresh_is_requested(&runtime.state, self.last_app_home_revision.as_ref())
+        {
             return Ok(());
         }
         self.next_app_home_refresh_check = now + APP_HOME_REFRESH_INTERVAL;
@@ -3384,13 +3617,22 @@ impl HubLiveSlack {
         config: &HubConfig,
         job: &HubLifecycleJob,
     ) -> Result<(), RadioError> {
+        if !pending_lifecycle_controller_work_is_authorized(&runtime.state, job) {
+            return persist_lifecycle_result(
+                runtime,
+                job,
+                HubLifecycleResult::ClientFailure {
+                    failure: RuntimeControllerClientErrorCode::Rejected,
+                },
+            );
+        }
         if self.runtime_controller_job_in_flight.is_some()
             || self.runtime_controller_probe_in_flight
         {
             return Ok(());
         }
         let Some(capability_snapshot) = self.fresh_runtime_controller_capability().cloned() else {
-            self.schedule_runtime_controller_capability_probe();
+            self.schedule_runtime_controller_capability_probe(&runtime.state, Some(job), None);
             return Ok(());
         };
         let Some(capability) =
@@ -3438,56 +3680,70 @@ impl HubLiveSlack {
                 },
             );
         }
-        if !job.controller_outcome_unknown
-            && lifecycle_requires_quiescent_environment(job.action)
-            && runtime.state.environment(&job.environment_id).is_some()
-            && !self.environment_quiescent(
-                &runtime.state,
-                &config.state_root,
-                &job.environment_id,
-            )?
-        {
+        if !job.controller_outcome_unknown && job.controller_cycles >= MAX_HUB_LIFECYCLE_CYCLES {
             return persist_lifecycle_result(
                 runtime,
                 job,
                 HubLifecycleResult::ClientFailure {
-                    failure: RuntimeControllerClientErrorCode::Rejected,
+                    failure: RuntimeControllerClientErrorCode::Unavailable,
                 },
             );
         }
-        if job.controller_cycles >= MAX_HUB_LIFECYCLE_CYCLES {
-            return persist_lifecycle_result(
-                runtime,
-                job,
-                HubLifecycleResult::ClientFailure {
-                    failure: if job.controller_outcome_unknown {
-                        RuntimeControllerClientErrorCode::OutcomeUnknown
-                    } else {
-                        RuntimeControllerClientErrorCode::Unavailable
-                    },
-                },
-            );
+        let mut job = job.clone();
+        if !job.controller_outcome_unknown {
+            if lifecycle_requires_quiescent_environment(job.action)
+                && runtime.state.environment(&job.environment_id).is_some()
+            {
+                let mut next = runtime.state.clone();
+                next.fence_lifecycle_environment(&job.job_id)?;
+                if next != runtime.state {
+                    runtime.commit(next)?;
+                }
+                if !self.environment_quiescent(
+                    &runtime.state,
+                    &config.state_root,
+                    &job.environment_id,
+                )? {
+                    return Ok(());
+                }
+                self.suspend_environment_services(&runtime.state, &job.environment_id);
+            }
+            let mut next = runtime.state.clone();
+            next.record_lifecycle_controller_cycle(&job.job_id)?;
+            runtime.commit(next)?;
+            job = runtime
+                .state
+                .lifecycle_job(&job.job_id)
+                .cloned()
+                .ok_or_else(|| {
+                    radio_error(
+                        RadioErrorCode::Binding,
+                        false,
+                        "durably fenced lifecycle job disappeared",
+                    )
+                })?;
+        } else if lifecycle_requires_quiescent_environment(job.action) {
+            // A durably recorded Controller cycle is written only after the
+            // environment was quiescent, so recovery may replay its exact
+            // idempotency key without reopening the old route.
+            self.suspend_environment_services(&runtime.state, &job.environment_id);
         }
         let request = job.mutation_request()?;
-        let mut next = runtime.state.clone();
-        next.record_lifecycle_controller_cycle(&job.job_id)?;
-        runtime.commit(next)?;
-        self.suspend_environment_services(&runtime.state, &job.environment_id);
         let worker_request = RuntimeControllerWorkerRequest::Runtime {
             job_id: job.job_id.clone(),
             request,
         };
-        match self.runtime_controller.requests.try_send(worker_request) {
+        match self.runtime_controller.try_send(worker_request) {
             Ok(()) => {
                 self.runtime_controller_job_in_flight = Some(job.job_id.clone());
                 Ok(())
             }
-            Err(TrySendError::Full(_)) => {
-                self.reopen_lifecycle_after_local_dispatch_failure(runtime, job)
+            Err(RuntimeControllerWorkerSendError::Full) => {
+                self.reopen_lifecycle_after_local_dispatch_failure(runtime, &job)
             }
-            Err(TrySendError::Disconnected(_)) => {
+            Err(RuntimeControllerWorkerSendError::Disconnected) => {
                 self.runtime_controller_capability = None;
-                self.reopen_lifecycle_after_local_dispatch_failure(runtime, job)
+                self.reopen_lifecycle_after_local_dispatch_failure(runtime, &job)
             }
         }
     }
@@ -3602,7 +3858,7 @@ impl HubLiveSlack {
                 provider,
                 Some(observed_at),
             )?;
-            service.recover(&mut runtime.state, &runtime.store, observed_at.clone())?;
+            service.recover_with_store(&mut runtime.state, &runtime.store, observed_at.clone())?;
             recovered.push((attachment_id, service));
         }
 
@@ -3612,6 +3868,7 @@ impl HubLiveSlack {
         for (attachment_id, service) in recovered {
             self.services.insert(attachment_id.clone(), service);
             self.retry_after.remove(&attachment_id);
+            self.retry_started_at.remove(&attachment_id);
         }
         Ok(())
     }
@@ -3732,35 +3989,106 @@ impl HubLiveSlack {
             .provider_attachments()
             .filter(|attachment| &attachment.environment_id == environment_id)
             .map(|attachment| attachment.provider_attachment_id.clone())
-            .collect::<Vec<_>>();
-        for attachment_id in attachment_ids {
-            self.services.remove(&attachment_id);
-            self.retry_after.remove(&attachment_id);
+            .collect::<BTreeSet<_>>();
+        for attachment_id in &attachment_ids {
+            self.services.remove(attachment_id);
+            self.retry_after.remove(attachment_id);
+            self.retry_started_at.remove(attachment_id);
         }
+        self.router.discard_attachment_routes(&attachment_ids);
     }
 
-    fn ensure_persisted_services(&mut self, runtime: &mut HubRuntime, config: &HubConfig) {
-        let attachment = runtime
-            .state
+    /// Apply a committed route revision without replacing the installation's
+    /// shared Slack connection. Only services whose exact environment route is
+    /// no longer eligible or has moved are dropped.
+    fn reconcile_committed_routes(&mut self, state: &HubState) {
+        let eligible = state
             .provider_attachments()
             .filter(|attachment| {
                 attachment.provider_registration_id == self.provider_registration_id
             })
-            .find(|attachment| {
-                !self
+            .filter_map(|attachment| {
+                let ready = state.environment_ready(&attachment.environment_id);
+                let drains_fenced_work = !ready
+                    && lifecycle_environment_waits_for_quiescence(
+                        state,
+                        &attachment.environment_id,
+                    );
+                if !ready && !drains_fenced_work {
+                    return None;
+                }
+                let binding =
+                    persisted_attachment_binding_with_readiness(state, attachment, ready).ok()?;
+                let (notification_policy, owner_user_id) =
+                    hub_route_notifications(state, &attachment.provider_attachment_id).ok()?;
+                Some((
+                    attachment.provider_attachment_id.clone(),
+                    (binding, notification_policy, owner_user_id),
+                ))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let reset = self
+            .services
+            .iter()
+            .filter(|(attachment_id, service)| {
+                eligible.get(*attachment_id).is_none_or(
+                    |(binding, notification_policy, owner_user_id)| {
+                        !service.matches_committed_route(
+                            state,
+                            binding,
+                            *notification_policy,
+                            owner_user_id,
+                        )
+                    },
+                )
+            })
+            .map(|(attachment_id, _)| attachment_id.clone())
+            .collect::<BTreeSet<_>>();
+        for attachment_id in &reset {
+            self.services.remove(attachment_id);
+            self.retry_after.remove(attachment_id);
+            self.retry_started_at.remove(attachment_id);
+        }
+        let eligible_ids = eligible.keys().cloned().collect::<BTreeSet<_>>();
+        self.router
+            .reconcile_attachment_routes(&eligible_ids, &reset);
+        self.retry_after
+            .retain(|attachment_id, _| eligible_ids.contains(attachment_id));
+        self.retry_started_at
+            .retain(|attachment_id, _| eligible_ids.contains(attachment_id));
+        self.lifecycle_retry_after
+            .retain(|job_id, _| state.lifecycle_job(job_id).is_some());
+        self.runtime_controller_capability = None;
+        self.next_runtime_controller_health_check = Instant::now();
+    }
+
+    fn ensure_persisted_services(&mut self, runtime: &mut HubRuntime, config: &HubConfig) {
+        let attachment = runtime.state.provider_attachments().find_map(|attachment| {
+            let ready = runtime.state.environment_ready(&attachment.environment_id);
+            let drains_fenced_work = !ready
+                && lifecycle_environment_waits_for_quiescence(
+                    &runtime.state,
+                    &attachment.environment_id,
+                );
+            (attachment.provider_registration_id == self.provider_registration_id
+                && (ready || drains_fenced_work)
+                && !self
                     .services
                     .contains_key(&attachment.provider_attachment_id)
-                    && self
-                        .retry_after
-                        .get(&attachment.provider_attachment_id)
-                        .is_none_or(|retry| retry <= &Instant::now())
-            })
-            .cloned();
-        if let Some(binding) = attachment
-            .as_ref()
-            .and_then(|attachment| persisted_attachment_binding(&runtime.state, attachment).ok())
+                && self
+                    .retry_after
+                    .get(&attachment.provider_attachment_id)
+                    .is_none_or(|retry| retry <= &Instant::now()))
+            .then(|| (attachment.clone(), ready))
+        });
+        if let Some((attachment, require_ready)) = attachment
+            && let Ok(binding) = persisted_attachment_binding_with_readiness(
+                &runtime.state,
+                &attachment,
+                require_ready,
+            )
         {
-            self.ensure_service(runtime, config, binding);
+            self.ensure_service(runtime, config, binding, require_ready);
         }
     }
 
@@ -3769,6 +4097,7 @@ impl HubLiveSlack {
         runtime: &mut HubRuntime,
         config: &HubConfig,
         binding: RadioBinding,
+        require_ready: bool,
     ) {
         if self.services.contains_key(&binding.binding_id)
             || self
@@ -3780,6 +4109,7 @@ impl HubLiveSlack {
         }
         self.retry_after.remove(&binding.binding_id);
         let attachment_id = binding.binding_id.clone();
+        let failed_binding = binding.clone();
         let result = reconcile_persisted_hub_thread(
             &mut runtime.state,
             &runtime.store,
@@ -3797,7 +4127,7 @@ impl HubLiveSlack {
                         "Hub Radio attachment disappeared before service restore",
                     )
                 })?;
-            persisted_attachment_binding(&runtime.state, attachment)
+            persisted_attachment_binding_with_readiness(&runtime.state, attachment, require_ready)
         })
         .and_then(|binding| {
             hub_route_notifications(&runtime.state, &attachment_id)
@@ -3818,7 +4148,7 @@ impl HubLiveSlack {
             )
         })
         .and_then(|mut service| {
-            service.recover(
+            service.recover_with_store(
                 &mut runtime.state,
                 &runtime.store,
                 current_radio_timestamp()?,
@@ -3827,14 +4157,167 @@ impl HubLiveSlack {
         });
         match result {
             Ok(service) => {
+                self.retry_started_at.remove(&attachment_id);
                 self.services.insert(attachment_id, service);
             }
             Err(error) => {
-                self.retry_after
-                    .insert(attachment_id, Instant::now() + live_retry_delay(&error));
+                if schedule_or_fence_failed_service(
+                    runtime,
+                    &mut self.retry_after,
+                    &mut self.retry_started_at,
+                    &failed_binding,
+                    &error,
+                ) {
+                    self.suspend_environment_services(
+                        &runtime.state,
+                        &failed_binding.target.environment_id,
+                    );
+                }
             }
         }
     }
+}
+
+#[cfg(unix)]
+fn schedule_or_fence_failed_service(
+    runtime: &mut HubRuntime,
+    retry_after: &mut BTreeMap<RadioId, Instant>,
+    retry_started_at: &mut BTreeMap<RadioId, Instant>,
+    binding: &RadioBinding,
+    error: &RadioError,
+) -> bool {
+    let now = Instant::now();
+    if error.code == RadioErrorCode::DriverSession {
+        let retry_started = retry_started_at
+            .entry(binding.binding_id.clone())
+            .or_insert(now);
+        if error.retryable
+            && now.saturating_duration_since(*retry_started) < ENVIRONMENT_SESSION_RECOVERY_WINDOW
+        {
+            retry_after.insert(binding.binding_id.clone(), now + live_retry_delay(error));
+            return false;
+        }
+        retry_started_at.remove(&binding.binding_id);
+        if fence_unreachable_environment(runtime, binding).is_ok_and(|changed| changed) {
+            retry_after.remove(&binding.binding_id);
+            return true;
+        }
+    }
+    retry_started_at.remove(&binding.binding_id);
+    retry_after.insert(binding.binding_id.clone(), now + live_retry_delay(error));
+    false
+}
+
+#[cfg(unix)]
+fn fence_unreachable_environment(
+    runtime: &mut HubRuntime,
+    binding: &RadioBinding,
+) -> Result<bool, RadioError> {
+    let Some(route) = runtime
+        .state
+        .environment(&binding.target.environment_id)
+        .filter(|route| {
+            route.project_id == binding.target.project_id
+                && route.environment_generation == binding.target.environment_generation
+                && route.app_server_instance_id == binding.target.stable_app_server_id
+                && route.app_server_process_generation
+                    == binding.target.app_server_process_generation
+        })
+        .cloned()
+    else {
+        return Ok(false);
+    };
+    if !runtime.state.environment_ready(&route.environment_id) {
+        return Ok(false);
+    }
+    let mut next = runtime.state.clone();
+    if !next.mark_environment_unavailable(
+        &route.project_id,
+        &route.environment_id,
+        route.route_generation,
+    )? {
+        return Ok(false);
+    }
+    runtime.commit(next)?;
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn has_ready_environment_route(state: &HubState) -> bool {
+    state
+        .environment_routes()
+        .any(|route| state.environment_ready(&route.environment_id))
+}
+
+#[cfg(unix)]
+fn slack_connection_required(state: &HubState) -> bool {
+    state.mode().enabled()
+        && state
+            .provider_registrations()
+            .any(|registration| registration.provider_kind.as_str() == "slack")
+}
+
+#[cfg(unix)]
+fn exact_lifecycle_profile_is_active(state: &HubState, profile: &HubLifecycleProfile) -> bool {
+    !state.environment_cleanup_pending(&profile.environment_id)
+        && state.active_lifecycle_profile(&profile.project_id, &profile.environment_id)
+            == Some(profile)
+}
+
+#[cfg(unix)]
+fn pending_lifecycle_controller_work_is_authorized(
+    state: &HubState,
+    job: &HubLifecycleJob,
+) -> bool {
+    if job.result.is_some() || state.lifecycle_job(&job.job_id) != Some(job) {
+        return false;
+    }
+    let Some(environment) = state.environment(&job.environment_id) else {
+        return false;
+    };
+    let Some(profile) = state.active_lifecycle_profile(&job.project_id, &job.environment_id) else {
+        return false;
+    };
+    environment.project_id == job.project_id
+        && environment.environment_generation == job.expected_environment_generation
+        && environment.app_server_process_generation == job.expected_app_server_process_generation
+        && profile.runtime_id == job.runtime_id
+        && profile.profile_id == job.profile_id
+        && profile.profile_generation == job.profile_generation
+}
+
+#[cfg(unix)]
+fn lifecycle_environment_waits_for_quiescence(state: &HubState, environment_id: &RadioId) -> bool {
+    !state.environment_ready(environment_id)
+        && state.lifecycle_jobs().any(|job| {
+            &job.environment_id == environment_id
+                && job.result.is_none()
+                && !job.controller_outcome_unknown
+                && lifecycle_requires_quiescent_environment(job.action)
+                && pending_lifecycle_controller_work_is_authorized(state, job)
+        })
+}
+
+#[cfg(unix)]
+fn lifecycle_environment_has_active_work(state: &HubState, environment_id: &RadioId) -> bool {
+    state.lifecycle_jobs().any(|job| {
+        &job.environment_id == environment_id && (job.result.is_none() || job.recovery_pending())
+    })
+}
+
+#[cfg(unix)]
+fn runtime_controller_probe_is_authorized(
+    state: &HubState,
+    lifecycle_job: Option<&HubLifecycleJob>,
+    demanded_profile: Option<&HubLifecycleProfile>,
+) -> bool {
+    lifecycle_job.is_some_and(|job| pending_lifecycle_controller_work_is_authorized(state, job))
+        || demanded_profile.is_some_and(|profile| exact_lifecycle_profile_is_active(state, profile))
+}
+
+#[cfg(unix)]
+fn app_home_refresh_is_requested(state: &HubState, last_revision: Option<&Digest>) -> bool {
+    has_ready_environment_route(state) || last_revision.is_some()
 }
 
 #[cfg(unix)]
@@ -3877,6 +4360,13 @@ fn new_hub_lifecycle_job(
     capability: &RuntimeControllerEnvironmentCapability,
     delivery: &SlackHubLifecycleDelivery,
 ) -> Result<HubLifecycleJob, RadioError> {
+    if delivery.action == HubLifecycleAction::Restart && !capability.restart_supported {
+        return Err(radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "remote restart is unavailable for this environment",
+        ));
+    }
     Ok(HubLifecycleJob {
         job_id: delivery.job_id.clone(),
         project_id: project.project_id.clone(),
@@ -3987,6 +4477,18 @@ fn lifecycle_presentation(
                     true,
                     "lifecycle recovery is not complete",
                 ));
+            }
+            RuntimeControllerOutcome::Failed
+                if job.action == HubLifecycleAction::Restart
+                    && receipt.error_code == Some(RuntimeControllerErrorCode::Forbidden) =>
+            {
+                (
+                    format!(
+                        "Environment `{}` cannot restart remotely. Run `spacesuit launch` locally to restart it with fresh network admission.",
+                        job.environment_id
+                    ),
+                    false,
+                )
             }
             RuntimeControllerOutcome::Observed
             | RuntimeControllerOutcome::Failed
@@ -4304,6 +4806,34 @@ fn controller_capability_for_environment<'a>(
 }
 
 #[cfg(unix)]
+fn registered_lifecycle_capability(
+    state: &HubState,
+    environment: &HubEnvironmentRoute,
+    profile: &HubLifecycleProfile,
+) -> Result<RuntimeControllerEnvironmentCapability, RadioError> {
+    let id = |value: &RadioId| {
+        HostControlId::new(value.as_str().to_owned()).map_err(|_| {
+            radio_error(
+                RadioErrorCode::InvalidState,
+                false,
+                "registered lifecycle identity is incompatible",
+            )
+        })
+    };
+    Ok(RuntimeControllerEnvironmentCapability {
+        runtime_id: id(&profile.runtime_id)?,
+        project_id: id(&environment.project_id)?,
+        environment_id: id(&environment.environment_id)?,
+        profile_id: id(&profile.profile_id)?,
+        profile_generation: profile.profile_generation,
+        environment_generation: environment.environment_generation,
+        app_server_process_generation: environment.app_server_process_generation,
+        running: state.environment_ready(&environment.environment_id),
+        restart_supported: false,
+    })
+}
+
+#[cfg(unix)]
 fn controller_capability_for_lifecycle_job<'a>(
     snapshot: &'a RuntimeControllerCapabilitySnapshot,
     job: &HubLifecycleJob,
@@ -4330,6 +4860,7 @@ fn lifecycle_capability_matches_accepted_job(
             && capability.app_server_process_generation
                 == job.expected_app_server_process_generation
             && capability.running == job.controller_capability_running
+            && (job.action != HubLifecycleAction::Restart || capability.restart_supported)
             && controller_environment_capability_revision(capability)?
                 == job.controller_capability_revision,
     )
@@ -4339,23 +4870,7 @@ fn lifecycle_capability_matches_accepted_job(
 fn controller_environment_capability_revision(
     capability: &RuntimeControllerEnvironmentCapability,
 ) -> Result<Digest, RadioError> {
-    serde_json::to_value(capability)
-        .map_err(|_| {
-            radio_error(
-                RadioErrorCode::Integrity,
-                false,
-                "Runtime Controller capability cannot be encoded",
-            )
-        })
-        .and_then(|value| {
-            Digest::of_json(&value).map_err(|_| {
-                radio_error(
-                    RadioErrorCode::Integrity,
-                    false,
-                    "Runtime Controller capability cannot be canonicalized",
-                )
-            })
-        })
+    crate::hub_state::runtime_controller_capability_revision(capability)
 }
 
 #[cfg(unix)]
@@ -4521,21 +5036,36 @@ fn authorize_mission_control_environment_target(
                     else {
                         continue;
                     };
-                    let Some(capability) = runtime_controller_capability.and_then(|snapshot| {
-                        controller_capability_for_environment(snapshot, environment, profile)
-                    }) else {
+                    let capability = match runtime_controller_capability {
+                        Some(snapshot) => {
+                            controller_capability_for_environment(snapshot, environment, profile)
+                                .cloned()
+                        }
+                        None => Some(registered_lifecycle_capability(
+                            state,
+                            environment,
+                            profile,
+                        )?),
+                    };
+                    let Some(capability) = capability else {
                         continue;
                     };
+                    if runtime_controller_capability.is_some()
+                        && action == MissionControlStaticAction::RestartEnvironment
+                        && !capability.restart_supported
+                    {
+                        continue;
+                    }
                     let claims = environment_lifecycle_claims(
                         state,
                         registration,
                         project,
                         environment,
                         profile,
-                        capability,
+                        &capability,
                         owner_user_id,
                     )?;
-                    (claims, Some(capability.clone()))
+                    (claims, Some(capability))
                 }
                 _ => {
                     return Err(radio_error(
@@ -5037,12 +5567,17 @@ fn mission_control_snapshot(
                                                 )
                                             })
                                             .transpose()?;
-                                        let restart = Some(environment_lifecycle_correlation(
-                                            key,
-                                            &lifecycle_claims,
-                                            HubLifecycleAction::Restart,
-                                            observed_at,
-                                        )?);
+                                        let restart = capability
+                                            .restart_supported
+                                            .then(|| {
+                                                environment_lifecycle_correlation(
+                                                    key,
+                                                    &lifecycle_claims,
+                                                    HubLifecycleAction::Restart,
+                                                    observed_at,
+                                                )
+                                            })
+                                            .transpose()?;
                                         (stop, restart)
                                     }
                                     _ => (None, None),
@@ -5288,7 +5823,7 @@ fn persisted_attachment_binding_with_readiness(
 #[cfg(unix)]
 fn reconcile_persisted_hub_thread(
     state: &mut HubState,
-    store: &HubStateStore,
+    store: &dyn HubStateAccess,
     state_root: &Path,
     provider_attachment_id: &RadioId,
 ) -> Result<(), RadioError> {
@@ -5481,10 +6016,179 @@ fn live_retry_delay(error: &RadioError) -> Duration {
 }
 
 #[cfg(unix)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EnvironmentAvailabilityBody {
+    project_id: RadioId,
+    environment_id: RadioId,
+    expected_route_generation: u64,
+    expected_environment_generation: u64,
+}
+
+#[cfg(unix)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EnvironmentUnregisterBody {
+    project_id: RadioId,
+    environment_id: RadioId,
+    expected_route_generation: Option<u64>,
+    expected_environment_generation: u64,
+    expected_credential_ref: RadioId,
+}
+
+#[cfg(unix)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct HubEnvironmentCleanup {
+    request: EnvironmentUnregisterBody,
+    attachment_ids: Vec<RadioId>,
+    fail_stop_on_error: bool,
+}
+
+#[cfg(unix)]
+trait HubStateAccess: Send {
+    fn root(&self) -> &Path;
+    fn read(&self) -> Result<Option<HubState>, RadioError>;
+    fn write(&self, state: &HubState) -> Result<(), RadioError>;
+}
+
+#[cfg(unix)]
+impl HubStateAccess for HubStateStore {
+    fn root(&self) -> &Path {
+        self.root()
+    }
+
+    fn read(&self) -> Result<Option<HubState>, RadioError> {
+        self.read()
+    }
+
+    fn write(&self, state: &HubState) -> Result<(), RadioError> {
+        self.write(state)
+    }
+}
+
+#[cfg(unix)]
+impl<T: HubStateAccess + ?Sized> HubStateAccess for Box<T> {
+    fn root(&self) -> &Path {
+        (**self).root()
+    }
+
+    fn read(&self) -> Result<Option<HubState>, RadioError> {
+        (**self).read()
+    }
+
+    fn write(&self, state: &HubState) -> Result<(), RadioError> {
+        (**self).write(state)
+    }
+}
+
+#[cfg(unix)]
+enum HubStateRequest {
+    Read {
+        response: SyncSender<Result<(HubState, u64), RadioError>>,
+    },
+    Commit {
+        expected: Box<HubState>,
+        next: Box<HubState>,
+        response: SyncSender<Result<u64, RadioError>>,
+    },
+}
+
+#[cfg(unix)]
+struct HubCleanupResult {
+    cleanup: HubEnvironmentCleanup,
+    result: Result<(), HubRuntimeError>,
+}
+
+#[cfg(unix)]
+enum HubOwnerEvent {
+    Admin(UnixStream),
+    State(HubStateRequest),
+    Cleanup(HubCleanupResult),
+    ListenerFailed,
+}
+
+#[cfg(unix)]
+struct PendingHubCleanup {
+    stream: UnixStream,
+    cleanup: HubEnvironmentCleanup,
+}
+
+#[cfg(unix)]
+struct HubCoreStateClient {
+    root: PathBuf,
+    requests: SyncSender<HubOwnerEvent>,
+    expected: RefCell<Option<HubState>>,
+}
+
+#[cfg(unix)]
+impl HubCoreStateClient {
+    fn new(root: PathBuf, requests: SyncSender<HubOwnerEvent>) -> Self {
+        Self {
+            root,
+            requests,
+            expected: RefCell::new(None),
+        }
+    }
+
+    fn request<T>(
+        &self,
+        build: impl FnOnce(SyncSender<Result<T, RadioError>>) -> HubStateRequest,
+    ) -> Result<T, RadioError> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.requests
+            .send(HubOwnerEvent::State(build(sender)))
+            .map_err(|_| {
+                radio_error(
+                    RadioErrorCode::ProviderUnavailable,
+                    true,
+                    "Hub state owner is unavailable",
+                )
+            })?;
+        receiver.recv().map_err(|_| {
+            radio_error(
+                RadioErrorCode::ProviderUnavailable,
+                true,
+                "Hub state owner stopped before replying",
+            )
+        })?
+    }
+}
+
+#[cfg(unix)]
+impl HubStateAccess for HubCoreStateClient {
+    fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn read(&self) -> Result<Option<HubState>, RadioError> {
+        let (state, _) = self.request(|response| HubStateRequest::Read { response })?;
+        *self.expected.borrow_mut() = Some(state.clone());
+        Ok(Some(state))
+    }
+
+    fn write(&self, state: &HubState) -> Result<(), RadioError> {
+        let expected = self.expected.borrow().clone().ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::InvalidState,
+                false,
+                "Hub live state has no owner snapshot",
+            )
+        })?;
+        self.request(|response| HubStateRequest::Commit {
+            expected: Box::new(expected),
+            next: Box::new(state.clone()),
+            response,
+        })?;
+        *self.expected.borrow_mut() = Some(state.clone());
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
 struct HubRuntime {
-    _owner_lease: HubOwnerLease,
+    _owner_lease: Option<HubOwnerLease>,
     state: HubState,
-    store: HubStateStore,
+    store: Box<dyn HubStateAccess>,
     state_root: PathBuf,
     secrets: HubSecretStore,
     ssh_credentials: HubSshCredentialStore,
@@ -5511,9 +6215,30 @@ impl HubRuntime {
         let mission_control_correlations =
             load_or_create_mission_control_correlation_key(&config.secrets_root)?;
         Ok(Self {
-            _owner_lease: owner_lease,
+            _owner_lease: Some(owner_lease),
             state,
-            store,
+            store: Box::new(store),
+            state_root: config.state_root.clone(),
+            secrets: HubSecretStore(config.secrets_root.clone()),
+            ssh_credentials,
+            mission_control_correlations,
+        })
+    }
+
+    fn open_live(
+        config: &HubConfig,
+        state_client: HubCoreStateClient,
+    ) -> Result<Self, HubRuntimeError> {
+        let state = state_client
+            .read()?
+            .ok_or_else(|| HubRuntimeError::new("HUB_STORAGE", "Hub owner has no durable state"))?;
+        let ssh_credentials = HubSshCredentialStore::open(&config.secrets_root)?;
+        let mission_control_correlations =
+            load_or_create_mission_control_correlation_key(&config.secrets_root)?;
+        Ok(Self {
+            _owner_lease: None,
+            state,
+            store: Box::new(state_client),
             state_root: config.state_root.clone(),
             secrets: HubSecretStore(config.secrets_root.clone()),
             ssh_credentials,
@@ -5548,11 +6273,93 @@ impl HubRuntime {
         })
     }
 
+    fn begin_environment_unregister(
+        &mut self,
+        body: &[u8],
+    ) -> Result<HubEnvironmentCleanup, HubRuntimeError> {
+        let request: EnvironmentUnregisterBody = decode_body(body)?;
+        if request.expected_environment_generation == 0 {
+            return Err(HubRuntimeError::new(
+                "HUB_PROTOCOL",
+                "environment generation cannot be zero",
+            ));
+        }
+        let mut next = self.state.clone();
+        let attachment_ids = next
+            .provider_attachments()
+            .filter(|attachment| attachment.environment_id == request.environment_id)
+            .map(|attachment| attachment.provider_attachment_id.clone())
+            .collect::<Vec<_>>();
+        if let Some(route) = next.environment(&request.environment_id)
+            && (route.environment_generation != request.expected_environment_generation
+                || request.expected_route_generation != Some(route.route_generation)
+                || route.session.credential_ref != request.expected_credential_ref
+                || next.environment_ready(&request.environment_id))
+        {
+            return Err(HubRuntimeError::new(
+                "HUB_CONFLICT",
+                "environment route must be exact and unavailable before removal",
+            ));
+        }
+        let fail_stop_on_error = next.environment(&request.environment_id).is_some();
+        if fail_stop_on_error
+            && let Some(expected_route_generation) = request.expected_route_generation
+            && next.begin_environment_cleanup(
+                &request.project_id,
+                &request.environment_id,
+                expected_route_generation,
+                &request.expected_credential_ref,
+            )?
+        {
+            self.store.write(&next)?;
+            self.state = next.clone();
+            harden_state_files(&self.state_root)?;
+        }
+        let mut validated = next;
+        validated.unregister_environment(
+            &request.project_id,
+            &request.environment_id,
+            request.expected_route_generation,
+            &request.expected_credential_ref,
+        )?;
+        Ok(HubEnvironmentCleanup {
+            request,
+            attachment_ids,
+            fail_stop_on_error,
+        })
+    }
+
+    fn finish_environment_unregister(
+        &mut self,
+        cleanup: &HubEnvironmentCleanup,
+    ) -> Result<(), HubRuntimeError> {
+        let request = &cleanup.request;
+        let result = (|| {
+            let mut next = self.state.clone();
+            next.unregister_environment(
+                &request.project_id,
+                &request.environment_id,
+                request.expected_route_generation,
+                &request.expected_credential_ref,
+            )?;
+            self.store.write(&next)?;
+            self.state = next;
+            harden_state_files(&self.state_root)
+        })();
+        result.map_err(|error: HubRuntimeError| {
+            if cleanup.fail_stop_on_error {
+                error.fail_stop()
+            } else {
+                error
+            }
+        })
+    }
+
     fn apply(
         &mut self,
         action: AdminAction,
         body: &[u8],
-    ) -> Result<(HubAdminResult, bool), HubRuntimeError> {
+    ) -> Result<(HubAdminResult, bool, bool), HubRuntimeError> {
         if body.len() > MAX_HUB_ADMIN_BODY_BYTES {
             return Err(HubRuntimeError::new(
                 "HUB_LIMIT",
@@ -5571,16 +6378,17 @@ impl HubRuntime {
                     status: self.status()?,
                 },
                 false,
+                false,
             ));
         }
         if matches!(action, AdminAction::Shutdown) {
-            return Ok((accepted(action), true));
+            return Ok((accepted(action), true, false));
         }
         if matches!(action, AdminAction::InstallSlackCredentials) {
             let credentials: SlackCredentialBody = decode_body(body)?;
             SlackCredentials::new(credentials.app_token.clone(), credentials.bot_token.clone())?;
-            self.secrets.install_slack(&credentials)?;
-            return Ok((accepted(action), false));
+            let changed = self.secrets.install_slack(&credentials)?;
+            return Ok((accepted(action), false, changed));
         }
         if matches!(action, AdminAction::EnsureEnvironmentCredential) {
             let request: EnvironmentCredentialBody = decode_body(body)?;
@@ -5593,27 +6401,63 @@ impl HubRuntime {
                     public_key,
                 },
                 false,
+                false,
             ));
+        }
+        if matches!(action, AdminAction::RetireEnvironmentCredential) {
+            let request: EnvironmentCredentialRetirementBody = decode_body(body)?;
+            let exact_route =
+                self.state
+                    .environment(&request.environment_id)
+                    .is_some_and(|route| {
+                        route.project_id == request.project_id
+                            && route.route_generation == request.expected_route_generation
+                            && route.environment_generation
+                                == request.expected_environment_generation
+                            && route.session.credential_ref == request.active_credential_ref
+                    });
+            let retired_is_unreferenced =
+                request.retired_credential_ref != request.active_credential_ref
+                    && !self.state.environment_routes().any(|route| {
+                        route.session.credential_ref == request.retired_credential_ref
+                    })
+                    && !self.state.lifecycle_profiles().any(|profile| {
+                        profile.environment_id != request.environment_id
+                            && profile.environment_credential_ref == request.retired_credential_ref
+                    });
+            if !exact_route || !retired_is_unreferenced {
+                return Err(HubRuntimeError::new(
+                    "HUB_CONFLICT",
+                    "retired environment credential is stale or still referenced",
+                ));
+            }
+            self.ssh_credentials
+                .remove_identity(&request.retired_credential_ref)?;
+            return Ok((accepted(action), false, false));
+        }
+        if matches!(action, AdminAction::UnregisterEnvironment) {
+            let cleanup = self.begin_environment_unregister(body)?;
+            perform_environment_cleanup(&self.state_root, &self.secrets.0, &cleanup).map_err(
+                |error| {
+                    if cleanup.fail_stop_on_error {
+                        error.fail_stop()
+                    } else {
+                        error
+                    }
+                },
+            )?;
+            self.finish_environment_unregister(&cleanup)?;
+            return Ok((accepted(action), false, false));
         }
         if matches!(action, AdminAction::InstallEnvironmentKnownHost) {
             let request: EnvironmentKnownHostBody = decode_body(body)?;
-            if self
-                .state
-                .environment_routes()
-                .any(|route| route.session.credential_ref == request.credential_ref)
-            {
-                return Err(HubRuntimeError::new(
-                    "HUB_CONFLICT",
-                    "an active environment credential cannot be replaced",
-                ));
-            }
             self.ssh_credentials.install_known_host(
                 &request.credential_ref,
                 &request.host,
                 request.port,
                 &request.host_public_key,
             )?;
-            return Ok((accepted(action), false));
+            return Ok((accepted(action), false, false));
         }
         if matches!(action, AdminAction::GetEnvironment) {
             let request: EnvironmentIdBody = decode_body(body)?;
@@ -5625,6 +6469,7 @@ impl HubRuntime {
                         .cloned()
                         .map(Box::new),
                 },
+                false,
                 false,
             ));
         }
@@ -5641,6 +6486,7 @@ impl HubRuntime {
                 HubAdminResult::LifecycleProfile {
                     profile: profile.cloned().map(Box::new),
                 },
+                false,
                 false,
             ));
         }
@@ -5694,12 +6540,24 @@ impl HubRuntime {
                 let request: EnvironmentBody = decode_body(body)?;
                 self.ssh_credentials
                     .ensure_complete(&request.route.session.credential_ref)?;
-                if next
-                    .environment(&request.route.environment_id)
-                    .is_none_or(|current| current != &request.route)
-                {
-                    next.bind_environment(request.expected_route_generation, request.route)?;
+                next.bind_environment(request.expected_route_generation, request.route)?;
+            }
+            AdminAction::MarkEnvironmentUnavailable => {
+                let request: EnvironmentAvailabilityBody = decode_body(body)?;
+                let route = next.environment(&request.environment_id).ok_or_else(|| {
+                    HubRuntimeError::new("HUB_BINDING", "environment route is missing")
+                })?;
+                if route.environment_generation != request.expected_environment_generation {
+                    return Err(HubRuntimeError::new(
+                        "HUB_CONFLICT",
+                        "environment generation is stale",
+                    ));
                 }
+                next.mark_environment_unavailable(
+                    &request.project_id,
+                    &request.environment_id,
+                    request.expected_route_generation,
+                )?;
             }
             AdminAction::SetDefaultEnvironment => {
                 let request: DefaultEnvironmentBody = decode_body(body)?;
@@ -5709,16 +6567,18 @@ impl HubRuntime {
             | AdminAction::Shutdown
             | AdminAction::InstallSlackCredentials
             | AdminAction::EnsureEnvironmentCredential
+            | AdminAction::RetireEnvironmentCredential
             | AdminAction::InstallEnvironmentKnownHost
             | AdminAction::GetEnvironment
-            | AdminAction::GetLifecycleProfile => {
+            | AdminAction::GetLifecycleProfile
+            | AdminAction::UnregisterEnvironment => {
                 unreachable!("handled above")
             }
         }
         self.store.write(&next)?;
-        harden_state_files(&self.state_root)?;
         self.state = next;
-        Ok((accepted(action), false))
+        harden_state_files(&self.state_root)?;
+        Ok((accepted(action), false, false))
     }
 }
 
@@ -5749,13 +6609,39 @@ impl HubSecretStore {
         safe_regular_or_missing(&self.path(credential_ref))
     }
 
-    fn install_slack(&self, credentials: &SlackCredentialBody) -> Result<(), HubRuntimeError> {
+    fn install_slack(&self, credentials: &SlackCredentialBody) -> Result<bool, HubRuntimeError> {
         let mut bytes = Zeroizing::new(serde_json::to_vec(credentials).map_err(|_| {
             HubRuntimeError::new("HUB_SECRET", "Slack credentials cannot be encoded")
         })?);
-        replace_private_file(&self.path(&credentials.credential_ref), &bytes)?;
+        let path = self.path(&credentials.credential_ref);
+        if safe_regular_or_missing(&path)? {
+            let mut current = Zeroizing::new(Vec::new());
+            let mut file = fs::File::open(&path).map_err(|_| {
+                HubRuntimeError::new("HUB_SECRET", "Slack credential cannot be read")
+            })?;
+            if file
+                .metadata()
+                .map_err(|_| {
+                    HubRuntimeError::new("HUB_SECRET", "Slack credential cannot be inspected")
+                })?
+                .len()
+                > MAX_HUB_ADMIN_BODY_BYTES as u64
+            {
+                return Err(HubRuntimeError::new(
+                    "HUB_LIMIT",
+                    "Slack credential exceeds its bound",
+                ));
+            }
+            file.read_to_end(&mut current).map_err(|_| {
+                HubRuntimeError::new("HUB_SECRET", "Slack credential cannot be read")
+            })?;
+            if current.as_slice() == bytes.as_slice() {
+                return Ok(false);
+            }
+        }
+        replace_private_file(&path, &bytes)?;
         bytes.zeroize();
-        Ok(())
+        Ok(true)
     }
 
     fn load_slack(&self, credential_ref: &RadioId) -> Result<SlackCredentials, HubRuntimeError> {
@@ -5922,9 +6808,7 @@ fn replace_private_file(path: &Path, bytes: &[u8]) -> Result<(), HubRuntimeError
         .ok_or_else(|| HubRuntimeError::new("HUB_SECRET", "Hub secret path has no parent"))?;
     ensure_private_directory(parent)?;
     let stage = path.with_extension("json.new");
-    let previous = path.with_extension("json.previous");
     remove_safe_file(&stage)?;
-    remove_safe_file(&previous)?;
     let mut options = OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -5932,26 +6816,30 @@ fn replace_private_file(path: &Path, bytes: &[u8]) -> Result<(), HubRuntimeError
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let mut file = options
-        .open(&stage)
-        .map_err(|_| HubRuntimeError::new("HUB_SECRET", "Hub secret stage cannot be created"))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|_| HubRuntimeError::new("HUB_SECRET", "Hub secret cannot be written"))?;
-    if safe_regular_or_missing(path)? {
-        fs::rename(path, &previous).map_err(|_| {
-            HubRuntimeError::new("HUB_SECRET", "Hub secret backup cannot be created")
+    let outcome = (|| {
+        let mut file = options.open(&stage).map_err(|_| {
+            HubRuntimeError::new("HUB_SECRET", "Hub secret stage cannot be created")
         })?;
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|_| HubRuntimeError::new("HUB_SECRET", "Hub secret cannot be written"))?;
+        safe_regular_or_missing(path)?;
+        fs::rename(&stage, path)
+            .map_err(|_| HubRuntimeError::new("HUB_SECRET", "Hub secret cannot be published"))?;
+        // After publication, any failure must stop this owner. A restarted Hub
+        // will load the newly canonical secret instead of continuing on an old
+        // in-memory provider connection after reporting an uncertain update.
+        set_private_mode(path, 0o600).map_err(HubRuntimeError::fail_stop)?;
+        fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|_| {
+                HubRuntimeError::new("HUB_SECRET", "Hub secret cannot be hardened").fail_stop()
+            })
+    })();
+    if outcome.is_err() {
+        let _ = remove_safe_file(&stage);
     }
-    if fs::rename(&stage, path).is_err() {
-        let _ = fs::rename(&previous, path);
-        return Err(HubRuntimeError::new(
-            "HUB_SECRET",
-            "Hub secret cannot be published",
-        ));
-    }
-    set_private_mode(path, 0o600)?;
-    remove_safe_file(&previous)
+    outcome
 }
 
 #[cfg(unix)]
@@ -5985,11 +6873,42 @@ pub fn run_hub(config: HubConfig) -> Result<(), HubRuntimeError> {
 }
 
 #[cfg(unix)]
+fn remove_safe_directory(path: &Path) -> Result<(), HubRuntimeError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+            fs::remove_dir_all(path)
+                .map_err(|_| HubRuntimeError::new("HUB_IO", "Hub directory cannot be removed"))
+        }
+        Ok(_) => Err(HubRuntimeError::new(
+            "HUB_INTEGRITY",
+            "Hub directory path is unsafe",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(HubRuntimeError::new(
+            "HUB_IO",
+            "Hub directory cannot be inspected",
+        )),
+    }
+}
+
+#[cfg(unix)]
+fn perform_environment_cleanup(
+    state_root: &Path,
+    secrets_root: &Path,
+    cleanup: &HubEnvironmentCleanup,
+) -> Result<(), HubRuntimeError> {
+    for attachment_id in &cleanup.attachment_ids {
+        remove_safe_directory(&state_root.join("controllers").join(attachment_id.as_str()))?;
+        HubContentKeyStore::open(secrets_root, attachment_id)?.delete()?;
+    }
+    HubSshCredentialStore::open(secrets_root)?
+        .remove_identity(&cleanup.request.expected_credential_ref)?;
+    Ok(())
+}
+
+#[cfg(unix)]
 fn run_hub_with_signals(config: HubConfig, register_signals: bool) -> Result<(), HubRuntimeError> {
-    use std::{
-        os::unix::{fs::FileTypeExt as _, net::UnixListener},
-        thread,
-    };
+    use std::os::unix::{fs::FileTypeExt as _, net::UnixListener};
 
     let mut runtime = HubRuntime::open(&config)?;
     if let Some(parent) = config.socket.parent() {
@@ -6026,13 +6945,13 @@ fn run_hub_with_signals(config: HubConfig, register_signals: bool) -> Result<(),
         .map_err(|_| HubRuntimeError::new("HUB_IO", "Hub admin socket cannot be bound"))?;
     let _socket_guard = SocketGuard(config.socket.clone());
     set_private_mode(&config.socket, 0o600)?;
-    listener
-        .set_nonblocking(true)
-        .map_err(|_| HubRuntimeError::new("HUB_IO", "Hub socket cannot be configured"))?;
 
     let stopping = Arc::new(AtomicBool::new(false));
-    let mut live = None;
-    let mut next_live_retry = Instant::now();
+    let state_revision = Arc::new(AtomicU64::new(1));
+    let live_configuration_revision = Arc::new(AtomicU64::new(1));
+    let live_observed_revision = Arc::new(AtomicU64::new(0));
+    let provider_connection_dirty = Arc::new(AtomicBool::new(false));
+    let (owner_event_sender, owner_event_receiver) = mpsc::sync_channel(8);
     if register_signals {
         for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
             signal_hook::flag::register(signal, Arc::clone(&stopping)).map_err(|_| {
@@ -6040,32 +6959,328 @@ fn run_hub_with_signals(config: HubConfig, register_signals: bool) -> Result<(),
             })?;
         }
     }
-    while !stopping.load(Ordering::SeqCst) {
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                stream.set_read_timeout(Some(ADMIN_IO_TIMEOUT)).ok();
-                stream.set_write_timeout(Some(ADMIN_IO_TIMEOUT)).ok();
-                if let Ok(outcome) = serve_admin(&mut stream, &mut runtime) {
-                    if outcome.reconfigure {
-                        live = None;
-                        next_live_retry = Instant::now();
+    let listener_stopping = Arc::clone(&stopping);
+    let listener_events = owner_event_sender.clone();
+    let listener_worker = thread::Builder::new()
+        .name("spacesuit-radio-admin-listener".to_owned())
+        .spawn(move || {
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        if listener_stopping.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        if listener_events.send(HubOwnerEvent::Admin(stream)).is_err() {
+                            break;
+                        }
                     }
-                    if outcome.shutdown {
-                        stopping.store(true, Ordering::SeqCst);
+                    Err(_) => {
+                        let _ = listener_events.send(HubOwnerEvent::ListenerFailed);
+                        break;
                     }
                 }
             }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(20));
-            }
+        })
+        .map_err(|_| HubRuntimeError::new("HUB_IO", "Hub admin listener cannot be started"))?;
+    let live_worker = {
+        let worker_config = config.clone();
+        let worker_stopping = Arc::clone(&stopping);
+        let worker_state_revision = Arc::clone(&state_revision);
+        let worker_configuration_revision = Arc::clone(&live_configuration_revision);
+        let worker_observed_revision = Arc::clone(&live_observed_revision);
+        let worker_provider_connection_dirty = Arc::clone(&provider_connection_dirty);
+        let state_requests = owner_event_sender.clone();
+        match thread::Builder::new()
+            .name("spacesuit-radio-live-io".to_owned())
+            .spawn(move || {
+                run_live_worker(
+                    worker_config,
+                    state_requests,
+                    Arc::clone(&worker_state_revision),
+                    Arc::clone(&worker_configuration_revision),
+                    Arc::clone(&worker_observed_revision),
+                    Arc::clone(&worker_provider_connection_dirty),
+                    Arc::clone(&worker_stopping),
+                );
+                // A failed live worker has no remaining provider or agent
+                // I/O. Release any quiescence waiter and terminate the Hub
+                // so its container restart policy can recover the worker.
+                worker_observed_revision.store(
+                    worker_configuration_revision.load(Ordering::SeqCst),
+                    Ordering::SeqCst,
+                );
+                worker_stopping.store(true, Ordering::SeqCst);
+            }) {
+            Ok(worker) => worker,
             Err(_) => {
+                stopping.store(true, Ordering::SeqCst);
+                drop(owner_event_receiver);
+                let _ = UnixStream::connect(&config.socket);
+                let _ = listener_worker.join();
                 return Err(HubRuntimeError::new(
                     "HUB_IO",
-                    "Hub admin socket accept failed",
+                    "Hub live I/O worker cannot be started",
                 ));
             }
         }
-        if runtime.state.mode().enabled() {
+    };
+    let live_thread = live_worker.thread().clone();
+    let (cleanup_sender, cleanup_receiver) = mpsc::sync_channel::<HubEnvironmentCleanup>(1);
+    let cleanup_events = owner_event_sender.clone();
+    let cleanup_state_root = config.state_root.clone();
+    let cleanup_secrets_root = config.secrets_root.clone();
+    let cleanup_worker = match thread::Builder::new()
+        .name("spacesuit-radio-cleanup".to_owned())
+        .spawn(move || {
+            while let Ok(cleanup) = cleanup_receiver.recv() {
+                let result = perform_environment_cleanup(
+                    &cleanup_state_root,
+                    &cleanup_secrets_root,
+                    &cleanup,
+                );
+                if cleanup_events
+                    .send(HubOwnerEvent::Cleanup(HubCleanupResult { cleanup, result }))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }) {
+        Ok(worker) => worker,
+        Err(_) => {
+            stopping.store(true, Ordering::SeqCst);
+            state_revision.fetch_add(1, Ordering::SeqCst);
+            live_thread.unpark();
+            drop(owner_event_receiver);
+            let _ = UnixStream::connect(&config.socket);
+            let _ = listener_worker.join();
+            let _ = live_worker.join();
+            return Err(HubRuntimeError::new(
+                "HUB_IO",
+                "Hub cleanup worker cannot be started",
+            ));
+        }
+    };
+    drop(owner_event_sender);
+    let mut listener_failed = false;
+    let mut environment_live_fences = BTreeMap::new();
+    let mut pending_cleanup = None::<PendingHubCleanup>;
+    while !stopping.load(Ordering::SeqCst) {
+        match owner_event_receiver.recv_timeout(Duration::from_secs(1)) {
+            Ok(HubOwnerEvent::Admin(mut stream)) => {
+                stream.set_read_timeout(Some(ADMIN_IO_TIMEOUT)).ok();
+                stream.set_write_timeout(Some(ADMIN_IO_TIMEOUT)).ok();
+                if let Ok(outcome) = serve_admin(
+                    &mut stream,
+                    &mut runtime,
+                    &state_revision,
+                    &live_configuration_revision,
+                    &provider_connection_dirty,
+                    Some(live_observed_revision.as_ref()),
+                    &mut environment_live_fences,
+                    &stopping,
+                    true,
+                    pending_cleanup.is_some(),
+                ) {
+                    if let Some(cleanup) = outcome.cleanup {
+                        match cleanup_sender.try_send(cleanup.clone()) {
+                            Ok(()) => {
+                                pending_cleanup = Some(PendingHubCleanup { stream, cleanup });
+                            }
+                            Err(_) => {
+                                let error = HubRuntimeError::new(
+                                    "HUB_IO",
+                                    "Hub cleanup worker is unavailable",
+                                )
+                                .fail_stop();
+                                let _ = write_admin_response(
+                                    &mut stream,
+                                    &HubAdminResponse::failure(&error),
+                                );
+                                stopping.store(true, Ordering::SeqCst);
+                            }
+                        }
+                    } else if outcome.shutdown {
+                        stopping.store(true, Ordering::SeqCst);
+                    }
+                }
+                live_thread.unpark();
+            }
+            Ok(HubOwnerEvent::State(request)) => {
+                apply_live_state_request(request, &mut runtime, &state_revision, &stopping);
+            }
+            Ok(HubOwnerEvent::Cleanup(completed)) => {
+                let Some(mut pending) = pending_cleanup.take() else {
+                    stopping.store(true, Ordering::SeqCst);
+                    continue;
+                };
+                let state_before = runtime.state.clone();
+                let outcome = if completed.cleanup != pending.cleanup {
+                    Err(HubRuntimeError::new(
+                        "HUB_CONFLICT",
+                        "Hub cleanup worker returned a crossed result",
+                    )
+                    .fail_stop())
+                } else {
+                    completed
+                        .result
+                        .map_err(|error| {
+                            if pending.cleanup.fail_stop_on_error {
+                                error.fail_stop()
+                            } else {
+                                error
+                            }
+                        })
+                        .and_then(|()| runtime.finish_environment_unregister(&pending.cleanup))
+                };
+                let state_changed = runtime.state != state_before;
+                if state_changed {
+                    state_revision.fetch_add(1, Ordering::SeqCst);
+                    live_configuration_revision.fetch_add(1, Ordering::SeqCst);
+                }
+                let response = match outcome {
+                    Ok(()) => {
+                        HubAdminResponse::success(accepted(AdminAction::UnregisterEnvironment))
+                    }
+                    Err(error) => {
+                        if error.requires_fail_stop() || state_changed {
+                            stopping.store(true, Ordering::SeqCst);
+                        }
+                        HubAdminResponse::failure(&error)
+                    }
+                };
+                let _ = write_admin_response(&mut pending.stream, &response);
+                live_thread.unpark();
+            }
+            Ok(HubOwnerEvent::ListenerFailed) => {
+                listener_failed = true;
+                stopping.store(true, Ordering::SeqCst);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                listener_failed = true;
+                stopping.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+    state_revision.fetch_add(1, Ordering::SeqCst);
+    live_thread.unpark();
+    let cleanup_was_pending = pending_cleanup.is_some();
+    if let Some(mut pending) = pending_cleanup {
+        let error = HubRuntimeError::new("HUB_UNAVAILABLE", "Hub stopped during cleanup");
+        let _ = write_admin_response(&mut pending.stream, &HubAdminResponse::failure(&error));
+    }
+    drop(cleanup_sender);
+    drop(owner_event_receiver);
+    let _ = UnixStream::connect(&config.socket);
+    let _ = listener_worker.join();
+    let _ = live_worker.join();
+    if !cleanup_was_pending {
+        let _ = cleanup_worker.join();
+    }
+    if listener_failed {
+        Err(HubRuntimeError::new(
+            "HUB_IO",
+            "Hub admin socket accept failed",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn apply_live_state_request(
+    request: HubStateRequest,
+    runtime: &mut HubRuntime,
+    revision: &AtomicU64,
+    stopping: &AtomicBool,
+) {
+    match request {
+        HubStateRequest::Read { response } => {
+            let _ = response.send(Ok((runtime.state.clone(), revision.load(Ordering::SeqCst))));
+        }
+        HubStateRequest::Commit {
+            expected,
+            next,
+            response,
+        } => {
+            let result = if runtime.state != *expected {
+                Err(radio_error(
+                    RadioErrorCode::Conflict,
+                    true,
+                    "Hub live state changed while external I/O was in progress",
+                ))
+            } else {
+                match runtime.store.write(&next) {
+                    Ok(()) => {
+                        runtime.state = *next;
+                        let next_revision = revision.fetch_add(1, Ordering::SeqCst) + 1;
+                        match harden_state_files(&runtime.state_root) {
+                            Ok(()) => Ok(next_revision),
+                            Err(_) => {
+                                stopping.store(true, Ordering::SeqCst);
+                                Err(radio_error(
+                                    RadioErrorCode::Storage,
+                                    false,
+                                    "Hub state permissions cannot be hardened",
+                                ))
+                            }
+                        }
+                    }
+                    Err(error) => Err(error),
+                }
+            };
+            let _ = response.send(result);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn run_live_worker(
+    config: HubConfig,
+    state_requests: SyncSender<HubOwnerEvent>,
+    state_revision: Arc<AtomicU64>,
+    live_configuration_revision: Arc<AtomicU64>,
+    live_observed_revision: Arc<AtomicU64>,
+    provider_connection_dirty: Arc<AtomicBool>,
+    stopping: Arc<AtomicBool>,
+) {
+    let state_client = HubCoreStateClient::new(config.state_root.clone(), state_requests);
+    let Ok(mut runtime) = HubRuntime::open_live(&config, state_client) else {
+        return;
+    };
+    // Force one synchronized read after startup. An admin mutation may land
+    // between `open_live`'s initial read and this worker entering its loop.
+    let mut observed_state_revision = 0;
+    let mut observed_configuration_revision = 0;
+    let mut live = None::<HubLiveSlack>;
+    let mut next_live_retry = Instant::now();
+    while !stopping.load(Ordering::SeqCst) {
+        if provider_connection_dirty.swap(false, Ordering::SeqCst) {
+            live = None;
+            next_live_retry = Instant::now();
+        }
+        let current_state_revision = state_revision.load(Ordering::SeqCst);
+        let current_configuration_revision = live_configuration_revision.load(Ordering::SeqCst);
+        if current_state_revision != observed_state_revision
+            || current_configuration_revision != observed_configuration_revision
+        {
+            let Ok(Some(current)) = runtime.store.read() else {
+                return;
+            };
+            if current != runtime.state {
+                runtime.state = current;
+            }
+            if current_configuration_revision != observed_configuration_revision
+                && let Some(active) = live.as_mut()
+            {
+                active.reconcile_committed_routes(&runtime.state);
+            }
+            observed_state_revision = current_state_revision;
+            observed_configuration_revision = current_configuration_revision;
+            live_observed_revision.store(current_configuration_revision, Ordering::SeqCst);
+        }
+        if slack_connection_required(&runtime.state) {
             if live.is_none() && Instant::now() >= next_live_retry {
                 match HubLiveSlack::open(&runtime, &config) {
                     Ok(Some(value)) => live = Some(value),
@@ -6078,14 +7293,27 @@ fn run_hub_with_signals(config: HubConfig, register_signals: bool) -> Result<(),
             if let Some(active) = live.as_mut()
                 && let Err(error) = active.step(&mut runtime, &config)
             {
-                live = None;
-                next_live_retry = Instant::now() + live_retry_delay(&error);
+                // Route, projection, and downstream failures must not replace
+                // the installation-wide push connection. Socket disconnects
+                // are reconnected in place by `HubLiveSlack::step`; keep the
+                // router and unaffected environment services alive here.
+                thread::park_timeout(live_retry_delay(&error));
             }
         } else {
             live = None;
         }
+        let connection_required = slack_connection_required(&runtime.state);
+        if !connection_required {
+            live = None;
+        }
+        if live.is_none() {
+            if connection_required {
+                thread::park_timeout(next_live_retry.saturating_duration_since(Instant::now()));
+            } else {
+                thread::park();
+            }
+        }
     }
-    Ok(())
 }
 
 #[cfg(not(unix))]
@@ -6112,33 +7340,200 @@ impl Drop for SocketGuard {
 #[cfg(unix)]
 struct AdminServeOutcome {
     shutdown: bool,
-    reconfigure: bool,
+    cleanup: Option<HubEnvironmentCleanup>,
 }
 
 #[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
 fn serve_admin<S: Read + Write>(
     stream: &mut S,
     runtime: &mut HubRuntime,
+    state_revision: &AtomicU64,
+    live_configuration_revision: &AtomicU64,
+    provider_connection_dirty: &AtomicBool,
+    live_observed_revision: Option<&AtomicU64>,
+    environment_live_fences: &mut BTreeMap<EnvironmentAvailabilityBody, u64>,
+    stopping: &AtomicBool,
+    defer_unregister: bool,
+    cleanup_in_progress: bool,
 ) -> Result<AdminServeOutcome, HubRuntimeError> {
     let header = read_frame(stream, MAX_ADMIN_HEADER_BYTES)?;
     let mut body = read_frame(stream, MAX_HUB_ADMIN_BODY_BYTES)?;
     let request: Result<AdminHeader, _> = decode_strict_json(&header);
     let requested_action = request.as_ref().ok().map(|request| request.action);
-    let outcome = request
+    let availability_request = matches!(
+        requested_action,
+        Some(AdminAction::MarkEnvironmentUnavailable)
+    )
+    .then(|| decode_body::<EnvironmentAvailabilityBody>(&body).ok())
+    .flatten();
+    let unregister_request = matches!(requested_action, Some(AdminAction::UnregisterEnvironment))
+        .then(|| decode_body::<EnvironmentUnregisterBody>(&body).ok())
+        .flatten();
+    environment_live_fences
+        .retain(|request, _| environment_availability_is_fenced(&runtime.state, request));
+    let state_before = runtime.state.clone();
+    let mut deferred_cleanup = None;
+    let mut outcome = request
         .map_err(|_| HubRuntimeError::new("HUB_PROTOCOL", "Hub admin header is not strict JSON"))
-        .and_then(|request| runtime.apply(request.action, &body));
+        .and_then(|request| {
+            if availability_request.as_ref().is_some_and(|availability| {
+                lifecycle_environment_has_active_work(&runtime.state, &availability.environment_id)
+            }) {
+                return Err(HubRuntimeError::new(
+                    "HUB_BUSY",
+                    "Hub lifecycle work is still active",
+                ));
+            }
+            if matches!(request.action, AdminAction::UnregisterEnvironment)
+                && !live_revision_is_quiescent(live_configuration_revision, live_observed_revision)
+            {
+                return Err(HubRuntimeError::new(
+                    "HUB_BUSY",
+                    "Hub live routes are still quiescing",
+                ));
+            }
+            if matches!(request.action, AdminAction::UnregisterEnvironment) && defer_unregister {
+                if cleanup_in_progress {
+                    return Err(HubRuntimeError::new(
+                        "HUB_BUSY",
+                        "Hub environment cleanup is already active",
+                    ));
+                }
+                deferred_cleanup = Some(runtime.begin_environment_unregister(&body)?);
+                Ok((accepted(request.action), false, false))
+            } else if cleanup_in_progress
+                && matches!(
+                    request.action,
+                    AdminAction::EnsureEnvironmentCredential
+                        | AdminAction::InstallEnvironmentKnownHost
+                )
+            {
+                Err(HubRuntimeError::new(
+                    "HUB_BUSY",
+                    "Hub environment credential cleanup is active",
+                ))
+            } else {
+                runtime.apply(request.action, &body)
+            }
+        });
     body.zeroize();
+    let state_changed = runtime.state != state_before;
+    if state_changed {
+        state_revision.fetch_add(1, Ordering::SeqCst);
+    }
+    if outcome
+        .as_ref()
+        .is_ok_and(|(_, _, provider_connection_changed)| *provider_connection_changed)
+    {
+        provider_connection_dirty.store(true, Ordering::SeqCst);
+    }
+    let mark_live_revision = if outcome.is_ok()
+        && live_observed_revision.is_some()
+        && let Some(request) = availability_request.as_ref()
+    {
+        Some(
+            *environment_live_fences
+                .entry(request.clone())
+                .or_insert_with(|| live_configuration_revision.fetch_add(1, Ordering::SeqCst) + 1),
+        )
+    } else {
+        None
+    };
+    if state_changed
+        && requested_action.is_some_and(AdminAction::reconfigures_live_runtime)
+        && mark_live_revision.is_none()
+    {
+        // Publish persisted admin changes before attempting the response. A
+        // disconnected caller must not leave the live worker on stale state.
+        live_configuration_revision.fetch_add(1, Ordering::SeqCst);
+    }
+    if outcome
+        .as_ref()
+        .is_err_and(|error| error.requires_fail_stop())
+        || (outcome.is_err() && state_changed)
+    {
+        // The durable write succeeded, so the owner publishes that fact and
+        // exits instead of accepting another mutation from a stale snapshot.
+        stopping.store(true, Ordering::SeqCst);
+    }
+    let unregister_waits_for_quiescence = outcome.is_ok()
+        && deferred_cleanup.is_none()
+        && unregister_request.as_ref().is_some_and(|request| {
+            runtime
+                .state
+                .environment_cleanup_pending(&request.environment_id)
+        });
+    if outcome.is_ok()
+        && (matches!(
+            requested_action,
+            Some(AdminAction::MarkEnvironmentUnavailable)
+        ) || unregister_waits_for_quiescence)
+        && (mark_live_revision.is_some_and(|required| {
+            live_observed_revision.is_some_and(|observed| {
+                observed.load(Ordering::SeqCst)
+                    < required.max(live_configuration_revision.load(Ordering::SeqCst))
+            })
+        }) || !live_revision_is_quiescent(live_configuration_revision, live_observed_revision))
+    {
+        outcome = Err(HubRuntimeError::new(
+            "HUB_BUSY",
+            "Hub live routes are still quiescing",
+        ));
+    }
+    environment_live_fences
+        .retain(|request, _| environment_availability_is_fenced(&runtime.state, request));
+    if outcome.is_ok()
+        && let Some(cleanup) = deferred_cleanup
+    {
+        return Ok(AdminServeOutcome {
+            shutdown: false,
+            cleanup: Some(cleanup),
+        });
+    }
     let (response, shutdown) = match outcome {
-        Ok((result, shutdown)) => (HubAdminResponse::success(result), shutdown),
+        Ok((result, shutdown, _)) => (HubAdminResponse::success(result), shutdown),
         Err(error) => (HubAdminResponse::failure(&error), false),
     };
-    let bytes = serde_json::to_vec(&response)
-        .map_err(|_| HubRuntimeError::new("HUB_PROTOCOL", "Hub response cannot be encoded"))?;
-    write_frame(stream, &bytes, MAX_ADMIN_RESPONSE_BYTES)?;
+    write_admin_response(stream, &response)?;
     Ok(AdminServeOutcome {
         shutdown,
-        reconfigure: response.ok
-            && requested_action.is_some_and(AdminAction::reconfigures_live_runtime),
+        cleanup: None,
+    })
+}
+
+#[cfg(unix)]
+fn write_admin_response(
+    stream: &mut impl Write,
+    response: &HubAdminResponse,
+) -> Result<(), HubRuntimeError> {
+    let bytes = serde_json::to_vec(&response)
+        .map_err(|_| HubRuntimeError::new("HUB_PROTOCOL", "Hub response cannot be encoded"))?;
+    write_frame(stream, &bytes, MAX_ADMIN_RESPONSE_BYTES)
+}
+
+#[cfg(unix)]
+fn environment_availability_is_fenced(
+    state: &HubState,
+    request: &EnvironmentAvailabilityBody,
+) -> bool {
+    !state.environment_ready(&request.environment_id)
+        && state
+            .environment(&request.environment_id)
+            .is_some_and(|route| {
+                route.project_id == request.project_id
+                    && route.route_generation == request.expected_route_generation
+                    && route.environment_generation == request.expected_environment_generation
+            })
+}
+
+#[cfg(unix)]
+fn live_revision_is_quiescent(
+    live_configuration_revision: &AtomicU64,
+    live_observed_revision: Option<&AtomicU64>,
+) -> bool {
+    live_observed_revision.is_none_or(|observed| {
+        observed.load(Ordering::SeqCst) >= live_configuration_revision.load(Ordering::SeqCst)
     })
 }
 
@@ -6169,7 +7564,12 @@ pub fn invoke_hub_admin(
         .map_err(|_| HubRuntimeError::new("HUB_PROTOCOL", "Hub header cannot be encoded"))?;
         let mut stream = UnixStream::connect(socket)
             .map_err(|_| HubRuntimeError::new("HUB_UNAVAILABLE", "Hub is unavailable"))?;
-        stream.set_read_timeout(Some(ADMIN_IO_TIMEOUT)).ok();
+        let read_timeout = if matches!(parsed_action, AdminAction::UnregisterEnvironment) {
+            ADMIN_UNREGISTER_READ_TIMEOUT
+        } else {
+            ADMIN_IO_TIMEOUT
+        };
+        stream.set_read_timeout(Some(read_timeout)).ok();
         stream.set_write_timeout(Some(ADMIN_IO_TIMEOUT)).ok();
         write_frame(&mut stream, &header, MAX_ADMIN_HEADER_BYTES)?;
         write_frame(&mut stream, body, MAX_HUB_ADMIN_BODY_BYTES)?;
@@ -6182,6 +7582,72 @@ pub fn invoke_hub_admin(
     #[cfg(not(unix))]
     {
         let _ = (socket, action, body);
+        Err(HubRuntimeError::new(
+            "HUB_UNSUPPORTED",
+            "Hub administration occurs inside its Linux system container",
+        ))
+    }
+}
+
+/// Execute one bounded administrative request directly against retained Hub
+/// state while holding the same exclusive owner lease as the long-lived Hub.
+/// This is used only when no Hub process is available to serve its socket.
+pub fn invoke_hub_admin_once(
+    config: &HubConfig,
+    action: &str,
+    body: &[u8],
+) -> Result<HubAdminResponse, HubRuntimeError> {
+    #[cfg(unix)]
+    {
+        if body.len() > MAX_HUB_ADMIN_BODY_BYTES {
+            return Err(HubRuntimeError::new(
+                "HUB_LIMIT",
+                "Hub admin body exceeds its bound",
+            ));
+        }
+        let action = AdminAction::parse(action)?;
+        if action.expects_body() == body.is_empty() {
+            return Err(HubRuntimeError::new(
+                "HUB_PROTOCOL",
+                "Hub admin body does not match the action",
+            ));
+        }
+        let header = serde_json::to_vec(&AdminHeader { action })
+            .map_err(|_| HubRuntimeError::new("HUB_PROTOCOL", "Hub header cannot be encoded"))?;
+        let mut exchange = Cursor::new(Vec::new());
+        write_frame(&mut exchange, &header, MAX_ADMIN_HEADER_BYTES)?;
+        write_frame(&mut exchange, body, MAX_HUB_ADMIN_BODY_BYTES)?;
+        let response_offset = exchange.position();
+        exchange.set_position(0);
+
+        let mut runtime = HubRuntime::open(config)?;
+        let state_revision = AtomicU64::new(1);
+        let live_configuration_revision = AtomicU64::new(1);
+        let provider_connection_dirty = AtomicBool::new(false);
+        let stopping = AtomicBool::new(false);
+        let mut environment_live_fences = BTreeMap::new();
+        serve_admin(
+            &mut exchange,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            None,
+            &mut environment_live_fences,
+            &stopping,
+            false,
+            false,
+        )?;
+        exchange.set_position(response_offset);
+        let response = read_frame(&mut exchange, MAX_ADMIN_RESPONSE_BYTES)?;
+        let response: HubAdminResponse = decode_strict_json(&response)
+            .map_err(|_| HubRuntimeError::new("HUB_PROTOCOL", "Hub response is not strict JSON"))?;
+        response.validate()?;
+        Ok(response)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (config, action, body);
         Err(HubRuntimeError::new(
             "HUB_UNSUPPORTED",
             "Hub administration occurs inside its Linux system container",
@@ -6272,6 +7738,88 @@ mod tests {
         .unwrap()
     }
 
+    struct MemoryAdminStream {
+        input: Cursor<Vec<u8>>,
+        output: Vec<u8>,
+    }
+
+    impl MemoryAdminStream {
+        fn request(action: AdminAction, body: &[u8]) -> Self {
+            let mut input = Vec::new();
+            let header = serde_json::to_vec(&AdminHeader { action }).unwrap();
+            write_frame(&mut input, &header, MAX_ADMIN_HEADER_BYTES).unwrap();
+            write_frame(&mut input, body, MAX_HUB_ADMIN_BODY_BYTES).unwrap();
+            Self {
+                input: Cursor::new(input),
+                output: Vec::new(),
+            }
+        }
+
+        fn response(self) -> HubAdminResponse {
+            let mut output = Cursor::new(self.output);
+            let bytes = read_frame(&mut output, MAX_ADMIN_RESPONSE_BYTES).unwrap();
+            decode_strict_json(&bytes).unwrap()
+        }
+    }
+
+    impl Read for MemoryAdminStream {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.input.read(buffer)
+        }
+    }
+
+    impl Write for MemoryAdminStream {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            self.output.write(buffer)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct FailOneWriteStateStore {
+        root: PathBuf,
+        state: Arc<Mutex<Option<HubState>>>,
+        writes: AtomicUsize,
+        fail_on_write: usize,
+    }
+
+    impl HubStateAccess for FailOneWriteStateStore {
+        fn root(&self) -> &Path {
+            &self.root
+        }
+
+        fn read(&self) -> Result<Option<HubState>, RadioError> {
+            self.state.lock().map(|state| state.clone()).map_err(|_| {
+                radio_error(
+                    RadioErrorCode::Storage,
+                    false,
+                    "test Hub state lock is unavailable",
+                )
+            })
+        }
+
+        fn write(&self, state: &HubState) -> Result<(), RadioError> {
+            let write = self.writes.fetch_add(1, Ordering::SeqCst) + 1;
+            if write == self.fail_on_write {
+                return Err(radio_error(
+                    RadioErrorCode::Storage,
+                    false,
+                    "test Hub state write failed",
+                ));
+            }
+            *self.state.lock().map_err(|_| {
+                radio_error(
+                    RadioErrorCode::Storage,
+                    false,
+                    "test Hub state lock is unavailable",
+                )
+            })? = Some(state.clone());
+            Ok(())
+        }
+    }
+
     struct RestartProbeDriver {
         route: DriverRouteBinding,
         accepts_dispatch: bool,
@@ -6353,6 +7901,278 @@ mod tests {
 
     fn credentials() -> Vec<u8> {
         br#"{"credentialRef":"slack-credential","appToken":"xapp-1234567890123456","botToken":"xoxb-1234567890123456"}"#.to_vec()
+    }
+
+    #[test]
+    fn one_shot_admin_returns_typed_failures_and_releases_the_owner_lease() {
+        let test_name = "one-shot-admin";
+        let config = config(test_name);
+        let body = serde_json::to_vec(&project()).unwrap();
+
+        let response = invoke_hub_admin_once(&config, "register-project-channel", &body).unwrap();
+        assert!(!response.ok);
+        assert_eq!(response.error.unwrap().code, "RAD_AUTHORITY");
+
+        let response = invoke_hub_admin_once(
+            &config,
+            "register-project-channel",
+            &vec![b' '; MAX_HUB_ADMIN_BODY_BYTES],
+        )
+        .unwrap();
+        assert!(!response.ok);
+        assert_eq!(response.error.unwrap().code, "HUB_PROTOCOL");
+
+        let runtime = HubRuntime::open(&config).unwrap();
+        assert!(runtime.status().unwrap().ready);
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn secret_only_reconfiguration_replaces_provider_connection_without_advancing_state() {
+        let test_name = "secret-only-live-reconfiguration";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let state_revision = AtomicU64::new(1);
+        let live_configuration_revision = AtomicU64::new(1);
+        let live_observed_revision = AtomicU64::new(1);
+        let provider_connection_dirty = AtomicBool::new(false);
+        let mut environment_live_fences = BTreeMap::new();
+        let stopping = AtomicBool::new(false);
+        let mut stream =
+            MemoryAdminStream::request(AdminAction::InstallSlackCredentials, &credentials());
+
+        let outcome = serve_admin(
+            &mut stream,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            false,
+            false,
+        )
+        .unwrap();
+
+        assert!(!outcome.shutdown);
+        assert_eq!(state_revision.load(Ordering::SeqCst), 1);
+        assert_eq!(live_configuration_revision.load(Ordering::SeqCst), 1);
+        assert_eq!(live_observed_revision.load(Ordering::SeqCst), 1);
+        assert!(provider_connection_dirty.load(Ordering::SeqCst));
+        assert!(!stopping.load(Ordering::SeqCst));
+        assert_eq!(
+            stream.response(),
+            HubAdminResponse::success(accepted(AdminAction::InstallSlackCredentials))
+        );
+
+        provider_connection_dirty.store(false, Ordering::SeqCst);
+        let mut exact_retry =
+            MemoryAdminStream::request(AdminAction::InstallSlackCredentials, &credentials());
+        serve_admin(
+            &mut exact_retry,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(!provider_connection_dirty.load(Ordering::SeqCst));
+
+        let changed = br#"{"credentialRef":"slack-credential","appToken":"xapp-1234567890123456-changed","botToken":"xoxb-1234567890123456-changed"}"#;
+        let mut replacement =
+            MemoryAdminStream::request(AdminAction::InstallSlackCredentials, changed);
+        serve_admin(
+            &mut replacement,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(provider_connection_dirty.load(Ordering::SeqCst));
+
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn owner_publishes_durable_state_then_fails_stopped_when_hardening_fails() {
+        let test_name = "owner-hardening-failure";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let unsafe_state_root = root(test_name).join("unsafe-state-root");
+        fs::create_dir_all(unsafe_state_root.join("hub-state.json")).unwrap();
+        runtime.state_root = unsafe_state_root;
+        let state_revision = AtomicU64::new(1);
+        let live_configuration_revision = AtomicU64::new(1);
+        let live_observed_revision = AtomicU64::new(1);
+        let provider_connection_dirty = AtomicBool::new(false);
+        let mut environment_live_fences = BTreeMap::new();
+        let stopping = AtomicBool::new(false);
+        let mut stream = MemoryAdminStream::request(AdminAction::Enable, &[]);
+
+        serve_admin(
+            &mut stream,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            false,
+            false,
+        )
+        .unwrap();
+
+        assert!(runtime.state.mode().enabled());
+        assert_eq!(runtime.store.read().unwrap(), Some(runtime.state.clone()));
+        assert_eq!(state_revision.load(Ordering::SeqCst), 2);
+        assert_eq!(live_configuration_revision.load(Ordering::SeqCst), 2);
+        assert!(!provider_connection_dirty.load(Ordering::SeqCst));
+        assert!(stopping.load(Ordering::SeqCst));
+        let response = stream.response();
+        assert!(!response.ok);
+        assert_eq!(response.error.unwrap().code, "HUB_INTEGRITY");
+
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn environment_fence_busy_retry_does_not_stop_the_owner() {
+        let test_name = "environment-fence-busy-retry";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let project = project();
+        let environment = environment();
+        let mut next = runtime.state.clone();
+        next.register_provider(provider()).unwrap();
+        next.register_project(project.clone()).unwrap();
+        next.bind_environment(None, environment.clone()).unwrap();
+        runtime.commit(next).unwrap();
+        let body = serde_json::to_vec(&EnvironmentAvailabilityBody {
+            project_id: project.project_id,
+            environment_id: environment.environment_id,
+            expected_route_generation: environment.route_generation,
+            expected_environment_generation: environment.environment_generation,
+        })
+        .unwrap();
+        let state_revision = AtomicU64::new(1);
+        let live_configuration_revision = AtomicU64::new(1);
+        let live_observed_revision = AtomicU64::new(1);
+        let provider_connection_dirty = AtomicBool::new(false);
+        let mut environment_live_fences = BTreeMap::new();
+        let stopping = AtomicBool::new(false);
+        let mut first = MemoryAdminStream::request(AdminAction::MarkEnvironmentUnavailable, &body);
+
+        serve_admin(
+            &mut first,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            false,
+            false,
+        )
+        .unwrap();
+
+        let first_response = first.response();
+        assert!(!first_response.ok);
+        assert_eq!(first_response.error.unwrap().code, "HUB_BUSY");
+        assert!(!stopping.load(Ordering::SeqCst));
+        assert_eq!(state_revision.load(Ordering::SeqCst), 2);
+        assert_eq!(live_configuration_revision.load(Ordering::SeqCst), 2);
+
+        live_observed_revision.store(2, Ordering::SeqCst);
+        let mut retry = MemoryAdminStream::request(AdminAction::MarkEnvironmentUnavailable, &body);
+        serve_admin(
+            &mut retry,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            false,
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(
+            retry.response(),
+            HubAdminResponse::success(accepted(AdminAction::MarkEnvironmentUnavailable))
+        );
+        assert!(!stopping.load(Ordering::SeqCst));
+        assert_eq!(state_revision.load(Ordering::SeqCst), 2);
+        assert_eq!(live_configuration_revision.load(Ordering::SeqCst), 2);
+
+        // Model a route fenced by the live lifecycle path, which has no local
+        // Mark request recorded. The first local Mark must still force one
+        // live drop before its exact retry can succeed.
+        environment_live_fences.clear();
+        let mut idempotent =
+            MemoryAdminStream::request(AdminAction::MarkEnvironmentUnavailable, &body);
+        serve_admin(
+            &mut idempotent,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            false,
+            false,
+        )
+        .unwrap();
+        let idempotent_response = idempotent.response();
+        assert!(!idempotent_response.ok);
+        assert_eq!(idempotent_response.error.unwrap().code, "HUB_BUSY");
+        assert_eq!(state_revision.load(Ordering::SeqCst), 2);
+        assert_eq!(live_configuration_revision.load(Ordering::SeqCst), 3);
+        assert!(!provider_connection_dirty.load(Ordering::SeqCst));
+
+        live_observed_revision.store(3, Ordering::SeqCst);
+        let mut idempotent_retry =
+            MemoryAdminStream::request(AdminAction::MarkEnvironmentUnavailable, &body);
+        serve_admin(
+            &mut idempotent_retry,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            idempotent_retry.response(),
+            HubAdminResponse::success(accepted(AdminAction::MarkEnvironmentUnavailable))
+        );
+        assert_eq!(live_configuration_revision.load(Ordering::SeqCst), 3);
+
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
     }
 
     #[test]
@@ -6468,6 +8288,71 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_restart_is_rejected_before_lifecycle_persistence_and_acknowledgement() {
+        let test_name = "unsupported-restart-before-ack";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let project = project();
+        let environment = environment();
+        let profile = lifecycle_profile(1);
+        let mut next = runtime.state.clone();
+        next.local_enable();
+        next.register_provider(provider()).unwrap();
+        next.register_project(project.clone()).unwrap();
+        next.bind_environment(None, environment.clone()).unwrap();
+        next.register_lifecycle_profile(None, profile.clone())
+            .unwrap();
+        runtime.commit(next).unwrap();
+
+        let capability = controller_environment_capability(&environment, &profile, true);
+        let mut unsupported = capability.clone();
+        unsupported.restart_supported = false;
+        let delivery = SlackHubLifecycleDelivery {
+            delivery_id: RadioId::new("delivery-unsupported-restart").unwrap(),
+            job_id: RadioId::new("job-unsupported-restart").unwrap(),
+            provider_thread_id: RadioId::new("thread-unsupported-restart").unwrap(),
+            principal_id: RadioId::new("owner-1").unwrap(),
+            is_new_root: false,
+            expected_environment_generation: None,
+            expected_app_server_process_generation: None,
+            controller_capability_revision: None,
+            content_digest: Digest::of_text("unsupported-restart"),
+            action: HubLifecycleAction::Restart,
+            environment_id: Some(environment.environment_id),
+        };
+        let acknowledged = std::cell::Cell::new(false);
+
+        let error = accept_lifecycle_ingress(
+            &mut runtime,
+            &project,
+            &profile,
+            &unsupported,
+            &delivery,
+            |_| {
+                acknowledged.set(true);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(error.code, RadioErrorCode::Authority);
+        assert!(!acknowledged.get());
+        assert!(runtime.state.lifecycle_job(&delivery.job_id).is_none());
+        assert!(
+            runtime
+                .store
+                .read()
+                .unwrap()
+                .unwrap()
+                .lifecycle_job(&delivery.job_id)
+                .is_none()
+        );
+
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
     fn outcome_unknown_controller_result_is_durably_fenced_without_replay() {
         let test_name = "outcome-unknown-controller-result";
         let config = config(test_name);
@@ -6563,8 +8448,12 @@ mod tests {
         runtime.commit(next).unwrap();
 
         let route_candidate = candidate("owner-1", "restart-provider-thread", true);
-        let binding =
-            select_hub_slack_binding(&mut runtime.state, &runtime.store, &route_candidate).unwrap();
+        let binding = select_hub_slack_binding_with_store(
+            &mut runtime.state,
+            &runtime.store,
+            &route_candidate,
+        )
+        .unwrap();
         let controller_root = config
             .state_root
             .join("controllers")
@@ -6989,6 +8878,7 @@ mod tests {
             environment_generation: environment.environment_generation,
             app_server_process_generation: environment.app_server_process_generation,
             running,
+            restart_supported: true,
         }
     }
 
@@ -8006,7 +9896,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("environment-stopped");
-        let state: HubState = serde_json::from_value(stopped_state).unwrap();
+        let mut state: HubState = serde_json::from_value(stopped_state).unwrap();
         let request = SlackAppHomeOpened {
             delivery_id: RadioId::new("delivery-home").unwrap(),
             provider: crate::ProviderIdentity::slack(
@@ -8046,6 +9936,20 @@ mod tests {
                 && !environment.is_default
                 && environment.state == MissionControlEnvironmentState::Unavailable
         }));
+        state
+            .register_lifecycle_profile(None, lifecycle_profile(1))
+            .unwrap();
+        let demanded_profile = state
+            .active_lifecycle_profile(
+                &RadioId::new("project-1").unwrap(),
+                &RadioId::new("environment-1").unwrap(),
+            )
+            .unwrap();
+        assert!(runtime_controller_probe_is_authorized(
+            &state,
+            None,
+            Some(demanded_profile)
+        ));
 
         let mut crossed_owner = request.clone();
         crossed_owner.owner_user_id = RadioId::new("owner-2").unwrap();
@@ -8134,6 +10038,21 @@ mod tests {
         let available_environment = &available.projects[0].environments[0];
         let stop = available_environment.stop_correlation.clone().unwrap();
         let restart = available_environment.restart_correlation.clone().unwrap();
+        let mut stop_only_capability = controller_capability.clone();
+        stop_only_capability.environments[0].restart_supported = false;
+        let stop_only = mission_control_snapshot(
+            &state,
+            &BTreeMap::new(),
+            &key,
+            &provider.provider_registration_id,
+            &owner,
+            &observed_at,
+            Some(&stop_only_capability),
+        )
+        .unwrap();
+        let stop_only_environment = &stop_only.projects[0].environments[0];
+        assert!(stop_only_environment.stop_correlation.is_some());
+        assert!(stop_only_environment.restart_correlation.is_none());
         let request = |action, route_correlation: RadioId, suffix: &str| {
             SlackMissionControlLifecycleControl {
                 delivery_id: RadioId::new(format!("delivery-lifecycle-{suffix}")).unwrap(),
@@ -8167,6 +10086,32 @@ mod tests {
                 environment.environment_id
             );
         }
+        assert!(
+            authorize_mission_control_lifecycle_control(
+                &state,
+                &key,
+                Some(&stop_only_capability),
+                &request(
+                    HubLifecycleAction::Restart,
+                    restart.clone(),
+                    "restart-not-supported",
+                ),
+                &observed_at,
+            )
+            .is_err()
+        );
+        let demand = authorize_mission_control_lifecycle_control(
+            &state,
+            &key,
+            None,
+            &request(HubLifecycleAction::Stop, stop.clone(), "demand-stop"),
+            &observed_at,
+        )
+        .unwrap();
+        assert_eq!(
+            demand.lifecycle_capability,
+            Some(registered_lifecycle_capability(&state, &environment, &profile).unwrap())
+        );
         for crossed in [
             request(HubLifecycleAction::Restart, stop.clone(), "crossed-stop"),
             request(HubLifecycleAction::Stop, restart.clone(), "crossed-restart"),
@@ -8182,6 +10127,16 @@ mod tests {
                 .is_err()
             );
         }
+        assert!(
+            authorize_mission_control_lifecycle_control(
+                &state,
+                &key,
+                None,
+                &request(HubLifecycleAction::Restart, stop.clone(), "demand-crossed"),
+                &observed_at,
+            )
+            .is_err()
+        );
 
         state
             .register_lifecycle_profile(Some(1), lifecycle_profile(2))
@@ -8428,6 +10383,17 @@ mod tests {
                 codex_thread_id: ref selected_thread,
             } if project_id == &project.project_id && selected_thread == &codex_thread_id
         ));
+        state
+            .register_lifecycle_profile(None, lifecycle_profile(1))
+            .unwrap();
+        let demanded_profile = state
+            .active_lifecycle_profile(&project.project_id, &environment().environment_id)
+            .unwrap();
+        assert!(runtime_controller_probe_is_authorized(
+            &state,
+            None,
+            Some(demanded_profile)
+        ));
 
         let mut removed = refreshed.clone();
         removed.projects[0].agents.clear();
@@ -8531,7 +10497,7 @@ mod tests {
     }
 
     #[test]
-    fn stalled_runtime_controller_io_does_not_block_the_hub_caller() {
+    fn stalled_runtime_controller_io_does_not_block_the_caller_or_report_quiescence() {
         use std::os::unix::net::UnixListener;
         use std::sync::mpsc::RecvTimeoutError;
 
@@ -8553,7 +10519,6 @@ mod tests {
         let worker =
             RuntimeControllerWorker::start(RuntimeControllerClient::new(&socket).unwrap()).unwrap();
         worker
-            .requests
             .try_send(RuntimeControllerWorkerRequest::Capabilities)
             .unwrap();
         accepted_receiver
@@ -8564,21 +10529,51 @@ mod tests {
             worker.results.try_recv(),
             Err(TryRecvError::Empty)
         ));
-        // The Hub caller remains free to process unrelated provider/session
-        // work while the dedicated Controller worker is stalled.
-        assert_eq!(2 + 2, 4);
+        // The Hub administration path remains responsive while the dedicated
+        // Controller worker is stalled on external I/O.
+        let hub_config = config("stalled-runtime-controller-admin");
+        let mut runtime = HubRuntime::open(&hub_config).unwrap();
+        let state_revision = AtomicU64::new(1);
+        let live_configuration_revision = AtomicU64::new(1);
+        let live_observed_revision = AtomicU64::new(1);
+        let provider_connection_dirty = AtomicBool::new(false);
+        let mut environment_live_fences = BTreeMap::new();
+        let stopping = AtomicBool::new(false);
+        let mut status = MemoryAdminStream::request(AdminAction::Status, &[]);
+        let outcome = serve_admin(
+            &mut status,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(!outcome.shutdown);
+        assert!(status.response().ok);
+
+        let (dropped_sender, dropped_receiver) = mpsc::sync_channel(1);
+        let dropper = thread::spawn(move || {
+            drop(worker);
+            dropped_sender.send(()).unwrap();
+        });
+        assert!(matches!(
+            dropped_receiver.recv_timeout(Duration::from_millis(100)),
+            Err(RecvTimeoutError::Timeout)
+        ));
 
         release_sender.send(()).unwrap();
-        match worker.results.recv_timeout(Duration::from_secs(2)) {
-            Ok(RuntimeControllerWorkerResult::Capabilities(Err(_))) => {}
-            Ok(_) => panic!("Controller worker returned the wrong response kind"),
-            Err(RecvTimeoutError::Timeout) => panic!("Controller worker did not report failure"),
-            Err(RecvTimeoutError::Disconnected) => {
-                panic!("Controller worker disconnected without reporting failure")
-            }
-        }
+        dropped_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("Controller worker drop must finish after in-flight I/O ends");
+        dropper.join().unwrap();
         server.join().unwrap();
         fs::remove_file(socket).unwrap();
+        fs::remove_dir_all(root("stalled-runtime-controller-admin")).unwrap();
     }
 
     #[test]
@@ -9072,6 +11067,292 @@ mod tests {
         }
     }
 
+    #[test]
+    fn failed_environment_session_gets_bounded_recovery_before_durable_fence() {
+        let test_name = "failed-environment-session-fence";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(provider()).unwrap();
+        state.register_project(project()).unwrap();
+        let environment = environment();
+        state.bind_environment(None, environment.clone()).unwrap();
+        runtime.commit(state).unwrap();
+        let route = candidate("owner-1", "failed-environment-session", true);
+        let binding = RadioBinding::new(
+            RadioId::new("attachment-failed-environment-session").unwrap(),
+            route.provider,
+            route.owner_user_id,
+            route.conversation_id,
+            route.provider_thread_id,
+            LocalBindingTarget {
+                project_id: environment.project_id.clone(),
+                environment_id: environment.environment_id.clone(),
+                environment_generation: environment.environment_generation,
+                stable_app_server_id: environment.app_server_instance_id.clone(),
+                app_server_process_generation: environment.app_server_process_generation,
+                plan_fingerprint: environment.plan_fingerprint.clone(),
+                driver_compatibility_key: environment.driver_compatibility.digest().unwrap(),
+            },
+            None,
+            RadioFence::new(1).unwrap(),
+        )
+        .unwrap();
+        let mut retry_after = BTreeMap::from([(
+            binding.binding_id.clone(),
+            Instant::now() + Duration::from_secs(5),
+        )]);
+        let mut retry_started_at = BTreeMap::new();
+
+        assert!(!schedule_or_fence_failed_service(
+            &mut runtime,
+            &mut retry_after,
+            &mut retry_started_at,
+            &binding,
+            &radio_error(
+                RadioErrorCode::DriverSession,
+                true,
+                "test environment session is unavailable",
+            ),
+        ));
+        assert!(runtime.state.environment_ready(&environment.environment_id));
+        assert!(retry_after.contains_key(&binding.binding_id));
+        retry_started_at.insert(
+            binding.binding_id.clone(),
+            Instant::now() - ENVIRONMENT_SESSION_RECOVERY_WINDOW,
+        );
+        assert!(schedule_or_fence_failed_service(
+            &mut runtime,
+            &mut retry_after,
+            &mut retry_started_at,
+            &binding,
+            &radio_error(
+                RadioErrorCode::DriverSession,
+                true,
+                "test environment session is unavailable",
+            ),
+        ));
+        assert!(retry_after.is_empty());
+        assert!(retry_started_at.is_empty());
+        assert!(!runtime.state.environment_ready(&environment.environment_id));
+        assert!(!has_ready_environment_route(&runtime.state));
+        drop(runtime);
+
+        let restarted = HubRuntime::open(&config).unwrap();
+        assert!(
+            !restarted
+                .state
+                .environment_ready(&environment.environment_id)
+        );
+        drop(restarted);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn idle_provider_is_push_only_and_stopped_lifecycle_is_demand_driven() {
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(provider()).unwrap();
+        assert!(slack_connection_required(&state));
+        assert!(!runtime_controller_probe_is_authorized(&state, None, None));
+        assert!(!app_home_refresh_is_requested(&state, None));
+
+        state.register_project(project()).unwrap();
+        let environment = environment();
+        state.bind_environment(None, environment.clone()).unwrap();
+        assert!(has_ready_environment_route(&state));
+        assert!(!runtime_controller_probe_is_authorized(&state, None, None));
+        let profile = lifecycle_profile(1);
+        state
+            .register_lifecycle_profile(None, profile.clone())
+            .unwrap();
+        assert!(has_ready_environment_route(&state));
+        assert!(!runtime_controller_probe_is_authorized(&state, None, None));
+        assert!(runtime_controller_probe_is_authorized(
+            &state,
+            None,
+            Some(&profile)
+        ));
+
+        state
+            .mark_environment_unavailable(
+                &environment.project_id,
+                &environment.environment_id,
+                environment.route_generation,
+            )
+            .unwrap();
+        assert!(!has_ready_environment_route(&state));
+        assert!(slack_connection_required(&state));
+        assert!(!runtime_controller_probe_is_authorized(&state, None, None));
+        assert!(runtime_controller_probe_is_authorized(
+            &state,
+            None,
+            Some(&profile)
+        ));
+        assert!(!app_home_refresh_is_requested(&state, None));
+
+        state
+            .begin_environment_cleanup(
+                &environment.project_id,
+                &environment.environment_id,
+                environment.route_generation,
+                &environment.session.credential_ref,
+            )
+            .unwrap();
+        assert!(!runtime_controller_probe_is_authorized(
+            &state,
+            None,
+            Some(&profile)
+        ));
+        state
+            .unregister_environment(
+                &environment.project_id,
+                &environment.environment_id,
+                Some(environment.route_generation),
+                &environment.session.credential_ref,
+            )
+            .unwrap();
+        assert!(slack_connection_required(&state));
+        assert!(!runtime_controller_probe_is_authorized(&state, None, None));
+        assert!(!app_home_refresh_is_requested(&state, None));
+    }
+
+    #[test]
+    fn exact_admitted_lifecycle_recovery_retains_controller_access_after_fencing() {
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(provider()).unwrap();
+        let project = project();
+        state.register_project(project.clone()).unwrap();
+        let environment = environment();
+        state.bind_environment(None, environment.clone()).unwrap();
+        let profile = lifecycle_profile(1);
+        state
+            .register_lifecycle_profile(None, profile.clone())
+            .unwrap();
+        let capability = controller_environment_capability(&environment, &profile, true);
+        let delivery = SlackHubLifecycleDelivery {
+            delivery_id: RadioId::new("delivery-controller-probe-fence").unwrap(),
+            job_id: RadioId::new("job-controller-probe-fence").unwrap(),
+            provider_thread_id: RadioId::new("thread-controller-probe-fence").unwrap(),
+            principal_id: RadioId::new("owner-1").unwrap(),
+            is_new_root: false,
+            expected_environment_generation: Some(environment.environment_generation),
+            expected_app_server_process_generation: Some(environment.app_server_process_generation),
+            controller_capability_revision: Some(
+                controller_environment_capability_revision(&capability).unwrap(),
+            ),
+            content_digest: Digest::of_text("controller-probe-fence"),
+            action: HubLifecycleAction::Restart,
+            environment_id: Some(environment.environment_id.clone()),
+        };
+        let job = new_hub_lifecycle_job(&project, &profile, &capability, &delivery).unwrap();
+        state.accept_lifecycle_job(job.clone()).unwrap();
+        state.fence_lifecycle_environment(&job.job_id).unwrap();
+        assert!(lifecycle_environment_waits_for_quiescence(
+            &state,
+            &job.environment_id
+        ));
+        let persisted_root = root("lifecycle-fence-owner-restart");
+        let _ = fs::remove_dir_all(&persisted_root);
+        let store = HubStateStore::open(&persisted_root).unwrap();
+        store.write(&state).unwrap();
+        state = store.read().unwrap().unwrap();
+        assert!(lifecycle_environment_waits_for_quiescence(
+            &state,
+            &job.environment_id
+        ));
+        state
+            .record_lifecycle_controller_cycle(&job.job_id)
+            .unwrap();
+        let job = state.lifecycle_job(&job.job_id).unwrap().clone();
+
+        assert!(!has_ready_environment_route(&state));
+        assert!(slack_connection_required(&state));
+        assert!(!lifecycle_environment_waits_for_quiescence(
+            &state,
+            &job.environment_id
+        ));
+        assert!(!runtime_controller_probe_is_authorized(&state, None, None));
+        assert!(pending_lifecycle_controller_work_is_authorized(
+            &state, &job
+        ));
+        assert!(runtime_controller_probe_is_authorized(
+            &state,
+            Some(&job),
+            None
+        ));
+
+        let mut forged = job;
+        forged.job_id = RadioId::new("job-controller-probe-forged").unwrap();
+        assert!(!pending_lifecycle_controller_work_is_authorized(
+            &state, &forged
+        ));
+        assert!(!runtime_controller_probe_is_authorized(
+            &state,
+            Some(&forged),
+            None
+        ));
+        fs::remove_dir_all(persisted_root).unwrap();
+    }
+
+    #[test]
+    fn forbidden_remote_restart_directs_the_owner_to_local_launch() {
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(provider()).unwrap();
+        let project = project();
+        state.register_project(project.clone()).unwrap();
+        let environment = environment();
+        let profile = lifecycle_profile(1);
+        let capability = controller_environment_capability(&environment, &profile, false);
+        let delivery = SlackHubLifecycleDelivery {
+            delivery_id: RadioId::new("delivery-forbidden-restart").unwrap(),
+            job_id: RadioId::new("job-forbidden-restart").unwrap(),
+            provider_thread_id: RadioId::new("thread-forbidden-restart").unwrap(),
+            principal_id: RadioId::new("owner-1").unwrap(),
+            is_new_root: false,
+            expected_environment_generation: Some(environment.environment_generation),
+            expected_app_server_process_generation: Some(environment.app_server_process_generation),
+            controller_capability_revision: Some(
+                controller_environment_capability_revision(&capability).unwrap(),
+            ),
+            content_digest: Digest::of_text("forbidden-restart"),
+            action: HubLifecycleAction::Restart,
+            environment_id: Some(environment.environment_id.clone()),
+        };
+        let mut job = new_hub_lifecycle_job(&project, &profile, &capability, &delivery).unwrap();
+        let request = job.mutation_request().unwrap();
+        job.result = Some(HubLifecycleResult::Controller {
+            receipt: Box::new(RuntimeControllerReceipt {
+                contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                idempotency_key: request.idempotency_key,
+                outcome: RuntimeControllerOutcome::Failed,
+                runtime_id: request.runtime_id,
+                project_id: request.project_id,
+                environment_id: request.environment_id,
+                environment_generation: request.expected_environment_generation,
+                app_server_process_generation: None,
+                running: None,
+                retained_workspace: None,
+                retained_codex_home: None,
+                ownership_fingerprint: None,
+                error_code: Some(RuntimeControllerErrorCode::Forbidden),
+                retryable: Some(false),
+            }),
+            recovery_complete: false,
+        });
+
+        let envelope = lifecycle_presentation(&state, &job).unwrap();
+        assert!(matches!(
+            envelope.presentation,
+            OutboundPresentation::Rejection { text }
+                if text.as_str()
+                    == "Environment `environment-1` cannot restart remotely. Run `spacesuit launch` locally to restart it with fresh network admission."
+        ));
+    }
+
     fn apply_json<T: Serialize>(
         runtime: &mut HubRuntime,
         action: AdminAction,
@@ -9122,7 +11403,7 @@ mod tests {
 
         let mut restarted = HubRuntime::open(&config).unwrap();
         assert_eq!(fs::read(&key_path).unwrap(), original_correlation_key);
-        let (result, _) = restarted.apply(AdminAction::Status, &[]).unwrap();
+        let (result, _, _) = restarted.apply(AdminAction::Status, &[]).unwrap();
         let HubAdminResult::Status { status } = result else {
             panic!("expected status");
         };
@@ -9232,19 +11513,17 @@ mod tests {
             HubAdminResult::EnvironmentRoute { route: Some(route) }
                 if route.route_generation == 1
         ));
-        assert!(
-            apply_json(
-                &mut runtime,
-                AdminAction::InstallEnvironmentKnownHost,
-                &serde_json::json!({
-                    "credentialRef": "ssh-credential-1",
-                    "host": "environment.internal",
-                    "port": 22,
-                    "hostPublicKey": ssh_public_key(),
-                }),
-            )
-            .is_err()
-        );
+        apply_json(
+            &mut runtime,
+            AdminAction::InstallEnvironmentKnownHost,
+            &serde_json::json!({
+                "credentialRef": "ssh-credential-1",
+                "host": "environment.internal",
+                "port": 22,
+                "hostPublicKey": ssh_public_key(),
+            }),
+        )
+        .unwrap();
         assert!(
             apply_json(
                 &mut runtime,
@@ -9267,6 +11546,453 @@ mod tests {
                 .is_err()
         );
         fs::remove_dir_all(root("routing")).unwrap();
+    }
+
+    #[test]
+    fn unregister_environment_removes_only_its_owned_radio_artifacts() {
+        let test_name = "unregister-environment-artifacts";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        install_environment_credential(&config);
+
+        let mut next = runtime.state.clone();
+        next.local_enable();
+        next.register_provider(provider()).unwrap();
+        next.register_project(project()).unwrap();
+        let environment = environment();
+        next.bind_environment(None, environment.clone()).unwrap();
+        let attachment_id = RadioId::new("attachment-owned-by-environment").unwrap();
+        next.reserve_provider_attachment(HubProviderAttachment {
+            provider_attachment_id: attachment_id.clone(),
+            project_id: environment.project_id.clone(),
+            environment_id: environment.environment_id.clone(),
+            provider_registration_id: RadioId::new("provider-1").unwrap(),
+            conversation_id: RadioId::new("channel-1").unwrap(),
+            provider_thread_id: RadioId::new("provider-thread-1").unwrap(),
+            principal_id: RadioId::new("owner-1").unwrap(),
+            target: HubAttachmentTarget::Reserved {
+                environment_route_generation: environment.route_generation,
+            },
+        })
+        .unwrap();
+        next.mark_environment_unavailable(
+            &environment.project_id,
+            &environment.environment_id,
+            environment.route_generation,
+        )
+        .unwrap();
+        runtime.commit(next).unwrap();
+
+        let controller_root = config
+            .state_root
+            .join("controllers")
+            .join(attachment_id.as_str());
+        fs::create_dir_all(controller_root.join("state")).unwrap();
+        fs::write(controller_root.join("state/record"), b"radio state").unwrap();
+        let content_key = HubContentKeyStore::open(&config.secrets_root, &attachment_id).unwrap();
+        content_key.store(&[7_u8; 32]).unwrap();
+        let unrelated_root = config.state_root.join("controllers/unrelated-attachment");
+        fs::create_dir_all(&unrelated_root).unwrap();
+
+        let request = serde_json::json!({
+            "projectId": environment.project_id,
+            "environmentId": environment.environment_id,
+            "expectedRouteGeneration": environment.route_generation,
+            "expectedEnvironmentGeneration": environment.environment_generation,
+            "expectedCredentialRef": environment.session.credential_ref,
+        });
+        apply_json(&mut runtime, AdminAction::UnregisterEnvironment, &request).unwrap();
+        apply_json(&mut runtime, AdminAction::UnregisterEnvironment, &request).unwrap();
+
+        assert!(
+            runtime
+                .state
+                .environment(&RadioId::new("environment-1").unwrap())
+                .is_none()
+        );
+        assert!(!controller_root.exists());
+        assert!(!content_key.path.exists());
+        assert!(unrelated_root.is_dir());
+        assert!(
+            !config
+                .secrets_root
+                .join("environment-ssh/ssh-credential-1")
+                .exists()
+        );
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn unregister_write_failure_retains_a_rebind_fence_and_exact_retry_ids() {
+        let test_name = "unregister-environment-write-failure";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        install_environment_credential(&config);
+
+        let mut next = runtime.state.clone();
+        next.local_enable();
+        next.register_provider(provider()).unwrap();
+        next.register_project(project()).unwrap();
+        let environment = environment();
+        next.bind_environment(None, environment.clone()).unwrap();
+        let attachment_id = RadioId::new("attachment-cleanup-crash").unwrap();
+        next.reserve_provider_attachment(HubProviderAttachment {
+            provider_attachment_id: attachment_id.clone(),
+            project_id: environment.project_id.clone(),
+            environment_id: environment.environment_id.clone(),
+            provider_registration_id: RadioId::new("provider-1").unwrap(),
+            conversation_id: RadioId::new("channel-1").unwrap(),
+            provider_thread_id: RadioId::new("provider-thread-cleanup-crash").unwrap(),
+            principal_id: RadioId::new("owner-1").unwrap(),
+            target: HubAttachmentTarget::Reserved {
+                environment_route_generation: environment.route_generation,
+            },
+        })
+        .unwrap();
+        next.mark_environment_unavailable(
+            &environment.project_id,
+            &environment.environment_id,
+            environment.route_generation,
+        )
+        .unwrap();
+        runtime.commit(next).unwrap();
+
+        let controller_root = config
+            .state_root
+            .join("controllers")
+            .join(attachment_id.as_str());
+        fs::create_dir_all(controller_root.join("state")).unwrap();
+        fs::write(controller_root.join("state/record"), b"radio state").unwrap();
+        let content_key = HubContentKeyStore::open(&config.secrets_root, &attachment_id).unwrap();
+        content_key.store(&[7_u8; 32]).unwrap();
+
+        let durable_state = Arc::new(Mutex::new(Some(runtime.state.clone())));
+        runtime.store = Box::new(FailOneWriteStateStore {
+            root: config.state_root.clone(),
+            state: Arc::clone(&durable_state),
+            writes: AtomicUsize::new(0),
+            fail_on_write: 2,
+        });
+        let body = serde_json::to_vec(&EnvironmentUnregisterBody {
+            project_id: environment.project_id.clone(),
+            environment_id: environment.environment_id.clone(),
+            expected_route_generation: Some(environment.route_generation),
+            expected_environment_generation: environment.environment_generation,
+            expected_credential_ref: environment.session.credential_ref.clone(),
+        })
+        .unwrap();
+        let state_revision = AtomicU64::new(1);
+        let live_configuration_revision = AtomicU64::new(1);
+        let live_observed_revision = AtomicU64::new(1);
+        let provider_connection_dirty = AtomicBool::new(false);
+        let mut environment_live_fences = BTreeMap::new();
+        let stopping = AtomicBool::new(false);
+        let mut first = MemoryAdminStream::request(AdminAction::UnregisterEnvironment, &body);
+
+        serve_admin(
+            &mut first,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            false,
+            false,
+        )
+        .unwrap();
+
+        assert!(!first.response().ok);
+        assert!(stopping.load(Ordering::SeqCst));
+        assert_eq!(state_revision.load(Ordering::SeqCst), 2);
+        assert!(
+            runtime
+                .state
+                .environment_cleanup_pending(&environment.environment_id)
+        );
+        assert!(!runtime.state.environment_ready(&environment.environment_id));
+        assert!(runtime.state.provider_attachment(&attachment_id).is_some());
+        assert_eq!(*durable_state.lock().unwrap(), Some(runtime.state.clone()));
+        assert!(!controller_root.exists());
+        assert!(!content_key.path.exists());
+
+        let mut attempted_rebind = runtime.state.clone();
+        assert_eq!(
+            attempted_rebind
+                .bind_environment(Some(environment.route_generation), environment.clone())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+
+        runtime
+            .apply(AdminAction::UnregisterEnvironment, &body)
+            .unwrap();
+        assert!(
+            runtime
+                .state
+                .environment(&environment.environment_id)
+                .is_none()
+        );
+        assert_eq!(*durable_state.lock().unwrap(), Some(runtime.state.clone()));
+        runtime
+            .apply(AdminAction::UnregisterEnvironment, &body)
+            .unwrap();
+
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn deferred_cleanup_keeps_admin_and_state_owner_responsive() {
+        let test_name = "deferred-cleanup-responsive";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        install_environment_credential(&config);
+        let environment = environment();
+        let mut next = runtime.state.clone();
+        next.local_enable();
+        next.register_provider(provider()).unwrap();
+        next.register_project(project()).unwrap();
+        next.bind_environment(None, environment.clone()).unwrap();
+        next.mark_environment_unavailable(
+            &environment.project_id,
+            &environment.environment_id,
+            environment.route_generation,
+        )
+        .unwrap();
+        runtime.commit(next).unwrap();
+
+        let body = serde_json::to_vec(&EnvironmentUnregisterBody {
+            project_id: environment.project_id.clone(),
+            environment_id: environment.environment_id.clone(),
+            expected_route_generation: Some(environment.route_generation),
+            expected_environment_generation: environment.environment_generation,
+            expected_credential_ref: environment.session.credential_ref.clone(),
+        })
+        .unwrap();
+        let state_revision = AtomicU64::new(1);
+        let live_configuration_revision = AtomicU64::new(1);
+        let live_observed_revision = AtomicU64::new(1);
+        let provider_connection_dirty = AtomicBool::new(false);
+        let mut environment_live_fences = BTreeMap::new();
+        let stopping = AtomicBool::new(false);
+        let mut unregister = MemoryAdminStream::request(AdminAction::UnregisterEnvironment, &body);
+        let cleanup = serve_admin(
+            &mut unregister,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            true,
+            false,
+        )
+        .unwrap()
+        .cleanup
+        .unwrap();
+        assert!(unregister.output.is_empty());
+        assert!(
+            runtime
+                .state
+                .environment_cleanup_pending(&environment.environment_id)
+        );
+        let mut rebind = runtime.state.clone();
+        assert_eq!(
+            rebind
+                .bind_environment(Some(environment.route_generation), environment.clone())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+
+        let mut committed = runtime.state.clone();
+        committed
+            .set_notification_policy(&environment.project_id, ProjectNotificationPolicy::Off)
+            .unwrap();
+        let (response, result) = mpsc::sync_channel(1);
+        apply_live_state_request(
+            HubStateRequest::Commit {
+                expected: Box::new(runtime.state.clone()),
+                next: Box::new(committed),
+                response,
+            },
+            &mut runtime,
+            &state_revision,
+            &stopping,
+        );
+        result.recv().unwrap().unwrap();
+
+        let mut status = MemoryAdminStream::request(AdminAction::Status, &[]);
+        serve_admin(
+            &mut status,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            true,
+            true,
+        )
+        .unwrap();
+        assert!(status.response().ok);
+        let mut shutdown = MemoryAdminStream::request(AdminAction::Shutdown, &[]);
+        let shutdown_outcome = serve_admin(
+            &mut shutdown,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            true,
+            true,
+        )
+        .unwrap();
+        assert!(shutdown_outcome.shutdown);
+        assert!(shutdown.response().ok);
+        let credential_body = serde_json::to_vec(&json!({
+            "credentialRef": environment.session.credential_ref.clone(),
+        }))
+        .unwrap();
+        let mut credential =
+            MemoryAdminStream::request(AdminAction::EnsureEnvironmentCredential, &credential_body);
+        serve_admin(
+            &mut credential,
+            &mut runtime,
+            &state_revision,
+            &live_configuration_revision,
+            &provider_connection_dirty,
+            Some(&live_observed_revision),
+            &mut environment_live_fences,
+            &stopping,
+            true,
+            true,
+        )
+        .unwrap();
+        assert_eq!(credential.response().error.unwrap().code, "HUB_BUSY");
+
+        perform_environment_cleanup(&config.state_root, &config.secrets_root, &cleanup).unwrap();
+        runtime.finish_environment_unregister(&cleanup).unwrap();
+        write_admin_response(
+            &mut unregister,
+            &HubAdminResponse::success(accepted(AdminAction::UnregisterEnvironment)),
+        )
+        .unwrap();
+        assert!(unregister.response().ok);
+        assert!(
+            runtime
+                .state
+                .environment(&environment.environment_id)
+                .is_none()
+        );
+
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn credential_retirement_requires_exact_replacement_readback() {
+        let test_name = "credential-retirement";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let old = environment().session.credential_ref;
+        let current = RadioId::new("ssh-credential-current").unwrap();
+        install_environment_credential_for(
+            &config,
+            &old,
+            &RadioId::new("environment.internal").unwrap(),
+        );
+        install_environment_credential_for(
+            &config,
+            &current,
+            &RadioId::new("environment.internal").unwrap(),
+        );
+
+        let mut next = runtime.state.clone();
+        next.local_enable();
+        next.register_provider(provider()).unwrap();
+        next.register_project(project()).unwrap();
+        let mut replaced = environment();
+        next.bind_environment(None, replaced.clone()).unwrap();
+        next.register_lifecycle_profile(None, lifecycle_profile(1))
+            .unwrap();
+        replaced.route_generation = 2;
+        replaced.environment_generation = 2;
+        replaced.app_server_process_generation = 2;
+        replaced.session.credential_ref = current.clone();
+        next.bind_environment(Some(1), replaced.clone()).unwrap();
+        runtime.commit(next).unwrap();
+
+        let request = EnvironmentCredentialRetirementBody {
+            project_id: replaced.project_id.clone(),
+            environment_id: replaced.environment_id.clone(),
+            expected_route_generation: replaced.route_generation,
+            expected_environment_generation: replaced.environment_generation,
+            active_credential_ref: current.clone(),
+            retired_credential_ref: old.clone(),
+        };
+        let mut stale = request.clone();
+        stale.expected_route_generation -= 1;
+        assert_eq!(
+            apply_json(
+                &mut runtime,
+                AdminAction::RetireEnvironmentCredential,
+                &stale
+            )
+            .unwrap_err()
+            .code,
+            "HUB_CONFLICT"
+        );
+        let mut current_as_retired = request.clone();
+        current_as_retired.retired_credential_ref = current.clone();
+        assert_eq!(
+            apply_json(
+                &mut runtime,
+                AdminAction::RetireEnvironmentCredential,
+                &current_as_retired
+            )
+            .unwrap_err()
+            .code,
+            "HUB_CONFLICT"
+        );
+
+        apply_json(
+            &mut runtime,
+            AdminAction::RetireEnvironmentCredential,
+            &request,
+        )
+        .unwrap();
+        apply_json(
+            &mut runtime,
+            AdminAction::RetireEnvironmentCredential,
+            &request,
+        )
+        .unwrap();
+        assert!(
+            !config
+                .secrets_root
+                .join("environment-ssh")
+                .join(old.as_str())
+                .exists()
+        );
+        assert!(
+            config
+                .secrets_root
+                .join("environment-ssh")
+                .join(current.as_str())
+                .exists()
+        );
+
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
     }
 
     #[test]
@@ -9696,8 +12422,12 @@ mod tests {
         runtime.apply(AdminAction::Enable, &[]).unwrap();
 
         let root_candidate = candidate("owner-1", "1712345.000001", true);
-        let binding =
-            select_hub_slack_binding(&mut runtime.state, &runtime.store, &root_candidate).unwrap();
+        let binding = select_hub_slack_binding_with_store(
+            &mut runtime.state,
+            &runtime.store,
+            &root_candidate,
+        )
+        .unwrap();
         assert!(binding.codex_thread_ref.is_none());
         assert_eq!(binding.target.environment_id.as_str(), "environment-1");
         assert_eq!(runtime.state.attachment_count(), 1);
@@ -9714,14 +12444,17 @@ mod tests {
 
         let mut restarted = HubRuntime::open(&config).unwrap();
         let reply_candidate = candidate("owner-1", "1712345.000001", false);
-        let reselected =
-            select_hub_slack_binding(&mut restarted.state, &restarted.store, &reply_candidate)
-                .unwrap();
+        let reselected = select_hub_slack_binding_with_store(
+            &mut restarted.state,
+            &restarted.store,
+            &reply_candidate,
+        )
+        .unwrap();
         assert_eq!(reselected.binding_id, binding_id);
         assert_eq!(restarted.state.attachment_count(), 1);
 
         assert!(
-            select_hub_slack_binding(
+            select_hub_slack_binding_with_store(
                 &mut restarted.state,
                 &restarted.store,
                 &candidate("intruder-1", "1712345.000002", true),
@@ -9729,7 +12462,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            select_hub_slack_binding(
+            select_hub_slack_binding_with_store(
                 &mut restarted.state,
                 &restarted.store,
                 &candidate("owner-1", "1712345.000003", false),
@@ -9808,17 +12541,24 @@ mod tests {
             HubAttachmentTarget::Attached { ref codex_thread_id }
                 if codex_thread_id.as_str() == "codex-thread-0001"
         ));
-        let resumed =
-            select_hub_slack_binding(&mut restarted.state, &restarted.store, &reply_candidate)
-                .unwrap();
+        let resumed = select_hub_slack_binding_with_store(
+            &mut restarted.state,
+            &restarted.store,
+            &reply_candidate,
+        )
+        .unwrap();
         assert_eq!(
             resumed.codex_thread_ref.as_ref().map(OpaqueRef::as_str),
             Some("codex-thread-0001")
         );
 
         let second_root = candidate("owner-1", "1712345.000004", true);
-        let second_binding =
-            select_hub_slack_binding(&mut restarted.state, &restarted.store, &second_root).unwrap();
+        let second_binding = select_hub_slack_binding_with_store(
+            &mut restarted.state,
+            &restarted.store,
+            &second_root,
+        )
+        .unwrap();
         assert_ne!(second_binding.binding_id, binding_id);
         assert!(second_binding.codex_thread_ref.is_none());
         let second_binding_id = second_binding.binding_id.clone();
@@ -9833,10 +12573,13 @@ mod tests {
         )
         .unwrap();
 
-        let first_reply =
-            select_hub_slack_binding(&mut restarted.state, &restarted.store, &reply_candidate)
-                .unwrap();
-        let second_reply = select_hub_slack_binding(
+        let first_reply = select_hub_slack_binding_with_store(
+            &mut restarted.state,
+            &restarted.store,
+            &reply_candidate,
+        )
+        .unwrap();
+        let second_reply = select_hub_slack_binding_with_store(
             &mut restarted.state,
             &restarted.store,
             &candidate("owner-1", "1712345.000004", false),
@@ -9996,8 +12739,12 @@ mod tests {
         assert_eq!(replay.attachment_count(), 1);
 
         let reply_candidate = candidate("owner-1", "1712345.000020", false);
-        let binding =
-            select_hub_slack_binding(&mut runtime.state, &runtime.store, &reply_candidate).unwrap();
+        let binding = select_hub_slack_binding_with_store(
+            &mut runtime.state,
+            &runtime.store,
+            &reply_candidate,
+        )
+        .unwrap();
         assert!(binding.codex_thread_ref.is_none());
         assert_eq!(binding.target.environment_id, secondary.environment_id);
         let mut created = binding.clone();
@@ -10021,6 +12768,76 @@ mod tests {
 
         drop(runtime);
         fs::remove_dir_all(root("slack-non-default-environment-choice")).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn secret_replacement_recovers_interrupted_artifacts_without_a_publish_gap() {
+        let directory = root("secret-replacement-recovery");
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let secret = directory.join("credential.json");
+        let stage = secret.with_extension("json.new");
+        fs::write(&stage, b"interrupted-new-secret").unwrap();
+
+        replace_private_file(&secret, b"current-secret").unwrap();
+
+        assert_eq!(fs::read(&secret).unwrap(), b"current-secret");
+        assert!(!stage.exists());
+        replace_private_file(&secret, b"replacement-secret").unwrap();
+        assert_eq!(fs::read(&secret).unwrap(), b"replacement-secret");
+        assert!(!stage.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unregister_waits_for_cleanup_while_other_admin_remains_responsive() {
+        use std::{os::unix::net::UnixListener, sync::mpsc, thread};
+
+        let config = config("slow-unregister-admin");
+        fs::create_dir_all(config.socket.parent().unwrap()).unwrap();
+        let listener = UnixListener::bind(&config.socket).unwrap();
+        let (unregister_received_sender, unregister_received_receiver) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut unregister, _) = listener.accept().unwrap();
+            let header = read_frame(&mut unregister, MAX_ADMIN_HEADER_BYTES).unwrap();
+            let header: AdminHeader = decode_strict_json(&header).unwrap();
+            assert!(matches!(header.action, AdminAction::UnregisterEnvironment));
+            read_frame(&mut unregister, MAX_HUB_ADMIN_BODY_BYTES).unwrap();
+            unregister_received_sender.send(()).unwrap();
+            let slow_reply = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(2_100));
+                write_admin_response(
+                    &mut unregister,
+                    &HubAdminResponse::success(accepted(AdminAction::UnregisterEnvironment)),
+                )
+                .unwrap();
+            });
+
+            let (mut status, _) = listener.accept().unwrap();
+            let header = read_frame(&mut status, MAX_ADMIN_HEADER_BYTES).unwrap();
+            let header: AdminHeader = decode_strict_json(&header).unwrap();
+            assert!(matches!(header.action, AdminAction::Status));
+            read_frame(&mut status, MAX_HUB_ADMIN_BODY_BYTES).unwrap();
+            write_admin_response(
+                &mut status,
+                &HubAdminResponse::success(accepted(AdminAction::Status)),
+            )
+            .unwrap();
+            slow_reply.join().unwrap();
+        });
+
+        let socket = config.socket.clone();
+        let unregister = thread::spawn(move || {
+            invoke_hub_admin(&socket, "unregister-environment", b"{}").unwrap()
+        });
+        unregister_received_receiver.recv().unwrap();
+        let status = invoke_hub_admin(&config.socket, "status", &[]).unwrap();
+        assert!(status.ok);
+        assert!(unregister.join().unwrap().ok);
+        server.join().unwrap();
+        fs::remove_dir_all(root("slow-unregister-admin")).unwrap();
     }
 
     #[cfg(unix)]

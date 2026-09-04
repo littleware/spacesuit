@@ -235,6 +235,12 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         &self.controller
     }
 
+    #[must_use]
+    #[cfg(unix)]
+    pub(crate) const fn provider(&self) -> &P {
+        &self.provider
+    }
+
     #[cfg(unix)]
     pub(crate) fn acknowledge_thread_fork_projection(
         &mut self,

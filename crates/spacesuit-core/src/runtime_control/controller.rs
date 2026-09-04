@@ -185,6 +185,107 @@ impl RuntimeController {
         Ok(())
     }
 
+    /// Validate the exact durable registration that a local runtime adapter
+    /// intends to retire. This operation is outside the remotely callable
+    /// lifecycle surface and cannot race an in-flight lifecycle mutation.
+    pub fn validate_imported_environment_unregistration(
+        &self,
+        runtime_id: &Id,
+        project_id: &Id,
+        environment_id: &Id,
+        profile_id: &Id,
+        profile_generation: u64,
+        environment_generation: u64,
+    ) -> Result<(), HostControlError> {
+        if profile_generation == 0 || environment_generation == 0 {
+            return Err(HostControlError::invalid(
+                "runtime environment unregistration generations are invalid",
+            ));
+        }
+        if runtime_id != &self.state.runtime_id {
+            return Err(HostControlError::invalid(
+                "runtime environment unregistration targets another runtime",
+            ));
+        }
+        if self.state.pending.is_some() {
+            return Err(HostControlError::invalid(
+                "a runtime environment cannot be unregistered while a mutation is pending",
+            ));
+        }
+        let Some(environment) = self.state.environments.get(environment_id) else {
+            if self.state.profiles.contains_key(profile_id) {
+                return Err(HostControlError::invalid(
+                    "runtime environment unregistration profile is still registered",
+                ));
+            }
+            return Ok(());
+        };
+        if environment.runtime_id != *runtime_id
+            || environment.project_id != *project_id
+            || environment.environment_id != *environment_id
+            || environment.profile_id != *profile_id
+            || environment.profile_generation != profile_generation
+            || environment.environment_generation != environment_generation
+        {
+            return Err(HostControlError::invalid(
+                "runtime environment unregistration does not match its registration",
+            ));
+        }
+        let profile = self.state.profiles.get(profile_id).ok_or_else(|| {
+            HostControlError::invalid("runtime environment unregistration profile is missing")
+        })?;
+        if profile.runtime_id != *runtime_id
+            || profile.project_id != *project_id
+            || profile.profile_id != *profile_id
+            || profile.generation != profile_generation
+        {
+            return Err(HostControlError::invalid(
+                "runtime environment unregistration does not match its profile",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Remove one exact local registration and its controller-owned residue.
+    /// A repeated request is a successful no-op once every matching record is
+    /// absent.
+    pub fn unregister_imported_environment(
+        &mut self,
+        runtime_id: &Id,
+        project_id: &Id,
+        environment_id: &Id,
+        profile_id: &Id,
+        profile_generation: u64,
+        environment_generation: u64,
+    ) -> Result<bool, HostControlError> {
+        self.validate_imported_environment_unregistration(
+            runtime_id,
+            project_id,
+            environment_id,
+            profile_id,
+            profile_generation,
+            environment_generation,
+        )?;
+        let mut next = self.state.clone();
+        let environment_removed = next.environments.remove(environment_id).is_some();
+        let profile_removed = environment_removed
+            && !next
+                .environments
+                .values()
+                .any(|environment| environment.profile_id == *profile_id)
+            && next.profiles.remove(profile_id).is_some();
+        let receipt_count = next.receipts.len();
+        next.receipts
+            .retain(|_, stored| stored.receipt.environment_id != *environment_id);
+        let receipts_removed = next.receipts.len() != receipt_count;
+        let changed = environment_removed || profile_removed || receipts_removed;
+        if changed {
+            self.store.save(&next)?;
+            self.state = next;
+        }
+        Ok(changed)
+    }
+
     #[must_use]
     pub fn profile(&self, profile_id: &Id) -> Option<&RegisteredEnvironmentProfile> {
         self.state.profiles.get(profile_id)
@@ -236,6 +337,7 @@ impl RuntimeController {
                 environment_generation: environment.environment_generation,
                 app_server_process_generation: environment.app_server_process_generation,
                 running: environment.running,
+                restart_supported: environment.restart_supported,
             });
         }
         let snapshot = RuntimeControllerCapabilitySnapshot {
@@ -571,14 +673,19 @@ impl RuntimeController {
                         false,
                     ));
                 }
-                if request.operation == RuntimeControllerOperation::RestartEnvironment
-                    && !environment.running
-                    && !self.running_capacity_available(&profile)
-                {
-                    return Err(RuntimeControllerError::new(
-                        RuntimeControllerErrorCode::Quota,
-                        true,
-                    ));
+                if request.operation == RuntimeControllerOperation::RestartEnvironment {
+                    if !environment.restart_supported {
+                        return Err(RuntimeControllerError::new(
+                            RuntimeControllerErrorCode::Forbidden,
+                            false,
+                        ));
+                    }
+                    if !environment.running && !self.running_capacity_available(&profile) {
+                        return Err(RuntimeControllerError::new(
+                            RuntimeControllerErrorCode::Quota,
+                            true,
+                        ));
+                    }
                 }
             }
             RuntimeControllerOperation::ObserveEnvironment => unreachable!(),
@@ -908,6 +1015,7 @@ fn evaluate_mutation(
         environment_generation,
         app_server_process_generation,
         running,
+        restart_supported: recorded.is_some_and(|environment| environment.restart_supported),
         retained_workspace,
         retained_codex_home,
         ownership: *ownership,
@@ -1144,6 +1252,7 @@ mod tests {
                     environment_generation: 1,
                     app_server_process_generation: 1,
                     running: true,
+                    restart_supported: true,
                     retained_workspace: true,
                     retained_codex_home: true,
                     ownership: ownership("env-project-1"),
@@ -1207,9 +1316,174 @@ mod tests {
                 environment_generation: 1,
                 app_server_process_generation: 1,
                 running: true,
+                restart_supported: true,
             }
         );
         assert!(snapshot.validate().is_ok());
+    }
+
+    #[test]
+    fn stop_only_capability_survives_reopen_and_retained_stop() {
+        let directory = TestDirectory::new();
+        let root = directory.path().join("controller-stop-only");
+        let profile = profile();
+        let mut controller = RuntimeController::open(&root, id("runtime-1"), quota()).unwrap();
+        controller
+            .register_imported_environment(
+                profile.clone(),
+                RuntimeEnvironmentRecord {
+                    runtime_id: profile.runtime_id.clone(),
+                    project_id: profile.project_id.clone(),
+                    environment_id: id("env-project-1"),
+                    profile_id: profile.profile_id.clone(),
+                    profile_generation: profile.generation,
+                    environment_generation: 1,
+                    app_server_process_generation: 1,
+                    running: true,
+                    restart_supported: false,
+                    retained_workspace: true,
+                    retained_codex_home: true,
+                    ownership: ownership("env-project-1"),
+                },
+            )
+            .unwrap();
+        drop(controller);
+
+        let mut reopened = RuntimeController::open(root, id("runtime-1"), quota()).unwrap();
+        let capability = reopened.capability_snapshot().unwrap();
+        assert_eq!(capability.environments.len(), 1);
+        assert!(!capability.environments[0].restart_supported);
+
+        let mut stop = restart("stop-only-retained-stop");
+        stop.operation = RuntimeControllerOperation::StopEnvironment;
+        stop.retain_state = Some(true);
+        let mut backend = FakeBackend::default();
+        let receipt = reopened.handle(stop, &mut backend).unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::StoppedRetained);
+        assert_eq!(backend.stops, 1);
+        assert_eq!(backend.restarts, 0);
+        assert!(!reopened.capability_snapshot().unwrap().environments[0].restart_supported);
+    }
+
+    #[test]
+    fn exact_unregistration_removes_only_environment_owned_controller_state() {
+        let directory = TestDirectory::new();
+        let mut controller = controller(&directory);
+        let mut other_profile = profile();
+        other_profile.profile_id = id("profile-2");
+        other_profile.realization_digest = Digest::of_text("realization-2");
+        controller
+            .register_imported_environment(
+                other_profile.clone(),
+                imported_environment(&other_profile, "env-project-2"),
+            )
+            .unwrap();
+
+        let mut request = restart("stop-before-unregister");
+        request.operation = RuntimeControllerOperation::StopEnvironment;
+        request.retain_state = Some(true);
+        let mut backend = FakeBackend::default();
+        controller.handle(request, &mut backend).unwrap();
+        assert_eq!(controller.state.receipts.len(), 1);
+
+        assert!(
+            controller
+                .unregister_imported_environment(
+                    &id("runtime-1"),
+                    &id("project-1"),
+                    &id("env-project-1"),
+                    &id("profile-1"),
+                    1,
+                    1,
+                )
+                .unwrap()
+        );
+        assert!(controller.environment(&id("env-project-1")).is_none());
+        assert!(controller.profile(&id("profile-1")).is_none());
+        assert!(controller.state.receipts.is_empty());
+        assert!(controller.environment(&id("env-project-2")).is_some());
+        assert_eq!(controller.profile(&id("profile-2")), Some(&other_profile));
+        assert_eq!(controller.installation_quota(), quota());
+
+        assert!(
+            !controller
+                .unregister_imported_environment(
+                    &id("runtime-1"),
+                    &id("project-1"),
+                    &id("env-project-1"),
+                    &id("profile-1"),
+                    1,
+                    1,
+                )
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn unregistration_rejects_stale_generation_and_pending_mutation() {
+        let directory = TestDirectory::new();
+        let mut controller = controller(&directory);
+        assert!(
+            controller
+                .unregister_imported_environment(
+                    &id("runtime-1"),
+                    &id("project-1"),
+                    &id("env-project-1"),
+                    &id("profile-1"),
+                    1,
+                    2,
+                )
+                .is_err()
+        );
+        assert!(controller.environment(&id("env-project-1")).is_some());
+
+        assert!(
+            controller
+                .unregister_imported_environment(
+                    &id("runtime-1"),
+                    &id("project-1"),
+                    &id("env-project-1"),
+                    &id("profile-1"),
+                    2,
+                    1,
+                )
+                .is_err()
+        );
+        assert!(controller.environment(&id("env-project-1")).is_some());
+
+        assert!(
+            controller
+                .unregister_imported_environment(
+                    &id("runtime-1"),
+                    &id("project-1"),
+                    &id("env-project-1"),
+                    &id("profile-2"),
+                    1,
+                    1,
+                )
+                .is_err()
+        );
+        assert!(controller.environment(&id("env-project-1")).is_some());
+
+        let request = restart("pending-unregister");
+        controller.state.pending = Some(PendingMutation {
+            operation_id: id("pending-unregister-operation"),
+            request_digest: request.digest().unwrap(),
+            request,
+        });
+        assert!(
+            controller
+                .unregister_imported_environment(
+                    &id("runtime-1"),
+                    &id("project-1"),
+                    &id("env-project-1"),
+                    &id("profile-1"),
+                    1,
+                    1,
+                )
+                .is_err()
+        );
+        assert!(controller.environment(&id("env-project-1")).is_some());
     }
 
     fn imported_environment(
@@ -1225,6 +1499,7 @@ mod tests {
             environment_generation: 1,
             app_server_process_generation: 1,
             running: true,
+            restart_supported: true,
             retained_workspace: true,
             retained_codex_home: true,
             ownership: ownership(environment_id),
@@ -1292,6 +1567,30 @@ mod tests {
         assert_eq!(
             receipt.error_code,
             Some(RuntimeControllerErrorCode::Registration)
+        );
+        assert_eq!(backend.restarts, 0);
+    }
+
+    #[test]
+    fn unsupported_restart_fails_forbidden_without_backend_mutation() {
+        let directory = TestDirectory::new();
+        let mut controller = controller(&directory);
+        controller
+            .state
+            .environments
+            .get_mut(&id("env-project-1"))
+            .unwrap()
+            .restart_supported = false;
+        let mut backend = FakeBackend::default();
+
+        let receipt = controller
+            .handle(restart("restart-not-supported"), &mut backend)
+            .unwrap();
+
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Failed);
+        assert_eq!(
+            receipt.error_code,
+            Some(RuntimeControllerErrorCode::Forbidden)
         );
         assert_eq!(backend.restarts, 0);
     }

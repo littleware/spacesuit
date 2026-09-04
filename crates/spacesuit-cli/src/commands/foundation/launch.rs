@@ -8,8 +8,7 @@ use serde::{Deserialize, Serialize};
 use spacesuit_core::{
     configuration::{Digest, ProjectConfigurationOverrides},
     host_control::{HostControlError, Id},
-    network_control::PrivateControlIngress,
-    operations::{ContractRecordReference, LifecycleState},
+    operations::{ContractRecordReference, EnvironmentSetGuard, LifecycleState, OperationsStore},
 };
 use spacesuit_provider_docker::{AppServerProcess, CodexRuntimeIdentity};
 
@@ -130,6 +129,7 @@ impl RadioLaunchStatus {
         }
     }
 
+    #[cfg(test)]
     fn unavailable(error: Option<&CommandError>) -> Self {
         let error_code = error.and_then(stable_radio_error_code).map(str::to_owned);
         Self {
@@ -178,17 +178,10 @@ impl RemoteLifecycleLaunchStatus {
         }
     }
 
-    fn unavailable_for_radio(status: &RadioLaunchStatus) -> Self {
-        Self {
-            state: RemoteLifecycleLaunchState::Unavailable,
-            error_code: status.error_code.clone(),
-        }
-    }
-
     fn from_registration(result: Result<radio::RemoteLifecycleRegistration, CommandError>) -> Self {
         match result {
             Ok(radio::RemoteLifecycleRegistration::Disabled) => Self::disabled(),
-            Ok(radio::RemoteLifecycleRegistration::Unavailable) => Self::unavailable(None),
+            Ok(radio::RemoteLifecycleRegistration::Stopped) => Self::unavailable(None),
             Ok(radio::RemoteLifecycleRegistration::Ready) => Self::ready(),
             Err(error) => Self::unavailable(Some(&error)),
         }
@@ -241,6 +234,10 @@ impl LaunchCommand {
         let overrides = request.overrides.resolve(&project_root);
         let prepared = prepare_project(&project_root, &overrides)?;
         runtime::validate_activation_configuration(&prepared.configuration, request.rebuild)?;
+        runtime::validate_project_radio_relaunch_transition(
+            &prepared.configuration,
+            &request.environment_instance,
+        )?;
         let host_workspace = prepared.canonical_root.clone();
         let statusline = prepared.configuration.codex_statusline();
         let native_client = request
@@ -248,7 +245,6 @@ impl LaunchCommand {
             .then(|| native_client::prepare(statusline, &request.codex_arguments))
             .transpose()?;
         if prepared.configuration.network_control_enabled() {
-            let radio_enabled = prepared.configuration.radio_enabled();
             let controller = controller::ensure(
                 &prepared,
                 &overrides,
@@ -263,8 +259,8 @@ impl LaunchCommand {
                 controller.runtime(),
                 controller.process(),
                 controller.desktop_ssh(),
-                controller.radio_status(radio_enabled),
-                controller.remote_lifecycle_status(radio_enabled),
+                controller.radio_status().clone(),
+                controller.remote_lifecycle_status().clone(),
                 controller.codex_update().cloned(),
                 controller.environment_instance_id().clone(),
                 controller.environment_generation(),
@@ -473,21 +469,28 @@ pub(crate) fn activate_prepared_project(
     environment_instance: &spacesuit_core::environment::EnvironmentInstanceId,
     rebuild: bool,
 ) -> Result<LaunchedProject, CommandError> {
+    let store = OperationsStore::for_current_user()?;
+    let environment_set = store.lock_environment_set()?;
+    activate_prepared_project_locked(&environment_set, prepared, environment_instance, rebuild)
+}
+
+pub(crate) fn activate_prepared_project_locked(
+    environment_set: &EnvironmentSetGuard,
+    prepared: PreparedProject,
+    environment_instance: &spacesuit_core::environment::EnvironmentInstanceId,
+    rebuild: bool,
+) -> Result<LaunchedProject, CommandError> {
     let project = prepared.configuration.project_id().to_owned();
     let radio_configuration = prepared
         .configuration
         .radio_enabled()
         .then(|| prepared.configuration.clone());
-    let (private_control_ingress, radio_hub_failure) = match radio_configuration.as_ref() {
-        Some(_) => match radio::ensure_hub_for_launch() {
-            Ok(()) => (Some(PrivateControlIngress::radio_hub_ssh()?), None),
-            Err(error) => (None, Some(error)),
-        },
-        None => (None, None),
-    };
+    let private_control_ingress =
+        radio::private_control_ingress_for_activation(radio_configuration.is_some())?;
     std::env::set_current_dir(&prepared.canonical_root)
         .map_err(|_| HostControlError::invalid("project root cannot be selected"))?;
-    let mut active = runtime::activate_persistent_for_project_instance_with_configuration(
+    let mut active = runtime::activate_persistent_for_project_instance_with_configuration_locked(
+        environment_set,
         &prepared.canonical_root,
         prepared.configuration,
         environment_instance,
@@ -512,29 +515,22 @@ pub(crate) fn activate_prepared_project(
     enum RadioPreparation {
         Disabled,
         Ready(radio::RadioEnvironmentCredential),
-        Unavailable(RadioLaunchStatus),
     }
 
-    let radio_preparation = match (radio_configuration.as_ref(), radio_hub_failure) {
-        (None, _) => RadioPreparation::Disabled,
-        (Some(_), Some(error)) => {
-            RadioPreparation::Unavailable(RadioLaunchStatus::unavailable(Some(&error)))
-        }
-        (Some(_), None) if remote_reconciliation.radio_route_unavailable => {
-            RadioPreparation::Unavailable(RadioLaunchStatus::unavailable(None))
-        }
-        (Some(configuration), None) => match radio::prepare_environment_credential(
-            configuration,
-            &active.resources.environment_id,
-            active.environment_generation(),
-            remote_reconciliation.retained_credential_ref.as_ref(),
-        ) {
-            Ok(Some(credential)) => RadioPreparation::Ready(credential),
-            Ok(None) => RadioPreparation::Unavailable(RadioLaunchStatus::unavailable(None)),
-            Err(error) => {
-                RadioPreparation::Unavailable(RadioLaunchStatus::unavailable(Some(&error)))
+    let radio_preparation = match radio_configuration.as_ref() {
+        None => RadioPreparation::Disabled,
+        Some(configuration) => {
+            let credential_ref = radio::owned_environment_credential_ref(
+                &active.resources.environment_id,
+                active.environment_generation(),
+                remote_reconciliation.retained_credential_ref.as_ref(),
+            )?;
+            active.record_radio_credential_ref(Id::new(credential_ref.as_str().to_owned())?)?;
+            match radio::prepare_environment_credential(configuration, &credential_ref)? {
+                Some(credential) => RadioPreparation::Ready(credential),
+                None => return Err(HostControlError::backend_failure(false).into()),
             }
-        },
+        }
     };
     let ready = match &radio_preparation {
         RadioPreparation::Ready(credential) => active.start_environment_ssh(
@@ -542,9 +538,7 @@ pub(crate) fn activate_prepared_project(
             identity.public_key(),
             Some((&credential.public_key, active.environment_generation())),
         )?,
-        RadioPreparation::Disabled | RadioPreparation::Unavailable(_) => {
-            active.start_desktop_ssh(&process, identity.public_key())?
-        }
+        RadioPreparation::Disabled => active.start_desktop_ssh(&process, identity.public_key())?,
     };
     let desktop_ssh = desktop_ssh::register(&identity, ready.clone())?;
     let (radio, remote_lifecycle) = match radio_preparation {
@@ -552,12 +546,8 @@ pub(crate) fn activate_prepared_project(
             RadioLaunchStatus::disabled(),
             RemoteLifecycleLaunchStatus::disabled(),
         ),
-        RadioPreparation::Unavailable(status) => {
-            let remote_lifecycle = RemoteLifecycleLaunchStatus::unavailable_for_radio(&status);
-            (status, remote_lifecycle)
-        }
         RadioPreparation::Ready(credential) => {
-            match radio::register_environment(
+            radio::register_environment(
                 &credential,
                 &project,
                 &active.resources.environment_id,
@@ -567,25 +557,32 @@ pub(crate) fn activate_prepared_project(
                 &process,
                 &ready,
                 active.environment_instance_id().is_default(),
-            ) {
-                Ok(()) => (
-                    RadioLaunchStatus::ready(),
-                    RemoteLifecycleLaunchStatus::from_registration(
-                        radio::register_remote_lifecycle_profile(
-                            &credential,
-                            &project,
-                            &active,
-                            &process,
-                            identity.public_key(),
-                            &ready,
-                        ),
-                    ),
-                ),
-                Err(error) => (
-                    RadioLaunchStatus::unavailable(Some(&error)),
-                    RemoteLifecycleLaunchStatus::unavailable(Some(&error)),
-                ),
+            )?;
+            let remote_lifecycle = radio::register_remote_lifecycle_profile(
+                &credential,
+                &project,
+                &mut active,
+                &process,
+                identity.public_key(),
+                &ready,
+            );
+            if let Some(retired) = active.superseded_radio_credential_ref().cloned() {
+                radio::retire_superseded_environment_credential(
+                    &project,
+                    &active.resources.environment_id,
+                    active.environment_generation(),
+                    &credential.credential_ref,
+                    &retired,
+                )?;
+                active.complete_radio_credential_replacement(
+                    &retired,
+                    &Id::new(credential.credential_ref.as_str().to_owned())?,
+                )?;
             }
+            (
+                RadioLaunchStatus::ready(),
+                RemoteLifecycleLaunchStatus::from_registration(remote_lifecycle),
+            )
         }
     };
     Ok(LaunchedProject {
@@ -671,19 +668,6 @@ mod tests {
     }
 
     #[test]
-    fn failed_radio_registration_becomes_unavailable_instead_of_failing_launch() {
-        let error = CommandError::from(HostControlError::backend_failure(true));
-        let status = RadioLaunchStatus::unavailable(Some(&error));
-        assert_eq!(
-            serde_json::to_value(status).unwrap(),
-            json!({
-                "state": "unavailable",
-                "errorCode": "OPS_BACKEND_FAILURE"
-            })
-        );
-    }
-
-    #[test]
     fn optional_lifecycle_status_is_explicit_without_changing_radio_status() {
         let radio = RadioLaunchStatus::ready();
         assert_eq!(
@@ -707,7 +691,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(RemoteLifecycleLaunchStatus::from_registration(Ok(
-                radio::RemoteLifecycleRegistration::Unavailable,
+                radio::RemoteLifecycleRegistration::Stopped,
             )))
             .unwrap(),
             json!({ "state": "unavailable" })

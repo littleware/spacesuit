@@ -12,9 +12,10 @@ use spacesuit_core::{
     operations::{
         BoundedLogStore, CompatibilityVerdict, DestructiveOperation, DestructivePreview,
         DiagnosticDestination, DiagnosticPreview, DiagnosticSnapshot, DoctorCheck,
-        DoctorInspection, DurabilityScope, EnvironmentCompatibilityReport, EnvironmentStateRecord,
-        ExportPreview, LifecycleState, OperationScope, OperationsStore, RecoveryInspection,
-        ResolvedSchemaVersions, ResourceActivity, VersionReport, current_timestamp,
+        DoctorInspection, DurabilityScope, EnvironmentCompatibilityReport, EnvironmentSetGuard,
+        EnvironmentStateRecord, ExportPreview, LifecycleState, OperationScope, OperationsStore,
+        RecoveryInspection, ResolvedSchemaVersions, ResourceActivity, ResourceObservation,
+        VersionReport, current_timestamp,
     },
 };
 use spacesuit_provider_docker::{
@@ -22,7 +23,11 @@ use spacesuit_provider_docker::{
     RADIO_HUB_SYSTEM_NETWORK,
 };
 
-use crate::commands::{CommandError, foundation::ProjectOverrideArguments, runtime};
+use crate::commands::{
+    CommandError,
+    foundation::{PreparedProject, ProjectOverrideArguments, activate_prepared_project_locked},
+    radio, runtime,
+};
 
 macro_rules! print_json {
     ($value:expr) => {
@@ -398,6 +403,8 @@ impl ExportCommand {
             &self.selection.environment,
             &self.selection.session,
         )?;
+        let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
+        state = current;
         if !matches!(
             state.lifecycle,
             LifecycleState::Ready | LifecycleState::Stopped
@@ -519,6 +526,7 @@ fn run_destructive(
         &arguments.target.environment,
         &arguments.target.session,
     )?;
+    let preview_resources = inactive_resources(&state);
     let preview = DestructivePreview::new(
         operation,
         OperationScope::Environment {
@@ -531,7 +539,7 @@ fn run_destructive(
             )
         })?),
         arguments.scopes.into_iter().map(Into::into).collect(),
-        &state.resources,
+        &preview_resources,
     )?;
     if arguments.dry_run {
         if arguments.authorization.is_some() {
@@ -578,6 +586,7 @@ fn run_destructive(
             )
             .into());
         }
+        runtime::validate_radio_relaunch_transition(configuration.radio_enabled(), Some(&record))?;
         Some((
             project_root.to_path_buf(),
             configuration,
@@ -586,6 +595,10 @@ fn run_destructive(
     } else {
         None
     };
+    let (environment_set, current) = lock_unchanged_environment(&store, &state)?;
+    state = current;
+    project::stop_environment(&store, &mut state)?;
+    require_stopped_destructive_state(&state)?;
     let receipt = runtime::apply_docker_cleanup(
         &store,
         &mut state,
@@ -593,21 +606,21 @@ fn run_destructive(
         &preview.destructive_authorization_id,
     )?;
     if let Some((project_root, configuration, environment_instance)) = recreate {
-        let mut active = runtime::activate_persistent_for_project_instance_with_configuration(
-            &project_root,
-            configuration,
+        let launched = activate_prepared_project_locked(
+            &environment_set,
+            PreparedProject {
+                canonical_root: project_root,
+                configuration,
+            },
             &environment_instance,
             false,
-            None,
         )?;
-        let codex = active.activate_codex_runtime()?;
-        let app_server = active.start_app_server(codex.runtime_digest.clone())?;
         print_json!(serde_json::json!({
             "schema": "spacesuit.recreate/v1",
             "cleanup": receipt,
-            "environmentId": active.resources.environment_id,
-            "appServerInstanceId": app_server.app_server_instance_id,
-            "codexRelease": codex.release,
+            "environmentId": launched.active.resources.environment_id,
+            "appServerInstanceId": launched.process.app_server_instance_id,
+            "codexRelease": launched.runtime.release,
         }));
     } else {
         print_json!(receipt);
@@ -780,11 +793,7 @@ fn run_project_remove(
         .ok_or_else(|| {
             HostControlError::invalid("the selected project session has no recorded environment")
         })?;
-    let components = if components.is_empty() {
-        ALL_REMOVE_COMPONENTS.into_iter().collect::<BTreeSet<_>>()
-    } else {
-        components.into_iter().collect()
-    };
+    let (full_removal, components) = remove_component_selection(components);
     validate_removal_state(&state, &components)?;
     let removal_preview = environment_remove_preview(&state, &components)?;
     let selected_resources = removal_preview
@@ -799,6 +808,7 @@ fn run_project_remove(
         "environmentId": state.environment_id,
         "lifecycle": state.lifecycle,
         "session": selected_session,
+        "fullRemoval": full_removal,
         "components": components,
         "ownership": removal_preview,
         "sharedServices": "retained"
@@ -824,19 +834,25 @@ fn run_project_remove(
     {
         return render_remove_cancelled(format);
     }
-    remove_environment(&store, &mut state, &removal_preview)?;
+    let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
+    state = current;
+    remove_environment(&store, &mut state, &removal_preview, full_removal)?;
     let result = serde_json::json!({
         "schema": "spacesuit.remove/v1",
         "mode": "environment",
         "projectId": state.project_id,
         "environmentId": state.environment_id,
+        "fullRemoval": full_removal,
         "components": components,
         "preview": preview,
         "remainingResources": state.resources,
         "sharedServices": "retained"
     });
-    let human = if state.resources.is_empty() {
+    let human = if full_removal {
         "Project environment removed; shared services retained.".to_owned()
+    } else if state.resources.is_empty() {
+        "Selected components removed; no owned resources remain and the project environment record was retained. Shared services retained."
+            .to_owned()
     } else {
         format!(
             "Selected components removed; {} owned resources remain. Shared services retained.",
@@ -853,9 +869,6 @@ fn run_remove_all(
     format: project::OperationFormat,
 ) -> Result<(), CommandError> {
     let store = OperationsStore::for_current_user()?;
-    let _environment_set = (!dry_run)
-        .then(|| store.lock_environment_set())
-        .transpose()?;
     let mut states = store.all_environment_states()?;
     let components = ALL_REMOVE_COMPONENTS.into_iter().collect::<BTreeSet<_>>();
     for state in &states {
@@ -871,7 +884,13 @@ fn run_remove_all(
         "environments": environment_previews,
         "systemRuntimes": ["hub", "controller"],
         "sharedSystemNetwork": RADIO_HUB_SYSTEM_NETWORK,
-        "retained": ["system-state", "system-secrets", "system-routes", "system-journals", "images"]
+        "retained": [
+            "installation-configuration",
+            "installation-credentials",
+            "provider-registrations",
+            "project-registrations",
+            "images"
+        ]
     });
     let selected = if states.is_empty() {
         "none".to_owned()
@@ -893,8 +912,12 @@ fn run_remove_all(
     if !yes && !confirm_remove_all()? {
         return render_remove_cancelled(format);
     }
+    let _environment_set = store.lock_environment_set()?;
+    let current = store.all_environment_states()?;
+    require_unchanged_environment_set(&states, &current)?;
+    states = current;
     for (state, removal_preview) in states.iter_mut().zip(&environment_previews) {
-        remove_environment(&store, state, removal_preview)?;
+        remove_environment(&store, state, removal_preview, true)?;
     }
     if !store.all_environment_states()?.is_empty() {
         return Err(HostControlError::invalid(
@@ -947,7 +970,7 @@ fn run_system_remove(
     if !yes && !confirm_remove(&format!("Remove the {target} runtime?"))? {
         return render_remove_cancelled(format);
     }
-    apply()?;
+    crate::commands::radio::with_installation_mutation_lock(apply)?;
     let result = serde_json::json!({
         "schema": "spacesuit.remove/v1",
         "mode": target,
@@ -966,13 +989,20 @@ fn remove_environment(
     store: &OperationsStore,
     state: &mut EnvironmentStateRecord,
     preview: &DestructivePreview,
+    full_removal: bool,
 ) -> Result<(), CommandError> {
     if state.lifecycle == LifecycleState::Absent {
         require_current_remove_preview(state, preview)?;
-        store.remove_inert_environment(state)?;
+        if full_removal {
+            reconcile_absent_environment(store, state)?;
+            store.remove_inert_environment(state)?;
+        }
         return Ok(());
     }
-    if state.lifecycle == LifecycleState::Ready {
+    if matches!(
+        state.lifecycle,
+        LifecycleState::Ready | LifecycleState::Stopped
+    ) {
         project::stop_environment(store, state)?;
     }
     if state.lifecycle != LifecycleState::Stopped {
@@ -986,10 +1016,68 @@ fn remove_environment(
         return Ok(());
     }
     runtime::apply_docker_cleanup(store, state, preview, &preview.destructive_authorization_id)?;
-    if state.lifecycle == LifecycleState::Absent {
+    if full_removal && state.lifecycle == LifecycleState::Absent {
+        reconcile_absent_environment(store, state)?;
         store.remove_inert_environment(state)?;
     }
     Ok(())
+}
+
+fn remove_component_selection(
+    components: Vec<RemoveComponent>,
+) -> (bool, BTreeSet<RemoveComponent>) {
+    let full_removal = components.is_empty();
+    let components = if full_removal {
+        ALL_REMOVE_COMPONENTS.into_iter().collect()
+    } else {
+        components.into_iter().collect()
+    };
+    (full_removal, components)
+}
+
+fn reconcile_absent_environment(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+) -> Result<(), CommandError> {
+    if state.lifecycle != LifecycleState::Absent || !state.resources.is_empty() {
+        return Err(HostControlError::invalid(
+            "external cleanup reconciliation requires an absent environment",
+        )
+        .into());
+    }
+    if state.image.is_none() {
+        return Ok(());
+    }
+    if !runtime::absent_docker_cleanup_is_staged(state) {
+        let record = runtime::load_docker_operation_record(store, state)?;
+        if let Some(credential_ref) =
+            remote_cleanup_credential(record.radio_credential_ref(), record.retains_remote_state())?
+        {
+            radio::unregister_removed_environment(
+                &state.project_id,
+                &state.environment_id,
+                record.environment_generation(),
+                credential_ref,
+                record.superseded_radio_credential_ref(),
+                record.runtime_controller_registration(),
+            )?;
+        }
+        runtime::stage_absent_docker_cleanup_finalization(store, state)?;
+    }
+    runtime::finalize_absent_docker_cleanup(store, state)
+}
+
+fn remote_cleanup_credential(
+    credential_ref: Option<&Id>,
+    retains_remote_state: bool,
+) -> Result<Option<&Id>, CommandError> {
+    match (credential_ref, retains_remote_state) {
+        (Some(credential_ref), true) => Ok(Some(credential_ref)),
+        (None, false) => Ok(None),
+        (Some(_), false) | (None, true) => {
+            Err(HostControlError::provider_contract_mismatch().into())
+        }
+    }
 }
 
 fn environment_remove_preview(
@@ -999,10 +1087,7 @@ fn environment_remove_preview(
     // Confirmation must precede the stop. Bind the recorded immutable resource
     // identities to their required stopped state; the Docker provider observes
     // and proves those exact identities again immediately before deletion.
-    let mut observations = state.resources.clone();
-    for observation in &mut observations {
-        observation.activity = ResourceActivity::Inactive;
-    }
+    let observations = inactive_resources(state);
     let preview = DestructivePreview::new(
         DestructiveOperation::Remove,
         OperationScope::Environment {
@@ -1035,10 +1120,7 @@ fn require_current_remove_preview(
 ) -> Result<(), CommandError> {
     // Stopping changes activity only. Every immutable identity must still
     // reproduce the preview that the owner confirmed.
-    let mut observations = state.resources.clone();
-    for observation in &mut observations {
-        observation.activity = ResourceActivity::Inactive;
-    }
+    let observations = inactive_resources(state);
     let current = DestructivePreview::new(
         DestructiveOperation::Remove,
         OperationScope::Environment {
@@ -1053,6 +1135,56 @@ fn require_current_remove_preview(
         || current.destructive_authorization_id != expected.destructive_authorization_id
     {
         return Err(HostControlError::destructive_refused().into());
+    }
+    Ok(())
+}
+
+fn inactive_resources(state: &EnvironmentStateRecord) -> Vec<ResourceObservation> {
+    let mut resources = state.resources.clone();
+    for resource in &mut resources {
+        resource.activity = ResourceActivity::Inactive;
+    }
+    resources
+}
+
+fn require_unchanged_remove_state(
+    expected: &EnvironmentStateRecord,
+    current: &EnvironmentStateRecord,
+) -> Result<(), CommandError> {
+    if current != expected {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    Ok(())
+}
+
+fn lock_unchanged_environment(
+    store: &OperationsStore,
+    expected: &EnvironmentStateRecord,
+) -> Result<(EnvironmentSetGuard, EnvironmentStateRecord), CommandError> {
+    let environment_set = store.lock_environment_set()?;
+    let current = store
+        .read_environment(&expected.project_id, &expected.environment_id)?
+        .ok_or_else(HostControlError::destructive_refused)?;
+    require_unchanged_remove_state(expected, &current)?;
+    Ok((environment_set, current))
+}
+
+fn require_unchanged_environment_set(
+    expected: &[EnvironmentStateRecord],
+    current: &[EnvironmentStateRecord],
+) -> Result<(), CommandError> {
+    if current != expected {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    Ok(())
+}
+
+fn require_stopped_destructive_state(state: &EnvironmentStateRecord) -> Result<(), CommandError> {
+    if state.lifecycle != LifecycleState::Stopped {
+        return Err(HostControlError::invalid(
+            "destructive apply requires the selected environment to be stopped",
+        )
+        .into());
     }
     Ok(())
 }
@@ -1276,6 +1408,7 @@ impl GarbageCollectionCommand {
             &selection.target.environment,
             &selection.target.session,
         )?;
+        let preview_resources = inactive_resources(&state);
         let preview = DestructivePreview::new(
             DestructiveOperation::GarbageCollection,
             OperationScope::Environment {
@@ -1284,18 +1417,24 @@ impl GarbageCollectionCommand {
             },
             None,
             selection.scopes.into_iter().map(Into::into).collect(),
-            &state.resources,
+            &preview_resources,
         )?;
         if let Some(authorization) = authorization {
             if preview.destructive_authorization_id != Id::new(authorization)? {
                 return Err(HostControlError::destructive_refused().into());
             }
-            let receipt = runtime::apply_docker_cleanup(
-                &store,
-                &mut state,
-                &preview,
-                &preview.destructive_authorization_id,
-            )?;
+            let receipt = {
+                let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
+                state = current;
+                project::stop_environment(&store, &mut state)?;
+                require_stopped_destructive_state(&state)?;
+                runtime::apply_docker_cleanup(
+                    &store,
+                    &mut state,
+                    &preview,
+                    &preview.destructive_authorization_id,
+                )?
+            };
             print_json!(receipt);
             return Ok(());
         }
@@ -1542,10 +1681,299 @@ fn absolute_path(path: PathBuf) -> Result<PathBuf, HostControlError> {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
     use clap::Parser;
+    use spacesuit_core::{
+        configuration::Digest,
+        host_control::{Id, OwnershipProof},
+        operations::{
+            DestructiveOperation, DestructivePreview, DurabilityDecision, DurabilityDisposition,
+            DurabilityScope, EnvironmentStateRecord, LifecycleState, OperationScope,
+            OperationsStore, ResolvedSchemaVersions, ResourceActivity, ResourceObservation,
+        },
+    };
 
     use super::super::super::Cli;
-    use super::{confirmation_is_remove_all, confirmation_is_yes};
+    use super::{
+        ALL_REMOVE_COMPONENTS, RemoveComponent, confirmation_is_remove_all, confirmation_is_yes,
+        environment_remove_preview, inactive_resources, lock_unchanged_environment,
+        remote_cleanup_credential, remove_component_selection, remove_environment,
+        require_stopped_destructive_state, require_unchanged_environment_set,
+        require_unchanged_remove_state,
+    };
+    use crate::commands::CommandError;
+
+    #[test]
+    fn full_removal_reconciles_recorded_radio_state_without_relying_on_current_ingress() {
+        let credential = Id::new("credential-1").unwrap();
+        assert_eq!(
+            remote_cleanup_credential(Some(&credential), true).unwrap(),
+            Some(&credential)
+        );
+        assert!(remote_cleanup_credential(None, false).unwrap().is_none());
+        assert!(remote_cleanup_credential(None, true).is_err());
+        assert!(remote_cleanup_credential(Some(&credential), false).is_err());
+    }
+
+    #[test]
+    fn removal_rejects_state_drift_before_the_locked_apply() {
+        let expected = EnvironmentStateRecord::new(
+            Id::new("project-1").unwrap(),
+            Id::new("environment-1").unwrap(),
+            LifecycleState::Absent,
+            None,
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            "2026-09-02T00:00:00Z",
+        )
+        .unwrap();
+        let mut current = expected.clone();
+        current.updated_at = "2026-09-02T00:00:01Z".to_owned();
+
+        let error = require_unchanged_remove_state(&expected, &current).unwrap_err();
+        assert!(matches!(
+            error,
+            CommandError::HostControl(error)
+                if error.code.as_str() == "OPS_DESTRUCTIVE_REFUSED"
+        ));
+    }
+
+    #[test]
+    fn mutating_command_lock_excludes_remove_all_and_rejects_stale_state() {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-mutating-command-lock-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = OperationsStore::open(&root).unwrap();
+        let expected = EnvironmentStateRecord::new(
+            Id::new("project-1").unwrap(),
+            Id::new("environment-1").unwrap(),
+            LifecycleState::Ready,
+            None,
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            "2026-09-02T00:00:00Z",
+        )
+        .unwrap();
+        store.write_environment(&expected).unwrap();
+
+        let (environment_set, _) = lock_unchanged_environment(&store, &expected).unwrap();
+        assert!(store.lock_environment_set().is_err());
+        drop(environment_set);
+
+        let mut drifted = expected.clone();
+        drifted.updated_at = "2026-09-02T00:00:01Z".to_owned();
+        store.write_environment(&drifted).unwrap();
+        assert!(lock_unchanged_environment(&store, &expected).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn remove_all_rejects_environment_set_drift_after_confirmation() {
+        let first = EnvironmentStateRecord::new(
+            Id::new("project-1").unwrap(),
+            Id::new("environment-1").unwrap(),
+            LifecycleState::Absent,
+            None,
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            "2026-09-02T00:00:00Z",
+        )
+        .unwrap();
+        let mut changed = first.clone();
+        changed.updated_at = "2026-09-02T00:00:01Z".to_owned();
+
+        assert!(
+            require_unchanged_environment_set(
+                std::slice::from_ref(&first),
+                std::slice::from_ref(&first)
+            )
+            .is_ok()
+        );
+        let error = require_unchanged_environment_set(std::slice::from_ref(&first), &[changed])
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            CommandError::HostControl(error)
+                if error.code.as_str() == "OPS_DESTRUCTIVE_REFUSED"
+        ));
+        assert!(require_unchanged_environment_set(&[], &[first]).is_err());
+    }
+
+    #[test]
+    fn scoped_destructive_apply_still_requires_a_stopped_environment() {
+        let mut state = EnvironmentStateRecord::new(
+            Id::new("project-1").unwrap(),
+            Id::new("environment-1").unwrap(),
+            LifecycleState::Ready,
+            Some(spacesuit_core::configuration::Digest::of_text("plan")),
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            "2026-09-02T00:00:00Z",
+        )
+        .unwrap();
+
+        assert!(require_stopped_destructive_state(&state).is_err());
+        state.lifecycle = LifecycleState::Stopped;
+        assert!(require_stopped_destructive_state(&state).is_ok());
+    }
+
+    #[test]
+    fn ready_reset_recreate_and_gc_authorization_survives_the_required_stop() {
+        let ownership = OwnershipProof {
+            owner_id: Id::new("project-1").unwrap(),
+            resource_id: Id::new("compute-1").unwrap(),
+            provider_id: Id::new("docker").unwrap(),
+            creation_nonce: Id::new("nonce-1").unwrap(),
+            receipt_digest: Digest::of_text("compute-1"),
+        };
+        let mut state = EnvironmentStateRecord::new(
+            Id::new("project-1").unwrap(),
+            Id::new("environment-1").unwrap(),
+            LifecycleState::Ready,
+            Some(Digest::of_text("plan")),
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            vec![ResourceObservation {
+                resource_kind: Id::new("docker-container").unwrap(),
+                recorded_ownership: ownership.clone(),
+                observed_ownership: Some(ownership),
+                durability: DurabilityDecision::new(
+                    DurabilityScope::Compute,
+                    DurabilityDisposition::Replaceable,
+                    true,
+                )
+                .unwrap(),
+                activity: ResourceActivity::Active,
+                retained_dependency: false,
+                estimated_bytes: None,
+            }],
+            "2026-09-02T00:00:00Z",
+        )
+        .unwrap();
+        let scope = OperationScope::Environment {
+            project_id: state.project_id.clone(),
+            environment_id: state.environment_id.clone(),
+        };
+
+        for operation in [
+            DestructiveOperation::Reset,
+            DestructiveOperation::Recreate,
+            DestructiveOperation::GarbageCollection,
+        ] {
+            let plan = (operation != DestructiveOperation::GarbageCollection)
+                .then(|| state.plan_fingerprint.clone().unwrap());
+            let authorized = DestructivePreview::new(
+                operation,
+                scope.clone(),
+                plan.clone(),
+                vec![DurabilityScope::Compute],
+                &inactive_resources(&state),
+            )
+            .unwrap();
+
+            state.lifecycle = LifecycleState::Stopped;
+            state.resources[0].activity = ResourceActivity::Inactive;
+            let applied = DestructivePreview::new(
+                operation,
+                scope.clone(),
+                plan,
+                vec![DurabilityScope::Compute],
+                &state.resources,
+            )
+            .unwrap();
+
+            assert_eq!(
+                authorized.destructive_authorization_id,
+                applied.destructive_authorization_id
+            );
+            state.lifecycle = LifecycleState::Ready;
+            state.resources[0].activity = ResourceActivity::Active;
+        }
+    }
+
+    #[test]
+    fn explicit_all_components_remains_granular() {
+        let (full_removal, omitted) = remove_component_selection(Vec::new());
+        assert!(full_removal);
+        assert_eq!(omitted.len(), ALL_REMOVE_COMPONENTS.len());
+
+        let (full_removal, explicit) = remove_component_selection(ALL_REMOVE_COMPONENTS.to_vec());
+        assert!(!full_removal);
+        assert_eq!(
+            explicit,
+            ALL_REMOVE_COMPONENTS
+                .into_iter()
+                .collect::<std::collections::BTreeSet<RemoveComponent>>()
+        );
+    }
+
+    #[test]
+    fn granular_exhaustion_retains_the_local_environment_record() {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-granular-remove-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = OperationsStore::open(&root).unwrap();
+        let mut state = EnvironmentStateRecord::new(
+            Id::new("project-1").unwrap(),
+            Id::new("environment-1").unwrap(),
+            LifecycleState::Absent,
+            None,
+            ResolvedSchemaVersions::current(),
+            None,
+            None,
+            None,
+            None,
+            Vec::new(),
+            "2026-09-02T00:00:00Z",
+        )
+        .unwrap();
+        store.write_environment(&state).unwrap();
+        let (_, components) = remove_component_selection(ALL_REMOVE_COMPONENTS.to_vec());
+        let preview = environment_remove_preview(&state, &components).unwrap();
+
+        remove_environment(&store, &mut state, &preview, false).unwrap();
+
+        assert!(
+            store
+                .read_environment(&state.project_id, &state.environment_id)
+                .unwrap()
+                .is_some()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn global_version_accepts_human_and_json_without_a_project() {

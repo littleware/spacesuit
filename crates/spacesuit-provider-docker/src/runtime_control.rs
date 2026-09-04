@@ -474,6 +474,14 @@ impl DockerBackendStore {
     }
 
     fn save(&self, state: &DockerRuntimeBackendState) -> Result<(), HostControlError> {
+        self.save_with_directory_sync(state, sync_directory)
+    }
+
+    fn save_with_directory_sync(
+        &self,
+        state: &DockerRuntimeBackendState,
+        sync: impl FnOnce(&Path) -> Result<(), HostControlError>,
+    ) -> Result<(), HostControlError> {
         state.validate()?;
         let bytes = serde_json::to_vec(state).map_err(|_| {
             HostControlError::invalid("Docker runtime backend state cannot serialize")
@@ -496,9 +504,7 @@ impl DockerBackendStore {
             }
             return Err(storage_failure(&error));
         }
-        if let Ok(directory) = File::open(&self.root) {
-            let _ = directory.sync_all();
-        }
+        sync(&self.root)?;
         if backup.exists() {
             fs::remove_file(&backup).map_err(|error| storage_failure(&error))?;
         }
@@ -771,6 +777,8 @@ impl DockerRuntimeBackend {
         }
         self.store.save(&next)?;
         self.state = next;
+        let restart_supported =
+            environment.resources.network_access != crate::DockerNetworkAccess::Isolated;
         Ok(RuntimeEnvironmentRecord {
             runtime_id: profile.runtime_id.clone(),
             project_id: profile.project_id.clone(),
@@ -780,10 +788,121 @@ impl DockerRuntimeBackend {
             environment_generation,
             app_server_process_generation,
             running: environment.resources.running,
+            restart_supported,
             retained_workspace: true,
             retained_codex_home: true,
             ownership: environment.resources.container_ownership,
         })
+    }
+
+    fn environment_unregistration_fence(
+        &self,
+        environment_id: &Id,
+    ) -> Result<Option<DockerControllerEnvironmentFence>, HostControlError> {
+        let Some(environment) = self.state.environments.get(environment_id) else {
+            return Ok(None);
+        };
+        let realization = self
+            .state
+            .realizations
+            .get(&environment.realization_digest)
+            .ok_or_else(|| {
+                HostControlError::invalid("Docker environment realization is missing")
+            })?;
+        Ok(Some(DockerControllerEnvironmentFence {
+            profile_id: realization.profile_id.clone(),
+            profile_generation: realization.profile_generation,
+            environment_generation: environment.environment_generation,
+        }))
+    }
+
+    fn validate_environment_unregistration(
+        &self,
+        runtime_id: &Id,
+        project_id: &Id,
+        environment_id: &Id,
+        profile_id: &Id,
+        profile_generation: u64,
+        environment_generation: u64,
+    ) -> Result<(), HostControlError> {
+        if profile_generation == 0 || environment_generation == 0 {
+            return Err(HostControlError::invalid(
+                "Docker environment unregistration generations are invalid",
+            ));
+        }
+        if self.state.pending.is_some() {
+            return Err(HostControlError::invalid(
+                "a Docker environment cannot be unregistered while a mutation is pending",
+            ));
+        }
+        let Some(environment) = self.state.environments.get(environment_id) else {
+            if self
+                .state
+                .realizations
+                .values()
+                .any(|realization| realization.profile_id == *profile_id)
+            {
+                return Err(HostControlError::invalid(
+                    "Docker environment unregistration profile is still registered",
+                ));
+            }
+            return Ok(());
+        };
+        let realization = self
+            .state
+            .realizations
+            .get(&environment.realization_digest)
+            .ok_or_else(|| {
+                HostControlError::invalid("Docker environment realization is missing")
+            })?;
+        if realization.runtime_id != *runtime_id
+            || realization.project_id != *project_id
+            || realization.profile_id != *profile_id
+            || realization.profile_generation != profile_generation
+            || environment.environment_generation != environment_generation
+            || environment.resources.environment_id != *environment_id
+            || environment.resources.owner_id != *project_id
+        {
+            return Err(HostControlError::invalid(
+                "Docker environment unregistration does not match its registration",
+            ));
+        }
+        Ok(())
+    }
+
+    fn unregister_environment(
+        &mut self,
+        runtime_id: &Id,
+        project_id: &Id,
+        environment_id: &Id,
+        profile_id: &Id,
+        profile_generation: u64,
+        environment_generation: u64,
+    ) -> Result<bool, HostControlError> {
+        self.validate_environment_unregistration(
+            runtime_id,
+            project_id,
+            environment_id,
+            profile_id,
+            profile_generation,
+            environment_generation,
+        )?;
+        let Some(environment) = self.state.environments.get(environment_id) else {
+            return Ok(false);
+        };
+        let realization_digest = environment.realization_digest.clone();
+        let mut next = self.state.clone();
+        next.environments.remove(environment_id);
+        if !next
+            .environments
+            .values()
+            .any(|current| current.realization_digest == realization_digest)
+        {
+            next.realizations.remove(&realization_digest);
+        }
+        self.store.save(&next)?;
+        self.state = next;
+        Ok(true)
     }
 
     fn realization(
@@ -1156,6 +1275,13 @@ impl RuntimeBackend for DockerRuntimeBackend {
         {
             return Err(definitive_failure());
         }
+        // A retained strong-network environment can restart only after the
+        // native host has freshly admitted its policy and services. This
+        // closed Controller has no such authority, so reject before stopping
+        // or otherwise mutating the registered container.
+        if environment.resources.network_access == crate::DockerNetworkAccess::Isolated {
+            return Err(definitive_failure());
+        }
         let target_app_server_process_generation = environment
             .readiness
             .app_server_process_generation
@@ -1213,6 +1339,7 @@ impl DockerRuntimeControllerService {
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<(), HostControlError> {
+        let restart_supported = resources.network_access != crate::DockerNetworkAccess::Isolated;
         let registration = RuntimeEnvironmentRecord {
             runtime_id: profile.runtime_id.clone(),
             project_id: profile.project_id.clone(),
@@ -1222,6 +1349,7 @@ impl DockerRuntimeControllerService {
             environment_generation,
             app_server_process_generation: readiness.app_server_process_generation,
             running: resources.running,
+            restart_supported,
             retained_workspace: true,
             retained_codex_home: true,
             ownership: resources.container_ownership.clone(),
@@ -1242,6 +1370,77 @@ impl DockerRuntimeControllerService {
         }
         self.controller
             .register_imported_environment(profile, environment)
+    }
+
+    pub fn unregister_environment(
+        &mut self,
+        runtime_id: &Id,
+        project_id: &Id,
+        environment_id: &Id,
+        fences: &DockerControllerUnregistrationFences,
+    ) -> Result<bool, HostControlError> {
+        fences.validate()?;
+        let controller_fence = self
+            .controller
+            .environment(environment_id)
+            .map(|environment| {
+                fences.select(
+                    &environment.profile_id,
+                    environment.profile_generation,
+                    environment.environment_generation,
+                )
+            })
+            .transpose()?
+            .unwrap_or(&fences.current);
+        let observed_backend_fence = self
+            .backend
+            .environment_unregistration_fence(environment_id)?;
+        let backend_fence = observed_backend_fence
+            .as_ref()
+            .map(|observed| {
+                fences.select(
+                    &observed.profile_id,
+                    observed.profile_generation,
+                    observed.environment_generation,
+                )
+            })
+            .transpose()?
+            .cloned()
+            .unwrap_or_else(|| fences.current.clone());
+        self.controller
+            .validate_imported_environment_unregistration(
+                runtime_id,
+                project_id,
+                environment_id,
+                &controller_fence.profile_id,
+                controller_fence.profile_generation,
+                controller_fence.environment_generation,
+            )?;
+        self.backend.validate_environment_unregistration(
+            runtime_id,
+            project_id,
+            environment_id,
+            &backend_fence.profile_id,
+            backend_fence.profile_generation,
+            backend_fence.environment_generation,
+        )?;
+        let backend_removed = self.backend.unregister_environment(
+            runtime_id,
+            project_id,
+            environment_id,
+            &backend_fence.profile_id,
+            backend_fence.profile_generation,
+            backend_fence.environment_generation,
+        )?;
+        let controller_removed = self.controller.unregister_imported_environment(
+            runtime_id,
+            project_id,
+            environment_id,
+            &controller_fence.profile_id,
+            controller_fence.profile_generation,
+            controller_fence.environment_generation,
+        )?;
+        Ok(backend_removed || controller_removed)
     }
 
     #[must_use]
@@ -1275,6 +1474,74 @@ pub enum DockerControllerAdminRequest {
         readiness: DockerEnvironmentReadinessRegistration,
         resources: Box<DockerResourceSet>,
     },
+    UnregisterEnvironment {
+        runtime_id: Id,
+        project_id: Id,
+        environment_id: Id,
+        fences: DockerControllerUnregistrationFences,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerControllerEnvironmentFence {
+    pub profile_id: Id,
+    pub profile_generation: u64,
+    pub environment_generation: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerControllerUnregistrationFences {
+    pub previous: Option<DockerControllerEnvironmentFence>,
+    pub current: DockerControllerEnvironmentFence,
+}
+
+impl DockerControllerUnregistrationFences {
+    fn validate(&self) -> Result<(), HostControlError> {
+        if self.current.profile_generation == 0 || self.current.environment_generation == 0 {
+            return Err(HostControlError::invalid(
+                "Docker Controller unregistration fence is invalid",
+            ));
+        }
+        if let Some(previous) = &self.previous
+            && (previous.profile_generation == 0
+                || previous.environment_generation == 0
+                || previous.profile_id != self.current.profile_id
+                || previous.profile_generation > self.current.profile_generation
+                || previous.environment_generation > self.current.environment_generation)
+        {
+            return Err(HostControlError::invalid(
+                "Docker Controller unregistration fences are crossed",
+            ));
+        }
+        Ok(())
+    }
+
+    fn select(
+        &self,
+        profile_id: &Id,
+        profile_generation: u64,
+        environment_generation: u64,
+    ) -> Result<&DockerControllerEnvironmentFence, HostControlError> {
+        self.validate()?;
+        let matches = |fence: &DockerControllerEnvironmentFence| {
+            fence.profile_id == *profile_id
+                && fence.profile_generation == profile_generation
+                && fence.environment_generation == environment_generation
+        };
+        if matches(&self.current) {
+            Ok(&self.current)
+        } else if let Some(previous) = &self.previous
+            && matches(previous)
+        {
+            Ok(previous)
+        } else {
+            Err(HostControlError::invalid(
+                "Docker Controller unregistration does not match its recorded fences",
+            ))
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1287,6 +1554,13 @@ pub enum DockerControllerAdminResponse {
         profile_id: Id,
         profile_generation: u64,
         app_server_process_generation: u64,
+    },
+    Unregistered {
+        runtime_id: Id,
+        project_id: Id,
+        environment_id: Id,
+        fences: DockerControllerUnregistrationFences,
+        removed: bool,
     },
     Failed {
         failure: RuntimeControllerControlFailure,
@@ -1442,10 +1716,19 @@ fn recover_state_replace(path: &Path) -> Result<(), HostControlError> {
             fs::remove_file(&stage).map_err(|error| storage_failure(&error))?;
         }
         if backup.exists() {
+            sync_directory(
+                path.parent().ok_or_else(|| {
+                    HostControlError::invalid("Docker runtime state has no parent")
+                })?,
+            )?;
             fs::remove_file(&backup).map_err(|error| storage_failure(&error))?;
         }
     } else if backup.exists() {
         fs::rename(&backup, path).map_err(|error| storage_failure(&error))?;
+        sync_directory(
+            path.parent()
+                .ok_or_else(|| HostControlError::invalid("Docker runtime state has no parent"))?,
+        )?;
         if stage.exists() {
             fs::remove_file(&stage).map_err(|error| storage_failure(&error))?;
         }
@@ -1460,6 +1743,18 @@ fn storage_failure(error: &std::io::Error) -> HostControlError {
         error.kind(),
         std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
     ))
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> Result<(), HostControlError> {
+    File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| storage_failure(&error))
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> Result<(), HostControlError> {
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1523,6 +1818,21 @@ mod tests {
             project_quota: RuntimeControllerQuota {
                 max_environments: 2,
                 max_running_environments: 2,
+            },
+        }
+    }
+
+    fn unregistration_fences(
+        profile_id: &str,
+        profile_generation: u64,
+        environment_generation: u64,
+    ) -> DockerControllerUnregistrationFences {
+        DockerControllerUnregistrationFences {
+            previous: None,
+            current: DockerControllerEnvironmentFence {
+                profile_id: Id::new(profile_id).unwrap(),
+                profile_generation,
+                environment_generation,
             },
         }
     }
@@ -2020,6 +2330,346 @@ mod tests {
     }
 
     #[test]
+    fn local_unregistration_is_exact_idempotent_and_preserves_other_environments() {
+        let target = target();
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-docker-runtime-unregister-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let first = fake_resources(&target, false);
+        let second = fake_resources_for(&target, "env-project-2", "imported-environment-2", false);
+        let fake = Arc::new(Mutex::new(FakeDockerState {
+            environments: BTreeMap::from([
+                (first.environment_id.clone(), first.clone()),
+                (second.environment_id.clone(), second.clone()),
+            ]),
+            ..FakeDockerState::default()
+        }));
+        let backend = DockerRuntimeBackend::open_with_provider(
+            root.join("docker"),
+            target.clone(),
+            Box::new(FakeDockerLifecycle {
+                state: Arc::clone(&fake),
+            }),
+        )
+        .unwrap();
+        let mut service = DockerRuntimeControllerService {
+            controller: RuntimeController::open(
+                root.join("controller"),
+                Id::new("runtime-1").unwrap(),
+                RuntimeControllerQuota {
+                    max_environments: 2,
+                    max_running_environments: 2,
+                },
+            )
+            .unwrap(),
+            backend,
+        };
+        service
+            .import_environment(
+                profile(&target, &first),
+                realization(&target, &first),
+                1,
+                readiness(&first, 1),
+                first.clone(),
+            )
+            .unwrap();
+
+        let mut second_realization = realization(&target, &second);
+        second_realization.profile_id = Id::new("profile-2").unwrap();
+        second_realization.plan_fingerprint = Digest::of_text("resolved-project-plan-2");
+        let mut second_profile = profile(&target, &second);
+        second_profile.profile_id = second_realization.profile_id.clone();
+        second_profile.realization_digest = second_realization.digest().unwrap();
+        service
+            .import_environment(
+                second_profile,
+                second_realization,
+                1,
+                readiness_for(&second, 1, 7, 22023),
+                second.clone(),
+            )
+            .unwrap();
+
+        assert!(
+            service
+                .unregister_environment(
+                    &Id::new("runtime-1").unwrap(),
+                    &Id::new("project-1").unwrap(),
+                    &first.environment_id,
+                    &unregistration_fences("profile-1", 1, 1),
+                )
+                .unwrap()
+        );
+        assert_eq!(service.capability_snapshot().unwrap().environments.len(), 1);
+        assert_eq!(
+            service.capability_snapshot().unwrap().environments[0].environment_id,
+            second.environment_id
+        );
+        assert_eq!(service.backend.state.environments.len(), 1);
+        assert_eq!(service.backend.state.realizations.len(), 1);
+
+        assert!(
+            !service
+                .unregister_environment(
+                    &Id::new("runtime-1").unwrap(),
+                    &Id::new("project-1").unwrap(),
+                    &first.environment_id,
+                    &unregistration_fences("profile-1", 1, 1),
+                )
+                .unwrap()
+        );
+        assert!(
+            service
+                .unregister_environment(
+                    &Id::new("runtime-1").unwrap(),
+                    &Id::new("project-1").unwrap(),
+                    &second.environment_id,
+                    &unregistration_fences("profile-2", 1, 2),
+                )
+                .is_err()
+        );
+        assert_eq!(service.capability_snapshot().unwrap().environments.len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unregistration_recovers_a_backend_first_replacement_import() {
+        let target = target();
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-docker-runtime-replacement-cleanup-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let resources = fake_resources(&target, false);
+        let fake = Arc::new(Mutex::new(FakeDockerState {
+            environments: BTreeMap::from([(resources.environment_id.clone(), resources.clone())]),
+            ..FakeDockerState::default()
+        }));
+        let backend = DockerRuntimeBackend::open_with_provider(
+            root.join("docker"),
+            target.clone(),
+            Box::new(FakeDockerLifecycle {
+                state: Arc::clone(&fake),
+            }),
+        )
+        .unwrap();
+        let mut service = DockerRuntimeControllerService {
+            controller: RuntimeController::open(
+                root.join("controller"),
+                Id::new("runtime-1").unwrap(),
+                RuntimeControllerQuota {
+                    max_environments: 2,
+                    max_running_environments: 2,
+                },
+            )
+            .unwrap(),
+            backend,
+        };
+        service
+            .import_environment(
+                profile(&target, &resources),
+                realization(&target, &resources),
+                1,
+                readiness(&resources, 1),
+                resources.clone(),
+            )
+            .unwrap();
+
+        let mut next_realization = realization(&target, &resources);
+        next_realization.profile_generation = 2;
+        next_realization.plan_fingerprint = Digest::of_text("resolved-project-plan-2");
+        let mut next_profile = profile(&target, &resources);
+        next_profile.generation = 2;
+        next_profile.realization_digest = next_realization.digest().unwrap();
+        service
+            .backend
+            .import_environment(
+                &next_profile,
+                next_realization,
+                1,
+                readiness(&resources, 1),
+                resources.clone(),
+            )
+            .unwrap();
+
+        assert_eq!(
+            service
+                .controller
+                .environment(&resources.environment_id)
+                .unwrap()
+                .profile_generation,
+            1
+        );
+        assert_eq!(
+            service
+                .backend
+                .environment_unregistration_fence(&resources.environment_id)
+                .unwrap()
+                .unwrap()
+                .profile_generation,
+            2
+        );
+        let fences = DockerControllerUnregistrationFences {
+            previous: Some(DockerControllerEnvironmentFence {
+                profile_id: Id::new("profile-1").unwrap(),
+                profile_generation: 1,
+                environment_generation: 1,
+            }),
+            current: DockerControllerEnvironmentFence {
+                profile_id: Id::new("profile-1").unwrap(),
+                profile_generation: 2,
+                environment_generation: 1,
+            },
+        };
+        assert!(
+            service
+                .unregister_environment(
+                    &Id::new("runtime-1").unwrap(),
+                    &Id::new("project-1").unwrap(),
+                    &resources.environment_id,
+                    &fences,
+                )
+                .unwrap()
+        );
+        assert!(
+            service
+                .controller
+                .environment(&resources.environment_id)
+                .is_none()
+        );
+        assert!(service.backend.state.environments.is_empty());
+        assert!(
+            !service
+                .unregister_environment(
+                    &Id::new("runtime-1").unwrap(),
+                    &Id::new("project-1").unwrap(),
+                    &resources.environment_id,
+                    &fences,
+                )
+                .unwrap()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unregistration_recovers_a_backend_first_initial_import() {
+        let target = target();
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-docker-runtime-initial-cleanup-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let resources = fake_resources(&target, false);
+        let fake = Arc::new(Mutex::new(FakeDockerState {
+            environments: BTreeMap::from([(resources.environment_id.clone(), resources.clone())]),
+            ..FakeDockerState::default()
+        }));
+        let backend = DockerRuntimeBackend::open_with_provider(
+            root.join("docker"),
+            target.clone(),
+            Box::new(FakeDockerLifecycle { state: fake }),
+        )
+        .unwrap();
+        let mut service = DockerRuntimeControllerService {
+            controller: RuntimeController::open(
+                root.join("controller"),
+                Id::new("runtime-1").unwrap(),
+                RuntimeControllerQuota {
+                    max_environments: 2,
+                    max_running_environments: 2,
+                },
+            )
+            .unwrap(),
+            backend,
+        };
+        let initial_profile = profile(&target, &resources);
+        service
+            .backend
+            .import_environment(
+                &initial_profile,
+                realization(&target, &resources),
+                1,
+                readiness(&resources, 1),
+                resources.clone(),
+            )
+            .unwrap();
+
+        assert!(
+            service
+                .controller
+                .environment(&resources.environment_id)
+                .is_none()
+        );
+        let fences = unregistration_fences("profile-1", 1, 1);
+        assert!(
+            service
+                .unregister_environment(
+                    &Id::new("runtime-1").unwrap(),
+                    &Id::new("project-1").unwrap(),
+                    &resources.environment_id,
+                    &fences,
+                )
+                .unwrap()
+        );
+        assert!(service.backend.state.environments.is_empty());
+        assert!(
+            !service
+                .unregister_environment(
+                    &Id::new("runtime-1").unwrap(),
+                    &Id::new("project-1").unwrap(),
+                    &resources.environment_id,
+                    &fences,
+                )
+                .unwrap()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn controller_admin_unregistration_has_a_closed_typed_wire_contract() {
+        let request = DockerControllerAdminRequest::UnregisterEnvironment {
+            runtime_id: Id::new("runtime-1").unwrap(),
+            project_id: Id::new("project-1").unwrap(),
+            environment_id: Id::new("environment-1").unwrap(),
+            fences: unregistration_fences("profile-1", 3, 4),
+        };
+        let encoded = serde_json::to_value(&request).unwrap();
+        assert_eq!(encoded["kind"], "unregister-environment");
+        assert_eq!(encoded["fences"]["current"]["profileId"], "profile-1");
+        assert_eq!(encoded["fences"]["current"]["profileGeneration"], 3);
+        assert_eq!(encoded["fences"]["current"]["environmentGeneration"], 4);
+        assert!(serde_json::from_value::<DockerControllerAdminRequest>(encoded.clone()).is_ok());
+        let mut missing_profile_fence = encoded.clone();
+        missing_profile_fence["fences"]["current"]
+            .as_object_mut()
+            .unwrap()
+            .remove("profileGeneration");
+        assert!(
+            serde_json::from_value::<DockerControllerAdminRequest>(missing_profile_fence).is_err()
+        );
+        let mut crossed = encoded;
+        crossed["unknownField"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<DockerControllerAdminRequest>(crossed).is_err());
+
+        let response = DockerControllerAdminResponse::Unregistered {
+            runtime_id: Id::new("runtime-1").unwrap(),
+            project_id: Id::new("project-1").unwrap(),
+            environment_id: Id::new("environment-1").unwrap(),
+            fences: unregistration_fences("profile-1", 3, 4),
+            removed: true,
+        };
+        let encoded = serde_json::to_value(response).unwrap();
+        assert_eq!(encoded["fences"]["current"]["profileId"], "profile-1");
+        assert_eq!(encoded["fences"]["current"]["profileGeneration"], 3);
+        assert!(serde_json::from_value::<DockerControllerAdminResponse>(encoded).is_ok());
+    }
+
+    #[test]
     fn local_import_accepts_only_compute_or_radio_profile_successors() {
         let target = target();
         let root = std::env::temp_dir().join(format!(
@@ -2203,6 +2853,60 @@ mod tests {
             refreshed_readiness.radio_authorized_public_key
         );
         assert_eq!(service.backend.state.realizations.len(), 1);
+
+        let runtime_id = Id::new("runtime-1").unwrap();
+        let project_id = Id::new("project-1").unwrap();
+        let environment_id = Id::new("env-project-1").unwrap();
+        let profile_id = Id::new("profile-1").unwrap();
+        assert!(
+            service
+                .controller
+                .validate_imported_environment_unregistration(
+                    &runtime_id,
+                    &project_id,
+                    &environment_id,
+                    &profile_id,
+                    2,
+                    2,
+                )
+                .is_err()
+        );
+        assert!(
+            service
+                .backend
+                .validate_environment_unregistration(
+                    &runtime_id,
+                    &project_id,
+                    &environment_id,
+                    &profile_id,
+                    2,
+                    2,
+                )
+                .is_err()
+        );
+        assert!(
+            service
+                .unregister_environment(
+                    &runtime_id,
+                    &project_id,
+                    &environment_id,
+                    &DockerControllerUnregistrationFences {
+                        previous: None,
+                        current: DockerControllerEnvironmentFence {
+                            profile_id: profile_id.clone(),
+                            profile_generation: 2,
+                            environment_generation: 2,
+                        },
+                    },
+                )
+                .is_err()
+        );
+        assert_eq!(
+            service.capability_snapshot().unwrap().environments[0].profile_generation,
+            3
+        );
+        assert_eq!(service.backend.state.environments.len(), 1);
+        assert_eq!(service.backend.state.realizations.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2319,6 +3023,122 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(drifted.outcome, RuntimeControllerOutcome::Failed);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn strong_network_restart_is_rejected_before_provider_mutation() {
+        let target = target();
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-docker-runtime-strong-restart-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let mut resources = fake_resources(&target, true);
+        resources.network_access = DockerNetworkAccess::Isolated;
+        let readiness = readiness(&resources, 3);
+        let app_server = fake_app_server(
+            &readiness.app_server_request(resources.clone(), 3).unwrap(),
+            true,
+        );
+        let fake = Arc::new(Mutex::new(FakeDockerState {
+            environments: BTreeMap::from([(resources.environment_id.clone(), resources.clone())]),
+            app_servers: BTreeMap::from([(resources.environment_id.clone(), app_server)]),
+            ..FakeDockerState::default()
+        }));
+        let backend = DockerRuntimeBackend::open_with_provider(
+            root.join("docker"),
+            target.clone(),
+            Box::new(FakeDockerLifecycle {
+                state: Arc::clone(&fake),
+            }),
+        )
+        .unwrap();
+        let mut service = DockerRuntimeControllerService {
+            controller: RuntimeController::open(
+                root.join("controller"),
+                Id::new("runtime-1").unwrap(),
+                RuntimeControllerQuota {
+                    max_environments: 2,
+                    max_running_environments: 2,
+                },
+            )
+            .unwrap(),
+            backend,
+        };
+        let strong_profile = profile(&target, &resources);
+        service
+            .import_environment(
+                strong_profile.clone(),
+                realization(&target, &resources),
+                1,
+                readiness,
+                resources,
+            )
+            .unwrap();
+        fake.lock().unwrap().calls.clear();
+
+        let recorded = service
+            .controller
+            .environment(&Id::new("env-project-1").unwrap())
+            .unwrap()
+            .clone();
+        let failure = service
+            .backend
+            .restart(
+                &strong_profile,
+                &recorded,
+                &request(
+                    RuntimeControllerOperation::RestartEnvironment,
+                    "strong-provider-restart-1",
+                    Some(1),
+                ),
+            )
+            .unwrap_err();
+        assert!(!failure.retryable);
+        assert!(!failure.may_have_mutated);
+        assert!(service.backend.state.pending.is_none());
+        assert!(fake.lock().unwrap().calls.is_empty());
+
+        let receipt = service
+            .handle(request(
+                RuntimeControllerOperation::RestartEnvironment,
+                "strong-controller-restart-1",
+                Some(1),
+            ))
+            .unwrap();
+        assert_eq!(receipt.outcome, RuntimeControllerOutcome::Failed);
+        let state = fake.lock().unwrap();
+        assert!(state.calls.is_empty());
+        assert!(
+            state
+                .environments
+                .get(&Id::new("env-project-1").unwrap())
+                .unwrap()
+                .running
+        );
+        drop(state);
+
+        let observed = service
+            .handle(
+                observation_request(&strong_profile, &Id::new("env-project-1").unwrap()).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(observed.outcome, RuntimeControllerOutcome::Observed);
+        assert_eq!(observed.running, Some(true));
+        let stopped = service
+            .handle(request(
+                RuntimeControllerOperation::StopEnvironment,
+                "strong-stop-1",
+                Some(1),
+            ))
+            .unwrap();
+        assert_eq!(stopped.outcome, RuntimeControllerOutcome::StoppedRetained);
+        assert_eq!(stopped.running, Some(false));
+        let capability = service.capability_snapshot().unwrap();
+        assert!(!capability.environments[0].running);
+        assert!(!capability.environments[0].restart_supported);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2487,6 +3307,38 @@ mod tests {
                 .validate_for_resources(&incomplete_default_allow)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn failed_directory_sync_retains_the_previous_backend_snapshot() {
+        let target = target();
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-docker-state-sync-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        let (store, state) = DockerBackendStore::open(&root, target.clone()).unwrap();
+        store.save(&state).unwrap();
+        let state_path = root.join("docker-runtime-state.json");
+        let original = fs::read(&state_path).unwrap();
+
+        assert!(
+            store
+                .save_with_directory_sync(&state, |_| {
+                    Err(HostControlError::backend_failure(false))
+                })
+                .is_err()
+        );
+        let backup = state_path.with_extension("json.previous");
+        assert!(state_path.is_file());
+        assert_eq!(fs::read(&backup).unwrap(), original);
+
+        fs::remove_file(&state_path).unwrap();
+        drop(store);
+        let (reopened, recovered) = DockerBackendStore::open(&root, target).unwrap();
+        assert_eq!(serde_json::to_vec(&recovered).unwrap(), original);
+        drop(reopened);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
