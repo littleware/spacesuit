@@ -31,7 +31,7 @@ use super::{
     activate_prepared_project, desktop_ssh, prepare_project,
 };
 
-const CONTROLLER_CONTRACT_VERSION: &str = "1.1.0";
+const CONTROLLER_CONTRACT_VERSION: &str = "1.2.0";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const MAX_REQUEST_BYTES: usize = 4 * 1024;
 const CONTROLLER_START_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -167,6 +167,16 @@ impl ControllerHandle {
             },
         )
     }
+
+    pub(crate) fn record_remote_pairing_offer(&self) -> Result<(), CommandError> {
+        send_control(
+            &self.record,
+            ControlRequest {
+                token: self.record.control_token.clone(),
+                action: ControlAction::RecordRemotePairingOffer,
+            },
+        )
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -182,6 +192,7 @@ enum ControlAction {
     Health,
     Shutdown,
     RecordNativeClient { release: String },
+    RecordRemotePairingOffer,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -194,6 +205,28 @@ struct ControllerPaths {
     root: PathBuf,
     record: PathBuf,
     lock: PathBuf,
+}
+
+pub(crate) fn existing(
+    prepared: &PreparedProject,
+    environment_instance: &EnvironmentInstanceId,
+) -> Result<ControllerHandle, CommandError> {
+    let paths = controller_paths(&prepared.canonical_root, environment_instance)?;
+    let record = read_record(&paths.record)?
+        .filter(|record| record_matches(record, prepared, environment_instance))
+        .ok_or_else(|| {
+            HostControlError::invalid(
+                "the selected strong-network session has no current controller; launch it first",
+            )
+        })?;
+    send_control(
+        &record,
+        ControlRequest {
+            token: record.control_token.clone(),
+            action: ControlAction::Health,
+        },
+    )?;
+    Ok(ControllerHandle { record })
 }
 
 pub(crate) fn ensure(
@@ -348,6 +381,9 @@ fn controller_loop(
                     continue;
                 }
                 let shutdown = matches!(request.action, ControlAction::Shutdown);
+                if matches!(request.action, ControlAction::RecordRemotePairingOffer) {
+                    launched.active.mark_remote_pairing_offered()?;
+                }
                 if let ControlAction::RecordNativeClient { release } = request.action {
                     validate_release(&release)?;
                     let _environment_set = launched.active.lock_unchanged_environment()?;

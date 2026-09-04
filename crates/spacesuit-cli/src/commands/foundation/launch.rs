@@ -12,7 +12,7 @@ use spacesuit_core::{
 };
 use spacesuit_provider_docker::{AppServerProcess, CodexRuntimeIdentity};
 
-use crate::commands::{CommandError, radio, runtime};
+use crate::commands::{CommandError, radio, remote, runtime};
 
 use super::{ProjectOverrideArguments, SessionArguments, controller, desktop_ssh, native_client};
 
@@ -33,6 +33,10 @@ pub struct LaunchCommand {
     /// Connect the official native Codex CLI after the environment is ready.
     #[arg(short = 'c', long)]
     connect: bool,
+
+    /// Display a fresh Codex Remote pairing code after launch.
+    #[arg(long, conflicts_with = "launch_format")]
+    pair: bool,
 
     /// Select concise human output or the complete JSON result.
     #[arg(
@@ -61,6 +65,7 @@ pub struct LaunchRequest {
     pub overrides: ProjectOverrideArguments,
     pub rebuild: bool,
     pub connect: bool,
+    pub pair: bool,
     pub output_format: LaunchOutputFormat,
     pub codex_arguments: Vec<OsString>,
     pub environment_instance: spacesuit_core::environment::EnvironmentInstanceId,
@@ -218,6 +223,7 @@ impl LaunchCommand {
             overrides: self.overrides,
             rebuild: self.rebuild,
             connect: self.connect,
+            pair: self.pair,
             output_format: self.launch_format,
             codex_arguments: self.codex_arguments,
             environment_instance: self.session.selected(),
@@ -251,6 +257,24 @@ impl LaunchCommand {
                 &request.environment_instance,
                 request.rebuild,
             )?;
+            if request.can_offer_pairing() {
+                let attempt = (|| {
+                    if request.pair || !remote::pairing_was_offered(controller.resources())? {
+                        let mut provider = controller.provider()?;
+                        if remote::pair_on_launch(
+                            &mut provider,
+                            controller.resources(),
+                            controller.process(),
+                            request.pair,
+                            request.connect,
+                        )? {
+                            controller.record_remote_pairing_offer()?;
+                        }
+                    }
+                    Ok(())
+                })();
+                finish_pairing_attempt(attempt, request.pair)?;
+            }
             if let Some(native_client) = &native_client {
                 return native_client.run_with_controller(&controller, &host_workspace);
             }
@@ -269,6 +293,23 @@ impl LaunchCommand {
         }
         let mut launched =
             activate_prepared_project(prepared, &request.environment_instance, request.rebuild)?;
+        if request.can_offer_pairing() {
+            let attempt = (|| {
+                if (request.pair || !launched.active.remote_pairing_offered())
+                    && remote::pair_on_launch(
+                        &mut launched.active.provider,
+                        &launched.active.resources,
+                        &launched.process,
+                        request.pair,
+                        request.connect,
+                    )?
+                {
+                    launched.active.mark_remote_pairing_offered()?;
+                }
+                Ok(())
+            })();
+            finish_pairing_attempt(attempt, request.pair)?;
+        }
         if let Some(native_client) = &native_client {
             return native_client.run_with_launched_project(&mut launched, host_workspace);
         }
@@ -285,6 +326,32 @@ impl LaunchCommand {
             launched.active.environment_generation(),
             request.output_format,
         )
+    }
+}
+
+impl LaunchRequest {
+    fn can_offer_pairing(&self) -> bool {
+        let (stdin_terminal, stdout_terminal) = remote::interactive_terminal();
+        remote::launch_pairing_eligible(
+            self.pair,
+            false,
+            self.output_format == LaunchOutputFormat::Human,
+            stdin_terminal,
+            stdout_terminal,
+        )
+    }
+}
+
+fn finish_pairing_attempt(
+    result: Result<(), CommandError>,
+    explicit: bool,
+) -> Result<(), CommandError> {
+    match result {
+        Err(error) if !explicit => {
+            eprintln!("The environment is ready, but Remote pairing was not completed: {error}");
+            Ok(())
+        }
+        result => result,
     }
 }
 

@@ -47,6 +47,7 @@ use spacesuit_core::{
         AuthenticationMaterialization, AuthenticationSnapshot, ContextInjectionFile,
         MaterializationReceipt, OpaqueHandle, PreparedManagedCodexRequirements,
         ProjectionEnvironment, ProjectionFile, ProjectionMount, RefreshDecision, SecretBytes,
+        SourceVersion,
     },
     workspace::{
         ExportDestinationKind, GitRemoteKind, PreparedWorkspace, RefSource, RemoteRefResolution,
@@ -2381,6 +2382,48 @@ impl DockerFoundationProvider {
         CapturedExecRequest::new(resources.clone(), argv.clone())
             .map_err(|_| provider_contract())?;
         self.spawn_container_process(&resources, &argv)
+    }
+
+    /// Seed on launch unless the same source already seeded a retained owned home.
+    /// Explicit authentication refresh uses unconditional publication instead.
+    pub fn seed_codex_authentication(
+        &mut self,
+        recorded: &DockerResourceSet,
+        snapshot: AuthenticationSnapshot,
+        previous_source: Option<&SourceVersion>,
+    ) -> Result<bool, ProviderFailure> {
+        if previous_source == Some(snapshot.source_version())
+            && self.has_codex_authentication(recorded)?
+        {
+            return Ok(false);
+        }
+        self.publish_codex_authentication(recorded, snapshot)?;
+        Ok(true)
+    }
+
+    /// Inspect only metadata; container-managed refreshed credentials never leave it.
+    fn has_codex_authentication(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<bool, ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
+        let parent = format!("/home/{}/.codex", resources.runtime_user.as_str());
+        let target = format!("{parent}/auth.json");
+        let outcome = self.docker(strings([
+            "container", "exec", "--user", resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "/bin/sh", "-c",
+            "test ! -L \"$1\" && test ! -L \"$2\" && test -f \"$1\" && test -s \"$1\" && test \"$(stat -c %u:%a -- \"$1\")\" = \"$(id -u):600\"",
+            "spacesuit-authentication-present", target.as_str(), parent.as_str(),
+        ]))?;
+        match outcome.exit_code {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(uncertain()),
+        }
     }
 
     /// Publish one already captured official Codex authentication snapshot to
@@ -16222,6 +16265,80 @@ mod tests {
         assert!(same_engine_platform("linux", "arm64", "linux", "aarch64"));
         assert!(!same_engine_platform("linux", "amd64", "windows", "x86_64"));
         assert!(!same_engine_platform("linux", "amd64", "linux", "mips64"));
+    }
+
+    #[test]
+    fn authentication_launch_preserves_refresh_but_seeds_changed_or_missing_sources() {
+        for (same_source, present, publish) in [
+            (Some(true), true, false),
+            (Some(false), true, true),
+            (None, true, true),
+            (Some(true), false, true),
+        ] {
+            let (resources, volume, session_volume, container, network) = recorded_resources();
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let secret_seen = Arc::new(Mutex::new(false));
+            let canary = b"private-authentication-sentinel";
+            let mut runner = authentication_runner(
+                canary,
+                Arc::clone(&calls),
+                Arc::clone(&secret_seen),
+                volume,
+                session_volume,
+                container,
+                network,
+            );
+            if !present {
+                runner.fail_command = Some("spacesuit-authentication-present");
+            }
+            let snapshot = authentication_snapshot(canary);
+            let previous = same_source.map(|same| {
+                if same {
+                    snapshot.source_version().clone()
+                } else {
+                    super::SourceVersion::parse(format!("auth-source-{}", "0".repeat(32))).unwrap()
+                }
+            });
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            assert_eq!(
+                provider
+                    .seed_codex_authentication(&resources, snapshot, previous.as_ref())
+                    .unwrap(),
+                publish
+            );
+            assert_eq!(*secret_seen.lock().unwrap(), publish);
+        }
+    }
+
+    #[test]
+    fn authentication_presence_reads_only_metadata_and_missing_target_requires_seed() {
+        for present in [true, false] {
+            let (resources, volume, session_volume, container, network) = recorded_resources();
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let secret_seen = Arc::new(Mutex::new(false));
+            let mut runner = authentication_runner(
+                b"private-authentication-sentinel",
+                Arc::clone(&calls),
+                Arc::clone(&secret_seen),
+                volume,
+                session_volume,
+                container,
+                network,
+            );
+            if !present {
+                runner.fail_command = Some("spacesuit-authentication-present");
+            }
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            assert_eq!(
+                provider.has_codex_authentication(&resources).unwrap(),
+                present
+            );
+            assert!(!*secret_seen.lock().unwrap());
+            assert!(calls.lock().unwrap().iter().any(|call| {
+                call.iter()
+                    .any(|argument| argument == "spacesuit-authentication-present")
+            }));
+        }
     }
 
     #[test]

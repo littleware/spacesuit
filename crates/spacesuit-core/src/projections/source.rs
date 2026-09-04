@@ -4,6 +4,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use crate::configuration::Digest;
 use zeroize::Zeroizing;
 
 use super::{
@@ -47,18 +48,34 @@ pub fn capture_authentication(
     prior_source_version: Option<SourceVersion>,
 ) -> AuthenticationCapture {
     let projection_id = intent.projection_id.clone();
-    match read_stable(&intent.source_path) {
-        Ok(secret) => {
-            match AuthenticationSnapshot::new(
-                projection_id.to_string(),
-                intent.plan_fingerprint,
-                intent.target_claim_id_digest,
-                intent.target_path,
-                prior_source_version.clone(),
-                secret,
+    match read_stable_capture(&intent.source_path, true, || {}) {
+        Ok((secret, metadata)) => {
+            // Version the selected file, not its credential bytes. This lets a
+            // retained container keep credentials that Codex refreshed itself.
+            let source_version = Digest::of_json(&serde_json::json!({
+                "path": intent.source_path,
+                "metadata": metadata,
+            }))
+            .ok()
+            .and_then(|digest| {
+                SourceVersion::parse(format!("auth-source-{}", &digest.as_str()[7..39],)).ok()
+            });
+            match (
+                AuthenticationSnapshot::new(
+                    projection_id.to_string(),
+                    intent.plan_fingerprint,
+                    intent.target_claim_id_digest,
+                    intent.target_path,
+                    prior_source_version.clone(),
+                    secret,
+                ),
+                source_version,
             ) {
-                Ok(snapshot) => AuthenticationCapture::Available(snapshot),
-                Err(_) => AuthenticationCapture::Unavailable(RefreshDecision::unavailable(
+                (Ok(mut snapshot), Some(version)) => {
+                    snapshot.source_version = version;
+                    AuthenticationCapture::Available(snapshot)
+                }
+                _ => AuthenticationCapture::Unavailable(RefreshDecision::unavailable(
                     projection_id,
                     AuthenticationWarning::Unreadable,
                     prior_source_version,
@@ -86,6 +103,14 @@ fn read_stable_with_hook(
     require_nonempty: bool,
     between_reads: impl FnOnce(),
 ) -> Result<SecretBytes, AuthenticationWarning> {
+    read_stable_capture(path, require_nonempty, between_reads).map(|(secret, _)| secret)
+}
+
+fn read_stable_capture(
+    path: &Path,
+    require_nonempty: bool,
+    between_reads: impl FnOnce(),
+) -> Result<(SecretBytes, FileIdentity), AuthenticationWarning> {
     let path_metadata = inspect_selected_path(path)?;
     if !path_metadata.is_file() {
         return Err(AuthenticationWarning::UnsafeSource);
@@ -129,7 +154,7 @@ fn read_stable_with_hook(
     {
         return Err(AuthenticationWarning::Unstable);
     }
-    Ok(SecretBytes::from_zeroizing(first))
+    Ok((SecretBytes::from_zeroizing(first), identity(&opened_after)))
 }
 
 fn read_pass(
@@ -206,7 +231,7 @@ fn is_link_or_reparse(metadata: &Metadata) -> bool {
 }
 
 #[cfg(unix)]
-#[derive(Eq, PartialEq)]
+#[derive(Eq, PartialEq, serde::Serialize)]
 struct FileIdentity {
     device: u64,
     inode: u64,
@@ -231,7 +256,7 @@ fn identity(metadata: &Metadata) -> FileIdentity {
 }
 
 #[cfg(windows)]
-#[derive(Eq, PartialEq)]
+#[derive(Eq, PartialEq, serde::Serialize)]
 struct FileIdentity {
     size: u64,
     attributes: u32,
@@ -257,15 +282,49 @@ mod tests {
 
     use zeroize::Zeroizing;
 
-    use super::{MAX_AUTHENTICATION_BYTES, inspect_authentication_source, read_stable_with_hook};
+    use super::{
+        MAX_AUTHENTICATION_BYTES, capture_authentication, inspect_authentication_source,
+        read_stable_with_hook,
+    };
     use crate::{
         configuration::Digest,
         host_control::{Id, test_support::TestDirectory},
-        projections::{AuthenticationIntent, AuthenticationWarning, SecretBytes},
+        projections::{
+            AuthenticationCapture, AuthenticationIntent, AuthenticationWarning, SecretBytes,
+        },
     };
 
     fn source_test_directory() -> TestDirectory {
         TestDirectory::new_in(&std::env::current_dir().unwrap().join("target"))
+    }
+
+    #[test]
+    fn authentication_file_versions_track_selected_source_not_each_capture() {
+        let directory = source_test_directory();
+        let source = directory.path().join("auth.json");
+        fs::write(&source, b"opaque-canary").unwrap();
+        let capture = |path| {
+            let intent = AuthenticationIntent {
+                projection_id: Id::new("codex-owner").unwrap(),
+                plan_fingerprint: Digest::of_text("plan"),
+                target_claim_id_digest: Digest::of_text("claim"),
+                source_path: path,
+                target_path: "/home/developer/.codex/auth.json".to_owned(),
+            };
+            let AuthenticationCapture::Available(snapshot) = capture_authentication(intent, None)
+            else {
+                panic!("test authentication source unavailable");
+            };
+            snapshot.source_version().clone()
+        };
+        let first = capture(source.clone());
+        assert_eq!(first, capture(source.clone()));
+        fs::write(&source, b"changed-opaque-canary").unwrap();
+        assert_ne!(first, capture(source.clone()));
+        let moved = directory.path().join("selected-auth.json");
+        fs::rename(source, &moved).unwrap();
+        assert_ne!(first, capture(moved));
+        assert!(!format!("{first:?}").contains("canary"));
     }
 
     #[test]

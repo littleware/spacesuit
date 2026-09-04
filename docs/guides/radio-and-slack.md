@@ -257,6 +257,25 @@ clients. Upstream may preserve both connections or cleanly displace an earlier
 client. A displaced client can later reconnect to the exact thread;
 simultaneous presence is not guaranteed.
 
+## Pair a phone later
+
+In an existing Spacesuit agent thread, send `@Spacesuit /remote pair`. The Hub
+checks the configured project principal and exact thread owner, then asks the
+same app-server to enable Codex Remote and create a short-lived manual code.
+The reply is visible only to the requesting Slack user. Enter that code in the
+phone's Remote device-pairing screen using the container's ChatGPT account.
+That account requires MFA. Pairing grants access to the environment, not only
+the Slack-linked Codex thread.
+
+Codes never enter agent prompts, ordinary channel messages, or durable Hub
+output. A retry or history replay does not create another code. If private
+delivery fails or the code expires, send a new request; no public fallback
+contains the code. You can also run `spacesuit remote pair` locally. This path
+does not require Codex Desktop to remain running.
+
+Strong mode must already allow the upstream relay and authentication origins;
+pairing does not change its network policy. See [direct phone Remote](../reference/cli.md#direct-phone-remote).
+
 ## Attachments and results
 
 Inbound Slack files are downloaded by the trusted Hub. It checks

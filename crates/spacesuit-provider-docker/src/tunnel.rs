@@ -10,7 +10,7 @@ use std::{
         mpsc::{self, Receiver, SyncSender, TryRecvError},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use getrandom::getrandom;
@@ -32,6 +32,101 @@ use crate::{AppServerProcess, DockerFoundationProvider, DockerProxyConnection, D
 pub const REMOTE_AUTH_TOKEN_ENV: &str = "SPACESUIT_CODEX_REMOTE_TOKEN";
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CONCURRENT_REMOTE_CLIENTS: usize = 16;
+
+/// Perform a bounded sequence on the already running authoritative app-server.
+/// Responses can contain credentials: callers must only display explicitly selected fields.
+pub fn app_server_requests(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    process: &AppServerProcess,
+    requests: &[(&str, Value)],
+) -> Result<Vec<Value>, CodexError> {
+    let mut connection = provider
+        .open_app_server_proxy(resources, process)
+        .map_err(|_| transport_error("the running app-server is unavailable"))?;
+    let stdin = connection
+        .take_stdin()
+        .ok_or_else(|| transport_error("app-server proxy stdin is unavailable"))?;
+    let stdout = connection
+        .take_stdout()
+        .ok_or_else(|| transport_error("app-server proxy stdout is unavailable"))?;
+    let stderr = connection
+        .take_stderr()
+        .ok_or_else(|| transport_error("app-server proxy stderr is unavailable"))?;
+    let (sender, receiver) = mpsc::sync_channel(8);
+    let stdout_worker = thread::spawn(move || read_chunks(stdout, sender));
+    let stderr_worker = thread::spawn(move || drain(stderr));
+    let mut stream = ProxyStream::new(stdin, receiver);
+    stream.deadline = Some(Instant::now() + Duration::from_secs(30));
+    let outcome = (|| {
+        let (mut socket, _) = client_with_config(
+            "ws://spacesuit-app-server/",
+            stream,
+            Some(websocket_config()),
+        )
+        .map_err(|_| transport_error("app-server WebSocket handshake failed"))?;
+        request_response(
+            &mut socket,
+            0,
+            "initialize",
+            &serde_json::json!({
+                "clientInfo":{"name":"spacesuit-remote", "version":env!("CARGO_PKG_VERSION")},
+                "capabilities":{"experimentalApi":true}
+            }),
+        )?;
+        socket
+            .send(Message::Text(
+                serde_json::json!({"method":"initialized"})
+                    .to_string()
+                    .into(),
+            ))
+            .map_err(|_| transport_error("app-server initialization failed"))?;
+        let mut results = Vec::with_capacity(requests.len());
+        for (index, (method, params)) in requests.iter().enumerate() {
+            results.push(request_response(&mut socket, index + 1, method, params)?);
+        }
+        Ok(results)
+    })();
+    connection.terminate();
+    let _ = stdout_worker.join();
+    let _ = stderr_worker.join();
+    outcome
+}
+
+fn request_response(
+    socket: &mut tungstenite::WebSocket<ProxyStream>,
+    id: usize,
+    method: &str,
+    params: &Value,
+) -> Result<Value, CodexError> {
+    socket.get_mut().deadline = Some(Instant::now() + Duration::from_secs(30));
+    socket
+        .send(Message::Text(
+            serde_json::json!({"id":id,"method":method,"params":params})
+                .to_string()
+                .into(),
+        ))
+        .map_err(|_| transport_error("app-server request failed"))?;
+    loop {
+        let frame = socket
+            .read()
+            .map_err(|_| transport_error("app-server response timed out or disconnected"))?;
+        if let Message::Text(text) = frame {
+            let response: Value = serde_json::from_str(&text)
+                .map_err(|_| transport_error("app-server response is invalid"))?;
+            if response.get("id") != Some(&serde_json::json!(id)) {
+                continue;
+            }
+            if let Some(error) = response.get("error") {
+                return Err(spacesuit_core::codex::remote_control_error(error));
+            }
+            return response
+                .get("result")
+                .cloned()
+                .ok_or_else(|| transport_error("app-server result is missing"));
+        }
+    }
+}
 
 struct SecretToken(String);
 
@@ -1200,6 +1295,7 @@ struct ProxyStream {
     buffered: Vec<u8>,
     offset: usize,
     nonblocking: bool,
+    deadline: Option<Instant>,
 }
 
 impl ProxyStream {
@@ -1210,6 +1306,7 @@ impl ProxyStream {
             buffered: Vec::new(),
             offset: 0,
             nonblocking: false,
+            deadline: None,
         }
     }
 
@@ -1225,6 +1322,17 @@ impl ProxyStream {
                     return Err(io::Error::from(io::ErrorKind::WouldBlock));
                 }
                 Err(TryRecvError::Disconnected) => None,
+            }
+        } else if let Some(deadline) = self.deadline {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
+            match self.stdout.recv_timeout(remaining) {
+                Ok(value) => Some(value),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    return Err(io::Error::from(io::ErrorKind::TimedOut));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => None,
             }
         } else {
             self.stdout.recv().ok()

@@ -6,6 +6,7 @@ mod foundation;
 mod headless;
 mod native_path;
 mod radio;
+mod remote;
 mod runtime;
 
 use std::fmt;
@@ -84,6 +85,8 @@ enum Command {
     Gc(extensions::operations::GarbageCollectionCommand),
     /// Configure and operate the optional outbound-only Slack Radio controller.
     Radio(radio::RadioCommand),
+    /// Pair a phone with the running Codex app-server for direct Remote access.
+    Remote(remote::RemoteCommand),
 }
 
 impl Cli {
@@ -120,6 +123,7 @@ impl Cli {
             Command::Recreate(command) => command.run(),
             Command::Gc(command) => command.run(),
             Command::Radio(command) => command.run(),
+            Command::Remote(command) => command.run(),
         }
     }
 

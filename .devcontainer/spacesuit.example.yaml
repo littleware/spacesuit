@@ -216,11 +216,19 @@ kubeconfig:
 # on strong control: only required model/Radio routes plus the exact routes and
 # publications below are allowed. Destinations accept DNS names, IP/CIDR values,
 # and host-service:<name>. The active model route is derived automatically.
+# Codex Remote needs outbound HTTPS/WSS to chatgpt.com:443 and refreshable
+# ChatGPT auth needs auth.openai.com:443. The default ChatGPT configuration
+# already permits these. With a custom model endpoint, add an explicit
+# chatgpt.com TCP/443 egress entry as shown below if you want phone Remote.
+# Pairing never opens public ingress or changes a running strong-mode policy.
 network:
   mode: default-allow # default-allow | default-deny
   # dns_servers: [1.1.1.1]
   # egress:
   #   - destination: api.example.com
+  #     protocols: [tcp]
+  #     ports: [443]
+  #   - destination: chatgpt.com # Phone Remote when using a custom model
   #     protocols: [tcp]
   #     ports: [443]
   # ingress:

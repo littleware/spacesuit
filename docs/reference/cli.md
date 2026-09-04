@@ -18,6 +18,7 @@ variables, and output options cannot add authority.
 spacesuit
 spacesuit launch
 spacesuit launch --connect
+spacesuit launch --pair
 spacesuit launch --project C:\path\to\project
 spacesuit launch --format json
 ```
@@ -30,6 +31,14 @@ server, and return without attaching a client. From elsewhere, use `--project
 `launch` when the same command should also open the installed official native
 Codex CLI. Launch prints a concise human summary by default. Use `--format
 json` only when a script needs the complete typed result.
+
+The first interactive human-output launch offers phone Remote pairing after
+the environment is ready. Declining does not enable Remote and does not repeat
+the offer for that retained environment. Noninteractive and JSON launches never
+prompt. Use `--pair` to request a fresh code explicitly, optionally together
+with `--connect`; use human output because pairing credentials are not JSON
+launch records. The phone must use the container's ChatGPT account, with MFA
+enabled. A code authorizes access to the environment, not just one thread.
 
 ```text
 spacesuit init [--project PATH]
@@ -75,6 +84,40 @@ after `--`.
 `exec` receives only the workspace, project image, projections, credentials,
 and capabilities in the accepted plan. Model-generated commands never enter a
 host runner.
+
+## Direct phone Remote
+
+```text
+spacesuit remote pair [--project PATH] [--session NAME]
+spacesuit remote status [--project PATH] [--session NAME]
+spacesuit remote disable [--project PATH] [--session NAME]
+```
+
+These commands target the existing app-server; they never start a second one
+or create an environment. `pair` enables persistent upstream Remote access and
+prints a short-lived manual code and its expiry. Enter it in the phone's Remote
+device-pairing screen. Request a fresh code if it expires. `status` reports the
+relay connection state, not proof that a phone is paired. `disable` stops Remote
+access without stopping the environment or revoking previously paired devices.
+
+Codex Desktop is not the relay for this path. Enrollment and device grants are
+owned by Codex and retained with its authentication and session storage.
+Supported retained Spacesuit restart restores the app-server and enrollment;
+an out-of-band Docker restart currently does not restore the environment's
+app-server/SSH processes. See [recovery](../operations/recovery.md).
+
+Remote requires ChatGPT authentication and account MFA; API-key-only login is
+not supported by upstream. If enrollment reports MFA required, complete a
+fresh MFA-backed sign-in for the container. The device-login code and the
+subsequent phone-pairing code are different credentials. Never paste either
+into an agent prompt or public channel.
+
+Strong mode preserves the existing admitted policy. The default ChatGPT model
+and authentication routes cover `chatgpt.com:443` and `auth.openai.com:443`.
+With a custom model, explicitly allow the Remote relay origin in
+`network.egress` before launch. HTTPS and WSS use TCP port 443; Remote needs no
+public inbound port. Later pairing commands reuse the running network
+controller and never restart it or broaden its authority.
 
 ## Read-only views
 

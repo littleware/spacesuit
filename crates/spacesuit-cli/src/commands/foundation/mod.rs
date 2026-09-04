@@ -11,6 +11,7 @@ use spacesuit_core::{
     configuration::ProjectConfigurationOverrides, environment::EnvironmentInstanceId,
 };
 
+pub(crate) use controller::existing as existing_network_controller;
 pub(crate) use controller::{NetworkControllerCommand, ensure as ensure_network_controller};
 pub use init::InitCommand;
 pub use launch::{LaunchCommand, LaunchOutputFormat};
@@ -240,6 +241,19 @@ mod tests {
             .unwrap();
 
         assert!(request.rebuild);
+    }
+
+    #[test]
+    fn launch_pair_is_explicit_and_never_mixed_with_json() {
+        let request = Cli::try_parse_from(["spacesuit", "launch", "--pair", "--session", "review"])
+            .unwrap()
+            .into_launch_request()
+            .unwrap();
+        assert!(request.pair);
+        assert_eq!(request.environment_instance.as_str(), "review");
+        assert!(
+            Cli::try_parse_from(["spacesuit", "launch", "--pair", "--format", "json"]).is_err()
+        );
     }
 
     #[test]
