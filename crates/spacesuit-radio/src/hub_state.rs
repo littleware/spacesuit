@@ -2731,6 +2731,11 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
 }
 
 fn completed_lifecycle_is_locally_revalidated(state: &HubState, job: &HubLifecycleJob) -> bool {
+    // Once a Controller result no longer blocks registration, the lifecycle
+    // job is history rather than the owner of current route availability.
+    // A later local stop or removal may fence that same current route without
+    // contradicting the earlier result. Identity and generations must still
+    // be current and monotonic.
     job.result.is_some()
         && !job.controller_outcome_unknown
         && !job.blocks_environment_registration()
@@ -4084,36 +4089,96 @@ mod tests {
     }
 
     #[test]
-    fn completed_restart_history_does_not_block_a_later_local_removal_fence() {
-        let mut state = lifecycle_state();
-        let job = lifecycle_job(HubLifecycleAction::Restart);
-        state.accept_lifecycle_job(job.clone()).unwrap();
-        state
-            .record_lifecycle_controller_cycle(&job.job_id)
-            .unwrap();
-        let durable = state.lifecycle_job(&job.job_id).unwrap().clone();
-        state
-            .apply_lifecycle_receipt(
-                &job.job_id,
-                controller_receipt(&durable, RuntimeControllerOutcome::Restarted, 2, 2),
-            )
-            .unwrap();
-        state.complete_lifecycle_recovery(&job.job_id).unwrap();
-        state
-            .record_lifecycle_delivery_attempt(&job.job_id, true)
-            .unwrap();
-        state
-            .complete_lifecycle_delivery(&job.job_id, id("lifecycle-restart-message"))
-            .unwrap();
+    // TC-ACC-HOST-CONTROL-001; TC-CON-HOST-CONTROL-001
+    fn every_terminal_controller_result_permits_later_owned_environment_cleanup() {
+        let cases = [
+            (
+                HubLifecycleAction::Stop,
+                RuntimeControllerOutcome::StoppedRetained,
+            ),
+            (
+                HubLifecycleAction::Restart,
+                RuntimeControllerOutcome::Restarted,
+            ),
+            (HubLifecycleAction::Stop, RuntimeControllerOutcome::Failed),
+            (
+                HubLifecycleAction::Restart,
+                RuntimeControllerOutcome::Uncertain,
+            ),
+        ];
 
-        assert!(state.environment_ready(&job.environment_id));
-        assert!(
+        for (index, (action, outcome)) in cases.into_iter().enumerate() {
+            let mut state = lifecycle_state();
+            let mut job = lifecycle_job(action);
+            job.job_id = id(format!("lifecycle-job-{index}"));
+            state.accept_lifecycle_job(job.clone()).unwrap();
             state
-                .mark_environment_unavailable(&id("p1"), &job.environment_id, 2)
+                .record_lifecycle_controller_cycle(&job.job_id)
+                .unwrap();
+            let durable = state.lifecycle_job(&job.job_id).unwrap().clone();
+            let receipt = match outcome {
+                RuntimeControllerOutcome::StoppedRetained => {
+                    controller_receipt(&durable, outcome, 1, 1)
+                }
+                RuntimeControllerOutcome::Restarted => controller_receipt(&durable, outcome, 2, 2),
+                RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain => {
+                    controller_failure_receipt(&durable, outcome, false)
+                }
+                RuntimeControllerOutcome::Observed => unreachable!("not a lifecycle result"),
+            };
+            state.apply_lifecycle_receipt(&job.job_id, receipt).unwrap();
+            if outcome == RuntimeControllerOutcome::Restarted {
+                state.complete_lifecycle_recovery(&job.job_id).unwrap();
+            }
+            state
+                .record_lifecycle_delivery_attempt(&job.job_id, true)
+                .unwrap();
+            state
+                .complete_lifecycle_delivery(&job.job_id, id(format!("lifecycle-result-{index}")))
+                .unwrap();
+            assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+
+            let route_generation = state
+                .environment(&job.environment_id)
                 .unwrap()
-        );
-        assert!(!state.environment_ready(&job.environment_id));
-        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+                .route_generation;
+            let was_ready = state.environment_ready(&job.environment_id);
+            assert_eq!(
+                state
+                    .mark_environment_unavailable(
+                        &job.project_id,
+                        &job.environment_id,
+                        route_generation,
+                    )
+                    .unwrap(),
+                was_ready
+            );
+            assert!(
+                state
+                    .begin_environment_cleanup(
+                        &job.project_id,
+                        &job.environment_id,
+                        route_generation,
+                        &id("credential-environment-p1"),
+                    )
+                    .unwrap()
+            );
+            assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+            assert_eq!(
+                state
+                    .unregister_environment(
+                        &job.project_id,
+                        &job.environment_id,
+                        Some(route_generation),
+                        &id("credential-environment-p1"),
+                    )
+                    .unwrap(),
+                Some(id("credential-environment-p1"))
+            );
+            assert!(state.environment(&job.environment_id).is_none());
+            assert!(state.lifecycle_job(&job.job_id).is_none());
+            assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+        }
     }
 
     #[test]
