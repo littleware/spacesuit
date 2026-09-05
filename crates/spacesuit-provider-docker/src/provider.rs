@@ -5588,9 +5588,22 @@ impl DockerFoundationProvider {
         arguments.push(format!("unix://{socket_path}"));
         self.successful_docker(arguments, true)?;
 
+        self.wait_for_started_app_server(&resources, &request, &socket_path)
+    }
+
+    fn wait_for_started_app_server(
+        &mut self,
+        resources: &DockerResourceSet,
+        request: &AppServerRequest,
+        socket_path: &str,
+    ) -> Result<Handled, ProviderFailure> {
+        // Detached dispatch already succeeded. Even a read-only readiness
+        // failure leaves the process outcome uncertain until exact inspection.
         let deadline = Instant::now() + APP_SERVER_READY_TIMEOUT;
         loop {
-            let processes = self.observe_codex_processes(&resources)?;
+            let processes = self
+                .observe_codex_processes(resources)
+                .map_err(|_| uncertain())?;
             if processes.len() > 1
                 || processes
                     .first()
@@ -5599,9 +5612,13 @@ impl DockerFoundationProvider {
                 return Err(uncertain());
             }
             if let Some(process) = processes.first()
-                && self.container_socket_exists(&resources, &socket_path)?
+                && self
+                    .container_socket_exists(resources, socket_path)
+                    .map_err(|_| uncertain())?
             {
-                return self.app_server_result(&resources, &request, process, true);
+                return self
+                    .app_server_result(resources, request, process, true)
+                    .map_err(|_| uncertain());
             }
             if Instant::now() >= deadline {
                 return Err(uncertain());
@@ -16883,6 +16900,59 @@ mod tests {
                 },
             ]
         );
+    }
+
+    // TC-CON-HOST-CONTROL-001: a lost readiness observation after detached
+    // dispatch must retain the attempted generation for recovery inspection.
+    #[test]
+    fn app_server_readiness_probe_failures_after_start_are_uncertain() {
+        struct ReadinessFailureRunner(Option<Vec<u8>>);
+
+        impl CommandRunner for ReadinessFailureRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                if arguments.iter().any(|argument| argument == "pid,args") {
+                    return self.0.take().map_or(Err(()), |stdout| {
+                        Ok(CommandOutput {
+                            exit_code: Some(0),
+                            stdout,
+                            stderr: Vec::new(),
+                        })
+                    });
+                }
+                assert!(arguments.windows(2).any(|pair| pair == ["test", "-S"]));
+                Err(())
+            }
+        }
+
+        let (resources, ..) = recorded_resources();
+        let request = super::AppServerRequest::new(
+            resources.clone(),
+            Id::new(format!("app-server-{}", resources.environment_id)).unwrap(),
+            2,
+            Digest::of_text("runtime"),
+        )
+        .unwrap();
+        let socket = super::app_server_socket(&request);
+        let process = format!(
+            "41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix://{socket}\n"
+        );
+        for process_output in [None, Some(process.into_bytes())] {
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(ReadinessFailureRunner(process_output)),
+            );
+            let failure = provider
+                .wait_for_started_app_server(&resources, &request, &socket)
+                .err()
+                .expect("the failed process or socket probe must fail readiness");
+            assert!(failure.may_have_mutated);
+            assert!(!failure.retryable);
+        }
+
+        let mut provider =
+            DockerFoundationProvider::with_runner(target(), Box::new(ReadinessFailureRunner(None)));
+        let failure = provider.observe_codex_processes(&resources).unwrap_err();
+        assert!(!failure.may_have_mutated);
     }
 
     #[test]

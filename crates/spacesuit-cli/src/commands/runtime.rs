@@ -74,8 +74,8 @@ use spacesuit_provider_docker::{
     DockerHostEngineRequest, DockerHostNamespace, DockerImageResolver, DockerPrivateEnginePlan,
     DockerPrivateEngineRequest, DockerProduct, DockerResourceSet, DockerRuntimeSecurityIntent,
     DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, NetworkAdmissionEvidence, RemoveWorkspaceRequest,
-    local_interface_inventory_digest,
+    EnsureWorkspaceRequest, FoundationRejectionCode, NetworkAdmissionEvidence,
+    RemoveWorkspaceRequest, local_interface_inventory_digest,
 };
 use zeroize::Zeroizing;
 
@@ -1869,39 +1869,45 @@ impl ActiveDockerEnvironment {
         if reconciled_generation == Some(0) {
             return Err(HostControlError::provider_contract_mismatch().into());
         }
-        let known_generation = [
-            successful_app_server_generation(&self.journal),
+        let recorded_generation = [
             self.operation_record.app_server_process_generation(),
             reconciled_generation,
         ]
         .into_iter()
         .flatten()
         .max();
-        let inspected_generation = known_generation.unwrap_or(1);
-        let inspection = AppServerRequest::new(
-            self.resources.clone(),
-            instance_id.clone(),
-            inspected_generation,
-            runtime_digest.clone(),
+        let mut generations = app_server_generation_candidates(
+            &self.journal,
+            &self.resources.environment_id,
+            &runtime_digest,
+            recorded_generation,
         )?;
-        let inspection_intent = Digest::of_json(&json!({
-            "kind": "inspect-app-server",
-            "environment": self.resources.environment_id,
-            "instance": inspection.instance_id,
-            "generation": inspection.process_generation,
-            "runtime": inspection.runtime_digest,
-        }))?;
-        let response = invoke_foundation(
-            &mut self.provider,
-            &mut self.journal,
-            "inspect-app-server",
-            inspection_intent,
-            DockerFoundationRequest::InspectAppServer(inspection),
-        )?;
-        let inspected = match response.payload {
-            DockerFoundationResponse::AppServer(process) => process,
-            _ => return Err(HostControlError::provider_contract_mismatch().into()),
-        };
+        let known_generation = generations.last().copied();
+        if generations.is_empty() {
+            generations.insert(1);
+        }
+        let inspected = inspect_app_server_generations(&generations, |generation| {
+            let inspection = AppServerRequest::new(
+                self.resources.clone(),
+                instance_id.clone(),
+                generation,
+                runtime_digest.clone(),
+            )?;
+            let inspection_intent = Digest::of_json(&json!({
+                "kind": "inspect-app-server",
+                "environment": self.resources.environment_id,
+                "instance": inspection.instance_id,
+                "generation": inspection.process_generation,
+                "runtime": inspection.runtime_digest,
+            }))?;
+            invoke_foundation_response(
+                &mut self.provider,
+                &mut self.journal,
+                "inspect-app-server",
+                inspection_intent,
+                DockerFoundationRequest::InspectAppServer(inspection),
+            )
+        })?;
         let process = reuse_or_start_app_server(
             self,
             inspected,
@@ -1914,13 +1920,12 @@ impl ActiveDockerEnvironment {
                     generation,
                     runtime_digest,
                 )?;
-                let intent = Digest::of_json(&json!({
-                    "kind": "start-app-server",
-                    "environment": active.resources.environment_id,
-                    "instance": request.instance_id,
-                    "generation": request.process_generation,
-                    "runtime": request.runtime_digest,
-                }))?;
+                let intent = app_server_start_intent(
+                    &active.resources.environment_id,
+                    &request.instance_id,
+                    request.process_generation,
+                    &request.runtime_digest,
+                )?;
                 let response = invoke_foundation(
                     &mut active.provider,
                     &mut active.journal,
@@ -2018,10 +2023,100 @@ fn reuse_or_start_app_server<T>(
     start(context, generation)
 }
 
-fn successful_app_server_generation(journal: &Journal) -> Option<u64> {
-    successful_app_server_generation_from_events(
+fn app_server_start_intent(
+    environment_id: &Id,
+    instance_id: &Id,
+    generation: u64,
+    runtime_digest: &Digest,
+) -> Result<Digest, CommandError> {
+    Digest::of_json(&json!({
+        "kind": "start-app-server",
+        "environment": environment_id,
+        "instance": instance_id,
+        "generation": generation,
+        "runtime": runtime_digest,
+    }))
+    .map_err(Into::into)
+}
+
+fn app_server_generation_candidates(
+    journal: &Journal,
+    environment_id: &Id,
+    runtime_digest: &Digest,
+    recorded_generation: Option<u64>,
+) -> Result<BTreeSet<u64>, CommandError> {
+    let confirmed = successful_app_server_generation_from_events(
         journal.records().iter().map(|record| &record.event),
     )
+    .into_iter()
+    .chain(recorded_generation)
+    .max();
+    let mut generations: BTreeSet<_> = confirmed.into_iter().collect();
+    let rejected: BTreeSet<_> = journal
+        .records()
+        .iter()
+        .filter_map(|record| match &record.event {
+            JournalEvent::ProviderObserved {
+                operation_id,
+                disposition: ProviderDisposition::Failed | ProviderDisposition::Unsupported,
+                receipt_digest: None,
+            } => Some(operation_id),
+            _ => None,
+        })
+        .collect();
+    let instance_id = Id::new(format!("app-server-{environment_id}"))?;
+    for record in journal.records() {
+        let JournalEvent::Intent {
+            operation_id,
+            intent_digest,
+            ..
+        } = &record.event
+        else {
+            continue;
+        };
+        let Some(intended) = app_server_generation_from_operation_id(operation_id) else {
+            continue;
+        };
+        if rejected.contains(operation_id) || confirmed.is_some_and(|current| intended < current) {
+            continue;
+        }
+        if *intent_digest
+            == app_server_start_intent(environment_id, &instance_id, intended, runtime_digest)?
+        {
+            // Intent is durable before provider dispatch. A crash or uncertain
+            // response may leave this exact generation running without a
+            // success receipt. Reserve it for inspection, never infer liveness
+            // or replay a start from the journal alone.
+            generations.insert(intended);
+        }
+    }
+    Ok(generations)
+}
+
+fn inspect_app_server_generations(
+    generations: &BTreeSet<u64>,
+    mut inspect: impl FnMut(u64) -> Result<ProviderResponse<DockerFoundationResponse>, CommandError>,
+) -> Result<AppServerProcess, CommandError> {
+    let mut remaining = generations.iter().rev().peekable();
+    while let Some(generation) = remaining.next() {
+        let response = inspect(*generation)?;
+        if remaining.peek().is_some()
+            && response.status == ProviderStatus::Failed
+            && response.receipt_digest.is_none()
+            && matches!(&response.payload, DockerFoundationResponse::Rejected(rejection)
+                if rejection.code == FoundationRejectionCode::DkrProcessConflict)
+        {
+            // An uncertain later start can coexist with an earlier pending
+            // intent. Inspect each exact candidate instead of assuming the
+            // highest journaled generation is the running process.
+            continue;
+        }
+        return match accept_foundation_response(response)?.payload {
+            DockerFoundationResponse::AppServer(process) => Ok(process),
+            _ => Err(HostControlError::provider_contract_mismatch().into()),
+        };
+    }
+    Err(HostControlError::provider_contract_mismatch().into())
 }
 
 fn successful_app_server_generation_from_events<'a>(
@@ -3698,6 +3793,22 @@ pub(crate) fn invoke_foundation(
     intent_digest: Digest,
     payload: DockerFoundationRequest,
 ) -> Result<ProviderResponse<DockerFoundationResponse>, CommandError> {
+    accept_foundation_response(invoke_foundation_response(
+        provider,
+        journal,
+        kind,
+        intent_digest,
+        payload,
+    )?)
+}
+
+fn invoke_foundation_response(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut Journal,
+    kind: &str,
+    intent_digest: Digest,
+    payload: DockerFoundationRequest,
+) -> Result<ProviderResponse<DockerFoundationResponse>, CommandError> {
     let sequence = journal.records().len();
     let operation_id = Id::new(format!("{kind}-{sequence}"))?;
     let timestamp = Timestamp::now().to_string();
@@ -3742,6 +3853,12 @@ pub(crate) fn invoke_foundation(
             disposition: terminal,
         },
     )?;
+    Ok(response)
+}
+
+fn accept_foundation_response(
+    response: ProviderResponse<DockerFoundationResponse>,
+) -> Result<ProviderResponse<DockerFoundationResponse>, CommandError> {
     if let DockerFoundationResponse::Rejected(rejection) = &response.payload {
         return Err(HostControlError::backend_rejected(rejection.message.clone()).into());
     }
@@ -3787,6 +3904,7 @@ pub(crate) fn provider_failure(failure: ProviderFailure) -> CommandError {
 #[cfg(test)]
 mod tests {
     use std::{
+        collections::BTreeSet,
         fs,
         time::{SystemTime, UNIX_EPOCH},
     };
@@ -3795,24 +3913,27 @@ mod tests {
         DockerOperationRecord, DockerRadioCredentialRegistration, DockerRuntimeControllerFence,
         DockerRuntimeControllerRegistration, HostGitAuthentication, JournalEvent,
         ProviderDisposition, TerminalDisposition, absent_docker_cleanup_is_staged,
-        app_server_generation_from_operation_id, backend_observations,
+        app_server_generation_candidates, app_server_generation_from_operation_id,
+        app_server_start_intent, backend_observations,
         complete_docker_operation_controller_unregistration,
         completed_radio_credential_replacement, completed_runtime_controller_registration,
         compose_project_image_reference, creation_nonce, docker_cleanup_scopes, fetch_git_context,
-        finalize_absent_docker_cleanup, load_docker_operation_record,
-        lock_unchanged_docker_environment, next_local_environment_generation,
-        next_radio_credential_registration, pending_runtime_controller_registration,
-        prepare_git_context_checkout, reconcile_docker_operation_controller_state,
-        resolve_git_context_commit, resolved_runtime_controller_registration,
-        resource_observations, reuse_or_start_app_server, ssh_remote_authority_text,
-        stage_absent_docker_cleanup_finalization, store_docker_operation_record,
-        successful_app_server_generation_from_events, validate_radio_relaunch_state,
+        finalize_absent_docker_cleanup, inspect_app_server_generations,
+        load_docker_operation_record, lock_unchanged_docker_environment,
+        next_local_environment_generation, next_radio_credential_registration,
+        pending_runtime_controller_registration, prepare_git_context_checkout,
+        reconcile_docker_operation_controller_state, resolve_git_context_commit,
+        resolved_runtime_controller_registration, resource_observations, reuse_or_start_app_server,
+        ssh_remote_authority_text, stage_absent_docker_cleanup_finalization,
+        store_docker_operation_record, successful_app_server_generation_from_events,
+        validate_radio_relaunch_state,
     };
     use serde_json::json;
+    use spacesuit_core::backend::{ProviderResponse, ProviderStatus};
     use spacesuit_core::configuration::{
         ConfigurationDocument, Digest, ErrorCode, ObservationSupport,
     };
-    use spacesuit_core::host_control::{HostControlError, Id, OwnershipProof};
+    use spacesuit_core::host_control::{HostControlError, Id, Journal, OwnershipProof};
     use spacesuit_core::operations::{
         BackendCompatibility, CompatibilityVerdict, ContractRecordReference, DestructiveOperation,
         DestructivePreview, DurabilityDecision, DurabilityDisposition, DurabilityScope,
@@ -3828,9 +3949,10 @@ mod tests {
     use spacesuit_provider_docker::{
         AppServerProcess, ContainerImage, DockerCleanupScope, DockerControllerEnvironmentFence,
         DockerControllerUnregistrationFences, DockerDaemonMode, DockerDiscovery,
-        DockerEndpointKind, DockerEngineAuthorityRequest, DockerHostArchitecture,
-        DockerHostOperatingSystem, DockerNetworkAccess, DockerProduct, DockerResourceSet,
-        DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerTarget,
+        DockerEndpointKind, DockerEngineAuthorityRequest, DockerFoundationResponse,
+        DockerHostArchitecture, DockerHostOperatingSystem, DockerNetworkAccess, DockerProduct,
+        DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerTarget,
+        FoundationRejection, FoundationRejectionCode,
     };
 
     fn inspected_app_server(running: bool) -> AppServerProcess {
@@ -3842,6 +3964,32 @@ mod tests {
             pid: running.then_some(100),
             running,
             runtime_digest: Digest::of_text("runtime"),
+        }
+    }
+
+    fn app_server_inspection_response(
+        generation: u64,
+        process: &AppServerProcess,
+    ) -> ProviderResponse<DockerFoundationResponse> {
+        let exact = generation == process.process_generation;
+        ProviderResponse {
+            operation_id: Id::new(format!("inspect-app-server-{generation}")).unwrap(),
+            idempotency_key: Id::new(format!("inspect-app-server-{generation}-key")).unwrap(),
+            status: if exact {
+                ProviderStatus::Succeeded
+            } else {
+                ProviderStatus::Failed
+            },
+            receipt_digest: exact.then(|| Digest::of_text("inspection")),
+            payload: if exact {
+                DockerFoundationResponse::AppServer(process.clone())
+            } else {
+                DockerFoundationResponse::Rejected(FoundationRejection {
+                    code: FoundationRejectionCode::DkrProcessConflict,
+                    message: "app-server inspection found a different or additional process"
+                        .to_owned(),
+                })
+            },
         }
     }
 
@@ -3914,6 +4062,228 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    // TC-CON-HOST-CONTROL-001: the durable start intent survives loss of the
+    // provider receipt and guides exact inspection rather than a blind replay.
+    #[test]
+    fn retained_launch_reopens_and_reuses_a_started_but_unrecorded_app_server() {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-unrecorded-app-server-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let environment_id = Id::new("environment-1").unwrap();
+        let process = inspected_app_server(true);
+        for (index, (disposition, rejected_higher)) in [
+            (None, true),
+            (Some(ProviderDisposition::Partial), true),
+            (Some(ProviderDisposition::ContractMismatch), true),
+            (None, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = root.join(format!("journal-{index}.jsonl"));
+            let operation_id = Id::new("start-app-server-generation-4-0").unwrap();
+            let mut journal = Journal::open(&path).unwrap();
+            journal
+                .append(
+                    "2026-09-04T00:00:00Z",
+                    JournalEvent::Intent {
+                        operation_id: operation_id.clone(),
+                        idempotency_key: Id::new(format!("{operation_id}-key")).unwrap(),
+                        intent_digest: app_server_start_intent(
+                            &environment_id,
+                            &process.app_server_instance_id,
+                            process.process_generation,
+                            &process.runtime_digest,
+                        )
+                        .unwrap(),
+                    },
+                )
+                .unwrap();
+            if let Some(disposition) = disposition {
+                journal
+                    .append(
+                        "2026-09-04T00:00:01Z",
+                        JournalEvent::ProviderObserved {
+                            operation_id,
+                            disposition,
+                            receipt_digest: None,
+                        },
+                    )
+                    .unwrap();
+            }
+            // A later attempted generation was rejected before mutation, for
+            // example because the prior delayed process appeared meanwhile.
+            let rejected_id = Id::new("start-app-server-generation-5-2").unwrap();
+            journal
+                .append(
+                    "2026-09-04T00:00:02Z",
+                    JournalEvent::Intent {
+                        operation_id: rejected_id.clone(),
+                        idempotency_key: Id::new(format!("{rejected_id}-key")).unwrap(),
+                        intent_digest: app_server_start_intent(
+                            &environment_id,
+                            &process.app_server_instance_id,
+                            5,
+                            &process.runtime_digest,
+                        )
+                        .unwrap(),
+                    },
+                )
+                .unwrap();
+            if rejected_higher {
+                journal
+                    .append(
+                        "2026-09-04T00:00:03Z",
+                        JournalEvent::ProviderObserved {
+                            operation_id: rejected_id,
+                            disposition: ProviderDisposition::Failed,
+                            receipt_digest: None,
+                        },
+                    )
+                    .unwrap();
+            }
+            // The provider started generation 4, but local state still says 3
+            // and the launcher exits before recording a successful observation.
+            drop(journal);
+            let reopened = Journal::open(&path).unwrap();
+            let generations = app_server_generation_candidates(
+                &reopened,
+                &environment_id,
+                &process.runtime_digest,
+                Some(3),
+            )
+            .unwrap();
+            assert!(generations.contains(&process.process_generation));
+            assert_eq!(generations.contains(&5), !rejected_higher);
+            let mut inspected = Vec::new();
+            let observed = inspect_app_server_generations(&generations, |generation| {
+                inspected.push(generation);
+                Ok(app_server_inspection_response(generation, &process))
+            })
+            .unwrap();
+            assert_eq!(
+                inspected,
+                if rejected_higher { vec![4] } else { vec![5, 4] }
+            );
+            let recovered = reuse_or_start_app_server(
+                &mut (),
+                observed,
+                generations.last().copied(),
+                |_| panic!("the exact recovered process must retain remote authority"),
+                |_, _| panic!("the uncertain start must never be replayed"),
+            )
+            .unwrap();
+            assert_eq!(recovered, process);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn app_server_recovery_ignores_intent_for_a_different_runtime_or_identity() {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-app-server-intent-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let mut journal = Journal::open(root.join("journal.jsonl")).unwrap();
+        let environment_id = Id::new("environment-1").unwrap();
+        let process = inspected_app_server(true);
+        for (index, environment, instance, runtime) in [
+            (
+                0,
+                Id::new("another-environment").unwrap(),
+                process.app_server_instance_id.clone(),
+                process.runtime_digest.clone(),
+            ),
+            (
+                1,
+                environment_id.clone(),
+                Id::new("another-instance").unwrap(),
+                process.runtime_digest.clone(),
+            ),
+            (
+                2,
+                environment_id.clone(),
+                process.app_server_instance_id.clone(),
+                Digest::of_text("another-runtime"),
+            ),
+        ] {
+            let operation_id = Id::new(format!("start-app-server-generation-9-{index}")).unwrap();
+            journal
+                .append(
+                    "2026-09-04T00:00:00Z",
+                    JournalEvent::Intent {
+                        operation_id: operation_id.clone(),
+                        idempotency_key: Id::new(format!("{operation_id}-key")).unwrap(),
+                        intent_digest: app_server_start_intent(
+                            &environment,
+                            &instance,
+                            9,
+                            &runtime,
+                        )
+                        .unwrap(),
+                    },
+                )
+                .unwrap();
+        }
+        assert!(
+            app_server_generation_candidates(
+                &journal,
+                &environment_id,
+                &process.runtime_digest,
+                None
+            )
+            .unwrap()
+            .is_empty()
+        );
+        drop(journal);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_candidates_do_not_accept_an_unknown_process_or_hide_other_failures() {
+        let generations = BTreeSet::from([3, 4, 5]);
+        let mut unknown = inspected_app_server(true);
+        unknown.process_generation = 9;
+        assert!(
+            inspect_app_server_generations(&generations, |generation| {
+                Ok(app_server_inspection_response(generation, &unknown))
+            })
+            .is_err()
+        );
+        for code in [
+            FoundationRejectionCode::DkrOwnershipMismatch,
+            FoundationRejectionCode::DkrArtifactIntegrity,
+            FoundationRejectionCode::DkrContractMismatch,
+        ] {
+            let mut calls = 0;
+            assert!(
+                inspect_app_server_generations(&generations, |generation| {
+                    calls += 1;
+                    let mut response = app_server_inspection_response(generation, &unknown);
+                    let DockerFoundationResponse::Rejected(rejection) = &mut response.payload
+                    else {
+                        unreachable!()
+                    };
+                    rejection.code = code;
+                    Ok(response)
+                })
+                .is_err()
+            );
+            assert_eq!(calls, 1);
+        }
     }
 
     #[test]
