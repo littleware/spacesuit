@@ -2330,7 +2330,7 @@ mod tests {
     }
 
     #[test]
-    fn local_unregistration_is_exact_idempotent_and_preserves_other_environments() {
+    fn local_unregistration_resumes_after_backend_commit_and_preserves_other_environments() {
         let target = target();
         let root = std::env::temp_dir().join(format!(
             "spacesuit-docker-runtime-unregister-{}-{}",
@@ -2347,15 +2347,7 @@ mod tests {
             ]),
             ..FakeDockerState::default()
         }));
-        let backend = DockerRuntimeBackend::open_with_provider(
-            root.join("docker"),
-            target.clone(),
-            Box::new(FakeDockerLifecycle {
-                state: Arc::clone(&fake),
-            }),
-        )
-        .unwrap();
-        let mut service = DockerRuntimeControllerService {
+        let reopen = || DockerRuntimeControllerService {
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -2365,13 +2357,27 @@ mod tests {
                 },
             )
             .unwrap(),
-            backend,
+            backend: DockerRuntimeBackend::open_with_provider(
+                root.join("docker"),
+                target.clone(),
+                Box::new(FakeDockerLifecycle {
+                    state: Arc::clone(&fake),
+                }),
+            )
+            .unwrap(),
         };
+        let mut service = reopen();
+        let mut first_realization = realization(&target, &first);
+        first_realization.profile_generation = 2;
+        let mut first_profile = profile(&target, &first);
+        first_profile.generation = 2;
+        first_profile.realization_digest = first_realization.digest().unwrap();
+        let first_fences = unregistration_fences("profile-1", 2, 2);
         service
             .import_environment(
-                profile(&target, &first),
-                realization(&target, &first),
-                1,
+                first_profile,
+                first_realization,
+                2,
                 readiness(&first, 1),
                 first.clone(),
             )
@@ -2393,13 +2399,116 @@ mod tests {
             )
             .unwrap();
 
+        // TC-CON-HOST-CONTROL-002: retained receipts belong to the same exact
+        // registration and must survive the cut until its retry completes.
+        for (resources, generation) in [(&first, 2), (&second, 1)] {
+            let mut stop = request(
+                RuntimeControllerOperation::StopEnvironment,
+                resources.environment_id.as_str(),
+                Some(generation),
+            );
+            stop.environment_id = resources.environment_id.clone();
+            stop.profile_generation = Some(generation);
+            assert_eq!(
+                service.handle(stop).unwrap().outcome,
+                RuntimeControllerOutcome::StoppedRetained
+            );
+        }
+        let read_controller = || {
+            serde_json::from_slice::<serde_json::Value>(
+                &fs::read(root.join("controller/controller-state.json")).unwrap(),
+            )
+            .unwrap()
+        };
+        let before = read_controller();
+        let compute_calls = fake.lock().unwrap().calls.clone();
+        assert_eq!(before["receipts"].as_object().unwrap().len(), 2);
+        assert!(
+            before["receipts"]
+                .get(first.environment_id.as_str())
+                .is_some()
+        );
+
+        // Simulate losing the process after the real backend store commit but
+        // before the Controller store retirement. Do not synthesize state files.
+        assert!(
+            service
+                .backend
+                .unregister_environment(
+                    &Id::new("runtime-1").unwrap(),
+                    &first.owner_id,
+                    &first.environment_id,
+                    &Id::new("profile-1").unwrap(),
+                    2,
+                    2,
+                )
+                .unwrap()
+        );
+        drop(service);
+        let mut service = reopen();
+        assert!(
+            !service
+                .backend
+                .state
+                .environments
+                .contains_key(&first.environment_id)
+        );
+        assert!(
+            service
+                .controller
+                .environment(&first.environment_id)
+                .is_some()
+        );
+        assert_eq!(read_controller(), before);
+
+        let state_paths = [
+            root.join("docker/docker-runtime-state.json"),
+            root.join("controller/controller-state.json"),
+            root.join("controller/controller-journal.jsonl"),
+        ];
+        let snapshots = state_paths.each_ref().map(|path| fs::read(path).unwrap());
+        for (runtime, project, fences) in [
+            (
+                "runtime-1",
+                "project-1",
+                unregistration_fences("profile-1", 1, 2),
+            ),
+            (
+                "runtime-1",
+                "project-1",
+                unregistration_fences("profile-1", 2, 1),
+            ),
+            (
+                "runtime-1",
+                "project-1",
+                unregistration_fences("profile-2", 2, 2),
+            ),
+            ("foreign-runtime", "project-1", first_fences.clone()),
+            ("runtime-1", "foreign-project", first_fences.clone()),
+        ] {
+            assert!(
+                service
+                    .unregister_environment(
+                        &Id::new(runtime).unwrap(),
+                        &Id::new(project).unwrap(),
+                        &first.environment_id,
+                        &fences,
+                    )
+                    .is_err()
+            );
+            assert_eq!(
+                state_paths.each_ref().map(|path| fs::read(path).unwrap()),
+                snapshots
+            );
+        }
+
         assert!(
             service
                 .unregister_environment(
                     &Id::new("runtime-1").unwrap(),
                     &Id::new("project-1").unwrap(),
                     &first.environment_id,
-                    &unregistration_fences("profile-1", 1, 1),
+                    &first_fences,
                 )
                 .unwrap()
         );
@@ -2411,16 +2520,55 @@ mod tests {
         assert_eq!(service.backend.state.environments.len(), 1);
         assert_eq!(service.backend.state.realizations.len(), 1);
 
+        drop(service);
+        let mut service = reopen();
+        let after = read_controller();
+        assert!(
+            service
+                .controller
+                .environment(&first.environment_id)
+                .is_none()
+        );
+        assert!(
+            service
+                .controller
+                .profile(&Id::new("profile-1").unwrap())
+                .is_none()
+        );
+        assert!(
+            after["receipts"]
+                .get(first.environment_id.as_str())
+                .is_none()
+        );
+        for field in ["environments", "receipts"] {
+            assert_eq!(
+                after[field][second.environment_id.as_str()],
+                before[field][second.environment_id.as_str()]
+            );
+        }
+        assert_eq!(
+            after["profiles"]["profile-2"],
+            before["profiles"]["profile-2"]
+        );
+        assert_eq!(fs::read(&state_paths[0]).unwrap(), snapshots[0]);
+        let finalized = state_paths.each_ref().map(|path| fs::read(path).unwrap());
+
         assert!(
             !service
                 .unregister_environment(
                     &Id::new("runtime-1").unwrap(),
                     &Id::new("project-1").unwrap(),
                     &first.environment_id,
-                    &unregistration_fences("profile-1", 1, 1),
+                    &first_fences,
                 )
                 .unwrap()
         );
+        assert_eq!(
+            state_paths.each_ref().map(|path| fs::read(path).unwrap()),
+            finalized
+        );
+        assert_eq!(fake.lock().unwrap().calls, compute_calls);
+        assert_eq!(fake.lock().unwrap().environments.len(), 2);
         assert!(
             service
                 .unregister_environment(
@@ -2432,6 +2580,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(service.capability_snapshot().unwrap().environments.len(), 1);
+        drop(service);
         fs::remove_dir_all(root).unwrap();
     }
 
