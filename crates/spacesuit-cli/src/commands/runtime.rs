@@ -1863,6 +1863,7 @@ impl ActiveDockerEnvironment {
         &mut self,
         runtime_digest: Digest,
         reconciled_generation: Option<u64>,
+        before_start: impl FnOnce(&mut Self) -> Result<(), CommandError>,
     ) -> Result<AppServerProcess, CommandError> {
         let instance_id = Id::new(format!("app-server-{}", self.resources.environment_id))?;
         if reconciled_generation == Some(0) {
@@ -1901,47 +1902,40 @@ impl ActiveDockerEnvironment {
             DockerFoundationResponse::AppServer(process) => process,
             _ => return Err(HostControlError::provider_contract_mismatch().into()),
         };
-        if inspected.running {
-            self.record_app_server_process(&inspected)?;
-            return Ok(inspected);
-        }
-        if reconciled_generation.is_some() {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        }
-
-        let generation = match known_generation {
-            Some(generation) => generation.checked_add(1).ok_or_else(|| {
-                HostControlError::invalid("app-server process generation is exhausted")
-            })?,
-            None => 1,
-        };
-        let request = AppServerRequest::new(
-            self.resources.clone(),
-            instance_id,
-            generation,
-            runtime_digest,
+        let process = reuse_or_start_app_server(
+            self,
+            inspected,
+            known_generation,
+            before_start,
+            |active, generation| {
+                let request = AppServerRequest::new(
+                    active.resources.clone(),
+                    instance_id,
+                    generation,
+                    runtime_digest,
+                )?;
+                let intent = Digest::of_json(&json!({
+                    "kind": "start-app-server",
+                    "environment": active.resources.environment_id,
+                    "instance": request.instance_id,
+                    "generation": request.process_generation,
+                    "runtime": request.runtime_digest,
+                }))?;
+                let response = invoke_foundation(
+                    &mut active.provider,
+                    &mut active.journal,
+                    &format!("start-app-server-generation-{generation}"),
+                    intent,
+                    DockerFoundationRequest::StartAppServer(request),
+                )?;
+                match response.payload {
+                    DockerFoundationResponse::AppServer(process) => Ok(process),
+                    _ => Err(HostControlError::provider_contract_mismatch().into()),
+                }
+            },
         )?;
-        let intent = Digest::of_json(&json!({
-            "kind": "start-app-server",
-            "environment": self.resources.environment_id,
-            "instance": request.instance_id,
-            "generation": request.process_generation,
-            "runtime": request.runtime_digest,
-        }))?;
-        let response = invoke_foundation(
-            &mut self.provider,
-            &mut self.journal,
-            &format!("start-app-server-generation-{generation}"),
-            intent,
-            DockerFoundationRequest::StartAppServer(request),
-        )?;
-        match response.payload {
-            DockerFoundationResponse::AppServer(process) => {
-                self.record_app_server_process(&process)?;
-                Ok(process)
-            }
-            _ => Err(HostControlError::provider_contract_mismatch().into()),
-        }
+        self.record_app_server_process(&process)?;
+        Ok(process)
     }
 
     fn record_app_server_process(
@@ -1999,6 +1993,29 @@ impl ActiveDockerEnvironment {
             )
             .map_err(provider_failure)
     }
+}
+
+/// Preserve a live exact process. Replacing an absent one requires local
+/// lifecycle preparation before any start dispatch, even when a Controller
+/// observation supplied its last generation.
+fn reuse_or_start_app_server<T>(
+    context: &mut T,
+    inspected: AppServerProcess,
+    known_generation: Option<u64>,
+    before_start: impl FnOnce(&mut T) -> Result<(), CommandError>,
+    start: impl FnOnce(&mut T, u64) -> Result<AppServerProcess, CommandError>,
+) -> Result<AppServerProcess, CommandError> {
+    if inspected.running {
+        return Ok(inspected);
+    }
+    let generation = match known_generation {
+        Some(generation) => generation.checked_add(1).ok_or_else(|| {
+            HostControlError::invalid("app-server process generation is exhausted")
+        })?,
+        None => 1,
+    };
+    before_start(context)?;
+    start(context, generation)
 }
 
 fn successful_app_server_generation(journal: &Journal) -> Option<u64> {
@@ -3787,15 +3804,15 @@ mod tests {
         next_radio_credential_registration, pending_runtime_controller_registration,
         prepare_git_context_checkout, reconcile_docker_operation_controller_state,
         resolve_git_context_commit, resolved_runtime_controller_registration,
-        resource_observations, ssh_remote_authority_text, stage_absent_docker_cleanup_finalization,
-        store_docker_operation_record, successful_app_server_generation_from_events,
-        validate_radio_relaunch_state,
+        resource_observations, reuse_or_start_app_server, ssh_remote_authority_text,
+        stage_absent_docker_cleanup_finalization, store_docker_operation_record,
+        successful_app_server_generation_from_events, validate_radio_relaunch_state,
     };
     use serde_json::json;
     use spacesuit_core::configuration::{
         ConfigurationDocument, Digest, ErrorCode, ObservationSupport,
     };
-    use spacesuit_core::host_control::{Id, OwnershipProof};
+    use spacesuit_core::host_control::{HostControlError, Id, OwnershipProof};
     use spacesuit_core::operations::{
         BackendCompatibility, CompatibilityVerdict, ContractRecordReference, DestructiveOperation,
         DestructivePreview, DurabilityDecision, DurabilityDisposition, DurabilityScope,
@@ -3809,12 +3826,95 @@ mod tests {
         RuntimeControllerOutcome, RuntimeControllerReceipt,
     };
     use spacesuit_provider_docker::{
-        ContainerImage, DockerCleanupScope, DockerControllerEnvironmentFence,
+        AppServerProcess, ContainerImage, DockerCleanupScope, DockerControllerEnvironmentFence,
         DockerControllerUnregistrationFences, DockerDaemonMode, DockerDiscovery,
         DockerEndpointKind, DockerEngineAuthorityRequest, DockerHostArchitecture,
         DockerHostOperatingSystem, DockerNetworkAccess, DockerProduct, DockerResourceSet,
         DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerTarget,
     };
+
+    fn inspected_app_server(running: bool) -> AppServerProcess {
+        AppServerProcess {
+            app_server_instance_id: Id::new("app-server-environment-1").unwrap(),
+            process_generation: 4,
+            primary_container_id: Id::new("container-1").unwrap(),
+            socket_path: "/run/spacesuit/app-server-4.sock".to_owned(),
+            pid: running.then_some(100),
+            running,
+            runtime_digest: Digest::of_text("runtime"),
+        }
+    }
+
+    // TC-CON-HOST-CONTROL-001: a retained local launch preserves an exact live
+    // app-server and restores a missing process only after lifecycle fencing.
+    #[test]
+    fn retained_launch_reuses_a_live_app_server_without_retiring_remote_authority() {
+        let inspected = inspected_app_server(true);
+        let process = reuse_or_start_app_server(
+            &mut (),
+            inspected.clone(),
+            Some(4),
+            |_| panic!("a live app-server must not be quiesced for replacement"),
+            |_, _| panic!("a live app-server must not be started again"),
+        )
+        .unwrap();
+        assert_eq!(process, inspected);
+    }
+
+    #[test]
+    fn retained_launch_fences_remote_authority_before_replacing_a_missing_app_server() {
+        let mut prepared = false;
+        let process = reuse_or_start_app_server(
+            &mut prepared,
+            inspected_app_server(false),
+            Some(7),
+            |prepared| {
+                *prepared = true;
+                Ok(())
+            },
+            |prepared, generation| {
+                assert!(*prepared);
+                assert_eq!(generation, 8);
+                let mut process = inspected_app_server(true);
+                process.process_generation = generation;
+                Ok(process)
+            },
+        )
+        .unwrap();
+        assert!(process.running);
+        assert_eq!(process.process_generation, 8);
+    }
+
+    #[test]
+    fn failed_lifecycle_preparation_prevents_app_server_start() {
+        let error = reuse_or_start_app_server(
+            &mut (),
+            inspected_app_server(false),
+            Some(4),
+            |_| Err(HostControlError::partial_state().into()),
+            |_, _| panic!("failed lifecycle preparation must prevent start dispatch"),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            super::CommandError::HostControl(error)
+                if error.code.as_str() == "OPS_PARTIAL_STATE"
+        ));
+    }
+
+    #[test]
+    fn exhausted_app_server_generation_prevents_lifecycle_mutation() {
+        assert!(
+            reuse_or_start_app_server(
+                &mut (),
+                inspected_app_server(false),
+                Some(u64::MAX),
+                |_| panic!("generation exhaustion must be rejected before mutation"),
+                |_, _| panic!("generation exhaustion must prevent start dispatch"),
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn radio_cannot_be_disabled_while_remote_state_is_retained() {

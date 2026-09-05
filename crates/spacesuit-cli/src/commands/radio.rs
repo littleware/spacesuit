@@ -204,6 +204,48 @@ pub(crate) struct RadioEnvironmentCredential {
 pub(crate) struct RemoteLifecycleReconciliation {
     pub app_server_process_generation: Option<u64>,
     pub retained_credential_ref: Option<RadioId>,
+    retained_route: Option<HubEnvironmentRoute>,
+}
+
+impl RemoteLifecycleReconciliation {
+    /// A Controller observation records the last process generation, including
+    /// when Docker is running but its app-server has disappeared. Retire remote
+    /// authority before the local launcher replaces that missing process.
+    pub(crate) fn prepare_local_app_server_start(
+        &self,
+        active: &mut runtime::ActiveDockerEnvironment,
+    ) -> Result<(), CommandError> {
+        with_hub_lifecycle_reconciliation(|system, transport| {
+            let environment_id = RadioId::new(active.resources.environment_id.as_str().to_owned())?;
+            let current = existing_environment_route_via(system, transport, &environment_id)?;
+            require_unchanged_recovery_route(self.retained_route.as_ref(), current.as_ref())?;
+            if let Some(route) = &current {
+                mark_environment_route_unavailable(system, transport, route)?;
+            }
+            unregister_controller_environment(
+                system,
+                &active.resources.owner_id,
+                &active.resources.environment_id,
+                active.environment_generation(),
+                active.runtime_controller_registration(),
+            )?;
+            active.complete_runtime_controller_unregistration()
+        })
+    }
+}
+
+fn require_unchanged_recovery_route(
+    expected: Option<&HubEnvironmentRoute>,
+    current: Option<&HubEnvironmentRoute>,
+) -> Result<(), CommandError> {
+    if current != expected {
+        return Err(radio_error(
+            RadioErrorCode::Conflict,
+            "environment route changed before local app-server recovery",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 pub(crate) struct ControllerEnvironmentObservation {
@@ -413,6 +455,7 @@ pub(crate) fn reconcile_remote_lifecycle(
     Ok(RemoteLifecycleReconciliation {
         app_server_process_generation: observed_process_generation,
         retained_credential_ref,
+        retained_route: route,
     })
 }
 
@@ -2137,8 +2180,9 @@ mod tests {
         enabled_controller_reconciliation_transport, environment_credential_ref, hub_is_busy,
         next_lifecycle_profile, reconcile_recorded_project_controls,
         reconcile_registered_controller, removal_active_credential, require_accepted_action,
-        required_reconciliation_transport, retained_radio_credential, retry_hub_quiescence,
-        retry_reconciliation, route_for_registration, route_registration_retry_fence,
+        require_unchanged_recovery_route, required_reconciliation_transport,
+        retained_radio_credential, retry_hub_quiescence, retry_reconciliation,
+        route_for_registration, route_registration_retry_fence,
         validate_controller_registration_response, validate_controller_unregistration_response,
         validate_environment_unregistration_route, validated_runtime_controller_project_quota,
         with_installation_mutation_lock_from_store,
@@ -2563,6 +2607,29 @@ mod tests {
             maximum_environment_generation: 2,
             maximum_process_generation: Some(2),
             container_host: RadioId::new("environment-container").unwrap(),
+        }
+    }
+
+    // TC-CON-HOST-CONTROL-001: recovery consumes one exact validated route
+    // observation, even when a failed launch already recorded a newer plan.
+    #[test]
+    fn local_app_server_recovery_rejects_a_changed_route_snapshot() {
+        let (expected, _) = retained_route_fixture();
+        require_unchanged_recovery_route(Some(&expected), Some(&expected)).unwrap();
+        require_unchanged_recovery_route(None, None).unwrap();
+        assert!(require_unchanged_recovery_route(Some(&expected), None).is_err());
+        assert!(require_unchanged_recovery_route(None, Some(&expected)).is_err());
+
+        let mut changed_routes = vec![expected.clone(); 7];
+        changed_routes[0].route_generation += 1;
+        changed_routes[1].environment_generation += 1;
+        changed_routes[2].app_server_process_generation += 1;
+        changed_routes[3].plan_fingerprint = Digest::of_text("changed-plan");
+        changed_routes[4].project_id = RadioId::new("different-project").unwrap();
+        changed_routes[5].session.credential_ref = RadioId::new("different-credential").unwrap();
+        changed_routes[6].session.host = RadioId::new("different-container").unwrap();
+        for changed in changed_routes {
+            assert!(require_unchanged_recovery_route(Some(&expected), Some(&changed)).is_err());
         }
     }
 

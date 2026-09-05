@@ -573,6 +573,12 @@ pub(crate) fn activate_prepared_project_locked(
     let process = active.start_app_server_with_generation(
         runtime.runtime_digest.clone(),
         remote_reconciliation.app_server_process_generation,
+        |active| {
+            if radio_configuration.is_some() {
+                remote_reconciliation.prepare_local_app_server_start(active)?;
+            }
+            Ok(())
+        },
     )?;
     let identity = desktop_ssh::prepare_identity(
         &project,
