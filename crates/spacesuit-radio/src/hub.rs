@@ -8369,6 +8369,214 @@ mod tests {
     }
 
     #[test]
+    fn live_worker_reobserves_retained_route_fence_after_owner_restart() {
+        // TC-INT-RADIO-001: exercise real worker/owner synchronization across
+        // both sides of route-fence observation. Radio is disabled so this
+        // test makes no claim about draining active downstream sessions.
+        let test_name = "live-worker-route-fence-restart";
+        let config = config(test_name);
+        let environment = environment();
+        let unrelated = secondary_environment();
+        let profile = lifecycle_profile(1);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let mut next = runtime.state.clone();
+        next.local_enable();
+        next.register_provider(provider()).unwrap();
+        next.register_project(project()).unwrap();
+        next.bind_environment(None, environment.clone()).unwrap();
+        next.bind_environment(None, unrelated.clone()).unwrap();
+        next.register_lifecycle_profile(None, profile.clone())
+            .unwrap();
+        next.set_default_environment(&environment.project_id, &environment.environment_id)
+            .unwrap();
+        runtime.commit(next).unwrap();
+        let mut binding = select_hub_slack_binding_with_store(
+            &mut runtime.state,
+            &runtime.store,
+            &candidate("owner-1", "worker-restart-thread", true),
+        )
+        .unwrap();
+        binding.codex_thread_ref = Some(OpaqueRef::new("worker-restart-codex-thread").unwrap());
+        finalize_hub_thread(
+            &mut runtime.state,
+            &runtime.store,
+            &binding.binding_id,
+            &binding,
+            1,
+        )
+        .unwrap();
+        let mut next = runtime.state.clone();
+        next.local_disable();
+        runtime.commit(next).unwrap();
+        let retained_thread = runtime
+            .state
+            .thread(&RadioId::new("worker-restart-codex-thread").unwrap())
+            .unwrap()
+            .clone();
+        let retained_attachment = runtime
+            .state
+            .provider_attachment(&binding.binding_id)
+            .unwrap()
+            .clone();
+        drop(runtime);
+
+        let body = serde_json::to_vec(&EnvironmentAvailabilityBody {
+            project_id: environment.project_id.clone(),
+            environment_id: environment.environment_id.clone(),
+            expected_route_generation: environment.route_generation,
+            expected_environment_generation: environment.environment_generation,
+        })
+        .unwrap();
+        let mut durable_fence = None;
+        // Lose the owner before observation, then after observation. The third
+        // lifetime proves the accepted retry still requires a fresh worker.
+        for observe_before_restart in [false, true, true] {
+            let mut runtime = HubRuntime::open(&config).unwrap();
+            if let Some(expected) = &durable_fence {
+                assert_eq!(&runtime.state, expected);
+            }
+            let state_revision = Arc::new(AtomicU64::new(1));
+            let configuration_revision = Arc::new(AtomicU64::new(1));
+            let observed_revision = Arc::new(AtomicU64::new(0));
+            let provider_dirty = Arc::new(AtomicBool::new(false));
+            let stopping = Arc::new(AtomicBool::new(false));
+            let (sender, requests) = mpsc::sync_channel(8);
+            let (worker_done, finished) = mpsc::sync_channel(1);
+            let worker = {
+                let config = config.clone();
+                let state_revision = Arc::clone(&state_revision);
+                let configuration_revision = Arc::clone(&configuration_revision);
+                let observed_revision = Arc::clone(&observed_revision);
+                let provider_dirty = Arc::clone(&provider_dirty);
+                let stopping = Arc::clone(&stopping);
+                thread::spawn(move || {
+                    run_live_worker(
+                        config,
+                        sender,
+                        state_revision,
+                        configuration_revision,
+                        observed_revision,
+                        provider_dirty,
+                        stopping,
+                    );
+                    let _ = worker_done.send(());
+                })
+            };
+            let HubOwnerEvent::State(initial @ HubStateRequest::Read { .. }) =
+                requests.recv_timeout(Duration::from_secs(5)).unwrap()
+            else {
+                panic!("live startup must read its state from the owner");
+            };
+            apply_live_state_request(initial, &mut runtime, &state_revision, &stopping);
+            let HubOwnerEvent::State(pending @ HubStateRequest::Read { .. }) =
+                requests.recv_timeout(Duration::from_secs(5)).unwrap()
+            else {
+                panic!("live worker must synchronize after startup");
+            };
+            let mut fences = BTreeMap::new();
+            let mut mark = |runtime: &mut HubRuntime| {
+                let mut request =
+                    MemoryAdminStream::request(AdminAction::MarkEnvironmentUnavailable, &body);
+                serve_admin(
+                    &mut request,
+                    runtime,
+                    &state_revision,
+                    &configuration_revision,
+                    &provider_dirty,
+                    Some(&observed_revision),
+                    &mut fences,
+                    &stopping,
+                    false,
+                    false,
+                )
+                .unwrap();
+                request.response()
+            };
+            assert_eq!(mark(&mut runtime).error.unwrap().code, "HUB_BUSY");
+            assert_eq!(observed_revision.load(Ordering::SeqCst), 0);
+            assert_eq!(configuration_revision.load(Ordering::SeqCst), 2);
+            assert!(!runtime.state.environment_ready(&environment.environment_id));
+            assert!(runtime.state.environment_ready(&unrelated.environment_id));
+            assert_eq!(
+                runtime.state.environment(&environment.environment_id),
+                Some(&environment)
+            );
+            assert_eq!(
+                runtime.state.environment(&unrelated.environment_id),
+                Some(&unrelated)
+            );
+            assert_eq!(
+                runtime
+                    .state
+                    .active_lifecycle_profile(&environment.project_id, &environment.environment_id),
+                Some(&profile)
+            );
+            assert_eq!(
+                runtime.state.thread(&retained_thread.codex_thread_id),
+                Some(&retained_thread)
+            );
+            assert_eq!(
+                runtime.state.provider_attachment(&binding.binding_id),
+                Some(&retained_attachment)
+            );
+            assert_eq!(runtime.store.read().unwrap().as_ref(), Some(&runtime.state));
+            if let Some(expected) = &durable_fence {
+                assert_eq!(&runtime.state, expected);
+            } else {
+                durable_fence = Some(runtime.state.clone());
+            }
+
+            if observe_before_restart {
+                apply_live_state_request(pending, &mut runtime, &state_revision, &stopping);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while observed_revision.load(Ordering::SeqCst) != 2 && Instant::now() < deadline {
+                    worker.thread().unpark();
+                    match requests.recv_timeout(Duration::from_millis(10)) {
+                        Ok(HubOwnerEvent::State(read @ HubStateRequest::Read { .. })) => {
+                            apply_live_state_request(
+                                read,
+                                &mut runtime,
+                                &state_revision,
+                                &stopping,
+                            );
+                        }
+                        Err(RecvTimeoutError::Timeout) => {}
+                        _ => panic!("a disabled live worker must only read owner state"),
+                    }
+                }
+                assert_eq!(observed_revision.load(Ordering::SeqCst), 2);
+                assert_eq!(
+                    mark(&mut runtime),
+                    HubAdminResponse::success(accepted(AdminAction::MarkEnvironmentUnavailable))
+                );
+                assert_eq!(runtime.state, *durable_fence.as_ref().unwrap());
+            } else {
+                // Drop the actual pending response, not a simulated observed
+                // revision: owner loss must make the blocked worker exit.
+                drop(pending);
+            }
+            drop(requests);
+            drop(runtime);
+            // Owner shutdown publishes a revision and wakes its worker. With
+            // the owner channel gone, the next real state read fails closed.
+            state_revision.fetch_add(1, Ordering::SeqCst);
+            worker.thread().unpark();
+            finished
+                .recv_timeout(Duration::from_secs(5))
+                .expect("owner loss must release the live worker");
+            worker.join().unwrap();
+            assert_eq!(
+                observed_revision.load(Ordering::SeqCst),
+                if observe_before_restart { 2 } else { 0 }
+            );
+        }
+        let runtime = HubRuntime::open(&config).unwrap();
+        assert_eq!(runtime.state, durable_fence.unwrap());
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
     fn retryable_controller_receipts_consume_a_bounded_controller_cycle() {
         assert!(should_retry_lifecycle_receipt(
             RuntimeControllerOutcome::Failed,
