@@ -2315,7 +2315,8 @@ mod tests {
             },
         ]);
         let response = retry_hub_quiescence(
-            Duration::from_millis(1),
+            // Test the response sequence without imposing a scheduler deadline.
+            Duration::from_secs(5),
             Duration::ZERO,
             Duration::ZERO,
             || {
