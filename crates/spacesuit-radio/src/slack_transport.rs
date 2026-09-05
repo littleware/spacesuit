@@ -1839,6 +1839,47 @@ fn socket_from_open_response(value: &Value) -> Result<SlackSocket, RadioError> {
 }
 
 impl SlackConnection {
+    #[cfg(all(test, unix))]
+    pub(crate) fn local_test_connection(
+        socket: TcpStream,
+        http_proxy: std::net::SocketAddr,
+        identity: SlackAuthIdentity,
+    ) -> Self {
+        // Keep the real decoder and HTTP transport, but prevent this fixture
+        // from reaching Slack: the loopback proxy never forwards requests.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(Some(
+                ureq::Proxy::new(&format!("http://{http_proxy}")).unwrap(),
+            ))
+            .timeout_global(Some(Duration::from_millis(100)))
+            .build()
+            .into();
+        socket.set_nodelay(true).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_millis(10)))
+            .unwrap();
+        Self {
+            transport: SlackTransport {
+                agent: agent.clone(),
+                file_agent: agent,
+                credentials: SlackCredentials::new(
+                    ["xapp", "test-placeholder"].join("-"),
+                    ["xoxb", "test-placeholder"].join("-"),
+                )
+                .unwrap(),
+            },
+            socket: SlackSocket {
+                socket: WebSocket::from_raw_socket(
+                    MaybeTlsStream::Plain(socket),
+                    tungstenite::protocol::Role::Client,
+                    None,
+                ),
+            },
+            identity,
+            application_id: None,
+        }
+    }
+
     #[must_use]
     pub const fn identity(&self) -> &SlackAuthIdentity {
         &self.identity

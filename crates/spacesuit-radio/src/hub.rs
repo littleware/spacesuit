@@ -2389,6 +2389,9 @@ fn open_hub_radio_service_with_recovery(
     provider: HubSlackRoutePort,
     recovery_observed_at: Option<&RadioTimestamp>,
 ) -> Result<HubRadioService, RadioError> {
+    #[cfg(test)]
+    tests::SERVICE_OPEN_ATTEMPTS.with(|attempts| attempts.set(attempts.get() + 1));
+
     let attachment = state
         .provider_attachment(&binding.binding_id)
         .filter(|attachment| {
@@ -8089,6 +8092,10 @@ mod tests {
         br#"{"credentialRef":"slack-credential","appToken":"xapp-1234567890123456","botToken":"xoxb-1234567890123456"}"#.to_vec()
     }
 
+    thread_local! {
+        pub(super) static SERVICE_OPEN_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     #[test]
     fn one_shot_admin_returns_typed_failures_and_releases_the_owner_lease() {
         let test_name = "one-shot-admin";
@@ -11524,6 +11531,196 @@ mod tests {
         assert!(slack_connection_required(&state));
         assert!(!runtime_controller_probe_is_authorized(&state, None, None));
         assert!(!app_home_refresh_is_requested(&state, None));
+    }
+
+    // TC-INT-RADIO-001 / FR-RADIO-002-SLACK-SOCKET / FR-RADIO-007-LIFECYCLE:
+    // exercise the live step, including real Socket Mode decoding, with counted
+    // local downstream boundaries rather than only testing scheduling predicates.
+    #[test]
+    fn live_idle_steps_do_no_downstream_work_and_keep_accepting_provider_events() {
+        use std::net::TcpListener;
+        use std::os::unix::net::UnixListener;
+        use tungstenite::{Message, WebSocket, protocol::Role};
+
+        let test_name = "live-idle-downstream-counts";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let provider = raw_slack_provider();
+        let environment = environment();
+        let mut state = runtime.state.clone();
+        state.local_enable();
+        state.register_provider(provider.clone()).unwrap();
+        state.register_project(project()).unwrap();
+        state.bind_environment(None, environment.clone()).unwrap();
+        state
+            .register_lifecycle_profile(None, lifecycle_profile(1))
+            .unwrap();
+        state
+            .attach_existing_provider_root(
+                HubProviderAttachment {
+                    provider_attachment_id: RadioId::new("idle-attachment").unwrap(),
+                    project_id: environment.project_id.clone(),
+                    environment_id: environment.environment_id.clone(),
+                    provider_registration_id: provider.provider_registration_id.clone(),
+                    conversation_id: RadioId::new("channel-1").unwrap(),
+                    provider_thread_id: RadioId::new("1700000000.000001").unwrap(),
+                    principal_id: provider.owner_user_id.clone(),
+                    target: HubAttachmentTarget::Reserved {
+                        environment_route_generation: environment.route_generation,
+                    },
+                },
+                RadioId::new("019c1234-1234-7000-8000-123456789abc").unwrap(),
+                1,
+            )
+            .unwrap();
+        state
+            .mark_environment_unavailable(
+                &environment.project_id,
+                &environment.environment_id,
+                environment.route_generation,
+            )
+            .unwrap();
+        runtime.commit(state).unwrap();
+
+        // Every HTTP method, including history, is forced through this local
+        // listener. Nothing forwards the CONNECT request or reads token/content
+        // bytes. An unexpected API call times out and remains countable here.
+        let http_proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        http_proxy.set_nonblocking(true).unwrap();
+        let take_http_attempts = || {
+            let mut attempts = 0;
+            while let Ok((connection, _)) = http_proxy.accept() {
+                attempts += 1;
+                drop(connection);
+            }
+            attempts
+        };
+        let controller_socket = config.state_root.join("idle-controller.sock");
+        let controller = UnixListener::bind(&controller_socket).unwrap();
+        controller.set_nonblocking(true).unwrap();
+        let socket_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(socket_listener.local_addr().unwrap()).unwrap();
+        let (server, _) = socket_listener.accept().unwrap();
+        server.set_nodelay(true).unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut pushed = WebSocket::from_raw_socket(server, Role::Server, None);
+        let connection = SlackConnection::local_test_connection(
+            client,
+            http_proxy.local_addr().unwrap(),
+            slack_identity(),
+        );
+        let mut live = HubLiveSlack {
+            provider_registration_id: provider.provider_registration_id,
+            router: HubSlackRouter::new(connection),
+            runtime_controller: RuntimeControllerWorker::start(
+                RuntimeControllerClient::new(&controller_socket).unwrap(),
+            )
+            .unwrap(),
+            services: BTreeMap::new(),
+            retry_after: BTreeMap::new(),
+            retry_started_at: BTreeMap::new(),
+            lifecycle_retry_after: BTreeMap::new(),
+            runtime_controller_capability: None,
+            runtime_controller_probe_in_flight: false,
+            runtime_controller_job_in_flight: None,
+            next_runtime_controller_health_check: Instant::now(),
+            mission_control_view: MissionControlViewState::Overview,
+            last_app_home_revision: None,
+            next_app_home_refresh_check: Instant::now(),
+        };
+        pushed
+            .send(Message::Text(
+                json!({
+                    "type": "hello",
+                    "connection_info": {"app_id": "application-1"},
+                })
+                .to_string()
+                .into(),
+            ))
+            .unwrap();
+        let initial_service_opens = SERVICE_OPEN_ATTEMPTS.get();
+
+        for remove_route in [false, true] {
+            if remove_route {
+                let mut state = runtime.state.clone();
+                state
+                    .begin_environment_cleanup(
+                        &environment.project_id,
+                        &environment.environment_id,
+                        environment.route_generation,
+                        &environment.session.credential_ref,
+                    )
+                    .unwrap();
+                state
+                    .unregister_environment(
+                        &environment.project_id,
+                        &environment.environment_id,
+                        Some(environment.route_generation),
+                        &environment.session.credential_ref,
+                    )
+                    .unwrap();
+                runtime.commit(state).unwrap();
+                live.reconcile_committed_routes(&runtime.state);
+                assert_eq!(runtime.state.environment_routes().count(), 0);
+                assert_eq!(runtime.state.lifecycle_profiles().count(), 0);
+            }
+            assert!(slack_connection_required(&runtime.state));
+            let before = runtime.state.clone();
+            for _ in 0..16 {
+                // Make both deadlines due on every iteration so this cannot
+                // pass merely by staying inside a polling/backoff interval.
+                live.next_runtime_controller_health_check = Instant::now();
+                live.next_app_home_refresh_check = Instant::now();
+                live.step(&mut runtime, &config).unwrap();
+            }
+            assert_eq!(runtime.state, before);
+            assert_eq!(take_http_attempts(), 0);
+            assert_eq!(SERVICE_OPEN_ATTEMPTS.get(), initial_service_opens);
+            assert!(live.services.is_empty());
+            assert!(!live.runtime_controller_probe_in_flight);
+            assert!(live.runtime_controller_job_in_flight.is_none());
+            assert!(
+                matches!(controller.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+            );
+
+            pushed.send(Message::Ping(vec![1, 2, 3].into())).unwrap();
+            live.step(&mut runtime, &config).unwrap();
+            assert_eq!(pushed.read().unwrap(), Message::Pong(vec![1, 2, 3].into()));
+        }
+
+        // With no environment/profile, an actual authorized push is still
+        // acknowledged. Its requested App Home projection is the first HTTP
+        // attempt, which also proves the proxy counter is observing real I/O.
+        pushed
+            .send(Message::Text(
+                json!({
+                    "type": "events_api",
+                    "envelope_id": "idle-owner-home",
+                    "payload": {
+                        "api_app_id": "application-1",
+                        "team_id": "tenant-1",
+                        "event": {"type": "app_home_opened", "user": "owner-1", "tab": "home"},
+                    },
+                })
+                .to_string()
+                .into(),
+            ))
+            .unwrap();
+        live.step(&mut runtime, &config).unwrap();
+        let acknowledgement: Value =
+            serde_json::from_str(pushed.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(acknowledgement, json!({"envelope_id": "idle-owner-home"}));
+        assert_eq!(take_http_attempts(), 1);
+        assert_eq!(SERVICE_OPEN_ATTEMPTS.get(), initial_service_opens);
+        drop(live); // Join the Controller worker before the final zero-call check.
+        assert!(
+            matches!(controller.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+        );
+        drop(controller);
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
     }
 
     #[test]
