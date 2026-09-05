@@ -5922,7 +5922,46 @@ impl DockerFoundationProvider {
             ["ps", "--no-headers", "-eo", "pid,args"],
             false,
         )?;
-        parse_app_servers(&outcome.stdout).map_err(|()| provider_contract())
+        let (listeners, proxies) =
+            parse_app_servers(&outcome.stdout).map_err(|()| provider_contract())?;
+        for proxy_pid in proxies {
+            let [listener] = listeners.as_slice() else {
+                return Err(provider_contract());
+            };
+            self.verify_app_server_proxy(resources, proxy_pid, listener)?;
+        }
+        Ok(listeners)
+    }
+
+    fn verify_app_server_proxy(
+        &mut self,
+        resources: &DockerResourceSet,
+        proxy_pid: u32,
+        listener: &ObservedAppServer,
+    ) -> Result<(), ProviderFailure> {
+        // Official clients may invoke `codex app-server proxy` with its default
+        // socket. Its short argv alone proves neither the executable nor peer.
+        let outcome = self.container_exec(
+            resources,
+            resources.runtime_user.as_str(),
+            [
+                "/bin/sh",
+                "-c",
+                APP_SERVER_PROXY_OBSERVATION_SCRIPT,
+                "spacesuit-app-server-proxy-observation",
+                CODEX_INSTALL_PATH,
+                &proxy_pid.to_string(),
+                &listener.pid.to_string(),
+                &listener.socket_path,
+            ],
+            false,
+        )?;
+        if !outcome.stderr.is_empty()
+            || !app_server_proxy_peer_matches(&outcome.stdout, proxy_pid, listener)
+        {
+            return Err(provider_contract());
+        }
+        Ok(())
     }
 
     fn container_socket_exists(
@@ -12254,9 +12293,81 @@ fn app_server_socket(request: &AppServerRequest) -> String {
     )
 }
 
-fn parse_app_servers(output: &[u8]) -> Result<Vec<ObservedAppServer>, ()> {
+// Read kernel metadata without opening a session, inspecting credentials, or
+// changing the process. Recheck PID lifetimes and identities after the socket
+// snapshot so process exit/reuse cannot turn a mixed observation into proof.
+const APP_SERVER_PROXY_OBSERVATION_SCRIPT: &str = r#"set -eu
+runtime=$(/usr/bin/readlink -f -- "$1")
+proxy=$2
+listener=$3
+socket=$4
+start_time() {
+    /usr/bin/awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$1/stat"
+}
+check_processes() {
+    test "$runtime" = "$(/usr/bin/readlink -f -- "$1")"
+    test "/proc/$proxy/exe" -ef "$runtime"
+    test "/proc/$listener/exe" -ef "$runtime"
+    test "$(/usr/bin/stat -c %u -- "/proc/$proxy")" = "$(/usr/bin/id -u)"
+    test "$(/usr/bin/stat -c %u -- "/proc/$listener")" = "$(/usr/bin/id -u)"
+    test "$(/usr/bin/readlink -- "/proc/$proxy/exe")" = "$runtime"
+    test "$(/usr/bin/readlink -- "/proc/$listener/exe")" = "$runtime"
+    test "$(/usr/bin/tr '\000' '\n' <"/proc/$proxy/cmdline")" = "$(printf 'codex\napp-server\nproxy')"
+    test "$(/usr/bin/tr '\000' '\n' <"/proc/$listener/cmdline")" = "$(printf '%s\napp-server\n--listen\nunix://%s' "$1" "$socket")"
+}
+proxy_start=$(start_time "$proxy")
+listener_start=$(start_time "$listener")
+case "$proxy_start:$listener_start" in *[!0-9:]*|:*|*:) exit 1;; esac
+check_processes "$1"
+peers=$(/usr/bin/ss -Hxnp)
+check_processes "$1"
+test "$proxy_start" = "$(start_time "$proxy")"
+test "$listener_start" = "$(start_time "$listener")"
+printf '%s\n' "$peers"
+"#;
+
+fn app_server_proxy_peer_matches(
+    output: &[u8],
+    proxy_pid: u32,
+    listener: &ObservedAppServer,
+) -> bool {
+    let Ok(output) = std::str::from_utf8(output) else {
+        return false;
+    };
+    let sockets = output
+        .lines()
+        .filter_map(|line| {
+            let fields = line.split_ascii_whitespace().collect::<Vec<_>>();
+            if fields.len() != 9 || fields[0] != "u_str" || fields[1] != "ESTAB" {
+                return None;
+            }
+            let inode = fields[5].parse::<u64>().ok().filter(|inode| *inode > 0)?;
+            let peer = fields[7].parse::<u64>().ok().filter(|inode| *inode > 0)?;
+            let owner = fields[8]
+                .strip_prefix("users:((\"codex\",pid=")?
+                .strip_suffix("))")?;
+            let (pid, fd) = owner.split_once(",fd=")?;
+            let pid = pid.parse::<u32>().ok().filter(|pid| *pid > 0)?;
+            fd.parse::<u32>().ok()?;
+            Some((fields[4], inode, peer, pid))
+        })
+        .collect::<Vec<_>>();
+    sockets.iter().any(|&(path, inode, peer, pid)| {
+        path == "*"
+            && pid == proxy_pid
+            && sockets.iter().any(|&(path, other_inode, other_peer, pid)| {
+                path == listener.socket_path
+                    && pid == listener.pid
+                    && other_inode == peer
+                    && other_peer == inode
+            })
+    })
+}
+
+fn parse_app_servers(output: &[u8]) -> Result<(Vec<ObservedAppServer>, Vec<u32>), ()> {
     let output = std::str::from_utf8(output).map_err(|_| ())?;
     let mut observed = Vec::new();
+    let mut proxies = Vec::new();
     for line in output.lines() {
         let mut fields = line.trim().splitn(2, char::is_whitespace);
         let Some(pid) = fields.next().and_then(|value| value.parse::<u32>().ok()) else {
@@ -12264,6 +12375,10 @@ fn parse_app_servers(output: &[u8]) -> Result<Vec<ObservedAppServer>, ()> {
         };
         let arguments = fields.next().unwrap_or_default();
         let tokens = arguments.split_ascii_whitespace().collect::<Vec<_>>();
+        if tokens == ["codex", "app-server", "proxy"] {
+            proxies.push(pid);
+            continue;
+        }
         if tokens.first().copied() != Some(CODEX_INSTALL_PATH)
             || tokens.get(1).copied() != Some("app-server")
         {
@@ -12294,7 +12409,7 @@ fn parse_app_servers(output: &[u8]) -> Result<Vec<ObservedAppServer>, ()> {
             socket_path: socket_path.to_owned(),
         });
     }
-    Ok(observed)
+    Ok((observed, proxies))
 }
 
 fn is_managed_app_server_socket(path: &str) -> bool {
@@ -16835,7 +16950,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            observed,
+            observed.0,
             vec![ObservedAppServer {
                 pid: 41,
                 socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
@@ -16865,7 +16980,7 @@ mod tests {
             b"  41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n  52 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n  53 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n".as_slice(),
         ] {
             assert_eq!(
-                parse_app_servers(output).unwrap(),
+                parse_app_servers(output).unwrap().0,
                 vec![ObservedAppServer {
                     pid: 41,
                     socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
@@ -16888,7 +17003,7 @@ mod tests {
             parse_app_servers(
                 b"41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n42 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/other-1.sock\n"
             )
-            .unwrap(),
+            .unwrap().0,
             vec![
                 ObservedAppServer {
                     pid: 41,
@@ -16900,6 +17015,107 @@ mod tests {
                 },
             ]
         );
+    }
+
+    // TC-CON-HOST-CONTROL-001 / TC-ACC-RADIO-003: an official client proxy
+    // may coexist with the owned listener without supplying lifecycle authority.
+    #[test]
+    fn short_app_server_proxy_requires_kernel_executable_and_exact_peer_proof() {
+        struct ProxyRunner {
+            processes: Vec<u8>,
+            metadata: Option<Vec<u8>>,
+            calls: Arc<Mutex<Vec<Vec<String>>>>,
+        }
+        impl CommandRunner for ProxyRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                self.calls.lock().unwrap().push(arguments.to_vec());
+                let stdout = if arguments.iter().any(|argument| argument == "pid,args") {
+                    self.processes.clone()
+                } else {
+                    assert!(arguments.iter().any(|argument| {
+                        argument == super::APP_SERVER_PROXY_OBSERVATION_SCRIPT
+                    }));
+                    self.metadata.take().ok_or(())?
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+
+        let listener = "41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n";
+        let peers = "u_str ESTAB 0 0 * 200 * 300 users:((\"codex\",pid=52,fd=10))\nu_str ESTAB 0 0 /tmp/spacesuit-app-server/abc-1.sock 300 * 200 users:((\"codex\",pid=41,fd=22))\n";
+        for (metadata, valid) in [
+            (Some(peers.as_bytes().to_vec()), true),
+            (None, false), // Missing /proc, wrong executable/UID, or PID churn.
+            (Some(Vec::new()), false), // Proxy has not connected or has exited.
+            (
+                Some(peers.replace("300 * 200", "300 * 201").into_bytes()),
+                false,
+            ),
+            (Some(peers.replace("pid=41", "pid=42").into_bytes()), false),
+            (
+                Some(peers.replace("abc-1.sock", "other-1.sock").into_bytes()),
+                false,
+            ),
+            (Some(peers.replace("ESTAB", "LISTEN").into_bytes()), false),
+            (
+                Some(peers.replace("pid=52", "pid=0520").into_bytes()),
+                false,
+            ),
+            (Some(peers.replace("fd=10", "fd=-1").into_bytes()), false),
+        ] {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let runner = ProxyRunner {
+                processes: format!("{listener}52 codex app-server proxy\n").into_bytes(),
+                metadata,
+                calls: calls.clone(),
+            };
+            let (resources, ..) = recorded_resources();
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            let result = provider.observe_codex_processes(&resources);
+            if valid {
+                assert_eq!(
+                    result.unwrap(),
+                    vec![ObservedAppServer {
+                        pid: 41,
+                        socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
+                    }]
+                );
+            } else {
+                assert!(!result.unwrap_err().may_have_mutated);
+            }
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.len(), 2);
+            assert!(calls[1].ends_with(&[
+                super::CODEX_INSTALL_PATH.to_owned(),
+                "52".to_owned(),
+                "41".to_owned(),
+                "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
+            ]));
+        }
+
+        for processes in [
+            "52 codex app-server proxy\n".to_owned(),
+            format!("{listener}52 /tmp/codex app-server proxy\n"),
+            format!("{listener}52 /bin/sh -c codex app-server proxy\n"),
+            format!(
+                "{listener}52 codex app-server proxy\n53 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/other-1.sock\n"
+            ),
+        ] {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let runner = ProxyRunner {
+                processes: processes.into_bytes(),
+                metadata: None,
+                calls: calls.clone(),
+            };
+            let (resources, ..) = recorded_resources();
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            assert!(provider.observe_codex_processes(&resources).is_err());
+            assert_eq!(calls.lock().unwrap().len(), 1);
+        }
     }
 
     // TC-CON-HOST-CONTROL-001: a lost readiness observation after detached
