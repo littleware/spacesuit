@@ -12128,6 +12128,245 @@ mod tests {
         fs::remove_dir_all(root(test_name)).unwrap();
     }
 
+    // TC-ACC-HOST-CONTROL-001: absence-fenced cleanup survives a crash before
+    // retained-profile removal is committed, including an exact repeated retry.
+    #[test]
+    fn unregister_retained_profile_reopens_after_ssh_cleanup_before_commit() {
+        let test_name = "unregister-retained-profile-reopen";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let environment = environment();
+        let unrelated = secondary_environment();
+        for route in [&environment, &unrelated] {
+            install_environment_credential_for(
+                &config,
+                &route.session.credential_ref,
+                &route.session.host,
+            );
+        }
+        let ssh_root = config.secrets_root.join("environment-ssh");
+        let target_ssh = ssh_root.join(environment.session.credential_ref.as_str());
+        let unrelated_ssh = ssh_root.join(unrelated.session.credential_ref.as_str());
+
+        let mut next = runtime.state.clone();
+        next.local_enable();
+        next.register_provider(provider()).unwrap();
+        next.register_project(project()).unwrap();
+        next.bind_environment(None, unrelated.clone()).unwrap();
+        let mut unrelated_profile = lifecycle_profile(1);
+        unrelated_profile.profile_id = RadioId::new("profile-project-1-unrelated").unwrap();
+        unrelated_profile.environment_id = unrelated.environment_id.clone();
+        unrelated_profile.environment_credential_ref = unrelated.session.credential_ref.clone();
+        next.register_lifecycle_profile(None, unrelated_profile)
+            .unwrap();
+        let expected_survivors = next.clone();
+        next.bind_environment(None, environment.clone()).unwrap();
+        next.register_lifecycle_profile(None, lifecycle_profile(1))
+            .unwrap();
+
+        // Construct the accepted retained-profile recovery state only in this
+        // fixture; normal registration requires a corresponding route.
+        let mut persisted = serde_json::to_value(&next).unwrap();
+        persisted["environments"]
+            .as_object_mut()
+            .unwrap()
+            .remove(environment.environment_id.as_str());
+        let retained: HubState = serde_json::from_value(persisted).unwrap();
+        runtime.commit(retained.clone()).unwrap();
+        drop(runtime);
+
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        assert_eq!(runtime.state, retained);
+        let request = EnvironmentUnregisterBody {
+            project_id: environment.project_id.clone(),
+            environment_id: environment.environment_id.clone(),
+            expected_route_generation: None,
+            expected_environment_generation: environment.environment_generation,
+            expected_credential_ref: environment.session.credential_ref.clone(),
+        };
+        let mut crossed = request.clone();
+        crossed.expected_credential_ref = unrelated.session.credential_ref.clone();
+        let mut wrong_project = request.clone();
+        wrong_project.project_id = RadioId::new("project-other").unwrap();
+        for stale in [crossed, wrong_project] {
+            assert_eq!(
+                apply_json(&mut runtime, AdminAction::UnregisterEnvironment, &stale)
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Conflict.as_str()
+            );
+            assert_eq!(runtime.state, retained);
+            assert!(target_ssh.join("id_ed25519").is_file());
+            assert!(unrelated_ssh.join("id_ed25519").is_file());
+        }
+
+        let cleanup = runtime
+            .begin_environment_unregister(&serde_json::to_vec(&request).unwrap())
+            .unwrap();
+        assert!(cleanup.attachment_ids.is_empty());
+        perform_environment_cleanup(&config.state_root, &config.secrets_root, &cleanup).unwrap();
+        assert!(!target_ssh.exists());
+        // Simulate termination after physical cleanup, before the final durable
+        // metadata write. Reopening must still find the exact retained profile.
+        drop(runtime);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        assert_eq!(runtime.state, retained);
+        apply_json(&mut runtime, AdminAction::UnregisterEnvironment, &request).unwrap();
+        assert_eq!(runtime.state, expected_survivors);
+        drop(runtime);
+
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        apply_json(&mut runtime, AdminAction::UnregisterEnvironment, &request).unwrap();
+        assert_eq!(runtime.state, expected_survivors);
+        assert!(!target_ssh.exists());
+        assert_eq!(
+            fs::read(unrelated_ssh.join("id_ed25519")).unwrap(),
+            b"test-private-key"
+        );
+        assert_eq!(
+            fs::read_to_string(unrelated_ssh.join("id_ed25519.pub")).unwrap(),
+            ssh_public_key()
+        );
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    // TC-ACC-HOST-CONTROL-001: a partial artifact failure must preserve durable
+    // exact cleanup identities and fence rebind until the retry completes.
+    #[test]
+    fn unregister_artifact_failure_reopens_pending_cleanup_and_retries_exactly() {
+        let test_name = "unregister-artifact-failure-reopen";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let mut next = runtime.state.clone();
+        next.local_enable();
+        next.register_provider(provider()).unwrap();
+        next.register_project(project()).unwrap();
+        let add_environment = |state: &mut HubState, route: &HubEnvironmentRoute, key_byte| {
+            state.bind_environment(None, route.clone()).unwrap();
+            let mut profile = lifecycle_profile(1);
+            profile.profile_id =
+                RadioId::new(format!("profile-{}", route.environment_id.as_str())).unwrap();
+            profile.environment_id = route.environment_id.clone();
+            profile.environment_credential_ref = route.session.credential_ref.clone();
+            state.register_lifecycle_profile(None, profile).unwrap();
+            let attachment_id =
+                RadioId::new(format!("attachment-{}", route.environment_id.as_str())).unwrap();
+            state
+                .reserve_provider_attachment(HubProviderAttachment {
+                    provider_attachment_id: attachment_id.clone(),
+                    project_id: route.project_id.clone(),
+                    environment_id: route.environment_id.clone(),
+                    provider_registration_id: RadioId::new("provider-1").unwrap(),
+                    conversation_id: RadioId::new("channel-1").unwrap(),
+                    provider_thread_id: attachment_id.clone(),
+                    principal_id: RadioId::new("owner-1").unwrap(),
+                    target: HubAttachmentTarget::Reserved {
+                        environment_route_generation: route.route_generation,
+                    },
+                })
+                .unwrap();
+            let controller_root = config
+                .state_root
+                .join("controllers")
+                .join(attachment_id.as_str());
+            fs::create_dir_all(&controller_root).unwrap();
+            fs::write(controller_root.join("record"), b"owned radio state").unwrap();
+            let key = HubContentKeyStore::open(&config.secrets_root, &attachment_id).unwrap();
+            key.store(&[key_byte; 32]).unwrap();
+            install_environment_credential_for(
+                &config,
+                &route.session.credential_ref,
+                &route.session.host,
+            );
+            (attachment_id, controller_root, key)
+        };
+        let unrelated = secondary_environment();
+        let (_, unrelated_root, unrelated_key) = add_environment(&mut next, &unrelated, 5);
+        let expected_survivors = next.clone();
+        let environment = environment();
+        let (attachment_id, controller_root, content_key) =
+            add_environment(&mut next, &environment, 7);
+        next.mark_environment_unavailable(
+            &environment.project_id,
+            &environment.environment_id,
+            environment.route_generation,
+        )
+        .unwrap();
+        runtime.commit(next).unwrap();
+
+        // Fail the second physical cleanup step with a test-owned unsafe path;
+        // the unrelated key is a sentinel that must never be followed/deleted.
+        fs::remove_file(&content_key.path).unwrap();
+        std::os::unix::fs::symlink(&unrelated_key.path, &content_key.path).unwrap();
+        let request = EnvironmentUnregisterBody {
+            project_id: environment.project_id.clone(),
+            environment_id: environment.environment_id.clone(),
+            expected_route_generation: Some(environment.route_generation),
+            expected_environment_generation: environment.environment_generation,
+            expected_credential_ref: environment.session.credential_ref.clone(),
+        };
+        let error =
+            apply_json(&mut runtime, AdminAction::UnregisterEnvironment, &request).unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::Storage.as_str());
+        assert!(error.requires_fail_stop());
+        assert!(!controller_root.exists());
+        let pending = runtime.state.clone();
+        drop(runtime);
+
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        assert_eq!(runtime.state, pending);
+        assert!(
+            runtime
+                .state
+                .environment_cleanup_pending(&environment.environment_id)
+        );
+        assert!(!runtime.state.environment_ready(&environment.environment_id));
+        assert!(runtime.state.provider_attachment(&attachment_id).is_some());
+        assert_eq!(unrelated_key.load().unwrap(), Some(vec![5_u8; 32]));
+        let mut attempted_rebind = runtime.state.clone();
+        assert_eq!(
+            attempted_rebind
+                .bind_environment(Some(environment.route_generation), environment.clone())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        let ssh_root = config.secrets_root.join("environment-ssh");
+        let target_ssh = ssh_root.join(environment.session.credential_ref.as_str());
+        assert!(target_ssh.join("id_ed25519").is_file());
+
+        // Repair only the fixture link. An already-absent target key and
+        // controller directory must both be safe to retry after reopening.
+        fs::remove_file(&content_key.path).unwrap();
+        apply_json(&mut runtime, AdminAction::UnregisterEnvironment, &request).unwrap();
+        assert_eq!(runtime.state, expected_survivors);
+        drop(runtime);
+
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        apply_json(&mut runtime, AdminAction::UnregisterEnvironment, &request).unwrap();
+        assert_eq!(runtime.state, expected_survivors);
+        assert!(!controller_root.exists());
+        assert!(!content_key.path.exists());
+        assert!(!target_ssh.exists());
+        assert_eq!(unrelated_key.load().unwrap(), Some(vec![5_u8; 32]));
+        assert_eq!(
+            fs::read(unrelated_root.join("record")).unwrap(),
+            b"owned radio state"
+        );
+        assert_eq!(
+            fs::read(
+                ssh_root
+                    .join(unrelated.session.credential_ref.as_str())
+                    .join("id_ed25519")
+            )
+            .unwrap(),
+            b"test-private-key"
+        );
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
     #[test]
     fn unregister_write_failure_retains_a_rebind_fence_and_exact_retry_ids() {
         let test_name = "unregister-environment-write-failure";
