@@ -1835,7 +1835,7 @@ mod tests {
         );
     }
 
-    // FR-RADIO-008 / TC-ACC-RADIO-003: exact conversation access from mobile details.
+    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: exact conversation access from mobile details.
     #[test]
     fn thread_conversation_link_preserves_the_selected_signed_navigation() {
         let snapshot = MissionControlSnapshot {
