@@ -321,6 +321,13 @@ enum PendingInteractionKind {
     RequestUserInput,
 }
 
+#[cfg(any(unix, test))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct PendingOwnerRequests {
+    pub questions: usize,
+    pub approvals: usize,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PendingInteraction {
@@ -1104,6 +1111,32 @@ impl RadioCore {
             ));
         }
         Ok((pending, target))
+    }
+
+    /// Descriptive pending state is independent of an interaction's expiry.
+    /// Expiring a Slack control does not resolve the upstream server request.
+    #[cfg(any(unix, test))]
+    pub(crate) fn pending_owner_requests(&self) -> PendingOwnerRequests {
+        let mut requests = PendingOwnerRequests::default();
+        if !self.enabled || !self.enforcement_healthy || self.reconciliation_gap {
+            return requests;
+        }
+        let Ok(target) = self.exact_active_turn() else {
+            return requests;
+        };
+        for pending in self.pending_interactions.values().filter(|pending| {
+            pending.target == target
+                && pending.plan_fingerprint == self.current_plan_fingerprint
+                && pending.radio_fence == self.binding.radio_fence
+                && pending.driver_request_ref.is_some()
+        }) {
+            match pending.kind {
+                PendingInteractionKind::RequestUserInput => requests.questions += 1,
+                PendingInteractionKind::InnerApproval => requests.approvals += 1,
+                PendingInteractionKind::Steer | PendingInteractionKind::Interrupt => {}
+            }
+        }
+        requests
     }
 
     #[cfg(any(unix, test))]
@@ -2986,6 +3019,74 @@ mod tests {
             } if target.radio_job_id == Some(id("job-adopt-pending"))
                 && observed == request_ref
         ));
+    }
+
+    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: attention follows unresolved requests.
+    #[test]
+    fn pending_attention_survives_control_expiry_but_clears_on_resolution_or_drift() {
+        let mut core = RadioCore::new(binding());
+        core.register_observed_turn(
+            OpaqueRef::new("attention-thread").unwrap(),
+            ActiveTurn {
+                radio_job_id: None,
+                turn_ref: OpaqueRef::new("attention-turn-reference").unwrap(),
+                turn_generation: 1,
+                app_server_process_generation: 1,
+                radio_fence: RadioFence::new(1).unwrap(),
+            },
+        )
+        .unwrap();
+        let expired = RadioTimestamp::new("2026-08-23T17:00:00Z").unwrap();
+        core.register_pending_active_turn_controls(
+            OpaqueRef::new("attention-steer-control").unwrap(),
+            OpaqueRef::new("attention-interrupt").unwrap(),
+            expired.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            core.pending_owner_requests(),
+            super::PendingOwnerRequests::default()
+        );
+        let question = OpaqueRef::new("attention-question-request").unwrap();
+        core.register_pending_request_user_input(
+            OpaqueRef::new("attention-question-control").unwrap(),
+            question.clone(),
+            true,
+            expired.clone(),
+        )
+        .unwrap();
+        core.register_pending_inner_approval(
+            OpaqueRef::new("attention-approval-control").unwrap(),
+            OpaqueRef::new("attention-approval-request").unwrap(),
+            expired,
+        )
+        .unwrap();
+        let mut restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(
+            restored.pending_owner_requests(),
+            super::PendingOwnerRequests {
+                questions: 1,
+                approvals: 1,
+            }
+        );
+        assert_eq!(restored.invalidate_resolved_server_request(&question), 1);
+        assert_eq!(
+            restored.pending_owner_requests(),
+            super::PendingOwnerRequests {
+                questions: 0,
+                approvals: 1,
+            }
+        );
+        restored.current_plan_fingerprint = Digest::of_text("changed-plan");
+        assert_eq!(
+            restored.pending_owner_requests(),
+            super::PendingOwnerRequests::default()
+        );
+        core.reconciliation_gap = true;
+        assert_eq!(
+            core.pending_owner_requests(),
+            super::PendingOwnerRequests::default()
+        );
     }
 
     #[test]

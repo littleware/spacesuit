@@ -1046,13 +1046,26 @@ impl SlackTransport {
         method: &'static str,
         fields: &[(&str, &str)],
     ) -> Result<SlackApiResponse, RadioError> {
+        self.call_bot_form_with_timeout(method, fields, None)
+    }
+
+    fn call_bot_form_with_timeout(
+        &self,
+        method: &'static str,
+        fields: &[(&str, &str)],
+        timeout: Option<Duration>,
+    ) -> Result<SlackApiResponse, RadioError> {
         let authorization =
             Zeroizing::new(format!("Bearer {}", self.credentials.bot_token.as_str()));
         let url = format!("{SLACK_API_ROOT}/{method}");
-        let mut response = self
+        let mut request = self
             .agent
             .post(&url)
-            .header("Authorization", authorization.as_str())
+            .header("Authorization", authorization.as_str());
+        if let Some(timeout) = timeout {
+            request = request.config().timeout_global(Some(timeout)).build();
+        }
+        let mut response = request
             .send_form(fields.iter().copied())
             .map_err(map_http_error)?;
         validate_http_status(&response)?;
@@ -2241,14 +2254,16 @@ impl SlackConnection {
         &self,
         conversation_id: &RadioId,
         provider_thread_id: &RadioId,
+        timeout: Duration,
     ) -> Result<String, RadioError> {
         validate_permalink_coordinates(conversation_id, provider_thread_id)?;
-        let response = self.transport.call_bot_form(
+        let response = self.transport.call_bot_form_with_timeout(
             "chat.getPermalink",
             &[
                 ("channel", conversation_id.as_str()),
                 ("message_ts", provider_thread_id.as_str()),
             ],
+            Some(timeout),
         )?;
         thread_permalink_response(&response.value, conversation_id, provider_thread_id)
     }
@@ -2696,7 +2711,10 @@ impl SlackSocketDelivery {
         else {
             return Ok(None);
         };
-        if action_id != expected_action_id {
+        let navigation_action = expected_action_id == MISSION_CONTROL_NAVIGATION_ACTION_ID
+            && (action_id == format!("{MISSION_CONTROL_NAVIGATION_ACTION_ID}_all_work")
+                || action_id == format!("{MISSION_CONTROL_NAVIGATION_ACTION_ID}_projects"));
+        if action_id != expected_action_id && !navigation_action {
             return Ok(None);
         }
         let (origin_error, identity_error) =
@@ -6168,6 +6186,79 @@ mod tests {
         assert!(super::validate_permalink_coordinates(&id("C123:other"), &thread).is_err());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn thread_permalink_timeout_bounds_a_stalled_proxy_with_a_long_agent_default() {
+        use std::io::Read;
+        use std::net::{TcpListener, TcpStream};
+        use std::sync::mpsc;
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_address = proxy.local_addr().unwrap();
+        let (release_sender, release_receiver) = mpsc::channel();
+        let proxy_worker = thread::spawn(move || {
+            let (mut stream, _) = proxy.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut prefix = [0_u8; 8];
+            let received_connect = stream.read_exact(&mut prefix).is_ok() && &prefix == b"CONNECT ";
+            // Never forward traffic or answer CONNECT. The client must time
+            // out while this connection is still open. Bound cleanup if it
+            // accidentally inherits the much longer agent timeout.
+            let client_finished_first = release_receiver
+                .recv_timeout(Duration::from_secs(2))
+                .is_ok();
+            (received_connect, client_finished_first)
+        });
+        let socket_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(socket_listener.local_addr().unwrap()).unwrap();
+        let (_socket_peer, _) = socket_listener.accept().unwrap();
+        let mut connection = super::SlackConnection::local_test_connection(
+            socket,
+            proxy_address,
+            super::SlackAuthIdentity {
+                team_id: id("T123"),
+                bot_user_id: id("B123"),
+                bot_id: id("BOT123"),
+            },
+        );
+        connection.transport.agent = ureq::Agent::config_builder()
+            .proxy(Some(
+                ureq::Proxy::new(&format!("http://{proxy_address}")).unwrap(),
+            ))
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .into();
+
+        let started = Instant::now();
+        let result = connection.thread_permalink(
+            &id("C123"),
+            &id("1700000000.000001"),
+            Duration::from_millis(150),
+        );
+        let elapsed = started.elapsed();
+        let _ = release_sender.send(());
+        // Also release accept if a regression rejects before HTTP begins.
+        drop(TcpStream::connect(proxy_address));
+        let (received_connect, client_finished_first) = proxy_worker.join().unwrap();
+
+        assert!(received_connect, "the request must reach the local proxy");
+        assert!(
+            client_finished_first,
+            "the request outlived the stalled proxy"
+        );
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "the supplied timeout was not enforced"
+        );
+        let error = result.unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::ProviderUnavailable);
+        assert!(error.retryable);
+    }
+
     #[test]
     fn thread_permalink_failures_are_sanitized_and_keep_retry_after() {
         let missing = validate_api_response(
@@ -6214,6 +6305,16 @@ mod tests {
             .to_string()
         };
         for action in [
+            json!({
+                "action_id": format!("{MISSION_CONTROL_NAVIGATION_ACTION_ID}_all_work"),
+                "action_ts": "1700000004.000009",
+                "value": "mission-navigation-opaque"
+            }),
+            json!({
+                "action_id": format!("{MISSION_CONTROL_NAVIGATION_ACTION_ID}_projects"),
+                "action_ts": "1700000004.000009",
+                "value": "mission-navigation-opaque"
+            }),
             json!({
                 "action_id": MISSION_CONTROL_NAVIGATION_ACTION_ID,
                 "action_ts": "1700000004.000009",

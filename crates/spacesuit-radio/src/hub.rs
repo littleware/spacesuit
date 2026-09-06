@@ -42,11 +42,12 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::driver::{DriverMissionControlSnapshot, DriverMissionControlState};
 #[cfg(unix)]
 use crate::mission_control::{
-    MissionControlAgent, MissionControlAgentState, MissionControlEnvironment,
-    MissionControlEnvironmentState, MissionControlNavigation, MissionControlNavigationIntent,
-    MissionControlProject, MissionControlSnapshot, MissionControlThreadCounts,
+    MissionControlAgent, MissionControlAgentState, MissionControlAttention,
+    MissionControlEnvironment, MissionControlEnvironmentState, MissionControlNavigation,
+    MissionControlNavigationIntent, MissionControlProject, MissionControlSnapshot,
+    MissionControlTaskCursor, MissionControlTaskLink, MissionControlThreadCounts,
     MissionControlThreadState, MissionControlView, mission_control_navigation_intents,
-    mission_control_revision, render_slack_app_home,
+    mission_control_revision, render_slack_app_home, visible_mission_control_tasks,
 };
 #[cfg(unix)]
 use crate::mission_control_correlation::{
@@ -1028,11 +1029,16 @@ impl HubSlackRouter {
             .refresh_app_home(owner_user_id, view)
     }
 
-    fn thread_permalink(&self, attachment: &HubProviderAttachment) -> Result<String, RadioError> {
-        self.shared
-            .borrow()
-            .connection
-            .thread_permalink(&attachment.conversation_id, &attachment.provider_thread_id)
+    fn thread_permalink(
+        &self,
+        attachment: &HubProviderAttachment,
+        timeout: Duration,
+    ) -> Result<String, RadioError> {
+        self.shared.borrow().connection.thread_permalink(
+            &attachment.conversation_id,
+            &attachment.provider_thread_id,
+            timeout,
+        )
     }
 
     fn post_mission_control_root(
@@ -2154,14 +2160,44 @@ impl HubRadioService {
         if !core.enabled() || !core.enforcement_healthy() || core.reconciliation_gap() {
             return MissionControlThreadState::Unavailable;
         }
+        let pending = core.pending_owner_requests();
+        if pending.questions > 0 || pending.approvals > 0 {
+            return MissionControlThreadState::Waiting;
+        }
         match self.mission_control_agent().map(|snapshot| snapshot.state) {
             Some(DriverMissionControlState::Working) => MissionControlThreadState::Working,
             Some(DriverMissionControlState::Idle) => MissionControlThreadState::Idle,
             Some(DriverMissionControlState::Waiting) => MissionControlThreadState::Waiting,
             Some(DriverMissionControlState::Failed) => MissionControlThreadState::Failed,
+            Some(DriverMissionControlState::ReplyReady) => MissionControlThreadState::ReplyReady,
             Some(DriverMissionControlState::Completed) => MissionControlThreadState::Completed,
             None if core.active_turn().is_some() => MissionControlThreadState::Working,
             None => MissionControlThreadState::Idle,
+        }
+    }
+
+    fn mission_control_attention(&self) -> MissionControlAttention {
+        let core = self.service.controller().core();
+        if !core.enabled() || !core.enforcement_healthy() || core.reconciliation_gap() {
+            return MissionControlAttention::None;
+        }
+        let pending = core.pending_owner_requests();
+        let snapshot = self.mission_control_agent();
+        if pending.questions > 0 || snapshot.as_ref().is_some_and(|state| state.awaiting_input) {
+            MissionControlAttention::Question
+        } else if pending.approvals > 0
+            || snapshot
+                .as_ref()
+                .is_some_and(|state| state.awaiting_approval)
+        {
+            MissionControlAttention::Approval
+        } else if snapshot
+            .as_ref()
+            .is_some_and(|state| state.state == DriverMissionControlState::Waiting)
+        {
+            MissionControlAttention::Blocked
+        } else {
+            MissionControlAttention::None
         }
     }
 
@@ -2674,10 +2710,18 @@ impl Drop for RuntimeControllerWorker {
 enum MissionControlViewState {
     #[default]
     Overview,
+    NeedsYou {
+        after: Option<MissionControlTaskCursor>,
+    },
+    AllWork {
+        after: Option<MissionControlTaskCursor>,
+    },
+    Projects,
     Project {
         project_id: RadioId,
         environment_after: Option<RadioId>,
         agent_after: Option<RadioId>,
+        agent_order_revision: Option<Digest>,
     },
     Thread {
         project_id: RadioId,
@@ -2690,14 +2734,23 @@ impl MissionControlViewState {
     fn intent(&self) -> MissionControlNavigationIntent<'_> {
         match self {
             Self::Overview => MissionControlNavigationIntent::Overview,
+            Self::NeedsYou { after } => MissionControlNavigationIntent::NeedsYou {
+                after: after.clone(),
+            },
+            Self::AllWork { after } => MissionControlNavigationIntent::AllWork {
+                after: after.clone(),
+            },
+            Self::Projects => MissionControlNavigationIntent::Projects,
             Self::Project {
                 project_id,
                 environment_after,
                 agent_after,
+                agent_order_revision,
             } => MissionControlNavigationIntent::Project {
                 project_id,
                 environment_after: environment_after.as_ref(),
                 agent_after: agent_after.as_ref(),
+                agent_order_revision: agent_order_revision.clone(),
             },
             Self::Thread {
                 project_id,
@@ -2712,14 +2765,19 @@ impl MissionControlViewState {
     fn from_intent(intent: MissionControlNavigationIntent<'_>) -> Self {
         match intent {
             MissionControlNavigationIntent::Overview => Self::Overview,
+            MissionControlNavigationIntent::NeedsYou { after } => Self::NeedsYou { after },
+            MissionControlNavigationIntent::AllWork { after } => Self::AllWork { after },
+            MissionControlNavigationIntent::Projects => Self::Projects,
             MissionControlNavigationIntent::Project {
                 project_id,
                 environment_after,
                 agent_after,
+                agent_order_revision,
             } => Self::Project {
                 project_id: project_id.clone(),
                 environment_after: environment_after.cloned(),
                 agent_after: agent_after.cloned(),
+                agent_order_revision,
             },
             MissionControlNavigationIntent::Thread {
                 project_id,
@@ -2735,24 +2793,19 @@ impl MissionControlViewState {
 #[cfg(unix)]
 #[derive(Default)]
 struct MissionControlConversationLink {
-    selected: Option<(HubProviderAttachment, String)>,
+    selected: Vec<(HubProviderAttachment, String)>,
     retry_after: Option<Instant>,
 }
 
 #[cfg(unix)]
 impl MissionControlConversationLink {
-    // A permalink is replaceable presentation state for just the selected view.
-    // Retain provider backoff even when the owner switches to another target.
-    fn retain(&mut self, attachment: Option<&HubProviderAttachment>) -> bool {
-        if self
-            .selected
-            .as_ref()
-            .is_some_and(|(current, _)| Some(current) != attachment)
-        {
-            self.selected = None;
-            return true;
-        }
-        false
+    // Keep only exact attachments on the bounded visible page. Provider-wide
+    // backoff survives page changes, so navigation cannot bypass a rate limit.
+    fn retain(&mut self, attachments: &[&HubProviderAttachment]) -> bool {
+        let before = self.selected.len();
+        self.selected
+            .retain(|(current, _)| attachments.contains(&current));
+        self.selected.len() != before
     }
 
     fn resolve(
@@ -2761,21 +2814,42 @@ impl MissionControlConversationLink {
         now: Instant,
         fetch: impl FnOnce(&HubProviderAttachment) -> Result<String, RadioError>,
     ) {
-        self.retain(Some(attachment));
-        if self.selected.is_some() || self.retry_after.is_some_and(|deadline| now < deadline) {
+        if self
+            .selected
+            .iter()
+            .any(|(current, _)| current == attachment)
+            || self.retry_after.is_some_and(|deadline| now < deadline)
+        {
             return;
         }
         match fetch(attachment) {
             Ok(url) => {
-                self.selected = Some((attachment.clone(), url));
+                self.selected.push((attachment.clone(), url));
                 self.retry_after = None;
             }
-            Err(error) => self.retry_after = Some(Instant::now() + live_retry_delay(&error)),
+            Err(error) if error.retryable => {
+                self.retry_after = Some(Instant::now() + live_retry_delay(&error));
+            }
+            // A permanently missing or inaccessible conversation must not
+            // suppress links for the remaining authorized visible tasks.
+            Err(_) => self.retry_after = None,
         }
     }
 
-    fn url(&self) -> Option<&str> {
-        self.selected.as_ref().map(|(_, url)| url.as_str())
+    fn links(&self) -> Vec<MissionControlTaskLink<'_>> {
+        self.selected
+            .iter()
+            .filter_map(|(attachment, url)| {
+                let HubAttachmentTarget::Attached { codex_thread_id } = &attachment.target else {
+                    return None;
+                };
+                Some(MissionControlTaskLink {
+                    project_id: &attachment.project_id,
+                    codex_thread_id,
+                    url,
+                })
+            })
+            .collect()
     }
 }
 
@@ -2882,7 +2956,7 @@ impl HubLiveSlack {
                         // replaceable Web API projection can block or rate-limit.
                         self.router.acknowledge(&request.delivery_id)?;
                         self.mission_control_view = MissionControlViewState::Overview;
-                        self.conversation_link.retain(None);
+                        self.conversation_link.retain(&[]);
                         let snapshot = mission_control_snapshot(
                             &runtime.state,
                             &self.services,
@@ -2892,6 +2966,7 @@ impl HubLiveSlack {
                             &observed_at,
                             self.fresh_runtime_controller_capability(),
                         )?;
+                        self.prepare_mission_control_links(runtime, &snapshot, true)?;
                         let view = render_current_mission_control_view(
                             &snapshot,
                             &runtime.mission_control_correlations,
@@ -2899,7 +2974,7 @@ impl HubLiveSlack {
                             &request.owner_user_id,
                             &self.mission_control_view,
                             &observed_at,
-                            self.conversation_link.url(),
+                            &self.conversation_link.links(),
                         )?;
                         match self.router.publish_app_home(&request, &view) {
                             Ok(()) => {
@@ -2907,7 +2982,7 @@ impl HubLiveSlack {
                                     &snapshot,
                                     &self.mission_control_view,
                                     &observed_at,
-                                    self.conversation_link.url(),
+                                    &self.conversation_link.links(),
                                 )?);
                                 self.next_app_home_refresh_check =
                                     Instant::now() + APP_HOME_REFRESH_INTERVAL;
@@ -2949,18 +3024,7 @@ impl HubLiveSlack {
                         self.schedule_demanded_lifecycle_capability_probe(&runtime.state);
                         self.router.acknowledge(&request.delivery_id)?;
                         self.mission_control_view = next_view;
-                        let attachment = mission_control_conversation_attachment(
-                            &runtime.state,
-                            &self.provider_registration_id,
-                            &self.mission_control_view,
-                        );
-                        self.conversation_link.retain(attachment);
-                        if let Some(attachment) = attachment {
-                            self.conversation_link
-                                .resolve(attachment, Instant::now(), |target| {
-                                    self.router.thread_permalink(target)
-                                });
-                        }
+                        self.prepare_mission_control_links(runtime, &snapshot, true)?;
                         let view = render_current_mission_control_view(
                             &snapshot,
                             &runtime.mission_control_correlations,
@@ -2968,7 +3032,7 @@ impl HubLiveSlack {
                             &request.owner_user_id,
                             &self.mission_control_view,
                             &observed_at,
-                            self.conversation_link.url(),
+                            &self.conversation_link.links(),
                         )?;
                         match self.router.refresh_app_home(&request.owner_user_id, &view) {
                             Ok(()) => {
@@ -2976,7 +3040,7 @@ impl HubLiveSlack {
                                     &snapshot,
                                     &self.mission_control_view,
                                     &observed_at,
-                                    self.conversation_link.url(),
+                                    &self.conversation_link.links(),
                                 )?);
                                 self.next_app_home_refresh_check =
                                     Instant::now() + APP_HOME_REFRESH_INTERVAL;
@@ -2989,6 +3053,38 @@ impl HubLiveSlack {
                     }
                     Err(error) if !error.retryable => {
                         self.router.acknowledge(&request.delivery_id)?;
+                        if mission_control_navigation_principal_matches(
+                            &runtime.state,
+                            &self.provider_registration_id,
+                            &request,
+                        ) {
+                            self.mission_control_view = MissionControlViewState::Overview;
+                            self.prepare_mission_control_links(runtime, &snapshot, false)?;
+                            let mut view = render_current_mission_control_view(
+                                &snapshot,
+                                &runtime.mission_control_correlations,
+                                &self.provider_registration_id,
+                                &request.owner_user_id,
+                                &self.mission_control_view,
+                                &observed_at,
+                                &self.conversation_link.links(),
+                            )?;
+                            mark_stale_mission_control_view(&mut view)?;
+                            // The expired action never runs. Reopening the
+                            // current attention list gives the owner recovery.
+                            if self
+                                .router
+                                .refresh_app_home(&request.owner_user_id, &view)
+                                .is_ok()
+                            {
+                                self.last_app_home_revision = Some(app_home_revision(
+                                    &snapshot,
+                                    &self.mission_control_view,
+                                    &observed_at,
+                                    &self.conversation_link.links(),
+                                )?);
+                            }
+                        }
                     }
                     Err(error) => return Err(error),
                 }
@@ -3428,6 +3524,38 @@ impl HubLiveSlack {
         }
     }
 
+    fn prepare_mission_control_links(
+        &mut self,
+        runtime: &HubRuntime,
+        snapshot: &MissionControlSnapshot,
+        resolve: bool,
+    ) -> Result<(), RadioError> {
+        let attachments = mission_control_visible_attachments(
+            &runtime.state,
+            snapshot,
+            &self.provider_registration_id,
+            &self.mission_control_view,
+        )?;
+        self.conversation_link.retain(&attachments);
+        if resolve {
+            // Every lookup shares the remaining five-second budget, including
+            // its HTTP response body. A slow provider cannot delay the page by
+            // the normal API timeout for each visible task.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            for attachment in attachments {
+                let now = Instant::now();
+                let remaining = deadline.saturating_duration_since(now);
+                if remaining.is_zero() {
+                    break;
+                }
+                self.conversation_link.resolve(attachment, now, |target| {
+                    self.router.thread_permalink(target, remaining)
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn refresh_app_home_if_changed(
         &mut self,
         runtime: &HubRuntime,
@@ -3463,29 +3591,30 @@ impl HubLiveSlack {
         )?;
         // Invalidate a replaced attachment before revision deduplication.
         // Refresh never resolves links; only acknowledged navigation does so.
-        self.conversation_link
-            .retain(mission_control_conversation_attachment(
-                &runtime.state,
-                &self.provider_registration_id,
-                &self.mission_control_view,
-            ));
+        let stale_view = self
+            .prepare_mission_control_links(runtime, &snapshot, false)
+            .is_err();
+        if stale_view {
+            self.mission_control_view = MissionControlViewState::Overview;
+            self.conversation_link.retain(&[]);
+        }
         let mut revision = app_home_revision(
             &snapshot,
             &self.mission_control_view,
             observed_at,
-            self.conversation_link.url(),
+            &self.conversation_link.links(),
         )?;
         if self.last_app_home_revision.as_ref() == Some(&revision) {
             return Ok(());
         }
-        let view = match render_current_mission_control_view(
+        let mut view = match render_current_mission_control_view(
             &snapshot,
             &runtime.mission_control_correlations,
             &self.provider_registration_id,
             &owner_user_id,
             &self.mission_control_view,
             observed_at,
-            self.conversation_link.url(),
+            &self.conversation_link.links(),
         ) {
             Ok(view) => view,
             Err(error)
@@ -3496,12 +3625,12 @@ impl HubLiveSlack {
                 // open. Return to the stable overview instead of allowing one
                 // stale projection to stop the installation Hub.
                 self.mission_control_view = MissionControlViewState::Overview;
-                self.conversation_link.retain(None);
+                self.conversation_link.retain(&[]);
                 revision = app_home_revision(
                     &snapshot,
                     &self.mission_control_view,
                     observed_at,
-                    self.conversation_link.url(),
+                    &self.conversation_link.links(),
                 )?;
                 render_current_mission_control_view(
                     &snapshot,
@@ -3510,11 +3639,14 @@ impl HubLiveSlack {
                     &owner_user_id,
                     &self.mission_control_view,
                     observed_at,
-                    self.conversation_link.url(),
+                    &self.conversation_link.links(),
                 )?
             }
             Err(error) => return Err(error),
         };
+        if stale_view {
+            mark_stale_mission_control_view(&mut view)?;
+        }
         match self.router.refresh_app_home(&owner_user_id, &view) {
             Ok(()) => self.last_app_home_revision = Some(revision),
             Err(error) => {
@@ -4924,6 +5056,41 @@ fn authorize_slack_app_home(
 }
 
 #[cfg(unix)]
+fn mission_control_navigation_principal_matches(
+    state: &HubState,
+    provider_registration_id: &RadioId,
+    request: &SlackMissionControlNavigation,
+) -> bool {
+    state
+        .provider(provider_registration_id)
+        .is_some_and(|registration| {
+            registration.provider_kind.as_str() == "slack"
+                && request.owner_user_id == registration.owner_user_id
+                && request.provider
+                    == crate::ProviderIdentity::slack(
+                        registration.installation_id.clone(),
+                        registration.tenant_id.clone(),
+                        registration.application_id.clone(),
+                    )
+        })
+}
+
+#[cfg(unix)]
+fn mark_stale_mission_control_view(view: &mut serde_json::Value) -> Result<(), RadioError> {
+    if let Some(blocks) = view
+        .get_mut("blocks")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        blocks.insert(1.min(blocks.len()), json!({
+            "type": "context",
+            "elements": [{"type": "plain_text", "text":
+                "Work changed or this page expired. Showing the current Needs you list; select a task again."}],
+        }));
+    }
+    crate::mission_control::validate_slack_app_home(view)
+}
+
+#[cfg(unix)]
 fn authorize_mission_control_navigation(
     state: &HubState,
     snapshot: &MissionControlSnapshot,
@@ -4957,12 +5124,12 @@ fn authorize_mission_control_navigation(
     }
     let source = current_view.intent();
     let mut selected = None;
-    for target in mission_control_navigation_intents(snapshot, source)? {
+    for target in mission_control_navigation_intents(snapshot, source.clone())? {
         let claims = mission_control_navigation_claims(
             provider_registration_id,
             &request.owner_user_id,
-            source,
-            target,
+            source.clone(),
+            target.clone(),
         )?;
         if !key.authenticates(
             &request.route_correlation,
@@ -5975,11 +6142,13 @@ fn mission_control_snapshot(
                         .get(&thread.environment_id)
                         .is_some_and(|count| *count > 1),
                     title: summary.as_ref().and_then(|value| value.title.clone()),
+                    attention: service.map_or(MissionControlAttention::None, HubRadioService::mission_control_attention),
                     state: match thread_state {
                         MissionControlThreadState::Working => MissionControlAgentState::Working,
                         MissionControlThreadState::Idle => MissionControlAgentState::Idle,
                         MissionControlThreadState::Waiting => MissionControlAgentState::Waiting,
                         MissionControlThreadState::Failed => MissionControlAgentState::Failed,
+                        MissionControlThreadState::ReplyReady => MissionControlAgentState::ReplyReady,
                         MissionControlThreadState::Completed => MissionControlAgentState::Completed,
                         MissionControlThreadState::Unavailable => {
                             MissionControlAgentState::Unavailable
@@ -6209,12 +6378,14 @@ fn app_home_revision(
     snapshot: &MissionControlSnapshot,
     view: &MissionControlViewState,
     observed_at: &RadioTimestamp,
-    conversation_url: Option<&str>,
+    task_links: &[MissionControlTaskLink<'_>],
 ) -> Result<Digest, RadioError> {
     let snapshot_revision = mission_control_revision(snapshot)?;
     Digest::of_json(&json!({
         "snapshotRevision": snapshot_revision,
-        "conversationUrl": conversation_url,
+        "taskLinks": task_links.iter().map(|link| json!({
+            "project": link.project_id, "thread": link.codex_thread_id, "url": link.url,
+        })).collect::<Vec<_>>(),
         "view": view,
         "correlationRefreshEpoch": mission_control_correlation_refresh_epoch(observed_at),
     }))
@@ -6280,6 +6451,28 @@ fn mission_control_conversation_attachment<'a>(
 }
 
 #[cfg(unix)]
+fn mission_control_visible_attachments<'a>(
+    state: &'a HubState,
+    snapshot: &MissionControlSnapshot,
+    provider_registration_id: &RadioId,
+    view: &MissionControlViewState,
+) -> Result<Vec<&'a HubProviderAttachment>, RadioError> {
+    Ok(visible_mission_control_tasks(snapshot, &view.intent())?
+        .into_iter()
+        .filter_map(|(project, task)| {
+            mission_control_conversation_attachment(
+                state,
+                provider_registration_id,
+                &MissionControlViewState::Thread {
+                    project_id: project.project_id.clone(),
+                    codex_thread_id: task.codex_thread_id.clone(),
+                },
+            )
+        })
+        .collect())
+}
+
+#[cfg(unix)]
 fn render_current_mission_control_view(
     snapshot: &MissionControlSnapshot,
     key: &MissionControlCorrelationKey,
@@ -6287,23 +6480,23 @@ fn render_current_mission_control_view(
     owner_user_id: &RadioId,
     view: &MissionControlViewState,
     observed_at: &RadioTimestamp,
-    conversation_url: Option<&str>,
+    task_links: &[MissionControlTaskLink<'_>],
 ) -> Result<serde_json::Value, RadioError> {
     let source = view.intent();
-    let intents = mission_control_navigation_intents(snapshot, source)?;
+    let intents = mission_control_navigation_intents(snapshot, source.clone())?;
     let navigation = intents
         .iter()
-        .copied()
+        .cloned()
         .map(|target| {
             Ok(MissionControlNavigation {
-                intent: target,
+                intent: target.clone(),
                 opaque_value: key.issue(
                     MissionControlCorrelationPurpose::Navigation,
                     MissionControlStaticAction::Navigate,
                     &mission_control_navigation_claims(
                         provider_registration_id,
                         owner_user_id,
-                        source,
+                        source.clone(),
                         target,
                     )?,
                     observed_at,
@@ -6314,9 +6507,14 @@ fn render_current_mission_control_view(
     render_slack_app_home(
         snapshot,
         MissionControlView {
-            intent: source,
+            intent: source.clone(),
             navigation: &navigation,
-            conversation_url,
+            conversation_url: task_links.iter().find(|link| matches!(&source,
+                MissionControlNavigationIntent::Thread { project_id, codex_thread_id }
+                    if *project_id == link.project_id && *codex_thread_id == link.codex_thread_id
+            )).map(|link| link.url),
+            observed_at,
+            task_links,
         },
     )
 }
@@ -10841,8 +11039,9 @@ mod tests {
             project_id: &project.project_id,
             environment_after: None,
             agent_after: None,
+            agent_order_revision: None,
         };
-        let target = mission_control_navigation_intents(&snapshot, source)
+        let target = mission_control_navigation_intents(&snapshot, source.clone())
             .unwrap()
             .into_iter()
             .find(|intent| {
@@ -10899,6 +11098,7 @@ mod tests {
                 project_id: project.project_id.clone(),
                 environment_after: None,
                 agent_after: None,
+                agent_order_revision: None,
             },
             &request,
             &observed_at,
@@ -10963,19 +11163,19 @@ mod tests {
             assert_eq!(target, &attachment);
             Ok("https://example.slack.com/archives/C123/p123456000001".to_owned())
         });
-        assert!(!link.retain(Some(&attachment)));
+        assert!(!link.retain(&[&attachment]));
         link.resolve(&attachment, Instant::now(), |_| {
             panic!("cached link was fetched again")
         });
-        assert!(link.url().is_some());
+        assert_eq!(link.links().len(), 1);
         assert_ne!(
-            app_home_revision(&snapshot, &selected, &observed_at, link.url()).unwrap(),
-            app_home_revision(&snapshot, &selected, &observed_at, None).unwrap(),
+            app_home_revision(&snapshot, &selected, &observed_at, &link.links()).unwrap(),
+            app_home_revision(&snapshot, &selected, &observed_at, &[]).unwrap(),
         );
         let mut crossed = attachment.clone();
         crossed.provider_thread_id = RadioId::new("another-root").unwrap();
-        assert!(link.retain(Some(&crossed)));
-        assert!(link.url().is_none());
+        assert!(link.retain(&[&crossed]));
+        assert!(link.links().is_empty());
 
         // Lookup failure remains visible and does not permit target switching
         // to bypass the provider's retry deadline.
@@ -10986,16 +11186,32 @@ mod tests {
                 "provider unavailable",
             ))
         });
-        assert!(link.url().is_none());
+        assert!(link.links().is_empty());
         let deadline = link.retry_after.unwrap();
-        link.retain(None);
+        link.retain(&[]);
         link.resolve(&crossed, deadline - Duration::from_millis(1), |_| {
             panic!("lookup ignored backoff")
         });
         link.resolve(&crossed, deadline, |_| Ok("recovered-link".to_owned()));
-        assert_eq!(link.url(), Some("recovered-link"));
-        assert!(link.retain(None));
-        assert!(link.url().is_none());
+        assert_eq!(link.links()[0].url, "recovered-link");
+        assert!(link.retain(&[]));
+        assert!(link.links().is_empty());
+
+        // A missing root affects only that task. Other visible exact targets
+        // still resolve in the same requested view.
+        link.resolve(&attachment, Instant::now(), |_| {
+            Err(radio_error(
+                RadioErrorCode::ProviderUnavailable,
+                false,
+                "root missing",
+            ))
+        });
+        assert!(link.retry_after.is_none());
+        link.resolve(&crossed, Instant::now(), |_| {
+            Ok("healthy-task-link".to_owned())
+        });
+        assert_eq!(link.links()[0].url, "healthy-task-link");
+        link.retain(&[]);
 
         let mut removed = refreshed.clone();
         removed.projects[0].agents.clear();
@@ -11009,6 +11225,7 @@ mod tests {
                     project_id: project.project_id.clone(),
                     environment_after: None,
                     agent_after: None,
+                    agent_order_revision: None,
                 },
                 &request,
                 &observed_at,
@@ -11031,6 +11248,7 @@ mod tests {
                     project_id: project.project_id.clone(),
                     environment_after: None,
                     agent_after: None,
+                    agent_order_revision: None,
                 },
                 &request,
                 &observed_at,
@@ -11052,6 +11270,7 @@ mod tests {
                     project_id: project.project_id.clone(),
                     environment_after: None,
                     agent_after: None,
+                    agent_order_revision: None,
                 },
                 &crossed_owner,
                 &observed_at,
@@ -11088,6 +11307,7 @@ mod tests {
                     project_id: project.project_id,
                     environment_after: None,
                     agent_after: None,
+                    agent_order_revision: None,
                 },
                 &forged,
                 &observed_at,

@@ -197,6 +197,26 @@ turn and Radio mutation generation. Steer opens a bounded text modal; Interrupt
 accepts no caller-supplied payload. Each control is single-use; a stale,
 expired, or replayed click is rejected visibly and cannot target a later turn.
 
+## Find and open your work
+
+Open the Spacesuit app's Home tab. **Needs you** shows questions, approvals,
+blocked or failed work, and unavailable tasks, including when project alerts
+are off. **All work** includes the other tasks, with attention first, active
+work next, and recent activity within each group. **Projects** opens project
+and environment details.
+
+A task is one Codex thread and its exact Slack conversation. Each compact row
+shows its objective or title, project, environment, state and activity age.
+**Open task** opens that conversation directly. **Details** contains status,
+model controls and **Stop current turn**. If Slack cannot supply a conversation
+link, open Details and use **Retry conversation link**. A changed or expired
+page returns to the current attention list; select the task again.
+
+**Reply ready** means a Codex turn finished successfully. **Goal complete**
+requires Codex to report a completed goal. Descriptive agent text does not
+determine either state. Tasks in one environment share its writable workspace;
+opening or forking a task does not create a separate environment.
+
 ## Control grammar
 
 Controls must begin with an exact mention of the bound app followed by one

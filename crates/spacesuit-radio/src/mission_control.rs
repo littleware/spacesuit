@@ -21,10 +21,8 @@ const MAX_ACTION_ELEMENTS: usize = 25;
 const MAX_BLOCK_TEXT_CHARACTERS: usize = 3_000;
 const MAX_TASK_REPORT_CHARACTERS: usize = 1_500;
 const MAX_TASK_REPORT_TITLE_CHARACTERS: usize = 96;
-const MAX_TASK_REPORT_ID_CHARACTERS: usize = 64;
 const MAX_TASK_REPORT_VALUE_CHARACTERS: usize = 128;
 const MAX_PROJECT_CARD_TITLE_CHARACTERS: usize = 96;
-const MAX_PROJECT_CARD_ID_CHARACTERS: usize = 64;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub(crate) struct MissionControlThreadCounts {
     pub working: usize,
@@ -32,6 +30,7 @@ pub(crate) struct MissionControlThreadCounts {
     pub waiting: usize,
     pub failed: usize,
     pub completed: usize,
+    pub reply_ready: usize,
     pub unavailable: usize,
 }
 
@@ -42,6 +41,7 @@ pub(crate) enum MissionControlThreadState {
     Waiting,
     Failed,
     Completed,
+    ReplyReady,
     Unavailable,
 }
 
@@ -53,13 +53,20 @@ impl MissionControlThreadCounts {
             MissionControlThreadState::Waiting => self.waiting += 1,
             MissionControlThreadState::Failed => self.failed += 1,
             MissionControlThreadState::Completed => self.completed += 1,
+            MissionControlThreadState::ReplyReady => self.reply_ready += 1,
             MissionControlThreadState::Unavailable => self.unavailable += 1,
         }
     }
 
     #[must_use]
     pub const fn total(self) -> usize {
-        self.working + self.idle + self.waiting + self.failed + self.completed + self.unavailable
+        self.working
+            + self.idle
+            + self.waiting
+            + self.failed
+            + self.completed
+            + self.reply_ready
+            + self.unavailable
     }
 }
 
@@ -77,7 +84,16 @@ pub(crate) enum MissionControlAgentState {
     Waiting,
     Failed,
     Completed,
+    ReplyReady,
     Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(crate) enum MissionControlAttention {
+    None,
+    Approval,
+    Question,
+    Blocked,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -99,6 +115,7 @@ pub(crate) struct MissionControlAgent {
     pub shared_environment: bool,
     pub title: Option<String>,
     pub state: MissionControlAgentState,
+    pub attention: MissionControlAttention,
     pub objective: Option<String>,
     pub current_step: Option<String>,
     pub blocker: Option<String>,
@@ -145,16 +162,32 @@ pub(crate) struct MissionControlSnapshot {
     pub projects: Vec<MissionControlProject>,
 }
 
-/// Provider-neutral destination represented by one Hub-signed opaque value at
-/// the provider seam. Page cursors are stable route IDs, never offsets.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+/// Binds the anchor to the complete ordered task projection. A changed order
+/// requires an explicit refresh instead of silently substituting page targets.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct MissionControlTaskCursor {
+    pub project_id: RadioId,
+    pub after: RadioId,
+    pub order_revision: Digest,
+}
+
+/// Provider-neutral destination represented by one Hub-signed opaque value.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "view", rename_all = "camelCase")]
 pub(crate) enum MissionControlNavigationIntent<'a> {
     Overview,
+    NeedsYou {
+        after: Option<MissionControlTaskCursor>,
+    },
+    AllWork {
+        after: Option<MissionControlTaskCursor>,
+    },
+    Projects,
     Project {
         project_id: &'a RadioId,
         environment_after: Option<&'a RadioId>,
         agent_after: Option<&'a RadioId>,
+        agent_order_revision: Option<Digest>,
     },
     Thread {
         project_id: &'a RadioId,
@@ -171,7 +204,7 @@ pub(crate) struct MissionControlNavigation<'a> {
 /// Explicit render input. The Hub signs the intents returned by
 /// `mission_control_navigation_intents`, then supplies those opaque values
 /// here; the renderer never authors navigation authority.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(crate) struct MissionControlView<'a> {
     pub intent: MissionControlNavigationIntent<'a>,
     #[serde(skip)]
@@ -179,6 +212,17 @@ pub(crate) struct MissionControlView<'a> {
     /// Adapter-validated link for the exact selected provider conversation.
     #[serde(skip)]
     pub conversation_url: Option<&'a str>,
+    #[serde(skip)]
+    pub observed_at: &'a RadioTimestamp,
+    #[serde(skip)]
+    pub task_links: &'a [MissionControlTaskLink<'a>],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct MissionControlTaskLink<'a> {
+    pub project_id: &'a RadioId,
+    pub codex_thread_id: &'a RadioId,
+    pub url: &'a str,
 }
 
 /// Return every exact navigation intent exposed by one render target. The Hub
@@ -187,23 +231,52 @@ pub(crate) fn mission_control_navigation_intents<'a>(
     snapshot: &'a MissionControlSnapshot,
     intent: MissionControlNavigationIntent<'a>,
 ) -> Result<Vec<MissionControlNavigationIntent<'a>>, RadioError> {
+    let mut intents = vec![
+        MissionControlNavigationIntent::Overview,
+        MissionControlNavigationIntent::AllWork { after: None },
+        MissionControlNavigationIntent::Projects,
+    ];
     match intent {
-        MissionControlNavigationIntent::Overview => Ok(sorted_projects(snapshot)?
-            .into_iter()
-            .map(|project| MissionControlNavigationIntent::Project {
-                project_id: &project.project_id,
-                environment_after: None,
-                agent_after: None,
-            })
-            .collect()),
+        MissionControlNavigationIntent::Overview
+        | MissionControlNavigationIntent::NeedsYou { .. }
+        | MissionControlNavigationIntent::AllWork { .. } => {
+            let (needs_you, after) = task_view_cursor(&intent);
+            let page = task_page(snapshot, needs_you, after)?;
+            for after in [page.previous_after, page.next_after.map(Some)]
+                .into_iter()
+                .flatten()
+            {
+                intents.push(if needs_you {
+                    MissionControlNavigationIntent::NeedsYou { after }
+                } else {
+                    MissionControlNavigationIntent::AllWork { after }
+                });
+            }
+            intents.extend(page.items.into_iter().map(|(project, agent)| {
+                MissionControlNavigationIntent::Thread {
+                    project_id: &project.project_id,
+                    codex_thread_id: &agent.codex_thread_id,
+                }
+            }));
+        }
+        MissionControlNavigationIntent::Projects => intents.extend(
+            sorted_projects(snapshot)?
+                .into_iter()
+                .map(|project| project_intent(project)),
+        ),
         MissionControlNavigationIntent::Project {
             project_id,
             environment_after,
             agent_after,
+            agent_order_revision,
         } => {
             let project = exact_project(snapshot, project_id)?;
-            let (environments, agents) = project_pages(project, environment_after, agent_after)?;
-            let mut intents = vec![MissionControlNavigationIntent::Overview];
+            let (environments, agents, revision) = project_pages(
+                project,
+                environment_after,
+                agent_after,
+                agent_order_revision.as_ref(),
+            )?;
             for environment_after in [
                 environments.previous_after,
                 environments.next_after.map(Some),
@@ -215,6 +288,7 @@ pub(crate) fn mission_control_navigation_intents<'a>(
                     project_id: &project.project_id,
                     environment_after,
                     agent_after,
+                    agent_order_revision: agent_after.map(|_| revision.clone()),
                 });
             }
             for agent_after in [agents.previous_after, agents.next_after.map(Some)]
@@ -225,15 +299,15 @@ pub(crate) fn mission_control_navigation_intents<'a>(
                     project_id: &project.project_id,
                     environment_after,
                     agent_after,
+                    agent_order_revision: agent_after.map(|_| revision.clone()),
                 });
             }
-            intents.extend(agents.items.iter().map(|agent| {
+            intents.extend(agents.items.into_iter().map(|agent| {
                 MissionControlNavigationIntent::Thread {
                     project_id: &project.project_id,
                     codex_thread_id: &agent.codex_thread_id,
                 }
             }));
-            Ok(intents)
         }
         MissionControlNavigationIntent::Thread {
             project_id,
@@ -241,18 +315,70 @@ pub(crate) fn mission_control_navigation_intents<'a>(
         } => {
             let project = exact_project(snapshot, project_id)?;
             exact_agent(project, codex_thread_id)?;
-            Ok(vec![
-                MissionControlNavigationIntent::Overview,
-                MissionControlNavigationIntent::Project {
-                    project_id: &project.project_id,
-                    environment_after: None,
-                    agent_after: None,
-                },
-                MissionControlNavigationIntent::Thread {
-                    project_id: &project.project_id,
-                    codex_thread_id,
-                },
-            ])
+            intents.push(project_intent(project));
+            intents.push(MissionControlNavigationIntent::Thread {
+                project_id: &project.project_id,
+                codex_thread_id,
+            });
+        }
+    }
+    // Previous-page navigation may be the same target as a primary tab.
+    let mut unique = Vec::with_capacity(intents.len());
+    for intent in intents {
+        if !unique.contains(&intent) {
+            unique.push(intent);
+        }
+    }
+    Ok(unique)
+}
+
+fn project_intent(project: &MissionControlProject) -> MissionControlNavigationIntent<'_> {
+    MissionControlNavigationIntent::Project {
+        project_id: &project.project_id,
+        environment_after: None,
+        agent_after: None,
+        agent_order_revision: None,
+    }
+}
+
+/// Only these exact visible tasks may cause permalink retrieval for this request.
+pub(crate) fn visible_mission_control_tasks<'a>(
+    snapshot: &'a MissionControlSnapshot,
+    intent: &MissionControlNavigationIntent<'_>,
+) -> Result<Vec<(&'a MissionControlProject, &'a MissionControlAgent)>, RadioError> {
+    match intent {
+        MissionControlNavigationIntent::Overview
+        | MissionControlNavigationIntent::NeedsYou { .. }
+        | MissionControlNavigationIntent::AllWork { .. } => {
+            let (needs_you, after) = task_view_cursor(intent);
+            Ok(task_page(snapshot, needs_you, after)?.items)
+        }
+        MissionControlNavigationIntent::Projects => Ok(Vec::new()),
+        MissionControlNavigationIntent::Project {
+            project_id,
+            environment_after,
+            agent_after,
+            agent_order_revision,
+        } => {
+            let project = exact_project(snapshot, project_id)?;
+            let (_, agents, _) = project_pages(
+                project,
+                *environment_after,
+                *agent_after,
+                agent_order_revision.as_ref(),
+            )?;
+            Ok(agents
+                .items
+                .into_iter()
+                .map(|agent| (project, agent))
+                .collect())
+        }
+        MissionControlNavigationIntent::Thread {
+            project_id,
+            codex_thread_id,
+        } => {
+            let project = exact_project(snapshot, project_id)?;
+            Ok(vec![(project, exact_agent(project, codex_thread_id)?)])
         }
     }
 }
@@ -263,18 +389,23 @@ pub(crate) fn render_slack_app_home(
     snapshot: &MissionControlSnapshot,
     view: MissionControlView<'_>,
 ) -> Result<Value, RadioError> {
-    let blocks = match view.intent {
-        MissionControlNavigationIntent::Overview => render_overview(snapshot, view.navigation)?,
+    let blocks = match &view.intent {
+        MissionControlNavigationIntent::Overview
+        | MissionControlNavigationIntent::NeedsYou { .. }
+        | MissionControlNavigationIntent::AllWork { .. } => render_tasks(snapshot, &view)?,
+        MissionControlNavigationIntent::Projects => render_projects(snapshot, view.navigation)?,
         MissionControlNavigationIntent::Project {
             project_id,
             environment_after,
             agent_after,
+            agent_order_revision,
         } => render_project(
             snapshot,
             exact_project(snapshot, project_id)?,
-            environment_after,
-            agent_after,
-            view.navigation,
+            *environment_after,
+            *agent_after,
+            agent_order_revision.as_ref(),
+            &view,
         )?,
         MissionControlNavigationIntent::Thread {
             project_id,
@@ -292,81 +423,147 @@ pub(crate) fn render_slack_app_home(
     Ok(view)
 }
 
-fn render_overview(
+fn primary_navigation(
+    navigation: &[MissionControlNavigation<'_>],
+    current: &MissionControlNavigationIntent<'_>,
+) -> Result<Value, RadioError> {
+    let mut needs_you = navigation_button(
+        "Needs you",
+        navigation_value(navigation, MissionControlNavigationIntent::Overview)?,
+    );
+    let mut all_work = navigation_button(
+        "All work",
+        navigation_value(
+            navigation,
+            MissionControlNavigationIntent::AllWork { after: None },
+        )?,
+    );
+    all_work["action_id"] = json!(format!("{MISSION_CONTROL_NAVIGATION_ACTION_ID}_all_work"));
+    let mut projects = navigation_button(
+        "Projects",
+        navigation_value(navigation, MissionControlNavigationIntent::Projects)?,
+    );
+    projects["action_id"] = json!(format!("{MISSION_CONTROL_NAVIGATION_ACTION_ID}_projects"));
+    match current {
+        MissionControlNavigationIntent::Overview
+        | MissionControlNavigationIntent::NeedsYou { .. } => needs_you["style"] = json!("primary"),
+        MissionControlNavigationIntent::AllWork { .. }
+        | MissionControlNavigationIntent::Thread { .. } => all_work["style"] = json!("primary"),
+        MissionControlNavigationIntent::Projects
+        | MissionControlNavigationIntent::Project { .. } => projects["style"] = json!("primary"),
+    }
+    Ok(json!({"type": "actions", "elements": [
+        needs_you, all_work, projects,
+    ]}))
+}
+
+fn render_tasks(
+    snapshot: &MissionControlSnapshot,
+    view: &MissionControlView<'_>,
+) -> Result<Vec<Value>, RadioError> {
+    let (needs_you, after) = task_view_cursor(&view.intent);
+    let page = task_page(snapshot, needs_you, after)?;
+    let mut blocks = mission_control_header(snapshot);
+    blocks.push(primary_navigation(view.navigation, &view.intent)?);
+    blocks.push(json!({"type": "context", "elements": [{"type": "plain_text", "text":
+        page_label(if needs_you { "Needs you" } else { "All work" }, page.start, page.items.len(), page.total)
+    }]}));
+    if page.items.is_empty() {
+        blocks.push(json!({"type": "section", "text": {"type": "plain_text", "text": if needs_you {
+            "No tasks currently need your attention in the available task state. Use All work to see activity or Projects to check connections."
+        } else { "No tasks are available. Open Projects to inspect registered environments." }}}));
+    }
+    for (project, agent) in page.items {
+        push_task_row(&mut blocks, project, agent, view)?;
+    }
+    for (label, cursor) in [
+        ("Previous tasks", page.previous_after),
+        ("Next tasks", page.next_after.map(Some)),
+    ] {
+        if let Some(after) = cursor {
+            let intent = if needs_you {
+                MissionControlNavigationIntent::NeedsYou { after }
+            } else {
+                MissionControlNavigationIntent::AllWork { after }
+            };
+            blocks.push(
+                json!({"type": "actions", "elements": [navigation_button(label,
+                navigation_value(view.navigation, intent)?) ]}),
+            );
+        }
+    }
+    Ok(blocks)
+}
+
+fn render_projects(
     snapshot: &MissionControlSnapshot,
     navigation: &[MissionControlNavigation<'_>],
 ) -> Result<Vec<Value>, RadioError> {
     let mut blocks = mission_control_header(snapshot);
+    blocks.push(primary_navigation(
+        navigation,
+        &MissionControlNavigationIntent::Projects,
+    )?);
     let projects = sorted_projects(snapshot)?;
     if projects.is_empty() {
-        blocks.push(json!({
-            "type": "context",
-            "elements": [{"type": "mrkdwn", "text": "No registered projects"}]
-        }));
-        return Ok(blocks);
+        blocks.push(json!({"type": "context", "elements": [{"type": "plain_text", "text": "No registered projects"}]}));
     }
-    let options = projects
-        .iter()
-        .map(|project| {
-            let intent = MissionControlNavigationIntent::Project {
-                project_id: &project.project_id,
-                environment_after: None,
-                agent_after: None,
-            };
-            Ok(json!({
-                "text": {
-                    "type": "plain_text",
-                    "text": bounded_text(
-                        &format!("{} · {}", project.display_name, project.project_id),
-                        75,
-                    ),
-                    "emoji": false,
-                },
-                "value": navigation_value(navigation, intent)?,
-            }))
-        })
-        .collect::<Result<Vec<_>, RadioError>>()?;
-    blocks.push(json!({
-        "type": "actions",
-        "elements": [{
-            "type": "static_select",
-            "action_id": MISSION_CONTROL_NAVIGATION_ACTION_ID,
-            "placeholder": {
-                "type": "plain_text",
-                "text": "Open project",
-                "emoji": false,
-            },
-            "options": options,
-        }]
-    }));
-    blocks.extend(projects.into_iter().map(project_overview_card));
+    // A single selector preserves access to every project even when individual
+    // summary cards cannot all fit in Slack's one-hundred-block envelope.
+    if !projects.is_empty() {
+        let options = projects
+            .iter()
+            .map(|project| {
+                Ok(json!({
+                    "text": {"type": "plain_text", "text": bounded_text(&project.display_name, 75)},
+                    "value": navigation_value(navigation, project_intent(project))?,
+                }))
+            })
+            .collect::<Result<Vec<_>, RadioError>>()?;
+        blocks.push(
+            json!({"type": "actions", "elements": [{"type": "static_select",
+                "action_id": MISSION_CONTROL_NAVIGATION_ACTION_ID,
+                "placeholder": {"type": "plain_text", "text": "Open project"}, "options": options,
+            }]}),
+        );
+    }
+    // Two bounded summaries per section fit the complete supported 100-project inventory.
+    for pair in projects.chunks(2) {
+        let fields = pair
+            .iter()
+            .map(|project| project_overview_card(project)["text"].clone())
+            .collect::<Vec<_>>();
+        blocks.push(json!({"type": "section", "fields": fields}));
+    }
     Ok(blocks)
 }
-
 fn project_overview_card(project: &MissionControlProject) -> Value {
-    let last_update = project
-        .last_update
-        .as_ref()
-        .map_or("No thread activity", RadioTimestamp::as_str);
+    let needs_you = project
+        .agents
+        .iter()
+        .filter(|agent| task_priority(agent) == 0)
+        .count();
+    let working = project
+        .agents
+        .iter()
+        .filter(|agent| task_priority(agent) == 1)
+        .count();
     json!({
         "type": "section",
         "text": {
             "type": "mrkdwn",
             "text": format!(
-                "*{}* · \x60{}\x60\nRadio sessions: {}\nThreads: {} working · {} idle · {} waiting · {} failed · {} completed · {} unavailable\nUpdated: {} · Notifications: {}",
+                "*{}*\n{} task{} · Needs you: {} · Working: {}\n{} environment{} · Notifications: {}",
                 bounded_text(
                     &escape_slack_text(&project.display_name),
                     MAX_PROJECT_CARD_TITLE_CHARACTERS,
                 ),
-                bounded_text(project.project_id.as_str(), MAX_PROJECT_CARD_ID_CHARACTERS),
-                project_radio_session_status(project),
-                project.threads.working,
-                project.threads.idle,
-                project.threads.waiting,
-                project.threads.failed,
-                project.threads.completed,
-                project.threads.unavailable,
-                last_update,
+                project.threads.total(),
+                plural(project.threads.total()),
+                needs_you,
+                working,
+                project.environment_count,
+                plural(project.environment_count),
                 notification_policy_label(project.notification_policy),
             )
         }
@@ -378,88 +575,180 @@ fn render_project<'a>(
     project: &'a MissionControlProject,
     environment_after: Option<&'a RadioId>,
     agent_after: Option<&'a RadioId>,
-    navigation: &[MissionControlNavigation<'a>],
+    agent_order_revision: Option<&Digest>,
+    view: &MissionControlView<'a>,
 ) -> Result<Vec<Value>, RadioError> {
-    let (environments, agents) = project_pages(project, environment_after, agent_after)?;
+    let (environments, agents, revision) = project_pages(
+        project,
+        environment_after,
+        agent_after,
+        agent_order_revision,
+    )?;
     let mut blocks = mission_control_header(snapshot);
-    blocks.push(json!({
-        "type": "header",
-        "text": {"type": "plain_text", "text": bounded_text(&project.display_name, 150)}
-    }));
+    blocks.push(primary_navigation(view.navigation, &view.intent)?);
+    blocks.push(json!({"type": "header", "text": {"type": "plain_text", "text": bounded_text(&project.display_name, 150)}}));
     blocks.push(project_summary(snapshot, project, &environments));
     push_environment_actions(
         &mut blocks,
         snapshot.runtime_controller_available,
         &environments.items,
     );
-    blocks.push(json!({
-        "type": "context",
-        "elements": [{
-            "type": "mrkdwn",
-            "text": page_label("Agents", agents.start, agents.items.len(), agents.total)
-        }]
-    }));
-
-    let mut navigation_actions = vec![navigation_button(
-        "All projects",
-        navigation_value(navigation, MissionControlNavigationIntent::Overview)?,
-    )];
     for (label, cursor) in [
         ("Previous environments", environments.previous_after),
         ("Next environments", environments.next_after.map(Some)),
     ] {
         if let Some(environment_after) = cursor {
-            navigation_actions.push(navigation_button(
-                label,
-                navigation_value(
-                    navigation,
-                    MissionControlNavigationIntent::Project {
-                        project_id: &project.project_id,
-                        environment_after,
-                        agent_after,
-                    },
-                )?,
-            ));
+            blocks.push(
+                json!({"type": "actions", "elements": [navigation_button(label, navigation_value(
+                view.navigation, MissionControlNavigationIntent::Project {
+                    project_id: &project.project_id, environment_after, agent_after,
+                    agent_order_revision: agent_after.map(|_| revision.clone()),
+                },
+            )?)]}),
+            );
         }
+    }
+    blocks.push(
+        json!({"type": "context", "elements": [{"type": "plain_text", "text":
+            page_label("Tasks", agents.start, agents.items.len(), agents.total)
+        }]}),
+    );
+    for agent in agents.items {
+        push_task_row(&mut blocks, project, agent, view)?;
     }
     for (label, cursor) in [
-        ("Previous agents", agents.previous_after),
-        ("Next agents", agents.next_after.map(Some)),
+        ("Previous tasks", agents.previous_after),
+        ("Next tasks", agents.next_after.map(Some)),
     ] {
         if let Some(agent_after) = cursor {
-            navigation_actions.push(navigation_button(
-                label,
-                navigation_value(
-                    navigation,
-                    MissionControlNavigationIntent::Project {
-                        project_id: &project.project_id,
-                        environment_after,
-                        agent_after,
-                    },
-                )?,
-            ));
+            blocks.push(
+                json!({"type": "actions", "elements": [navigation_button(label, navigation_value(
+                view.navigation, MissionControlNavigationIntent::Project {
+                    project_id: &project.project_id, environment_after, agent_after,
+                    agent_order_revision: agent_after.map(|_| revision.clone()),
+                },
+            )?)]}),
+            );
         }
-    }
-    blocks.extend(
-        navigation_actions
-            .into_iter()
-            .map(|element| json!({"type": "actions", "elements": [element]})),
-    );
-
-    for agent in agents.items {
-        let intent = MissionControlNavigationIntent::Thread {
-            project_id: &project.project_id,
-            codex_thread_id: &agent.codex_thread_id,
-        };
-        push_agent_card(
-            &mut blocks,
-            agent,
-            Some(navigation_value(navigation, intent)?),
-        );
     }
     Ok(blocks)
 }
 
+fn push_task_row(
+    blocks: &mut Vec<Value>,
+    project: &MissionControlProject,
+    agent: &MissionControlAgent,
+    view: &MissionControlView<'_>,
+) -> Result<(), RadioError> {
+    let title = agent
+        .objective
+        .as_deref()
+        .or(agent.title.as_deref())
+        .unwrap_or("Untitled task");
+    let update = match agent.attention {
+        MissionControlAttention::Approval
+        | MissionControlAttention::Question
+        | MissionControlAttention::Blocked => agent
+            .blocker
+            .as_deref()
+            .or(agent.current_step.as_deref())
+            .or(agent.latest.as_deref()),
+        MissionControlAttention::None
+            if matches!(
+                agent.state,
+                MissionControlAgentState::Failed | MissionControlAgentState::Unavailable
+            ) =>
+        {
+            agent.blocker.as_deref().or(agent.latest.as_deref())
+        }
+        MissionControlAttention::None if agent.state == MissionControlAgentState::Working => {
+            agent.current_step.as_deref().or(agent.latest.as_deref())
+        }
+        MissionControlAttention::None => agent.latest.as_deref().or(agent.current_step.as_deref()),
+    };
+    let mut text = format!(
+        "*{}*\n{} · {}\n*{}* · {}",
+        bounded_text(&escape_slack_text(title), 180),
+        bounded_text(&escape_slack_text(&project.display_name), 80),
+        compact_environment_label(project, agent),
+        task_state_label(agent),
+        activity_age(agent.updated_at.as_ref(), view.observed_at),
+    );
+    if let Some(update) = update {
+        text.push('\n');
+        text.push_str(&bounded_text(&escape_slack_text(update), 240));
+    }
+    let intent = MissionControlNavigationIntent::Thread {
+        project_id: &project.project_id,
+        codex_thread_id: &agent.codex_thread_id,
+    };
+    let mut links = view.task_links.iter().filter(|link| {
+        link.project_id == &project.project_id && link.codex_thread_id == &agent.codex_thread_id
+    });
+    let link = links.next();
+    if links.next().is_some() {
+        return Err(malformed_home());
+    }
+    let value = navigation_value(view.navigation, intent)?;
+    let mut open = navigation_button(
+        if link.is_some() {
+            "Open task"
+        } else {
+            "Details"
+        },
+        value,
+    );
+    if let Some(link) = link {
+        open["url"] = json!(link.url);
+    } else {
+        text.push_str("\nConversation link unavailable; open Details to retry.");
+    }
+    blocks.push(
+        json!({"type": "section", "text": {"type": "mrkdwn", "text": text}, "accessory": open}),
+    );
+    if link.is_some() {
+        blocks.push(json!({"type": "actions", "elements": [navigation_button("Details", value)]}));
+    }
+    Ok(())
+}
+
+fn compact_environment_label(
+    project: &MissionControlProject,
+    agent: &MissionControlAgent,
+) -> String {
+    let mut matches = project
+        .environments
+        .iter()
+        .filter(|environment| environment.environment_id == agent.environment_id);
+    if matches
+        .next()
+        .is_some_and(|environment| environment.is_default)
+        && matches.next().is_none()
+    {
+        "Default environment".to_owned()
+    } else {
+        bounded_text(agent.environment_id.as_str(), 80)
+    }
+}
+
+fn activity_age(updated_at: Option<&RadioTimestamp>, observed_at: &RadioTimestamp) -> String {
+    let Some(updated_at) = updated_at else {
+        return "Activity time unavailable".to_owned();
+    };
+    let seconds = observed_at.instant().as_second() - updated_at.instant().as_second();
+    if seconds < 0 {
+        return "Activity time ahead of this view".to_owned();
+    }
+    if seconds < 60 {
+        "Just now".to_owned()
+    } else if seconds < 3600 {
+        format!("{}m ago", seconds / 60)
+    } else if seconds < 86400 {
+        format!("{}h ago", seconds / 3600)
+    } else {
+        format!("{}d ago", seconds / 86400)
+    }
+}
 fn render_thread<'a>(
     snapshot: &MissionControlSnapshot,
     project: &'a MissionControlProject,
@@ -469,6 +758,13 @@ fn render_thread<'a>(
 ) -> Result<Vec<Value>, RadioError> {
     let agent = exact_agent(project, codex_thread_id)?;
     let mut blocks = mission_control_header(snapshot);
+    blocks.push(primary_navigation(
+        navigation,
+        &MissionControlNavigationIntent::Thread {
+            project_id: &project.project_id,
+            codex_thread_id,
+        },
+    )?);
     blocks.push(json!({
         "type": "header",
         "text": {"type": "plain_text", "text": bounded_text(&project.display_name, 150)}
@@ -483,12 +779,13 @@ fn render_thread<'a>(
                         project_id: &project.project_id,
                         environment_after: None,
                         agent_after: None,
+                        agent_order_revision: None,
                     },
                 )?,
             ),
             navigation_button(
-                "All projects",
-                navigation_value(navigation, MissionControlNavigationIntent::Overview)?,
+                "Projects",
+                navigation_value(navigation, MissionControlNavigationIntent::Projects)?,
             ),
         ]
         .into_iter()
@@ -497,7 +794,7 @@ fn render_thread<'a>(
     push_agent_card(&mut blocks, agent, None);
     if let Some(url) = conversation_url {
         let mut open = navigation_button(
-            "Open conversation",
+            "Open task",
             navigation_value(
                 navigation,
                 MissionControlNavigationIntent::Thread {
@@ -513,46 +810,36 @@ fn render_thread<'a>(
             "type": "context",
             "elements": [{
                 "type": "plain_text",
-                "text": "Conversation link unavailable. Reopen Details to try again.",
+                "text": "Conversation link unavailable. Retry to request a fresh link.",
             }],
+        }));
+        blocks.push(json!({
+            "type": "actions",
+            "elements": [navigation_button(
+                "Retry conversation link",
+                navigation_value(navigation, MissionControlNavigationIntent::Thread {
+                    project_id: &project.project_id,
+                    codex_thread_id,
+                })?,
+            )],
         }));
     }
     Ok(blocks)
 }
 
 fn mission_control_header(snapshot: &MissionControlSnapshot) -> Vec<Value> {
-    let environment_count = snapshot
-        .projects
-        .iter()
-        .map(|project| project.environment_count)
-        .sum::<usize>();
-    let thread_count = snapshot
-        .projects
-        .iter()
-        .map(|project| project.threads.total())
-        .sum::<usize>();
-    vec![
-        json!({
-            "type": "header",
-            "text": {"type": "plain_text", "text": "Spacesuit Mission Control"}
-        }),
-        json!({
-            "type": "section",
-            "text": {
-                "type": "mrkdwn",
-                "text": format!(
-                    "*Radio:* {}\n{} project{} · {} environment{} · {} thread{}",
-                    if snapshot.radio_enabled { "available" } else { "disabled" },
-                    snapshot.projects.len(),
-                    plural(snapshot.projects.len()),
-                    environment_count,
-                    plural(environment_count),
-                    thread_count,
-                    plural(thread_count),
-                )
-            }
-        }),
-    ]
+    let mut blocks = vec![json!({
+        "type": "header",
+        "text": {"type": "plain_text", "text": "Your work"}
+    })];
+    if !snapshot.radio_enabled {
+        blocks.push(
+            json!({"type": "context", "elements": [{"type": "plain_text",
+                "text": "Task updates are disabled. Open Projects for connection details.",
+            }]}),
+        );
+    }
+    blocks
 }
 
 fn project_summary(
@@ -597,13 +884,14 @@ fn project_summary(
     let last_update = project
         .last_update
         .as_ref()
-        .map_or("No thread activity", RadioTimestamp::as_str);
+        .map_or("No task activity", RadioTimestamp::as_str);
     json!({
         "type": "section",
         "text": {
             "type": "mrkdwn",
             "text": format!(
-                "{} environment{} · Radio sessions: {}\n{}\nRuntime Controller: {} · {} registered environment{}\nThreads: {} working · {} idle · {} waiting · {} failed · {} completed · {} unavailable\nNotifications: {}\nUpdated: {}",
+                "Project: `{}`\n{} environment{} · Radio sessions: {}\n{}\nRuntime Controller: {} · {} registered environment{}\nTasks: {} working · {} idle · {} waiting · {} failed · {} goals complete · {} replies ready · {} unavailable\nNotifications: {}\nUpdated: {}",
+                project.project_id,
                 project.environment_count,
                 plural(project.environment_count),
                 session_status,
@@ -616,6 +904,7 @@ fn project_summary(
                 project.threads.waiting,
                 project.threads.failed,
                 project.threads.completed,
+                project.threads.reply_ready,
                 project.threads.unavailable,
                 notification_policy_label(project.notification_policy),
                 last_update,
@@ -725,7 +1014,7 @@ fn push_agent_card(blocks: &mut Vec<Value>, agent: &MissionControlAgent, open: O
         actions.push(json!({
             "type": "button",
             "action_id": MISSION_CONTROL_INTERRUPT_ACTION_ID,
-            "text": {"type": "plain_text", "text": "Interrupt"},
+            "text": {"type": "plain_text", "text": "Stop current turn"},
             "style": "danger",
             "value": correlation.as_str()
         }));
@@ -742,7 +1031,7 @@ fn push_agent_card(blocks: &mut Vec<Value>, agent: &MissionControlAgent, open: O
         "placeholder": {"type": "plain_text", "text": "More"},
         "options": [
             {
-                "text": {"type": "plain_text", "text": "Fork thread"},
+                "text": {"type": "plain_text", "text": "Fork task"},
                 "value": format!("{MISSION_CONTROL_MORE_FORK}|{}", agent.fork_correlation)
             },
             {
@@ -750,7 +1039,7 @@ fn push_agent_card(blocks: &mut Vec<Value>, agent: &MissionControlAgent, open: O
                 "value": format!("{MISSION_CONTROL_MORE_MODELS}|{}", agent.models_correlation)
             },
             {
-                "text": {"type": "plain_text", "text": "Archive thread"},
+                "text": {"type": "plain_text", "text": "Archive task"},
                 "value": format!("{MISSION_CONTROL_MORE_ARCHIVE}|{}", agent.archive_correlation)
             }
         ]
@@ -841,13 +1130,33 @@ fn project_pages<'a>(
     project: &'a MissionControlProject,
     environment_after: Option<&RadioId>,
     agent_after: Option<&RadioId>,
+    agent_order_revision: Option<&Digest>,
 ) -> Result<
     (
         KeysetPage<'a, MissionControlEnvironment>,
         KeysetPage<'a, MissionControlAgent>,
+        Digest,
     ),
     RadioError,
 > {
+    let mut tasks = project
+        .agents
+        .iter()
+        .map(|agent| (project, agent))
+        .collect::<Vec<_>>();
+    sort_tasks(&mut tasks)?;
+    let revision = task_order_revision(&tasks)?;
+    if agent_after.is_some() != agent_order_revision.is_some()
+        || agent_order_revision.is_some_and(|expected| expected != &revision)
+    {
+        return Err(stale_page());
+    }
+    let agents = ordered_page(
+        tasks.iter().map(|(_, agent)| *agent).collect(),
+        agent_after,
+        MAX_VISIBLE_AGENTS,
+        |agent| &agent.codex_thread_id,
+    )?;
     Ok((
         keyset_page(
             project.environments.iter().collect(),
@@ -855,15 +1164,187 @@ fn project_pages<'a>(
             MAX_VISIBLE_ENVIRONMENTS_PER_PROJECT,
             |environment| &environment.environment_id,
         )?,
-        keyset_page(
-            project.agents.iter().collect(),
-            agent_after,
-            MAX_VISIBLE_AGENTS,
-            |agent| &agent.codex_thread_id,
-        )?,
+        agents,
+        revision,
     ))
 }
 
+struct TaskPage<'a> {
+    items: Vec<(&'a MissionControlProject, &'a MissionControlAgent)>,
+    start: usize,
+    total: usize,
+    previous_after: Option<Option<MissionControlTaskCursor>>,
+    next_after: Option<MissionControlTaskCursor>,
+}
+
+fn task_view_cursor<'a>(
+    intent: &'a MissionControlNavigationIntent<'_>,
+) -> (bool, Option<&'a MissionControlTaskCursor>) {
+    match intent {
+        MissionControlNavigationIntent::NeedsYou { after } => (true, after.as_ref()),
+        MissionControlNavigationIntent::AllWork { after } => (false, after.as_ref()),
+        _ => (true, None),
+    }
+}
+
+fn task_page<'a>(
+    snapshot: &'a MissionControlSnapshot,
+    needs_you: bool,
+    after: Option<&MissionControlTaskCursor>,
+) -> Result<TaskPage<'a>, RadioError> {
+    let mut items = sorted_projects(snapshot)?
+        .into_iter()
+        .flat_map(|project| {
+            project
+                .agents
+                .iter()
+                .filter(move |agent| !needs_you || task_priority(agent) == 0)
+                .map(move |agent| (project, agent))
+        })
+        .collect::<Vec<_>>();
+    sort_tasks(&mut items)?;
+    let revision = task_order_revision(&items)?;
+    let start = if let Some(after) = after {
+        if after.order_revision != revision {
+            return Err(stale_page());
+        }
+        items
+            .iter()
+            .position(|(project, agent)| {
+                project.project_id == after.project_id && agent.codex_thread_id == after.after
+            })
+            .map(|index| index + 1)
+            .ok_or_else(stale_page)?
+    } else {
+        0
+    };
+    let total = items.len();
+    let end = start.saturating_add(MAX_VISIBLE_AGENTS).min(total);
+    let cursor = |index: usize| MissionControlTaskCursor {
+        project_id: items[index].0.project_id.clone(),
+        after: items[index].1.codex_thread_id.clone(),
+        order_revision: revision.clone(),
+    };
+    let previous_after = (start > 0).then(|| {
+        start
+            .saturating_sub(MAX_VISIBLE_AGENTS)
+            .checked_sub(1)
+            .map(cursor)
+    });
+    let next_after = (end < total).then(|| cursor(end - 1));
+    Ok(TaskPage {
+        items: items[start..end].to_vec(),
+        start,
+        total,
+        previous_after,
+        next_after,
+    })
+}
+
+fn task_priority(agent: &MissionControlAgent) -> u8 {
+    if agent.attention != MissionControlAttention::None
+        || matches!(
+            agent.state,
+            MissionControlAgentState::Failed | MissionControlAgentState::Unavailable
+        )
+    {
+        0
+    } else if agent.state == MissionControlAgentState::Working {
+        1
+    } else {
+        2
+    }
+}
+
+fn sort_tasks(
+    items: &mut [(&MissionControlProject, &MissionControlAgent)],
+) -> Result<(), RadioError> {
+    let mut identities = std::collections::BTreeSet::new();
+    if items.iter().any(|(project, agent)| {
+        !identities.insert((project.project_id.as_str(), agent.codex_thread_id.as_str()))
+    }) {
+        return Err(malformed_home());
+    }
+    items.sort_by(|(left_project, left), (right_project, right)| {
+        task_priority(left)
+            .cmp(&task_priority(right))
+            .then_with(|| {
+                right
+                    .updated_at
+                    .as_ref()
+                    .map(RadioTimestamp::instant)
+                    .cmp(&left.updated_at.as_ref().map(RadioTimestamp::instant))
+            })
+            .then_with(|| {
+                left_project
+                    .project_id
+                    .as_str()
+                    .cmp(right_project.project_id.as_str())
+            })
+            .then_with(|| {
+                left.codex_thread_id
+                    .as_str()
+                    .cmp(right.codex_thread_id.as_str())
+            })
+    });
+    Ok(())
+}
+
+fn task_order_revision(
+    items: &[(&MissionControlProject, &MissionControlAgent)],
+) -> Result<Digest, RadioError> {
+    let keys = items
+        .iter()
+        .map(|(project, agent)| {
+            json!([
+                task_priority(agent),
+                agent.updated_at.as_ref().map(|at| at.instant().to_string()),
+                project.project_id,
+                agent.environment_id,
+                agent.codex_thread_id,
+            ])
+        })
+        .collect::<Vec<_>>();
+    Digest::of_json(&json!(keys)).map_err(|_| malformed_home())
+}
+
+fn ordered_page<'a, T>(
+    items: Vec<&'a T>,
+    after: Option<&RadioId>,
+    size: usize,
+    key: impl Copy + Fn(&T) -> &RadioId,
+) -> Result<KeysetPage<'a, T>, RadioError> {
+    let start = after.map_or(Ok(0), |after| {
+        items
+            .iter()
+            .position(|item| key(item) == after)
+            .map(|index| index + 1)
+            .ok_or_else(stale_page)
+    })?;
+    let end = start.saturating_add(size).min(items.len());
+    let previous_after = (start > 0).then(|| {
+        start
+            .saturating_sub(size)
+            .checked_sub(1)
+            .map(|index| key(items[index]))
+    });
+    let next_after = (end < items.len()).then(|| key(items[end - 1]));
+    Ok(KeysetPage {
+        total: items.len(),
+        items: items[start..end].to_vec(),
+        start,
+        previous_after,
+        next_after,
+    })
+}
+
+fn stale_page() -> RadioError {
+    RadioError::new(
+        RadioErrorCode::ProviderInteraction,
+        false,
+        "Task order changed or this page is no longer available. Reopen Needs you, All work, or the project to refresh.",
+    )
+}
 fn keyset_page<'a, T>(
     mut items: Vec<&'a T>,
     after: Option<&RadioId>,
@@ -990,8 +1471,8 @@ fn render_agent_task_report(agent: &MissionControlAgent) -> String {
     }
     lines.push(format!(
         "Environment: `{}` · {} · {}",
-        bounded_text(agent.environment_id.as_str(), MAX_TASK_REPORT_ID_CHARACTERS),
-        agent_state_label(agent.state),
+        agent.environment_id,
+        task_state_label(agent),
         if agent.shared_environment {
             "shared workspace"
         } else {
@@ -1026,10 +1507,7 @@ fn render_agent_task_report(agent: &MissionControlAgent) -> String {
         ));
     }
     if let Some(updated_at) = agent.updated_at.as_ref() {
-        runtime.push(format!(
-            "updated {}",
-            bounded_text(updated_at.as_str(), MAX_TASK_REPORT_VALUE_CHARACTERS)
-        ));
+        runtime.push(format!("updated {}", updated_at.instant()));
     }
     if !runtime.is_empty() {
         lines.push(runtime.join(" · "));
@@ -1041,12 +1519,22 @@ fn render_agent_task_report(agent: &MissionControlAgent) -> String {
 
 const fn agent_state_label(state: MissionControlAgentState) -> &'static str {
     match state {
-        MissionControlAgentState::Working => "working",
-        MissionControlAgentState::Idle => "idle",
-        MissionControlAgentState::Waiting => "waiting",
-        MissionControlAgentState::Failed => "failed",
-        MissionControlAgentState::Completed => "completed",
-        MissionControlAgentState::Unavailable => "unavailable",
+        MissionControlAgentState::Working => "Working",
+        MissionControlAgentState::Idle => "Idle",
+        MissionControlAgentState::Waiting => "Waiting",
+        MissionControlAgentState::Failed => "Failed",
+        MissionControlAgentState::Completed => "Goal complete",
+        MissionControlAgentState::ReplyReady => "Reply ready",
+        MissionControlAgentState::Unavailable => "Unavailable",
+    }
+}
+
+const fn task_state_label(agent: &MissionControlAgent) -> &'static str {
+    match agent.attention {
+        MissionControlAttention::Approval => "Approval needed",
+        MissionControlAttention::Question => "Answer needed",
+        MissionControlAttention::Blocked => "Blocked",
+        MissionControlAttention::None => agent_state_label(agent.state),
     }
 }
 
@@ -1072,98 +1560,11 @@ fn malformed_home() -> RadioError {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use std::collections::BTreeSet;
 
-    use super::{
-        MAX_HOME_BLOCKS, MAX_TASK_REPORT_CHARACTERS, MissionControlAgent, MissionControlAgentState,
-        MissionControlEnvironment, MissionControlEnvironmentState, MissionControlNavigation,
-        MissionControlNavigationIntent, MissionControlProject, MissionControlSnapshot,
-        MissionControlThreadCounts, MissionControlView, mission_control_navigation_intents,
-        mission_control_revision, render_slack_app_home,
-    };
-    use crate::{
-        OpaqueRef, ProjectNotificationPolicy, RadioId,
-        slack::{
-            MISSION_CONTROL_ENVIRONMENT_ACTION_ID, MISSION_CONTROL_INTERRUPT_ACTION_ID,
-            MISSION_CONTROL_LIFECYCLE_ACTION_ID, MISSION_CONTROL_MORE_ACTION_ID,
-            MISSION_CONTROL_NAVIGATION_ACTION_ID, MISSION_CONTROL_STATUS_ACTION_ID,
-            MISSION_CONTROL_STEER_ACTION_ID,
-        },
-    };
-    use serde_json::Value;
-
-    // Keep this alias local to make the assertion read like the Slack limit it protects.
-    const MAX_SLACK_BLOCK_TEXT_CHARACTERS: usize = super::MAX_BLOCK_TEXT_CHARACTERS;
-
-    fn strings(value: &Value, output: &mut Vec<String>) {
-        match value {
-            Value::String(value) => output.push(value.clone()),
-            Value::Array(values) => values.iter().for_each(|value| strings(value, output)),
-            Value::Object(values) => values.values().for_each(|value| strings(value, output)),
-            Value::Null | Value::Bool(_) | Value::Number(_) => {}
-        }
-    }
-
-    fn has_action(view: &Value, action_id: &str) -> bool {
-        view["blocks"].as_array().is_some_and(|blocks| {
-            blocks.iter().any(|block| {
-                block["elements"].as_array().is_some_and(|elements| {
-                    elements
-                        .iter()
-                        .any(|element| element["action_id"] == action_id)
-                })
-            })
-        })
-    }
-
-    fn assert_unique_action_ids_per_block(view: &Value) {
-        for block in view["blocks"].as_array().unwrap() {
-            let Some(elements) = block["elements"].as_array() else {
-                continue;
-            };
-            let mut action_ids = BTreeSet::new();
-            for action_id in elements
-                .iter()
-                .filter_map(|element| element["action_id"].as_str())
-            {
-                assert!(
-                    action_ids.insert(action_id),
-                    "duplicate action_id {action_id:?} in one Slack block"
-                );
-            }
-        }
-    }
-
-    fn render_view(
-        snapshot: &MissionControlSnapshot,
-        intent: MissionControlNavigationIntent<'_>,
-    ) -> Value {
-        render_view_with_conversation(snapshot, intent, None)
-    }
-
-    fn render_view_with_conversation(
-        snapshot: &MissionControlSnapshot,
-        intent: MissionControlNavigationIntent<'_>,
-        conversation_url: Option<&str>,
-    ) -> Value {
-        let intents = mission_control_navigation_intents(snapshot, intent).unwrap();
-        let navigation = intents
-            .iter()
-            .enumerate()
-            .map(|(index, intent)| MissionControlNavigation {
-                intent: *intent,
-                opaque_value: RadioId::new(format!("navigation-{index}")).unwrap(),
-            })
-            .collect::<Vec<_>>();
-        render_slack_app_home(
-            snapshot,
-            MissionControlView {
-                intent,
-                navigation: &navigation,
-                conversation_url,
-            },
-        )
-        .unwrap()
+    fn timestamp(value: &str) -> RadioTimestamp {
+        RadioTimestamp::new(value).unwrap()
     }
 
     fn sample_agent(index: usize) -> MissionControlAgent {
@@ -1177,8 +1578,9 @@ mod tests {
             environment_id: RadioId::new("environment-000").unwrap(),
             codex_thread_id: RadioId::new(format!("thread-{index:03}")).unwrap(),
             shared_environment: false,
-            title: Some(format!("Agent {index:03}")),
+            title: Some(format!("Task {index:03}")),
             state: MissionControlAgentState::Idle,
+            attention: MissionControlAttention::None,
             objective: Some(format!("Objective {index:03}")),
             current_step: Some(format!("Current {index:03}")),
             blocker: None,
@@ -1200,10 +1602,10 @@ mod tests {
             display_name: format!("Project {index:03}"),
             environment_count,
             environments: (0..environment_count)
-                .map(|environment| MissionControlEnvironment {
-                    environment_id: RadioId::new(format!("environment-{environment:03}")).unwrap(),
+                .map(|index| MissionControlEnvironment {
+                    environment_id: RadioId::new(format!("environment-{index:03}")).unwrap(),
                     state: MissionControlEnvironmentState::Available,
-                    is_default: environment == 0,
+                    is_default: index == 0,
                     chooser_correlation: None,
                     lifecycle_registered: false,
                     stop_correlation: None,
@@ -1221,752 +1623,716 @@ mod tests {
         }
     }
 
-    #[test]
-    fn app_home_is_mobile_bounded_and_contains_only_facts() {
-        let mut project = MissionControlProject {
-            project_id: RadioId::new("project-spacesuit").unwrap(),
-            display_name: "Spacesuit".to_owned(),
-            environment_count: 2,
-            environments: vec![
-                MissionControlEnvironment {
-                    environment_id: RadioId::new("environment-primary").unwrap(),
-                    state: MissionControlEnvironmentState::Available,
-                    is_default: true,
-                    chooser_correlation: Some(RadioId::new("environment-choice-primary").unwrap()),
-                    lifecycle_registered: true,
-                    stop_correlation: Some(RadioId::new("lifecycle-stop-primary").unwrap()),
-                    restart_correlation: Some(RadioId::new("lifecycle-restart-primary").unwrap()),
-                },
-                MissionControlEnvironment {
-                    environment_id: RadioId::new("environment-review").unwrap(),
-                    state: MissionControlEnvironmentState::Stopped,
-                    is_default: false,
-                    chooser_correlation: None,
-                    lifecycle_registered: true,
-                    stop_correlation: None,
-                    restart_correlation: Some(RadioId::new("lifecycle-restart-review").unwrap()),
-                },
-            ],
-            last_update: Some(crate::RadioTimestamp::new("2026-08-30T01:02:03Z").unwrap()),
-            live_session_count: 1,
-            notification_policy: ProjectNotificationPolicy::NeedsAttention,
-            threads: MissionControlThreadCounts {
-                working: 1,
-                idle: 2,
-                waiting: 1,
-                failed: 1,
-                completed: 1,
-                unavailable: 4,
-            },
-            agents: vec![MissionControlAgent {
-                status_correlation: RadioId::new("mcc.status-token").unwrap(),
-                fork_correlation: RadioId::new("mcc.fork-token").unwrap(),
-                models_correlation: RadioId::new("mcc.models-token").unwrap(),
-                archive_correlation: RadioId::new("mcc.archive-token").unwrap(),
-                steer_interaction_correlation_ref: Some(
-                    OpaqueRef::new("steer-control-correlation-1").unwrap(),
-                ),
-                interrupt_interaction_correlation_ref: Some(
-                    OpaqueRef::new("interrupt-control-correlation-1").unwrap(),
-                ),
-                environment_id: RadioId::new("environment-primary").unwrap(),
-                codex_thread_id: RadioId::new("thread-1").unwrap(),
-                shared_environment: true,
-                title: Some("Fix <unsafe> & ship".to_owned()),
-                state: MissionControlAgentState::Working,
-                objective: Some("Finish the bounded control plane".to_owned()),
-                current_step: Some("Run Windows qualification".to_owned()),
-                blocker: None,
-                latest: Some("Docker controller is healthy".to_owned()),
-                next_step: Some("Verify restart recovery".to_owned()),
-                model: Some("gpt-5.6-sol".to_owned()),
-                effort: Some("high".to_owned()),
-                updated_at: Some(crate::RadioTimestamp::new("2026-08-30T01:02:03Z").unwrap()),
-            }],
-        };
-        let snapshot = MissionControlSnapshot {
+    fn snapshot(projects: Vec<MissionControlProject>) -> MissionControlSnapshot {
+        MissionControlSnapshot {
             radio_enabled: true,
             runtime_controller_available: true,
-            projects: vec![project.clone()],
-        };
-        let revision = mission_control_revision(&snapshot).unwrap();
-        let mut derived_controls_changed = snapshot.clone();
-        derived_controls_changed.projects[0].agents[0].status_correlation =
-            RadioId::new("new-derived-control").unwrap();
-        assert_eq!(
-            revision,
-            mission_control_revision(&derived_controls_changed).unwrap()
-        );
-        let mut authoritative_state_changed = snapshot.clone();
-        authoritative_state_changed.projects[0].agents[0].state = MissionControlAgentState::Idle;
-        assert_ne!(
-            revision,
-            mission_control_revision(&authoritative_state_changed).unwrap()
-        );
-        let view = render_view(
-            &snapshot,
-            MissionControlNavigationIntent::Project {
-                project_id: &snapshot.projects[0].project_id,
-                environment_after: None,
-                agent_after: None,
+            projects,
+        }
+    }
+
+    fn render_view(
+        snapshot: &MissionControlSnapshot,
+        intent: MissionControlNavigationIntent<'_>,
+    ) -> Value {
+        render_with_links(snapshot, intent, &[], None)
+    }
+
+    fn render_with_links(
+        snapshot: &MissionControlSnapshot,
+        intent: MissionControlNavigationIntent<'_>,
+        links: &[MissionControlTaskLink<'_>],
+        conversation_url: Option<&str>,
+    ) -> Value {
+        let navigation = mission_control_navigation_intents(snapshot, intent.clone())
+            .unwrap()
+            .into_iter()
+            .enumerate()
+            .map(|(index, intent)| MissionControlNavigation {
+                intent,
+                opaque_value: RadioId::new(format!("navigation-{index}")).unwrap(),
+            })
+            .collect::<Vec<_>>();
+        let observed_at = timestamp("2026-09-05T12:00:00Z");
+        let view = render_slack_app_home(
+            snapshot,
+            MissionControlView {
+                intent,
+                navigation: &navigation,
+                conversation_url,
+                observed_at: &observed_at,
+                task_links: links,
             },
-        );
-        let blocks = view["blocks"].as_array().unwrap();
-        assert!(blocks.len() <= MAX_HOME_BLOCKS);
-        let mut rendered = Vec::new();
-        strings(&view, &mut rendered);
-        assert!(
-            rendered
-                .iter()
-                .all(|value| value.chars().count() <= MAX_SLACK_BLOCK_TEXT_CHARACTERS)
-        );
-        let text = rendered.join("\n");
-        assert!(text.contains("1 project · 2 environments · 10 threads"));
-        assert!(text.contains("Spacesuit"));
-        assert!(text.contains("`environment-primary` · available · default"));
-        assert!(text.contains("`environment-review` · stopped"));
-        assert!(text.contains("Runtime Controller: available · 2 registered environments"));
-        assert!(text.contains("Fix &lt;unsafe&gt; &amp; ship"));
-        assert!(text.contains("Objective: Finish the bounded control plane"));
-        assert!(text.contains("Current: Run Windows qualification"));
-        assert!(text.contains("Next: Verify restart recovery"));
-        assert!(!text.contains("Blocker:"));
-        assert!(!text.contains("None reported"));
-        assert!(!text.contains("sha256:"));
-        assert!(!text.contains("app-server"));
-        assert!(!text.contains("thread-1"));
-        assert!(!text.contains("diff"));
-        assert!(text.contains("Environment: `environment-primary` · working · shared workspace"));
-        let environment_action = blocks
-            .iter()
-            .find(|block| {
-                block["type"] == "actions"
-                    && block["elements"][0]["action_id"] == MISSION_CONTROL_ENVIRONMENT_ACTION_ID
-            })
-            .unwrap();
-        let environment_options = environment_action["elements"][0]["options"]
-            .as_array()
-            .unwrap();
-        assert_eq!(environment_options.len(), 1);
-        assert_eq!(
-            environment_options[0]["text"]["text"],
-            "environment-primary"
-        );
-        assert_eq!(
-            environment_options[0]["value"],
-            "environment-choice-primary"
-        );
-        let lifecycle_action = blocks
-            .iter()
-            .find_map(|block| {
-                block["elements"].as_array().and_then(|elements| {
-                    elements
-                        .iter()
-                        .find(|element| element["action_id"] == MISSION_CONTROL_LIFECYCLE_ACTION_ID)
-                })
-            })
-            .unwrap();
-        let lifecycle_values = lifecycle_action["options"]
+        )
+        .unwrap();
+        validate_slack_app_home(&view).unwrap();
+        for block in view["blocks"].as_array().unwrap() {
+            let mut ids = BTreeSet::new();
+            for action in block["elements"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(block.get("accessory"))
+            {
+                if let Some(id) = action["action_id"].as_str() {
+                    assert!(ids.insert(id), "duplicate action id {id}");
+                }
+            }
+        }
+        view
+    }
+
+    fn text(view: &Value) -> String {
+        fn visit(value: &Value, result: &mut Vec<String>) {
+            match value {
+                Value::String(value) => result.push(value.clone()),
+                Value::Array(values) => values.iter().for_each(|value| visit(value, result)),
+                Value::Object(values) => values.values().for_each(|value| visit(value, result)),
+                _ => {}
+            }
+        }
+        let mut result = Vec::new();
+        visit(view, &mut result);
+        result.join("\n")
+    }
+
+    fn actions(view: &Value) -> Vec<&Value> {
+        view["blocks"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|option| option["value"].as_str().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            lifecycle_values,
-            vec![
-                "stop|lifecycle-stop-primary",
-                "restart|lifecycle-restart-primary",
-                "restart|lifecycle-restart-review",
-            ]
-        );
-        let agent_actions = blocks
-            .iter()
-            .find(|block| {
-                block["type"] == "actions"
-                    && block["elements"].as_array().is_some_and(|elements| {
-                        elements
-                            .iter()
-                            .any(|element| element["action_id"] == MISSION_CONTROL_STATUS_ACTION_ID)
-                    })
-            })
-            .unwrap();
-        let action_ids = agent_actions["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|element| element["action_id"].as_str().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            action_ids,
-            vec![
-                MISSION_CONTROL_NAVIGATION_ACTION_ID,
-                MISSION_CONTROL_STEER_ACTION_ID,
-                MISSION_CONTROL_INTERRUPT_ACTION_ID,
-                MISSION_CONTROL_STATUS_ACTION_ID,
-                MISSION_CONTROL_MORE_ACTION_ID,
-            ]
-        );
-        assert_eq!(
-            agent_actions["elements"][1]["value"],
-            "steer-control-correlation-1"
-        );
-        assert_eq!(
-            agent_actions["elements"][2]["value"],
-            "interrupt-control-correlation-1"
-        );
-        assert_eq!(agent_actions["elements"][3]["value"], "mcc.status-token");
-        let rendered_values = agent_actions["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|element| {
-                element["options"]
+            .flat_map(|block| {
+                block["elements"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(|option| option["value"].as_str())
-                    .chain(element["value"].as_str())
+                    .chain(block.get("accessory"))
             })
-            .collect::<Vec<_>>();
-        assert!(
-            rendered_values
-                .iter()
-                .all(|value| !value.contains("attachment-1"))
-        );
+            .filter(|value| value.get("action_id").is_some())
+            .collect()
+    }
 
-        let mut no_active_controls = project.clone();
-        no_active_controls.agents[0].steer_interaction_correlation_ref = None;
-        no_active_controls.agents[0].interrupt_interaction_correlation_ref = None;
-        let idle_snapshot = MissionControlSnapshot {
-            radio_enabled: true,
-            runtime_controller_available: true,
-            projects: vec![no_active_controls],
-        };
-        let idle_view = render_view(
-            &idle_snapshot,
-            MissionControlNavigationIntent::Project {
-                project_id: &idle_snapshot.projects[0].project_id,
-                environment_after: None,
-                agent_after: None,
-            },
-        );
-        let idle_actions = idle_view["blocks"]
-            .as_array()
-            .unwrap()
+    fn has_action(view: &Value, action_id: &str) -> bool {
+        actions(view)
             .iter()
-            .find(|block| {
-                block["type"] == "actions"
-                    && block["elements"].as_array().is_some_and(|elements| {
-                        elements
-                            .iter()
-                            .any(|element| element["action_id"] == MISSION_CONTROL_STATUS_ACTION_ID)
-                    })
-            })
-            .unwrap();
+            .any(|value| value["action_id"] == action_id)
+    }
+
+    #[test]
+    fn initial_needs_you_uses_authoritative_attention_independent_of_notifications() {
+        let mut project = sample_project(0, 1, 8);
+        project.notification_policy = ProjectNotificationPolicy::Off;
+        project.agents[0].state = MissionControlAgentState::Working;
+        project.agents[0].attention = MissionControlAttention::Question;
+        project.agents[0].blocker = Some("Choose the deployment target".into());
+        project.agents[1].state = MissionControlAgentState::Working;
+        project.agents[1].attention = MissionControlAttention::Approval;
+        project.agents[2].attention = MissionControlAttention::Blocked;
+        project.agents[3].state = MissionControlAgentState::Failed;
+        project.agents[4].state = MissionControlAgentState::Unavailable;
+        project.agents[5].state = MissionControlAgentState::Working;
+        project.agents[6].state = MissionControlAgentState::Waiting;
+        project.agents[7].state = MissionControlAgentState::ReplyReady;
+        let snapshot = snapshot(vec![project]);
+        let view = render_view(&snapshot, MissionControlNavigationIntent::Overview);
+        let rendered = text(&view);
+        for index in 0..5 {
+            assert!(rendered.contains(&format!("Objective {index:03}")));
+        }
+        for index in 5..8 {
+            assert!(!rendered.contains(&format!("Objective {index:03}")));
+        }
+        assert!(rendered.contains("Answer needed"));
+        assert!(rendered.contains("Choose the deployment target"));
+        assert!(rendered.contains("Approval needed"));
+        assert!(rendered.contains("Blocked"));
+        assert!(!rendered.contains("*Working*"));
+        assert!(rendered.contains("Needs you: 1-5 of 5"));
+        assert_eq!(view["blocks"][0]["text"]["text"], "Your work");
+        let tabs = &view["blocks"][1]["elements"];
+        assert_eq!(tabs[0]["text"]["text"], "Needs you");
+        assert_eq!(tabs[1]["text"]["text"], "All work");
+        assert_eq!(tabs[2]["text"]["text"], "Projects");
+        assert_eq!(tabs[0]["style"], "primary");
+        assert_eq!(
+            view["blocks"][2]["elements"][0]["text"],
+            "Needs you: 1-5 of 5"
+        );
         assert!(
-            idle_actions["elements"]
+            view["blocks"][3]["text"]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("*Objective 000*")
+        );
+    }
+
+    #[test]
+    fn all_work_orders_attention_then_working_then_recent_activity_and_immutable_ids() {
+        let mut a = sample_project(0, 1, 4);
+        let mut b = sample_project(1, 1, 4);
+        a.display_name = "Same name".into();
+        b.display_name = a.display_name.clone();
+        for project in [&mut a, &mut b] {
+            project.agents[0].updated_at = Some(timestamp("2026-09-05T10:00:00Z"));
+            project.agents[1].updated_at = Some(timestamp("2026-09-05T11:00:00+01:00"));
+            project.agents[2].state = MissionControlAgentState::Working;
+            project.agents[3].attention = MissionControlAttention::Question;
+        }
+        b.agents[0].updated_at = Some(timestamp("2026-09-05T11:00:00Z"));
+        let snapshot = snapshot(vec![b, a]);
+        let visible = visible_mission_control_tasks(
+            &snapshot,
+            &MissionControlNavigationIntent::AllWork { after: None },
+        )
+        .unwrap();
+        let identities = visible
+            .iter()
+            .map(|(p, a)| (p.project_id.as_str(), a.codex_thread_id.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            identities,
+            vec![
+                ("project-000", "thread-003"),
+                ("project-001", "thread-003"),
+                ("project-000", "thread-002"),
+                ("project-001", "thread-002"),
+                ("project-001", "thread-000"),
+                ("project-000", "thread-000"),
+                ("project-000", "thread-001"),
+                ("project-001", "thread-001"),
+            ]
+        );
+        let project = &snapshot.projects[1];
+        let (_, page, _) = project_pages(project, None, None, None).unwrap();
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|agent| agent.codex_thread_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["thread-003", "thread-002", "thread-000", "thread-001"]
+        );
+    }
+
+    #[test]
+    fn navigation_highlights_one_current_view_and_disabled_updates_are_explicit() {
+        let mut snapshot = snapshot(vec![sample_project(0, 1, 1)]);
+        let project = &snapshot.projects[0];
+        let views = [
+            (MissionControlNavigationIntent::Overview, "Needs you"),
+            (
+                MissionControlNavigationIntent::NeedsYou { after: None },
+                "Needs you",
+            ),
+            (
+                MissionControlNavigationIntent::AllWork { after: None },
+                "All work",
+            ),
+            (MissionControlNavigationIntent::Projects, "Projects"),
+            (project_intent(project), "Projects"),
+            (
+                MissionControlNavigationIntent::Thread {
+                    project_id: &project.project_id,
+                    codex_thread_id: &project.agents[0].codex_thread_id,
+                },
+                "All work",
+            ),
+        ];
+        for (intent, label) in views {
+            let view = render_view(&snapshot, intent);
+            let selected = view["blocks"][1]["elements"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|element| !matches!(
-                    element["action_id"].as_str(),
-                    Some(MISSION_CONTROL_STEER_ACTION_ID | MISSION_CONTROL_INTERRUPT_ACTION_ID)
-                ))
-        );
-
-        let mut sparse_project = project.clone();
-        let sparse_agent = &mut sparse_project.agents[0];
-        sparse_agent.title = None;
-        sparse_agent.objective = None;
-        sparse_agent.current_step = None;
-        sparse_agent.blocker = None;
-        sparse_agent.latest = None;
-        sparse_agent.next_step = None;
-        sparse_agent.model = None;
-        sparse_agent.effort = None;
-        sparse_agent.updated_at = None;
-        let sparse_snapshot = MissionControlSnapshot {
-            radio_enabled: true,
-            runtime_controller_available: true,
-            projects: vec![sparse_project],
-        };
-        let sparse_view = render_view(
-            &sparse_snapshot,
-            MissionControlNavigationIntent::Project {
-                project_id: &sparse_snapshot.projects[0].project_id,
-                environment_after: None,
-                agent_after: None,
-            },
-        );
-        let sparse_report = sparse_view["blocks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find_map(|block| {
-                block["text"]["text"]
-                    .as_str()
-                    .filter(|text| text.starts_with("Environment:"))
-            })
-            .unwrap();
+                .filter(|action| action["style"] == "primary")
+                .collect::<Vec<_>>();
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0]["text"]["text"], label);
+        }
+        snapshot.radio_enabled = false;
+        let disabled = render_view(&snapshot, MissionControlNavigationIntent::Overview);
+        assert_eq!(disabled["blocks"][0]["text"]["text"], "Your work");
         assert_eq!(
-            sparse_report,
-            "Environment: `environment-primary` · working · shared workspace"
+            disabled["blocks"][1]["elements"][0]["text"],
+            "Task updates are disabled. Open Projects for connection details."
         );
-
-        let long = "<&>🚀".repeat(400);
-        let agent = &mut project.agents[0];
-        agent.environment_id = RadioId::new("e".repeat(255)).unwrap();
-        agent.codex_thread_id = RadioId::new("t".repeat(255)).unwrap();
-        agent.title = Some(long.clone());
-        agent.objective = Some(long.clone());
-        agent.current_step = Some(long.clone());
-        agent.blocker = Some(long.clone());
-        agent.latest = Some(long.clone());
-        agent.next_step = Some(long.clone());
-        agent.model = Some(long.clone());
-        agent.effort = Some(long);
-        let bounded_snapshot = MissionControlSnapshot {
-            radio_enabled: true,
-            runtime_controller_available: true,
-            projects: vec![project.clone()],
-        };
-        let bounded_view = render_view(
-            &bounded_snapshot,
-            MissionControlNavigationIntent::Project {
-                project_id: &bounded_snapshot.projects[0].project_id,
-                environment_after: None,
-                agent_after: None,
-            },
-        );
-        let report = bounded_view["blocks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find_map(|block| {
-                block["text"]["text"]
-                    .as_str()
-                    .filter(|text| text.contains("Objective:"))
-            })
-            .unwrap();
-        assert!(report.chars().count() <= MAX_TASK_REPORT_CHARACTERS);
-        assert!(report.contains("Next:") && report.contains("effort") && report.contains('…'));
-
-        let template = project.agents[0].clone();
-        project.agents = (0..64)
-            .map(|index| {
-                let mut agent = template.clone();
-                agent.codex_thread_id = RadioId::new(format!("thread-{index:03}")).unwrap();
-                agent
-            })
-            .collect();
-        let maximum_snapshot = MissionControlSnapshot {
-            radio_enabled: true,
-            runtime_controller_available: true,
-            projects: vec![project],
-        };
-        let maximum_view = render_view(
-            &maximum_snapshot,
-            MissionControlNavigationIntent::Project {
-                project_id: &maximum_snapshot.projects[0].project_id,
-                environment_after: None,
-                agent_after: None,
-            },
-        );
-        assert!(maximum_view["blocks"].as_array().unwrap().len() <= MAX_HOME_BLOCKS);
     }
 
     #[test]
-    fn lifecycle_controls_require_controller_availability_and_registration() {
-        let environment = MissionControlEnvironment {
-            environment_id: RadioId::new("environment-primary").unwrap(),
-            state: MissionControlEnvironmentState::Available,
-            is_default: true,
-            chooser_correlation: None,
-            lifecycle_registered: true,
-            stop_correlation: Some(RadioId::new("lifecycle-stop-primary").unwrap()),
-            restart_correlation: Some(RadioId::new("lifecycle-restart-primary").unwrap()),
-        };
-        let snapshot = MissionControlSnapshot {
-            radio_enabled: true,
-            runtime_controller_available: true,
-            projects: vec![MissionControlProject {
-                project_id: RadioId::new("project-spacesuit").unwrap(),
-                display_name: "Spacesuit".to_owned(),
-                environment_count: 1,
-                environments: vec![environment],
-                last_update: None,
-                live_session_count: 0,
-                notification_policy: ProjectNotificationPolicy::NeedsAttention,
-                threads: MissionControlThreadCounts::default(),
-                agents: Vec::new(),
-            }],
-        };
-
-        let available_view = render_view(
+    fn project_cards_summarize_tasks_and_default_environment_labels_use_exact_facts() {
+        let mut project = sample_project(0, 2, 5);
+        project.agents[0].state = MissionControlAgentState::Working;
+        project.agents[0].attention = MissionControlAttention::Question;
+        project.agents[1].state = MissionControlAgentState::Working;
+        project.agents[2].state = MissionControlAgentState::Failed;
+        project.agents[3].attention = MissionControlAttention::Blocked;
+        project.notification_policy = ProjectNotificationPolicy::Off;
+        assert_eq!(
+            project_overview_card(&project)["text"]["text"],
+            "*Project 000*\n5 tasks · Needs you: 3 · Working: 1\n2 environments · Notifications: Off"
+        );
+        assert_eq!(
+            compact_environment_label(&project, &project.agents[0]),
+            "Default environment"
+        );
+        project.agents[1].environment_id = project.environments[1].environment_id.clone();
+        assert_eq!(
+            compact_environment_label(&project, &project.agents[1]),
+            "environment-001"
+        );
+        project.agents[2].environment_id = RadioId::new("environment-unregistered").unwrap();
+        assert_eq!(
+            compact_environment_label(&project, &project.agents[2]),
+            "environment-unregistered"
+        );
+        let exact_environment_id = RadioId::new("e".repeat(256)).unwrap();
+        project.environments[0].environment_id = exact_environment_id.clone();
+        project.agents[0].environment_id = exact_environment_id.clone();
+        project.agents[0].updated_at = Some(timestamp("2026-09-05T11:59:00Z"));
+        let snapshot = snapshot(vec![project]);
+        let project = &snapshot.projects[0];
+        let work = render_view(
             &snapshot,
-            MissionControlNavigationIntent::Project {
-                project_id: &snapshot.projects[0].project_id,
-                environment_after: None,
-                agent_after: None,
-            },
+            MissionControlNavigationIntent::AllWork { after: None },
         );
-        assert!(has_action(
-            &available_view,
-            MISSION_CONTROL_LIFECYCLE_ACTION_ID
-        ));
-
-        let mut unavailable = snapshot.clone();
-        unavailable.runtime_controller_available = false;
-        let unavailable_view = render_view(
-            &unavailable,
-            MissionControlNavigationIntent::Project {
-                project_id: &unavailable.projects[0].project_id,
-                environment_after: None,
-                agent_after: None,
-            },
-        );
-        assert!(!has_action(
-            &unavailable_view,
-            MISSION_CONTROL_LIFECYCLE_ACTION_ID
-        ));
-        let mut rendered = Vec::new();
-        strings(&unavailable_view, &mut rendered);
-        assert!(
-            rendered
-                .join("\n")
-                .contains("Runtime Controller: unavailable")
-        );
-        assert_ne!(
-            mission_control_revision(&snapshot).unwrap(),
-            mission_control_revision(&unavailable).unwrap()
-        );
-
-        let mut unregistered = snapshot.clone();
-        let environment = &mut unregistered.projects[0].environments[0];
-        environment.lifecycle_registered = false;
-        environment.stop_correlation = None;
-        environment.restart_correlation = None;
-        let unregistered_view = render_view(
-            &unregistered,
-            MissionControlNavigationIntent::Project {
-                project_id: &unregistered.projects[0].project_id,
-                environment_after: None,
-                agent_after: None,
-            },
-        );
-        assert!(!has_action(
-            &unregistered_view,
-            MISSION_CONTROL_LIFECYCLE_ACTION_ID
-        ));
-        assert_ne!(
-            mission_control_revision(&snapshot).unwrap(),
-            mission_control_revision(&unregistered).unwrap()
-        );
-    }
-
-    #[test]
-    fn overview_summarizes_every_project_and_retains_bounded_drill_down() {
-        let mut projects = (0..64)
-            .rev()
-            .map(|index| sample_project(index, if index == 0 { 2 } else { 0 }, 0))
-            .collect::<Vec<_>>();
-        let featured = projects
-            .iter_mut()
-            .find(|project| project.project_id.as_str() == "project-000")
-            .unwrap();
-        featured.display_name = "Project <000>".to_owned();
-        featured.live_session_count = 1;
-        featured.last_update = Some(crate::RadioTimestamp::new("2026-08-31T01:02:03Z").unwrap());
-        featured.notification_policy = ProjectNotificationPolicy::NeedsAttentionAndCompletion;
-        featured.threads = MissionControlThreadCounts {
-            working: 1,
-            idle: 2,
-            waiting: 3,
-            failed: 4,
-            completed: 5,
-            unavailable: 6,
-        };
-        let snapshot = MissionControlSnapshot {
-            radio_enabled: true,
-            runtime_controller_available: false,
-            projects,
-        };
-        let intents =
-            mission_control_navigation_intents(&snapshot, MissionControlNavigationIntent::Overview)
-                .unwrap();
-        assert_eq!(intents.len(), 64);
-        assert!(matches!(
-            intents.first(),
-            Some(MissionControlNavigationIntent::Project { project_id, .. })
-                if project_id.as_str() == "project-000"
-        ));
-        assert!(matches!(
-            intents.last(),
-            Some(MissionControlNavigationIntent::Project { project_id, .. })
-                if project_id.as_str() == "project-063"
-        ));
-        let view = render_view(&snapshot, MissionControlNavigationIntent::Overview);
-        let blocks = view["blocks"].as_array().unwrap();
-        assert!(blocks.len() <= MAX_HOME_BLOCKS);
-        let options = blocks
-            .iter()
-            .find_map(|block| block["elements"][0]["options"].as_array())
-            .unwrap();
-        assert_eq!(options.len(), 64);
-        assert_eq!(options[0]["value"], "navigation-0");
-        assert_eq!(options[63]["value"], "navigation-63");
-
-        let cards = blocks
-            .iter()
-            .filter_map(|block| block["text"]["text"].as_str())
-            .filter(|text| text.contains("\nRadio sessions:"))
-            .collect::<Vec<_>>();
-        assert_eq!(cards.len(), 64);
-        assert!(cards[0].starts_with("*Project &lt;000&gt;* · `project-000`"));
-        assert!(cards[0].contains("Radio sessions: 1 active · 2 of 2 environments available"));
-        assert!(cards[0].contains(
-            "Threads: 1 working · 2 idle · 3 waiting · 4 failed · 5 completed · 6 unavailable"
-        ));
-        assert!(
-            cards[0].contains(
-                "Updated: 2026-08-31T01:02:03Z · Notifications: Attention and completion"
-            )
-        );
-        assert!(cards[63].starts_with("*Project 063* · `project-063`"));
-        assert!(cards[63].contains("Radio sessions: 0 active · 0 of 0 environments available"));
-        assert!(cards[63].contains("Updated: No thread activity · Notifications: Needs attention"));
-    }
-
-    #[test]
-    fn project_keyset_pages_make_every_environment_and_agent_reachable() {
-        let snapshot = MissionControlSnapshot {
-            radio_enabled: true,
-            runtime_controller_available: false,
-            projects: vec![sample_project(0, 19, 53)],
-        };
-        let project = &snapshot.projects[0];
-        let environment_cursors = [
-            None,
-            Some(&project.environments[7].environment_id),
-            Some(&project.environments[15].environment_id),
-        ];
-        let agent_cursors = [
-            None,
-            Some(&project.agents[23].codex_thread_id),
-            Some(&project.agents[47].codex_thread_id),
-        ];
-
-        let mut environment_text = String::new();
-        for cursor in environment_cursors {
-            let view = render_view(
-                &snapshot,
-                MissionControlNavigationIntent::Project {
-                    project_id: &project.project_id,
-                    environment_after: cursor,
-                    agent_after: None,
-                },
-            );
-            let mut rendered = Vec::new();
-            strings(&view, &mut rendered);
-            environment_text.push_str(&rendered.join("\n"));
-        }
-        for index in 0..19 {
-            assert!(environment_text.contains(&format!("environment-{index:03}")));
-        }
-
-        let mut agent_text = String::new();
-        for cursor in agent_cursors {
-            let view = render_view(
-                &snapshot,
-                MissionControlNavigationIntent::Project {
-                    project_id: &project.project_id,
-                    environment_after: None,
-                    agent_after: cursor,
-                },
-            );
-            let mut rendered = Vec::new();
-            strings(&view, &mut rendered);
-            agent_text.push_str(&rendered.join("\n"));
-        }
-        for index in 0..53 {
-            assert!(agent_text.contains(&format!("Agent {index:03}")));
-        }
-    }
-
-    #[test]
-    fn thread_view_renders_exactly_one_full_agent_card() {
-        let snapshot = MissionControlSnapshot {
-            radio_enabled: true,
-            runtime_controller_available: false,
-            projects: vec![sample_project(0, 1, 3)],
-        };
-        let project = &snapshot.projects[0];
-        let view = render_view(
+        assert!(text(&work).contains("Project 000 · Default environment"));
+        let detail = render_view(
             &snapshot,
             MissionControlNavigationIntent::Thread {
                 project_id: &project.project_id,
-                codex_thread_id: &project.agents[1].codex_thread_id,
+                codex_thread_id: &project.agents[0].codex_thread_id,
             },
         );
-        let mut rendered = Vec::new();
-        strings(&view, &mut rendered);
-        let text = rendered.join("\n");
-        assert!(text.contains("Agent 001"));
-        assert!(text.contains("Objective: Objective 001"));
-        assert!(!text.contains("Agent 000"));
-        assert!(!text.contains("Agent 002"));
-        assert!(text.contains("Conversation link unavailable. Reopen Details to try again."));
-        assert!(!view.to_string().contains("\"url\""));
-        assert_eq!(
-            view["blocks"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(
-                    |block| block["elements"].as_array().is_some_and(|elements| {
-                        elements
-                            .iter()
-                            .any(|element| element["action_id"] == MISSION_CONTROL_STATUS_ACTION_ID)
-                    })
+        assert!(text(&detail).contains(&format!("Environment: `{exact_environment_id}`")));
+        let project_detail = render_view(&snapshot, project_intent(project));
+        assert!(text(&project_detail).contains("Project: `project-000`"));
+    }
+
+    #[test]
+    fn pages_reach_every_exact_task_even_when_projects_share_thread_ids() {
+        let snapshot = snapshot(vec![sample_project(1, 1, 53), sample_project(0, 1, 53)]);
+        let mut after = None;
+        let mut seen = BTreeSet::new();
+        loop {
+            let page = task_page(&snapshot, false, after.as_ref()).unwrap();
+            let view = render_view(
+                &snapshot,
+                MissionControlNavigationIntent::AllWork {
+                    after: after.clone(),
+                },
+            );
+            assert!(view["blocks"].as_array().unwrap().len() <= MAX_HOME_BLOCKS);
+            for (project, agent) in &page.items {
+                assert!(seen.insert((project.project_id.clone(), agent.codex_thread_id.clone())));
+            }
+            if let Some(previous) = page.previous_after {
+                let previous_page = task_page(&snapshot, false, previous.as_ref()).unwrap();
+                assert_eq!(
+                    previous_page.start,
+                    page.start.saturating_sub(MAX_VISIBLE_AGENTS)
+                );
+            }
+            after = page.next_after;
+            if after.is_none() {
+                break;
+            }
+        }
+        assert_eq!(seen.len(), 106);
+    }
+
+    #[test]
+    fn stale_task_pages_reject_changed_activity_priority_route_or_deleted_anchor() {
+        let original = snapshot(vec![sample_project(0, 1, 53)]);
+        let after = task_page(&original, false, None)
+            .unwrap()
+            .next_after
+            .unwrap();
+        for change in 0..4 {
+            let mut changed = original.clone();
+            match change {
+                0 => {
+                    changed.projects[0].agents[0].updated_at =
+                        Some(timestamp("2026-09-05T11:59:00Z"))
+                }
+                1 => changed.projects[0].agents[52].attention = MissionControlAttention::Approval,
+                2 => {
+                    changed.projects[0].agents[0].environment_id =
+                        RadioId::new("replacement-environment").unwrap()
+                }
+                _ => {
+                    changed.projects[0].agents.remove(23);
+                }
+            }
+            let intent = MissionControlNavigationIntent::AllWork {
+                after: Some(after.clone()),
+            };
+            assert!(visible_mission_control_tasks(&changed, &intent).is_err());
+            assert!(mission_control_navigation_intents(&changed, intent).is_err());
+            assert!(
+                project_pages(
+                    &changed.projects[0],
+                    None,
+                    Some(&after.after),
+                    Some(&after.order_revision)
                 )
+                .is_err()
+            );
+        }
+        assert!(project_pages(&original.projects[0], None, Some(&after.after), None).is_err());
+        let mut descriptive_change = original.clone();
+        descriptive_change.projects[0].agents[0].latest =
+            Some("Same ordering, refreshed wording".into());
+        assert!(task_page(&descriptive_change, false, Some(&after)).is_ok());
+    }
+
+    #[test]
+    fn needs_you_pages_and_missing_anchors_fail_without_target_substitution() {
+        let mut project = sample_project(0, 1, 25);
+        for agent in &mut project.agents {
+            agent.attention = MissionControlAttention::Question;
+        }
+        let snapshot = snapshot(vec![project]);
+        let intents =
+            mission_control_navigation_intents(&snapshot, MissionControlNavigationIntent::Overview)
+                .unwrap();
+        let next = intents
+            .into_iter()
+            .find(|intent| {
+                matches!(
+                    intent,
+                    MissionControlNavigationIntent::NeedsYou { after: Some(_) }
+                )
+            })
+            .unwrap();
+        let visible = visible_mission_control_tasks(&snapshot, &next).unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].1.codex_thread_id.as_str(), "thread-024");
+        let mut cursor = task_page(&snapshot, true, None)
+            .unwrap()
+            .next_after
+            .unwrap();
+        cursor.after = RadioId::new("missing-thread").unwrap();
+        assert!(task_page(&snapshot, true, Some(&cursor)).is_err());
+        assert!(text(&render_view(&snapshot, next)).contains("Needs you: 25-25 of 25"));
+    }
+
+    #[test]
+    fn compact_rows_open_only_the_exact_provided_conversation_and_keep_details() {
+        let mut project = sample_project(0, 1, 2);
+        project.agents[0].updated_at = Some(timestamp("2026-09-05T11:58:00Z"));
+        project.agents[0].state = MissionControlAgentState::ReplyReady;
+        project.agents[0].objective = Some("Review <service> & ship".into());
+        let snapshot = snapshot(vec![project, sample_project(1, 1, 1)]);
+        let project = &snapshot.projects[0];
+        let url = "https://workspace.slack.com/archives/C123/p1750000000000001";
+        let links = [MissionControlTaskLink {
+            project_id: &project.project_id,
+            codex_thread_id: &project.agents[0].codex_thread_id,
+            url,
+        }];
+        let view = render_with_links(
+            &snapshot,
+            MissionControlNavigationIntent::AllWork { after: None },
+            &links,
+            None,
+        );
+        let rendered = text(&view);
+        assert!(rendered.contains("Review &lt;service&gt; &amp; ship"));
+        assert!(rendered.contains("Reply ready"));
+        assert!(rendered.contains("2m ago"));
+        assert!(rendered.contains("Latest 000"));
+        assert!(!rendered.contains("Goal complete"));
+        assert!(!has_action(&view, MISSION_CONTROL_STATUS_ACTION_ID));
+        let all_actions = actions(&view);
+        let open = all_actions
+            .iter()
+            .filter(|action| action.get("url").is_some())
+            .collect::<Vec<_>>();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0]["url"], url);
+        assert_eq!(open[0]["text"]["text"], "Open task");
+        let selected = open[0]["value"].as_str().unwrap();
+        assert!(
+            all_actions
+                .iter()
+                .any(|action| action["text"]["text"] == "Details" && action["value"] == selected)
+        );
+        assert!(rendered.contains("Conversation link unavailable; open Details to retry."));
+        let visible =
+            visible_mission_control_tasks(&snapshot, &MissionControlNavigationIntent::Projects)
+                .unwrap();
+        assert!(visible.is_empty());
+        let view = render_with_links(&snapshot, project_intent(project), &links, None);
+        assert_eq!(
+            actions(&view)
+                .iter()
+                .filter(|action| action.get("url").is_some())
                 .count(),
             1
         );
     }
 
-    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: exact conversation access from mobile details.
     #[test]
-    fn thread_conversation_link_preserves_the_selected_signed_navigation() {
-        let snapshot = MissionControlSnapshot {
-            radio_enabled: true,
-            runtime_controller_available: false,
-            projects: vec![sample_project(0, 1, 3)],
-        };
+    fn thread_details_keep_exact_controls_and_distinguish_goal_completion() {
+        let mut project = sample_project(0, 1, 3);
+        let agent = &mut project.agents[1];
+        agent.shared_environment = true;
+        agent.state = MissionControlAgentState::Completed;
+        agent.steer_interaction_correlation_ref =
+            Some(OpaqueRef::new("steer-current-turn").unwrap());
+        agent.interrupt_interaction_correlation_ref =
+            Some(OpaqueRef::new("interrupt-current-turn").unwrap());
+        let snapshot = snapshot(vec![project]);
         let project = &snapshot.projects[0];
         let intent = MissionControlNavigationIntent::Thread {
             project_id: &project.project_id,
             codex_thread_id: &project.agents[1].codex_thread_id,
         };
-        let navigation = mission_control_navigation_intents(&snapshot, intent)
-            .unwrap()
-            .into_iter()
-            .enumerate()
-            .map(|(index, target)| MissionControlNavigation {
-                intent: target,
-                opaque_value: RadioId::new(if target == intent {
-                    "selected-thread-correlation".to_owned()
-                } else {
-                    format!("other-navigation-{index}")
-                })
-                .unwrap(),
-            })
-            .collect::<Vec<_>>();
-        let url = "https://workspace.slack.com/archives/C123/p1750000000000001";
-        let view = render_slack_app_home(
-            &snapshot,
-            MissionControlView {
-                intent,
-                navigation: &navigation,
-                conversation_url: Some(url),
-            },
-        )
-        .unwrap();
-        let links = view["blocks"]
-            .as_array()
+        let view = render_view(&snapshot, intent.clone());
+        let rendered = text(&view);
+        assert!(rendered.contains("Task 001"));
+        assert!(rendered.contains("Objective: Objective 001"));
+        assert!(rendered.contains("Goal complete · shared workspace"));
+        assert!(rendered.contains("Stop current turn"));
+        assert!(has_action(&view, MISSION_CONTROL_STATUS_ACTION_ID));
+        assert!(has_action(&view, MISSION_CONTROL_MORE_ACTION_ID));
+        assert!(!rendered.contains("Task 000"));
+        assert!(!rendered.contains("Task 002"));
+        assert!(rendered.contains("Conversation link unavailable. Retry to request a fresh link."));
+        let expected_index = mission_control_navigation_intents(&snapshot, intent.clone())
             .unwrap()
             .iter()
-            .filter_map(|block| block["elements"].as_array())
-            .flatten()
-            .filter(|element| element.get("url").is_some())
-            .collect::<Vec<_>>();
-        assert_eq!(links.len(), 1);
-        assert_eq!(links[0]["text"]["text"], "Open conversation");
-        assert_eq!(links[0]["url"], url);
-        assert_eq!(links[0]["action_id"], MISSION_CONTROL_NAVIGATION_ACTION_ID);
-        assert_eq!(links[0]["value"], "selected-thread-correlation");
-        let text = view.to_string();
-        assert!(text.contains("Agent 001"));
-        assert!(!text.contains("Agent 000"));
-        assert!(!text.contains("Agent 002"));
-        assert!(!text.contains("Conversation link unavailable"));
-        assert_unique_action_ids_per_block(&view);
+            .position(|target| target == &intent)
+            .unwrap();
+        let expected_value = format!("navigation-{expected_index}");
+        let rendered_actions = actions(&view);
+        let retry = rendered_actions
+            .iter()
+            .find(|action| action["text"]["text"] == "Retry conversation link")
+            .unwrap();
+        assert_eq!(retry["action_id"], MISSION_CONTROL_NAVIGATION_ACTION_ID);
+        assert_eq!(retry["value"], expected_value);
+        assert!(retry.get("url").is_none());
+        let url = "https://workspace.slack.com/archives/C123/p1750000000000001";
+        let linked = render_with_links(&snapshot, intent, &[], Some(url));
+        let linked_actions = actions(&linked);
+        let link = linked_actions
+            .iter()
+            .find(|action| action.get("url").is_some())
+            .unwrap();
+        assert_eq!(link["url"], url);
+        assert_eq!(link["action_id"], MISSION_CONTROL_NAVIGATION_ACTION_ID);
+        assert_eq!(link["value"], expected_value);
+        assert!(!text(&linked).contains("Conversation link unavailable"));
+        assert!(!text(&linked).contains("Retry conversation link"));
     }
 
     #[test]
-    fn conversation_link_is_exposed_only_in_thread_details() {
-        let snapshot = MissionControlSnapshot {
-            radio_enabled: true,
-            runtime_controller_available: false,
-            projects: vec![sample_project(0, 1, 1)],
-        };
-        let intents = [
-            MissionControlNavigationIntent::Overview,
-            MissionControlNavigationIntent::Project {
-                project_id: &snapshot.projects[0].project_id,
-                environment_after: None,
-                agent_after: None,
-            },
-        ];
-        for intent in intents {
-            let view = render_view_with_conversation(
-                &snapshot,
-                intent,
-                Some("https://workspace.slack.com/archives/C123/p1750000000000001"),
-            );
-            let text = view.to_string();
-            assert!(!text.contains("\"url\""));
-            assert!(!text.contains("Conversation link unavailable"));
-            if matches!(intent, MissionControlNavigationIntent::Project { .. }) {
-                assert!(text.contains("Details"));
+    fn project_pages_reach_all_environments_and_tasks_with_current_order_revision() {
+        let snapshot = snapshot(vec![sample_project(0, 19, 53)]);
+        let project = &snapshot.projects[0];
+        let mut environment_after = None;
+        let mut environment_ids = BTreeSet::new();
+        loop {
+            let (environments, _, _) =
+                project_pages(project, environment_after, None, None).unwrap();
+            for environment in environments.items {
+                assert!(environment_ids.insert(environment.environment_id.clone()));
+            }
+            environment_after = environments.next_after;
+            if environment_after.is_none() {
+                break;
             }
         }
-    }
-
-    #[test]
-    fn navigation_action_ids_are_unique_within_every_actions_block() {
-        let snapshot = MissionControlSnapshot {
-            radio_enabled: true,
-            runtime_controller_available: false,
-            projects: vec![sample_project(0, 19, 53)],
-        };
-        let project = &snapshot.projects[0];
-        let views = [
-            render_view(&snapshot, MissionControlNavigationIntent::Overview),
-            render_view(
+        assert_eq!(environment_ids.len(), 19);
+        let mut agent_after = None;
+        let mut revision = None;
+        let mut task_ids = BTreeSet::new();
+        loop {
+            let (_, agents, current_revision) =
+                project_pages(project, None, agent_after, revision.as_ref()).unwrap();
+            let view = render_view(
                 &snapshot,
                 MissionControlNavigationIntent::Project {
                     project_id: &project.project_id,
-                    environment_after: Some(&project.environments[7].environment_id),
-                    agent_after: Some(&project.agents[23].codex_thread_id),
+                    environment_after: None,
+                    agent_after,
+                    agent_order_revision: revision.clone(),
                 },
-            ),
-            render_view_with_conversation(
-                &snapshot,
-                MissionControlNavigationIntent::Thread {
-                    project_id: &project.project_id,
-                    codex_thread_id: &project.agents[0].codex_thread_id,
-                },
-                Some("https://workspace.slack.com/archives/C123/p1750000000000001"),
-            ),
-        ];
-
-        for view in &views {
-            assert_unique_action_ids_per_block(view);
+            );
+            assert!(view["blocks"].as_array().unwrap().len() <= MAX_HOME_BLOCKS);
+            for agent in agents.items {
+                assert!(task_ids.insert(agent.codex_thread_id.clone()));
+            }
+            agent_after = agents.next_after;
+            revision = Some(current_revision);
+            if agent_after.is_none() {
+                break;
+            }
         }
+        assert_eq!(task_ids.len(), 53);
+    }
 
-        let thread_navigation_blocks = views[2]["blocks"]
-            .as_array()
-            .unwrap()
+    #[test]
+    fn lifecycle_controls_require_available_controller_and_current_correlations() {
+        let mut project = sample_project(0, 1, 0);
+        project.environments[0].lifecycle_registered = true;
+        project.environments[0].chooser_correlation =
+            Some(RadioId::new("choose-environment").unwrap());
+        project.environments[0].stop_correlation = Some(RadioId::new("stop-environment").unwrap());
+        project.environments[0].restart_correlation =
+            Some(RadioId::new("restart-environment").unwrap());
+        let mut snapshot = snapshot(vec![project]);
+        let available = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+        assert!(has_action(&available, MISSION_CONTROL_LIFECYCLE_ACTION_ID));
+        assert!(has_action(
+            &available,
+            MISSION_CONTROL_ENVIRONMENT_ACTION_ID
+        ));
+        assert!(text(&available).contains("stop|stop-environment"));
+        snapshot.runtime_controller_available = false;
+        let unavailable = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+        assert!(!has_action(
+            &unavailable,
+            MISSION_CONTROL_LIFECYCLE_ACTION_ID
+        ));
+        assert!(text(&unavailable).contains("Runtime Controller: unavailable"));
+        snapshot.runtime_controller_available = true;
+        snapshot.projects[0].environments[0].stop_correlation = None;
+        snapshot.projects[0].environments[0].restart_correlation = None;
+        let unregistered = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+        assert!(!has_action(
+            &unregistered,
+            MISSION_CONTROL_LIFECYCLE_ACTION_ID
+        ));
+    }
+
+    #[test]
+    fn projects_inventory_keeps_every_supported_project_accessible_within_slack_bounds() {
+        let snapshot = snapshot(
+            (0..100)
+                .rev()
+                .map(|index| sample_project(index, 1, 0))
+                .collect(),
+        );
+        let view = render_view(&snapshot, MissionControlNavigationIntent::Projects);
+        let options = actions(&view)
+            .into_iter()
+            .find_map(|action| action["options"].as_array())
+            .unwrap();
+        assert_eq!(options.len(), 100);
+        assert_eq!(options[0]["text"]["text"], "Project 000");
+        assert_eq!(options[99]["text"]["text"], "Project 099");
+        assert!(view["blocks"].as_array().unwrap().len() <= MAX_HOME_BLOCKS);
+        let rendered = text(&view);
+        for index in 0..100 {
+            assert!(rendered.contains(&format!("Project {index:03}")));
+        }
+        let mut too_many = snapshot;
+        too_many.projects.push(sample_project(100, 0, 0));
+        assert!(
+            mission_control_navigation_intents(&too_many, MissionControlNavigationIntent::Projects)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn sparse_and_long_fields_remain_honest_escaped_and_mobile_bounded() {
+        let mut project = sample_project(0, 1, 24);
+        let agent = &mut project.agents[0];
+        agent.objective = None;
+        agent.title = None;
+        agent.latest = None;
+        agent.current_step = None;
+        let mut snapshot = snapshot(vec![project]);
+        let empty_attention = render_view(&snapshot, MissionControlNavigationIntent::Overview);
+        assert!(text(&empty_attention).contains("in the available task state"));
+        let all_work = render_view(
+            &snapshot,
+            MissionControlNavigationIntent::AllWork { after: None },
+        );
+        assert!(text(&all_work).contains("Untitled task"));
+        assert!(text(&all_work).contains("Activity time unavailable"));
+        let long = "<&>🚀".repeat(400);
+        let exact_environment_id = RadioId::new("e".repeat(256)).unwrap();
+        snapshot.projects[0].environments[0].environment_id = exact_environment_id.clone();
+        for agent in &mut snapshot.projects[0].agents {
+            agent.environment_id = exact_environment_id.clone();
+            agent.updated_at = Some(timestamp("2026-09-05T11:59:00.123456789Z"));
+            agent.title = Some(long.clone());
+            agent.objective = Some(long.clone());
+            agent.current_step = Some(long.clone());
+            agent.blocker = Some(long.clone());
+            agent.latest = Some(long.clone());
+            agent.next_step = Some(long.clone());
+            agent.model = Some(long.clone());
+            agent.effort = Some(long.clone());
+            assert!(render_agent_task_report(agent).chars().count() <= MAX_TASK_REPORT_CHARACTERS);
+        }
+        let project = &snapshot.projects[0];
+        let links = project
+            .agents
             .iter()
-            .filter(|block| {
-                block["elements"].as_array().is_some_and(|elements| {
-                    elements
-                        .iter()
-                        .any(|element| element["action_id"] == MISSION_CONTROL_NAVIGATION_ACTION_ID)
-                })
+            .map(|agent| MissionControlTaskLink {
+                project_id: &project.project_id,
+                codex_thread_id: &agent.codex_thread_id,
+                url: "https://workspace.slack.com/archives/C123/p1750000000000001",
             })
-            .count();
-        assert_eq!(thread_navigation_blocks, 3);
+            .collect::<Vec<_>>();
+        let view = render_with_links(
+            &snapshot,
+            MissionControlNavigationIntent::AllWork { after: None },
+            &links,
+            None,
+        );
+        assert_eq!(
+            actions(&view)
+                .iter()
+                .filter(|action| action.get("url").is_some())
+                .count(),
+            24
+        );
+        assert!(text(&view).contains("&lt;&amp;&gt;"));
+        assert!(text(&view).contains('…'));
+    }
+
+    #[test]
+    fn activity_age_uses_meaningful_timestamp_and_handles_missing_or_future_values() {
+        let now = timestamp("2026-09-05T12:00:00Z");
+        assert_eq!(activity_age(None, &now), "Activity time unavailable");
+        assert_eq!(activity_age(Some(&now), &now), "Just now");
+        assert_eq!(
+            activity_age(Some(&timestamp("2026-09-05T11:59:00Z")), &now),
+            "1m ago"
+        );
+        assert_eq!(
+            activity_age(Some(&timestamp("2026-09-05T10:00:00Z")), &now),
+            "2h ago"
+        );
+        assert_eq!(
+            activity_age(Some(&timestamp("2026-09-03T12:00:00Z")), &now),
+            "2d ago"
+        );
+        assert_eq!(
+            activity_age(Some(&timestamp("2026-09-06T12:00:00Z")), &now),
+            "Activity time ahead of this view"
+        );
+    }
+
+    #[test]
+    fn revisions_track_authoritative_attention_and_completion_but_skip_derived_controls() {
+        let original = snapshot(vec![sample_project(0, 1, 1)]);
+        let revision = mission_control_revision(&original).unwrap();
+        let mut changed = original.clone();
+        changed.projects[0].agents[0].status_correlation =
+            RadioId::new("fresh-correlation").unwrap();
+        assert_eq!(revision, mission_control_revision(&changed).unwrap());
+        changed.projects[0].agents[0].attention = MissionControlAttention::Approval;
+        assert_ne!(revision, mission_control_revision(&changed).unwrap());
+        let mut counts = MissionControlThreadCounts::default();
+        counts.record(MissionControlThreadState::ReplyReady);
+        counts.record(MissionControlThreadState::Completed);
+        assert_eq!(counts.reply_ready, 1);
+        assert_eq!(counts.completed, 1);
+        assert_eq!(counts.total(), 2);
     }
 }
