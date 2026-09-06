@@ -223,8 +223,8 @@ pub enum HubLifecycleResult {
 }
 
 /// Exact proof that the last Controller cycle reached a definitive no-mutation
-/// boundary and may be retried without leaving an otherwise running route
-/// fenced. This proof is consumed by one durable Hub-state transition.
+/// boundary and may be retried. Stop retains its route fence while other
+/// running targets reopen. This proof is consumed by one durable transition.
 #[derive(Clone, Copy, Debug)]
 pub enum HubLifecycleRetryProof<'a> {
     ClientNotSent(RuntimeControllerClientErrorCode),
@@ -1737,10 +1737,10 @@ impl HubState {
         Ok(())
     }
 
-    /// Reopen an unchanged route between bounded retries only after exact
-    /// proof that the preceding Controller cycle made no mutation. The cycle
-    /// count and idempotency identity remain durable; an unknown outcome can
-    /// never enter this transition.
+    /// Retry an unchanged lifecycle only after exact proof that the preceding
+    /// Controller cycle made no mutation. Stop retains its route fence; its
+    /// exhausted final cycle becomes a terminal failure. The cycle count and
+    /// idempotency identity remain durable and unknown outcomes cannot reopen.
     pub fn reopen_lifecycle_for_retry(
         &mut self,
         job_id: &RadioId,
@@ -1750,7 +1750,9 @@ impl HubState {
             .lifecycle_job(job_id)
             .cloned()
             .ok_or_else(|| error(RadioErrorCode::Binding, "lifecycle job is missing"))?;
-        if job.result.is_some()
+        if (job.result.is_some()
+            && !(job.action == HubLifecycleAction::Stop
+                && job.controller_cycles == MAX_HUB_LIFECYCLE_CYCLES))
             || job.controller_cycles == 0
             || !latest_lifecycle_job_is(self, &job)
             || self
@@ -1786,9 +1788,23 @@ impl HubState {
                 ));
             }
         }
+        if job.action == HubLifecycleAction::Stop
+            && job.controller_cycles == MAX_HUB_LIFECYCLE_CYCLES
+        {
+            return match proof {
+                HubLifecycleRetryProof::ClientNotSent(failure) => self
+                    .complete_lifecycle_controller(
+                        job_id,
+                        HubLifecycleResult::ClientFailure { failure },
+                    ),
+                HubLifecycleRetryProof::ControllerFailed(receipt) => {
+                    self.apply_lifecycle_receipt(job_id, receipt.clone())
+                }
+            };
+        }
         if !job.controller_outcome_unknown {
             return if self.environment_ready(&job.environment_id)
-                != job.controller_capability_running
+                != (job.action != HubLifecycleAction::Stop && job.controller_capability_running)
             {
                 Err(error(
                     RadioErrorCode::Integrity,
@@ -1807,7 +1823,7 @@ impl HubState {
 
         let mut next = self.clone();
         next.lifecycle_job_mut(job_id)?.controller_outcome_unknown = false;
-        if job.controller_capability_running {
+        if job.action != HubLifecycleAction::Stop && job.controller_capability_running {
             next.unavailable_environments.remove(&job.environment_id);
         } else {
             next.unavailable_environments
@@ -1956,7 +1972,9 @@ impl HubState {
         next_job.result = Some(result);
         next_job.controller_outcome_unknown = controller_outcome_unknown;
         if next.environments.contains_key(&job.environment_id) {
-            if receipt.outcome == RuntimeControllerOutcome::Failed {
+            if receipt.outcome == RuntimeControllerOutcome::Failed
+                && job.action != HubLifecycleAction::Stop
+            {
                 if job.controller_capability_running {
                     next.unavailable_environments.remove(&job.environment_id);
                 } else {
@@ -2048,9 +2066,9 @@ impl HubState {
         Ok(())
     }
 
-    /// Reject a just-accepted lifecycle request before any Controller cycle.
-    /// Acceptance does not fence the route, so an otherwise untouched
-    /// environment remains available.
+    /// Reject an admitted lifecycle before any Controller cycle. A Stop keeps
+    /// its existing exact route unavailable; other untouched lifecycle targets
+    /// retain the availability recorded at admission.
     pub fn reject_lifecycle_while_busy(&mut self, job_id: &RadioId) -> Result<(), RadioError> {
         let job = self
             .lifecycle_job(job_id)
@@ -2076,7 +2094,9 @@ impl HubState {
                 .environments
                 .get(&job.environment_id)
                 .is_none_or(|route| route.project_id != job.project_id)
-            || self.environment_ready(&job.environment_id) != job.controller_capability_running
+            || (self.environment_ready(&job.environment_id) != job.controller_capability_running
+                && (job.action != HubLifecycleAction::Stop
+                    || self.environment_ready(&job.environment_id)))
         {
             return Err(error(
                 RadioErrorCode::Conflict,
@@ -2086,7 +2106,7 @@ impl HubState {
 
         let mut next = self.clone();
         next.lifecycle_job_mut(job_id)?.result = Some(result);
-        if job.controller_capability_running {
+        if job.action != HubLifecycleAction::Stop && job.controller_capability_running {
             next.unavailable_environments.remove(&job.environment_id);
         } else {
             next.unavailable_environments
@@ -2166,7 +2186,7 @@ impl HubState {
         next_job.result = Some(result);
         next_job.controller_outcome_unknown = outcome_unknown;
         if next.environments.contains_key(&job.environment_id) {
-            if outcome_unknown {
+            if outcome_unknown || job.action == HubLifecycleAction::Stop {
                 next.unavailable_environments
                     .insert(job.environment_id.clone());
             } else if job.controller_capability_running {
@@ -2261,6 +2281,35 @@ impl HubState {
         })?;
         let profile = self.active_lifecycle_profile(&job.project_id, &job.environment_id);
         let route = self.environments.get(&job.environment_id);
+        let retries_failed_stop = job.action == HubLifecycleAction::Stop
+            && job.controller_capability_running
+            && !self.environment_ready(&job.environment_id)
+            && self
+                .lifecycle_jobs
+                .iter()
+                .rev()
+                .find(|previous| previous.environment_id == job.environment_id)
+                .is_some_and(|previous| {
+                    let failed = match previous.result.as_ref() {
+                        Some(HubLifecycleResult::ClientFailure { .. }) => true,
+                        Some(HubLifecycleResult::Controller { receipt, .. }) => {
+                            receipt.outcome == RuntimeControllerOutcome::Failed
+                        }
+                        None => false,
+                    };
+                    previous.action == HubLifecycleAction::Stop
+                        && previous.presentation_terminal()
+                        && !previous.controller_outcome_unknown
+                        && previous.project_id == job.project_id
+                        && previous.runtime_id == job.runtime_id
+                        && previous.profile_id == job.profile_id
+                        && previous.profile_generation == job.profile_generation
+                        && previous.expected_environment_generation
+                            == job.expected_environment_generation
+                        && previous.expected_app_server_process_generation
+                            == job.expected_app_server_process_generation
+                        && failed
+                });
         if profile.is_none_or(|profile| {
             profile.runtime_id != job.runtime_id
                 || profile.project_id != job.project_id
@@ -2276,7 +2325,8 @@ impl HubState {
                 .contains(&job.environment_id)
             || job.expected_environment_generation == 0
             || job.expected_app_server_process_generation == 0
-            || self.environment_ready(&job.environment_id) != job.controller_capability_running
+            || (self.environment_ready(&job.environment_id) != job.controller_capability_running
+                && !retries_failed_stop)
             || !lifecycle_capability_revision(job)
                 .is_ok_and(|revision| revision == job.controller_capability_revision)
             || job.controller_cycles != 0
@@ -3741,6 +3791,77 @@ mod tests {
     }
 
     #[test]
+    fn stop_retry_proofs_keep_the_route_fenced_through_the_final_cycle() {
+        for controller_failed in [false, true] {
+            let mut state = lifecycle_state();
+            let job = lifecycle_job(HubLifecycleAction::Stop);
+            state.accept_lifecycle_job(job.clone()).unwrap();
+            state.fence_lifecycle_environment(&job.job_id).unwrap();
+
+            for cycle in 1..=MAX_HUB_LIFECYCLE_CYCLES {
+                assert_eq!(
+                    state
+                        .record_lifecycle_controller_cycle(&job.job_id)
+                        .unwrap(),
+                    cycle
+                );
+                let receipt = controller_failure_receipt(
+                    state.lifecycle_job(&job.job_id).unwrap(),
+                    RuntimeControllerOutcome::Failed,
+                    true,
+                );
+                let proof = if controller_failed {
+                    HubLifecycleRetryProof::ControllerFailed(&receipt)
+                } else {
+                    HubLifecycleRetryProof::ClientNotSent(
+                        RuntimeControllerClientErrorCode::Unavailable,
+                    )
+                };
+                state
+                    .reopen_lifecycle_for_retry(&job.job_id, proof)
+                    .unwrap();
+
+                let stored = state.lifecycle_job(&job.job_id).unwrap();
+                assert_eq!(stored.controller_cycles, cycle);
+                assert!(!stored.controller_outcome_unknown);
+                assert!(!state.environment_ready(&job.environment_id));
+                if cycle < MAX_HUB_LIFECYCLE_CYCLES {
+                    assert!(stored.result.is_none());
+                } else if controller_failed {
+                    assert_eq!(
+                        stored.result,
+                        Some(HubLifecycleResult::Controller {
+                            receipt: Box::new(receipt.clone()),
+                            recovery_complete: false,
+                        })
+                    );
+                } else {
+                    assert_eq!(
+                        stored.result,
+                        Some(HubLifecycleResult::ClientFailure {
+                            failure: RuntimeControllerClientErrorCode::Unavailable,
+                        })
+                    );
+                }
+                let once = state.bytes().unwrap();
+                state
+                    .reopen_lifecycle_for_retry(&job.job_id, proof)
+                    .unwrap();
+                assert_eq!(state.bytes().unwrap(), once);
+                assert_eq!(HubState::restore(&once).unwrap(), state);
+            }
+            let exhausted = state.bytes().unwrap();
+            assert_eq!(
+                state
+                    .record_lifecycle_controller_cycle(&job.job_id)
+                    .unwrap(),
+                MAX_HUB_LIFECYCLE_CYCLES
+            );
+            assert_eq!(state.bytes().unwrap(), exhausted);
+        }
+    }
+
+    #[test]
     fn unknown_client_or_controller_outcome_remains_durably_fenced() {
         let mut client_unknown = lifecycle_state();
         let job = lifecycle_job(HubLifecycleAction::Restart);
@@ -3980,24 +4101,135 @@ mod tests {
     }
 
     #[test]
-    fn busy_stop_rejection_atomically_reopens_the_unmodified_environment() {
+    fn precompute_stop_rejection_preserves_its_fence_and_is_idempotent() {
         let mut state = lifecycle_state();
         let job = lifecycle_job(HubLifecycleAction::Stop);
         state.accept_lifecycle_job(job.clone()).unwrap();
-        assert!(state.environment_ready(&job.environment_id));
+        state.fence_lifecycle_environment(&job.job_id).unwrap();
+        let result = HubLifecycleResult::ClientFailure {
+            failure: RuntimeControllerClientErrorCode::Rejected,
+        };
 
-        state.reject_lifecycle_while_busy(&job.job_id).unwrap();
+        state
+            .complete_lifecycle_controller(&job.job_id, result.clone())
+            .unwrap();
 
-        assert!(state.environment_ready(&job.environment_id));
-        assert_eq!(
-            state.lifecycle_job(&job.job_id).unwrap().result,
-            Some(HubLifecycleResult::ClientFailure {
-                failure: RuntimeControllerClientErrorCode::Rejected,
-            })
-        );
+        assert!(!state.environment_ready(&job.environment_id));
+        let stored = state.lifecycle_job(&job.job_id).unwrap();
+        assert_eq!(stored.controller_cycles, 0);
+        assert!(!stored.controller_outcome_unknown);
+        assert_eq!(stored.result, Some(result.clone()));
         let once = state.bytes().unwrap();
-        state.reject_lifecycle_while_busy(&job.job_id).unwrap();
+        state
+            .complete_lifecycle_controller(&job.job_id, result)
+            .unwrap();
         assert_eq!(state.bytes().unwrap(), once);
+        assert_eq!(HubState::restore(&once).unwrap(), state);
+    }
+
+    #[test]
+    fn known_stop_failures_keep_the_fence_and_allow_a_fresh_stop_after_delivery() {
+        for controller_failed in [false, true] {
+            let mut state = lifecycle_state();
+            let job = lifecycle_job(HubLifecycleAction::Stop);
+            state.accept_lifecycle_job(job.clone()).unwrap();
+            state
+                .record_lifecycle_controller_cycle(&job.job_id)
+                .unwrap();
+            if controller_failed {
+                let receipt = controller_failure_receipt(
+                    state.lifecycle_job(&job.job_id).unwrap(),
+                    RuntimeControllerOutcome::Failed,
+                    false,
+                );
+                state.apply_lifecycle_receipt(&job.job_id, receipt).unwrap();
+            } else {
+                state
+                    .complete_lifecycle_controller(
+                        &job.job_id,
+                        HubLifecycleResult::ClientFailure {
+                            failure: RuntimeControllerClientErrorCode::Rejected,
+                        },
+                    )
+                    .unwrap();
+            }
+            assert!(!state.environment_ready(&job.environment_id));
+            assert!(
+                !state
+                    .lifecycle_job(&job.job_id)
+                    .unwrap()
+                    .controller_outcome_unknown
+            );
+            assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+
+            let mut fresh = lifecycle_job(HubLifecycleAction::Stop);
+            fresh.job_id = id("fresh-stop-job");
+            fresh.provider_thread_id = id("fresh-stop-provider-thread");
+            fresh.content_digest = Digest::of_text("fresh-stop");
+            assert_eq!(
+                state.accept_lifecycle_job(fresh.clone()).unwrap_err().code,
+                RadioErrorCode::Conflict
+            );
+            state
+                .record_lifecycle_delivery_attempt(&job.job_id, true)
+                .unwrap();
+            state
+                .complete_lifecycle_delivery(&job.job_id, id("failed-stop-message"))
+                .unwrap();
+
+            let mut crossed = fresh.clone();
+            crossed.controller_capability_revision = Digest::of_text("crossed-capability");
+            assert_eq!(
+                state.accept_lifecycle_job(crossed).unwrap_err().code,
+                RadioErrorCode::Authority
+            );
+            assert!(state.accept_lifecycle_job(fresh).unwrap());
+            assert!(!state.environment_ready(&job.environment_id));
+            assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+        }
+    }
+
+    #[test]
+    fn unavailable_route_without_a_known_failed_stop_does_not_grant_stop_admission() {
+        let mut generic = lifecycle_state();
+        let job = lifecycle_job(HubLifecycleAction::Stop);
+        generic
+            .mark_environment_unavailable(&job.project_id, &job.environment_id, 1)
+            .unwrap();
+        assert_eq!(
+            generic.accept_lifecycle_job(job.clone()).unwrap_err().code,
+            RadioErrorCode::Authority
+        );
+
+        let mut unknown = lifecycle_state();
+        unknown.accept_lifecycle_job(job.clone()).unwrap();
+        unknown
+            .record_lifecycle_controller_cycle(&job.job_id)
+            .unwrap();
+        unknown
+            .complete_lifecycle_controller(
+                &job.job_id,
+                HubLifecycleResult::ClientFailure {
+                    failure: RuntimeControllerClientErrorCode::OutcomeUnknown,
+                },
+            )
+            .unwrap();
+        unknown
+            .record_lifecycle_delivery_attempt(&job.job_id, true)
+            .unwrap();
+        unknown
+            .complete_lifecycle_delivery(&job.job_id, id("unknown-stop-message"))
+            .unwrap();
+        let mut fresh = job;
+        fresh.job_id = id("fresh-stop-after-unknown");
+        fresh.provider_thread_id = id("fresh-stop-provider-thread");
+        fresh.content_digest = Digest::of_text("fresh-stop");
+        let before = unknown.bytes().unwrap();
+        assert_eq!(
+            unknown.accept_lifecycle_job(fresh).unwrap_err().code,
+            RadioErrorCode::Authority
+        );
+        assert_eq!(unknown.bytes().unwrap(), before);
     }
 
     #[test]

@@ -147,6 +147,75 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         Ok(presentations)
     }
 
+    /// Recovery for a fenced lifecycle only drains existing events and outbox.
+    /// Keep orphan ingress intact so Stop cannot forget its first durable target.
+    #[cfg(any(unix, test))]
+    pub(crate) fn recover_for_environment_stop(
+        &mut self,
+        observed_at: RadioTimestamp,
+    ) -> Result<usize, RadioError> {
+        self.controller
+            .pump_for_environment_drain(observed_at.clone())?;
+        let pending = self.controller.recover_pending_outbound(&observed_at)?;
+        self.deliver(pending, &observed_at)
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn step_for_environment_stop_with_pre_delivery<F>(
+        &mut self,
+        lifecycle_job_id: &RadioId,
+        observed_at: RadioTimestamp,
+        before_driver_delivery: F,
+    ) -> Result<RadioServiceStep, RadioError>
+    where
+        F: FnOnce(&RadioController<D>, &[ProviderOutboundEnvelope]) -> Result<(), RadioError>,
+    {
+        let drained = self
+            .controller
+            .pump_for_environment_stop(lifecycle_job_id, observed_at.clone());
+        self.finish_environment_drain(drained, observed_at, before_driver_delivery)
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn step_for_environment_drain_with_pre_delivery<F>(
+        &mut self,
+        observed_at: RadioTimestamp,
+        before_driver_delivery: F,
+    ) -> Result<RadioServiceStep, RadioError>
+    where
+        F: FnOnce(&RadioController<D>, &[ProviderOutboundEnvelope]) -> Result<(), RadioError>,
+    {
+        let drained = self
+            .controller
+            .pump_for_environment_drain(observed_at.clone());
+        self.finish_environment_drain(drained, observed_at, before_driver_delivery)
+    }
+
+    #[cfg(any(unix, test))]
+    fn finish_environment_drain<F>(
+        &mut self,
+        drained: Result<Vec<ProviderOutboundEnvelope>, RadioError>,
+        observed_at: RadioTimestamp,
+        before_driver_delivery: F,
+    ) -> Result<RadioServiceStep, RadioError>
+    where
+        F: FnOnce(&RadioController<D>, &[ProviderOutboundEnvelope]) -> Result<(), RadioError>,
+    {
+        // Every produced presentation is already durable. Include pending
+        // delivery from an earlier attempt; Hub retains its existing backoff.
+        let pending = self.controller.recover_pending_outbound(&observed_at)?;
+        before_driver_delivery(&self.controller, &pending)?;
+        let delivered = self.deliver(pending, &observed_at);
+        // A publication failure must not hide a refused or uncertain Stop.
+        drained?;
+        let presentations = delivered?;
+        if presentations == 0 {
+            Ok(RadioServiceStep::Idle)
+        } else {
+            Ok(RadioServiceStep::Activity { presentations })
+        }
+    }
+
     /// Poll Slack once, then drain all currently available app-server events.
     /// The 250 ms provider poll bound keeps terminal results moving even when
     /// no new Slack message arrives.
@@ -355,6 +424,23 @@ mod tests {
             &mut self,
             envelope: DriverCommandEnvelope,
         ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
+            if let DriverCommand::InterruptTurn { target } = &envelope.command {
+                return Ok(vec![
+                    DriverEventEnvelope::new_thread(
+                        envelope.command_id,
+                        0,
+                        driver_route(),
+                        envelope.binding.thread_ref().unwrap().clone(),
+                        target.turn_generation,
+                        DriverEvent::ControlResult {
+                            target: target.clone(),
+                            state: crate::DriverControlState::Refused,
+                        },
+                        timestamp(),
+                    )
+                    .unwrap(),
+                ]);
+            }
             assert!(matches!(envelope.command, DriverCommand::Status));
             Ok(vec![
                 DriverEventEnvelope::new_thread(
@@ -392,6 +478,7 @@ mod tests {
         acknowledged: Vec<RadioId>,
         presented: Vec<RadioId>,
         attachment_bytes: Option<Vec<u8>>,
+        presentation_error: Option<RadioError>,
         events: Vec<&'static str>,
     }
 
@@ -469,6 +556,9 @@ mod tests {
             _artifacts: &[crate::ResultArtifactSource],
             observed_at: RadioTimestamp,
         ) -> Result<ProviderDeliveryReceipt, RadioError> {
+            if let Some(error) = self.presentation_error.take() {
+                return Err(error);
+            }
             self.presented.push(envelope.presentation_id.clone());
             self.events.push("present");
             ProviderDeliveryReceipt::new(
@@ -744,6 +834,125 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    #[test]
+    fn environment_stop_service_holds_ingress_history_and_acquisition_and_retains_failed_delivery()
+    {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore(Mutex::new(None));
+        let binding = binding();
+        let mut core = RadioCore::new(binding.clone());
+        core.register_observed_turn(
+            OpaqueRef::new("codex-thread-stop-service").unwrap(),
+            crate::ActiveTurn {
+                radio_job_id: None,
+                turn_ref: OpaqueRef::new("codex-turn-stop-service").unwrap(),
+                turn_generation: 1,
+                app_server_process_generation: 1,
+                radio_fence: binding.radio_fence,
+            },
+        )
+        .unwrap();
+        let mut controller = RadioController::create(
+            core,
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            NoopDriver,
+        )
+        .unwrap();
+        controller.ingest(status(&binding), timestamp()).unwrap();
+        controller
+            .ingest(message(&binding, "held", timestamp().as_str()), timestamp())
+            .unwrap();
+        controller
+            .persist_attachment_intent(attachment_intent(&binding, b"held bytes"), timestamp())
+            .unwrap();
+        let held = ["job-status", "job-held", "job-attachment"]
+            .map(|job_id| controller.core().job(&id(job_id)).unwrap().clone());
+        let provider = FakeProvider {
+            polls: VecDeque::from([ProviderPoll::Delivery(Box::new(message(
+                &binding,
+                "incoming",
+                timestamp().as_str(),
+            )))]),
+            reconciliations: VecDeque::from([ProviderReconciliation::Complete {
+                items: vec![ProviderHistoryItem::Delivery(Box::new(message(
+                    &binding,
+                    "history",
+                    timestamp().as_str(),
+                )))],
+                watermark: None,
+            }]),
+            presentation_error: Some(RadioError::new(
+                RadioErrorCode::ProviderUnavailable,
+                true,
+                "provider presentation unavailable",
+            )),
+            ..FakeProvider::default()
+        };
+        let mut service = RadioService::new(controller, provider);
+        assert_eq!(
+            service.recover_for_environment_stop(timestamp()).unwrap(),
+            0
+        );
+        assert_eq!(
+            service
+                .step_for_environment_drain_with_pre_delivery(timestamp(), |_, output| {
+                    assert!(output.is_empty());
+                    Ok(())
+                })
+                .unwrap(),
+            RadioServiceStep::Idle
+        );
+        let mut synchronized = false;
+        let error = service
+            .step_for_environment_stop_with_pre_delivery(
+                &id("lifecycle-stop-service"),
+                timestamp(),
+                |controller, output| {
+                    synchronized = true;
+                    assert!(controller.core().active_turn().is_some());
+                    assert!(!output.is_empty());
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+        assert!(synchronized);
+        assert_eq!(error.code, RadioErrorCode::DriverConflict);
+        assert!(service.provider.presented.is_empty());
+        assert!(
+            service
+                .controller
+                .core()
+                .pending_outbound()
+                .next()
+                .is_some()
+        );
+        assert_eq!(
+            service.recover_for_environment_stop(timestamp()).unwrap(),
+            1
+        );
+        assert_eq!(service.provider.presented.len(), 1);
+        assert!(
+            service
+                .controller
+                .core()
+                .pending_outbound()
+                .next()
+                .is_none()
+        );
+        assert!(service.controller.core().active_turn().is_some());
+        for job in held {
+            assert_eq!(service.controller.core().job(&job.job_id), Some(&job));
+        }
+        assert_eq!(service.provider.polls.len(), 1);
+        assert_eq!(service.provider.reconciliations.len(), 1);
+        assert!(service.provider.acknowledged.is_empty());
+        assert!(!service.provider.events.contains(&"acquire"));
+        assert!(service.controller.core().job(&id("job-incoming")).is_none());
+        assert!(service.controller.core().job(&id("job-history")).is_none());
     }
 
     #[test]

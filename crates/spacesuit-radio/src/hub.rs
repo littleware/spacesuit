@@ -2125,10 +2125,27 @@ impl HubRadioService {
     ) -> Result<usize, RadioError> {
         self.sync_thread_binding(state, store)?;
         self.sync_thread_tombstone(state, store)?;
-        let presentations = self.service.recover(observed_at)?;
-        self.sync_thread_binding(state, store)?;
-        self.sync_thread_tombstone(state, store)?;
-        Ok(presentations)
+        let draining = lifecycle_environment_waits_for_quiescence(
+            state,
+            &self
+                .service
+                .controller()
+                .core()
+                .binding()
+                .target
+                .environment_id,
+        );
+        let result = if draining {
+            self.service.recover_for_environment_stop(observed_at)
+        } else {
+            self.service.recover(observed_at)
+        };
+        if result.is_ok() || draining && result.as_ref().is_err_and(retryable_lifecycle_publication)
+        {
+            self.sync_thread_binding(state, store)?;
+            self.sync_thread_tombstone(state, store)?;
+        }
+        result
     }
 
     pub fn step(
@@ -2147,21 +2164,51 @@ impl HubRadioService {
         observed_at: RadioTimestamp,
     ) -> Result<RadioServiceStep, RadioError> {
         let provider_attachment_id = self.provider_attachment_id.clone();
-        let result =
+        let environment_id = self
+            .service
+            .controller()
+            .core()
+            .binding()
+            .target
+            .environment_id
+            .clone();
+        let stop_job_id =
+            pending_environment_stop(state, &environment_id).map(|job| job.job_id.clone());
+        let ready = state.environment_ready(&environment_id);
+        let draining = lifecycle_environment_waits_for_quiescence(state, &environment_id);
+        let before_delivery =
+            |controller: &RadioController<NativeCodexDriver>,
+             _driver_output: &[ProviderOutboundEnvelope]| {
+                let core = controller.core();
+                finalize_hub_thread(
+                    state,
+                    store,
+                    &provider_attachment_id,
+                    core.binding(),
+                    core.thread_generation(),
+                )
+            };
+        let result = if let Some(job_id) = stop_job_id {
+            self.service.step_for_environment_stop_with_pre_delivery(
+                &job_id,
+                observed_at,
+                before_delivery,
+            )
+        } else if draining {
             self.service
-                .step_with_pre_delivery(observed_at, |controller, _driver_output| {
-                    let core = controller.core();
-                    finalize_hub_thread(
-                        state,
-                        store,
-                        &provider_attachment_id,
-                        core.binding(),
-                        core.thread_generation(),
-                    )
-                })?;
-        self.sync_thread_binding(state, store)?;
-        self.sync_thread_tombstone(state, store)?;
-        Ok(result)
+                .step_for_environment_drain_with_pre_delivery(observed_at, before_delivery)
+        } else if ready {
+            self.service
+                .step_with_pre_delivery(observed_at, before_delivery)
+        } else {
+            return Ok(RadioServiceStep::Idle);
+        };
+        if result.is_ok() || draining && result.as_ref().is_err_and(retryable_lifecycle_publication)
+        {
+            self.sync_thread_binding(state, store)?;
+            self.sync_thread_tombstone(state, store)?;
+        }
+        result
     }
 
     fn sync_thread_tombstone(
@@ -2679,6 +2726,16 @@ fn open_hub_radio_service_with_recovery(
         state_store.write(core)?;
     }
     let restoring = persisted_core.is_some();
+    if !restoring
+        && matches!(attachment.target, HubAttachmentTarget::Attached { .. })
+        && pending_environment_stop(state, &attachment.environment_id).is_some()
+    {
+        return Err(radio_error(
+            RadioErrorCode::Storage,
+            false,
+            "Stop cannot verify an attached task whose durable Radio state is missing",
+        ));
+    }
 
     let ssh = HubSshCredentialStore::open(secrets_root)?;
     ssh.ensure_complete(&environment.session.credential_ref)?;
@@ -3495,12 +3552,48 @@ impl HubLiveSlack {
                 continue;
             };
             let binding = service.service.controller().core().binding().clone();
+            let stop_job =
+                pending_environment_stop(&runtime.state, &binding.target.environment_id).cloned();
+            let draining = lifecycle_environment_waits_for_quiescence(
+                &runtime.state,
+                &binding.target.environment_id,
+            );
+            if draining
+                && self
+                    .retry_after
+                    .get(&service_id)
+                    .is_some_and(|retry| retry > &Instant::now())
+            {
+                continue;
+            }
             let result = self
                 .services
                 .get_mut(&service_id)
                 .expect("collected Hub service remains present")
                 .step_with_store(&mut runtime.state, &runtime.store, observed_at.clone());
             if let Err(error) = result {
+                if draining && retryable_lifecycle_publication(&error) {
+                    // The terminal effects remain in the durable outbox.
+                    // Preserve the synchronized driver for quiescence proof;
+                    // retry publication through the existing route backoff.
+                    self.retry_after.insert(
+                        service_id.clone(),
+                        Instant::now() + live_retry_delay(&error),
+                    );
+                    continue;
+                }
+                if !error.retryable
+                    && let Some(job) = &stop_job
+                    && pending_lifecycle_controller_work_is_authorized(&runtime.state, job)
+                {
+                    persist_lifecycle_result(
+                        runtime,
+                        job,
+                        HubLifecycleResult::ClientFailure {
+                            failure: RuntimeControllerClientErrorCode::Rejected,
+                        },
+                    )?;
+                }
                 let pairing_notice = self.services.remove(&service_id).and_then(|mut service| {
                     service
                         .service
@@ -3527,6 +3620,13 @@ impl HubLiveSlack {
                 if let Some(notice) = pairing_notice {
                     self.router.post_remote_pair_notice(&binding, notice)?;
                 }
+                continue;
+            }
+            self.retry_after.remove(&service_id);
+            if !runtime
+                .state
+                .environment_ready(&binding.target.environment_id)
+            {
                 continue;
             }
             self.materialize_pending_fork(runtime, &service_id)?;
@@ -4406,11 +4506,33 @@ impl HubLiveSlack {
                 if next != runtime.state {
                     runtime.commit(next)?;
                 }
-                if !self.environment_quiescent(
-                    &runtime.state,
-                    &config.state_root,
-                    &job.environment_id,
-                )? {
+                let quiescent = if job.action == HubLifecycleAction::Stop {
+                    match self.environment_quiescent_for_stop(
+                        &runtime.state,
+                        &config.state_root,
+                        &job.environment_id,
+                    ) {
+                        Ok(quiescent) => quiescent,
+                        Err(_) => {
+                            persist_lifecycle_result(
+                                runtime,
+                                &job,
+                                HubLifecycleResult::ClientFailure {
+                                    failure: RuntimeControllerClientErrorCode::Rejected,
+                                },
+                            )?;
+                            self.suspend_environment_services(&runtime.state, &job.environment_id);
+                            return Ok(());
+                        }
+                    }
+                } else {
+                    self.environment_quiescent(
+                        &runtime.state,
+                        &config.state_root,
+                        &job.environment_id,
+                    )?
+                };
+                if !quiescent {
                     return Ok(());
                 }
                 self.suspend_environment_services(&runtime.state, &job.environment_id);
@@ -4473,6 +4595,84 @@ impl HubLiveSlack {
             Instant::now() + APP_HOME_REFRESH_INTERVAL,
         );
         Ok(())
+    }
+
+    fn environment_quiescent_for_stop(
+        &mut self,
+        state: &HubState,
+        state_root: &Path,
+        environment_id: &RadioId,
+    ) -> Result<bool, RadioError> {
+        for attachment in state
+            .provider_attachments()
+            .filter(|attachment| &attachment.environment_id == environment_id)
+        {
+            let persisted = RadioStateStore::open(
+                state_root
+                    .join("controllers")
+                    .join(attachment.provider_attachment_id.as_str())
+                    .join("state"),
+            )?
+            .read()?;
+            let Some(service) = self.services.get_mut(&attachment.provider_attachment_id) else {
+                // An unattached reservation cannot have started an upstream
+                // turn without first persisting its driver dispatch. Attached
+                // tasks always require a current, synchronized live service.
+                if matches!(attachment.target, HubAttachmentTarget::Attached { .. })
+                    || persisted.as_ref().is_some_and(|core| {
+                        core.binding().codex_thread_ref.is_some()
+                            || !core.is_quiescent_for_environment_restart()
+                    })
+                {
+                    return Ok(false);
+                }
+                continue;
+            };
+            let binding = persisted_attachment_binding_with_readiness(state, attachment, false)?;
+            let (_, owner) = hub_route_notifications(state, &attachment.provider_attachment_id)?;
+            if !service.matches_committed_route(state, &binding, &owner)
+                || !service.has_current_pending_route(state)
+                || !service.is_quiescent_for_environment_restart()
+            {
+                return Ok(false);
+            }
+            if let HubAttachmentTarget::Attached { codex_thread_id } = &attachment.target {
+                let live_core = service.service.controller().core();
+                if persisted.as_ref().is_none_or(|core| {
+                    core.binding() != &binding
+                        || core.thread_generation() != live_core.thread_generation()
+                        || core.thread_lifecycle() != live_core.thread_lifecycle()
+                        || !core.is_quiescent_for_environment_restart()
+                }) || state.thread(codex_thread_id).is_none_or(|thread| {
+                    thread.thread_generation != live_core.thread_generation()
+                        || thread.lifecycle != live_core.thread_lifecycle()
+                }) {
+                    return Ok(false);
+                }
+                let controller = service.service.controller_mut();
+                let thread_ref = controller
+                    .core()
+                    .binding()
+                    .codex_thread_ref
+                    .clone()
+                    .filter(|thread_ref| thread_ref.as_str() == codex_thread_id.as_str())
+                    .ok_or_else(|| {
+                        radio_error(
+                            RadioErrorCode::Binding,
+                            false,
+                            "Stop task does not match the current Codex thread",
+                        )
+                    })?;
+                let generation = controller.core().thread_generation();
+                if !controller
+                    .driver_mut()
+                    .confirm_quiescent_thread(&thread_ref, generation)?
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     fn environment_quiescent(
@@ -4814,6 +5014,10 @@ impl HubLiveSlack {
         self.retry_after.remove(&binding.binding_id);
         let attachment_id = binding.binding_id.clone();
         let failed_binding = binding.clone();
+        let draining = lifecycle_environment_waits_for_quiescence(
+            &runtime.state,
+            &binding.target.environment_id,
+        );
         let result = reconcile_persisted_hub_thread(
             &mut runtime.state,
             &runtime.store,
@@ -4854,19 +5058,46 @@ impl HubLiveSlack {
             )
         })
         .and_then(|mut service| {
-            service.recover_with_store(
+            let recovered = service.recover_with_store(
                 &mut runtime.state,
                 &runtime.store,
                 current_radio_timestamp()?,
-            )?;
-            Ok(service)
+            );
+            match recovered {
+                Ok(_) => Ok((service, None)),
+                Err(error) if draining && retryable_lifecycle_publication(&error) => {
+                    Ok((service, Some(error)))
+                }
+                Err(error) => Err(error),
+            }
         });
         match result {
-            Ok(service) => {
+            Ok((service, publication_error)) => {
                 self.retry_started_at.remove(&attachment_id);
+                if let Some(error) = publication_error {
+                    self.retry_after.insert(
+                        attachment_id.clone(),
+                        Instant::now() + live_retry_delay(&error),
+                    );
+                }
                 self.services.insert(attachment_id, service);
             }
             Err(error) => {
+                if !error.retryable
+                    && let Some(job) = pending_environment_stop(
+                        &runtime.state,
+                        &failed_binding.target.environment_id,
+                    )
+                    .cloned()
+                {
+                    let _ = persist_lifecycle_result(
+                        runtime,
+                        &job,
+                        HubLifecycleResult::ClientFailure {
+                            failure: RuntimeControllerClientErrorCode::Rejected,
+                        },
+                    );
+                }
                 if schedule_or_fence_failed_service(
                     runtime,
                     &mut self.retry_after,
@@ -5005,6 +5236,33 @@ fn lifecycle_environment_waits_for_quiescence(state: &HubState, environment_id: 
 }
 
 #[cfg(unix)]
+fn pending_environment_stop<'a>(
+    state: &'a HubState,
+    environment_id: &RadioId,
+) -> Option<&'a HubLifecycleJob> {
+    if state.environment_ready(environment_id) {
+        return None;
+    }
+    state.lifecycle_jobs().find(|job| {
+        &job.environment_id == environment_id
+            && job.action == HubLifecycleAction::Stop
+            && !job.controller_outcome_unknown
+            && pending_lifecycle_controller_work_is_authorized(state, job)
+    })
+}
+
+#[cfg(unix)]
+fn retryable_lifecycle_publication(error: &RadioError) -> bool {
+    error.retryable
+        && matches!(
+            error.code,
+            RadioErrorCode::ProviderUnavailable
+                | RadioErrorCode::ProviderRateLimit
+                | RadioErrorCode::ProviderDelivery
+        )
+}
+
+#[cfg(unix)]
 fn lifecycle_environment_has_active_work(state: &HubState, environment_id: &RadioId) -> bool {
     state.lifecycle_jobs().any(|job| {
         &job.environment_id == environment_id && (job.result.is_none() || job.recovery_pending())
@@ -5112,6 +5370,9 @@ where
     let job_id = job.job_id.clone();
     let mut next = runtime.state.clone();
     if next.accept_lifecycle_job(job)? {
+        if delivery.action == HubLifecycleAction::Stop {
+            next.fence_lifecycle_environment(&job_id)?;
+        }
         runtime.commit(next)?;
         harden_state_files(runtime.store.root()).map_err(|_| {
             radio_error(
@@ -5206,6 +5467,20 @@ fn lifecycle_presentation(
                 false,
             ),
         },
+        Some(HubLifecycleResult::ClientFailure {
+            failure: RuntimeControllerClientErrorCode::Rejected,
+        }) if job.action == HubLifecycleAction::Stop
+            && job.controller_cycles == 0
+            && !job.controller_outcome_unknown =>
+        {
+            (
+                format!(
+                    "Stop was not completed for environment `{}`. Active work or current environment authority could not be verified, so no compute-stop request was sent. Refresh Projects and retry Stop after checking the affected tasks.",
+                    job.environment_id
+                ),
+                false,
+            )
+        }
         Some(HubLifecycleResult::ClientFailure {
             failure: RuntimeControllerClientErrorCode::Rejected,
         }) => (
@@ -6403,6 +6678,14 @@ fn mission_control_snapshot(
                 .into_iter()
                 .map(
                     |environment_id| -> Result<MissionControlEnvironment, RadioError> {
+                        let stop_pending = state.lifecycle_jobs().any(|job| {
+                            job.environment_id == environment_id
+                                && job.action == HubLifecycleAction::Stop
+                                && pending_lifecycle_controller_work_is_authorized(state, job)
+                        });
+                        let lifecycle_busy = state.lifecycle_jobs().any(|job| {
+                            job.environment_id == environment_id && !job.presentation_terminal()
+                        });
                         let stopped = state
                             .lifecycle_jobs()
                             .filter(|job| job.environment_id == environment_id)
@@ -6416,7 +6699,9 @@ fn mission_control_snapshot(
                                     }) if receipt.outcome == RuntimeControllerOutcome::StoppedRetained
                                 )
                             });
-                        let environment_state = if stopped {
+                        let environment_state = if stop_pending {
+                            MissionControlEnvironmentState::StopPending
+                        } else if stopped {
                             MissionControlEnvironmentState::Stopped
                         } else if state.environment(&environment_id).is_none()
                             || !state.environment_ready(&environment_id)
@@ -6442,7 +6727,8 @@ fn mission_control_snapshot(
                         let lifecycle_registered = lifecycle_capability.is_some();
                         let (stop_correlation, restart_correlation) =
                             match (current_environment, lifecycle_profile, lifecycle_capability) {
-                                    (Some(environment), Some(profile), Some(capability)) => {
+                                    (Some(environment), Some(profile), Some(capability))
+                                        if !lifecycle_busy => {
                                         let lifecycle_claims = environment_lifecycle_claims(
                                             state,
                                             registration,
@@ -9485,7 +9771,7 @@ mod tests {
                 .unwrap(),
             ),
             content_digest: Digest::of_text("durable-before-ack"),
-            action: HubLifecycleAction::Restart,
+            action: HubLifecycleAction::Stop,
             environment_id: Some(environment.environment_id.clone()),
         };
         let capability = controller_environment_capability(&environment, &profile, true);
@@ -9499,6 +9785,8 @@ mod tests {
             |durable| {
                 let persisted = durable.store.read().unwrap().unwrap();
                 assert!(persisted.lifecycle_job(&delivery.job_id).is_some());
+                assert!(!persisted.environment_ready(&environment.environment_id));
+                assert!(!durable.state.environment_ready(&environment.environment_id));
                 acknowledged.set(true);
                 Ok(())
             },
@@ -15871,5 +16159,432 @@ mod tests {
         handle.join().unwrap();
         assert!(!config.socket.exists());
         fs::remove_dir_all(root("socket")).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[derive(Clone)]
+    struct StopSessionInput(Arc<Mutex<Cursor<Vec<u8>>>>);
+
+    #[cfg(unix)]
+    impl Read for StopSessionInput {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().read(bytes)
+        }
+    }
+
+    // TC-ACC-RADIO-003: the native session must prove quiescence before the
+    // real Controller client may send the accepted Stop request.
+    #[cfg(unix)]
+    #[test]
+    fn stop_native_quiescence_gates_controller_dispatch_after_authoritative_drain() {
+        enum Reply {
+            Sent,
+            Idle,
+            Message(Value),
+        }
+        use spacesuit_core::runtime_control::{
+            RuntimeControllerControlRequest, RuntimeControllerControlResponse,
+            RuntimeControllerOperation, read_runtime_controller_frame,
+            write_runtime_controller_frame,
+        };
+        use std::{net::TcpListener, os::unix::net::UnixListener};
+
+        let test_name = "stop-native-gate";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let (mut state, mut core, binding, attachment_id, thread_id) =
+            active_mission_control_context();
+        core.finish_active_turn(crate::JobState::Interrupted)
+            .unwrap();
+        let environment = environment();
+        let profile = lifecycle_profile(1);
+        state
+            .register_lifecycle_profile(None, profile.clone())
+            .unwrap();
+        runtime.commit(state).unwrap();
+        let capability = controller_environment_capability(&environment, &profile, true);
+        let delivery = SlackHubLifecycleDelivery {
+            delivery_id: RadioId::new("delivery-stop-native").unwrap(),
+            job_id: RadioId::new("job-stop-native").unwrap(),
+            provider_thread_id: RadioId::new("thread-stop-native").unwrap(),
+            principal_id: binding.owner_user_id.clone(),
+            is_new_root: false,
+            expected_environment_generation: Some(environment.environment_generation),
+            expected_app_server_process_generation: Some(environment.app_server_process_generation),
+            controller_capability_revision: Some(
+                controller_environment_capability_revision(&capability).unwrap(),
+            ),
+            content_digest: Digest::of_text("stop-native"),
+            action: HubLifecycleAction::Stop,
+            environment_id: Some(environment.environment_id.clone()),
+        };
+        let job = new_hub_lifecycle_job(&project(), &profile, &capability, &delivery).unwrap();
+        let mut next = runtime.state.clone();
+        next.accept_lifecycle_job(job.clone()).unwrap();
+        runtime.commit(next).unwrap();
+
+        let identity = AgentSessionIdentity::new(
+            Identifier::new(binding.target.project_id.as_str()).unwrap(),
+            Identifier::new(binding.target.environment_id.as_str()).unwrap(),
+            Identifier::new(binding.target.stable_app_server_id.as_str()).unwrap(),
+            binding.target.environment_generation,
+        )
+        .unwrap();
+        let pending = PendingDriverRouteBinding::new(
+            binding.binding_id.clone(),
+            binding.target.project_id.clone(),
+            binding.target.environment_id.clone(),
+            binding.target.environment_generation,
+            environment.session.credential_ref.clone(),
+            binding.target.stable_app_server_id.clone(),
+            binding.target.app_server_process_generation,
+            binding.target.plan_fingerprint.clone(),
+            environment.driver_compatibility.digest().unwrap(),
+        )
+        .unwrap();
+        let input = StopSessionInput(Arc::new(Mutex::new(Cursor::new(scripted_session_input(
+            &identity,
+            vec![
+                idle_thread(thread_id.as_str()),
+                resumed_thread(thread_id.as_str()),
+            ],
+        )))));
+        let output = CapturedSessionOutput::default();
+        let mut driver = NativeCodexDriver::connect_environment_session(
+            input.clone(),
+            output.clone(),
+            identity,
+            pending,
+            environment.driver_compatibility.clone(),
+            Box::<MappedAttachmentResolver>::default(),
+            config.state_root.join("native-results"),
+        )
+        .unwrap();
+        assert!(
+            !driver
+                .restore_after_app_server_restart(
+                    binding.codex_thread_ref.as_ref(),
+                    2,
+                    None,
+                    None,
+                    true,
+                )
+                .unwrap()
+        );
+        let mut session_request = 10;
+        let mut append = |bodies: Vec<Reply>| {
+            let mut cursor = input.0.lock().unwrap();
+            for body in bodies {
+                let frame = match body {
+                    Reply::Sent => resume_session_reply(session_request, None),
+                    Reply::Message(body) => resume_session_reply(session_request, Some(body)),
+                    Reply::Idle => resume_session_frame(
+                        json!({
+                            "kind": "session-response",
+                            "requestId": format!("request-{session_request}"),
+                            "outcome": "idle", "bodyLength": 0,
+                        }),
+                        &[],
+                    ),
+                };
+                cursor.get_mut().extend(frame);
+                session_request += 1;
+            }
+        };
+        let controller_root = config
+            .state_root
+            .join("controllers")
+            .join(attachment_id.as_str());
+        let content_keys = HubContentKeyStore::open(&config.secrets_root, &attachment_id).unwrap();
+        let controller = RadioController::create(
+            core,
+            RadioStateStore::open(controller_root.join("state")).unwrap(),
+            EncryptedSpool::open(controller_root.join("spool"), &content_keys, true).unwrap(),
+            controller_root.join("attachments"),
+            driver,
+        )
+        .unwrap();
+        let http_proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(socket_listener.local_addr().unwrap()).unwrap();
+        let (_server, _) = socket_listener.accept().unwrap();
+        let router = HubSlackRouter::new(SlackConnection::local_test_connection(
+            client,
+            http_proxy.local_addr().unwrap(),
+            slack_identity(),
+        ));
+        let provider_port = router
+            .route_port(
+                attachment_id.clone(),
+                project().notification_policy,
+                binding.owner_user_id.clone(),
+            )
+            .unwrap();
+        let service = HubRadioService {
+            provider_attachment_id: attachment_id.clone(),
+            environment_route_generation: environment.route_generation,
+            service: RadioService::new(controller, provider_port),
+        };
+        let controller_socket = config.state_root.join("stop.sock");
+        let listener = UnixListener::bind(&controller_socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut live = HubLiveSlack {
+            provider_registration_id: provider().provider_registration_id,
+            router,
+            runtime_controller: RuntimeControllerWorker::start(
+                RuntimeControllerClient::new(controller_socket).unwrap(),
+            )
+            .unwrap(),
+            services: BTreeMap::new(),
+            retry_after: BTreeMap::new(),
+            retry_started_at: BTreeMap::new(),
+            lifecycle_retry_after: BTreeMap::new(),
+            runtime_controller_capability: Some((
+                controller_capability_snapshot(&environment, &profile, true),
+                Instant::now(),
+            )),
+            runtime_controller_probe_in_flight: false,
+            runtime_controller_job_in_flight: None,
+            next_runtime_controller_health_check: Instant::now(),
+            mission_control_view: MissionControlViewState::Overview,
+            conversation_link: MissionControlConversationLink::default(),
+            last_app_home_revision: None,
+            next_app_home_refresh_check: Instant::now(),
+        };
+        let assert_no_dispatch = |live: &HubLiveSlack, runtime: &HubRuntime| {
+            assert!(live.runtime_controller_job_in_flight.is_none());
+            assert_eq!(
+                runtime
+                    .state
+                    .lifecycle_job(&job.job_id)
+                    .unwrap()
+                    .controller_cycles,
+                0
+            );
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+        };
+
+        // Persisted idle state without a current service cannot authorize Stop.
+        let before_missing_service = output.0.lock().unwrap().clone();
+        live.drive_lifecycle_controller(&mut runtime, &config, &job)
+            .unwrap();
+        assert_no_dispatch(&live, &runtime);
+        assert_eq!(*output.0.lock().unwrap(), before_missing_service);
+        let stale_thread_state = runtime.state.clone();
+        live.services.insert(attachment_id.clone(), service);
+
+        // Cached idle state loses to a fresh native observation of active work.
+        append(vec![
+            Reply::Sent,
+            Reply::Message(json!({
+                "id": "spacesuit-radio-5", "result": {"thread": {
+                    "id": thread_id.as_str(), "status": {"type": "active", "activeFlags": []},
+                    "turns": [{"id": "stop-observed-native-turn", "status": "inProgress", "items": []}],
+                }},
+            })),
+        ]);
+        live.drive_lifecycle_controller(&mut runtime, &config, &job)
+            .unwrap();
+        assert_no_dispatch(&live, &runtime);
+        let observed_at = RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap();
+        append(vec![Reply::Idle]);
+        let drained = live
+            .services
+            .get_mut(&attachment_id)
+            .unwrap()
+            .recover_with_store(&mut runtime.state, &runtime.store, observed_at.clone());
+        let publication_error = drained.unwrap_err();
+        assert!(
+            retryable_lifecycle_publication(&publication_error),
+            "unexpected publication error: {:?}, retryable={}: {}",
+            publication_error.code,
+            publication_error.retryable,
+            publication_error.message(),
+        );
+        assert_eq!(
+            live.services[&attachment_id]
+                .service
+                .controller()
+                .core()
+                .active_turn()
+                .unwrap()
+                .turn_ref
+                .as_str(),
+            "stop-observed-native-turn"
+        );
+        assert_eq!(
+            runtime.state.thread(&thread_id).unwrap().thread_generation,
+            3
+        );
+        let before_active = output.0.lock().unwrap().clone();
+        live.drive_lifecycle_controller(&mut runtime, &config, &job)
+            .unwrap();
+        assert_no_dispatch(&live, &runtime);
+        assert_eq!(*output.0.lock().unwrap(), before_active);
+
+        // The authoritative terminal must traverse the actual driver and drain
+        // before a further read can prove quiescence; delivery can remain pending.
+        append(vec![
+            Reply::Message(json!({"method": "turn/completed", "params": {
+                "threadId": thread_id.as_str(),
+                "turn": {"id": "stop-observed-native-turn", "status": "interrupted", "items": []},
+            }})),
+            Reply::Idle,
+        ]);
+        assert!(
+            live.services
+                .get_mut(&attachment_id)
+                .unwrap()
+                .recover_with_store(&mut runtime.state, &runtime.store, observed_at)
+                .is_err()
+        );
+        let controller = live.services[&attachment_id].service.controller();
+        assert!(controller.core().is_quiescent_for_environment_restart());
+        assert!(controller.core().pending_outbound().count() > 0);
+        assert!(
+            RadioStateStore::open(controller_root.join("state"))
+                .unwrap()
+                .read()
+                .unwrap()
+                .unwrap()
+                .pending_outbound()
+                .count()
+                > 0
+        );
+        let before_stale_projection = output.0.lock().unwrap().clone();
+        assert!(
+            !live
+                .environment_quiescent_for_stop(
+                    &stale_thread_state,
+                    &config.state_root,
+                    &environment.environment_id,
+                )
+                .unwrap()
+        );
+        assert_eq!(*output.0.lock().unwrap(), before_stale_projection);
+
+        append(vec![
+            Reply::Sent,
+            Reply::Message(json!({
+                "id": "spacesuit-radio-6", "result": {"thread": {
+                    "id": thread_id.as_str(), "status": {"type": "notLoaded"}, "turns": [],
+                }},
+            })),
+        ]);
+        live.drive_lifecycle_controller(&mut runtime, &config, &job)
+            .unwrap();
+        assert_no_dispatch(&live, &runtime);
+        append(vec![
+            Reply::Sent,
+            Reply::Message(json!({
+                "id": "spacesuit-radio-7", "result": {"thread": {
+                    "id": thread_id.as_str(), "status": {"type": "idle"},
+                    "turns": [{"id": "stop-observed-native-turn", "status": "interrupted", "items": []}],
+                }},
+            })),
+        ]);
+        live.drive_lifecycle_controller(&mut runtime, &config, &job)
+            .unwrap();
+        assert_eq!(
+            live.runtime_controller_job_in_flight.as_ref(),
+            Some(&job.job_id)
+        );
+        assert!(!live.services.contains_key(&attachment_id));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut connection = loop {
+            match listener.accept() {
+                Ok((connection, _)) => break connection,
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("Controller request was not received: {error}"),
+            }
+        };
+        connection
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let RuntimeControllerControlRequest::Runtime { request } =
+            read_runtime_controller_frame(&mut connection).unwrap()
+        else {
+            panic!("Stop must send a runtime mutation");
+        };
+        assert_eq!(
+            *request,
+            runtime
+                .state
+                .lifecycle_job(&job.job_id)
+                .unwrap()
+                .mutation_request()
+                .unwrap()
+        );
+        assert_eq!(
+            request.operation,
+            RuntimeControllerOperation::StopEnvironment
+        );
+        assert_eq!(request.retain_state, Some(true));
+        let receipt = RuntimeControllerReceipt {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            idempotency_key: request.idempotency_key.clone(),
+            outcome: RuntimeControllerOutcome::StoppedRetained,
+            runtime_id: request.runtime_id.clone(),
+            project_id: request.project_id.clone(),
+            environment_id: request.environment_id.clone(),
+            environment_generation: Some(1),
+            app_server_process_generation: Some(1),
+            running: Some(false),
+            retained_workspace: Some(true),
+            retained_codex_home: Some(true),
+            ownership_fingerprint: Some(spacesuit_core::configuration::Digest::of_text(
+                "stop-owned",
+            )),
+            error_code: None,
+            retryable: None,
+        };
+        write_runtime_controller_frame(
+            &mut connection,
+            &RuntimeControllerControlResponse::Runtime {
+                receipt: Box::new(receipt.clone()),
+            },
+        )
+        .unwrap();
+        match live
+            .runtime_controller
+            .results
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+        {
+            RuntimeControllerWorkerResult::Runtime { job_id, result } => {
+                assert_eq!(job_id, job.job_id);
+                assert_eq!(result.unwrap(), receipt);
+            }
+            RuntimeControllerWorkerResult::Capabilities(_) => panic!("unexpected capability probe"),
+        }
+        let sends = output.app_server_sends();
+        let proofs: Vec<_> = sends
+            .iter()
+            .filter(|request| request["method"] == "thread/read")
+            .skip(1)
+            .collect();
+        assert_eq!(proofs.len(), 3);
+        for proof in proofs {
+            assert_eq!(
+                proof["params"],
+                json!({"threadId": thread_id.as_str(), "includeTurns": true})
+            );
+        }
+        assert!(!sends.iter().any(|request| matches!(
+            request["method"].as_str(),
+            Some("turn/start" | "turn/interrupt" | "turn/steer")
+        )));
+        drop(connection);
+        drop(live);
+        drop(runtime);
+        drop(listener);
+        fs::remove_dir_all(root(test_name)).unwrap();
     }
 }

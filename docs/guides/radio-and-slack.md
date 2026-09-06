@@ -229,6 +229,23 @@ requires Codex to report a completed goal. Descriptive agent text does not
 determine either state. Tasks in one environment share its writable workspace;
 opening or forking a task does not create a separate environment.
 
+With the Runtime Controller enabled, project details offer **Stop** for a
+registered environment. Stop retains its files and Codex history. It holds
+queued work, interrupts the exact active turns on its attached tasks, and
+waits for verified settlement before stopping compute. **Stop pending** stays
+visible during that wait; another Stop or Restart is unavailable until the
+attempt finishes or fails.
+
+An interrupt acknowledgement is not a completed Stop. If interruption or
+current task state cannot be verified, the environment stays unavailable and
+Spacesuit reports the failure. Refresh Projects and review the affected tasks
+before retrying Stop. Reconnecting does not automatically repeat an uncertain
+interrupt. Queued work remains retained for exact relaunch and recovery.
+
+Archived or deleted Codex tasks can prevent remote Stop when Codex cannot
+provide the required current settlement proof. Spacesuit then reports that
+Stop was not completed; it does not infer settlement from missing task data.
+
 ## Control grammar
 
 Controls must begin with an exact mention of the bound app followed by one

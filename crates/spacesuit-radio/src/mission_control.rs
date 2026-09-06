@@ -77,6 +77,7 @@ impl MissionControlThreadCounts {
 pub(crate) enum MissionControlEnvironmentState {
     Available,
     Unavailable,
+    StopPending,
     Stopped,
 }
 
@@ -1131,6 +1132,7 @@ fn push_environment_actions(
     let lifecycle_options = if controller_available {
         environments
             .iter()
+            .filter(|environment| environment.state != MissionControlEnvironmentState::StopPending)
             .flat_map(|environment| {
                 let label = prefix_chars(environment.environment_id.as_str(), 55);
                 [
@@ -1574,6 +1576,7 @@ fn environment_state_label(state: &MissionControlEnvironmentState) -> &'static s
     match state {
         MissionControlEnvironmentState::Available => "available",
         MissionControlEnvironmentState::Unavailable => "unavailable",
+        MissionControlEnvironmentState::StopPending => "Stop pending",
         MissionControlEnvironmentState::Stopped => "stopped",
     }
 }
@@ -2823,6 +2826,42 @@ mod tests {
             &unregistered,
             MISSION_CONTROL_LIFECYCLE_ACTION_ID
         ));
+    }
+
+    // FR-RADIO-007-LIFECYCLE / TC-ACC-RADIO-003: a pending environment Stop
+    // stays visible and cannot expose another Stop or Restart through stale correlations.
+    #[test]
+    fn pending_stop_is_visible_and_suppresses_only_its_lifecycle_controls() {
+        let mut project = sample_project(0, 2, 0);
+        for (index, environment) in project.environments.iter_mut().enumerate() {
+            environment.lifecycle_registered = true;
+            environment.stop_correlation = Some(RadioId::new(format!("stop-{index}")).unwrap());
+            environment.restart_correlation =
+                Some(RadioId::new(format!("restart-{index}")).unwrap());
+        }
+        project.environments[0].state = MissionControlEnvironmentState::StopPending;
+        let mut snapshot = snapshot(vec![project]);
+        let view = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+        assert!(text(&view).contains("`environment-000` · Stop pending"));
+        let lifecycle = actions(&view)
+            .into_iter()
+            .find(|action| action["action_id"] == MISSION_CONTROL_LIFECYCLE_ACTION_ID)
+            .unwrap();
+        let values = lifecycle["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["value"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(values, ["stop|stop-1", "restart|restart-1"]);
+
+        snapshot.projects[0].environments[1].state = MissionControlEnvironmentState::StopPending;
+        let all_pending = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+        assert!(!has_action(
+            &all_pending,
+            MISSION_CONTROL_LIFECYCLE_ACTION_ID
+        ));
+        assert!(text(&all_pending).contains("`environment-001` · Stop pending"));
     }
 
     #[test]
