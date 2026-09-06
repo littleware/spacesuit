@@ -336,6 +336,18 @@ scope and key lifecycle are listed in [state and files](../reference/state-and-f
 
 ## Notifications, disconnects, and offline work
 
+In **Home → Projects**, open a project and choose **Off**, **Needs attention**,
+or **Attention and completion** under Notifications. The last option is the
+default. Changes apply to that project and preserve running tasks and pending
+requests. Questions and approvals still appear in **Needs you** when alerts
+are off.
+
+The preference works with Radio enabled even when all environments are stopped
+or no task exists. If a choice expires or settings change while the page is
+open, select the project again and review its saved value before choosing.
+An unconfirmed save is never automatically retried. Local
+`spacesuit radio set-project-notifications` remains available.
+
 Slack’s native clients decide when and how to notify you. Spacesuit posts
 progress, result, or failure; it does not claim that an operating
 system displayed a push notification.

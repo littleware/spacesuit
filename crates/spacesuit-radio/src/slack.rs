@@ -20,6 +20,8 @@ pub(crate) const MISSION_CONTROL_LIFECYCLE_ACTION_ID: &str =
     "spacesuit_radio_mission_control_lifecycle";
 pub(crate) const MISSION_CONTROL_NAVIGATION_ACTION_ID: &str =
     "spacesuit_radio_mission_control_navigation";
+pub(crate) const MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID: &str =
+    "spacesuit_radio_mission_control_notification_policy";
 pub(crate) const MISSION_CONTROL_MORE_FORK: &str = "fork";
 pub(crate) const MISSION_CONTROL_MORE_MODELS: &str = "models";
 pub(crate) const MISSION_CONTROL_MORE_ARCHIVE: &str = "archive";

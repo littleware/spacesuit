@@ -247,6 +247,11 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     }
 
     #[cfg(unix)]
+    pub(crate) fn provider_mut(&mut self) -> &mut P {
+        &mut self.provider
+    }
+
+    #[cfg(unix)]
     pub(crate) fn acknowledge_thread_fork_projection(
         &mut self,
         source: &crate::OpaqueRef,

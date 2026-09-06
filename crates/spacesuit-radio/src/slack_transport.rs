@@ -22,8 +22,8 @@ use crate::slack::{
     MISSION_CONTROL_INTERRUPT_ACTION_ID, MISSION_CONTROL_LIFECYCLE_ACTION_ID,
     MISSION_CONTROL_MORE_ACTION_ID, MISSION_CONTROL_MORE_ARCHIVE, MISSION_CONTROL_MORE_FORK,
     MISSION_CONTROL_MORE_MODELS, MISSION_CONTROL_NAVIGATION_ACTION_ID,
-    MISSION_CONTROL_REVIEW_ACTION_ID, MISSION_CONTROL_STATUS_ACTION_ID,
-    MISSION_CONTROL_STEER_ACTION_ID,
+    MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID, MISSION_CONTROL_REVIEW_ACTION_ID,
+    MISSION_CONTROL_STATUS_ACTION_ID, MISSION_CONTROL_STEER_ACTION_ID,
 };
 use crate::{
     APP_TOKEN_SCOPES, AcquiredAttachment, ActionSource, ApprovalDecision, AttachmentAcquisition,
@@ -64,6 +64,7 @@ const STEER_INPUT_ACTION_ID: &str = "spacesuit_radio_steer_text";
 const MISSION_CONTROL_STEER_MODAL_CALLBACK_ID: &str = "spacesuit_radio_mission_control_steer_modal";
 const MAX_STEER_MODAL_CHARACTERS: usize = 3_000;
 const MAX_SLACK_ACTION_VALUE_CHARACTERS: usize = 2_000;
+const MAX_SLACK_OPTION_VALUE_CHARACTERS: usize = 150;
 const MAX_SLACK_MODAL_METADATA_CHARACTERS: usize = 3_000;
 const MAX_SLACK_MODAL_LABEL_CHARACTERS: usize = 2_000;
 const MAX_SLACK_OPTION_TEXT_CHARACTERS: usize = 75;
@@ -467,6 +468,16 @@ pub struct SlackMissionControlNavigation {
     pub content_digest: Digest,
 }
 
+/// One native App Home notification selection after Socket Mode identity
+/// validation. Only the Hub resolves the opaque project and policy authority.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SlackMissionControlNotificationPolicy {
+    pub delivery_id: RadioId,
+    pub provider: crate::ProviderIdentity,
+    pub owner_user_id: RadioId,
+    pub route_correlation: RadioId,
+}
+
 struct AuthenticatedAppHomeAction<'a> {
     action: &'a Value,
     provider: crate::ProviderIdentity,
@@ -653,6 +664,7 @@ pub enum SlackRouteReceive {
     MissionControlEnvironmentControl(SlackMissionControlEnvironmentControl),
     MissionControlLifecycleControl(SlackMissionControlLifecycleControl),
     MissionControlNavigation(SlackMissionControlNavigation),
+    MissionControlNotificationPolicy(SlackMissionControlNotificationPolicy),
     MissionControlAgentControl(SlackMissionControlAgentControl),
     PermanentlyRejected(RadioId),
     Idle,
@@ -2152,6 +2164,24 @@ impl SlackConnection {
                         }
                         Err(error) => return Err(error),
                     }
+                    match delivery.mission_control_notification_policy_candidate(
+                        &self.identity,
+                        application_id,
+                    ) {
+                        Ok(Some(request)) => {
+                            return Ok(SlackRouteReceive::MissionControlNotificationPolicy(
+                                request,
+                            ));
+                        }
+                        Ok(None) => {}
+                        Err(error) if error.code == RadioErrorCode::Identity => return Err(error),
+                        Err(error) if !error.retryable => {
+                            return Ok(SlackRouteReceive::PermanentlyRejected(
+                                delivery.delivery_id,
+                            ));
+                        }
+                        Err(error) => return Err(error),
+                    }
                     match delivery
                         .mission_control_lifecycle_control_candidate(&self.identity, application_id)
                     {
@@ -2901,6 +2931,11 @@ impl SlackSocketDelivery {
                     "Slack Mission Control environment action is not from App Home",
                     "Slack Mission Control environment action changed installation identity",
                 )
+            } else if expected_action_id == MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID {
+                (
+                    "Slack Mission Control notification selection is not from App Home",
+                    "Slack Mission Control notification selection changed installation identity",
+                )
             } else {
                 (
                     "Slack Mission Control agent action is not from App Home",
@@ -3001,6 +3036,49 @@ impl SlackSocketDelivery {
             owner_user_id,
             route_correlation,
             content_digest,
+        }))
+    }
+
+    fn mission_control_notification_policy_candidate(
+        &self,
+        identity: &SlackAuthIdentity,
+        application_id: &RadioId,
+    ) -> Result<Option<SlackMissionControlNotificationPolicy>, RadioError> {
+        let Some(AuthenticatedAppHomeAction {
+            action,
+            provider,
+            owner_user_id,
+        }) = self.authenticated_app_home_action(
+            identity,
+            application_id,
+            MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID,
+        )?
+        else {
+            return Ok(None);
+        };
+        if action.get("type").and_then(Value::as_str) != Some("static_select")
+            || action.get("value").is_some()
+            || action.get("selected_options").is_some()
+        {
+            return Err(malformed_provider(
+                "Slack Mission Control notification selection is malformed",
+            ));
+        }
+        let selected = action
+            .pointer("/selected_option/value")
+            .and_then(Value::as_str)
+            .filter(|value| value.chars().count() <= MAX_SLACK_OPTION_VALUE_CHARACTERS)
+            .ok_or_else(|| {
+                malformed_provider("Slack Mission Control notification selection is malformed")
+            })?;
+        let route_correlation = RadioId::new(selected.to_owned()).map_err(|_| {
+            malformed_provider("Slack Mission Control notification correlation is malformed")
+        })?;
+        Ok(Some(SlackMissionControlNotificationPolicy {
+            delivery_id: self.delivery_id.clone(),
+            provider,
+            owner_user_id,
+            route_correlation,
         }))
     }
 
@@ -6026,7 +6104,8 @@ mod tests {
         SlackMissionControlAgentAction,
         slack::{
             MISSION_CONTROL_ENVIRONMENT_ACTION_ID, MISSION_CONTROL_LIFECYCLE_ACTION_ID,
-            MISSION_CONTROL_NAVIGATION_ACTION_ID, MISSION_CONTROL_STATUS_ACTION_ID,
+            MISSION_CONTROL_NAVIGATION_ACTION_ID, MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID,
+            MISSION_CONTROL_STATUS_ACTION_ID,
         },
     };
 
@@ -6884,6 +6963,183 @@ mod tests {
                 .unwrap_err()
                 .code,
             RadioErrorCode::Malformed
+        );
+    }
+
+    fn notification_policy_frame(selection: &str) -> serde_json::Value {
+        json!({
+            "type": "interactive",
+            "envelope_id": "delivery-notification-policy",
+            "payload": {
+                "type": "block_actions",
+                "api_app_id": "A123",
+                "team": {"id": "T123"},
+                "user": {"id": "U123"},
+                "container": {"type": "view", "view_id": "V123"},
+                "view": {"type": "home", "id": "V123"},
+                "actions": [{
+                    "type": "static_select",
+                    "action_id": MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID,
+                    "action_ts": "1700000004.000010",
+                    "selected_option": {
+                        "text": {"type": "plain_text", "text": "Needs attention"},
+                        "value": selection
+                    }
+                }]
+            }
+        })
+    }
+
+    fn notification_policy_candidate(
+        frame: &serde_json::Value,
+    ) -> Result<Option<super::SlackMissionControlNotificationPolicy>, crate::RadioError> {
+        let identity = super::SlackAuthIdentity {
+            team_id: id("T123"),
+            bot_user_id: id("B123"),
+            bot_id: id("BOT123"),
+        };
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&frame.to_string()).unwrap()
+        else {
+            panic!("expected a notification preference delivery");
+        };
+        delivery.mission_control_notification_policy_candidate(&identity, &id("A123"))
+    }
+
+    // TC-ACC-RADIO-003, TC-SEC-RADIO-004: transport preserves native identity
+    // and bounded opaque authority; current owner and policy checks belong to Hub.
+    #[test]
+    fn mission_control_notification_policy_preserves_native_identity_and_opaque_selection() {
+        for selection in ["mcc.notification-policy".to_owned(), "x".repeat(150)] {
+            for actor in ["U123", "U999"] {
+                let mut frame = notification_policy_frame(&selection);
+                frame["payload"]["user"]["id"] = actor.into();
+                let request = notification_policy_candidate(&frame).unwrap().unwrap();
+                assert_eq!(request.delivery_id, id("delivery-notification-policy"));
+                assert_eq!(request.provider, binding().provider);
+                assert_eq!(request.owner_user_id, id(actor));
+                assert_eq!(request.route_correlation.as_str(), selection);
+            }
+        }
+    }
+
+    // TC-SEC-RADIO-004: the native control carries one canonical option value.
+    #[test]
+    fn mission_control_notification_policy_rejects_malformed_or_ambiguous_selection() {
+        let original = notification_policy_frame("mcc.notification-policy");
+        for (pointer, value) in [
+            ("/payload/actions/0/type", json!("button")),
+            ("/payload/actions/0/type", serde_json::Value::Null),
+            (
+                "/payload/actions/0/selected_option",
+                serde_json::Value::Null,
+            ),
+            ("/payload/actions/0/selected_option", json!([])),
+            ("/payload/actions/0/selected_option/value", json!(42)),
+            ("/payload/actions/0/selected_option/value", json!("")),
+            (
+                "/payload/actions/0/selected_option/value",
+                json!("mcc.invalid value"),
+            ),
+            (
+                "/payload/actions/0/selected_option/value",
+                json!("x".repeat(151)),
+            ),
+        ] {
+            let mut changed = original.clone();
+            *changed.pointer_mut(pointer).unwrap() = value;
+            let error = notification_policy_candidate(&changed).unwrap_err();
+            assert_eq!(error.code, RadioErrorCode::Malformed, "{pointer}");
+            assert!(!error.retryable);
+        }
+        for field in ["type", "selected_option"] {
+            let mut changed = original.clone();
+            changed["payload"]["actions"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            assert_eq!(
+                notification_policy_candidate(&changed).unwrap_err().code,
+                RadioErrorCode::Malformed,
+            );
+        }
+        for (field, value) in [
+            ("value", json!("mcc.other-selection")),
+            ("value", serde_json::Value::Null),
+            (
+                "selected_options",
+                json!([{"value": "mcc.other-selection"}]),
+            ),
+        ] {
+            let mut changed = original.clone();
+            changed["payload"]["actions"][0][field] = value;
+            assert_eq!(
+                notification_policy_candidate(&changed).unwrap_err().code,
+                RadioErrorCode::Malformed,
+            );
+        }
+        let mut multiple = original.clone();
+        multiple["payload"]["actions"]
+            .as_array_mut()
+            .unwrap()
+            .push(original["payload"]["actions"][0].clone());
+        assert_eq!(
+            notification_policy_candidate(&multiple).unwrap_err().code,
+            RadioErrorCode::Malformed,
+        );
+    }
+
+    // TC-SEC-RADIO-004: a matching action must originate in the authenticated Home.
+    #[test]
+    fn mission_control_notification_policy_checks_installation_and_native_home_origin() {
+        let original = notification_policy_frame("mcc.notification-policy");
+        for (pointer, value, expected) in [
+            (
+                "/payload/api_app_id",
+                json!("A999"),
+                RadioErrorCode::Identity,
+            ),
+            ("/payload/team/id", json!("T999"), RadioErrorCode::Identity),
+            (
+                "/payload/container/type",
+                json!("message"),
+                RadioErrorCode::Malformed,
+            ),
+            (
+                "/payload/view/type",
+                json!("modal"),
+                RadioErrorCode::Malformed,
+            ),
+            (
+                "/payload/user/id",
+                serde_json::Value::Null,
+                RadioErrorCode::Malformed,
+            ),
+        ] {
+            let mut changed = original.clone();
+            *changed.pointer_mut(pointer).unwrap() = value;
+            let error = notification_policy_candidate(&changed).unwrap_err();
+            assert_eq!(error.code, expected, "{pointer}");
+            assert!(!error.retryable);
+        }
+    }
+
+    #[test]
+    fn mission_control_notification_policy_ignores_unrelated_provider_actions() {
+        let mut other_action = notification_policy_frame("mcc.notification-policy");
+        other_action["payload"]["actions"][0]["action_id"] =
+            MISSION_CONTROL_NAVIGATION_ACTION_ID.into();
+        assert!(
+            notification_policy_candidate(&other_action)
+                .unwrap()
+                .is_none()
+        );
+
+        let mut other_payload = notification_policy_frame("mcc.notification-policy");
+        other_payload["payload"]["type"] = "view_submission".into();
+        assert!(
+            notification_policy_candidate(&other_payload)
+                .unwrap()
+                .is_none()
         );
     }
 

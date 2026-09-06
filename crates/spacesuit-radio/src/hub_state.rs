@@ -57,6 +57,15 @@ pub enum ProjectNotificationPolicy {
     NeedsAttentionAndCompletion,
 }
 
+impl ProjectNotificationPolicy {
+    #[cfg(any(unix, test))]
+    pub(crate) const ALL: [Self; 3] = [
+        Self::Off,
+        Self::NeedsAttention,
+        Self::NeedsAttentionAndCompletion,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HubRadioMode {
@@ -383,6 +392,8 @@ struct EventReceipt {
 pub struct HubState {
     version: String,
     mode: HubRadioMode,
+    #[serde(default)]
+    notification_control_revision: u64,
     providers: BTreeMap<RadioId, HubProviderRegistration>,
     projects: BTreeMap<RadioId, HubProjectRoute>,
     lifecycle_profiles: BTreeMap<RadioId, HubLifecycleProfile>,
@@ -408,6 +419,7 @@ impl HubState {
         Self {
             version: HUB_STATE_VERSION.into(),
             mode: HubRadioMode::default(),
+            notification_control_revision: 0,
             providers: BTreeMap::new(),
             projects: BTreeMap::new(),
             lifecycle_profiles: BTreeMap::new(),
@@ -443,6 +455,23 @@ impl HubState {
     #[must_use]
     pub const fn mode(&self) -> HubRadioMode {
         self.mode
+    }
+
+    #[must_use]
+    #[cfg(any(unix, test))]
+    pub(crate) const fn notification_control_revision(&self) -> u64 {
+        self.notification_control_revision
+    }
+
+    fn next_notification_control_revision(&self) -> Result<u64, RadioError> {
+        self.notification_control_revision
+            .checked_add(1)
+            .ok_or_else(|| {
+                error(
+                    RadioErrorCode::Conflict,
+                    "notification control revision is exhausted",
+                )
+            })
     }
 
     pub fn register_provider(
@@ -495,7 +524,9 @@ impl HubState {
         if self.projects.len() == MAX_PROJECTS {
             return Err(error(RadioErrorCode::QueueFull, "project bound is full"));
         }
+        let revision = self.next_notification_control_revision()?;
         self.projects.insert(route.project_id.clone(), route);
+        self.notification_control_revision = revision;
         Ok(())
     }
 
@@ -530,11 +561,13 @@ impl HubState {
                 "project still owns routes or delivery state",
             ));
         }
+        let revision = self.next_notification_control_revision()?;
         self.lifecycle_jobs
             .retain(|job| &job.project_id != project_id || !job.presentation_terminal());
         self.lifecycle_profiles
             .retain(|_, profile| &profile.project_id != project_id);
         self.projects.remove(project_id);
+        self.notification_control_revision = revision;
         Ok(())
     }
 
@@ -613,10 +646,19 @@ impl HubState {
         project_id: &RadioId,
         policy: ProjectNotificationPolicy,
     ) -> Result<(), RadioError> {
+        let project = self
+            .projects
+            .get(project_id)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "project is not registered"))?;
+        if project.notification_policy == policy {
+            return Ok(());
+        }
+        let revision = self.next_notification_control_revision()?;
         self.projects
             .get_mut(project_id)
-            .ok_or_else(|| error(RadioErrorCode::Binding, "project is not registered"))?
+            .expect("checked project remains registered")
             .notification_policy = policy;
+        self.notification_control_revision = revision;
         Ok(())
     }
 
@@ -3031,6 +3073,176 @@ mod tests {
             ProjectNotificationPolicy::default(),
             ProjectNotificationPolicy::NeedsAttentionAndCompletion
         );
+        assert_eq!(
+            ProjectNotificationPolicy::ALL,
+            [
+                ProjectNotificationPolicy::Off,
+                ProjectNotificationPolicy::NeedsAttention,
+                ProjectNotificationPolicy::NeedsAttentionAndCompletion,
+            ]
+        );
+        assert_eq!(HubState::new().notification_control_revision(), 0);
+    }
+
+    // TC-ACC-RADIO-003 / FR-RADIO-011-NOTIFICATIONS.
+    #[test]
+    fn notification_policy_revision_advances_for_actual_policy_and_registration_changes() {
+        let mut state = HubState::new();
+        state.register_provider(provider()).unwrap();
+        assert_eq!(state.notification_control_revision(), 0);
+        state.register_project(project("p1")).unwrap();
+        assert_eq!(state.notification_control_revision(), 1);
+        state.register_project(project("p2")).unwrap();
+        assert_eq!(state.notification_control_revision(), 2);
+
+        state
+            .set_notification_policy(&id("p1"), ProjectNotificationPolicy::Off)
+            .unwrap();
+        assert_eq!(state.notification_control_revision(), 3);
+        state
+            .set_notification_policy(&id("p1"), ProjectNotificationPolicy::NeedsAttention)
+            .unwrap();
+        assert_eq!(state.notification_control_revision(), 4);
+        assert_eq!(state.project(&id("p1")), Some(&project("p1")));
+        assert_eq!(state.project(&id("p2")), Some(&project("p2")));
+
+        let before_no_op = state.bytes().unwrap();
+        state
+            .set_notification_policy(&id("p1"), ProjectNotificationPolicy::NeedsAttention)
+            .unwrap();
+        assert_eq!(state.bytes().unwrap(), before_no_op);
+        assert!(state.register_project(project("p1")).is_err());
+        assert_eq!(state.bytes().unwrap(), before_no_op);
+        assert!(state.detach_project(&id("missing")).is_err());
+        assert_eq!(state.bytes().unwrap(), before_no_op);
+        assert!(
+            state
+                .set_notification_policy(&id("missing"), ProjectNotificationPolicy::Off)
+                .is_err()
+        );
+        assert_eq!(state.bytes().unwrap(), before_no_op);
+
+        state.detach_project(&id("p1")).unwrap();
+        assert_eq!(state.notification_control_revision(), 5);
+        let detached = state.bytes().unwrap();
+        assert!(state.detach_project(&id("p1")).is_err());
+        assert_eq!(state.bytes().unwrap(), detached);
+        state.register_project(project("p1")).unwrap();
+        assert_eq!(state.notification_control_revision(), 6);
+        assert_eq!(state.project(&id("p1")), Some(&project("p1")));
+        assert_eq!(state.project(&id("p2")), Some(&project("p2")));
+    }
+
+    #[test]
+    fn notification_policy_revision_is_unchanged_by_unrelated_or_rejected_operations() {
+        let mut state = populated();
+        let revision = state.notification_control_revision();
+        let original = state.bytes().unwrap();
+        assert!(state.detach_project(&id("p1")).is_err());
+        let mut invalid = project("p3");
+        invalid.authorized_principals.clear();
+        assert!(state.register_project(invalid).is_err());
+        assert_eq!(state.bytes().unwrap(), original);
+
+        state.local_enable();
+        state
+            .set_default_environment(&id("p1"), &id("environment-p1"))
+            .unwrap();
+        state
+            .set_environment_ready(&id("p1"), &id("environment-p1"), false)
+            .unwrap();
+        assert_eq!(state.notification_control_revision(), revision);
+    }
+
+    #[test]
+    fn notification_policy_revision_exhaustion_rejects_before_any_state_or_cleanup_mutation() {
+        let mut state = HubState::new();
+        state.register_provider(provider()).unwrap();
+        state.register_project(project("p1")).unwrap();
+        let profile = lifecycle_profile("p1", 1);
+        state
+            .lifecycle_profiles
+            .insert(profile.environment_id.clone(), profile.clone());
+        state.notification_control_revision = u64::MAX;
+        let original = state.bytes().unwrap();
+
+        assert_eq!(
+            state
+                .set_notification_policy(&id("p1"), ProjectNotificationPolicy::Off)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(state.bytes().unwrap(), original);
+        assert_eq!(
+            state.register_project(project("p2")).unwrap_err().code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(state.bytes().unwrap(), original);
+        assert_eq!(
+            state.detach_project(&id("p1")).unwrap_err().code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(state.bytes().unwrap(), original);
+        state
+            .set_notification_policy(&id("p1"), ProjectNotificationPolicy::NeedsAttention)
+            .unwrap();
+        assert_eq!(state.bytes().unwrap(), original);
+        assert_eq!(
+            state.lifecycle_profiles.get(&profile.environment_id),
+            Some(&profile)
+        );
+
+        let mut last_policy_change = state.clone();
+        last_policy_change.notification_control_revision = u64::MAX - 1;
+        last_policy_change
+            .set_notification_policy(&id("p1"), ProjectNotificationPolicy::Off)
+            .unwrap();
+        assert_eq!(last_policy_change.notification_control_revision(), u64::MAX);
+        assert_eq!(
+            last_policy_change
+                .project(&id("p1"))
+                .unwrap()
+                .notification_policy,
+            ProjectNotificationPolicy::Off
+        );
+
+        state.notification_control_revision = u64::MAX - 1;
+        state.detach_project(&id("p1")).unwrap();
+        assert_eq!(state.notification_control_revision(), u64::MAX);
+        assert!(state.project(&id("p1")).is_none());
+        assert!(state.lifecycle_profiles.is_empty());
+    }
+
+    #[test]
+    fn notification_policy_revision_defaults_only_when_legacy_state_omits_the_field() {
+        let mut original = populated();
+        let mut legacy = serde_json::to_value(&original).unwrap();
+        assert!(
+            legacy
+                .as_object_mut()
+                .unwrap()
+                .remove("notificationControlRevision")
+                .is_some()
+        );
+        let mut restored = HubState::restore(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert_eq!(restored.notification_control_revision(), 0);
+        original.notification_control_revision = 0;
+        assert_eq!(restored, original);
+        assert_eq!(restored.version, HUB_STATE_VERSION);
+        restored
+            .set_notification_policy(&id("p1"), ProjectNotificationPolicy::Off)
+            .unwrap();
+        assert_eq!(restored.notification_control_revision(), 1);
+        assert_eq!(
+            HubState::restore(&restored.bytes().unwrap()).unwrap(),
+            restored
+        );
+
+        legacy["notificationControlRevision"] = serde_json::json!(null);
+        assert!(HubState::restore(&serde_json::to_vec(&legacy).unwrap()).is_err());
+        legacy["notificationControlRevision"] = serde_json::json!(-1);
+        assert!(HubState::restore(&serde_json::to_vec(&legacy).unwrap()).is_err());
     }
 
     fn id(value: impl Into<String>) -> RadioId {
@@ -4928,7 +5140,15 @@ mod tests {
         let root = std::env::temp_dir().join(format!("spacesuit-hub-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let store = HubStateStore::open(&root).unwrap();
-        let expected = populated();
+        let mut expected = populated();
+        let previous_revision = expected.notification_control_revision();
+        expected
+            .set_notification_policy(&id("p1"), ProjectNotificationPolicy::Off)
+            .unwrap();
+        assert_eq!(
+            expected.notification_control_revision(),
+            previous_revision + 1
+        );
         store.write(&expected).unwrap();
         assert_eq!(store.read().unwrap(), Some(expected));
         let path = root.join(STATE_FILE);

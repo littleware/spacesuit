@@ -9,8 +9,8 @@ use crate::{
         MISSION_CONTROL_INTERRUPT_ACTION_ID, MISSION_CONTROL_LIFECYCLE_ACTION_ID,
         MISSION_CONTROL_MORE_ACTION_ID, MISSION_CONTROL_MORE_ARCHIVE, MISSION_CONTROL_MORE_FORK,
         MISSION_CONTROL_MORE_MODELS, MISSION_CONTROL_NAVIGATION_ACTION_ID,
-        MISSION_CONTROL_REVIEW_ACTION_ID, MISSION_CONTROL_STATUS_ACTION_ID,
-        MISSION_CONTROL_STEER_ACTION_ID, escape_slack_text,
+        MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID, MISSION_CONTROL_REVIEW_ACTION_ID,
+        MISSION_CONTROL_STATUS_ACTION_ID, MISSION_CONTROL_STEER_ACTION_ID, escape_slack_text,
     },
 };
 
@@ -164,6 +164,12 @@ pub(crate) struct MissionControlEnvironment {
     pub restart_correlation: Option<RadioId>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MissionControlNotificationChoice {
+    pub policy: ProjectNotificationPolicy,
+    pub correlation: RadioId,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(crate) struct MissionControlProject {
     pub project_id: RadioId,
@@ -173,6 +179,8 @@ pub(crate) struct MissionControlProject {
     pub last_update: Option<RadioTimestamp>,
     pub live_session_count: usize,
     pub notification_policy: ProjectNotificationPolicy,
+    #[serde(skip)]
+    pub notification_choices: Option<[MissionControlNotificationChoice; 3]>,
     pub threads: MissionControlThreadCounts,
     pub agents: Vec<MissionControlAgent>,
 }
@@ -181,6 +189,7 @@ pub(crate) struct MissionControlProject {
 pub(crate) struct MissionControlSnapshot {
     pub radio_enabled: bool,
     pub runtime_controller_available: bool,
+    pub notification_control_revision: u64,
     pub projects: Vec<MissionControlProject>,
 }
 
@@ -610,6 +619,7 @@ fn render_project<'a>(
     blocks.push(primary_navigation(view.navigation, &view.intent)?);
     blocks.push(json!({"type": "header", "text": {"type": "plain_text", "text": bounded_text(&project.display_name, 150)}}));
     blocks.push(project_summary(snapshot, project, &environments));
+    blocks.push(project_notification_control(snapshot, project)?);
     push_environment_actions(
         &mut blocks,
         snapshot.runtime_controller_available,
@@ -654,6 +664,66 @@ fn render_project<'a>(
         }
     }
     Ok(blocks)
+}
+
+fn project_notification_control(
+    snapshot: &MissionControlSnapshot,
+    project: &MissionControlProject,
+) -> Result<Value, RadioError> {
+    let mut block = json!({
+        "type": "section",
+        "text": {"type": "plain_text", "text": format!(
+            "Notifications: {}\n{}",
+            notification_policy_label(project.notification_policy),
+            if snapshot.radio_enabled {
+                "Needs you shows attention under every notification setting."
+            } else {
+                "Radio is disabled. Enable it locally to change notifications from Slack."
+            },
+        )},
+    });
+    let Some(choices) = project
+        .notification_choices
+        .as_ref()
+        .filter(|_| snapshot.radio_enabled)
+    else {
+        return Ok(block);
+    };
+    if choices
+        .iter()
+        .map(|choice| &choice.correlation)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != choices.len()
+    {
+        return Err(malformed_home());
+    }
+    let options = ProjectNotificationPolicy::ALL
+        .into_iter()
+        .map(|policy| {
+            let mut matches = choices.iter().filter(|choice| choice.policy == policy);
+            let choice = matches.next().ok_or_else(malformed_home)?;
+            if matches.next().is_some() {
+                return Err(malformed_home());
+            }
+            Ok(json!({
+                "text": {"type": "plain_text", "text": notification_policy_label(policy)},
+                "value": choice.correlation.as_str(),
+            }))
+        })
+        .collect::<Result<Vec<_>, RadioError>>()?;
+    let current = ProjectNotificationPolicy::ALL
+        .iter()
+        .position(|policy| *policy == project.notification_policy)
+        .ok_or_else(malformed_home)?;
+    block["accessory"] = json!({
+        "type": "static_select",
+        "action_id": MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID,
+        "placeholder": {"type": "plain_text", "text": "Notification policy"},
+        "initial_option": options[current],
+        "options": options,
+    });
+    Ok(block)
 }
 
 fn push_task_row(
@@ -1004,7 +1074,7 @@ fn project_summary(
         "text": {
             "type": "mrkdwn",
             "text": format!(
-                "Project: `{}`\n{} environment{} · Radio sessions: {}\n{}\nRuntime Controller: {} · {} registered environment{}\nTasks: {} working · {} idle · {} waiting · {} failed · {} goals complete · {} replies ready · {} unavailable\nNotifications: {}\nUpdated: {}",
+                "Project: `{}`\n{} environment{} · Radio sessions: {}\n{}\nRuntime Controller: {} · {} registered environment{}\nTasks: {} working · {} idle · {} waiting · {} failed · {} goals complete · {} replies ready · {} unavailable\nUpdated: {}",
                 project.project_id,
                 project.environment_count,
                 plural(project.environment_count),
@@ -1020,7 +1090,6 @@ fn project_summary(
                 project.threads.completed,
                 project.threads.reply_ready,
                 project.threads.unavailable,
-                notification_policy_label(project.notification_policy),
                 last_update,
             )
         }
@@ -1742,6 +1811,7 @@ mod tests {
             last_update: None,
             live_session_count: environment_count,
             notification_policy: ProjectNotificationPolicy::NeedsAttention,
+            notification_choices: None,
             threads: MissionControlThreadCounts {
                 idle: agent_count,
                 ..Default::default()
@@ -1754,6 +1824,7 @@ mod tests {
         MissionControlSnapshot {
             radio_enabled: true,
             runtime_controller_available: true,
+            notification_control_revision: 0,
             projects,
         }
     }
@@ -1843,6 +1914,136 @@ mod tests {
         actions(view)
             .iter()
             .any(|value| value["action_id"] == action_id)
+    }
+
+    fn notification_choices() -> [MissionControlNotificationChoice; 3] {
+        std::array::from_fn(|index| MissionControlNotificationChoice {
+            policy: ProjectNotificationPolicy::ALL[index],
+            correlation: RadioId::new(format!("{index}{}", "x".repeat(127))).unwrap(),
+        })
+    }
+
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: preferences depend on
+    // project authority, not on an available environment, task, or Controller.
+    #[test]
+    fn project_notification_selector_preserves_saved_policy_and_exact_choices() {
+        for (selected, policy) in ProjectNotificationPolicy::ALL.into_iter().enumerate() {
+            for environment_count in [0, 1] {
+                let mut project = sample_project(0, environment_count, 0);
+                for environment in &mut project.environments {
+                    environment.state = MissionControlEnvironmentState::Unavailable;
+                }
+                project.notification_policy = policy;
+                project.notification_choices = Some(notification_choices());
+                let mut snapshot = snapshot(vec![project]);
+                snapshot.runtime_controller_available = false;
+                let view = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+                let selectors = actions(&view)
+                    .into_iter()
+                    .filter(|action| {
+                        action["action_id"] == MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(selectors.len(), 1);
+                let selector = selectors[0];
+                assert_eq!(selector["type"], "static_select");
+                let options = selector["options"].as_array().unwrap();
+                assert_eq!(options.len(), 3);
+                for (index, label) in ["Off", "Needs attention", "Attention and completion"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    assert_eq!(options[index]["text"]["text"], label);
+                    let value = options[index]["value"].as_str().unwrap();
+                    assert_eq!(value, notification_choices()[index].correlation.as_str());
+                    assert!(value.chars().count() <= 150);
+                }
+                assert_eq!(selector["initial_option"], options[selected]);
+            }
+        }
+    }
+
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: a disabled Radio
+    // connection or absent authority is display-only, even with a saved policy.
+    #[test]
+    fn notification_policy_remains_visible_without_editing_authority() {
+        for radio_enabled in [false, true] {
+            let mut project = sample_project(0, 0, 0);
+            project.notification_policy = ProjectNotificationPolicy::Off;
+            // A stale descriptor must not override the disabled-mode projection.
+            project.notification_choices = (!radio_enabled).then(notification_choices);
+            let mut snapshot = snapshot(vec![project]);
+            snapshot.radio_enabled = radio_enabled;
+            let view = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+            assert!(!has_action(
+                &view,
+                MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID
+            ));
+            assert!(text(&view).contains("Notifications: Off"));
+            if !radio_enabled {
+                assert!(
+                    text(&view).contains("Enable it locally to change notifications from Slack.")
+                );
+            }
+        }
+    }
+
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: Off does not hide
+    // pending attention, and the selector preserves the existing Home budget.
+    #[test]
+    fn notification_controls_preserve_needs_you_and_project_block_bounds() {
+        let mut project = sample_project(0, 19, 53);
+        project.notification_choices = Some(notification_choices());
+        project.agents[0].attention = MissionControlAttention::Question;
+        for policy in ProjectNotificationPolicy::ALL {
+            project.notification_policy = policy;
+            let snapshot = snapshot(vec![project.clone()]);
+            let needs_you = render_view(&snapshot, MissionControlNavigationIntent::Overview);
+            assert!(text(&needs_you).contains("Objective 000"));
+            assert!(text(&needs_you).contains("Answer needed"));
+            assert!(!has_action(
+                &needs_you,
+                MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID
+            ));
+            let detail = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+            assert!(has_action(
+                &detail,
+                MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID
+            ));
+            assert!(detail["blocks"].as_array().unwrap().len() <= MAX_HOME_BLOCKS);
+        }
+    }
+
+    #[test]
+    fn notification_revision_refreshes_same_policy_without_serializing_choice_tokens() {
+        let mut original = snapshot(vec![sample_project(0, 0, 0)]);
+        original.projects[0].notification_choices = Some(notification_choices());
+        let serialized = serde_json::to_string(&original).unwrap();
+        assert!(!serialized.contains("notification_choices"));
+        assert!(!serialized.contains(notification_choices()[0].correlation.as_str()));
+        let revision = mission_control_revision(&original).unwrap();
+        let mut changed = original.clone();
+        changed.projects[0].notification_choices.as_mut().unwrap()[0].correlation =
+            RadioId::new("fresh-notification-choice").unwrap();
+        assert_eq!(revision, mission_control_revision(&changed).unwrap());
+        changed.notification_control_revision += 1;
+        assert_ne!(revision, mission_control_revision(&changed).unwrap());
+    }
+
+    #[test]
+    fn notification_selector_rejects_ambiguous_policies_and_correlations() {
+        let snapshot = snapshot(vec![sample_project(0, 0, 0)]);
+        for duplicate_policy in [false, true] {
+            let mut project = snapshot.projects[0].clone();
+            let mut choices = notification_choices();
+            if duplicate_policy {
+                choices[1].policy = choices[0].policy;
+            } else {
+                choices[1].correlation = choices[0].correlation.clone();
+            }
+            project.notification_choices = Some(choices);
+            assert!(project_notification_control(&snapshot, &project).is_err());
+        }
     }
 
     fn pending_request(

@@ -27,6 +27,7 @@ pub(crate) enum MissionControlCorrelationPurpose {
     Environment = 1,
     Agent = 2,
     Navigation = 3,
+    NotificationPolicy = 4,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,6 +41,7 @@ pub(crate) enum MissionControlStaticAction {
     StopEnvironment = 6,
     RestartEnvironment = 7,
     Navigate = 8,
+    SetNotificationPolicy = 9,
 }
 
 pub(crate) struct MissionControlCorrelationKey(Zeroizing<[u8; 32]>);
@@ -235,6 +237,88 @@ mod tests {
                     &RadioTimestamp::new(observed).unwrap(),
                 )
                 .is_err()
+            );
+        }
+    }
+
+    // TC-SEC-RADIO-004 / FR-RADIO-011-NOTIFICATIONS.
+    #[test]
+    fn notification_policy_correlations_bind_closed_selection_revision_purpose_and_expiry() {
+        let key = MissionControlCorrelationKey::from_bytes([12_u8; 32]);
+        let issued = RadioTimestamp::new("2026-09-06T01:00:00Z").unwrap();
+        let claims = |policy, revision: u64| {
+            serde_json::to_vec(&serde_json::json!({
+                "provider": "provider-1",
+                "owner": "owner-1",
+                "project": "project-1",
+                "channelRegistration": "channel-route-1",
+                "revision": revision,
+                "policy": policy,
+            }))
+            .unwrap()
+        };
+        for selected in crate::ProjectNotificationPolicy::ALL {
+            let exact_claims = claims(selected, 7);
+            let token = key
+                .issue(
+                    MissionControlCorrelationPurpose::NotificationPolicy,
+                    MissionControlStaticAction::SetNotificationPolicy,
+                    &exact_claims,
+                    &issued,
+                )
+                .unwrap();
+            assert!(token.as_str().len() < 128);
+            for policy in crate::ProjectNotificationPolicy::ALL {
+                for revision in [7, 8, 9] {
+                    assert_eq!(
+                        key.authenticates(
+                            &token,
+                            MissionControlCorrelationPurpose::NotificationPolicy,
+                            MissionControlStaticAction::SetNotificationPolicy,
+                            &claims(policy, revision),
+                            &issued,
+                        )
+                        .unwrap(),
+                        policy == selected && revision == 7
+                    );
+                }
+            }
+            for (purpose, action) in [
+                (
+                    MissionControlCorrelationPurpose::Navigation,
+                    MissionControlStaticAction::SetNotificationPolicy,
+                ),
+                (
+                    MissionControlCorrelationPurpose::NotificationPolicy,
+                    MissionControlStaticAction::Navigate,
+                ),
+            ] {
+                assert!(
+                    key.authenticates(&token, purpose, action, &exact_claims, &issued)
+                        .is_err()
+                );
+            }
+            for observed in ["2026-09-06T00:59:59Z", "2026-09-06T01:10:01Z"] {
+                assert!(
+                    key.authenticates(
+                        &token,
+                        MissionControlCorrelationPurpose::NotificationPolicy,
+                        MissionControlStaticAction::SetNotificationPolicy,
+                        &exact_claims,
+                        &RadioTimestamp::new(observed).unwrap(),
+                    )
+                    .is_err()
+                );
+            }
+            assert!(
+                key.authenticates(
+                    &token,
+                    MissionControlCorrelationPurpose::NotificationPolicy,
+                    MissionControlStaticAction::SetNotificationPolicy,
+                    &exact_claims,
+                    &RadioTimestamp::new("2026-09-06T01:10:00Z").unwrap(),
+                )
+                .unwrap()
             );
         }
     }

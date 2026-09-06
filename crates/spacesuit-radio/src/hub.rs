@@ -49,11 +49,11 @@ use crate::driver::{
 use crate::mission_control::{
     MissionControlAgent, MissionControlAgentState, MissionControlAttention,
     MissionControlEnvironment, MissionControlEnvironmentState, MissionControlNavigation,
-    MissionControlNavigationIntent, MissionControlPendingRequest, MissionControlPendingRequestKind,
-    MissionControlProject, MissionControlSnapshot, MissionControlTaskCursor,
-    MissionControlTaskLink, MissionControlThreadCounts, MissionControlThreadState,
-    MissionControlView, mission_control_navigation_intents, mission_control_revision,
-    render_slack_app_home, visible_mission_control_tasks,
+    MissionControlNavigationIntent, MissionControlNotificationChoice, MissionControlPendingRequest,
+    MissionControlPendingRequestKind, MissionControlProject, MissionControlSnapshot,
+    MissionControlTaskCursor, MissionControlTaskLink, MissionControlThreadCounts,
+    MissionControlThreadState, MissionControlView, mission_control_navigation_intents,
+    mission_control_revision, render_slack_app_home, visible_mission_control_tasks,
 };
 #[cfg(unix)]
 use crate::mission_control_correlation::{
@@ -63,8 +63,8 @@ use crate::mission_control_correlation::{
 #[cfg(unix)]
 use crate::slack_transport::{
     SlackMissionControlEnvironmentControl, SlackMissionControlLifecycleControl,
-    SlackMissionControlNavigation, SlackRemotePairDelivery, validate_home_approval_modal,
-    validate_home_question_modal,
+    SlackMissionControlNavigation, SlackMissionControlNotificationPolicy, SlackRemotePairDelivery,
+    validate_home_approval_modal, validate_home_question_modal,
 };
 #[cfg(unix)]
 use crate::state::PendingOwnerRequestKind;
@@ -511,6 +511,9 @@ pub enum HubSlackPumpStep {
     Navigation {
         request: SlackMissionControlNavigation,
     },
+    NotificationPolicy {
+        request: SlackMissionControlNotificationPolicy,
+    },
     LifecycleCapabilityRequired {
         profile: HubLifecycleProfile,
     },
@@ -645,6 +648,9 @@ impl HubSlackRouter {
             }
             SlackRouteReceive::MissionControlNavigation(request) => {
                 return Ok(HubSlackPumpStep::Navigation { request });
+            }
+            SlackRouteReceive::MissionControlNotificationPolicy(request) => {
+                return Ok(HubSlackPumpStep::NotificationPolicy { request });
             }
             SlackRouteReceive::MissionControlLifecycleControl(request) => {
                 let delivery_id = request.delivery_id.clone();
@@ -2408,7 +2414,6 @@ impl HubRadioService {
         &self,
         state: &HubState,
         expected: &RadioBinding,
-        notification_policy: ProjectNotificationPolicy,
         owner_user_id: &RadioId,
     ) -> bool {
         state
@@ -2417,7 +2422,6 @@ impl HubRadioService {
                 environment.route_generation == self.environment_route_generation
             })
             && self.service.controller().core().binding() == expected
-            && self.service.provider().notification_policy == notification_policy
             && &self.service.provider().owner_user_id == owner_user_id
     }
 
@@ -3250,6 +3254,9 @@ impl HubLiveSlack {
                     Err(error) => return Err(error),
                 }
             }
+            HubSlackPumpStep::NotificationPolicy { request } => {
+                self.change_notification_policy(runtime, &request, &observed_at)?;
+            }
             HubSlackPumpStep::LifecycleCapabilityRequired { profile } => {
                 self.schedule_runtime_controller_capability_probe(
                     &runtime.state,
@@ -3557,6 +3564,130 @@ impl HubLiveSlack {
             }
         }
         self.refresh_app_home_if_changed(runtime, &observed_at)?;
+        Ok(())
+    }
+
+    fn refresh_notification_policies(&mut self, state: &HubState) {
+        for (attachment_id, service) in &mut self.services {
+            if let Ok((policy, owner)) = hub_route_notifications(state, attachment_id)
+                && service.service.provider().owner_user_id == owner
+            {
+                service.service.provider_mut().notification_policy = policy;
+            }
+        }
+    }
+
+    fn change_notification_policy(
+        &mut self,
+        runtime: &mut HubRuntime,
+        request: &SlackMissionControlNotificationPolicy,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        // This acknowledges delivery only. The state owner must confirm its
+        // atomic commit before any saved-policy presentation is produced.
+        self.router.acknowledge(&request.delivery_id)?;
+        if !mission_control_principal_matches(
+            &runtime.state,
+            &self.provider_registration_id,
+            &request.provider,
+            &request.owner_user_id,
+        ) {
+            return Ok(());
+        }
+        let notice = match runtime.change_notification_policy(
+            &self.provider_registration_id,
+            request,
+            observed_at,
+        ) {
+            Ok(project_id) => {
+                self.mission_control_view = MissionControlViewState::Project {
+                    project_id,
+                    environment_after: None,
+                    agent_after: None,
+                    agent_order_revision: None,
+                };
+                "Notification preference saved. Pending requests remain in Needs you."
+            }
+            Err(error) => {
+                // A conflict or uncertain reply cannot authorize replay. Read
+                // the committed state and also refresh the state client's CAS
+                // expectation before issuing any new controls.
+                match runtime.store.read() {
+                    Ok(Some(state)) => runtime.state = state,
+                    _ => {
+                        let view = json!({"type": "home", "blocks": [
+                            {"type": "header", "text": {"type": "plain_text", "text": "Your work"}},
+                            {"type": "section", "text": {"type": "plain_text", "text":
+                                "The notification change could not be confirmed. Reopen Home to read the saved settings before selecting again."}},
+                        ]});
+                        let _ = self.router.refresh_app_home(&request.owner_user_id, &view);
+                        self.next_app_home_refresh_check =
+                            Instant::now() + live_retry_delay(&error);
+                        return Err(error);
+                    }
+                }
+                if !mission_control_principal_matches(
+                    &runtime.state,
+                    &self.provider_registration_id,
+                    &request.provider,
+                    &request.owner_user_id,
+                ) {
+                    return Ok(());
+                }
+                self.mission_control_view = MissionControlViewState::Projects;
+                "This selection was not confirmed. Choose the project to review its current saved preference and select again."
+            }
+        };
+        self.refresh_notification_policies(&runtime.state);
+        let snapshot = mission_control_snapshot(
+            &runtime.state,
+            &self.services,
+            &runtime.mission_control_correlations,
+            &self.provider_registration_id,
+            &request.owner_user_id,
+            observed_at,
+            self.fresh_runtime_controller_capability(),
+        )?;
+        // This preference neither requests lifecycle capability nor resolves
+        // conversation links. Existing valid links may remain in the view.
+        self.prepare_mission_control_links(runtime, &snapshot, false)?;
+        let mut view = render_current_mission_control_view(
+            &snapshot,
+            &runtime.mission_control_correlations,
+            &self.provider_registration_id,
+            &request.owner_user_id,
+            &self.mission_control_view,
+            observed_at,
+            &self.conversation_link.links(),
+        )?;
+        if let Some(blocks) = view
+            .get_mut("blocks")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            blocks.insert(
+                1.min(blocks.len()),
+                json!({
+                    "type": "context", "elements": [{"type": "plain_text", "text": notice}],
+                }),
+            );
+        }
+        crate::mission_control::validate_slack_app_home(&view)?;
+        self.next_app_home_refresh_check = Instant::now() + APP_HOME_REFRESH_INTERVAL;
+        match self.router.refresh_app_home(&request.owner_user_id, &view) {
+            Ok(()) => {
+                self.last_app_home_revision = Some(app_home_revision(
+                    &snapshot,
+                    &self.mission_control_view,
+                    observed_at,
+                    &self.conversation_link.links(),
+                )?)
+            }
+            Err(error) => {
+                // The policy is already committed. A failed replaceable Home
+                // publication must not undo it or retry the old selection.
+                self.next_app_home_refresh_check = Instant::now() + live_retry_delay(&error);
+            }
+        }
         Ok(())
     }
 
@@ -4608,16 +4739,11 @@ impl HubLiveSlack {
             .services
             .iter()
             .filter(|(attachment_id, service)| {
-                eligible.get(*attachment_id).is_none_or(
-                    |(binding, notification_policy, owner_user_id)| {
-                        !service.matches_committed_route(
-                            state,
-                            binding,
-                            *notification_policy,
-                            owner_user_id,
-                        )
-                    },
-                )
+                eligible
+                    .get(*attachment_id)
+                    .is_none_or(|(binding, _, owner_user_id)| {
+                        !service.matches_committed_route(state, binding, owner_user_id)
+                    })
             })
             .map(|(attachment_id, _)| attachment_id.clone())
             .collect::<BTreeSet<_>>();
@@ -4626,6 +4752,7 @@ impl HubLiveSlack {
             self.retry_after.remove(attachment_id);
             self.retry_started_at.remove(attachment_id);
         }
+        self.refresh_notification_policies(state);
         let eligible_ids = eligible.keys().cloned().collect::<BTreeSet<_>>();
         self.router
             .reconcile_attachment_routes(&eligible_ids, &reset);
@@ -5225,18 +5352,160 @@ fn mission_control_navigation_principal_matches(
     provider_registration_id: &RadioId,
     request: &SlackMissionControlNavigation,
 ) -> bool {
+    mission_control_principal_matches(
+        state,
+        provider_registration_id,
+        &request.provider,
+        &request.owner_user_id,
+    )
+}
+
+#[cfg(unix)]
+fn mission_control_principal_matches(
+    state: &HubState,
+    provider_registration_id: &RadioId,
+    provider: &ProviderIdentity,
+    owner_user_id: &RadioId,
+) -> bool {
     state
         .provider(provider_registration_id)
         .is_some_and(|registration| {
             registration.provider_kind.as_str() == "slack"
-                && request.owner_user_id == registration.owner_user_id
-                && request.provider
-                    == crate::ProviderIdentity::slack(
+                && owner_user_id == &registration.owner_user_id
+                && provider
+                    == &crate::ProviderIdentity::slack(
                         registration.installation_id.clone(),
                         registration.tenant_id.clone(),
                         registration.application_id.clone(),
                     )
         })
+}
+
+#[cfg(unix)]
+fn notification_policy_claims(
+    state: &HubState,
+    registration: &HubProviderRegistration,
+    project: &HubProjectRoute,
+    policy: ProjectNotificationPolicy,
+) -> Result<Vec<u8>, RadioError> {
+    serde_json::to_vec(&json!({
+        "kind": "spacesuit-project-notification-policy-v1",
+        "providerRegistrationId": registration.provider_registration_id,
+        "providerKind": registration.provider_kind,
+        "installationId": registration.installation_id,
+        "tenantId": registration.tenant_id,
+        "applicationId": registration.application_id,
+        "ownerUserId": registration.owner_user_id,
+        "projectId": project.project_id,
+        "projectChannelRegistrationId": project.project_channel_registration_id,
+        "conversationId": project.conversation_id,
+        "notificationControlRevision": state.notification_control_revision(),
+        "policy": policy,
+    }))
+    .map_err(|_| {
+        radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Project notification authority cannot be encoded",
+        )
+    })
+}
+
+#[cfg(unix)]
+fn notification_policy_choices(
+    state: &HubState,
+    registration: &HubProviderRegistration,
+    project: &HubProjectRoute,
+    owner_user_id: &RadioId,
+    key: &MissionControlCorrelationKey,
+    observed_at: &RadioTimestamp,
+) -> Result<Option<[MissionControlNotificationChoice; 3]>, RadioError> {
+    if !state.mode().enabled()
+        || state.mode().panic_locked()
+        || registration.provider_kind.as_str() != "slack"
+        || owner_user_id != &registration.owner_user_id
+        || project.provider_registration_id != registration.provider_registration_id
+        || !project.authorized_principals.contains(owner_user_id)
+    {
+        return Ok(None);
+    }
+    let [off, attention, completion] =
+        ProjectNotificationPolicy::ALL.map(|policy| -> Result<_, RadioError> {
+            Ok(MissionControlNotificationChoice {
+                policy,
+                correlation: key.issue(
+                    MissionControlCorrelationPurpose::NotificationPolicy,
+                    MissionControlStaticAction::SetNotificationPolicy,
+                    &notification_policy_claims(state, registration, project, policy)?,
+                    observed_at,
+                )?,
+            })
+        });
+    Ok(Some([off?, attention?, completion?]))
+}
+
+#[cfg(unix)]
+fn authorize_mission_control_notification_policy(
+    state: &HubState,
+    key: &MissionControlCorrelationKey,
+    provider_registration_id: &RadioId,
+    request: &SlackMissionControlNotificationPolicy,
+    observed_at: &RadioTimestamp,
+) -> Result<(RadioId, ProjectNotificationPolicy), RadioError> {
+    if !state.mode().enabled()
+        || state.mode().panic_locked()
+        || !mission_control_principal_matches(
+            state,
+            provider_registration_id,
+            &request.provider,
+            &request.owner_user_id,
+        )
+    {
+        return Err(radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Project notification control is not from the enabled installation owner",
+        ));
+    }
+    let registration = state
+        .provider(provider_registration_id)
+        .expect("authenticated project notification provider exists");
+    let mut selected = None;
+    for project in state.project_routes().filter(|project| {
+        &project.provider_registration_id == provider_registration_id
+            && project
+                .authorized_principals
+                .contains(&request.owner_user_id)
+    }) {
+        for policy in ProjectNotificationPolicy::ALL {
+            if !key.authenticates(
+                &request.route_correlation,
+                MissionControlCorrelationPurpose::NotificationPolicy,
+                MissionControlStaticAction::SetNotificationPolicy,
+                &notification_policy_claims(state, registration, project, policy)?,
+                observed_at,
+            )? {
+                continue;
+            }
+            if selected
+                .replace((project.project_id.clone(), policy))
+                .is_some()
+            {
+                return Err(radio_error(
+                    RadioErrorCode::Conflict,
+                    false,
+                    "Project notification control is ambiguous",
+                ));
+            }
+        }
+    }
+    selected.ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Project notification control is stale expired or unauthorized",
+        )
+    })
 }
 
 #[cfg(unix)]
@@ -6364,6 +6633,9 @@ fn mission_control_snapshot(
                 last_update,
                 live_session_count: live_environments.len(),
                 notification_policy: project.notification_policy,
+                notification_choices: notification_policy_choices(
+                    state, registration, project, owner_user_id, key, observed_at,
+                )?,
                 threads,
                 agents,
             })
@@ -6371,6 +6643,7 @@ fn mission_control_snapshot(
         .collect::<Result<Vec<_>, RadioError>>()?;
     Ok(MissionControlSnapshot {
         radio_enabled: state.mode().enabled(),
+        notification_control_revision: state.notification_control_revision(),
         runtime_controller_available: runtime_controller_capability.is_some(),
         projects,
     })
@@ -6954,6 +7227,27 @@ impl HubRuntime {
         self.store.write(&next)?;
         self.state = next;
         Ok(())
+    }
+
+    fn change_notification_policy(
+        &mut self,
+        provider_registration_id: &RadioId,
+        request: &SlackMissionControlNotificationPolicy,
+        observed_at: &RadioTimestamp,
+    ) -> Result<RadioId, RadioError> {
+        let (project_id, policy) = authorize_mission_control_notification_policy(
+            &self.state,
+            &self.mission_control_correlations,
+            provider_registration_id,
+            request,
+            observed_at,
+        )?;
+        let mut next = self.state.clone();
+        next.set_notification_policy(&project_id, policy)?;
+        // Even an unchanged selection validates the expected complete state at
+        // the owner. Its notification revision and policy remain unchanged.
+        self.commit(next)?;
+        Ok(project_id)
     }
 
     fn status(&self) -> Result<HubStatus, HubRuntimeError> {
@@ -7901,14 +8195,29 @@ fn apply_live_state_request(
 ) {
     match request {
         HubStateRequest::Read { response } => {
-            let _ = response.send(Ok((runtime.state.clone(), revision.load(Ordering::SeqCst))));
+            let result = if stopping.load(Ordering::SeqCst) {
+                Err(radio_error(
+                    RadioErrorCode::Storage,
+                    false,
+                    "Hub committed state is unavailable while the owner is stopping",
+                ))
+            } else {
+                Ok((runtime.state.clone(), revision.load(Ordering::SeqCst)))
+            };
+            let _ = response.send(result);
         }
         HubStateRequest::Commit {
             expected,
             next,
             response,
         } => {
-            let result = if runtime.state != *expected {
+            let result = if stopping.load(Ordering::SeqCst) {
+                Err(radio_error(
+                    RadioErrorCode::Storage,
+                    false,
+                    "Hub state owner is stopping",
+                ))
+            } else if runtime.state != *expected {
                 Err(radio_error(
                     RadioErrorCode::Conflict,
                     true,
@@ -7931,7 +8240,29 @@ fn apply_live_state_request(
                             }
                         }
                     }
-                    Err(error) => Err(error),
+                    Err(error) => {
+                        // Atomic publication can succeed before cleanup or
+                        // lock release fails. Resolve that uncertainty from
+                        // the actual store before a client can read the owner
+                        // snapshot or submit another compare-and-swap.
+                        if let Ok(Some(recovered)) = runtime.store.read()
+                            && (recovered == *next || recovered == runtime.state)
+                            && harden_state_files(&runtime.state_root).is_ok()
+                        {
+                            if recovered != runtime.state {
+                                runtime.state = recovered;
+                                revision.fetch_add(1, Ordering::SeqCst);
+                            }
+                            Err(error)
+                        } else {
+                            stopping.store(true, Ordering::SeqCst);
+                            Err(radio_error(
+                                RadioErrorCode::Storage,
+                                false,
+                                "Hub committed state cannot be verified after a write failure",
+                            ))
+                        }
+                    }
                 }
             };
             let _ = response.send(result);
@@ -13897,6 +14228,679 @@ mod tests {
         fs::remove_dir_all(root("lifecycle-profile")).unwrap();
     }
 
+    fn home_notification_policy_request(
+        state: &HubState,
+        key: &MissionControlCorrelationKey,
+        project_id: &RadioId,
+        policy: ProjectNotificationPolicy,
+        observed_at: &RadioTimestamp,
+    ) -> SlackMissionControlNotificationPolicy {
+        let project = state.project(project_id).unwrap();
+        let registration = state.provider(&project.provider_registration_id).unwrap();
+        let choices = notification_policy_choices(
+            state,
+            registration,
+            project,
+            &registration.owner_user_id,
+            key,
+            observed_at,
+        )
+        .unwrap()
+        .unwrap();
+        SlackMissionControlNotificationPolicy {
+            delivery_id: RadioId::new("notification-policy-delivery").unwrap(),
+            provider: ProviderIdentity::slack(
+                registration.installation_id.clone(),
+                registration.tenant_id.clone(),
+                registration.application_id.clone(),
+            ),
+            owner_user_id: registration.owner_user_id.clone(),
+            route_correlation: choices
+                .into_iter()
+                .find(|choice| choice.policy == policy)
+                .unwrap()
+                .correlation,
+        }
+    }
+
+    #[test]
+    fn home_notification_policy_uses_only_current_project_authority() {
+        // FR-RADIO-011-NOTIFICATIONS / TC-SEC-RADIO-004: a native choice
+        // authorizes exactly one current project policy without task authority.
+        let mut state = HubState::new();
+        state.local_enable();
+        let registration = provider();
+        let first = project();
+        state.register_provider(registration.clone()).unwrap();
+        state.register_project(first.clone()).unwrap();
+        let mut second = first.clone();
+        second.project_id = RadioId::new("notification-project-two").unwrap();
+        second.project_channel_registration_id = RadioId::new("notification-channel-two").unwrap();
+        second.conversation_id = RadioId::new("notification-conversation-two").unwrap();
+        state.register_project(second.clone()).unwrap();
+        let key = MissionControlCorrelationKey::from_bytes([41; 32]);
+        let observed = RadioTimestamp::new("2026-09-06T08:00:00Z").unwrap();
+        let authorize = |state: &HubState, request: &SlackMissionControlNotificationPolicy| {
+            authorize_mission_control_notification_policy(
+                state,
+                &key,
+                &registration.provider_registration_id,
+                request,
+                &observed,
+            )
+        };
+        for target in [&first, &second] {
+            for policy in ProjectNotificationPolicy::ALL {
+                let request = home_notification_policy_request(
+                    &state,
+                    &key,
+                    &target.project_id,
+                    policy,
+                    &observed,
+                );
+                assert_eq!(
+                    authorize(&state, &request).unwrap(),
+                    (target.project_id.clone(), policy)
+                );
+            }
+        }
+        let request = home_notification_policy_request(
+            &state,
+            &key,
+            &first.project_id,
+            ProjectNotificationPolicy::Off,
+            &observed,
+        );
+        for field in 0..5 {
+            let mut crossed = request.clone();
+            let other = RadioId::new("notification-foreign-identity").unwrap();
+            match field {
+                0 => crossed.owner_user_id = other,
+                1 => crossed.provider.installation_id = other,
+                2 => crossed.provider.tenant_id = other,
+                3 => crossed.provider.application_id = other,
+                _ => crossed.route_correlation = RadioId::new("off").unwrap(),
+            }
+            assert!(authorize(&state, &crossed).is_err());
+        }
+        for field in 0..3 {
+            let mut crossed_project = first.clone();
+            let other = RadioId::new("notification-foreign-route").unwrap();
+            match field {
+                0 => crossed_project.project_id = other,
+                1 => crossed_project.project_channel_registration_id = other,
+                _ => crossed_project.conversation_id = other,
+            }
+            let mut crossed = request.clone();
+            crossed.route_correlation = key
+                .issue(
+                    MissionControlCorrelationPurpose::NotificationPolicy,
+                    MissionControlStaticAction::SetNotificationPolicy,
+                    &notification_policy_claims(
+                        &state,
+                        &registration,
+                        &crossed_project,
+                        ProjectNotificationPolicy::Off,
+                    )
+                    .unwrap(),
+                    &observed,
+                )
+                .unwrap();
+            assert!(authorize(&state, &crossed).is_err());
+        }
+        let expired = RadioTimestamp::new("2026-09-06T08:10:01Z").unwrap();
+        assert!(
+            authorize_mission_control_notification_policy(
+                &state,
+                &key,
+                &registration.provider_registration_id,
+                &request,
+                &expired,
+            )
+            .is_err()
+        );
+        let mut disabled = state.clone();
+        disabled.local_disable();
+        assert!(authorize(&disabled, &request).is_err());
+        disabled.local_panic();
+        assert!(authorize(&disabled, &request).is_err());
+        let mut revoked = state.clone();
+        revoked.detach_project(&first.project_id).unwrap();
+        let mut without_owner = first.clone();
+        without_owner.authorized_principals = [RadioId::new("another-principal").unwrap()].into();
+        revoked.register_project(without_owner).unwrap();
+        assert!(authorize(&revoked, &request).is_err());
+        let mut changed = state.clone();
+        changed
+            .set_notification_policy(&first.project_id, ProjectNotificationPolicy::Off)
+            .unwrap();
+        changed
+            .set_notification_policy(&first.project_id, first.notification_policy)
+            .unwrap();
+        assert!(authorize(&changed, &request).is_err());
+        let mut registered_again = state.clone();
+        registered_again.detach_project(&first.project_id).unwrap();
+        registered_again.register_project(first.clone()).unwrap();
+        assert!(authorize(&registered_again, &request).is_err());
+
+        // Unavailable environments do not revoke an otherwise current setting.
+        let environment = environment();
+        state.bind_environment(None, environment.clone()).unwrap();
+        state
+            .mark_environment_unavailable(
+                &environment.project_id,
+                &environment.environment_id,
+                environment.route_generation,
+            )
+            .unwrap();
+        assert_eq!(
+            authorize(&state, &request).unwrap(),
+            (first.project_id, ProjectNotificationPolicy::Off)
+        );
+    }
+
+    struct PostCommitErrorStore(HubStateStore);
+
+    impl HubStateAccess for PostCommitErrorStore {
+        fn root(&self) -> &Path {
+            self.0.root()
+        }
+
+        fn read(&self) -> Result<Option<HubState>, RadioError> {
+            self.0.read()
+        }
+
+        fn write(&self, state: &HubState) -> Result<(), RadioError> {
+            self.0.write(state)?;
+            Err(radio_error(
+                RadioErrorCode::Storage,
+                false,
+                "test Hub state post-commit cleanup failed",
+            ))
+        }
+    }
+
+    #[test]
+    fn home_notification_policy_reconciles_a_durable_commit_reported_as_failed() {
+        // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: an uncertain reply
+        // cannot restore an older policy over the state actually committed.
+        let test_name = "home-notification-post-commit-error";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let registration = provider();
+        let project = project();
+        let mut previous = runtime.state.clone();
+        previous.local_enable();
+        previous.register_provider(registration.clone()).unwrap();
+        previous.register_project(project.clone()).unwrap();
+        runtime.commit(previous.clone()).unwrap();
+        let observed = RadioTimestamp::new("2026-09-06T08:00:00Z").unwrap();
+        let request = home_notification_policy_request(
+            &previous,
+            &runtime.mission_control_correlations,
+            &project.project_id,
+            ProjectNotificationPolicy::Off,
+            &observed,
+        );
+        let (project_id, policy) = authorize_mission_control_notification_policy(
+            &previous,
+            &runtime.mission_control_correlations,
+            &registration.provider_registration_id,
+            &request,
+            &observed,
+        )
+        .unwrap();
+        let mut candidate = previous.clone();
+        candidate
+            .set_notification_policy(&project_id, policy)
+            .unwrap();
+        runtime.store = Box::new(PostCommitErrorStore(
+            HubStateStore::open(&config.state_root).unwrap(),
+        ));
+        let revision = AtomicU64::new(11);
+        let stopping = AtomicBool::new(false);
+        let (response, result) = mpsc::sync_channel(1);
+        apply_live_state_request(
+            HubStateRequest::Commit {
+                expected: Box::new(previous.clone()),
+                next: Box::new(candidate.clone()),
+                response,
+            },
+            &mut runtime,
+            &revision,
+            &stopping,
+        );
+        assert_eq!(
+            result.recv().unwrap().unwrap_err().code,
+            RadioErrorCode::Storage
+        );
+        assert_eq!(runtime.state, candidate);
+        assert_eq!(revision.load(Ordering::SeqCst), 12);
+        assert!(!stopping.load(Ordering::SeqCst));
+        assert_eq!(
+            runtime.state.notification_control_revision(),
+            previous.notification_control_revision() + 1,
+        );
+        assert_eq!(runtime.store.read().unwrap(), Some(candidate.clone()));
+        let (response, result) = mpsc::sync_channel(1);
+        apply_live_state_request(
+            HubStateRequest::Read { response },
+            &mut runtime,
+            &revision,
+            &stopping,
+        );
+        assert_eq!(result.recv().unwrap().unwrap(), (candidate.clone(), 12));
+
+        // Neither the old signed choice nor a delayed owner CAS may replay
+        // after the failed response has already advanced durable authority.
+        assert!(
+            runtime
+                .change_notification_policy(
+                    &registration.provider_registration_id,
+                    &request,
+                    &observed,
+                )
+                .is_err()
+        );
+        let (response, result) = mpsc::sync_channel(1);
+        apply_live_state_request(
+            HubStateRequest::Commit {
+                expected: Box::new(previous.clone()),
+                next: Box::new(previous),
+                response,
+            },
+            &mut runtime,
+            &revision,
+            &stopping,
+        );
+        assert_eq!(
+            result.recv().unwrap().unwrap_err().code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(runtime.state, candidate);
+        assert_eq!(runtime.store.read().unwrap(), Some(candidate.clone()));
+        assert_eq!(revision.load(Ordering::SeqCst), 12);
+        drop(runtime);
+        let mut restarted = HubRuntime::open(&config).unwrap();
+        assert_eq!(restarted.state, candidate);
+        assert!(
+            restarted
+                .change_notification_policy(
+                    &registration.provider_registration_id,
+                    &request,
+                    &observed,
+                )
+                .is_err()
+        );
+        assert_eq!(restarted.store.read().unwrap(), Some(candidate));
+        drop(restarted);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn home_notification_policy_stops_when_failed_write_cannot_be_read_back() {
+        // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: cached state is not
+        // an authoritative readback after both durable write and read fail.
+        let test_name = "home-notification-unreadable-commit";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let mut previous = runtime.state.clone();
+        previous.local_enable();
+        previous.register_provider(provider()).unwrap();
+        let project = project();
+        previous.register_project(project.clone()).unwrap();
+        runtime.commit(previous.clone()).unwrap();
+        let mut candidate = previous.clone();
+        candidate
+            .set_notification_policy(&project.project_id, ProjectNotificationPolicy::Off)
+            .unwrap();
+
+        // The test owns this state root. A directory at the released lock
+        // path makes the real store reject both operations before publication.
+        let lock_path = config.state_root.join("hub-state.lock");
+        fs::remove_file(&lock_path).unwrap();
+        fs::create_dir(&lock_path).unwrap();
+        let revision = AtomicU64::new(11);
+        let stopping = AtomicBool::new(false);
+        let (response, result) = mpsc::sync_channel(1);
+        apply_live_state_request(
+            HubStateRequest::Commit {
+                expected: Box::new(previous.clone()),
+                next: Box::new(candidate),
+                response,
+            },
+            &mut runtime,
+            &revision,
+            &stopping,
+        );
+        assert_eq!(
+            result.recv().unwrap().unwrap_err().code,
+            RadioErrorCode::Storage
+        );
+        assert!(runtime.store.read().is_err());
+        assert!(stopping.load(Ordering::SeqCst));
+        let (response, result) = mpsc::sync_channel(1);
+        apply_live_state_request(
+            HubStateRequest::Read { response },
+            &mut runtime,
+            &revision,
+            &stopping,
+        );
+        assert!(result.recv().unwrap().is_err());
+        drop(runtime);
+        fs::remove_dir(&lock_path).unwrap();
+        let restarted = HubRuntime::open(&config).unwrap();
+        assert_eq!(restarted.state, previous);
+        drop(restarted);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn home_notification_policy_native_save_precedes_failed_publication_without_downstream_work() {
+        // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: a real native
+        // selection is acknowledged and committed independently of publication.
+        use std::net::TcpListener;
+        use std::os::unix::net::UnixListener;
+        use tungstenite::{Message, WebSocket, protocol::Role};
+
+        let test_name = "home-notification-native-save";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let registration = raw_slack_provider();
+        let project = project();
+        let mut state = runtime.state.clone();
+        state.local_enable();
+        state.register_provider(registration.clone()).unwrap();
+        state.register_project(project.clone()).unwrap();
+        runtime.commit(state).unwrap();
+        let request = home_notification_policy_request(
+            &runtime.state,
+            &runtime.mission_control_correlations,
+            &project.project_id,
+            ProjectNotificationPolicy::Off,
+            &current_radio_timestamp().unwrap(),
+        );
+        let mut expected = runtime.state.clone();
+        expected
+            .set_notification_policy(&project.project_id, ProjectNotificationPolicy::Off)
+            .unwrap();
+
+        let http_proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        http_proxy.set_nonblocking(true).unwrap();
+        let controller_socket = config.state_root.join("notification-controller.sock");
+        let controller = UnixListener::bind(&controller_socket).unwrap();
+        controller.set_nonblocking(true).unwrap();
+        let socket_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(socket_listener.local_addr().unwrap()).unwrap();
+        let (server, _) = socket_listener.accept().unwrap();
+        server.set_nodelay(true).unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut pushed = WebSocket::from_raw_socket(server, Role::Server, None);
+        let connection = SlackConnection::local_test_connection(
+            client,
+            http_proxy.local_addr().unwrap(),
+            slack_identity(),
+        );
+        let mut live = HubLiveSlack {
+            provider_registration_id: registration.provider_registration_id,
+            router: HubSlackRouter::new(connection),
+            runtime_controller: RuntimeControllerWorker::start(
+                RuntimeControllerClient::new(&controller_socket).unwrap(),
+            )
+            .unwrap(),
+            services: BTreeMap::new(),
+            retry_after: BTreeMap::new(),
+            retry_started_at: BTreeMap::new(),
+            lifecycle_retry_after: BTreeMap::new(),
+            runtime_controller_capability: None,
+            runtime_controller_probe_in_flight: false,
+            runtime_controller_job_in_flight: None,
+            next_runtime_controller_health_check: Instant::now(),
+            mission_control_view: MissionControlViewState::Overview,
+            conversation_link: MissionControlConversationLink::default(),
+            last_app_home_revision: None,
+            next_app_home_refresh_check: Instant::now(),
+        };
+        let initial_service_opens = SERVICE_OPEN_ATTEMPTS.get();
+        pushed
+            .send(Message::Text(
+                json!({
+                    "type": "hello", "connection_info": {"app_id": "application-1"},
+                })
+                .to_string()
+                .into(),
+            ))
+            .unwrap();
+        live.step(&mut runtime, &config).unwrap();
+        assert!(
+            matches!(http_proxy.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+        );
+        pushed.send(Message::Text(json!({
+            "type": "interactive",
+            "envelope_id": "native-notification-save",
+            "payload": {
+                "type": "block_actions",
+                "api_app_id": "application-1",
+                "team": {"id": "tenant-1"},
+                "user": {"id": "owner-1"},
+                "container": {"type": "view", "view_id": "notification-home"},
+                "view": {"type": "home", "id": "notification-home"},
+                "actions": [{
+                    "type": "static_select",
+                    "action_id": crate::slack::MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID,
+                    "action_ts": "1700000004.000010",
+                    "selected_option": {
+                        "text": {"type": "plain_text", "text": "Off"},
+                        "value": request.route_correlation,
+                    },
+                }],
+            },
+        }).to_string().into())).unwrap();
+
+        let publication = http_proxy.try_clone().unwrap();
+        let state_root = config.state_root.clone();
+        let published_state = expected.clone();
+        let peer = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let blocked_request = loop {
+                match publication.accept() {
+                    Ok((connection, _)) => break connection,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        assert!(
+                            Instant::now() < deadline,
+                            "expected a Home publication attempt"
+                        );
+                        thread::park_timeout(Duration::from_millis(1));
+                    }
+                    Err(error) => panic!("local publication listener failed: {error}"),
+                }
+            };
+            // At the first Web API connection the complete saved state is
+            // readable, and Socket Mode already has acknowledgement bytes.
+            pushed.get_ref().set_nonblocking(true).unwrap();
+            assert!(pushed.get_ref().peek(&mut [0]).is_ok_and(|count| count > 0));
+            pushed.get_ref().set_nonblocking(false).unwrap();
+            let acknowledgement: Value =
+                serde_json::from_str(pushed.read().unwrap().to_text().unwrap()).unwrap();
+            assert_eq!(
+                acknowledgement,
+                json!({"envelope_id": "native-notification-save"})
+            );
+            assert_eq!(
+                HubStateStore::open(&state_root).unwrap().read().unwrap(),
+                Some(published_state),
+            );
+            // Never forward CONNECT or read credentials/content. Dropping
+            // this socket deliberately fails the replaceable publication.
+            drop(blocked_request);
+        });
+        live.step(&mut runtime, &config).unwrap();
+        peer.join().unwrap();
+        assert_eq!(runtime.state, expected);
+        assert_eq!(runtime.store.read().unwrap(), Some(expected.clone()));
+        assert!(live.last_app_home_revision.is_none());
+        assert_eq!(runtime.state.environment_count(), 0);
+        assert_eq!(runtime.state.thread_count(), 0);
+        assert_eq!(SERVICE_OPEN_ATTEMPTS.get(), initial_service_opens);
+        assert!(live.services.is_empty());
+        assert!(!live.runtime_controller_probe_in_flight);
+        assert!(live.runtime_controller_job_in_flight.is_none());
+        assert!(
+            matches!(http_proxy.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+        );
+        drop(live);
+        assert!(
+            matches!(controller.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+        );
+        drop(controller);
+        drop(runtime);
+        let restarted = HubRuntime::open(&config).unwrap();
+        assert_eq!(restarted.state, expected);
+        drop(restarted);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn home_notification_policy_commits_once_and_preserves_state_on_failure() {
+        // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: the state owner,
+        // not a Socket Mode acknowledgement, establishes the saved setting.
+        let test_name = "home-notification-policy-commit";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let registration = provider();
+        let project = project();
+        let mut state = runtime.state.clone();
+        state.local_enable();
+        state.register_provider(registration.clone()).unwrap();
+        state.register_project(project.clone()).unwrap();
+        runtime.commit(state).unwrap();
+        let observed = RadioTimestamp::new("2026-09-06T08:00:00Z").unwrap();
+        let request = home_notification_policy_request(
+            &runtime.state,
+            &runtime.mission_control_correlations,
+            &project.project_id,
+            ProjectNotificationPolicy::Off,
+            &observed,
+        );
+        runtime
+            .change_notification_policy(&registration.provider_registration_id, &request, &observed)
+            .unwrap();
+        let saved = runtime.state.clone();
+        assert_eq!(
+            saved
+                .project(&project.project_id)
+                .unwrap()
+                .notification_policy,
+            ProjectNotificationPolicy::Off
+        );
+        assert_eq!(runtime.store.read().unwrap(), Some(saved.clone()));
+        assert!(
+            runtime
+                .change_notification_policy(
+                    &registration.provider_registration_id,
+                    &request,
+                    &observed
+                )
+                .is_err()
+        );
+        assert_eq!(runtime.state, saved);
+        drop(runtime);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        assert_eq!(runtime.state, saved);
+        assert!(
+            runtime
+                .change_notification_policy(
+                    &registration.provider_registration_id,
+                    &request,
+                    &observed
+                )
+                .is_err()
+        );
+        let unchanged = home_notification_policy_request(
+            &runtime.state,
+            &runtime.mission_control_correlations,
+            &project.project_id,
+            ProjectNotificationPolicy::Off,
+            &observed,
+        );
+        for _ in 0..2 {
+            runtime
+                .change_notification_policy(
+                    &registration.provider_registration_id,
+                    &unchanged,
+                    &observed,
+                )
+                .unwrap();
+            assert_eq!(runtime.state, saved);
+        }
+        let changed = home_notification_policy_request(
+            &runtime.state,
+            &runtime.mission_control_correlations,
+            &project.project_id,
+            ProjectNotificationPolicy::NeedsAttention,
+            &observed,
+        );
+        let durable = Arc::new(Mutex::new(Some(saved.clone())));
+        runtime.store = Box::new(FailOneWriteStateStore {
+            root: config.state_root.clone(),
+            state: Arc::clone(&durable),
+            writes: AtomicUsize::new(0),
+            fail_on_write: 1,
+        });
+        assert_eq!(
+            runtime
+                .change_notification_policy(
+                    &registration.provider_registration_id,
+                    &changed,
+                    &observed
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Storage
+        );
+        assert_eq!(runtime.state, saved);
+        assert_eq!(*durable.lock().unwrap(), Some(saved.clone()));
+
+        // Exercise the same owner CAS used by a live Home save after a
+        // concurrent local edit. It cannot replace the newly committed policy.
+        let mut candidate = saved.clone();
+        candidate
+            .set_notification_policy(
+                &project.project_id,
+                ProjectNotificationPolicy::NeedsAttention,
+            )
+            .unwrap();
+        let mut concurrent = saved.clone();
+        concurrent
+            .set_notification_policy(
+                &project.project_id,
+                ProjectNotificationPolicy::NeedsAttentionAndCompletion,
+            )
+            .unwrap();
+        runtime.commit(concurrent.clone()).unwrap();
+        let (response, result) = mpsc::sync_channel(1);
+        apply_live_state_request(
+            HubStateRequest::Commit {
+                expected: Box::new(saved),
+                next: Box::new(candidate),
+                response,
+            },
+            &mut runtime,
+            &AtomicU64::new(1),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(
+            result.recv().unwrap().unwrap_err().code,
+            RadioErrorCode::Conflict
+        );
+        assert_eq!(runtime.state, concurrent);
+        assert_eq!(*durable.lock().unwrap(), Some(concurrent));
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
     #[test]
     fn notification_policy_update_is_project_scoped_and_survives_restart() {
         let config = config("notification-policy");
@@ -14020,6 +15024,218 @@ mod tests {
             ProjectNotificationPolicy::NeedsAttentionAndCompletion
         );
         fs::remove_dir_all(root("notification-policy")).unwrap();
+    }
+
+    // TC-ACC-RADIO-003: policy changes preserve live work and delivery state.
+    #[test]
+    fn notification_policy_changes_preserve_live_service_driver_pending_work_and_delivery() {
+        use std::net::TcpListener;
+        let test_name = "notification-live-continuity";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let (state, mut core, binding, attachment_id, thread_id) = active_mission_control_context();
+        runtime.commit(state).unwrap();
+        let observed_at = RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap();
+        let approval_correlation = OpaqueRef::new("policy-pending-approval").unwrap();
+        core.register_pending_inner_approval(
+            approval_correlation.clone(),
+            OpaqueRef::new("policy-native-request").unwrap(),
+            RadioTimestamp::new("2026-08-30T01:10:00Z").unwrap(),
+        )
+        .unwrap();
+        let active = core.active_turn().unwrap().clone();
+        let (mut driver, output) = scripted_driver(
+            &binding,
+            environment().driver_compatibility,
+            vec![
+                idle_thread(thread_id.as_str()),
+                resumed_thread(thread_id.as_str()),
+                json!({"turn": {"id": active.turn_ref.as_str()}}),
+            ],
+            config.state_root.join("policy-scripted-results"),
+        );
+        let driver_binding = existing_driver_binding(&driver, &binding);
+        let accepted = driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    RadioId::new("command-mission-control-active").unwrap(),
+                    RadioId::new("policy-active-idempotency").unwrap(),
+                    0,
+                    driver_binding,
+                    DriverCommand::resume(
+                        Some(crate::BoundedText::new("continue").unwrap()),
+                        vec![],
+                    )
+                    .unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert!(matches!(&accepted[..], [DriverEventEnvelope {
+            event: DriverEvent::Accepted { turn, .. }, ..
+        }] if turn.turn_ref == active.turn_ref && turn.turn_generation == active.turn_generation));
+
+        let controller_root = config
+            .state_root
+            .join("controllers")
+            .join(attachment_id.as_str());
+        let content_keys = HubContentKeyStore::open(&config.secrets_root, &attachment_id).unwrap();
+        let mut controller = RadioController::create(
+            core,
+            RadioStateStore::open(controller_root.join("state")).unwrap(),
+            EncryptedSpool::open(controller_root.join("spool"), &content_keys, true).unwrap(),
+            controller_root.join("attachments"),
+            driver,
+        )
+        .unwrap();
+        // Persist the original admitted ingress already represented by the
+        // active-core fixture, then admit one durable queued continuation.
+        controller
+            .ingest(
+                restart_probe_ingress(&binding, "mission-control-active", "2026-08-30T01:00:00Z"),
+                observed_at.clone(),
+            )
+            .unwrap();
+        controller
+            .ingest(
+                restart_probe_ingress(&binding, "policy-queued", "2026-08-30T01:00:01Z"),
+                observed_at.clone(),
+            )
+            .unwrap();
+        let mut rejected =
+            restart_probe_ingress(&binding, "policy-undelivered", "2026-08-30T01:00:02Z");
+        rejected.action = InboundAction::cancel(RadioId::new("unknown-policy-job").unwrap());
+        let (_, undelivered) = controller.ingest(rejected, observed_at.clone()).unwrap();
+        assert_eq!(undelivered.len(), 1);
+        assert_eq!(controller.core().pending_outbound().count(), 1);
+        assert_eq!(controller.core().queued_job_ids().count(), 1);
+        let approval = controller
+            .core()
+            .authorized_pending_owner_interaction(
+                &approval_correlation,
+                PendingOwnerRequestKind::Approval,
+                &observed_at,
+            )
+            .unwrap();
+
+        let http_proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(socket_listener.local_addr().unwrap()).unwrap();
+        let (_server, _) = socket_listener.accept().unwrap();
+        let connection = SlackConnection::local_test_connection(
+            client,
+            http_proxy.local_addr().unwrap(),
+            slack_identity(),
+        );
+        let router = HubSlackRouter::new(connection);
+        let initial_policy = runtime
+            .state
+            .project(&binding.target.project_id)
+            .unwrap()
+            .notification_policy;
+        let provider_port = router
+            .route_port(
+                attachment_id.clone(),
+                initial_policy,
+                binding.owner_user_id.clone(),
+            )
+            .unwrap();
+        let service = HubRadioService {
+            provider_attachment_id: attachment_id.clone(),
+            environment_route_generation: environment().route_generation,
+            service: RadioService::new(controller, provider_port),
+        };
+        let mut live = HubLiveSlack {
+            provider_registration_id: provider().provider_registration_id,
+            router,
+            runtime_controller: RuntimeControllerWorker::start(
+                RuntimeControllerClient::new(config.state_root.join("policy-controller.sock"))
+                    .unwrap(),
+            )
+            .unwrap(),
+            services: BTreeMap::from([(attachment_id.clone(), service)]),
+            retry_after: BTreeMap::new(),
+            retry_started_at: BTreeMap::new(),
+            lifecycle_retry_after: BTreeMap::new(),
+            runtime_controller_capability: None,
+            runtime_controller_probe_in_flight: false,
+            runtime_controller_job_in_flight: None,
+            next_runtime_controller_health_check: Instant::now(),
+            mission_control_view: MissionControlViewState::Overview,
+            conversation_link: MissionControlConversationLink::default(),
+            last_app_home_revision: None,
+            next_app_home_refresh_check: Instant::now(),
+        };
+        let original_service = std::ptr::from_ref(live.services.get(&attachment_id).unwrap());
+        let original_driver =
+            std::ptr::from_ref(live.services[&attachment_id].service.controller().driver());
+        let original_core = live.services[&attachment_id]
+            .service
+            .controller()
+            .core()
+            .snapshot_bytes()
+            .unwrap();
+        let original_wire = output.0.lock().unwrap().clone();
+        assert!(
+            output
+                .app_server_sends()
+                .iter()
+                .any(|request| request["method"] == "turn/start")
+        );
+        let initial_service_opens = SERVICE_OPEN_ATTEMPTS.get();
+        for (local_reconciliation, policy) in [
+            (true, ProjectNotificationPolicy::Off),
+            (false, ProjectNotificationPolicy::NeedsAttention),
+            (
+                false,
+                ProjectNotificationPolicy::NeedsAttentionAndCompletion,
+            ),
+        ] {
+            let mut next = runtime.state.clone();
+            next.set_notification_policy(&binding.target.project_id, policy)
+                .unwrap();
+            runtime.commit(next).unwrap();
+            if local_reconciliation {
+                live.reconcile_committed_routes(&runtime.state);
+            } else {
+                live.refresh_notification_policies(&runtime.state);
+            }
+            let service = live
+                .services
+                .get(&attachment_id)
+                .expect("policy update retains the live service");
+            let controller = service.service.controller();
+            assert_eq!(std::ptr::from_ref(service), original_service);
+            assert_eq!(std::ptr::from_ref(controller.driver()), original_driver);
+            assert_eq!(controller.core().snapshot_bytes().unwrap(), original_core);
+            assert_eq!(controller.core().active_turn(), Some(&active));
+            assert_eq!(controller.core().binding().radio_fence, binding.radio_fence);
+            assert_eq!(
+                controller.core().authorized_pending_owner_interaction(
+                    &approval_correlation,
+                    PendingOwnerRequestKind::Approval,
+                    &observed_at,
+                ),
+                Some(approval.clone())
+            );
+            assert_eq!(controller.core().queued_job_ids().count(), 1);
+            assert_eq!(controller.core().pending_outbound().count(), 1);
+            let port = service.service.provider();
+            assert_eq!(port.notification_policy, policy);
+            assert_eq!(
+                notification_owner_for(
+                    port.notification_policy,
+                    &port.owner_user_id,
+                    &undelivered[0]
+                ),
+                (policy != ProjectNotificationPolicy::Off).then_some(&binding.owner_user_id)
+            );
+            assert_eq!(*output.0.lock().unwrap(), original_wire);
+            assert_eq!(SERVICE_OPEN_ATTEMPTS.get(), initial_service_opens);
+        }
+        drop(live);
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
     }
 
     #[test]
