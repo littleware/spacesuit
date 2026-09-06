@@ -5095,7 +5095,13 @@ fn model_catalog_blocks(
     })];
     let mut elements = Vec::new();
     if !model_options.is_empty() {
-        elements.push(json!({
+        let selected_option = selected_model_id.and_then(|selected| {
+            model_options
+                .iter()
+                .find(|option| option["value"].as_str() == Some(selected.as_str()))
+                .cloned()
+        });
+        let mut model_select = json!({
             "type": "static_select",
             "action_id": MODEL_SELECT_ACTION_ID,
             "placeholder": {
@@ -5104,7 +5110,11 @@ fn model_catalog_blocks(
                 "emoji": false,
             },
             "options": model_options,
-        }));
+        });
+        if let Some(selected_option) = selected_option {
+            model_select["initial_option"] = selected_option;
+        }
+        elements.push(model_select);
     }
     if !effort_options.is_empty() {
         elements.push(json!({
@@ -8203,7 +8213,7 @@ mod tests {
                         default_effort: Some(id("medium")),
                         service_tiers: Vec::new(),
                         default_service_tier: None,
-                        is_default: false,
+                        is_default: true,
                     },
                     ProviderModelOption {
                         model_id: id("model-a"),
@@ -8215,7 +8225,7 @@ mod tests {
                         is_default: false,
                     },
                 ],
-                selected_model_id: Some(id("model-b")),
+                selected_model_id: Some(id("model-a")),
             },
             NotificationHint::None,
         )
@@ -8225,8 +8235,9 @@ mod tests {
         assert_eq!(actions[0]["action_id"], MODEL_SELECT_ACTION_ID);
         assert_eq!(actions[0]["options"][0]["value"], "model-b");
         assert_eq!(actions[0]["options"][1]["value"], "model-a");
+        assert_eq!(actions[0]["initial_option"], actions[0]["options"][1]);
         assert_eq!(actions[1]["action_id"], EFFORT_SELECT_ACTION_ID);
-        assert_eq!(actions[1]["options"][0]["value"], "medium");
+        assert_eq!(actions[1]["options"][0]["value"], "low");
         assert_eq!(actions[1]["options"][1]["value"], "high");
         assert_eq!(actions[1]["options"].as_array().unwrap().len(), 2);
 
@@ -8246,7 +8257,7 @@ mod tests {
                 "actions": [{
                     "action_id": MODEL_SELECT_ACTION_ID,
                     "action_ts": "1700000003.000004",
-                    "selected_option": {"value": "model-a"}
+                    "selected_option": {"value": "model-b"}
                 }]
             }
         })
@@ -8263,7 +8274,7 @@ mod tests {
         assert_eq!(
             normalized.action,
             InboundAction::SetModel {
-                model_id: id("model-a")
+                model_id: id("model-b")
             }
         );
         assert_eq!(
@@ -8308,7 +8319,28 @@ mod tests {
             let actions = blocks[1]["elements"].as_array().unwrap();
             assert_eq!(actions.len(), 1);
             assert_eq!(actions[0]["action_id"], MODEL_SELECT_ACTION_ID);
+            assert!(actions[0].get("initial_option").is_none());
         }
+
+        let crowded_models = (0..=super::MAX_SLACK_STATIC_SELECT_OPTIONS)
+            .map(|index| ProviderModelOption {
+                model_id: id(&format!("model-{index}")),
+                is_default: index == 0,
+                ..models[0].clone()
+            })
+            .collect::<Vec<_>>();
+        let selected = &crowded_models.last().unwrap().model_id;
+        let blocks = super::model_catalog_blocks(
+            "The full model catalog exceeds Slack's menu limit.",
+            &crowded_models,
+            Some(selected),
+        );
+        let model_select = &blocks[1]["elements"][0];
+        assert_eq!(
+            model_select["options"].as_array().unwrap().len(),
+            super::MAX_SLACK_STATIC_SELECT_OPTIONS
+        );
+        assert!(model_select.get("initial_option").is_none());
     }
 
     #[test]

@@ -213,6 +213,10 @@ model controls and **Stop current turn**. If Slack cannot supply a conversation
 link, open Details and use **Retry conversation link**. A changed or expired
 page returns to the current attention list; select the task again.
 
+In task Details, **More → Model and effort** posts live model and reasoning
+controls in that task's conversation. The model menu initially shows the
+selection returned with the catalog when that option fits in Slack's menu.
+
 For a pending question, **Answer** opens its native form. **Review** shows the
 approval request text supplied by Codex and requires an explicit Approve or
 Deny choice before submission. That text may contain a reason or command;

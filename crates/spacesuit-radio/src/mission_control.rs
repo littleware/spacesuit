@@ -1220,7 +1220,7 @@ fn push_agent_card(blocks: &mut Vec<Value>, agent: &MissionControlAgent, open: O
                 "value": format!("{MISSION_CONTROL_MORE_FORK}|{}", agent.fork_correlation)
             },
             {
-                "text": {"type": "plain_text", "text": "List models"},
+                "text": {"type": "plain_text", "text": "Model and effort"},
                 "value": format!("{MISSION_CONTROL_MORE_MODELS}|{}", agent.models_correlation)
             },
             {
