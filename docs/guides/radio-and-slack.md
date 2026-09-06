@@ -360,6 +360,10 @@ default. Changes apply to that project and preserve running tasks and pending
 requests. Questions and approvals still appear in **Needs you** when alerts
 are off.
 
+Question messages and their notification previews show the actual question.
+Multiple questions are labeled with their count; long previews are visibly
+shortened. Open **Answer questions** to read and answer the complete request.
+
 The preference works with Radio enabled even when all environments are stopped
 or no task exists. If a choice expires or settings change while the page is
 open, select the project again and review its saved value before choosing.

@@ -41,6 +41,8 @@ const SLACK_API_ROOT: &str = "https://slack.com/api";
 const MAX_SLACK_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_SLACK_MESSAGE_CHARACTERS: usize = 39_000;
 const MAX_SLACK_BLOCK_TEXT_CHARACTERS: usize = 3_000;
+// Bound the full descriptive preview in Unicode scalars before Slack escaping.
+const MAX_QUESTION_PREVIEW_CHARACTERS: usize = 1_500;
 const MAX_SLACK_RETRY_AFTER_SECONDS: u64 = 3_600;
 const SOCKET_READ_TIMEOUT: Duration = Duration::from_millis(250);
 const SLACK_HISTORY_PAGE_LIMIT: usize = 200;
@@ -4710,6 +4712,7 @@ fn render_message_requests_with_owner_notification(
     envelope: &ProviderOutboundEnvelope,
     notification_owner: Option<&RadioId>,
 ) -> Result<Vec<Value>, RadioError> {
+    let question_preview;
     let (text, notification_hint, interaction) = match &envelope.presentation {
         OutboundPresentation::Receipt { text }
         | OutboundPresentation::Progress { text }
@@ -4742,14 +4745,17 @@ fn render_message_requests_with_owner_notification(
         OutboundPresentation::RequestUserInput {
             interaction_correlation_ref,
             questions,
-        } => (
-            "Codex needs your input. Use the controller-authored interaction below.",
-            NotificationHint::Attention,
-            Some(ControllerBlocks::Questions {
-                correlation: interaction_correlation_ref,
-                questions,
-            }),
-        ),
+        } => {
+            question_preview = question_notification_preview(questions)?;
+            (
+                question_preview.as_str(),
+                NotificationHint::Attention,
+                Some(ControllerBlocks::Questions {
+                    correlation: interaction_correlation_ref,
+                    questions,
+                }),
+            )
+        }
         OutboundPresentation::ActiveTurn {
             text,
             steer_interaction_correlation_ref,
@@ -4809,7 +4815,7 @@ fn render_message_requests_with_owner_notification(
                 ControllerBlocks::Questions {
                     correlation,
                     questions,
-                } => question_launcher_blocks(correlation, questions)?,
+                } => question_launcher_blocks(text, correlation, questions)?,
                 ControllerBlocks::ActiveTurn { steer, interrupt } => {
                     active_turn_blocks(text, steer, interrupt)
                 }
@@ -4858,7 +4864,37 @@ fn approval_blocks(text: &str, correlation: &OpaqueRef) -> Value {
     ])
 }
 
+fn question_notification_preview(
+    questions: &[ProviderInteractiveQuestion],
+) -> Result<String, RadioError> {
+    let first = questions
+        .first()
+        .ok_or_else(|| interaction_error("Slack question count is outside its bound"))?;
+    let preview = if questions.len() == 1 {
+        format!("Your answer needed: {}", first.text.as_str())
+    } else {
+        format!(
+            "Your answers needed ({} questions). First question: {}",
+            questions.len(),
+            first.text.as_str(),
+        )
+    };
+    const TRUNCATION: &str = "… [truncated]";
+    if preview.chars().count() > MAX_QUESTION_PREVIEW_CHARACTERS {
+        Ok(format!(
+            "{}{TRUNCATION}",
+            prefix_chars(
+                &preview,
+                MAX_QUESTION_PREVIEW_CHARACTERS - TRUNCATION.chars().count(),
+            ),
+        ))
+    } else {
+        Ok(preview)
+    }
+}
+
 fn question_launcher_blocks(
+    preview: &str,
     correlation: &OpaqueRef,
     questions: &[ProviderInteractiveQuestion],
 ) -> Result<Value, RadioError> {
@@ -4879,7 +4915,7 @@ fn question_launcher_blocks(
             "block_id": "spacesuit_radio_question_text",
             "text": {
                 "type": "plain_text",
-                "text": "Codex needs structured input.",
+                "text": preview,
                 "emoji": false
             }
         },
@@ -7446,6 +7482,199 @@ mod tests {
         let ordinary = render_message_requests(&envelope).unwrap();
         assert!(!ordinary[0]["text"].as_str().unwrap().contains("<@UOWNER>"));
         assert_eq!(ordinary[0]["mrkdwn"], false);
+    }
+
+    fn question_preview_envelope(
+        questions: Vec<ProviderInteractiveQuestion>,
+    ) -> ProviderOutboundEnvelope {
+        let binding = binding();
+        ProviderOutboundEnvelope::new(
+            id("presentation-question-preview"),
+            id("job-question-preview"),
+            Some(id("command-question-preview")),
+            id("correlation-question-preview"),
+            ProviderConversation::private(
+                binding.provider,
+                binding.conversation_id,
+                binding.provider_thread_id,
+            ),
+            OutboundPresentation::RequestUserInput {
+                interaction_correlation_ref: OpaqueRef::new(
+                    "signed-question-correlation-1234567890",
+                )
+                .unwrap(),
+                questions,
+            },
+            NotificationHint::Attention,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    // FR-RADIO-011 / TC-ACC-RADIO-003: selected questions retain their reason and identity.
+    fn question_preview_shows_the_reason_and_preserves_one_durable_message() {
+        let questions = [
+            ProviderInteractiveQuestion::new(
+                id("implementation"),
+                BoundedText::new("Which implementation should I use?").unwrap(),
+                ProviderQuestionResponseMode::SingleChoice,
+                Some(vec![
+                    BoundedText::new("Minimal").unwrap(),
+                    BoundedText::new("Robust").unwrap(),
+                ]),
+            )
+            .unwrap(),
+            ProviderInteractiveQuestion::new(
+                id("checks"),
+                BoundedText::new("Which checks should I run?").unwrap(),
+                ProviderQuestionResponseMode::FreeText,
+                None,
+            )
+            .unwrap(),
+        ];
+        let owner = id("UOWNER");
+        for (count, expected_preview) in [
+            (1, "Your answer needed: Which implementation should I use?"),
+            (
+                2,
+                "Your answers needed (2 questions). First question: Which implementation should I use?",
+            ),
+        ] {
+            let envelope = question_preview_envelope(questions[..count].to_vec());
+            let durable_bytes = serde_json::to_vec(&envelope).unwrap();
+            let recovered = ProviderOutboundEnvelope::from_json(
+                &serde_json::from_slice(&durable_bytes).unwrap(),
+            )
+            .unwrap();
+            for notification_owner in [None, Some(&owner)] {
+                let requests =
+                    render_message_requests_with_owner_notification(&envelope, notification_owner)
+                        .unwrap();
+                assert_eq!(requests.len(), 1);
+                assert_eq!(
+                    requests,
+                    render_message_requests_with_owner_notification(
+                        &recovered,
+                        notification_owner,
+                    )
+                    .unwrap(),
+                );
+                let request = &requests[0];
+                let expected_text = if notification_owner.is_some() {
+                    format!("<@UOWNER> {expected_preview}")
+                } else {
+                    expected_preview.to_owned()
+                };
+                assert_eq!(request["text"], expected_text);
+                assert_eq!(request["mrkdwn"], notification_owner.is_some());
+                assert_eq!(request["channel"], "C123");
+                assert_eq!(request["thread_ts"], "1700000000.000001");
+                assert_eq!(request["unfurl_links"], false);
+                assert_eq!(request["unfurl_media"], false);
+                assert_eq!(request["link_names"], false);
+                assert_eq!(request["metadata"]["event_payload"]["attention"], true);
+                assert_eq!(
+                    request["client_msg_id"],
+                    super::deterministic_client_message_id(&envelope.presentation_id, 0),
+                );
+                assert_eq!(
+                    request["client_msg_id"],
+                    render_message_requests(&envelope).unwrap()[0]["client_msg_id"],
+                );
+                assert_eq!(request["blocks"].as_array().unwrap().len(), 2);
+                assert_eq!(request["blocks"][0]["text"]["type"], "plain_text");
+                assert_eq!(request["blocks"][0]["text"]["text"], expected_preview);
+                let controls = request["blocks"][1]["elements"].as_array().unwrap();
+                assert_eq!(controls.len(), 1);
+                assert_eq!(controls[0]["action_id"], "spacesuit_radio_questions");
+                let payload: super::SlackQuestionLauncherPayload =
+                    serde_json::from_str(controls[0]["value"].as_str().unwrap()).unwrap();
+                assert_eq!(
+                    payload.correlation,
+                    "signed-question-correlation-1234567890"
+                );
+                assert_eq!(payload.questions, questions[..count]);
+            }
+            assert_eq!(recovered.content_digest, envelope.content_digest);
+            assert_eq!(serde_json::to_vec(&envelope).unwrap(), durable_bytes);
+            assert_eq!(serde_json::to_vec(&recovered).unwrap(), durable_bytes);
+        }
+    }
+
+    #[test]
+    // FR-RADIO-011 / TC-ACC-RADIO-003: bound descriptive text without changing answer authority.
+    fn question_preview_bounds_unicode_and_escapes_once_without_shortening_controls() {
+        let owner = id("UOWNER");
+        for question_text in [
+            "界".repeat(1_480),
+            "界".repeat(1_481),
+            format!("<@UOWNER> @here & < > {} tail", "界&".repeat(790)),
+        ] {
+            let question = ProviderInteractiveQuestion::new(
+                id("question-unicode"),
+                BoundedText::new(question_text.clone()).unwrap(),
+                ProviderQuestionResponseMode::FreeText,
+                None,
+            )
+            .unwrap();
+            let envelope = question_preview_envelope(vec![question.clone()]);
+            let full_preview = format!("Your answer needed: {question_text}");
+            for notification_owner in [None, Some(&owner)] {
+                let requests =
+                    render_message_requests_with_owner_notification(&envelope, notification_owner)
+                        .unwrap();
+                assert_eq!(requests.len(), 1);
+                let request = &requests[0];
+                let preview = request["blocks"][0]["text"]["text"].as_str().unwrap();
+                assert_eq!(preview.chars().count(), 1_500);
+                if full_preview.chars().count() == 1_500 {
+                    assert_eq!(preview, full_preview);
+                } else {
+                    let retained = preview.strip_suffix("… [truncated]").unwrap();
+                    assert!(full_preview.starts_with(retained));
+                    assert!(retained.chars().count() < full_preview.chars().count());
+                }
+                let wire_text = request["text"].as_str().unwrap();
+                let descriptive_wire_text = if notification_owner.is_some() {
+                    assert_eq!(wire_text.matches("<@UOWNER>").count(), 1);
+                    wire_text.strip_prefix("<@UOWNER> ").unwrap()
+                } else {
+                    assert!(!wire_text.contains("<@UOWNER>"));
+                    wire_text
+                };
+                assert_eq!(descriptive_wire_text, crate::escape_slack_text(preview));
+                if question_text.starts_with("<@UOWNER>") {
+                    assert!(descriptive_wire_text.starts_with(
+                        "Your answer needed: &lt;@UOWNER&gt; @\u{200b}here &amp; &lt; &gt; ",
+                    ));
+                    assert!(!descriptive_wire_text.contains("&amp;lt;"));
+                    // Escaping expands wire text; the 1,500-scalar bound is descriptive.
+                    assert!(descriptive_wire_text.chars().count() > 1_500);
+                }
+                assert!(wire_text.chars().count() < super::MAX_SLACK_MESSAGE_CHARACTERS);
+                assert_eq!(request["blocks"][0]["text"]["type"], "plain_text");
+                let payload: super::SlackQuestionLauncherPayload = serde_json::from_str(
+                    request["blocks"][1]["elements"][0]["value"]
+                        .as_str()
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(payload.questions, vec![question.clone()]);
+                let modal = render_question_modal_request(
+                    "12345.67890.questions",
+                    &OpaqueRef::new(payload.correlation).unwrap(),
+                    &payload.questions,
+                    &id("C123"),
+                    &id("1700000000.000001"),
+                )
+                .unwrap();
+                assert_eq!(modal["view"]["blocks"][0]["label"]["text"], question_text);
+                assert_eq!(
+                    modal["view"]["blocks"][0]["element"]["type"],
+                    "plain_text_input"
+                );
+            }
+        }
     }
 
     #[test]
