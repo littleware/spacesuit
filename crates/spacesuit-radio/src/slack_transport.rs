@@ -40,6 +40,7 @@ use crate::{
 const SLACK_API_ROOT: &str = "https://slack.com/api";
 const MAX_SLACK_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_SLACK_MESSAGE_CHARACTERS: usize = 39_000;
+const MAX_SLACK_MARKDOWN_BLOCK_CHARACTERS: usize = 12_000;
 const MAX_SLACK_BLOCK_TEXT_CHARACTERS: usize = 3_000;
 // Bound the full descriptive preview in Unicode scalars before Slack escaping.
 const MAX_QUESTION_PREVIEW_CHARACTERS: usize = 1_500;
@@ -760,47 +761,13 @@ impl SlackTransport {
             notification_owner,
             notification_context,
         )?;
-        if !artifacts.is_empty() {
-            let request = requests
-                .first()
-                .filter(|_| requests.len() == 1)
-                .ok_or_else(|| malformed_provider("Slack result presentation was not singular"))?;
-            let initial_comment = request
-                .get("text")
-                .and_then(Value::as_str)
-                .ok_or_else(|| malformed_provider("Slack result presentation omitted its text"))?;
-            let mut files = Vec::with_capacity(artifacts.len());
-            for artifact in artifacts {
-                let file_id = self.upload_result_artifact(artifact)?;
-                files.push(json!({
-                    "id": file_id,
-                    "title": artifact.descriptor.display_name.as_str(),
-                }));
-            }
-            let provider_message_id = files
-                .first()
-                .and_then(|file| file.get("id"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| malformed_provider("Slack result upload has no file identity"))?;
-            let provider_message_id = RadioId::new(provider_message_id)?;
-            self.call_bot(
-                "files.completeUploadExternal",
-                &json!({
-                    "files": files,
-                    "channel_id": envelope.conversation.conversation_id.as_str(),
-                    "thread_ts": envelope.conversation.thread_id.as_str(),
-                    "initial_comment": initial_comment,
-                }),
-            )?;
-            return Ok(provider_message_id);
-        }
-        let mut provider_message_id = None;
-        for request in requests {
-            let response = self.call_bot("chat.postMessage", &request)?;
-            let message_id = json_id(&response.value, "/ts")?;
-            provider_message_id.get_or_insert(message_id);
-        }
-        provider_message_id.ok_or_else(|| malformed_provider("Slack posted no presentation"))
+        post_reply_parts(
+            &envelope.conversation,
+            requests,
+            artifacts,
+            |method, body| self.call_bot(method, body).map(|response| response.value),
+            |artifact| self.upload_result_artifact(artifact),
+        )
     }
 
     fn open_steer_modal(
@@ -4782,10 +4749,30 @@ fn render_message_requests_with_owner_notification(
         .map_or(MAX_SLACK_MESSAGE_CHARACTERS, |prefix| {
             MAX_SLACK_MESSAGE_CHARACTERS.saturating_sub(prefix.chars().count())
         });
-    let chunks = split_chars(text, chunk_limit);
+    let is_final = matches!(envelope.presentation, OutboundPresentation::Final { .. });
+    let chunks = if is_final {
+        split_final_text(text)
+    } else {
+        split_chars(text, chunk_limit)
+    };
+    let final_partition = is_final.then(|| final_text_partition_digest(text, &chunks));
     let mut requests = Vec::with_capacity(chunks.len().max(1));
     let last_index = chunks.len().saturating_sub(1);
+    let mut source_start = 0;
     for (index, chunk) in chunks.into_iter().enumerate() {
+        let source_end = source_start + chunk.len();
+        let client_message_id = final_partition.as_ref().map_or_else(
+            || deterministic_client_message_id(&envelope.presentation_id, index),
+            |partition| {
+                final_text_client_message_id(
+                    &envelope.presentation_id,
+                    partition,
+                    source_start,
+                    source_end,
+                )
+            },
+        );
+        source_start = source_end;
         let provider_mentions_owner = index == 0 && notification_prefix.is_some();
         let request_text = notification_prefix
             .as_ref()
@@ -4797,10 +4784,7 @@ fn render_message_requests_with_owner_notification(
         let mut request = json!({
             "channel": envelope.conversation.conversation_id.as_str(),
             "thread_ts": envelope.conversation.thread_id.as_str(),
-            "client_msg_id": deterministic_client_message_id(
-                &envelope.presentation_id,
-                index,
-            ),
+            "client_msg_id": client_message_id,
             "text": request_text,
             "mrkdwn": provider_mentions_owner,
             "unfurl_links": false,
@@ -4814,6 +4798,31 @@ fn render_message_requests_with_owner_notification(
                 }
             }
         });
+        if is_final {
+            request["parse"] = json!("none");
+            let mut blocks = Vec::new();
+            if let Some(prefix) = notification_prefix
+                .as_ref()
+                .filter(|_| provider_mentions_owner)
+            {
+                blocks.push(json!({
+                    "type": "context",
+                    "elements": [{"type": "mrkdwn", "text": prefix}]
+                }));
+            }
+            if chunk.contains("<@") || chunk.contains("<!") {
+                blocks.push(json!({
+                    "type": "context",
+                    "elements": [{"type": "plain_text", "text": "Original text (shown literally)", "emoji": false}]
+                }));
+                blocks.extend(split_chars(chunk, MAX_SLACK_BLOCK_TEXT_CHARACTERS).into_iter().map(|part| {
+                    json!({"type": "section", "text": {"type": "plain_text", "text": part, "emoji": false}})
+                }));
+            } else {
+                blocks.push(json!({"type": "markdown", "text": chunk}));
+            }
+            request["blocks"] = json!(blocks);
+        }
         if index == last_index
             && let Some(interaction) = &interaction
         {
@@ -4838,6 +4847,35 @@ fn render_message_requests_with_owner_notification(
         add_notification_context(request, envelope, notification_prefix.as_deref(), context);
     }
     Ok(requests)
+}
+
+fn post_reply_parts(
+    conversation: &ProviderConversation,
+    requests: Vec<Value>,
+    artifacts: &[ResultArtifactSource],
+    mut post: impl FnMut(&'static str, &Value) -> Result<Value, RadioError>,
+    mut upload: impl FnMut(&ResultArtifactSource) -> Result<RadioId, RadioError>,
+) -> Result<RadioId, RadioError> {
+    let mut message_id = None;
+    for request in requests {
+        message_id.get_or_insert(json_id(&post("chat.postMessage", &request)?, "/ts")?);
+    }
+    let message_id =
+        message_id.ok_or_else(|| malformed_provider("Slack posted no presentation"))?;
+    if !artifacts.is_empty() {
+        let files = artifacts.iter().map(|artifact| {
+            Ok(json!({"id": upload(artifact)?, "title": artifact.descriptor.display_name.as_str()}))
+        }).collect::<Result<Vec<_>, RadioError>>()?;
+        post(
+            "files.completeUploadExternal",
+            &json!({
+                "files": files,
+                "channel_id": conversation.conversation_id.as_str(),
+                "thread_ts": conversation.thread_id.as_str(),
+            }),
+        )?;
+    }
+    Ok(message_id)
 }
 
 fn add_notification_context(
@@ -5751,6 +5789,101 @@ fn split_chars(value: &str, limit: usize) -> Vec<&str> {
     values
 }
 
+fn split_final_text(value: &str) -> Vec<&str> {
+    // Reserve the largest RadioId owner prefix even when notifications are off.
+    // The remaining 1,000 provider characters are for optional current context.
+    let limit = MAX_SLACK_MESSAGE_CHARACTERS - (256 + 4);
+    let mut parts = Vec::new();
+    let mut start = 0;
+    loop {
+        let mut end = value.len();
+        let mut wire_characters = 0;
+        for (count, (index, character)) in value[start..].char_indices().enumerate() {
+            let cost = match character {
+                '&' => 5,
+                '<' | '>' => 4,
+                '@' if ["@channel", "@here", "@everyone"]
+                    .iter()
+                    .any(|mention| value[start + index..].starts_with(mention)) =>
+                {
+                    2
+                }
+                _ => 1,
+            };
+            if count == MAX_SLACK_MARKDOWN_BLOCK_CHARACTERS || wire_characters + cost > limit {
+                let candidate = &value[start..start + index];
+                let midpoint = candidate
+                    .char_indices()
+                    .nth(count / 2)
+                    .map_or(0, |(i, _)| i);
+                let paragraph = ["\n\n", "\n\r\n"]
+                    .into_iter()
+                    .filter_map(|separator| candidate.rfind(separator).map(|i| i + separator.len()))
+                    .max()
+                    .filter(|boundary| *boundary >= midpoint);
+                let line = || {
+                    candidate
+                        .rfind('\n')
+                        .map(|i| i + 1)
+                        .filter(|boundary| *boundary >= midpoint)
+                };
+                let word = || {
+                    candidate
+                        .char_indices()
+                        .rev()
+                        .find(|(_, c)| c.is_whitespace())
+                        .map(|(i, c)| i + c.len_utf8())
+                        .filter(|boundary| *boundary >= midpoint)
+                };
+                end = start
+                    + paragraph
+                        .or_else(line)
+                        .or_else(word)
+                        .unwrap_or(candidate.len());
+                break;
+            }
+            wire_characters += cost;
+        }
+        parts.push(&value[start..end]);
+        if end == value.len() {
+            break;
+        }
+        start = end;
+    }
+    parts
+}
+
+fn final_text_partition_digest(value: &str, parts: &[&str]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(Sha256::digest(value.as_bytes()));
+    hasher.update((parts.len() as u64).to_be_bytes());
+    let mut start = 0_u64;
+    for part in parts {
+        let end = start + part.len() as u64;
+        hasher.update(start.to_be_bytes());
+        hasher.update(end.to_be_bytes());
+        start = end;
+    }
+    hasher.finalize().into()
+}
+
+fn final_text_client_message_id(
+    presentation_id: &RadioId,
+    partition: &[u8; 32],
+    start: usize,
+    end: usize,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"spacesuit.slack-native-final/v1");
+    hasher.update([0]);
+    hasher.update(presentation_id.as_str().as_bytes());
+    hasher.update([0]);
+    hasher.update(partition);
+    hasher.update((start as u64).to_be_bytes());
+    hasher.update((end as u64).to_be_bytes());
+    client_message_uuid(hasher.finalize().into())
+}
+
 fn slack_timestamp(value: &RadioId) -> Result<RadioTimestamp, RadioError> {
     let (seconds, fraction) = value
         .as_str()
@@ -5790,7 +5923,10 @@ fn deterministic_client_message_id(presentation_id: &RadioId, chunk_index: usize
     hasher.update(presentation_id.as_str().as_bytes());
     hasher.update([0]);
     hasher.update(chunk_index.to_be_bytes());
-    let mut digest = hasher.finalize();
+    client_message_uuid(hasher.finalize().into())
+}
+
+fn client_message_uuid(mut digest: [u8; 32]) -> String {
     digest[6] = (digest[6] & 0x0f) | 0x50;
     digest[8] = (digest[8] & 0x3f) | 0x80;
     format!(
@@ -5940,6 +6076,22 @@ fn validate_api_response(
     retry_after_seconds: Option<u64>,
 ) -> Result<Value, RadioError> {
     if value.get("ok").and_then(Value::as_bool) == Some(true) {
+        if value.get("warning").and_then(Value::as_str) == Some("message_truncated")
+            || value
+                .pointer("/response_metadata/warnings")
+                .and_then(Value::as_array)
+                .is_some_and(|warnings| {
+                    warnings
+                        .iter()
+                        .any(|warning| warning.as_str() == Some("message_truncated"))
+                })
+        {
+            return Err(provider_error(
+                RadioErrorCode::ProviderDelivery,
+                false,
+                "Slack truncated the reply; complete delivery was not confirmed",
+            ));
+        }
         return Ok(value);
     }
     let (code, retryable, message) = match value.get("error").and_then(Value::as_str) {
@@ -7975,8 +8127,8 @@ mod tests {
     }
 
     #[test]
-    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: the artifact render stays singular.
-    fn artifact_notification_context_preserves_singular_render_and_descriptor() {
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: context preserves the body and descriptor.
+    fn artifact_notification_context_preserves_body_and_descriptor() {
         let descriptor = crate::OutboundAttachment::new(
             id("context-result"),
             OpaqueRef::new("opaque-context-result-1234567890").unwrap(),
@@ -8003,14 +8155,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(requests.len(), 1);
-        assert!(requests[0].get("blocks").is_none());
-        // post_presentation borrows this exact first text for the existing
-        // files.completeUploadExternal initial_comment; this is render proof,
-        // not a claim that an actual file upload or mobile push was observed.
+        assert_eq!(
+            requests[0]["blocks"][2],
+            json!({
+                "type": "markdown", "text": "Result available & complete."
+            })
+        );
         assert_eq!(
             requests[0]["text"],
             "<@UOWNER> Project: Project · Task: Task · Reply ready\nResult available &amp; complete."
         );
+        requests[0]["blocks"].as_array_mut().unwrap().remove(0);
         requests[0]["text"] = original[0]["text"].clone();
         assert_eq!(requests, original);
         assert_eq!(serde_json::to_vec(&envelope).unwrap(), durable_bytes);
@@ -9539,6 +9694,541 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(conflicting, ProviderReconciliation::Gap));
+    }
+
+    #[test]
+    // FR-RADIO-002-SLACK-SOCKET / TC-ACC-RADIO-001: Slack receives exact source under the native/literal policy.
+    fn final_text_uses_native_markdown_or_labeled_literal_source_parts() {
+        let ordinary = "# Heading\n\n- First\n- Second\n\n```rust\n  let value = `code`;\n```\n\n| Name | Value |\n| --- | --- |\n| A | 1 |\n\n[Link](https://example.com/a?x=1&y=2) @here 🚀";
+        for (source, native_parts) in [
+            (ordinary.to_owned(), vec![true]),
+            (
+                "Encoded &lt;!here&gt; &#60;!here&gt; &lt;@U123&gt; :smile:".to_owned(),
+                vec![true],
+            ),
+            ("Prose <@U123> & :smile:".to_owned(), vec![false]),
+            ("Inline `<!here>` code.".to_owned(), vec![false]),
+            (
+                "```rust\n  let value = \"<!here>\";\n```".to_owned(),
+                vec![false],
+            ),
+            (r"Escaped \<!here> and \<@U123>.".to_owned(), vec![false]),
+            (
+                format!("{}<!here>{}", "x".repeat(6_000), "y".repeat(5_993)),
+                vec![false],
+            ),
+            (
+                format!("{}<!here>tail", "x".repeat(11_998)),
+                vec![false, true],
+            ),
+            (
+                format!("{}<!here>tail", "x".repeat(11_999)),
+                vec![true, true],
+            ),
+            (
+                format!("{}<@U123>tail", "x".repeat(11_999)),
+                vec![true, true],
+            ),
+            (
+                format!("{}<!here>tail", "x".repeat(12_000)),
+                vec![true, false],
+            ),
+        ] {
+            let envelope = notification_context_envelope(
+                OutboundPresentation::Final {
+                    text: BoundedText::new(source.clone()).unwrap(),
+                    attachments: None,
+                },
+                NotificationHint::Normal,
+            );
+            let requests = render_message_requests(&envelope).unwrap();
+            assert_eq!(requests.len(), native_parts.len());
+            let mut reconstructed = String::new();
+            for (request, native) in requests.iter().zip(native_parts) {
+                let blocks = request["blocks"].as_array().unwrap();
+                let mut part = String::new();
+                if native {
+                    assert_eq!(blocks.len(), 1);
+                    assert_eq!(blocks[0]["type"], "markdown");
+                    part.push_str(blocks[0]["text"].as_str().unwrap());
+                } else {
+                    assert_eq!(
+                        blocks[0],
+                        json!({
+                            "type": "context", "elements": [{"type": "plain_text",
+                            "text": "Original text (shown literally)", "emoji": false}]
+                        })
+                    );
+                    assert!((2..=5).contains(&blocks.len()));
+                    for block in &blocks[1..] {
+                        assert_eq!(block["type"], "section");
+                        assert_eq!(block["text"]["type"], "plain_text");
+                        assert_eq!(block["text"]["emoji"], false);
+                        let text = block["text"]["text"].as_str().unwrap();
+                        assert!(text.chars().count() <= 3_000);
+                        part.push_str(text);
+                    }
+                }
+                assert_eq!(request["text"], super::escape_slack_text(&part));
+                assert_eq!(request["parse"], "none");
+                reconstructed.push_str(&part);
+            }
+            assert_eq!(reconstructed, source);
+        }
+    }
+
+    #[test]
+    // TC-ACC-RADIO-001: delimiter preferences preserve whitespace and never reconstruct syntax.
+    fn final_text_splits_at_nearby_source_boundaries_without_trimming() {
+        for (source, first_characters) in [
+            (
+                format!(
+                    "{}\n\n{}\n{} {}",
+                    "x".repeat(9_000),
+                    "y".repeat(500),
+                    "z".repeat(500),
+                    "w".repeat(3_000)
+                ),
+                9_002,
+            ),
+            (
+                format!("{}\r\n\r\n{}", "x".repeat(9_000), "y".repeat(4_000)),
+                9_004,
+            ),
+            (
+                format!("{}\r\n{}", "x".repeat(9_000), "y".repeat(4_000)),
+                9_002,
+            ),
+            (format!("{} \t{}", "x".repeat(11_997), "tail"), 11_999),
+            (format!("\n\n{}", "x".repeat(12_001)), 12_000),
+            (
+                format!("{}\n\n{}", "🚀".repeat(5_000), "x".repeat(8_000)),
+                12_000,
+            ),
+            ("🚀".repeat(12_001), 12_000),
+            (
+                format!("{} {}", "&".repeat(7_747), "&".repeat(1_000)),
+                7_748,
+            ),
+        ] {
+            let parts = super::split_final_text(&source);
+            assert!(parts.len() > 1);
+            assert_eq!(parts[0].chars().count(), first_characters);
+            assert_eq!(parts.concat(), source);
+            assert!(parts.iter().all(|part| !part.is_empty()
+                && part.chars().count() <= 12_000
+                && super::escape_slack_text(part).chars().count() <= 38_740));
+        }
+    }
+
+    #[test]
+    // FR-RADIO-002-SLACK-SOCKET / TC-ACC-RADIO-001: bound the actual escaped wire text.
+    fn final_text_parts_preserve_source_and_fit_with_maximum_notification_context() {
+        let owner = id(&"U".repeat(256));
+        let project = "&".repeat(80);
+        let task = "&".repeat(96);
+        let context = super::escape_slack_text(&format!(
+            "Project: {project} · Task: {task} · Reply ready\n"
+        ));
+        for unit in [
+            "&",
+            "🚀",
+            "&<> @channel @here @everyone 🚀\n",
+            "🚀 <!here> <@U123> & :smile:\n",
+        ] {
+            let source = unit.chars().cycle().take(65_536).collect::<String>();
+            let parts = super::split_final_text(&source);
+            assert_eq!(parts.concat(), source);
+            let envelope = notification_context_envelope(
+                OutboundPresentation::Final {
+                    text: BoundedText::new(source.clone()).unwrap(),
+                    attachments: None,
+                },
+                NotificationHint::Normal,
+            );
+            let requests = render_message_requests_with_owner_notification(
+                &envelope,
+                Some(&owner),
+                Some((&project, &task)),
+            )
+            .unwrap();
+            assert_eq!(requests.len(), parts.len());
+            for (index, (request, source_part)) in requests.iter().zip(&parts).enumerate() {
+                let wire = request["text"].as_str().unwrap();
+                let escaped_source = super::escape_slack_text(source_part);
+                assert!(source_part.chars().count() <= 12_000);
+                assert!(escaped_source.chars().count() <= 38_740);
+                assert!(wire.chars().count() <= 40_000);
+                let prefix = if index == 0 {
+                    format!("<@{owner}> {context}")
+                } else {
+                    String::new()
+                };
+                assert_eq!(wire, format!("{prefix}{escaped_source}"));
+                assert_eq!(request["channel"], "C123");
+                assert_eq!(request["thread_ts"], "1700000000.000001");
+                assert_eq!(request["unfurl_links"], false);
+                assert_eq!(request["unfurl_media"], false);
+                assert_eq!(request["link_names"], false);
+                assert_eq!(request["parse"], "none");
+                let blocks = request["blocks"].as_array().unwrap();
+                assert!(blocks.len() <= 7);
+                if source_part.contains("<@") || source_part.contains("<!") {
+                    let literal = blocks
+                        .iter()
+                        .filter(|block| block["type"] == "section")
+                        .map(|block| {
+                            let text = block["text"]["text"].as_str().unwrap();
+                            assert!(text.chars().count() <= 3_000);
+                            text
+                        })
+                        .collect::<String>();
+                    assert_eq!(literal, *source_part);
+                } else {
+                    assert_eq!(
+                        blocks.last().unwrap(),
+                        &json!({"type": "markdown", "text": source_part})
+                    );
+                }
+            }
+        }
+        // Exercise a cut at every position within each escaped broadcast spelling.
+        for mention in ["@channel", "@here", "@everyone"] {
+            for remaining in 0..=mention.len() + 1 {
+                let source = format!("{}{mention}tail", "x".repeat(12_000 - remaining));
+                let parts = super::split_final_text(&source);
+                assert_eq!(parts.concat(), source);
+                assert!(
+                    parts
+                        .iter()
+                        .all(|part| { super::escape_slack_text(part).chars().count() <= 38_740 })
+                );
+            }
+        }
+    }
+
+    #[test]
+    // TC-ACC-RADIO-001 / TC-ACC-RADIO-003: current notification facts cannot repartition a retry.
+    fn final_text_retry_parts_survive_notification_changes_and_envelope_recovery() {
+        let envelope = notification_context_envelope(
+            OutboundPresentation::Final {
+                text: BoundedText::new("&<>🚀 @channel @here @everyone ".repeat(1_800)).unwrap(),
+                attachments: None,
+            },
+            NotificationHint::Normal,
+        );
+        let durable = serde_json::to_vec(&envelope).unwrap();
+        let recovered =
+            ProviderOutboundEnvelope::from_json(&serde_json::from_slice(&durable).unwrap())
+                .unwrap();
+        let baseline = render_message_requests(&envelope).unwrap();
+        assert!(baseline.len() > 1);
+        let owner = id("UOWNER");
+        let maximum_owner = id(&"U".repeat(256));
+        let maximum_project = "&".repeat(80);
+        let maximum_task = "<".repeat(96);
+        for notification_owner in [None, Some(&owner), Some(&maximum_owner)] {
+            for context in [
+                None,
+                Some(("Current project", "Current task")),
+                Some((maximum_project.as_str(), maximum_task.as_str())),
+            ] {
+                let mut requests = render_message_requests_with_owner_notification(
+                    &envelope,
+                    notification_owner,
+                    context,
+                )
+                .unwrap();
+                assert_eq!(
+                    requests,
+                    render_message_requests_with_owner_notification(
+                        &recovered,
+                        notification_owner,
+                        context,
+                    )
+                    .unwrap()
+                );
+                let owner_prefix =
+                    notification_owner.map_or_else(String::new, |owner| format!("<@{owner}> "));
+                let context_prefix = context.map_or_else(String::new, |(project, task)| {
+                    super::escape_slack_text(&format!(
+                        "Project: {project} · Task: {task} · Reply ready\n"
+                    ))
+                });
+                assert_eq!(
+                    requests[0]["text"],
+                    format!(
+                        "{owner_prefix}{context_prefix}{}",
+                        baseline[0]["text"].as_str().unwrap()
+                    )
+                );
+                requests[0]["text"] = baseline[0]["text"].clone();
+                requests[0]["mrkdwn"] = baseline[0]["mrkdwn"].clone();
+                let blocks = requests[0]["blocks"].as_array_mut().unwrap();
+                if let Some((project, task)) = context {
+                    assert_eq!(
+                        blocks.remove(0),
+                        json!({
+                            "type": "context",
+                            "elements": [{"type": "plain_text", "text": format!("Project: {project} · Task: {task} · Reply ready"), "emoji": false}]
+                        })
+                    );
+                }
+                if notification_owner.is_some() {
+                    assert_eq!(
+                        blocks.remove(0),
+                        json!({
+                            "type": "context", "elements": [{"type": "mrkdwn", "text": owner_prefix}]
+                        })
+                    );
+                }
+                assert_eq!(requests, baseline);
+            }
+        }
+        assert_eq!(serde_json::to_vec(&envelope).unwrap(), durable);
+    }
+
+    #[test]
+    // TC-ACC-RADIO-001: Final part IDs bind source bytes and the complete ordered partition.
+    fn final_text_part_ids_bind_source_and_partition_with_a_separate_domain() {
+        let presentation = id("final-identity");
+        let source = "a🚀éz";
+        let parts = [&source[..1], &source[1..5], &source[5..]];
+        let partition = super::final_text_partition_digest(source, &parts);
+        let first = super::final_text_client_message_id(&presentation, &partition, 0, 1);
+        let later_boundary_changed = [&source[..1], &source[1..7], &source[7..]];
+        let changed_partition = super::final_text_partition_digest(source, &later_boundary_changed);
+        assert_ne!(
+            first,
+            super::final_text_client_message_id(&presentation, &changed_partition, 0, 1)
+        );
+        let changed_source = "a🚀éq";
+        let changed_parts = [
+            &changed_source[..1],
+            &changed_source[1..5],
+            &changed_source[5..],
+        ];
+        let changed_digest = super::final_text_partition_digest(changed_source, &changed_parts);
+        assert_ne!(
+            first,
+            super::final_text_client_message_id(&presentation, &changed_digest, 0, 1)
+        );
+        assert_ne!(
+            first,
+            super::final_text_client_message_id(&presentation, &partition, 1, 5)
+        );
+        let envelope = notification_context_envelope(
+            OutboundPresentation::Progress {
+                text: BoundedText::new(source).unwrap(),
+            },
+            NotificationHint::Normal,
+        );
+        assert_eq!(
+            render_message_requests(&envelope).unwrap()[0]["client_msg_id"],
+            super::deterministic_client_message_id(&envelope.presentation_id, 0)
+        );
+        assert_ne!(
+            first,
+            super::deterministic_client_message_id(&presentation, 0)
+        );
+        let golden_partition = super::final_text_partition_digest("abcdef", &["ab", "cdef"]);
+        assert_eq!(
+            super::final_text_client_message_id(&presentation, &golden_partition, 0, 2),
+            "7b0b5fad-5de8-5e70-a8dc-4c7d2f29dfa2"
+        );
+    }
+
+    #[test]
+    // FR-RADIO-006-DELIVERY / TC-ACC-RADIO-001: files follow every reply part.
+    fn final_reply_delivery_waits_for_all_bodies_and_files() {
+        let (conversation, requests, artifacts) = reply_delivery_fixture();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let message = super::post_reply_parts(
+            &conversation,
+            requests.clone(),
+            &artifacts,
+            |method, body| {
+                calls.borrow_mut().push((method, body.clone()));
+                Ok(json!({"ok": true, "ts": if body["client_msg_id"] == requests[0]["client_msg_id"] {
+                    "1700000000.000002"
+                } else { "1700000000.000003" }}))
+            },
+            |artifact| {
+                calls.borrow_mut().push(("upload", json!(artifact.descriptor.display_name)));
+                Ok(id(&format!("uploaded-{}", artifact.descriptor.attachment_id)))
+            },
+        )
+        .unwrap();
+        assert_eq!(message, id("1700000000.000002"));
+        let calls = calls.into_inner();
+        assert_eq!(calls[0], ("chat.postMessage", requests[0].clone()));
+        assert_eq!(calls[1], ("chat.postMessage", requests[1].clone()));
+        assert_eq!(calls[2], ("upload", json!("first.txt")));
+        assert_eq!(calls[3], ("upload", json!("second.txt")));
+        assert_eq!(
+            calls[4],
+            (
+                "files.completeUploadExternal",
+                json!({
+                    "channel_id": "C123", "thread_ts": "1700000000.000001",
+                    "files": [{"id": "uploaded-file-1", "title": "first.txt"},
+                              {"id": "uploaded-file-2", "title": "second.txt"}]
+                })
+            )
+        );
+        assert_eq!(calls.len(), 5);
+    }
+
+    #[test]
+    // TC-ACC-RADIO-001: a partial attempt cannot confirm completion or change retry bodies.
+    fn final_reply_delivery_retries_after_partial_body_and_file_failures() {
+        let (conversation, requests, artifacts) = reply_delivery_fixture();
+        for failed_call in 0..5 {
+            for attempt in 0..2 {
+                let calls = std::cell::RefCell::new(Vec::new());
+                let record = |method, body| {
+                    let mut calls = calls.borrow_mut();
+                    calls.push((method, body));
+                    if attempt == 0 && calls.len() == failed_call + 1 {
+                        Err(super::provider_error(
+                            RadioErrorCode::ProviderUnavailable,
+                            true,
+                            "Synthetic delivery failure",
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                };
+                let result = super::post_reply_parts(
+                    &conversation,
+                    requests.clone(),
+                    &artifacts,
+                    |method, body| {
+                        record(method, body.clone())?;
+                        Ok(
+                            json!({"ok": true, "ts": if body["client_msg_id"] == requests[0]["client_msg_id"] {
+                            "1700000000.000002"
+                        } else { "1700000000.000003" }}),
+                        )
+                    },
+                    |artifact| {
+                        let file_id = id(&format!(
+                            "attempt-{attempt}-{}",
+                            artifact.descriptor.attachment_id
+                        ));
+                        record(
+                            "upload",
+                            json!({"id": file_id, "title": artifact.descriptor.display_name}),
+                        )?;
+                        Ok(file_id)
+                    },
+                );
+                let calls = calls.into_inner();
+                let order = [
+                    "chat.postMessage",
+                    "chat.postMessage",
+                    "upload",
+                    "upload",
+                    "files.completeUploadExternal",
+                ];
+                assert_eq!(
+                    calls.iter().map(|(method, _)| *method).collect::<Vec<_>>(),
+                    order[..calls.len()]
+                );
+                for index in 0..calls.len().min(2) {
+                    assert_eq!(calls[index].1, requests[index]);
+                }
+                if let Some((_, completion)) = calls.get(4) {
+                    assert_eq!(
+                        *completion,
+                        json!({
+                            "channel_id": "C123", "thread_ts": "1700000000.000001",
+                            "files": [{"id": format!("attempt-{attempt}-file-1"), "title": "first.txt"},
+                                      {"id": format!("attempt-{attempt}-file-2"), "title": "second.txt"}]
+                        })
+                    );
+                    assert!(completion.get("initial_comment").is_none());
+                }
+                if attempt == 0 {
+                    let error = result.unwrap_err();
+                    assert_eq!(error.code, RadioErrorCode::ProviderUnavailable);
+                    assert_eq!(calls.len(), failed_call + 1);
+                } else {
+                    assert_eq!(result.unwrap(), id("1700000000.000002"));
+                    assert_eq!(calls.len(), 5);
+                }
+            }
+        }
+    }
+
+    fn reply_delivery_fixture() -> (
+        ProviderConversation,
+        Vec<serde_json::Value>,
+        Vec<super::ResultArtifactSource>,
+    ) {
+        let artifacts: Vec<_> = [("file-1", "first.txt"), ("file-2", "second.txt")]
+            .into_iter()
+            .map(|(attachment_id, name)| super::ResultArtifactSource {
+                descriptor: crate::OutboundAttachment::new(
+                    id(attachment_id),
+                    OpaqueRef::new("opaque-test-result-1234567890").unwrap(),
+                    Digest::of_text("result"),
+                    6,
+                    name,
+                )
+                .unwrap(),
+                host_path: std::path::PathBuf::from(name),
+            })
+            .collect();
+        let envelope = notification_context_envelope(
+            OutboundPresentation::Final {
+                text: BoundedText::new("x".repeat(super::MAX_SLACK_MARKDOWN_BLOCK_CHARACTERS + 1))
+                    .unwrap(),
+                attachments: Some(
+                    artifacts
+                        .iter()
+                        .map(|artifact| artifact.descriptor.clone())
+                        .collect(),
+                ),
+            },
+            NotificationHint::Normal,
+        );
+        let requests = render_message_requests(&envelope).unwrap();
+        assert_eq!(requests.len(), 2);
+        (envelope.conversation, requests, artifacts)
+    }
+
+    #[test]
+    // TC-ACC-RADIO-001: a posted but truncated reply is not complete delivery.
+    fn final_reply_delivery_rejects_truncation_warnings_without_leaking_response_text() {
+        for warning in [
+            json!({"warning": "message_truncated"}),
+            json!({"response_metadata": {"warnings": ["other_warning", "message_truncated"]}}),
+        ] {
+            let mut response = json!({"ok": true, "ts": "1700000000.000002",
+                "message": {"text": "private response text"}});
+            response
+                .as_object_mut()
+                .unwrap()
+                .extend(warning.as_object().unwrap().clone());
+            let error = validate_api_response("chat.postMessage", response, None).unwrap_err();
+            assert_eq!(error.code, RadioErrorCode::ProviderDelivery);
+            assert!(!error.retryable);
+            assert!(!error.to_string().contains("private response text"));
+        }
+        let response = json!({"ok": true, "ts": "1700000000.000002",
+            "warning": "other_warning", "response_metadata": {"warnings": ["other_warning"]}});
+        assert_eq!(
+            validate_api_response("chat.postMessage", response.clone(), None).unwrap(),
+            response
+        );
+        let error = validate_api_response(
+            "chat.postMessage",
+            json!({"ok": false, "error": "invalid_auth", "warning": "message_truncated"}),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, RadioErrorCode::ProviderUnauthorized);
     }
 
     #[test]

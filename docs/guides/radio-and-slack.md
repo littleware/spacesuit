@@ -178,6 +178,16 @@ Find the cause of the failing checkout integration test and propose a fix.
 Radio acknowledges accepted work internally, updates bounded progress in
 Home, and posts the final response in the same thread. Routine progress creates
 no new thread replies. Previously queued replies keep their delivery retries.
+Radio posts every rendered text part before publishing verified image and file
+results in that thread. Delivery completes only after all text and files are
+accepted without a truncation warning. A retry or software update can repeat
+previously posted content under the existing at-least-once delivery guarantee.
+Ordinary replies use Slack's native Markdown for headings, lists, code, tables
+and links. Long replies split at Slack's limits, preserving all original text;
+formatting that spans messages may change. A part containing Slack mention
+control syntax appears as labeled literal text to keep it inert. Images and
+files use the existing verified result-file path. Native Slack Web and iPhone
+rendering are still being qualified.
 Successful internal acceptance, acquisition, and queue stages—and opaque job
 IDs—do not clutter the ordinary transcript. Exact job IDs remain available
 through explicit status or diagnostics when named cancellation needs one. If that final prose
@@ -188,8 +198,8 @@ its G1R fixtures pass. The Hub controller renders inner approvals as signed
 Block Kit actions and accepted `requestUserInput` questions as signed modals.
 Each single-use correlation is bound to the owner, thread, turn, request,
 Radio mutation generation, expiry, and frozen outer plan. Ordinary text remains a
-prompt or follow-up and never approves anything. Model-authored Slack markup
-is inert.
+prompt or follow-up and never approves anything. Model-authored Slack controls
+never authorize actions or mentions.
 
 While a turn is active, ordinary new messages queue in accepted local order.
 They are never injected into a running terminal process. Fixed
@@ -340,7 +350,9 @@ IDs, and original destination paths never enter the environment.
 
 The agent cannot ask Radio to upload an arbitrary path. Only controller-selected
 result files admitted through the fixed per-job result-drop contract can be
-posted back to the bound thread.
+posted back to the bound thread. Requested images use this same export path
+and Slack's native file preview. An image link in the response alone does not
+upload the image.
 
 ### Fixed v1 bounds
 
@@ -350,6 +362,10 @@ posted back to the bound thread.
 - 100 queued jobs and 512 MiB of spool content per binding;
 - 24 hours for job admission, ingress, and staging; and
 - seven days for a pending outbound result.
+
+An original response above the normalized text limit cannot currently be
+relayed in full. Radio displays that limitation and directs you to the task
+in Codex; it does not report that the turn produced no text.
 
 Radio enforces these ceilings after downtime before reconnect or dispatch.
 Home updates coalesce under Slack's limits; final results and failures keep

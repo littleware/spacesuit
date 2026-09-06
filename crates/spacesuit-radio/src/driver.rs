@@ -4009,16 +4009,23 @@ impl NativeCodexDriver {
             }
         };
         let text = final_text
+            .filter(|text| !text.is_empty())
             .or_else(|| {
                 params
                     .pointer("/turn/error/message")
                     .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
             })
             .unwrap_or(fallback);
+        let text = bounded_or_static(
+            text,
+            "Radio could not deliver the original response because it exceeds the 65,536-character text limit. Open the task in Codex to read it.",
+        );
+        let latest = concise_mission_control_text(text.as_str());
         let event = self.event_for_active(DriverEvent::Terminal {
             target,
             outcome,
-            text: bounded_or_static(text, fallback),
+            text,
             error_code,
         })?;
         self.active = None;
@@ -4027,7 +4034,7 @@ impl NativeCodexDriver {
             && let Some(runtime) = self.thread_runtime.get_mut(thread_ref)
         {
             runtime.status = ObservedThreadStatus::Idle;
-            runtime.latest = concise_mission_control_text(text);
+            runtime.latest = latest;
             runtime.terminal_failed = outcome == DriverTerminalOutcome::Failed;
             runtime.terminal_completed = outcome == DriverTerminalOutcome::Succeeded;
             runtime.updated_at = Some(now());
@@ -5402,43 +5409,73 @@ mod tests {
         assert_eq!(error.code, crate::RadioErrorCode::DriverIncompatible);
     }
 
-    // TC-ACC-CODEX-002 / TC-ACC-RADIO-003: direct progress and independent final text.
+    // TC-ACC-CODEX-002 / TC-ACC-RADIO-001 / TC-ACC-RADIO-003: direct final
+    // content, Unicode bounds, and an explicit failure when it cannot be relayed.
     #[test]
     fn starts_turn_and_normalizes_progress_and_terminal() {
-        let inbound = vec![
-            json!({"id":"spacesuit-radio-1","result":{
-                "thread":{"id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
-                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
-                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
-            }}),
-            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
-            json!({"method":"item/agentMessage/delta","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turnId":"019c1234-1234-7000-8000-abcdefabcdef","itemId":"item-1","delta":"working"}}),
-            json!({"method":"turn/completed","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef","status":"completed","itemsView":"summary","items":[{"type":"agentMessage","id":"item-2","phase":"final_answer","text":"The exact final answer."}]}}}),
-        ];
-        let (mut driver, state, binding) = driver(inbound);
-        let envelope = DriverCommandEnvelope::new(
-            id("command-1"),
-            id("idempotency-1"),
-            0,
-            DriverBinding::New(binding),
-            DriverCommand::start(Some(BoundedText::new("hello").unwrap()), vec![]).unwrap(),
-        )
-        .unwrap();
-        let accepted = driver.dispatch(envelope).unwrap();
-        assert!(matches!(accepted[0].event, DriverEvent::Accepted { .. }));
-        assert!(matches!(
-            driver.poll_event().unwrap().unwrap().event,
-            DriverEvent::Progress { .. }
-        ));
-        assert!(matches!(
-            driver.poll_event().unwrap().unwrap().event,
-            DriverEvent::Terminal { outcome: crate::DriverTerminalOutcome::Succeeded, text, .. }
-                if text.as_str() == "The exact final answer."
-        ));
-        let sent = &state.lock().unwrap().outbound;
-        assert_eq!(sent[0]["method"], "thread/start");
-        assert_eq!(sent[0]["params"]["approvalPolicy"], "never");
-        assert_eq!(sent[1]["method"], "turn/start");
+        for final_answer in [
+            "The exact final answer.".to_owned(),
+            "🛰".repeat(65_536),
+            "🛰".repeat(65_537),
+            String::new(),
+        ] {
+            let inbound = vec![
+                json!({"id":"spacesuit-radio-1","result":{
+                    "thread":{"id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
+                    "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                    "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+                }}),
+                json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
+                json!({"method":"item/agentMessage/delta","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turnId":"019c1234-1234-7000-8000-abcdefabcdef","itemId":"item-1","delta":"working"}}),
+                json!({"method":"turn/completed","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef","status":"completed","itemsView":"summary","items":[{"type":"agentMessage","id":"item-2","phase":"final_answer","text":final_answer}]}}}),
+            ];
+            let (mut driver, state, binding) = driver(inbound);
+            let envelope = DriverCommandEnvelope::new(
+                id("command-1"),
+                id("idempotency-1"),
+                0,
+                DriverBinding::New(binding),
+                DriverCommand::start(Some(BoundedText::new("hello").unwrap()), vec![]).unwrap(),
+            )
+            .unwrap();
+            let accepted = driver.dispatch(envelope).unwrap();
+            assert!(matches!(accepted[0].event, DriverEvent::Accepted { .. }));
+            assert!(matches!(
+                driver.poll_event().unwrap().unwrap().event,
+                DriverEvent::Progress { .. }
+            ));
+            let DriverEvent::Terminal {
+                outcome,
+                text,
+                error_code,
+                ..
+            } = driver.poll_event().unwrap().unwrap().event
+            else {
+                panic!("expected the independent terminal response");
+            };
+            assert_eq!(outcome, crate::DriverTerminalOutcome::Succeeded);
+            assert!(error_code.is_none());
+            if final_answer.is_empty() {
+                assert_eq!(
+                    text.as_str(),
+                    "The official Codex turn completed without a text response."
+                );
+            } else if final_answer.chars().count() <= 65_536 {
+                assert_eq!(text.as_str(), final_answer);
+            } else {
+                assert!(
+                    text.as_str()
+                        .starts_with("Radio could not deliver the original response")
+                );
+                assert!(text.as_str().contains("65,536-character text limit"));
+                let snapshot = driver.thread_runtime.values().next().unwrap();
+                assert_eq!(snapshot.latest.as_deref(), Some(text.as_str()));
+            }
+            let sent = &state.lock().unwrap().outbound;
+            assert_eq!(sent[0]["method"], "thread/start");
+            assert_eq!(sent[0]["params"]["approvalPolicy"], "never");
+            assert_eq!(sent[1]["method"], "turn/start");
+        }
     }
 
     #[test]
