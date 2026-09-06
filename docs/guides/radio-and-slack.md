@@ -175,11 +175,12 @@ Send an ordinary top-level message in the registered project channel:
 Find the cause of the failing checkout integration test and propose a fix.
 ```
 
-Radio acknowledges accepted work internally, then streams or coalesces bounded
-progress and posts the final response in the same thread. Successful internal
-acceptance, acquisition, and queue stages—and opaque job IDs—do not clutter the
-ordinary transcript. Exact job IDs remain available through explicit status or
-diagnostics when named cancellation needs one. If that final prose
+Radio acknowledges accepted work internally, updates bounded progress in
+Home, and posts the final response in the same thread. Routine progress creates
+no new thread replies. Previously queued replies keep their delivery retries.
+Successful internal acceptance, acquisition, and queue stages—and opaque job
+IDs—do not clutter the ordinary transcript. Exact job IDs remain available
+through explicit status or diagnostics when named cancellation needs one. If that final prose
 asks a question, an ordinary reply is the next resumed turn. Native inner
 approval requests are required by G1R. Experimental `requestUserInput`
 questions are available only when the exact pinned method is advertised and
@@ -347,8 +348,8 @@ posted back to the bound thread.
 - seven days for a pending outbound result.
 
 Radio enforces these ceilings after downtime before reconnect or dispatch.
-Progress posts are coalesced to at least five seconds apart; final
-results, and failures are not delayed by that interval. The complete retained
+Home updates coalesce under Slack's limits; final results and failures keep
+their normal delivery path. The complete retained
 scope and key lifecycle are listed in [state and files](../reference/state-and-files.md).
 
 ## Notifications, disconnects, and offline work
@@ -365,9 +366,9 @@ open, select the project again and review its saved value before choosing.
 An unconfirmed save is never automatically retried. Local
 `spacesuit radio set-project-notifications` remains available.
 
-Slack’s native clients decide when and how to notify you. Spacesuit posts
-progress, result, or failure; it does not claim that an operating
-system displayed a push notification.
+Slack’s native clients decide when and how to notify you. Spacesuit reports
+provider publication and eligible owner mentions; it does not claim that an
+operating system displayed a push notification. Routine progress updates Home.
 
 If the host or provider disconnects, Radio persists accepted bounded work,
 reconnects, and reconciles unaccepted original provider messages after its

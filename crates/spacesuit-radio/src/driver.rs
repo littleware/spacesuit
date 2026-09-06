@@ -5389,7 +5389,7 @@ mod tests {
         assert_eq!(error.code, crate::RadioErrorCode::DriverIncompatible);
     }
 
-    // TC-ACC-CODEX-002: direct start, progress, and terminal correlation.
+    // TC-ACC-CODEX-002 / TC-ACC-RADIO-003: direct progress and independent final text.
     #[test]
     fn starts_turn_and_normalizes_progress_and_terminal() {
         let inbound = vec![
@@ -5400,7 +5400,7 @@ mod tests {
             }}),
             json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
             json!({"method":"item/agentMessage/delta","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turnId":"019c1234-1234-7000-8000-abcdefabcdef","itemId":"item-1","delta":"working"}}),
-            json!({"method":"turn/completed","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef","status":"completed","items":[{"type":"agentMessage","id":"item-2","text":"done"}]}}}),
+            json!({"method":"turn/completed","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef","status":"completed","itemsView":"summary","items":[{"type":"agentMessage","id":"item-2","phase":"final_answer","text":"The exact final answer."}]}}}),
         ];
         let (mut driver, state, binding) = driver(inbound);
         let envelope = DriverCommandEnvelope::new(
@@ -5419,7 +5419,8 @@ mod tests {
         ));
         assert!(matches!(
             driver.poll_event().unwrap().unwrap().event,
-            DriverEvent::Terminal { .. }
+            DriverEvent::Terminal { outcome: crate::DriverTerminalOutcome::Succeeded, text, .. }
+                if text.as_str() == "The exact final answer."
         ));
         let sent = &state.lock().unwrap().outbound;
         assert_eq!(sent[0]["method"], "thread/start");

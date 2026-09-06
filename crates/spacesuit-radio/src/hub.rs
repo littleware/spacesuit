@@ -10697,6 +10697,17 @@ mod tests {
         results: Vec<Value>,
         result_staging_root: PathBuf,
     ) -> (NativeCodexDriver, CapturedSessionOutput) {
+        let (driver, output, _) =
+            scripted_driver_with_events(binding, compatibility, results, result_staging_root);
+        (driver, output)
+    }
+
+    fn scripted_driver_with_events(
+        binding: &RadioBinding,
+        compatibility: crate::AcceptedDriverCompatibility,
+        results: Vec<Value>,
+        result_staging_root: PathBuf,
+    ) -> (NativeCodexDriver, CapturedSessionOutput, StopSessionInput) {
         fs::create_dir_all(
             result_staging_root
                 .parent()
@@ -10723,8 +10734,11 @@ mod tests {
         )
         .unwrap();
         let output = CapturedSessionOutput::default();
+        let input = StopSessionInput(Arc::new(Mutex::new(Cursor::new(scripted_session_input(
+            &identity, results,
+        )))));
         let driver = NativeCodexDriver::connect_environment_session(
-            Cursor::new(scripted_session_input(&identity, results)),
+            input.clone(),
             output.clone(),
             identity,
             pending,
@@ -10733,7 +10747,7 @@ mod tests {
             result_staging_root,
         )
         .unwrap();
-        (driver, output)
+        (driver, output, input)
     }
 
     fn existing_driver_binding(
@@ -16170,6 +16184,212 @@ mod tests {
         fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
             self.0.lock().unwrap().read(bytes)
         }
+    }
+
+    // TC-ACC-RADIO-003: native progress refreshes Home without a conversation post.
+    #[cfg(unix)]
+    #[test]
+    fn native_progress_updates_home_without_posts_and_preserves_the_terminal_answer() {
+        use std::net::TcpListener;
+
+        let test_name = "native-progress-home";
+        let config = config(test_name);
+        let (state, core, binding, attachment_id, thread_id) = active_mission_control_context();
+        let active = core.active_turn().unwrap().clone();
+        let command_id = core
+            .job(active.radio_job_id.as_ref().unwrap())
+            .unwrap()
+            .command_id
+            .clone()
+            .unwrap();
+        let target = TurnTarget::new(active.turn_ref.clone(), active.turn_generation).unwrap();
+        let environment = environment();
+        let active_thread = json!({"thread":{
+            "id":thread_id.as_str(), "status":{"type":"active","activeFlags":[]},
+            "turns":[{"id":active.turn_ref.as_str(),"status":"inProgress"}]
+        }});
+        let mut resumed = resumed_thread(thread_id.as_str());
+        resumed["thread"] = active_thread["thread"].clone();
+        let (mut driver, output, input) = scripted_driver_with_events(
+            &binding,
+            environment.driver_compatibility,
+            vec![active_thread.clone(), resumed, active_thread],
+            config.state_root.join("native-results"),
+        );
+        assert!(
+            driver
+                .restore_after_app_server_restart(
+                    binding.codex_thread_ref.as_ref(),
+                    core.thread_generation(),
+                    Some(&command_id),
+                    Some(&target),
+                    true,
+                )
+                .unwrap()
+        );
+        let initial_sends = output.app_server_sends();
+        let mut session_request = 12;
+        let mut append_event = |event| {
+            let mut cursor = input.0.lock().unwrap();
+            cursor
+                .get_mut()
+                .extend(resume_session_reply(session_request, Some(event)));
+            session_request += 1;
+            cursor.get_mut().extend(resume_session_frame(
+                json!({
+                    "kind":"session-response", "requestId":format!("request-{session_request}"),
+                    "outcome":"idle", "bodyLength":0,
+                }),
+                &[],
+            ));
+            session_request += 1;
+        };
+        let controller_root = config
+            .state_root
+            .join("controllers")
+            .join(attachment_id.as_str());
+        let keys = HubContentKeyStore::open(&config.secrets_root, &attachment_id).unwrap();
+        let mut controller = RadioController::create(
+            core,
+            RadioStateStore::open(controller_root.join("state")).unwrap(),
+            EncryptedSpool::open(controller_root.join("spool"), &keys, true).unwrap(),
+            controller_root.join("attachments"),
+            driver,
+        )
+        .unwrap();
+        let observed_at = RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap();
+        let (_, queued_output) = controller
+            .ingest(
+                restart_probe_ingress(&binding, "native-progress-queued", "2026-08-30T01:00:01Z"),
+                observed_at.clone(),
+            )
+            .unwrap();
+        assert!(queued_output.is_empty());
+        let queued = controller
+            .core()
+            .queued_job_ids()
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(queued.len(), 1);
+        let http_proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        http_proxy.set_nonblocking(true).unwrap();
+        let socket_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(socket_listener.local_addr().unwrap()).unwrap();
+        let (_server, _) = socket_listener.accept().unwrap();
+        let router = HubSlackRouter::new(SlackConnection::local_test_connection(
+            client,
+            http_proxy.local_addr().unwrap(),
+            slack_identity(),
+        ));
+        let port = router
+            .route_port(
+                attachment_id.clone(),
+                project().notification_policy,
+                binding.owner_user_id.clone(),
+            )
+            .unwrap();
+        let mut services = BTreeMap::from([(
+            attachment_id.clone(),
+            HubRadioService {
+                provider_attachment_id: attachment_id.clone(),
+                environment_route_generation: environment.route_generation,
+                service: RadioService::new(controller, port),
+            },
+        )]);
+        let key = MissionControlCorrelationKey::from_bytes([13_u8; 32]);
+        let view = MissionControlViewState::Thread {
+            project_id: binding.target.project_id.clone(),
+            codex_thread_id: thread_id.clone(),
+        };
+        let home = |services: &BTreeMap<RadioId, HubRadioService>| {
+            let snapshot = mission_control_snapshot(
+                &state,
+                services,
+                &key,
+                &provider().provider_registration_id,
+                &binding.owner_user_id,
+                &observed_at,
+                None,
+            )
+            .unwrap();
+            // Hold the refresh epoch fixed so only changed task content advances it.
+            let revision = app_home_revision(&snapshot, &view, &observed_at, &[]).unwrap();
+            (snapshot.projects[0].agents[0].latest.clone(), revision)
+        };
+        let mut previous_revision = home(&services).1;
+        let mut expected = String::new();
+        for (seconds, delta) in [
+            (0, "Reviewing ".to_owned()),
+            (6, "the changes. ".to_owned()),
+            (12, "x".repeat(500)),
+        ] {
+            append_event(json!({"method":"item/agentMessage/delta","params":{
+                "threadId":thread_id.as_str(),"turnId":active.turn_ref.as_str(),
+                "itemId":"progress-item","delta":delta,
+            }}));
+            let tick = RadioTimestamp::new(format!("2026-08-30T01:01:{seconds:02}Z")).unwrap();
+            let service = &mut services.get_mut(&attachment_id).unwrap().service;
+            assert!(matches!(
+                service
+                    .step_for_environment_drain_with_pre_delivery(tick, |controller, pending| {
+                        assert!(pending.is_empty());
+                        assert_eq!(controller.core().pending_outbound().count(), 0);
+                        Ok(())
+                    })
+                    .unwrap(),
+                RadioServiceStep::Idle
+            ));
+            assert_eq!(service.controller().core().active_turn(), Some(&active));
+            expected.push_str(&delta);
+            expected = expected.chars().take(320).collect();
+            let (latest, revision) = home(&services);
+            assert_eq!(latest.as_deref(), Some(expected.as_str()));
+            assert_ne!(revision, previous_revision);
+            previous_revision = revision;
+            assert_eq!(
+                http_proxy.accept().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+        }
+        let final_text = format!("## Result\n\n{}", "The authoritative answer. ".repeat(24));
+        append_event(json!({"method":"turn/completed","params":{
+            "threadId":thread_id.as_str(),"turn":{
+                "id":active.turn_ref.as_str(),"status":"completed","error":null,"itemsView":"summary",
+                "items":[{"type":"agentMessage","id":"final-item","text":final_text,"phase":"final_answer"}]
+            }
+        }}));
+        let controller = services
+            .get_mut(&attachment_id)
+            .unwrap()
+            .service
+            .controller_mut();
+        let terminal_at = RadioTimestamp::new("2026-08-30T01:01:18Z").unwrap();
+        let terminal = controller
+            .pump_for_environment_drain(terminal_at.clone())
+            .unwrap();
+        assert!(matches!(&terminal[..], [ProviderOutboundEnvelope {
+            presentation: OutboundPresentation::Final { text, .. }, ..
+        }] if text.as_str() == final_text));
+        assert_eq!(
+            controller.recover_pending_outbound(&terminal_at).unwrap(),
+            terminal
+        );
+        assert_eq!(
+            controller
+                .core()
+                .queued_job_ids()
+                .cloned()
+                .collect::<Vec<_>>(),
+            queued
+        );
+        assert!(controller.core().active_turn().is_none());
+        assert_eq!(output.app_server_sends(), initial_sends);
+        assert_eq!(
+            http_proxy.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        drop(services);
+        fs::remove_dir_all(root(test_name)).unwrap();
     }
 
     // TC-ACC-RADIO-003: the native session must prove quiescence before the

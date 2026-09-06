@@ -17,12 +17,12 @@ use crate::{
     InteractiveQuestion, JOB_ADMISSION_TTL_SECONDS, JobState, MAX_INGRESS_RETENTION_SECONDS,
     MAX_PENDING_OUTBOUND_RETENTION_SECONDS, MAX_STAGING_RETENTION_SECONDS, NativeCodexDriver,
     NewDriverThreadBinding, NotificationHint, OutboundAttachment, OutboundPresentation,
-    PROGRESS_POST_MINIMUM_INTERVAL_SECONDS, ProviderAcknowledgement, ProviderAttachmentIntent,
-    ProviderDeliveryReceipt, ProviderInboundEnvelope, ProviderInteractiveQuestion,
-    ProviderModelOption, ProviderModelServiceTier, ProviderOutboundEnvelope,
-    ProviderQuestionResponseMode, ProviderWatermark, QuestionResponseMode, RadioBinding, RadioCore,
-    RadioError, RadioErrorCode, RadioId, RadioStateStore, RadioTimestamp, ResultArtifactSource,
-    SpoolRecordIdentity, SpoolScope, ThreadLifecycle, TurnTarget,
+    ProviderAcknowledgement, ProviderAttachmentIntent, ProviderDeliveryReceipt,
+    ProviderInboundEnvelope, ProviderInteractiveQuestion, ProviderModelOption,
+    ProviderModelServiceTier, ProviderOutboundEnvelope, ProviderQuestionResponseMode,
+    ProviderWatermark, QuestionResponseMode, RadioBinding, RadioCore, RadioError, RadioErrorCode,
+    RadioId, RadioStateStore, RadioTimestamp, ResultArtifactSource, SpoolRecordIdentity,
+    SpoolScope, ThreadLifecycle, TurnTarget,
 };
 
 pub(crate) fn provider_questions(
@@ -260,15 +260,6 @@ impl CodexDriverPort for NativeCodexDriver {
     }
 }
 
-#[derive(Clone)]
-struct PendingProgress {
-    job_id: RadioId,
-    text: String,
-    character_count: usize,
-    first_buffered_at: RadioTimestamp,
-    latest_digest: Digest,
-}
-
 pub struct RadioController<D> {
     core: RadioCore,
     state_store: RadioStateStore,
@@ -276,8 +267,6 @@ pub struct RadioController<D> {
     attachment_staging: AttachmentStaging,
     driver: D,
     statusline: Option<BoundedText>,
-    pending_progress: Option<PendingProgress>,
-    last_progress_posted_at: Option<RadioTimestamp>,
 }
 
 impl<D: CodexDriverPort> RadioController<D> {
@@ -297,8 +286,6 @@ impl<D: CodexDriverPort> RadioController<D> {
             attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
             driver,
             statusline: None,
-            pending_progress: None,
-            last_progress_posted_at: None,
         })
     }
 
@@ -333,8 +320,6 @@ impl<D: CodexDriverPort> RadioController<D> {
             attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
             driver,
             statusline: None,
-            pending_progress: None,
-            last_progress_posted_at: None,
         })
     }
 
@@ -446,8 +431,6 @@ impl<D: CodexDriverPort> RadioController<D> {
                 attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
                 driver,
                 statusline: None,
-                pending_progress: None,
-                last_progress_posted_at: None,
             };
             controller.state_store.write(&controller.core)?;
             return Ok((controller, Vec::new()));
@@ -475,8 +458,6 @@ impl<D: CodexDriverPort> RadioController<D> {
             attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
             driver,
             statusline: None,
-            pending_progress: None,
-            last_progress_posted_at: None,
         };
         let mut attention = Vec::with_capacity(interrupted.len());
         while let Some(event) = controller.driver.poll_event()? {
@@ -669,8 +650,6 @@ impl<D: CodexDriverPort> RadioController<D> {
         };
         self.state_store.write(&self.core)?;
         if applied {
-            self.pending_progress = None;
-            self.last_progress_posted_at = None;
             self.cleanup_attachment_refs(&attachment_refs)?;
             if let Some(job_id) = active_job_id {
                 self.release_ingress(job_id)?;
@@ -1154,7 +1133,6 @@ impl<D: CodexDriverPort> RadioController<D> {
         while let Some(event) = self.driver.poll_event()? {
             outbound.extend(self.process_event(event, &observed_at)?);
         }
-        outbound.extend(self.flush_progress(&observed_at)?);
         Ok(outbound)
     }
 
@@ -1168,7 +1146,6 @@ impl<D: CodexDriverPort> RadioController<D> {
         while let Some(event) = self.driver.poll_event()? {
             outbound.extend(self.process_event(event, &observed_at)?);
         }
-        outbound.extend(self.flush_progress(&observed_at)?);
         Ok(outbound)
     }
 
@@ -1664,17 +1641,11 @@ impl<D: CodexDriverPort> RadioController<D> {
                     NotificationHint::None,
                     "active-turn",
                 ));
-                self.pending_progress = None;
-                self.last_progress_posted_at = None;
             }
-            DriverEvent::Progress { target, text } => {
+            DriverEvent::Progress { target, .. } => {
+                // The driver projects bounded progress into Mission Control.
+                // Repeated conversation replies can notify thread subscribers.
                 self.ensure_active_target(target)?;
-                self.buffer_progress(
-                    &command_job.job_id,
-                    text,
-                    event.content_digest.clone(),
-                    observed_at,
-                )?;
             }
             DriverEvent::GoalBlocked {
                 target,
@@ -2006,14 +1977,6 @@ impl<D: CodexDriverPort> RadioController<D> {
                 ..
             } => {
                 terminal = true;
-                if self
-                    .pending_progress
-                    .as_ref()
-                    .is_some_and(|pending| pending.job_id == command_job.job_id)
-                {
-                    self.pending_progress = None;
-                    self.last_progress_posted_at = None;
-                }
                 self.ensure_active_target(target)?;
                 let attachments = if *outcome == DriverTerminalOutcome::Succeeded {
                     match self
@@ -2295,88 +2258,6 @@ impl<D: CodexDriverPort> RadioController<D> {
                 Ok(vec![envelope])
             },
         )
-    }
-
-    fn buffer_progress(
-        &mut self,
-        job_id: &RadioId,
-        delta: &BoundedText,
-        content_digest: Digest,
-        observed_at: &RadioTimestamp,
-    ) -> Result<(), RadioError> {
-        if self
-            .pending_progress
-            .as_ref()
-            .is_some_and(|pending| pending.job_id != *job_id)
-        {
-            return Err(integrity(
-                "progress arrived for another Radio job while one was buffered",
-            ));
-        }
-        let pending = self
-            .pending_progress
-            .get_or_insert_with(|| PendingProgress {
-                job_id: job_id.clone(),
-                text: String::new(),
-                character_count: 0,
-                first_buffered_at: observed_at.clone(),
-                latest_digest: content_digest.clone(),
-            });
-        let remaining = MAX_TEXT_CHARACTERS.saturating_sub(pending.character_count);
-        let bounded_delta = delta.as_str().chars().take(remaining).collect::<String>();
-        pending.character_count += bounded_delta.chars().count();
-        pending.text.push_str(&bounded_delta);
-        pending.latest_digest = content_digest;
-        Ok(())
-    }
-
-    fn flush_progress(
-        &mut self,
-        observed_at: &RadioTimestamp,
-    ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
-        let Some(pending) = self.pending_progress.clone() else {
-            return Ok(Vec::new());
-        };
-        let interval_start = self
-            .last_progress_posted_at
-            .as_ref()
-            .unwrap_or(&pending.first_buffered_at);
-        if observed_at.instant()
-            < interval_start.instant()
-                + SignedDuration::from_secs(
-                    i64::try_from(PROGRESS_POST_MINIMUM_INTERVAL_SECONDS)
-                        .expect("the frozen progress interval fits i64"),
-                )
-        {
-            return Ok(Vec::new());
-        }
-        if pending.text.is_empty() {
-            self.pending_progress = None;
-            return Ok(Vec::new());
-        }
-        let job = self
-            .core
-            .job(&pending.job_id)
-            .filter(|job| matches!(job.state, JobState::Running | JobState::CancelRequested))
-            .cloned()
-            .ok_or_else(|| unknown_job("buffered progress has no active Radio job"))?;
-        let command_id = job
-            .command_id
-            .clone()
-            .ok_or_else(|| integrity("buffered progress has no driver command"))?;
-        let outbound = self.stage_job_presentation(
-            &job,
-            Some(command_id),
-            OutboundPresentation::Progress {
-                text: BoundedText::new(pending.text)?,
-            },
-            NotificationHint::None,
-            observed_at,
-            &format!("progress:{}", pending.latest_digest.as_str()),
-        )?;
-        self.pending_progress = None;
-        self.last_progress_posted_at = Some(observed_at.clone());
-        Ok(vec![outbound])
     }
 
     fn build_command(
@@ -5788,8 +5669,9 @@ mod tests {
         ));
     }
 
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: routine progress stays in Home.
     #[test]
-    fn progress_is_bounded_coalesced_and_never_retains_accepted_input() {
+    fn routine_progress_preserves_work_without_staging_conversation_replies() {
         let root = TestRoot::new();
         let keys = MemoryKeyStore::new();
         let binding = binding();
@@ -5824,6 +5706,21 @@ mod tests {
         let thread_ref = opaque("codex-thread-reference-0001");
         let target = TurnTarget::new(opaque("codex-turn-reference-00001"), 1).unwrap();
         let route = controller.driver.route.clone();
+        controller
+            .ingest(
+                action_ingress(
+                    &binding,
+                    "progress-queued",
+                    InboundAction::message(
+                        Some(BoundedText::new("continue later").unwrap()),
+                        vec![],
+                    )
+                    .unwrap(),
+                ),
+                timestamp(),
+            )
+            .unwrap();
+        let original_core = controller.core().snapshot_bytes().unwrap();
         for (sequence, text) in [(1, "working "), (2, "carefully")] {
             controller.driver.pending.push_back(
                 DriverEventEnvelope::new_thread(
@@ -5842,18 +5739,12 @@ mod tests {
             );
         }
         assert!(controller.pump(timestamp()).unwrap().is_empty());
-        let four_seconds = RadioTimestamp::new("2026-08-23T18:00:04Z").unwrap();
-        assert!(controller.pump(four_seconds).unwrap().is_empty());
-        let five_seconds = RadioTimestamp::new("2026-08-23T18:00:05Z").unwrap();
-        let first = controller.pump(five_seconds).unwrap();
-        assert!(matches!(
-            &first[..],
-            [ProviderOutboundEnvelope {
-                presentation: OutboundPresentation::Progress { text },
-                notification_hint: NotificationHint::None,
-                ..
-            }] if text.as_str() == "working carefully"
-        ));
+        assert!(
+            controller
+                .pump(RadioTimestamp::new("2026-08-23T18:01:00Z").unwrap())
+                .unwrap()
+                .is_empty()
+        );
 
         controller.driver.pending.push_back(
             DriverEventEnvelope::new_thread(
@@ -5866,31 +5757,74 @@ mod tests {
                     target: target.clone(),
                     text: BoundedText::new("next window").unwrap(),
                 },
-                RadioTimestamp::new("2026-08-23T18:00:06Z").unwrap(),
+                RadioTimestamp::new("2026-08-23T18:01:01Z").unwrap(),
             )
             .unwrap(),
         );
         assert!(
             controller
-                .pump(RadioTimestamp::new("2026-08-23T18:00:09Z").unwrap())
+                .pump_for_environment_drain(RadioTimestamp::new("2026-08-23T18:01:01Z").unwrap())
                 .unwrap()
                 .is_empty()
         );
-        let second = controller
-            .pump(RadioTimestamp::new("2026-08-23T18:00:10Z").unwrap())
-            .unwrap();
-        assert!(matches!(
-            &second[..],
-            [ProviderOutboundEnvelope {
-                presentation: OutboundPresentation::Progress { text },
-                ..
-            }] if text.as_str() == "next window"
-        ));
+        let later = RadioTimestamp::new("2026-08-23T18:02:00Z").unwrap();
+        assert!(
+            controller
+                .pump_for_environment_drain(later.clone())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(controller.core().snapshot_bytes().unwrap(), original_core);
+        assert_eq!(controller.recover_pending_outbound(&later).unwrap(), active);
+
+        controller.driver.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                command_id.clone(),
+                4,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::Progress {
+                    target: TurnTarget::new(opaque("another-active-turn"), 1).unwrap(),
+                    text: BoundedText::new("crossed progress").unwrap(),
+                },
+                later.clone(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            controller.pump(later.clone()).unwrap_err().code,
+            RadioErrorCode::StaleTurn
+        );
+        assert_eq!(controller.core().snapshot_bytes().unwrap(), original_core);
+
+        controller.driver.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                command_id.clone(),
+                5,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::InnerApprovalRequest {
+                    target: target.clone(),
+                    request_ref: opaque("progress-approval-request"),
+                    text: BoundedText::new("Review this allowed action.").unwrap(),
+                },
+                later.clone(),
+            )
+            .unwrap(),
+        );
+        let approval = controller.pump(later.clone()).unwrap();
+        assert!(matches!(&approval[..], [ProviderOutboundEnvelope {
+            presentation: OutboundPresentation::InnerApproval { text, .. },
+            notification_hint: NotificationHint::Attention,
+            ..
+        }] if text.as_str() == "Review this allowed action."));
 
         controller.driver.pending.push_back(
             DriverEventEnvelope::new_thread(
                 command_id,
-                4,
+                6,
                 &route,
                 thread_ref,
                 1,
@@ -5900,12 +5834,12 @@ mod tests {
                     text: BoundedText::new("done").unwrap(),
                     error_code: None,
                 },
-                RadioTimestamp::new("2026-08-23T18:00:11Z").unwrap(),
+                later.clone(),
             )
             .unwrap(),
         );
         let terminal = controller
-            .pump(RadioTimestamp::new("2026-08-23T18:00:11Z").unwrap())
+            .pump_for_environment_drain(later.clone())
             .unwrap();
         assert!(matches!(
             &terminal[..],
@@ -5914,6 +5848,112 @@ mod tests {
                 ..
             }] if text.as_str() == "done"
         ));
+        assert_eq!(controller.core().queued_job_ids().count(), 1);
+        let mut expected = active;
+        expected.extend(approval);
+        expected.extend(terminal);
+        let recovered = controller.recover_pending_outbound(&later).unwrap();
+        assert_eq!(recovered.len(), expected.len());
+        for envelope in expected {
+            assert!(recovered.contains(&envelope));
+        }
+    }
+
+    // TC-ACC-RADIO-003: existing durable progress keeps its delivery lifecycle.
+    #[test]
+    fn durable_progress_retains_its_record_until_a_delivery_receipt() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("state");
+        let spool_path = root.path().join("spool");
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::active(),
+        )
+        .unwrap();
+        controller.ingest(ingress(&binding), timestamp()).unwrap();
+        let active = controller.pump(timestamp()).unwrap().remove(0);
+        let receipt = |envelope: &ProviderOutboundEnvelope, state, observed_at| {
+            ProviderDeliveryReceipt::new(
+                envelope.presentation_id.clone(),
+                envelope.job_id.clone(),
+                envelope.command_id.clone(),
+                state,
+                (state == DeliveryState::Delivered).then(|| id("provider-delivered-message")),
+                observed_at,
+                (state == DeliveryState::DeliveryFailed).then_some(60),
+            )
+            .unwrap()
+        };
+        controller
+            .record_delivery(&receipt(&active, DeliveryState::Delivered, timestamp()))
+            .unwrap();
+        let job = controller.core().job(&id("job-1")).unwrap().clone();
+        let progress = controller
+            .stage_job_presentation(
+                &job,
+                job.command_id.clone(),
+                OutboundPresentation::Progress {
+                    text: BoundedText::new("Already queued progress").unwrap(),
+                },
+                NotificationHint::None,
+                &timestamp(),
+                "retained-progress",
+            )
+            .unwrap();
+        let record_path = fs::read_dir(spool_path.join("outbox"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let original_record = fs::read(&record_path).unwrap();
+        controller
+            .record_delivery(&receipt(
+                &progress,
+                DeliveryState::DeliveryFailed,
+                timestamp(),
+            ))
+            .unwrap();
+        drop(controller);
+
+        let mut restored = RadioController::restore(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::active(),
+        )
+        .unwrap();
+        let later = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        assert_eq!(
+            restored
+                .recover_pending_outbound(&later)
+                .unwrap()
+                .as_slice(),
+            std::slice::from_ref(&progress)
+        );
+        assert_eq!(
+            fs::read(&record_path).unwrap(),
+            original_record,
+            "recovery preserves encrypted content, identity, digest and expiry"
+        );
+        assert_eq!(
+            restored.core().job(&job.job_id).unwrap().state,
+            JobState::Running
+        );
+        assert_eq!(
+            restored.core().job(&job.job_id).unwrap().command_id,
+            job.command_id
+        );
+        restored
+            .record_delivery(&receipt(&progress, DeliveryState::Delivered, later))
+            .unwrap();
+        assert!(restored.core().pending_outbound().next().is_none());
+        assert!(!record_path.exists());
     }
 
     #[test]
