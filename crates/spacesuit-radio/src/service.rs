@@ -92,15 +92,31 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
 
     /// Re-post only the durable undelivered outbox after connecting.
     pub fn recover(&mut self, observed_at: RadioTimestamp) -> Result<usize, RadioError> {
+        self.recover_with_pre_delivery(observed_at, |_, _, _| Ok(()))
+    }
+
+    pub(crate) fn recover_with_pre_delivery<F>(
+        &mut self,
+        observed_at: RadioTimestamp,
+        mut before_delivery: F,
+    ) -> Result<usize, RadioError>
+    where
+        F: FnMut(
+            &RadioController<D>,
+            &mut P,
+            &[ProviderOutboundEnvelope],
+        ) -> Result<(), RadioError>,
+    {
         self.controller.reconcile_ingress(&observed_at)?;
         self.controller.recover_uncertain_forks(&observed_at)?;
         let pending = self.controller.recover_pending_outbound(&observed_at)?;
-        let mut presentations = self.deliver(pending, &observed_at)?;
+        let mut presentations =
+            self.deliver_with_pre_delivery(pending, &observed_at, &mut before_delivery)?;
         for acquisition in self
             .controller
             .recover_attachment_acquisitions(&observed_at)?
         {
-            presentations += self.acquire_one(acquisition, &observed_at)?;
+            presentations += self.acquire_one(acquisition, &observed_at, &mut before_delivery)?;
         }
         if self.controller.core().reconciliation_gap() {
             return Ok(presentations);
@@ -122,20 +138,32 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
                             let (_, immediate) =
                                 self.controller.ingest(*envelope, observed_at.clone())?;
                             self.controller.release_ingress(&job_id)?;
-                            presentations += self.deliver(immediate, &observed_at)?;
+                            presentations += self.deliver_with_pre_delivery(
+                                immediate,
+                                &observed_at,
+                                &mut before_delivery,
+                            )?;
                         }
                         ProviderHistoryItem::AttachmentIntent(intent) => {
                             let job_id = intent.job_id.clone();
                             let (_, immediate, acquire) = self
                                 .controller
                                 .persist_attachment_intent(*intent, observed_at.clone())?;
-                            presentations += self.deliver(immediate, &observed_at)?;
+                            presentations += self.deliver_with_pre_delivery(
+                                immediate,
+                                &observed_at,
+                                &mut before_delivery,
+                            )?;
                             if acquire
                                 && let Some(acquisition) = self
                                     .controller
                                     .attachment_acquisition(&job_id, &observed_at)?
                             {
-                                presentations += self.acquire_one(acquisition, &observed_at)?;
+                                presentations += self.acquire_one(
+                                    acquisition,
+                                    &observed_at,
+                                    &mut before_delivery,
+                                )?;
                             }
                         }
                     }
@@ -150,14 +178,22 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     /// Recovery for a fenced lifecycle only drains existing events and outbox.
     /// Keep orphan ingress intact so Stop cannot forget its first durable target.
     #[cfg(any(unix, test))]
-    pub(crate) fn recover_for_environment_stop(
+    pub(crate) fn recover_for_environment_stop<F>(
         &mut self,
         observed_at: RadioTimestamp,
-    ) -> Result<usize, RadioError> {
+        mut before_delivery: F,
+    ) -> Result<usize, RadioError>
+    where
+        F: FnMut(
+            &RadioController<D>,
+            &mut P,
+            &[ProviderOutboundEnvelope],
+        ) -> Result<(), RadioError>,
+    {
         self.controller
             .pump_for_environment_drain(observed_at.clone())?;
         let pending = self.controller.recover_pending_outbound(&observed_at)?;
-        self.deliver(pending, &observed_at)
+        self.deliver_with_pre_delivery(pending, &observed_at, &mut before_delivery)
     }
 
     #[cfg(any(unix, test))]
@@ -168,7 +204,11 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         before_driver_delivery: F,
     ) -> Result<RadioServiceStep, RadioError>
     where
-        F: FnOnce(&RadioController<D>, &[ProviderOutboundEnvelope]) -> Result<(), RadioError>,
+        F: FnMut(
+            &RadioController<D>,
+            &mut P,
+            &[ProviderOutboundEnvelope],
+        ) -> Result<(), RadioError>,
     {
         let drained = self
             .controller
@@ -183,7 +223,11 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         before_driver_delivery: F,
     ) -> Result<RadioServiceStep, RadioError>
     where
-        F: FnOnce(&RadioController<D>, &[ProviderOutboundEnvelope]) -> Result<(), RadioError>,
+        F: FnMut(
+            &RadioController<D>,
+            &mut P,
+            &[ProviderOutboundEnvelope],
+        ) -> Result<(), RadioError>,
     {
         let drained = self
             .controller
@@ -196,15 +240,19 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         &mut self,
         drained: Result<Vec<ProviderOutboundEnvelope>, RadioError>,
         observed_at: RadioTimestamp,
-        before_driver_delivery: F,
+        mut before_driver_delivery: F,
     ) -> Result<RadioServiceStep, RadioError>
     where
-        F: FnOnce(&RadioController<D>, &[ProviderOutboundEnvelope]) -> Result<(), RadioError>,
+        F: FnMut(
+            &RadioController<D>,
+            &mut P,
+            &[ProviderOutboundEnvelope],
+        ) -> Result<(), RadioError>,
     {
         // Every produced presentation is already durable. Include pending
         // delivery from an earlier attempt; Hub retains its existing backoff.
         let pending = self.controller.recover_pending_outbound(&observed_at)?;
-        before_driver_delivery(&self.controller, &pending)?;
+        before_driver_delivery(&self.controller, &mut self.provider, &pending)?;
         let delivered = self.deliver(pending, &observed_at);
         // A publication failure must not hide a refused or uncertain Stop.
         drained?;
@@ -220,16 +268,20 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
     /// The 250 ms provider poll bound keeps terminal results moving even when
     /// no new Slack message arrives.
     pub fn step(&mut self, observed_at: RadioTimestamp) -> Result<RadioServiceStep, RadioError> {
-        self.step_with_pre_delivery(observed_at, |_, _| Ok(()))
+        self.step_with_pre_delivery(observed_at, |_, _, _| Ok(()))
     }
 
     pub(crate) fn step_with_pre_delivery<F>(
         &mut self,
         observed_at: RadioTimestamp,
-        before_driver_delivery: F,
+        mut before_delivery: F,
     ) -> Result<RadioServiceStep, RadioError>
     where
-        F: FnOnce(&RadioController<D>, &[ProviderOutboundEnvelope]) -> Result<(), RadioError>,
+        F: FnMut(
+            &RadioController<D>,
+            &mut P,
+            &[ProviderOutboundEnvelope],
+        ) -> Result<(), RadioError>,
     {
         let binding = self.controller.core().binding().clone();
         let mut presentations = 0;
@@ -253,7 +305,8 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
                     self.controller.advance_history_watermark(watermark)?;
                 }
                 self.controller.release_ingress(&job_id)?;
-                presentations += self.deliver(immediate, &observed_at)?;
+                presentations +=
+                    self.deliver_with_pre_delivery(immediate, &observed_at, &mut before_delivery)?;
             }
             ProviderPoll::AttachmentIntent(intent) => {
                 let watermark = ProviderWatermark::new(
@@ -269,13 +322,15 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
                 // potentially large HTTPS transfer begins.
                 self.provider.acknowledge(&delivery_id)?;
                 self.controller.advance_history_watermark(watermark)?;
-                presentations += self.deliver(immediate, &observed_at)?;
+                presentations +=
+                    self.deliver_with_pre_delivery(immediate, &observed_at, &mut before_delivery)?;
                 if acquire
                     && let Some(acquisition) = self
                         .controller
                         .attachment_acquisition(&job_id, &observed_at)?
                 {
-                    presentations += self.acquire_one(acquisition, &observed_at)?;
+                    presentations +=
+                        self.acquire_one(acquisition, &observed_at, &mut before_delivery)?;
                 }
             }
             ProviderPoll::PermanentlyRejected(delivery_id) => {
@@ -285,8 +340,8 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
             ProviderPoll::Idle => {}
         }
         let driver_output = self.controller.pump(observed_at.clone())?;
-        before_driver_delivery(&self.controller, &driver_output)?;
-        presentations += self.deliver(driver_output, &observed_at)?;
+        presentations +=
+            self.deliver_with_pre_delivery(driver_output, &observed_at, &mut before_delivery)?;
         if presentations == 0 {
             Ok(RadioServiceStep::Idle)
         } else {
@@ -339,6 +394,23 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         self.controller.panic()
     }
 
+    fn deliver_with_pre_delivery<F>(
+        &mut self,
+        envelopes: Vec<ProviderOutboundEnvelope>,
+        observed_at: &RadioTimestamp,
+        before_delivery: &mut F,
+    ) -> Result<usize, RadioError>
+    where
+        F: FnMut(
+            &RadioController<D>,
+            &mut P,
+            &[ProviderOutboundEnvelope],
+        ) -> Result<(), RadioError>,
+    {
+        before_delivery(&self.controller, &mut self.provider, &envelopes)?;
+        self.deliver(envelopes, observed_at)
+    }
+
     fn deliver(
         &mut self,
         envelopes: Vec<ProviderOutboundEnvelope>,
@@ -355,11 +427,19 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         Ok(count)
     }
 
-    fn acquire_one(
+    fn acquire_one<F>(
         &mut self,
         acquisition: AttachmentAcquisition,
         observed_at: &RadioTimestamp,
-    ) -> Result<usize, RadioError> {
+        before_delivery: &mut F,
+    ) -> Result<usize, RadioError>
+    where
+        F: FnMut(
+            &RadioController<D>,
+            &mut P,
+            &[ProviderOutboundEnvelope],
+        ) -> Result<(), RadioError>,
+    {
         match self.provider.acquire_attachments(&acquisition) {
             Ok(acquired) => {
                 let outbound = self.controller.complete_attachment_acquisition(
@@ -367,7 +447,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
                     acquired,
                     observed_at,
                 )?;
-                self.deliver(outbound, observed_at)
+                self.deliver_with_pre_delivery(outbound, observed_at, before_delivery)
             }
             Err(error) if error.retryable => Err(error),
             Err(error) => {
@@ -376,7 +456,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
                     &error,
                     observed_at,
                 )?;
-                self.deliver(outbound, observed_at)
+                self.deliver_with_pre_delivery(outbound, observed_at, before_delivery)
             }
         }
     }
@@ -478,7 +558,9 @@ mod tests {
         acknowledged: Vec<RadioId>,
         presented: Vec<RadioId>,
         attachment_bytes: Option<Vec<u8>>,
+        attachment_error: Option<RadioError>,
         presentation_error: Option<RadioError>,
+        prepared_presentations: Option<VecDeque<RadioId>>,
         events: Vec<&'static str>,
     }
 
@@ -517,6 +599,9 @@ mod tests {
         ) -> Result<Vec<AcquiredAttachment>, RadioError> {
             assert!(self.events.contains(&"acknowledge"));
             self.events.push("acquire");
+            if let Some(error) = self.attachment_error.take() {
+                return Err(error);
+            }
             let bytes = self.attachment_bytes.as_ref().unwrap();
             acquisition
                 .destinations
@@ -556,6 +641,9 @@ mod tests {
             _artifacts: &[crate::ResultArtifactSource],
             observed_at: RadioTimestamp,
         ) -> Result<ProviderDeliveryReceipt, RadioError> {
+            if let Some(prepared) = &mut self.prepared_presentations {
+                assert_eq!(prepared.pop_front(), Some(envelope.presentation_id.clone()));
+            }
             if let Some(error) = self.presentation_error.take() {
                 return Err(error);
             }
@@ -571,6 +659,29 @@ mod tests {
                 None,
             )
         }
+    }
+
+    fn prepare_presentations<D: CodexDriverPort>(
+        controller: &RadioController<D>,
+        provider: &mut FakeProvider,
+        outbound: &[ProviderOutboundEnvelope],
+    ) -> Result<(), RadioError> {
+        for envelope in outbound {
+            let pending = controller
+                .core()
+                .pending_outbound_by_id(&envelope.presentation_id)
+                .expect("publication is already durable before preparation");
+            assert_eq!(pending.job_id, envelope.job_id);
+            assert_eq!(pending.command_id, envelope.command_id);
+        }
+        provider.prepared_presentations = Some(
+            outbound
+                .iter()
+                .map(|envelope| envelope.presentation_id.clone())
+                .collect(),
+        );
+        provider.events.push("prepare");
+        Ok(())
     }
 
     struct AttachmentDriver;
@@ -894,15 +1005,20 @@ mod tests {
         };
         let mut service = RadioService::new(controller, provider);
         assert_eq!(
-            service.recover_for_environment_stop(timestamp()).unwrap(),
+            service
+                .recover_for_environment_stop(timestamp(), prepare_presentations)
+                .unwrap(),
             0
         );
         assert_eq!(
             service
-                .step_for_environment_drain_with_pre_delivery(timestamp(), |_, output| {
-                    assert!(output.is_empty());
-                    Ok(())
-                })
+                .step_for_environment_drain_with_pre_delivery(
+                    timestamp(),
+                    |controller, provider, output| {
+                        assert!(output.is_empty());
+                        prepare_presentations(controller, provider, output)
+                    }
+                )
                 .unwrap(),
             RadioServiceStep::Idle
         );
@@ -911,11 +1027,11 @@ mod tests {
             .step_for_environment_stop_with_pre_delivery(
                 &id("lifecycle-stop-service"),
                 timestamp(),
-                |controller, output| {
+                |controller, provider, output| {
                     synchronized = true;
                     assert!(controller.core().active_turn().is_some());
                     assert!(!output.is_empty());
-                    Ok(())
+                    prepare_presentations(controller, provider, output)
                 },
             )
             .unwrap_err();
@@ -931,7 +1047,9 @@ mod tests {
                 .is_some()
         );
         assert_eq!(
-            service.recover_for_environment_stop(timestamp()).unwrap(),
+            service
+                .recover_for_environment_stop(timestamp(), prepare_presentations)
+                .unwrap(),
             1
         );
         assert_eq!(service.provider.presented.len(), 1);
@@ -980,7 +1098,10 @@ mod tests {
         let mut service = RadioService::new(controller, provider);
 
         let error = service
-            .step_with_pre_delivery(timestamp(), |_controller, output| {
+            .step_with_pre_delivery(timestamp(), |_controller, _provider, output| {
+                if output.is_empty() {
+                    return Ok(());
+                }
                 assert_eq!(output.len(), 1);
                 Err(RadioError::new(
                     RadioErrorCode::Storage,
@@ -994,6 +1115,180 @@ mod tests {
         assert_eq!(provider.acknowledged, [id("delivery-status")]);
         assert!(provider.presented.is_empty());
         assert_eq!(controller.core().pending_outbound().count(), 1);
+    }
+
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: every publication batch
+    // refreshes current descriptive context after durable admission.
+    #[test]
+    fn pre_delivery_refreshes_pending_history_and_live_immediate_batches() {
+        for (source, expected_batches) in [("pending", 1), ("history", 3), ("live", 4)] {
+            let root = TestRoot::new();
+            let binding = binding();
+            let mut core = RadioCore::new(binding.clone());
+            core.set_current_plan_fingerprint(Digest::of_text("changed-plan"));
+            let mut controller = RadioController::create(
+                core,
+                RadioStateStore::open(root.path().join("state")).unwrap(),
+                EncryptedSpool::open(
+                    root.path().join("spool"),
+                    &MemoryKeyStore(Mutex::new(None)),
+                    true,
+                )
+                .unwrap(),
+                root.path().join("staging"),
+                NoopDriver,
+            )
+            .unwrap();
+            let message = message(&binding, "plan-drift", timestamp().as_str());
+            let attachment = attachment_intent(&binding, b"bounded bytes");
+            let mut provider = FakeProvider {
+                prepared_presentations: Some(VecDeque::new()),
+                ..FakeProvider::default()
+            };
+            match source {
+                "pending" => {
+                    assert_eq!(controller.ingest(message, timestamp()).unwrap().1.len(), 1);
+                    let (_, pending, acquire) = controller
+                        .persist_attachment_intent(attachment, timestamp())
+                        .unwrap();
+                    assert_eq!(pending.len(), 1);
+                    assert!(!acquire);
+                }
+                "history" => provider
+                    .reconciliations
+                    .push_back(ProviderReconciliation::Complete {
+                        items: vec![
+                            ProviderHistoryItem::Delivery(Box::new(message)),
+                            ProviderHistoryItem::AttachmentIntent(Box::new(attachment)),
+                        ],
+                        watermark: None,
+                    }),
+                "live" => provider.polls.extend([
+                    ProviderPoll::Delivery(Box::new(message)),
+                    ProviderPoll::AttachmentIntent(Box::new(attachment)),
+                ]),
+                _ => unreachable!(),
+            }
+            let mut service = RadioService::new(controller, provider);
+            if source == "live" {
+                for _ in 0..2 {
+                    assert_eq!(
+                        service
+                            .step_with_pre_delivery(timestamp(), prepare_presentations)
+                            .unwrap(),
+                        RadioServiceStep::Activity { presentations: 1 },
+                    );
+                }
+            } else {
+                assert_eq!(
+                    service
+                        .recover_with_pre_delivery(timestamp(), prepare_presentations)
+                        .unwrap(),
+                    2,
+                );
+            }
+            let (controller, provider) = service.into_parts();
+            assert_eq!(provider.presented.len(), 2);
+            assert_eq!(
+                provider
+                    .events
+                    .iter()
+                    .filter(|event| **event == "prepare")
+                    .count(),
+                expected_batches
+            );
+            assert!(provider.prepared_presentations.unwrap().is_empty());
+            assert!(!provider.events.contains(&"acquire"));
+            assert_eq!(controller.core().pending_outbound().count(), 0);
+            assert!(controller.core().queued_job_ids().next().is_none());
+        }
+    }
+
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: failed pre-dispatch
+    // acquisition publishes its current bound rejection through the same hook.
+    #[test]
+    fn pre_delivery_refreshes_attachment_rejection_after_live_or_recovered_intent() {
+        for recovering in [false, true] {
+            let root = TestRoot::new();
+            let binding = binding();
+            let mut controller = RadioController::create(
+                RadioCore::new(binding.clone()),
+                RadioStateStore::open(root.path().join("state")).unwrap(),
+                EncryptedSpool::open(
+                    root.path().join("spool"),
+                    &MemoryKeyStore(Mutex::new(None)),
+                    true,
+                )
+                .unwrap(),
+                root.path().join("staging"),
+                AttachmentDriver,
+            )
+            .unwrap();
+            let intent = attachment_intent(&binding, b"bounded bytes");
+            let mut provider = FakeProvider {
+                attachment_error: Some(RadioError::new(
+                    RadioErrorCode::ProviderAttachment,
+                    false,
+                    "provider rejected attachment acquisition",
+                )),
+                prepared_presentations: Some(VecDeque::new()),
+                ..FakeProvider::default()
+            };
+            if recovering {
+                assert!(
+                    controller
+                        .persist_attachment_intent(intent, timestamp())
+                        .unwrap()
+                        .2
+                );
+                provider.events.push("acknowledge");
+            } else {
+                provider
+                    .polls
+                    .push_back(ProviderPoll::AttachmentIntent(Box::new(intent)));
+            }
+            let mut service = RadioService::new(controller, provider);
+            let mut saw_rejection = false;
+            let mut before_delivery =
+                |controller: &RadioController<AttachmentDriver>,
+                 provider: &mut FakeProvider,
+                 outbound: &[ProviderOutboundEnvelope]| {
+                    for envelope in outbound {
+                        assert!(matches!(
+                            envelope.presentation,
+                            crate::OutboundPresentation::Rejection { .. }
+                        ));
+                        assert_eq!(envelope.job_id, id("job-attachment"));
+                        assert!(envelope.command_id.is_none());
+                        saw_rejection = true;
+                    }
+                    prepare_presentations(controller, provider, outbound)
+                };
+            if recovering {
+                assert_eq!(
+                    service
+                        .recover_with_pre_delivery(timestamp(), &mut before_delivery)
+                        .unwrap(),
+                    1
+                );
+            } else {
+                assert_eq!(
+                    service
+                        .step_with_pre_delivery(timestamp(), &mut before_delivery)
+                        .unwrap(),
+                    RadioServiceStep::Activity { presentations: 1 },
+                );
+            }
+            assert!(saw_rejection);
+            let (controller, provider) = service.into_parts();
+            assert_eq!(provider.presented.len(), 1);
+            assert!(provider.prepared_presentations.unwrap().is_empty());
+            assert_eq!(
+                controller.core().job(&id("job-attachment")).unwrap().state,
+                JobState::Failed
+            );
+            assert_eq!(controller.core().pending_outbound().count(), 0);
+        }
     }
 
     #[test]
@@ -1060,7 +1355,9 @@ mod tests {
         let mut service = RadioService::new(controller, provider);
 
         assert_eq!(
-            service.step(timestamp()).unwrap(),
+            service
+                .step_with_pre_delivery(timestamp(), prepare_presentations)
+                .unwrap(),
             RadioServiceStep::Activity { presentations: 1 }
         );
         let (controller, provider) = service.into_parts();
@@ -1126,9 +1423,25 @@ mod tests {
         provider.events.push("acknowledge");
         let mut service = RadioService::new(controller, provider);
 
-        assert_eq!(service.recover(timestamp()).unwrap(), 0);
         assert_eq!(
-            service.step(timestamp()).unwrap(),
+            service
+                .recover_with_pre_delivery(timestamp(), prepare_presentations)
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            service
+                .provider
+                .events
+                .iter()
+                .filter(|event| **event == "prepare")
+                .count(),
+            2
+        );
+        assert_eq!(
+            service
+                .step_with_pre_delivery(timestamp(), prepare_presentations)
+                .unwrap(),
             RadioServiceStep::Activity { presentations: 1 }
         );
         let (controller, provider) = service.into_parts();

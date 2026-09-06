@@ -744,7 +744,7 @@ impl SlackTransport {
         envelope: &ProviderOutboundEnvelope,
         artifacts: &[ResultArtifactSource],
     ) -> Result<RadioId, RadioError> {
-        self.post_presentation_with_owner_notification(envelope, artifacts, None)
+        self.post_presentation_with_owner_notification(envelope, artifacts, None, None)
     }
 
     pub(crate) fn post_presentation_with_owner_notification(
@@ -752,10 +752,14 @@ impl SlackTransport {
         envelope: &ProviderOutboundEnvelope,
         artifacts: &[ResultArtifactSource],
         notification_owner: Option<&RadioId>,
+        notification_context: Option<(&str, &str)>,
     ) -> Result<RadioId, RadioError> {
         validate_result_artifact_set(envelope, artifacts)?;
-        let requests =
-            render_message_requests_with_owner_notification(envelope, notification_owner)?;
+        let requests = render_message_requests_with_owner_notification(
+            envelope,
+            notification_owner,
+            notification_context,
+        )?;
         if !artifacts.is_empty() {
             let request = requests
                 .first()
@@ -2624,7 +2628,7 @@ impl SlackConnection {
         artifacts: &[ResultArtifactSource],
         observed_at: RadioTimestamp,
     ) -> Result<crate::ProviderDeliveryReceipt, RadioError> {
-        self.present_with_owner_notification(envelope, artifacts, observed_at, None)
+        self.present_with_owner_notification(envelope, artifacts, observed_at, None, None)
     }
 
     pub(crate) fn present_with_owner_notification(
@@ -2633,11 +2637,13 @@ impl SlackConnection {
         artifacts: &[ResultArtifactSource],
         observed_at: RadioTimestamp,
         notification_owner: Option<&RadioId>,
+        notification_context: Option<(&str, &str)>,
     ) -> Result<crate::ProviderDeliveryReceipt, RadioError> {
         let provider_message_id = self.transport.post_presentation_with_owner_notification(
             envelope,
             artifacts,
             notification_owner,
+            notification_context,
         )?;
         crate::ProviderDeliveryReceipt::new(
             envelope.presentation_id.clone(),
@@ -4705,12 +4711,13 @@ enum ControllerBlocks<'a> {
 
 #[cfg(test)]
 fn render_message_requests(envelope: &ProviderOutboundEnvelope) -> Result<Vec<Value>, RadioError> {
-    render_message_requests_with_owner_notification(envelope, None)
+    render_message_requests_with_owner_notification(envelope, None, None)
 }
 
 fn render_message_requests_with_owner_notification(
     envelope: &ProviderOutboundEnvelope,
     notification_owner: Option<&RadioId>,
+    notification_context: Option<(&str, &str)>,
 ) -> Result<Vec<Value>, RadioError> {
     let question_preview;
     let (text, notification_hint, interaction) = match &envelope.presentation {
@@ -4827,7 +4834,66 @@ fn render_message_requests_with_owner_notification(
         }
         requests.push(request);
     }
+    if let (Some(request), Some(context)) = (requests.first_mut(), notification_context) {
+        add_notification_context(request, envelope, notification_prefix.as_deref(), context);
+    }
     Ok(requests)
+}
+
+fn add_notification_context(
+    request: &mut Value,
+    envelope: &ProviderOutboundEnvelope,
+    notification_prefix: Option<&str>,
+    (project, task): (&str, &str),
+) {
+    let reason = match &envelope.presentation {
+        OutboundPresentation::RequestUserInput { .. } => "Answer needed",
+        OutboundPresentation::InnerApproval { .. } => "Review needed",
+        OutboundPresentation::Final { .. } => "Reply ready",
+        OutboundPresentation::Failure { .. } => "Task failed",
+        OutboundPresentation::Rejection { .. } => "Request rejected",
+        OutboundPresentation::Status { .. }
+            if envelope.notification_hint == NotificationHint::Attention =>
+        {
+            "Needs attention"
+        }
+        _ => return,
+    };
+    if project.chars().count() > 80 || task.chars().count() > 96 {
+        return;
+    }
+    let context = format!("Project: {project} · Task: {task} · {reason}");
+    if context.chars().count() + 1 > 240 {
+        return;
+    }
+    let escaped_context = format!("{}\n", escape_slack_text(&context));
+    let context_characters = escaped_context.chars().count();
+    let Some(text) = request.get("text").and_then(Value::as_str) else {
+        return;
+    };
+    // Source chunks and identities are already fixed. Optional context must
+    // never make an otherwise unchanged delivery fail or truncate at Slack.
+    if context_characters > 1_000
+        || text.chars().count() + context_characters > 40_000
+        || notification_prefix.is_some_and(|prefix| !text.starts_with(prefix))
+        || request
+            .get("blocks")
+            .is_some_and(|blocks| blocks.as_array().is_none_or(|blocks| blocks.len() >= 50))
+    {
+        return;
+    }
+    if let Some(Value::String(text)) = request.get_mut("text") {
+        text.insert_str(notification_prefix.map_or(0, str::len), &escaped_context);
+    }
+    if let Some(blocks) = request.get_mut("blocks").and_then(Value::as_array_mut) {
+        blocks.insert(
+            0,
+            json!({
+                "type": "context",
+                "elements": [{"type": "plain_text", "text": context, "emoji": false}]
+            }),
+        );
+    }
 }
 
 fn approval_blocks(text: &str, correlation: &OpaqueRef) -> Value {
@@ -7470,7 +7536,7 @@ mod tests {
         .unwrap();
         let owner = id("UOWNER");
         let requests =
-            render_message_requests_with_owner_notification(&envelope, Some(&owner)).unwrap();
+            render_message_requests_with_owner_notification(&envelope, Some(&owner), None).unwrap();
         assert_eq!(requests.len(), 1);
         let text = requests[0]["text"].as_str().unwrap();
         assert_eq!(text.matches("<@UOWNER>").count(), 1);
@@ -7510,6 +7576,436 @@ mod tests {
         .unwrap()
     }
 
+    fn notification_context_envelope(
+        presentation: OutboundPresentation,
+        hint: NotificationHint,
+    ) -> ProviderOutboundEnvelope {
+        let binding = binding();
+        let command_id = presentation
+            .requires_command_id()
+            .then(|| id("command-context"));
+        ProviderOutboundEnvelope::new(
+            id("presentation-context"),
+            id("job-context"),
+            command_id,
+            id("correlation-context"),
+            ProviderConversation::private(
+                binding.provider,
+                binding.conversation_id,
+                binding.provider_thread_id,
+            ),
+            presentation,
+            hint,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: current labels cannot reclassify source.
+    fn notification_context_preserves_original_reason_controls_and_recovered_envelope() {
+        let text = BoundedText::new("Original <@UOWNER> @here & *body*.").unwrap();
+        let correlation = OpaqueRef::new("signed-original-control-1234567890").unwrap();
+        let question = ProviderInteractiveQuestion::new(
+            id("original-question"),
+            text.clone(),
+            ProviderQuestionResponseMode::FreeText,
+            None,
+        )
+        .unwrap();
+        let presentations = [
+            (
+                OutboundPresentation::Final {
+                    text: text.clone(),
+                    attachments: None,
+                },
+                NotificationHint::Normal,
+                Some("Reply ready"),
+            ),
+            (
+                OutboundPresentation::Failure { text: text.clone() },
+                NotificationHint::Attention,
+                Some("Task failed"),
+            ),
+            (
+                OutboundPresentation::Rejection { text: text.clone() },
+                NotificationHint::Attention,
+                Some("Request rejected"),
+            ),
+            (
+                OutboundPresentation::Status { text: text.clone() },
+                NotificationHint::Attention,
+                Some("Needs attention"),
+            ),
+            (
+                OutboundPresentation::InnerApproval {
+                    text: text.clone(),
+                    interaction_correlation_ref: correlation.clone(),
+                },
+                NotificationHint::Attention,
+                Some("Review needed"),
+            ),
+            (
+                OutboundPresentation::RequestUserInput {
+                    interaction_correlation_ref: correlation.clone(),
+                    questions: vec![question],
+                },
+                NotificationHint::Attention,
+                Some("Answer needed"),
+            ),
+            (
+                OutboundPresentation::Status { text: text.clone() },
+                NotificationHint::Normal,
+                None,
+            ),
+            (
+                OutboundPresentation::Receipt { text: text.clone() },
+                NotificationHint::None,
+                None,
+            ),
+            (
+                OutboundPresentation::Progress { text: text.clone() },
+                NotificationHint::Normal,
+                None,
+            ),
+            (
+                OutboundPresentation::ActiveTurn {
+                    text: text.clone(),
+                    steer_interaction_correlation_ref: correlation.clone(),
+                    interrupt_interaction_correlation_ref: correlation,
+                },
+                NotificationHint::None,
+                None,
+            ),
+            (
+                OutboundPresentation::ModelCatalog {
+                    text,
+                    models: vec![ProviderModelOption {
+                        model_id: id("context-model"),
+                        display_name: BoundedText::new("Context model").unwrap(),
+                        efforts: vec![id("medium")],
+                        default_effort: None,
+                        service_tiers: Vec::new(),
+                        default_service_tier: None,
+                        is_default: true,
+                    }],
+                    selected_model_id: None,
+                },
+                NotificationHint::None,
+                None,
+            ),
+        ];
+        let owner = id("UOWNER");
+        for (presentation, hint, reason) in presentations {
+            let envelope = notification_context_envelope(presentation, hint);
+            let durable_bytes = serde_json::to_vec(&envelope).unwrap();
+            let recovered = ProviderOutboundEnvelope::from_json(
+                &serde_json::from_slice(&durable_bytes).unwrap(),
+            )
+            .unwrap();
+            for notification_owner in [None, Some(&owner)] {
+                let original = render_message_requests_with_owner_notification(
+                    &envelope,
+                    notification_owner,
+                    None,
+                )
+                .unwrap();
+                for labels in [
+                    ("Current project", "Current objective"),
+                    ("Renamed project", "Renamed task"),
+                ] {
+                    let mut requests = render_message_requests_with_owner_notification(
+                        &envelope,
+                        notification_owner,
+                        Some(labels),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        requests,
+                        render_message_requests_with_owner_notification(
+                            &recovered,
+                            notification_owner,
+                            Some(labels),
+                        )
+                        .unwrap()
+                    );
+                    if let Some(reason) = reason {
+                        let prefix = notification_owner.map_or("", |_| "<@UOWNER> ");
+                        let context =
+                            format!("Project: {} · Task: {} · {reason}", labels.0, labels.1);
+                        let wire = requests[0]["text"].as_str().unwrap();
+                        let body = original[0]["text"]
+                            .as_str()
+                            .unwrap()
+                            .strip_prefix(prefix)
+                            .unwrap();
+                        assert_eq!(wire, format!("{prefix}{context}\n{body}"));
+                        assert_eq!(
+                            wire.matches("<@UOWNER>").count(),
+                            usize::from(notification_owner.is_some())
+                        );
+                        if let Some(blocks) = requests[0]
+                            .get_mut("blocks")
+                            .and_then(serde_json::Value::as_array_mut)
+                        {
+                            let context_block = blocks.remove(0);
+                            assert_eq!(context_block["type"], "context");
+                            assert_eq!(context_block["elements"][0]["type"], "plain_text");
+                            assert_eq!(context_block["elements"][0]["text"], context);
+                            assert_eq!(context_block["elements"][0]["emoji"], false);
+                        }
+                        requests[0]["text"] = original[0]["text"].clone();
+                    }
+                    // This exact comparison includes every action value, chunk ID,
+                    // route, metadata field and pre-existing block, not just text.
+                    assert_eq!(requests, original);
+                }
+            }
+            assert_eq!(recovered.content_digest, envelope.content_digest);
+            assert_eq!(serde_json::to_vec(&envelope).unwrap(), durable_bytes);
+            assert_eq!(serde_json::to_vec(&recovered).unwrap(), durable_bytes);
+        }
+    }
+
+    #[test]
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: decorate after partitioning source.
+    fn notification_context_keeps_source_chunks_and_last_chunk_controls_exact() {
+        let envelope = notification_context_envelope(
+            OutboundPresentation::InnerApproval {
+                text: BoundedText::new("界".repeat(40_000)).unwrap(),
+                interaction_correlation_ref: OpaqueRef::new("signed-long-approval-1234567890")
+                    .unwrap(),
+            },
+            NotificationHint::Attention,
+        );
+        let owner = id("UOWNER");
+        let original =
+            render_message_requests_with_owner_notification(&envelope, Some(&owner), None).unwrap();
+        let mut requests = render_message_requests_with_owner_notification(
+            &envelope,
+            Some(&owner),
+            Some(("Project", "Task")),
+        )
+        .unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].get("blocks").is_none());
+        assert!(requests[1].get("blocks").is_some());
+        assert_eq!(requests[1], original[1]);
+        let body = original[0]["text"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("<@UOWNER> ")
+            .unwrap();
+        assert_eq!(
+            requests[0]["text"],
+            format!("<@UOWNER> Project: Project · Task: Task · Review needed\n{body}")
+        );
+        requests[0]["text"] = original[0]["text"].clone();
+        assert_eq!(requests, original);
+    }
+
+    #[test]
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: labels remain bounded inert description.
+    fn notification_context_bounds_unicode_and_escapes_labels_once() {
+        let envelope = question_preview_envelope(vec![
+            ProviderInteractiveQuestion::new(
+                id("context-question"),
+                BoundedText::new("Original <@UOWNER> & question?").unwrap(),
+                ProviderQuestionResponseMode::FreeText,
+                None,
+            )
+            .unwrap(),
+        ]);
+        let owner = id("UOWNER");
+        for (project, task) in [
+            (
+                format!("{}…", "界".repeat(79)),
+                format!("{}…", "🦀".repeat(95)),
+            ),
+            ("&".repeat(80), "&".repeat(96)),
+            (
+                "<@UOWNER> @here & < > *project*".to_owned(),
+                "<!channel> @everyone `task`".to_owned(),
+            ),
+        ] {
+            let original =
+                render_message_requests_with_owner_notification(&envelope, Some(&owner), None)
+                    .unwrap();
+            let requests = render_message_requests_with_owner_notification(
+                &envelope,
+                Some(&owner),
+                Some((&project, &task)),
+            )
+            .unwrap();
+            let raw = requests[0]["blocks"][0]["elements"][0]["text"]
+                .as_str()
+                .unwrap();
+            assert_eq!(
+                raw,
+                format!("Project: {project} · Task: {task} · Answer needed")
+            );
+            assert!(raw.chars().count() < 240);
+            let escaped = crate::escape_slack_text(raw);
+            assert!(escaped.chars().count() < 1_000);
+            let wire = requests[0]["text"].as_str().unwrap();
+            let body = original[0]["text"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("<@UOWNER> ")
+                .unwrap();
+            assert_eq!(wire, format!("<@UOWNER> {escaped}\n{body}"));
+            assert_eq!(wire.matches("<@UOWNER>").count(), 1);
+            assert!(!wire.contains("<!channel>"));
+            assert!(!wire.contains("@here"));
+            assert!(!wire.contains("@everyone"));
+            assert!(!wire.contains("&amp;lt;"));
+            assert_eq!(requests[0]["blocks"][1], original[0]["blocks"][0]);
+            assert_eq!(requests[0]["blocks"][2], original[0]["blocks"][1]);
+        }
+    }
+
+    #[test]
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: overflow leaves context qualification unmet.
+    fn notification_context_overflow_preserves_the_existing_delivery() {
+        let owner = id("UOWNER");
+        let context = "Project: Project · Task: Task · Task failed\n";
+        for baseline_count in [
+            40_000 - context.chars().count(),
+            40_001 - context.chars().count(),
+            40_000,
+            40_001,
+        ] {
+            // Escaping, rather than raw source size, brings this single chunk
+            // to the exact native boundary (and one scalar beyond it).
+            let body = format!(
+                "{}{}",
+                "&".repeat(300),
+                "x".repeat(baseline_count - "<@UOWNER> ".len() - 1_500)
+            );
+            let envelope = notification_context_envelope(
+                OutboundPresentation::Failure {
+                    text: BoundedText::new(body).unwrap(),
+                },
+                NotificationHint::Attention,
+            );
+            let original =
+                render_message_requests_with_owner_notification(&envelope, Some(&owner), None)
+                    .unwrap();
+            let mut requests = render_message_requests_with_owner_notification(
+                &envelope,
+                Some(&owner),
+                Some(("Project", "Task")),
+            )
+            .unwrap();
+            assert_eq!(original.len(), 1);
+            assert_eq!(
+                original[0]["text"].as_str().unwrap().chars().count(),
+                baseline_count
+            );
+            if baseline_count + context.chars().count() <= 40_000 {
+                assert_eq!(
+                    requests[0]["text"].as_str().unwrap().chars().count(),
+                    40_000
+                );
+                assert!(
+                    requests[0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with(&format!("<@UOWNER> {context}"))
+                );
+                requests[0]["text"] = original[0]["text"].clone();
+            }
+            assert_eq!(requests, original);
+        }
+        let envelope = notification_context_envelope(
+            OutboundPresentation::InnerApproval {
+                text: BoundedText::new("Original approval").unwrap(),
+                interaction_correlation_ref: OpaqueRef::new("signed-bounded-approval-1234567890")
+                    .unwrap(),
+            },
+            NotificationHint::Attention,
+        );
+        let original =
+            render_message_requests_with_owner_notification(&envelope, Some(&owner), None).unwrap();
+        for (project, task) in [
+            ("界".repeat(81), "Task".to_owned()),
+            ("Project".to_owned(), "🦀".repeat(97)),
+        ] {
+            assert_eq!(
+                render_message_requests_with_owner_notification(
+                    &envelope,
+                    Some(&owner),
+                    Some((&project, &task)),
+                )
+                .unwrap(),
+                original
+            );
+        }
+        for block_count in [49, 50] {
+            let mut request = original[0].clone();
+            let blocks = request["blocks"].as_array_mut().unwrap();
+            blocks.resize(block_count, json!({
+                "type": "context",
+                "elements": [{"type": "plain_text", "text": "Existing native context", "emoji": false}]
+            }));
+            let bounded_request = request.clone();
+            super::add_notification_context(
+                &mut request,
+                &envelope,
+                Some("<@UOWNER> "),
+                ("Project", "Task"),
+            );
+            if block_count == 49 {
+                let blocks = request["blocks"].as_array_mut().unwrap();
+                assert_eq!(blocks.len(), 50);
+                blocks.remove(0);
+                request["text"] = bounded_request["text"].clone();
+            }
+            assert_eq!(request, bounded_request);
+        }
+    }
+
+    #[test]
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: the artifact render stays singular.
+    fn artifact_notification_context_preserves_singular_render_and_descriptor() {
+        let descriptor = crate::OutboundAttachment::new(
+            id("context-result"),
+            OpaqueRef::new("opaque-context-result-1234567890").unwrap(),
+            Digest::of_text("synthetic result"),
+            16,
+            "result.txt",
+        )
+        .unwrap();
+        let envelope = notification_context_envelope(
+            OutboundPresentation::Final {
+                text: BoundedText::new("Result available & complete.").unwrap(),
+                attachments: Some(vec![descriptor]),
+            },
+            NotificationHint::Normal,
+        );
+        let durable_bytes = serde_json::to_vec(&envelope).unwrap();
+        let owner = id("UOWNER");
+        let original =
+            render_message_requests_with_owner_notification(&envelope, Some(&owner), None).unwrap();
+        let mut requests = render_message_requests_with_owner_notification(
+            &envelope,
+            Some(&owner),
+            Some(("Project", "Task")),
+        )
+        .unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].get("blocks").is_none());
+        // post_presentation borrows this exact first text for the existing
+        // files.completeUploadExternal initial_comment; this is render proof,
+        // not a claim that an actual file upload or mobile push was observed.
+        assert_eq!(
+            requests[0]["text"],
+            "<@UOWNER> Project: Project · Task: Task · Reply ready\nResult available &amp; complete."
+        );
+        requests[0]["text"] = original[0]["text"].clone();
+        assert_eq!(requests, original);
+        assert_eq!(serde_json::to_vec(&envelope).unwrap(), durable_bytes);
+    }
+
     #[test]
     // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: preserve question reasons and identity.
     fn question_preview_shows_the_reason_and_preserves_one_durable_message() {
@@ -7547,15 +8043,19 @@ mod tests {
             )
             .unwrap();
             for notification_owner in [None, Some(&owner)] {
-                let requests =
-                    render_message_requests_with_owner_notification(&envelope, notification_owner)
-                        .unwrap();
+                let requests = render_message_requests_with_owner_notification(
+                    &envelope,
+                    notification_owner,
+                    None,
+                )
+                .unwrap();
                 assert_eq!(requests.len(), 1);
                 assert_eq!(
                     requests,
                     render_message_requests_with_owner_notification(
                         &recovered,
                         notification_owner,
+                        None,
                     )
                     .unwrap(),
                 );
@@ -7620,9 +8120,12 @@ mod tests {
             let envelope = question_preview_envelope(vec![question.clone()]);
             let full_preview = format!("Your answer needed: {question_text}");
             for notification_owner in [None, Some(&owner)] {
-                let requests =
-                    render_message_requests_with_owner_notification(&envelope, notification_owner)
-                        .unwrap();
+                let requests = render_message_requests_with_owner_notification(
+                    &envelope,
+                    notification_owner,
+                    None,
+                )
+                .unwrap();
                 assert_eq!(requests.len(), 1);
                 let request = &requests[0];
                 let preview = request["blocks"][0]["text"]["text"].as_str().unwrap();

@@ -1082,7 +1082,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             &intent.correlation_id,
             &intent.conversation,
             None,
-            OutboundPresentation::Failure {
+            OutboundPresentation::Rejection {
                 text: BoundedText::new(error.to_string())?,
             },
             NotificationHint::Attention,

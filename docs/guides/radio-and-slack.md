@@ -364,6 +364,14 @@ Question messages and their notification previews show the actual question.
 Multiple questions are labeled with their count; long previews are visibly
 shortened. Open **Answer questions** to read and answer the complete request.
 
+Task attention and reply previews include the current project name, task objective
+or title, and the saved event's reason, such as **Answer needed** or **Reply
+ready**. Names may refresh on retry; the reason still describes the original
+event. Missing names are explicitly unavailable. These labels do not change
+the saved answer or its response controls. When Slack's message or block limit
+leaves no room for context, Spacesuit preserves the existing response delivery;
+full contextual previews of those oversized responses remain unsupported.
+
 The preference works with Radio enabled even when all environments are stopped
 or no task exists. If a choice expires or settings change while the page is
 open, select the project again and review its saved value before choosing.

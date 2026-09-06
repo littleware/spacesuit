@@ -1269,6 +1269,19 @@ impl NativeCodexDriver {
     }
 
     #[cfg(unix)]
+    pub(crate) fn mission_control_snapshot_for(
+        &self,
+        thread_ref: &OpaqueRef,
+        thread_generation: u64,
+    ) -> Option<DriverMissionControlSnapshot> {
+        let (attached, generation) = self.attached_thread.as_ref()?;
+        if thread_generation == 0 || attached != thread_ref || *generation != thread_generation {
+            return None;
+        }
+        self.mission_control_snapshot()
+    }
+
+    #[cfg(unix)]
     pub(crate) fn mission_control_snapshot(&self) -> Option<DriverMissionControlSnapshot> {
         let (thread_ref, _) = self.attached_thread.as_ref()?;
         let runtime = self.thread_runtime.get(thread_ref)?;
@@ -5766,6 +5779,66 @@ mod tests {
         assert_eq!(runtime.plan[0].step, "Qualify Windows");
         assert_eq!(runtime.plan[0].status, ObservedPlanStepStatus::InProgress);
         assert_eq!(runtime.latest.as_deref(), Some("Controller is healthy"));
+    }
+
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: descriptive labels
+    // belong only to the exact attached task and generation, without I/O.
+    #[cfg(unix)]
+    #[test]
+    fn mission_control_snapshot_requires_the_exact_attached_thread_and_generation() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let other = OpaqueRef::new("019c1234-1234-7000-8000-999999999999").unwrap();
+        let (mut driver, state, _) = driver(vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{
+                "id":thread,"name":"Current task","status":{"type":"idle"},"turns":[]
+            }}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"name":"Current task","status":{"type":"idle"},"turns":[]},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+        ]);
+        let thread_ref = OpaqueRef::new(thread).unwrap();
+        driver
+            .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, true)
+            .unwrap();
+        let expected = driver.mission_control_snapshot().unwrap();
+        assert_eq!(expected.title.as_deref(), Some("Current task"));
+        let sent = state.lock().unwrap().outbound.clone();
+        assert_eq!(
+            driver.mission_control_snapshot_for(&thread_ref, 1),
+            Some(expected.clone()),
+        );
+        assert!(driver.mission_control_snapshot_for(&other, 1).is_none());
+        assert!(
+            driver
+                .mission_control_snapshot_for(&thread_ref, 2)
+                .is_none()
+        );
+        assert!(
+            driver
+                .mission_control_snapshot_for(&thread_ref, 0)
+                .is_none()
+        );
+
+        let runtime = driver.thread_runtime[&thread_ref].clone();
+        driver.thread_runtime.insert(other.clone(), runtime);
+        for attached in [Some((other, 1)), Some((thread_ref.clone(), 2))] {
+            driver.attached_thread = attached;
+            assert_eq!(driver.mission_control_snapshot(), Some(expected.clone()));
+            assert!(
+                driver
+                    .mission_control_snapshot_for(&thread_ref, 1)
+                    .is_none()
+            );
+        }
+        driver.attached_thread = None;
+        assert!(
+            driver
+                .mission_control_snapshot_for(&thread_ref, 1)
+                .is_none()
+        );
+        assert_eq!(state.lock().unwrap().outbound, sent);
     }
 
     // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: pending requests override Working.

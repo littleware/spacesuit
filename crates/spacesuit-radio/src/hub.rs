@@ -594,6 +594,7 @@ impl HubSlackRouter {
             provider_attachment_id,
             notification_policy,
             owner_user_id,
+            notification_context: None,
             shared: Rc::clone(&self.shared),
         })
     }
@@ -1059,7 +1060,7 @@ impl HubSlackRouter {
         self.shared
             .borrow()
             .connection
-            .present_with_owner_notification(envelope, &[], observed_at, notification_owner)
+            .present_with_owner_notification(envelope, &[], observed_at, notification_owner, None)
     }
 
     pub fn reconnect(&self) -> Result<(), RadioError> {
@@ -1150,7 +1151,15 @@ pub struct HubSlackRoutePort {
     provider_attachment_id: RadioId,
     notification_policy: ProjectNotificationPolicy,
     owner_user_id: RadioId,
+    notification_context: Option<HubNotificationContext>,
     shared: Rc<RefCell<HubSlackShared>>,
+}
+
+#[cfg(unix)]
+struct HubNotificationContext {
+    conversation: ProviderConversation,
+    project: Box<str>,
+    task: Box<str>,
 }
 
 #[cfg(unix)]
@@ -1227,12 +1236,32 @@ impl RadioProviderPort for HubSlackRoutePort {
         artifacts: &[ResultArtifactSource],
         observed_at: RadioTimestamp,
     ) -> Result<ProviderDeliveryReceipt, RadioError> {
+        let notification_context = self
+            .notification_context
+            .as_ref()
+            .map(|context| {
+                if context.conversation != envelope.conversation {
+                    return Err(radio_error(
+                        RadioErrorCode::Binding,
+                        false,
+                        "Slack notification context belongs to another conversation",
+                    ));
+                }
+                Ok((context.project.as_ref(), context.task.as_ref()))
+            })
+            .transpose()?;
         let notification_owner =
             notification_owner_for(self.notification_policy, &self.owner_user_id, envelope);
         self.shared
             .borrow_mut()
             .connection
-            .present_with_owner_notification(envelope, artifacts, observed_at, notification_owner)
+            .present_with_owner_notification(
+                envelope,
+                artifacts,
+                observed_at,
+                notification_owner,
+                notification_context,
+            )
     }
 }
 
@@ -2123,6 +2152,7 @@ impl HubRadioService {
         store: &dyn HubStateAccess,
         observed_at: RadioTimestamp,
     ) -> Result<usize, RadioError> {
+        self.service.provider_mut().notification_context = None;
         self.sync_thread_binding(state, store)?;
         self.sync_thread_tombstone(state, store)?;
         let draining = lifecycle_environment_waits_for_quiescence(
@@ -2135,11 +2165,29 @@ impl HubRadioService {
                 .target
                 .environment_id,
         );
-        let result = if draining {
-            self.service.recover_for_environment_stop(observed_at)
-        } else {
-            self.service.recover(observed_at)
+        let provider_attachment_id = self.provider_attachment_id.clone();
+        let environment_route_generation = self.environment_route_generation;
+        let before_delivery = |controller: &RadioController<NativeCodexDriver>,
+                               provider: &mut HubSlackRoutePort,
+                               output: &[ProviderOutboundEnvelope]| {
+            prepare_hub_delivery(
+                state,
+                store,
+                &provider_attachment_id,
+                environment_route_generation,
+                controller,
+                provider,
+                !output.is_empty(),
+            )
         };
+        let result = if draining {
+            self.service
+                .recover_for_environment_stop(observed_at, before_delivery)
+        } else {
+            self.service
+                .recover_with_pre_delivery(observed_at, before_delivery)
+        };
+        self.service.provider_mut().notification_context = None;
         if result.is_ok() || draining && result.as_ref().is_err_and(retryable_lifecycle_publication)
         {
             self.sync_thread_binding(state, store)?;
@@ -2163,7 +2211,9 @@ impl HubRadioService {
         store: &dyn HubStateAccess,
         observed_at: RadioTimestamp,
     ) -> Result<RadioServiceStep, RadioError> {
+        self.service.provider_mut().notification_context = None;
         let provider_attachment_id = self.provider_attachment_id.clone();
+        let environment_route_generation = self.environment_route_generation;
         let environment_id = self
             .service
             .controller()
@@ -2176,18 +2226,19 @@ impl HubRadioService {
             pending_environment_stop(state, &environment_id).map(|job| job.job_id.clone());
         let ready = state.environment_ready(&environment_id);
         let draining = lifecycle_environment_waits_for_quiescence(state, &environment_id);
-        let before_delivery =
-            |controller: &RadioController<NativeCodexDriver>,
-             _driver_output: &[ProviderOutboundEnvelope]| {
-                let core = controller.core();
-                finalize_hub_thread(
-                    state,
-                    store,
-                    &provider_attachment_id,
-                    core.binding(),
-                    core.thread_generation(),
-                )
-            };
+        let before_delivery = |controller: &RadioController<NativeCodexDriver>,
+                               provider: &mut HubSlackRoutePort,
+                               output: &[ProviderOutboundEnvelope]| {
+            prepare_hub_delivery(
+                state,
+                store,
+                &provider_attachment_id,
+                environment_route_generation,
+                controller,
+                provider,
+                !output.is_empty(),
+            )
+        };
         let result = if let Some(job_id) = stop_job_id {
             self.service.step_for_environment_stop_with_pre_delivery(
                 &job_id,
@@ -2203,6 +2254,7 @@ impl HubRadioService {
         } else {
             return Ok(RadioServiceStep::Idle);
         };
+        self.service.provider_mut().notification_context = None;
         if result.is_ok() || draining && result.as_ref().is_err_and(retryable_lifecycle_publication)
         {
             self.sync_thread_binding(state, store)?;
@@ -2497,6 +2549,105 @@ impl HubRadioService {
             self.service.controller().core().thread_generation(),
         )
     }
+}
+
+#[cfg(unix)]
+fn prepare_hub_delivery(
+    state: &mut HubState,
+    store: &dyn HubStateAccess,
+    provider_attachment_id: &RadioId,
+    environment_route_generation: u64,
+    controller: &RadioController<NativeCodexDriver>,
+    provider: &mut HubSlackRoutePort,
+    has_output: bool,
+) -> Result<(), RadioError> {
+    provider.notification_context = None;
+    let core = controller.core();
+    let binding = core.binding();
+    // New threads and advanced generations must be committed before any
+    // presentation, including one recovered or produced before the driver pump.
+    finalize_hub_thread(
+        state,
+        store,
+        provider_attachment_id,
+        binding,
+        core.thread_generation(),
+    )?;
+    if !has_output {
+        return Ok(());
+    }
+    let mismatch = || {
+        radio_error(
+            RadioErrorCode::Binding,
+            false,
+            "Slack notification context has no exact current task route",
+        )
+    };
+    let attachment = state
+        .provider_attachment(provider_attachment_id)
+        .ok_or_else(mismatch)?;
+    let expected = persisted_attachment_binding_with_readiness(state, attachment, false)?;
+    let (_, owner) = hub_route_notifications(state, provider_attachment_id)?;
+    let project = state.project(&attachment.project_id).ok_or_else(mismatch)?;
+    let environment = state
+        .environment(&attachment.environment_id)
+        .ok_or_else(mismatch)?;
+    let driver_route = controller.driver().route_binding();
+    if binding != &expected
+        || provider.provider_attachment_id != *provider_attachment_id
+        || provider.owner_user_id != owner
+        || binding.owner_user_id != owner
+        || !project.authorized_principals.contains(&owner)
+        || environment.route_generation != environment_route_generation
+        || driver_route.driver_route_id != binding.binding_id
+        || driver_route.project_id != binding.target.project_id
+        || driver_route.environment_id != binding.target.environment_id
+        || driver_route.environment_generation != binding.target.environment_generation
+        || driver_route.agent_session_id != environment.session.credential_ref
+        || driver_route.agent_session_connection_generation == 0
+        || driver_route.app_server_instance_id != binding.target.stable_app_server_id
+        || driver_route.app_server_process_generation
+            != binding.target.app_server_process_generation
+        || driver_route.plan_fingerprint != binding.target.plan_fingerprint
+        || driver_route.driver_compatibility_digest != binding.target.driver_compatibility_key
+    {
+        return Err(mismatch());
+    }
+    let task = binding.codex_thread_ref.as_ref().and_then(|thread_ref| {
+        controller
+            .driver()
+            .mission_control_snapshot_for(thread_ref, core.thread_generation())
+            .and_then(|snapshot| snapshot.objective.or(snapshot.title))
+    });
+    provider.notification_context = Some(HubNotificationContext {
+        conversation: ProviderConversation::private(
+            binding.provider.clone(),
+            binding.conversation_id.clone(),
+            binding.provider_thread_id.clone(),
+        ),
+        project: bounded_notification_label(
+            project.display_name.as_deref(),
+            80,
+            "Name unavailable",
+        ),
+        task: bounded_notification_label(task.as_deref(), 96, "Title unavailable"),
+    });
+    Ok(())
+}
+
+#[cfg(unix)]
+fn bounded_notification_label(value: Option<&str>, maximum: usize, unavailable: &str) -> Box<str> {
+    let value = value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(unavailable);
+    let mut characters = value.chars();
+    let mut label = characters.by_ref().take(maximum).collect::<String>();
+    if characters.next().is_some() {
+        label.pop();
+        label.push('…');
+    }
+    label.into_boxed_str()
 }
 
 #[cfg(unix)]
@@ -10726,7 +10877,7 @@ mod tests {
             binding.target.project_id.clone(),
             binding.target.environment_id.clone(),
             binding.target.environment_generation,
-            RadioId::new("scripted-agent-session").unwrap(),
+            environment().session.credential_ref,
             binding.target.stable_app_server_id.clone(),
             binding.target.app_server_process_generation,
             binding.target.plan_fingerprint.clone(),
@@ -16186,6 +16337,421 @@ mod tests {
         }
     }
 
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: current descriptions join
+    // the exact native task before publication without changing durable output.
+    #[test]
+    fn notification_context_uses_current_native_labels_and_rejects_crossed_routes() {
+        use std::net::TcpListener;
+
+        let test_name = "notification-context-native";
+        let config = config(test_name);
+        let (mut state, core, binding, attachment_id, thread_id) = active_mission_control_context();
+        let active = core.active_turn().unwrap().clone();
+        let command_id = core
+            .job(active.radio_job_id.as_ref().unwrap())
+            .unwrap()
+            .command_id
+            .clone()
+            .unwrap();
+        let target = TurnTarget::new(active.turn_ref.clone(), active.turn_generation).unwrap();
+        let active_thread = json!({"thread": {
+            "id": thread_id.as_str(), "name": "Earlier task title",
+            "status": {"type":"active", "activeFlags":[]},
+            "turns": [{"id": active.turn_ref.as_str(), "status":"inProgress"}],
+        }});
+        let mut resumed = resumed_thread(thread_id.as_str());
+        resumed["thread"] = active_thread["thread"].clone();
+        let (mut driver, output, input) = scripted_driver_with_events(
+            &binding,
+            environment().driver_compatibility,
+            vec![active_thread.clone(), resumed, active_thread],
+            config.state_root.join("native-context-results"),
+        );
+        assert!(
+            driver
+                .restore_after_app_server_restart(
+                    binding.codex_thread_ref.as_ref(),
+                    core.thread_generation(),
+                    Some(&command_id),
+                    Some(&target),
+                    true,
+                )
+                .unwrap()
+        );
+        let initial_sends = output.app_server_sends();
+        let mut session_request = 12;
+        let mut append_events = |events: Vec<Value>| {
+            let mut cursor = input.0.lock().unwrap();
+            for event in events {
+                cursor
+                    .get_mut()
+                    .extend(resume_session_reply(session_request, Some(event)));
+                session_request += 1;
+            }
+            cursor.get_mut().extend(resume_session_frame(
+                json!({
+                    "kind":"session-response", "requestId":format!("request-{session_request}"),
+                    "outcome":"idle", "bodyLength":0,
+                }),
+                &[],
+            ));
+            session_request += 1;
+        };
+        let controller_root = config
+            .state_root
+            .join("controllers")
+            .join(attachment_id.as_str());
+        let keys = HubContentKeyStore::open(&config.secrets_root, &attachment_id).unwrap();
+        let controller = RadioController::create(
+            core,
+            RadioStateStore::open(controller_root.join("state")).unwrap(),
+            EncryptedSpool::open(controller_root.join("spool"), &keys, true).unwrap(),
+            controller_root.join("attachments"),
+            driver,
+        )
+        .unwrap();
+        let store = HubStateStore::open(&config.state_root).unwrap();
+        store.write(&state).unwrap();
+        let http_proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        http_proxy.set_nonblocking(true).unwrap();
+        let socket_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(socket_listener.local_addr().unwrap()).unwrap();
+        let (_server, _) = socket_listener.accept().unwrap();
+        let router = HubSlackRouter::new(SlackConnection::local_test_connection(
+            client,
+            http_proxy.local_addr().unwrap(),
+            slack_identity(),
+        ));
+        let port = router
+            .route_port(
+                attachment_id.clone(),
+                ProjectNotificationPolicy::NeedsAttentionAndCompletion,
+                binding.owner_user_id.clone(),
+            )
+            .unwrap();
+        let mut service = RadioService::new(controller, port);
+        let fail_publication = || {
+            let listener = http_proxy.try_clone().unwrap();
+            thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < deadline {
+                    match listener.accept() {
+                        Ok((connection, _)) => {
+                            drop(connection);
+                            return true;
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            thread::park_timeout(Duration::from_millis(1));
+                        }
+                        Err(error) => panic!("publication listener failed: {error}"),
+                    }
+                }
+                false
+            })
+        };
+        let observed_at = RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap();
+        append_events(vec![
+            json!({"method":"thread/name/updated", "params":{
+                "threadId":thread_id.as_str(), "name":"Current task <@owner-2> & title",
+            }}),
+            json!({"method":"turn/completed", "params":{
+                "threadId":thread_id.as_str(), "turn":{
+                    "id":active.turn_ref.as_str(), "status":"completed", "error":null,
+                    "itemsView":"summary", "items":[{
+                        "type":"agentMessage", "id":"context-final", "phase":"final_answer",
+                        "text":"The complete saved answer.",
+                    }],
+                },
+            }}),
+        ]);
+        // A name event updates the native projection without an outbound
+        // event; the next service cycle consumes the already queued terminal.
+        assert_eq!(
+            service
+                .step_for_environment_drain_with_pre_delivery(
+                    observed_at.clone(),
+                    |controller, provider, pending| {
+                        assert!(pending.is_empty());
+                        prepare_hub_delivery(
+                            &mut state,
+                            &store,
+                            &attachment_id,
+                            1,
+                            controller,
+                            provider,
+                            !pending.is_empty(),
+                        )?;
+                        assert!(provider.notification_context.is_none());
+                        assert_eq!(
+                            controller
+                                .driver()
+                                .mission_control_snapshot_for(
+                                    binding.codex_thread_ref.as_ref().unwrap(),
+                                    controller.core().thread_generation(),
+                                )
+                                .unwrap()
+                                .title
+                                .as_deref(),
+                            Some("Current task <@owner-2> & title"),
+                        );
+                        Ok(())
+                    },
+                )
+                .unwrap(),
+            RadioServiceStep::Idle,
+        );
+        let mut saved = None;
+        let publication = fail_publication();
+        let error = service
+            .step_for_environment_drain_with_pre_delivery(
+                observed_at.clone(),
+                |controller, provider, pending| {
+                    prepare_hub_delivery(
+                        &mut state,
+                        &store,
+                        &attachment_id,
+                        1,
+                        controller,
+                        provider,
+                        !pending.is_empty(),
+                    )?;
+                    let context = provider.notification_context.as_ref().unwrap();
+                    assert_eq!(context.project.as_ref(), "Project One");
+                    assert_eq!(context.task.as_ref(), "Current task <@owner-2> & title");
+                    assert!(matches!(pending, [ProviderOutboundEnvelope {
+                    presentation: OutboundPresentation::Final {text, ..}, ..
+                }] if text.as_str() == "The complete saved answer."));
+                    saved = Some(pending[0].clone());
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+        assert!(publication.join().unwrap());
+        assert!(retryable_lifecycle_publication(&error));
+        let saved = saved.unwrap();
+        let saved_bytes = serde_json::to_vec(&saved).unwrap();
+        assert_eq!(
+            service
+                .controller_mut()
+                .recover_pending_outbound(&observed_at)
+                .unwrap(),
+            vec![saved.clone()]
+        );
+        assert_eq!(output.app_server_sends(), initial_sends);
+
+        // A native title removal is current known state. Recovery uses the
+        // explicit unavailable label while retaining the original answer.
+        append_events(vec![json!({"method":"thread/name/updated", "params":{
+            "threadId":thread_id.as_str(), "name":null,
+        }})]);
+        assert!(
+            service
+                .controller_mut()
+                .pump_for_environment_drain(observed_at.clone())
+                .unwrap()
+                .is_empty()
+        );
+        let (mut controller, mut port) = service.into_parts();
+        prepare_hub_delivery(
+            &mut state,
+            &store,
+            &attachment_id,
+            1,
+            &controller,
+            &mut port,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            port.notification_context.as_ref().unwrap().task.as_ref(),
+            "Title unavailable"
+        );
+
+        // Missing and long registered labels stay descriptive and bounded.
+        for (name, expected) in [
+            (Value::Null, "Name unavailable".to_owned()),
+            (json!("界".repeat(90)), format!("{}…", "界".repeat(79))),
+        ] {
+            let mut value = serde_json::to_value(&state).unwrap();
+            value["projects"]["project-1"]["displayName"] = name;
+            let mut labeled: HubState = serde_json::from_value(value).unwrap();
+            prepare_hub_delivery(
+                &mut labeled,
+                &store,
+                &attachment_id,
+                1,
+                &controller,
+                &mut port,
+                true,
+            )
+            .unwrap();
+            assert_eq!(
+                port.notification_context.as_ref().unwrap().project.as_ref(),
+                expected
+            );
+        }
+        for (pointer, changed) in [
+            ("/providers/provider-1/ownerUserId", json!("owner-other")),
+            (
+                "/providers/provider-1/installationId",
+                json!("installation-other"),
+            ),
+            (
+                "/projects/project-1/authorizedPrincipals",
+                json!(["owner-other"]),
+            ),
+            (
+                "/attachments/attachment-control-1/principalId",
+                json!("owner-other"),
+            ),
+            (
+                "/attachments/attachment-control-1/projectId",
+                json!("project-other"),
+            ),
+            ("/environments/environment-1/routeGeneration", json!(2)),
+            (
+                "/environments/environment-1/session/credentialRef",
+                json!("session-other"),
+            ),
+            (
+                "/environments/environment-1/appServerProcessGeneration",
+                json!(2),
+            ),
+            ("/threads/codex-thread-control-1/threadGeneration", json!(3)),
+            ("/threads/codex-thread-control-1/radioFence", json!(2)),
+        ] {
+            prepare_hub_delivery(
+                &mut state,
+                &store,
+                &attachment_id,
+                1,
+                &controller,
+                &mut port,
+                true,
+            )
+            .unwrap();
+            let mut value = serde_json::to_value(&state).unwrap();
+            *value
+                .pointer_mut(pointer)
+                .expect("fixture authority field exists") = changed;
+            let mut crossed: HubState = serde_json::from_value(value).unwrap();
+            assert!(
+                prepare_hub_delivery(
+                    &mut crossed,
+                    &store,
+                    &attachment_id,
+                    1,
+                    &controller,
+                    &mut port,
+                    true,
+                )
+                .is_err(),
+                "{pointer}"
+            );
+            assert!(port.notification_context.is_none(), "{pointer}");
+        }
+        prepare_hub_delivery(
+            &mut state,
+            &store,
+            &attachment_id,
+            1,
+            &controller,
+            &mut port,
+            true,
+        )
+        .unwrap();
+        port.provider_attachment_id = RadioId::new("attachment-other").unwrap();
+        assert!(
+            prepare_hub_delivery(
+                &mut state,
+                &store,
+                &attachment_id,
+                1,
+                &controller,
+                &mut port,
+                true,
+            )
+            .is_err()
+        );
+        assert!(port.notification_context.is_none());
+        port.provider_attachment_id = attachment_id.clone();
+        prepare_hub_delivery(
+            &mut state,
+            &store,
+            &attachment_id,
+            1,
+            &controller,
+            &mut port,
+            true,
+        )
+        .unwrap();
+        for pointer in [
+            "/conversation/provider/installationId",
+            "/conversation/conversationId",
+            "/conversation/threadId",
+            "/conversation/externalShared",
+        ] {
+            let mut value = serde_json::to_value(&saved).unwrap();
+            *value.pointer_mut(pointer).unwrap() = if pointer.ends_with("externalShared") {
+                json!(true)
+            } else {
+                json!("crossed")
+            };
+            let mut crossed = saved.clone();
+            crossed.conversation = serde_json::from_value(value["conversation"].clone()).unwrap();
+            assert_eq!(
+                port.present(&crossed, &[], observed_at.clone())
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Binding
+            );
+        }
+        assert_eq!(
+            http_proxy.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(output.app_server_sends(), initial_sends);
+        assert_eq!(
+            serde_json::to_vec(&controller.recover_pending_outbound(&observed_at).unwrap()[0])
+                .unwrap(),
+            saved_bytes
+        );
+
+        let mut hub_service = HubRadioService {
+            provider_attachment_id: attachment_id.clone(),
+            environment_route_generation: 1,
+            service: RadioService::new(controller, port),
+        };
+        let publication = fail_publication();
+        assert!(retryable_lifecycle_publication(
+            &hub_service
+                .recover_with_store(&mut state, &store, observed_at.clone())
+                .unwrap_err()
+        ));
+        assert!(publication.join().unwrap());
+        assert!(
+            hub_service
+                .service
+                .provider()
+                .notification_context
+                .is_none()
+        );
+        assert_eq!(
+            serde_json::to_vec(
+                &hub_service
+                    .service
+                    .controller_mut()
+                    .recover_pending_outbound(&observed_at)
+                    .unwrap()[0]
+            )
+            .unwrap(),
+            saved_bytes
+        );
+        assert_eq!(output.app_server_sends(), initial_sends);
+        drop(hub_service);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
     // TC-ACC-RADIO-003: native progress refreshes Home without a conversation post.
     #[cfg(unix)]
     #[test]
@@ -16331,7 +16897,7 @@ mod tests {
             let service = &mut services.get_mut(&attachment_id).unwrap().service;
             assert!(matches!(
                 service
-                    .step_for_environment_drain_with_pre_delivery(tick, |controller, pending| {
+                    .step_for_environment_drain_with_pre_delivery(tick, |controller, _, pending| {
                         assert!(pending.is_empty());
                         assert_eq!(controller.core().pending_outbound().count(), 0);
                         Ok(())
