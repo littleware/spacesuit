@@ -7511,7 +7511,7 @@ mod tests {
     }
 
     #[test]
-    // FR-RADIO-011 / TC-ACC-RADIO-003: selected questions retain their reason and identity.
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: preserve question reasons and identity.
     fn question_preview_shows_the_reason_and_preserves_one_durable_message() {
         let questions = [
             ProviderInteractiveQuestion::new(
@@ -7602,7 +7602,7 @@ mod tests {
     }
 
     #[test]
-    // FR-RADIO-011 / TC-ACC-RADIO-003: bound descriptive text without changing answer authority.
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: bounded text preserves answer authority.
     fn question_preview_bounds_unicode_and_escapes_once_without_shortening_controls() {
         let owner = id("UOWNER");
         for question_text in [
