@@ -2237,6 +2237,23 @@ impl SlackConnection {
     }
 
     #[cfg(unix)]
+    pub(crate) fn thread_permalink(
+        &self,
+        conversation_id: &RadioId,
+        provider_thread_id: &RadioId,
+    ) -> Result<String, RadioError> {
+        validate_permalink_coordinates(conversation_id, provider_thread_id)?;
+        let response = self.transport.call_bot_form(
+            "chat.getPermalink",
+            &[
+                ("channel", conversation_id.as_str()),
+                ("message_ts", provider_thread_id.as_str()),
+            ],
+        )?;
+        thread_permalink_response(&response.value, conversation_id, provider_thread_id)
+    }
+
+    #[cfg(unix)]
     pub(crate) fn post_mission_control_root(
         &self,
         conversation_id: &RadioId,
@@ -5143,6 +5160,73 @@ fn ensure_scope_equality<const N: usize>(
     }
 }
 
+#[cfg(any(unix, test))]
+fn validate_permalink_coordinates(
+    conversation_id: &RadioId,
+    provider_thread_id: &RadioId,
+) -> Result<(), RadioError> {
+    if !conversation_id
+        .as_str()
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric())
+        || !provider_thread_id
+            .as_str()
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    {
+        return Err(malformed_provider(
+            "Slack thread permalink coordinates are malformed",
+        ));
+    }
+    slack_timestamp(provider_thread_id).map(|_| ())
+}
+
+#[cfg(any(unix, test))]
+fn thread_permalink_response(
+    value: &Value,
+    conversation_id: &RadioId,
+    provider_thread_id: &RadioId,
+) -> Result<String, RadioError> {
+    validate_permalink_coordinates(conversation_id, provider_thread_id)?;
+    let permalink = value
+        .get("permalink")
+        .and_then(Value::as_str)
+        .filter(|url| url.len() <= 3_000 && url.is_ascii())
+        .ok_or_else(|| malformed_provider("Slack thread permalink is missing or malformed"))?;
+    let request = permalink
+        .into_client_request()
+        .map_err(|_| malformed_provider("Slack thread permalink is not a valid URL"))?;
+    let uri = request.uri();
+    let host = uri.host().unwrap_or_default().to_ascii_lowercase();
+    let expected_path = format!(
+        "/archives/{}/p{}",
+        conversation_id.as_str(),
+        provider_thread_id.as_str().replace('.', "")
+    );
+    let query_matches = uri.query().is_none_or(|query| {
+        query == format!("thread_ts={provider_thread_id}&cid={conversation_id}")
+            || query == format!("cid={conversation_id}&thread_ts={provider_thread_id}")
+    });
+    if json_id(value, "/channel")? != *conversation_id
+        || uri.scheme_str() != Some("https")
+        || !(host == "slack.com" || host.ends_with(".slack.com"))
+        || uri.port_u16().is_some_and(|port| port != 443)
+        || permalink
+            .bytes()
+            .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+        || permalink.contains(['@', '#', '\\'])
+        || uri.path() != expected_path
+        || !query_matches
+    {
+        return Err(provider_error(
+            RadioErrorCode::Identity,
+            false,
+            "Slack returned a permalink outside the exact retained thread",
+        ));
+    }
+    Ok(permalink.to_owned())
+}
+
 fn validate_api_response(
     method: &'static str,
     value: Value,
@@ -5179,6 +5263,11 @@ fn validate_api_response(
             RadioErrorCode::ProviderUnauthorized,
             false,
             "Slack denied the bound Radio conversation",
+        ),
+        Some("message_not_found") if method == "chat.getPermalink" => (
+            RadioErrorCode::ProviderUnavailable,
+            false,
+            "Slack could not find the retained thread root",
         ),
         Some("file_type_not_allowed") => (
             RadioErrorCode::ProviderAttachment,
@@ -6030,6 +6119,78 @@ mod tests {
     }
 
     #[test]
+    fn thread_permalink_is_pinned_to_the_exact_retained_root() {
+        let channel = id("C123");
+        let thread = id("1700000000.000001");
+        let root = "https://workspace.slack.com/archives/C123/p1700000000000001";
+        for permalink in [
+            root.to_owned(),
+            format!("{root}?thread_ts=1700000000.000001&cid=C123"),
+            format!("{root}?cid=C123&thread_ts=1700000000.000001"),
+        ] {
+            let response = json!({"ok": true, "channel": "C123", "permalink": permalink});
+            assert_eq!(
+                super::thread_permalink_response(&response, &channel, &thread).unwrap(),
+                permalink
+            );
+        }
+        for permalink in [
+            root.replace("https://", "http://"),
+            root.replace("workspace.slack.com", "workspace.slack.com.example.org"),
+            root.replace("workspace.slack.com", "notslack.com"),
+            root.replace("workspace.slack.com", "slack-files.com"),
+            root.replace("workspace.slack.com", "owner@workspace.slack.com"),
+            root.replace("workspace.slack.com", "workspace.slack.com:8443"),
+            root.replace("C123", "C999"),
+            root.replace("p1700000000000001", "p1700000000000002"),
+            format!("{root}#other-thread"),
+            format!("{root}?thread_ts=1700000000.000002&cid=C123"),
+            format!("{root}?thread_ts=1700000000.000001&cid=C999"),
+            format!("{root}?thread_ts=1700000000.000001&cid=C123&cid=C999"),
+            format!("{root}?redirect=https://example.org"),
+            format!("{root}{}", "a".repeat(3_000)),
+        ] {
+            let response = json!({"ok": true, "channel": "C123", "permalink": permalink});
+            let error = super::thread_permalink_response(&response, &channel, &thread).unwrap_err();
+            assert!(!error.retryable);
+            assert!(!error.to_string().contains(&permalink));
+        }
+        for response in [
+            json!({"ok": true, "channel": "C999", "permalink": root}),
+            json!({"ok": true, "channel": "C123"}),
+            json!({"ok": true, "channel": "C123", "permalink": 42}),
+        ] {
+            assert!(super::thread_permalink_response(&response, &channel, &thread).is_err());
+        }
+        for invalid in ["1700000000", "1700000000.1.2", "1700000000.-000001"] {
+            assert!(super::validate_permalink_coordinates(&channel, &id(invalid)).is_err());
+        }
+        assert!(super::validate_permalink_coordinates(&id("C123:other"), &thread).is_err());
+    }
+
+    #[test]
+    fn thread_permalink_failures_are_sanitized_and_keep_retry_after() {
+        let missing = validate_api_response(
+            "chat.getPermalink",
+            json!({"ok": false, "error": "message_not_found", "detail": "private thread"}),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(missing.code, RadioErrorCode::ProviderUnavailable);
+        assert!(!missing.retryable);
+        assert!(!missing.to_string().contains("private thread"));
+        let limited = validate_api_response(
+            "chat.getPermalink",
+            json!({"ok": false, "error": "ratelimited"}),
+            Some(23),
+        )
+        .unwrap_err();
+        assert_eq!(limited.code, RadioErrorCode::ProviderRateLimit);
+        assert!(limited.retryable);
+        assert_eq!(limited.retry_after_seconds(), Some(23));
+    }
+
+    #[test]
     fn mission_control_navigation_preserves_only_one_authenticated_opaque_value() {
         let identity = super::SlackAuthIdentity {
             team_id: id("T123"),
@@ -6062,6 +6223,14 @@ mod tests {
                 "action_id": MISSION_CONTROL_NAVIGATION_ACTION_ID,
                 "action_ts": "1700000004.000009",
                 "selected_option": {"value": "mission-navigation-opaque"}
+            }),
+            // A URL button still produces a navigation action to acknowledge.
+            // Its URL is presentation data and cannot supply route authority.
+            json!({
+                "action_id": MISSION_CONTROL_NAVIGATION_ACTION_ID,
+                "action_ts": "1700000004.000009",
+                "value": "mission-navigation-opaque",
+                "url": "https://workspace.slack.com/archives/C999/p1700000000000002"
             }),
         ] {
             let SlackSocketFrame::Delivery(delivery) =

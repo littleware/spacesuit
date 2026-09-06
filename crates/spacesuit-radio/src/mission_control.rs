@@ -176,6 +176,9 @@ pub(crate) struct MissionControlView<'a> {
     pub intent: MissionControlNavigationIntent<'a>,
     #[serde(skip)]
     pub navigation: &'a [MissionControlNavigation<'a>],
+    /// Adapter-validated link for the exact selected provider conversation.
+    #[serde(skip)]
+    pub conversation_url: Option<&'a str>,
 }
 
 /// Return every exact navigation intent exposed by one render target. The Hub
@@ -245,6 +248,10 @@ pub(crate) fn mission_control_navigation_intents<'a>(
                     environment_after: None,
                     agent_after: None,
                 },
+                MissionControlNavigationIntent::Thread {
+                    project_id: &project.project_id,
+                    codex_thread_id,
+                },
             ])
         }
     }
@@ -277,6 +284,7 @@ pub(crate) fn render_slack_app_home(
             exact_project(snapshot, project_id)?,
             codex_thread_id,
             view.navigation,
+            view.conversation_url,
         )?,
     };
     let view = json!({"type": "home", "blocks": blocks});
@@ -457,6 +465,7 @@ fn render_thread<'a>(
     project: &'a MissionControlProject,
     codex_thread_id: &'a RadioId,
     navigation: &[MissionControlNavigation<'a>],
+    conversation_url: Option<&str>,
 ) -> Result<Vec<Value>, RadioError> {
     let agent = exact_agent(project, codex_thread_id)?;
     let mut blocks = mission_control_header(snapshot);
@@ -486,6 +495,28 @@ fn render_thread<'a>(
         .map(|element| json!({"type": "actions", "elements": [element]})),
     );
     push_agent_card(&mut blocks, agent, None);
+    if let Some(url) = conversation_url {
+        let mut open = navigation_button(
+            "Open conversation",
+            navigation_value(
+                navigation,
+                MissionControlNavigationIntent::Thread {
+                    project_id: &project.project_id,
+                    codex_thread_id,
+                },
+            )?,
+        );
+        open["url"] = json!(url);
+        blocks.push(json!({"type": "actions", "elements": [open]}));
+    } else {
+        blocks.push(json!({
+            "type": "context",
+            "elements": [{
+                "type": "plain_text",
+                "text": "Conversation link unavailable. Reopen Details to try again.",
+            }],
+        }));
+    }
     Ok(blocks)
 }
 
@@ -680,7 +711,7 @@ fn push_agent_card(blocks: &mut Vec<Value>, agent: &MissionControlAgent, open: O
     }));
     let mut actions = Vec::with_capacity(5);
     if let Some(value) = open {
-        actions.push(navigation_button("Open thread", value));
+        actions.push(navigation_button("Details", value));
     }
     if let Some(correlation) = &agent.steer_interaction_correlation_ref {
         actions.push(json!({
@@ -1107,6 +1138,14 @@ mod tests {
         snapshot: &MissionControlSnapshot,
         intent: MissionControlNavigationIntent<'_>,
     ) -> Value {
+        render_view_with_conversation(snapshot, intent, None)
+    }
+
+    fn render_view_with_conversation(
+        snapshot: &MissionControlSnapshot,
+        intent: MissionControlNavigationIntent<'_>,
+        conversation_url: Option<&str>,
+    ) -> Value {
         let intents = mission_control_navigation_intents(snapshot, intent).unwrap();
         let navigation = intents
             .iter()
@@ -1121,6 +1160,7 @@ mod tests {
             MissionControlView {
                 intent,
                 navigation: &navigation,
+                conversation_url,
             },
         )
         .unwrap()
@@ -1776,6 +1816,8 @@ mod tests {
         assert!(text.contains("Objective: Objective 001"));
         assert!(!text.contains("Agent 000"));
         assert!(!text.contains("Agent 002"));
+        assert!(text.contains("Conversation link unavailable. Reopen Details to try again."));
+        assert!(!view.to_string().contains("\"url\""));
         assert_eq!(
             view["blocks"]
                 .as_array()
@@ -1791,6 +1833,94 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    // FR-RADIO-008 / TC-ACC-RADIO-003: exact conversation access from mobile details.
+    #[test]
+    fn thread_conversation_link_preserves_the_selected_signed_navigation() {
+        let snapshot = MissionControlSnapshot {
+            radio_enabled: true,
+            runtime_controller_available: false,
+            projects: vec![sample_project(0, 1, 3)],
+        };
+        let project = &snapshot.projects[0];
+        let intent = MissionControlNavigationIntent::Thread {
+            project_id: &project.project_id,
+            codex_thread_id: &project.agents[1].codex_thread_id,
+        };
+        let navigation = mission_control_navigation_intents(&snapshot, intent)
+            .unwrap()
+            .into_iter()
+            .enumerate()
+            .map(|(index, target)| MissionControlNavigation {
+                intent: target,
+                opaque_value: RadioId::new(if target == intent {
+                    "selected-thread-correlation".to_owned()
+                } else {
+                    format!("other-navigation-{index}")
+                })
+                .unwrap(),
+            })
+            .collect::<Vec<_>>();
+        let url = "https://workspace.slack.com/archives/C123/p1750000000000001";
+        let view = render_slack_app_home(
+            &snapshot,
+            MissionControlView {
+                intent,
+                navigation: &navigation,
+                conversation_url: Some(url),
+            },
+        )
+        .unwrap();
+        let links = view["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|block| block["elements"].as_array())
+            .flatten()
+            .filter(|element| element.get("url").is_some())
+            .collect::<Vec<_>>();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0]["text"]["text"], "Open conversation");
+        assert_eq!(links[0]["url"], url);
+        assert_eq!(links[0]["action_id"], MISSION_CONTROL_NAVIGATION_ACTION_ID);
+        assert_eq!(links[0]["value"], "selected-thread-correlation");
+        let text = view.to_string();
+        assert!(text.contains("Agent 001"));
+        assert!(!text.contains("Agent 000"));
+        assert!(!text.contains("Agent 002"));
+        assert!(!text.contains("Conversation link unavailable"));
+        assert_unique_action_ids_per_block(&view);
+    }
+
+    #[test]
+    fn conversation_link_is_exposed_only_in_thread_details() {
+        let snapshot = MissionControlSnapshot {
+            radio_enabled: true,
+            runtime_controller_available: false,
+            projects: vec![sample_project(0, 1, 1)],
+        };
+        let intents = [
+            MissionControlNavigationIntent::Overview,
+            MissionControlNavigationIntent::Project {
+                project_id: &snapshot.projects[0].project_id,
+                environment_after: None,
+                agent_after: None,
+            },
+        ];
+        for intent in intents {
+            let view = render_view_with_conversation(
+                &snapshot,
+                intent,
+                Some("https://workspace.slack.com/archives/C123/p1750000000000001"),
+            );
+            let text = view.to_string();
+            assert!(!text.contains("\"url\""));
+            assert!(!text.contains("Conversation link unavailable"));
+            if matches!(intent, MissionControlNavigationIntent::Project { .. }) {
+                assert!(text.contains("Details"));
+            }
+        }
     }
 
     #[test]
@@ -1811,12 +1941,13 @@ mod tests {
                     agent_after: Some(&project.agents[23].codex_thread_id),
                 },
             ),
-            render_view(
+            render_view_with_conversation(
                 &snapshot,
                 MissionControlNavigationIntent::Thread {
                     project_id: &project.project_id,
                     codex_thread_id: &project.agents[0].codex_thread_id,
                 },
+                Some("https://workspace.slack.com/archives/C123/p1750000000000001"),
             ),
         ];
 
@@ -1836,6 +1967,6 @@ mod tests {
                 })
             })
             .count();
-        assert_eq!(thread_navigation_blocks, 2);
+        assert_eq!(thread_navigation_blocks, 3);
     }
 }
