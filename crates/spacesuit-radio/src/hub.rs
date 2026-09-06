@@ -758,7 +758,7 @@ impl HubSlackRouter {
                     return Ok(HubSlackPumpStep::InteractionHandled { delivery_id });
                 }
                 let text = format!(
-                    "Environment `{}` selected. Reply in this thread with a prompt to start a Codex thread, or `resume <thread-id>` to attach an active Codex thread already running here.",
+                    "Environment `{}` selected. Reply here with a prompt to start a task, or `resume <thread-id>` to attach an active task already running here.",
                     choice.environment.environment_id,
                 );
                 let provider_thread_id =
@@ -3374,7 +3374,7 @@ impl HubLiveSlack {
                         Err(radio_error(
                             RadioErrorCode::Binding,
                             false,
-                            "Remote pairing is unavailable until this thread reconnects",
+                            "Remote pairing is unavailable until this task reconnects",
                         ))
                     };
                     if let Err(error) = result {
@@ -4222,7 +4222,7 @@ impl HubLiveSlack {
         let provider_thread_id = post_root(
             &project.conversation_id,
             &request_id,
-            "The forked Codex thread is ready. Reply here to continue it. This thread shares the source environment's workspace and Codex storage.",
+            "The forked task is ready. Reply here to continue it. This task shares the source environment's workspace and Codex storage.",
         )?;
         let candidate = ProviderRouteCandidate {
             provider: ProviderIdentity::slack(
@@ -4294,7 +4294,7 @@ impl HubLiveSlack {
             &project.conversation_id,
             &delivery.provider_thread_id,
             &delivery.delivery_id,
-            "This Codex thread cannot be resumed in this project or environment. Verify that the thread ID is active here, then try again.",
+            "This task cannot be resumed in this project or environment. Verify that the Codex thread ID identifies an active task here, then try again.",
         ) {
             Ok(_) => self.router.acknowledge(&delivery.delivery_id),
             Err(error) if error.retryable => Err(error),
