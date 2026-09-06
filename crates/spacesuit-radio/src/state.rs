@@ -328,6 +328,22 @@ pub(crate) struct PendingOwnerRequests {
     pub approvals: usize,
 }
 
+#[cfg(any(unix, test))]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum PendingOwnerRequestKind {
+    Question,
+    Approval,
+}
+
+#[cfg(any(unix, test))]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PendingOwnerRequest {
+    pub correlation: OpaqueRef,
+    pub request_ref: OpaqueRef,
+    pub target: TargetedControl,
+    pub kind: PendingOwnerRequestKind,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PendingInteraction {
@@ -1124,19 +1140,81 @@ impl RadioCore {
         let Ok(target) = self.exact_active_turn() else {
             return requests;
         };
+        let mut seen = BTreeSet::new();
         for pending in self.pending_interactions.values().filter(|pending| {
             pending.target == target
                 && pending.plan_fingerprint == self.current_plan_fingerprint
                 && pending.radio_fence == self.binding.radio_fence
-                && pending.driver_request_ref.is_some()
         }) {
+            let Some(request_ref) = pending.driver_request_ref.as_ref() else {
+                continue;
+            };
             match pending.kind {
-                PendingInteractionKind::RequestUserInput => requests.questions += 1,
-                PendingInteractionKind::InnerApproval => requests.approvals += 1,
-                PendingInteractionKind::Steer | PendingInteractionKind::Interrupt => {}
+                PendingInteractionKind::RequestUserInput
+                    if seen.insert((PendingOwnerRequestKind::Question, request_ref)) =>
+                {
+                    requests.questions += 1;
+                }
+                PendingInteractionKind::InnerApproval
+                    if seen.insert((PendingOwnerRequestKind::Approval, request_ref)) =>
+                {
+                    requests.approvals += 1;
+                }
+                _ => {}
             }
         }
         requests
+    }
+
+    /// Query current request authority without consuming or renewing a correlation.
+    #[cfg(any(unix, test))]
+    pub(crate) fn pending_owner_interactions<'a>(
+        &'a self,
+        observed_at: &'a RadioTimestamp,
+    ) -> impl Iterator<Item = PendingOwnerRequest> + 'a {
+        let mut seen = BTreeSet::new();
+        self.pending_interactions
+            .iter()
+            .filter_map(move |(correlation, pending)| {
+                let kind = match pending.kind {
+                    PendingInteractionKind::RequestUserInput => PendingOwnerRequestKind::Question,
+                    PendingInteractionKind::InnerApproval => PendingOwnerRequestKind::Approval,
+                    PendingInteractionKind::Steer | PendingInteractionKind::Interrupt => {
+                        return None;
+                    }
+                };
+                let request =
+                    self.authorized_pending_owner_interaction(correlation, kind, observed_at)?;
+                // Supported replay can issue another token for the same request.
+                // Choose an already-current token only after exact validation.
+                seen.insert((kind, pending.driver_request_ref.as_ref()?))
+                    .then_some(request)
+            })
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn authorized_pending_owner_interaction(
+        &self,
+        correlation: &OpaqueRef,
+        kind: PendingOwnerRequestKind,
+        observed_at: &RadioTimestamp,
+    ) -> Option<PendingOwnerRequest> {
+        if !self.workload_admission_open() {
+            return None;
+        }
+        let expected_kind = match kind {
+            PendingOwnerRequestKind::Question => PendingInteractionKind::RequestUserInput,
+            PendingOwnerRequestKind::Approval => PendingInteractionKind::InnerApproval,
+        };
+        let (pending, target) = self
+            .validate_pending_interaction(correlation, expected_kind, observed_at)
+            .ok()?;
+        Some(PendingOwnerRequest {
+            correlation: correlation.clone(),
+            request_ref: pending.driver_request_ref?,
+            target,
+            kind,
+        })
     }
 
     #[cfg(any(unix, test))]
@@ -3019,6 +3097,269 @@ mod tests {
             } if target.radio_job_id == Some(id("job-adopt-pending"))
                 && observed == request_ref
         ));
+    }
+
+    fn home_pending_core() -> (RadioCore, OpaqueRef, OpaqueRef, RadioTimestamp) {
+        let mut core = RadioCore::new(binding());
+        core.register_observed_turn(
+            OpaqueRef::new("home-authority-thread").unwrap(),
+            ActiveTurn {
+                radio_job_id: None,
+                turn_ref: OpaqueRef::new("home-authority-turn").unwrap(),
+                turn_generation: 1,
+                app_server_process_generation: 1,
+                radio_fence: RadioFence::new(1).unwrap(),
+            },
+        )
+        .unwrap();
+        let approval = OpaqueRef::new("home-authority-approval").unwrap();
+        let request = OpaqueRef::new("home-authority-request").unwrap();
+        core.register_pending_inner_approval(
+            approval.clone(),
+            request.clone(),
+            RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
+        )
+        .unwrap();
+        (
+            core,
+            approval,
+            request,
+            RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+        )
+    }
+
+    /// TC-ACC-RADIO-003: Home queries do not consume, renew, or choose another request.
+    #[test]
+    fn home_pending_authority_queries_preserve_exact_requests_and_existing_consumption() {
+        use super::PendingOwnerRequestKind::{Approval, Question};
+        let (mut core, approval, request, observed_at) = home_pending_core();
+        let question = OpaqueRef::new("home-authority-question").unwrap();
+        let question_request = OpaqueRef::new("home-authority-question-request").unwrap();
+        core.register_pending_request_user_input(
+            question.clone(),
+            question_request.clone(),
+            true,
+            RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
+        )
+        .unwrap();
+        core.register_pending_active_turn_controls(
+            OpaqueRef::new("home-authority-steer").unwrap(),
+            OpaqueRef::new("home-authority-interrupt").unwrap(),
+            RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
+        )
+        .unwrap();
+        let before = core.snapshot_bytes().unwrap();
+        for _ in 0..2 {
+            let requests = core
+                .pending_owner_interactions(&observed_at)
+                .collect::<Vec<_>>();
+            assert_eq!(requests.len(), 2);
+            assert!(
+                requests
+                    .iter()
+                    .any(|pending| pending.correlation == approval
+                        && pending.request_ref == request
+                        && pending.kind == Approval)
+            );
+            assert!(
+                requests
+                    .iter()
+                    .any(|pending| pending.correlation == question
+                        && pending.request_ref == question_request
+                        && pending.kind == Question)
+            );
+            assert!(
+                core.authorized_pending_owner_interaction(&approval, Question, &observed_at)
+                    .is_none()
+            );
+            assert!(
+                core.authorized_pending_owner_interaction(
+                    &OpaqueRef::new("home-unknown-correlation").unwrap(),
+                    Approval,
+                    &observed_at
+                )
+                .is_none()
+            );
+        }
+        assert_eq!(core.snapshot_bytes().unwrap(), before);
+        let action = core
+            .ingest(envelope(
+                "home-answer-job",
+                "home-answer-message",
+                "2026-08-23T18:00:00Z",
+                InboundAction::InnerApprovalResponse {
+                    interaction_correlation_ref: approval.clone(),
+                    decision: ApprovalDecision::Deny,
+                },
+            ))
+            .unwrap();
+        assert!(matches!(action, IngestDisposition::Accepted {
+            action: AuthorizedAction::InnerApprovalResponse { request_ref, .. }, ..
+        } if request_ref == request));
+        assert!(
+            core.authorized_pending_owner_interaction(&approval, Approval, &observed_at)
+                .is_none()
+        );
+        assert!(
+            core.authorized_pending_owner_interaction(&question, Question, &observed_at)
+                .is_some()
+        );
+    }
+
+    /// TC-ACC-RADIO-003: every existing current-authority fence applies at read time.
+    #[test]
+    fn home_pending_authority_rejects_unhealthy_expired_and_cross_target_controls() {
+        use super::PendingOwnerRequestKind::Approval;
+        let (core, approval, _, observed_at) = home_pending_core();
+        let original = core.snapshot_bytes().unwrap();
+        let mutations: &[fn(&mut RadioCore)] = &[
+            |core| core.enabled = false,
+            |core| core.enforcement_healthy = false,
+            |core| core.reconciliation_gap = true,
+            |core| core.current_plan_fingerprint = Digest::of_text("changed-plan"),
+            |core| core.binding.target.plan_fingerprint = Digest::of_text("changed-binding-plan"),
+            |core| core.binding.radio_fence = RadioFence::new(2).unwrap(),
+            |core| core.binding.target.app_server_process_generation = 2,
+            |core| core.active_turn = None,
+            |core| core.active_turn.as_mut().unwrap().turn_generation = 2,
+            |core| {
+                core.active_turn.as_mut().unwrap().turn_ref =
+                    OpaqueRef::new("another-home-turn").unwrap()
+            },
+            |core| {
+                core.pending_interactions
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .driver_request_ref = None
+            },
+            |core| {
+                core.pending_interactions
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .plan_fingerprint = Digest::of_text("stale-plan")
+            },
+            |core| {
+                core.pending_interactions
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .radio_fence = RadioFence::new(2).unwrap()
+            },
+            |core| {
+                core.pending_interactions
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .target
+                    .turn_generation = 2
+            },
+            |core| {
+                core.pending_interactions
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .expires_at = RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap()
+            },
+        ];
+        for (index, mutate) in mutations.iter().enumerate() {
+            let mut changed = RadioCore::restore(&original).unwrap();
+            mutate(&mut changed);
+            assert!(
+                changed
+                    .authorized_pending_owner_interaction(&approval, Approval, &observed_at)
+                    .is_none(),
+                "mutation {index}"
+            );
+            assert_eq!(
+                changed.pending_owner_interactions(&observed_at).count(),
+                0,
+                "mutation {index}"
+            );
+            assert_eq!(changed.pending_interactions.len(), 1);
+        }
+    }
+
+    /// TC-ACC-RADIO-003: correlation expiry and baseline replay retain distinct lifetimes.
+    #[test]
+    fn home_pending_authority_expiry_resolution_and_supported_fresh_correlation_remain_distinct() {
+        use super::PendingOwnerRequestKind::{Approval, Question};
+        let (mut core, expired, request, _) = home_pending_core();
+        let observed_at = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        assert!(
+            core.authorized_pending_owner_interaction(&expired, Approval, &observed_at)
+                .is_none()
+        );
+        assert_eq!(core.pending_owner_requests().approvals, 1);
+        let fresh = OpaqueRef::new("home-replayed-current-correlation").unwrap();
+        core.register_pending_inner_approval(
+            fresh.clone(),
+            request.clone(),
+            RadioTimestamp::new("2026-08-25T18:00:00Z").unwrap(),
+        )
+        .unwrap();
+        let both_current = RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap();
+        let before = core.snapshot_bytes().unwrap();
+        for at in [&both_current, &observed_at] {
+            assert_eq!(core.pending_owner_requests().approvals, 1);
+            let projected = core.pending_owner_interactions(at).collect::<Vec<_>>();
+            assert_eq!(projected.len(), 1);
+            assert_eq!(projected[0].request_ref, request);
+            assert!(
+                core.authorized_pending_owner_interaction(&projected[0].correlation, Approval, at)
+                    .is_some()
+            );
+        }
+        assert!(
+            core.authorized_pending_owner_interaction(&expired, Approval, &both_current)
+                .is_some()
+        );
+        assert!(
+            core.authorized_pending_owner_interaction(&fresh, Approval, &both_current)
+                .is_some()
+        );
+        assert_eq!(core.snapshot_bytes().unwrap(), before);
+        let mut restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert!(
+            restored
+                .authorized_pending_owner_interaction(&fresh, Approval, &observed_at)
+                .is_some()
+        );
+        assert!(
+            restored
+                .authorized_pending_owner_interaction(&expired, Approval, &observed_at)
+                .is_none()
+        );
+        assert_eq!(restored.pending_owner_interactions(&observed_at).count(), 1);
+        assert_eq!(restored.pending_owner_requests().approvals, 1);
+        assert_eq!(
+            restored
+                .pending_owner_interactions(&observed_at)
+                .next()
+                .unwrap()
+                .correlation,
+            fresh
+        );
+        assert_eq!(restored.invalidate_resolved_server_request(&request), 2);
+        assert_eq!(restored.pending_owner_interactions(&observed_at).count(), 0);
+        assert_eq!(restored.pending_owner_requests().approvals, 0);
+        let unqualified = OpaqueRef::new("home-unqualified-question").unwrap();
+        assert!(
+            restored
+                .register_pending_request_user_input(
+                    unqualified.clone(),
+                    request,
+                    false,
+                    RadioTimestamp::new("2026-08-25T18:00:00Z").unwrap()
+                )
+                .is_err()
+        );
+        assert!(
+            restored
+                .authorized_pending_owner_interaction(&unqualified, Question, &observed_at)
+                .is_none()
+        );
     }
 
     // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: attention follows unresolved requests.

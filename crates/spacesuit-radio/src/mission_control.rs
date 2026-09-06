@@ -5,10 +5,11 @@ use spacesuit_core::configuration::Digest;
 use crate::{
     OpaqueRef, ProjectNotificationPolicy, RadioError, RadioErrorCode, RadioId, RadioTimestamp,
     slack::{
-        MISSION_CONTROL_ENVIRONMENT_ACTION_ID, MISSION_CONTROL_INTERRUPT_ACTION_ID,
-        MISSION_CONTROL_LIFECYCLE_ACTION_ID, MISSION_CONTROL_MORE_ACTION_ID,
-        MISSION_CONTROL_MORE_ARCHIVE, MISSION_CONTROL_MORE_FORK, MISSION_CONTROL_MORE_MODELS,
-        MISSION_CONTROL_NAVIGATION_ACTION_ID, MISSION_CONTROL_STATUS_ACTION_ID,
+        MISSION_CONTROL_ANSWER_ACTION_ID, MISSION_CONTROL_ENVIRONMENT_ACTION_ID,
+        MISSION_CONTROL_INTERRUPT_ACTION_ID, MISSION_CONTROL_LIFECYCLE_ACTION_ID,
+        MISSION_CONTROL_MORE_ACTION_ID, MISSION_CONTROL_MORE_ARCHIVE, MISSION_CONTROL_MORE_FORK,
+        MISSION_CONTROL_MORE_MODELS, MISSION_CONTROL_NAVIGATION_ACTION_ID,
+        MISSION_CONTROL_REVIEW_ACTION_ID, MISSION_CONTROL_STATUS_ACTION_ID,
         MISSION_CONTROL_STEER_ACTION_ID, escape_slack_text,
     },
 };
@@ -23,6 +24,8 @@ const MAX_TASK_REPORT_CHARACTERS: usize = 1_500;
 const MAX_TASK_REPORT_TITLE_CHARACTERS: usize = 96;
 const MAX_TASK_REPORT_VALUE_CHARACTERS: usize = 128;
 const MAX_PROJECT_CARD_TITLE_CHARACTERS: usize = 96;
+const MAX_VISIBLE_PENDING_REQUESTS: usize = 8;
+const MAX_PENDING_REQUEST_PREVIEW_CHARACTERS: usize = 240;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub(crate) struct MissionControlThreadCounts {
     pub working: usize,
@@ -96,6 +99,22 @@ pub(crate) enum MissionControlAttention {
     Blocked,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(crate) enum MissionControlPendingRequestKind {
+    Question,
+    Approval,
+}
+
+/// Bounded display joined to current core authority by the Hub. The complete
+/// native request body stays with the driver and is not part of the snapshot.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct MissionControlPendingRequest {
+    pub kind: MissionControlPendingRequestKind,
+    pub preview: String,
+    #[serde(skip)]
+    pub interaction_correlation_ref: OpaqueRef,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(crate) struct MissionControlAgent {
     #[serde(skip)]
@@ -116,6 +135,9 @@ pub(crate) struct MissionControlAgent {
     pub title: Option<String>,
     pub state: MissionControlAgentState,
     pub attention: MissionControlAttention,
+    pub pending_requests: Vec<MissionControlPendingRequest>,
+    /// Includes current pending requests whose display or interaction is unavailable.
+    pub pending_request_count: usize,
     pub objective: Option<String>,
     pub current_step: Option<String>,
     pub blocker: Option<String>,
@@ -640,6 +662,7 @@ fn push_task_row(
     agent: &MissionControlAgent,
     view: &MissionControlView<'_>,
 ) -> Result<(), RadioError> {
+    let pending_requests = available_pending_requests(agent)?;
     let title = agent
         .objective
         .as_deref()
@@ -678,6 +701,11 @@ fn push_task_row(
         text.push('\n');
         text.push_str(&bounded_text(&escape_slack_text(update), 240));
     }
+    let unavailable = agent.pending_request_count - pending_requests.len();
+    if unavailable > 0 {
+        text.push('\n');
+        text.push_str(&unavailable_request_text(unavailable));
+    }
     let intent = MissionControlNavigationIntent::Thread {
         project_id: &project.project_id,
         codex_thread_id: &agent.codex_thread_id,
@@ -690,24 +718,109 @@ fn push_task_row(
         return Err(malformed_home());
     }
     let value = navigation_value(view.navigation, intent)?;
+    let detail_label = if agent.pending_request_count > 1 {
+        "Review requests"
+    } else {
+        "Details"
+    };
     let mut open = navigation_button(
         if link.is_some() {
             "Open task"
         } else {
-            "Details"
+            detail_label
         },
         value,
     );
     if let Some(link) = link {
         open["url"] = json!(link.url);
     } else {
-        text.push_str("\nConversation link unavailable; open Details to retry.");
+        text.push_str(&format!(
+            "\nConversation link unavailable; open {detail_label} to retry."
+        ));
     }
     blocks.push(
         json!({"type": "section", "text": {"type": "mrkdwn", "text": text}, "accessory": open}),
     );
+    let mut actions = Vec::with_capacity(2);
+    if let [request] = pending_requests.as_slice()
+        && agent.pending_request_count == 1
+    {
+        actions.push(pending_request_button(request));
+    }
     if link.is_some() {
-        blocks.push(json!({"type": "actions", "elements": [navigation_button("Details", value)]}));
+        actions.push(navigation_button(detail_label, value));
+    }
+    if !actions.is_empty() {
+        blocks.push(json!({"type": "actions", "elements": actions}));
+    }
+    Ok(())
+}
+
+fn available_pending_requests(
+    agent: &MissionControlAgent,
+) -> Result<Vec<&MissionControlPendingRequest>, RadioError> {
+    if agent.pending_requests.len() > MAX_VISIBLE_PENDING_REQUESTS
+        || agent.pending_requests.len() > agent.pending_request_count
+        || agent
+            .pending_requests
+            .iter()
+            .any(|request| request.preview.chars().count() > MAX_PENDING_REQUEST_PREVIEW_CHARACTERS)
+    {
+        return Err(malformed_home());
+    }
+    Ok(agent
+        .pending_requests
+        .iter()
+        .filter(|request| !request.preview.trim().is_empty())
+        .collect())
+}
+
+fn pending_request_button(request: &MissionControlPendingRequest) -> Value {
+    let (label, action_id) = match request.kind {
+        MissionControlPendingRequestKind::Question => ("Answer", MISSION_CONTROL_ANSWER_ACTION_ID),
+        MissionControlPendingRequestKind::Approval => ("Review", MISSION_CONTROL_REVIEW_ACTION_ID),
+    };
+    json!({
+        "type": "button",
+        "action_id": action_id,
+        "text": {"type": "plain_text", "text": label},
+        "value": request.interaction_correlation_ref.as_str(),
+    })
+}
+
+fn unavailable_request_text(count: usize) -> String {
+    format!(
+        "Request display unavailable for {count} pending request{}. Open the task for current details.",
+        plural(count),
+    )
+}
+
+fn push_pending_requests(
+    blocks: &mut Vec<Value>,
+    agent: &MissionControlAgent,
+) -> Result<(), RadioError> {
+    let requests = available_pending_requests(agent)?;
+    for (index, request) in requests.iter().enumerate() {
+        let kind = match request.kind {
+            MissionControlPendingRequestKind::Question => "Question",
+            MissionControlPendingRequestKind::Approval => "Approval",
+        };
+        blocks.push(json!({
+            "type": "section",
+            "text": {"type": "mrkdwn", "text": format!(
+                "*{kind} {}*\n{}",
+                index + 1,
+                escape_slack_text(&request.preview),
+            )},
+            "accessory": pending_request_button(request),
+        }));
+    }
+    let unavailable = agent.pending_request_count - requests.len();
+    if unavailable > 0 {
+        blocks.push(json!({
+            "type": "context",
+            "elements": [{"type": "plain_text", "text": unavailable_request_text(unavailable)}],
+        }));
     }
     Ok(())
 }
@@ -792,6 +905,7 @@ fn render_thread<'a>(
         .map(|element| json!({"type": "actions", "elements": [element]})),
     );
     push_agent_card(&mut blocks, agent, None);
+    push_pending_requests(&mut blocks, agent)?;
     if let Some(url) = conversation_url {
         let mut open = navigation_button(
             "Open task",
@@ -1434,7 +1548,18 @@ fn block_exceeds_bound(block: &Value) -> bool {
 pub(crate) fn mission_control_revision(
     snapshot: &MissionControlSnapshot,
 ) -> Result<Digest, RadioError> {
-    serde_json::to_value(snapshot)
+    // Replacing a request can preserve all descriptive fields. Include its
+    // exact selection in the refresh revision without serializing the token
+    // into the descriptive snapshot or retaining a second request body.
+    let correlations = snapshot
+        .projects
+        .iter()
+        .flat_map(|project| &project.agents)
+        .flat_map(|agent| &agent.pending_requests)
+        .map(|request| request.interaction_correlation_ref.as_str())
+        .collect::<Vec<_>>();
+    let selection_revision = Digest::of_json(&json!(correlations)).map_err(|_| malformed_home())?;
+    serde_json::to_value((snapshot, selection_revision))
         .map_err(|_| malformed_home())
         .and_then(|value| {
             Digest::of_json(&value).map_err(|_| {
@@ -1581,6 +1706,8 @@ mod tests {
             title: Some(format!("Task {index:03}")),
             state: MissionControlAgentState::Idle,
             attention: MissionControlAttention::None,
+            pending_requests: Vec::new(),
+            pending_request_count: 0,
             objective: Some(format!("Objective {index:03}")),
             current_step: Some(format!("Current {index:03}")),
             blocker: None,
@@ -1716,6 +1843,297 @@ mod tests {
         actions(view)
             .iter()
             .any(|value| value["action_id"] == action_id)
+    }
+
+    fn pending_request(
+        kind: MissionControlPendingRequestKind,
+        index: usize,
+    ) -> MissionControlPendingRequest {
+        MissionControlPendingRequest {
+            kind,
+            preview: format!("Supplied request text {index}"),
+            interaction_correlation_ref: OpaqueRef::new(format!(
+                "pending-request-correlation-{index}"
+            ))
+            .unwrap(),
+        }
+    }
+
+    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: Home launchers preserve
+    // the current exact selection and keep the existing row/block budget.
+    #[test]
+    fn single_pending_request_has_exact_home_and_detail_launchers() {
+        for (kind, action_id, label) in [
+            (
+                MissionControlPendingRequestKind::Question,
+                MISSION_CONTROL_ANSWER_ACTION_ID,
+                "Answer",
+            ),
+            (
+                MissionControlPendingRequestKind::Approval,
+                MISSION_CONTROL_REVIEW_ACTION_ID,
+                "Review",
+            ),
+        ] {
+            let mut project = sample_project(0, 1, MAX_VISIBLE_AGENTS);
+            for (index, agent) in project.agents.iter_mut().enumerate() {
+                agent.state = MissionControlAgentState::Working;
+                agent.attention = match kind {
+                    MissionControlPendingRequestKind::Question => MissionControlAttention::Question,
+                    MissionControlPendingRequestKind::Approval => MissionControlAttention::Approval,
+                };
+                let mut request = pending_request(kind, index);
+                request.interaction_correlation_ref =
+                    OpaqueRef::new(format!("{index:04}{}", "x".repeat(1020))).unwrap();
+                agent.pending_requests = vec![request];
+                agent.pending_request_count = 1;
+            }
+            let snapshot = snapshot(vec![project]);
+            let project = &snapshot.projects[0];
+            let url = "https://workspace.slack.com/archives/C123/p1750000000000001";
+            let links = [MissionControlTaskLink {
+                project_id: &project.project_id,
+                codex_thread_id: &project.agents[0].codex_thread_id,
+                url,
+            }];
+            let row = render_with_links(
+                &snapshot,
+                MissionControlNavigationIntent::Overview,
+                &links,
+                None,
+            );
+            assert!(row["blocks"].as_array().unwrap().len() <= 2 * MAX_VISIBLE_AGENTS + 5);
+            let launchers = actions(&row)
+                .into_iter()
+                .filter(|action| action["action_id"] == action_id)
+                .collect::<Vec<_>>();
+            assert_eq!(launchers.len(), MAX_VISIBLE_AGENTS);
+            for agent in &project.agents {
+                let correlation = agent.pending_requests[0]
+                    .interaction_correlation_ref
+                    .as_str();
+                let launcher = launchers
+                    .iter()
+                    .find(|action| action["value"] == correlation)
+                    .unwrap();
+                assert_eq!(launcher["text"]["text"], label);
+                assert!(launcher.get("url").is_none());
+            }
+            assert!(
+                actions(&row).iter().any(|action| {
+                    action["text"]["text"] == "Open task" && action["url"] == url
+                })
+            );
+            let detail = render_view(
+                &snapshot,
+                MissionControlNavigationIntent::Thread {
+                    project_id: &project.project_id,
+                    codex_thread_id: &project.agents[0].codex_thread_id,
+                },
+            );
+            let detail_actions = actions(&detail);
+            let launcher = detail_actions
+                .iter()
+                .find(|action| action["action_id"] == action_id)
+                .unwrap();
+            assert_eq!(
+                launcher["value"],
+                project.agents[0].pending_requests[0]
+                    .interaction_correlation_ref
+                    .as_str()
+            );
+            assert!(text(&detail).contains("Supplied request text 0"));
+        }
+    }
+
+    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: equal text cannot
+    // choose a request; several pending requests require explicit selection.
+    #[test]
+    fn multiple_pending_requests_navigate_to_bounded_explicit_selection() {
+        let mut project = sample_project(0, 1, 1);
+        let agent = &mut project.agents[0];
+        agent.attention = MissionControlAttention::Question;
+        agent.pending_request_count = 10;
+        agent.pending_requests = (0..MAX_VISIBLE_PENDING_REQUESTS)
+            .map(|index| {
+                let kind = if index % 2 == 0 {
+                    MissionControlPendingRequestKind::Question
+                } else {
+                    MissionControlPendingRequestKind::Approval
+                };
+                let mut request = pending_request(kind, index);
+                request.preview = "<&@channel".repeat(24);
+                request
+            })
+            .collect();
+        let mut snapshot = snapshot(vec![project]);
+        for reverse in [false, true] {
+            if reverse {
+                snapshot.projects[0].agents[0].pending_requests.reverse();
+            }
+            let project = &snapshot.projects[0];
+            let intent = MissionControlNavigationIntent::Thread {
+                project_id: &project.project_id,
+                codex_thread_id: &project.agents[0].codex_thread_id,
+            };
+            let row = render_view(&snapshot, MissionControlNavigationIntent::Overview);
+            assert!(!has_action(&row, MISSION_CONTROL_ANSWER_ACTION_ID));
+            assert!(!has_action(&row, MISSION_CONTROL_REVIEW_ACTION_ID));
+            assert!(actions(&row).iter().any(|action| {
+                action["text"]["text"] == "Review requests"
+                    && action["action_id"] == MISSION_CONTROL_NAVIGATION_ACTION_ID
+            }));
+            let detail = render_view(&snapshot, intent);
+            let detail_actions = actions(&detail);
+            let launchers = detail_actions
+                .iter()
+                .filter(|action| {
+                    action["action_id"] == MISSION_CONTROL_ANSWER_ACTION_ID
+                        || action["action_id"] == MISSION_CONTROL_REVIEW_ACTION_ID
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(launchers.len(), MAX_VISIBLE_PENDING_REQUESTS);
+            for request in &project.agents[0].pending_requests {
+                let launcher = launchers
+                    .iter()
+                    .find(|action| action["value"] == request.interaction_correlation_ref.as_str())
+                    .unwrap();
+                let expected_action = match request.kind {
+                    MissionControlPendingRequestKind::Question => MISSION_CONTROL_ANSWER_ACTION_ID,
+                    MissionControlPendingRequestKind::Approval => MISSION_CONTROL_REVIEW_ACTION_ID,
+                };
+                assert_eq!(launcher["action_id"], expected_action);
+            }
+            let rendered = text(&detail);
+            assert!(rendered.contains("Request display unavailable for 2 pending requests"));
+            assert!(rendered.contains("Question"));
+            assert!(rendered.contains("Approval"));
+            assert!(rendered.contains("&lt;&amp;@\u{200b}channel"));
+            assert!(!rendered.contains("<&@channel"));
+            assert!(detail["blocks"].as_array().unwrap().len() < MAX_HOME_BLOCKS);
+        }
+    }
+
+    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: missing/expired
+    // display eligibility preserves descriptive attention and exact recovery.
+    #[test]
+    fn unavailable_pending_display_keeps_attention_without_a_launcher() {
+        for empty_preview in [false, true] {
+            let mut project = sample_project(0, 1, 1);
+            let agent = &mut project.agents[0];
+            agent.attention = MissionControlAttention::Question;
+            agent.pending_request_count = 1;
+            if empty_preview {
+                let mut request = pending_request(MissionControlPendingRequestKind::Question, 0);
+                request.preview = " \n\t".to_owned();
+                agent.pending_requests.push(request);
+            }
+            let snapshot = snapshot(vec![project]);
+            let project = &snapshot.projects[0];
+            let url = "https://workspace.slack.com/archives/C123/p1750000000000001";
+            let links = [MissionControlTaskLink {
+                project_id: &project.project_id,
+                codex_thread_id: &project.agents[0].codex_thread_id,
+                url,
+            }];
+            for (intent, conversation_url) in [
+                (MissionControlNavigationIntent::Overview, None),
+                (
+                    MissionControlNavigationIntent::Thread {
+                        project_id: &project.project_id,
+                        codex_thread_id: &project.agents[0].codex_thread_id,
+                    },
+                    Some(url),
+                ),
+            ] {
+                let view = render_with_links(&snapshot, intent, &links, conversation_url);
+                assert!(!has_action(&view, MISSION_CONTROL_ANSWER_ACTION_ID));
+                assert!(!has_action(&view, MISSION_CONTROL_REVIEW_ACTION_ID));
+                let rendered = text(&view);
+                assert!(rendered.contains("Answer needed"));
+                assert!(rendered.contains("Request display unavailable for 1 pending request"));
+                assert!(actions(&view).iter().any(|action| {
+                    action["text"]["text"] == "Open task" && action["url"] == url
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn pending_request_replacement_refreshes_home_without_serializing_tokens() {
+        let mut original = snapshot(vec![sample_project(0, 1, 1)]);
+        original.projects[0].agents[0].pending_request_count = 1;
+        original.projects[0].agents[0].pending_requests = vec![pending_request(
+            MissionControlPendingRequestKind::Question,
+            0,
+        )];
+        let mut changed = original.clone();
+        changed.projects[0].agents[0].pending_requests[0].interaction_correlation_ref =
+            OpaqueRef::new("replacement-request-correlation").unwrap();
+        assert_eq!(
+            serde_json::to_value(&original).unwrap(),
+            serde_json::to_value(&changed).unwrap()
+        );
+        assert_ne!(
+            mission_control_revision(&original).unwrap(),
+            mission_control_revision(&changed).unwrap()
+        );
+        assert!(
+            !serde_json::to_string(&original)
+                .unwrap()
+                .contains("pending-request-correlation")
+        );
+    }
+
+    #[test]
+    fn malformed_pending_request_projection_fails_before_rendering_controls() {
+        for invalid in 0..3 {
+            let mut project = sample_project(0, 1, 1);
+            let agent = &mut project.agents[0];
+            agent.attention = MissionControlAttention::Question;
+            agent.pending_request_count = 1;
+            agent.pending_requests = vec![pending_request(
+                MissionControlPendingRequestKind::Question,
+                0,
+            )];
+            match invalid {
+                0 => agent.pending_request_count = 0,
+                1 => {
+                    agent.pending_request_count = 9;
+                    agent.pending_requests = (0..9)
+                        .map(|index| {
+                            pending_request(MissionControlPendingRequestKind::Question, index)
+                        })
+                        .collect();
+                }
+                _ => agent.pending_requests[0].preview = "x".repeat(241),
+            }
+            let snapshot = snapshot(vec![project]);
+            let project = &snapshot.projects[0];
+            let intent = MissionControlNavigationIntent::Thread {
+                project_id: &project.project_id,
+                codex_thread_id: &project.agents[0].codex_thread_id,
+            };
+            let navigation = mission_control_navigation_intents(&snapshot, intent)
+                .unwrap()
+                .into_iter()
+                .enumerate()
+                .map(|(index, intent)| MissionControlNavigation {
+                    intent,
+                    opaque_value: RadioId::new(format!("navigation-{index}")).unwrap(),
+                })
+                .collect::<Vec<_>>();
+            assert!(
+                render_thread(
+                    &snapshot,
+                    project,
+                    &project.agents[0].codex_thread_id,
+                    &navigation,
+                    None,
+                )
+                .is_err()
+            );
+        }
     }
 
     #[test]

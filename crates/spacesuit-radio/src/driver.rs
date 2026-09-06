@@ -2,6 +2,10 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -30,6 +34,98 @@ const MAX_STATUSLINE_ITEMS: usize = 32;
 const MAX_STATUS_VALUE_CHARACTERS: usize = 128;
 const MAX_MISSION_CONTROL_PLAN_STEPS: usize = 64;
 const MAX_MISSION_CONTROL_SUMMARY_CHARACTERS: usize = 320;
+const MAX_PENDING_DISPLAYS: usize = 8;
+const MAX_PENDING_DISPLAY_BYTES: usize = 262_144;
+const MAX_HUB_PENDING_DISPLAY_BYTES: usize = 16_777_216;
+const PENDING_DISPLAY_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Inert normalized content; eligibility always comes from current request authority.
+pub(crate) enum PendingRequestDisplay {
+    Approval(BoundedText),
+    Questions(Vec<InteractiveQuestion>),
+}
+
+pub(crate) struct PendingDisplayBudget {
+    bytes: AtomicUsize,
+}
+
+impl PendingDisplayBudget {
+    #[cfg(any(unix, test))]
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            bytes: AtomicUsize::new(0),
+        })
+    }
+}
+
+#[derive(Default)]
+struct PendingDisplayUsage {
+    entries: usize,
+    bytes: usize,
+}
+
+struct PendingDisplayLease {
+    hub: Arc<PendingDisplayBudget>,
+    driver: Arc<Mutex<PendingDisplayUsage>>,
+    bytes: usize,
+}
+
+impl Drop for PendingDisplayLease {
+    fn drop(&mut self) {
+        let mut usage = self
+            .driver
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        usage.entries -= 1;
+        usage.bytes -= self.bytes;
+        self.hub.bytes.fetch_sub(self.bytes, Ordering::Relaxed);
+    }
+}
+
+pub(crate) struct RetainedPendingRequestDisplay {
+    payload: PendingRequestDisplay,
+    expires_at: Instant,
+    _lease: PendingDisplayLease,
+}
+
+impl RetainedPendingRequestDisplay {
+    #[cfg(any(unix, test))]
+    pub(crate) fn payload(&self) -> &PendingRequestDisplay {
+        &self.payload
+    }
+
+    fn allocation_bytes(&self) -> Option<usize> {
+        match &self.payload {
+            PendingRequestDisplay::Approval(text) => Some(text.as_str().len()),
+            PendingRequestDisplay::Questions(questions) => {
+                question_display_allocation(questions, questions.capacity())
+            }
+        }
+    }
+}
+
+fn question_display_allocation(
+    questions: &[InteractiveQuestion],
+    capacity: usize,
+) -> Option<usize> {
+    questions.iter().try_fold(
+        capacity.checked_mul(size_of::<InteractiveQuestion>())?,
+        |bytes, question| {
+            bytes
+                .checked_add(question.question_id.as_str().len())?
+                .checked_add(question.text.as_str().len())?
+                .checked_add(
+                    question
+                        .options
+                        .capacity()
+                        .checked_mul(size_of::<BoundedText>())?,
+                )?
+                .checked_add(question.options.iter().try_fold(0_usize, |bytes, option| {
+                    bytes.checked_add(option.as_str().len())
+                })?)
+        },
+    )
+}
 
 #[cfg(unix)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -680,6 +776,7 @@ struct PendingRequest {
     kind: PendingRequestKind,
     target: TurnTarget,
     content_digest: Digest,
+    display: Option<Arc<RetainedPendingRequestDisplay>>,
 }
 
 #[derive(Clone)]
@@ -828,6 +925,8 @@ pub struct NativeCodexDriver {
     remote_pairing_result: Option<Result<RemotePairing, RadioError>>,
     active: Option<ActiveDriverTurn>,
     pending: BTreeMap<OpaqueRef, PendingRequest>,
+    pending_display_budget: Option<Arc<PendingDisplayBudget>>,
+    pending_display_usage: Arc<Mutex<PendingDisplayUsage>>,
     buffered_events: VecDeque<DriverEventEnvelope>,
     seen_commands: BTreeMap<RadioId, SeenCommand>,
     status_handshake: Option<DriverStatusHandshake>,
@@ -848,6 +947,108 @@ struct PendingRemotePairing {
 }
 
 impl NativeCodexDriver {
+    #[cfg(any(unix, test))]
+    pub(crate) fn set_pending_display_budget(
+        &mut self,
+        budget: Arc<PendingDisplayBudget>,
+    ) -> Result<(), RadioError> {
+        if self.active.is_some()
+            || !self.pending.is_empty()
+            || self
+                .pending_display_usage
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .entries
+                != 0
+        {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "pending display budget must be attached before driver recovery",
+            ));
+        }
+        self.pending_display_budget = Some(budget);
+        Ok(())
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn pending_request_display(
+        &self,
+        request_ref: &OpaqueRef,
+        target: &TurnTarget,
+    ) -> Option<Arc<RetainedPendingRequestDisplay>> {
+        let active = self.active.as_ref()?;
+        if &active.target != target
+            || self
+                .attached_thread
+                .as_ref()
+                .is_none_or(|(thread, generation)| {
+                    thread != &active.thread_ref || *generation != active.thread_generation
+                })
+        {
+            return None;
+        }
+        let pending = self.pending.get(request_ref)?;
+        let display = pending.display.as_ref()?;
+        (pending.target == *target && Instant::now() < display.expires_at)
+            .then(|| Arc::clone(display))
+    }
+
+    fn expire_pending_request_displays(&mut self, now: Instant) {
+        for pending in self.pending.values_mut() {
+            if pending.display.as_ref().is_some_and(|display| {
+                now >= display.expires_at
+                    || self
+                        .active
+                        .as_ref()
+                        .is_none_or(|active| active.target != pending.target)
+            }) {
+                pending.display = None;
+            }
+        }
+    }
+
+    fn retain_pending_display(
+        &self,
+        bytes: Option<usize>,
+        payload: impl FnOnce() -> PendingRequestDisplay,
+    ) -> Option<Arc<RetainedPendingRequestDisplay>> {
+        let bytes = bytes?;
+        let hub = self.pending_display_budget.as_ref()?;
+        let mut usage = self.pending_display_usage.lock().ok()?;
+        let driver_bytes = usage.bytes.checked_add(bytes)?;
+        if usage.entries >= MAX_PENDING_DISPLAYS || driver_bytes > MAX_PENDING_DISPLAY_BYTES {
+            return None;
+        }
+        hub.bytes
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current
+                    .checked_add(bytes)
+                    .filter(|sum| *sum <= MAX_HUB_PENDING_DISPLAY_BYTES)
+            })
+            .ok()?;
+        usage.entries += 1;
+        usage.bytes = driver_bytes;
+        drop(usage);
+        let lease = PendingDisplayLease {
+            hub: Arc::clone(hub),
+            driver: Arc::clone(&self.pending_display_usage),
+            bytes,
+        };
+        let retained = RetainedPendingRequestDisplay {
+            payload: payload(),
+            expires_at: Instant::now() + PENDING_DISPLAY_TTL,
+            _lease: lease,
+        };
+        // Vec cloning retains at most the source capacities charged above.
+        debug_assert!(
+            retained
+                .allocation_bytes()
+                .is_some_and(|actual| actual <= bytes)
+        );
+        Some(Arc::new(retained))
+    }
+
     #[cfg(any(unix, test))]
     pub(crate) fn start_remote_pairing(&mut self) -> Result<(), RadioError> {
         if self.remote_pairing.is_some() || self.remote_pairing_result.is_some() {
@@ -1463,6 +1664,8 @@ impl NativeCodexDriver {
             remote_pairing_result: None,
             active: None,
             pending: BTreeMap::new(),
+            pending_display_budget: None,
+            pending_display_usage: Arc::new(Mutex::new(PendingDisplayUsage::default())),
             buffered_events: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
@@ -3176,6 +3379,7 @@ impl NativeCodexDriver {
 
     /// Return one normalized event without blocking. Raw frames never escape.
     pub fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
+        self.expire_pending_request_displays(Instant::now());
         if let Some(event) = self.buffered_events.pop_front() {
             return Ok(Some(event));
         }
@@ -3814,6 +4018,9 @@ impl NativeCodexDriver {
                     })
                 } else {
                     let text = approval_text(&params);
+                    let display = self.retain_pending_display(Some(text.as_str().len()), || {
+                        PendingRequestDisplay::Approval(text.clone())
+                    });
                     self.pending.insert(
                         request_ref.clone(),
                         PendingRequest {
@@ -3821,6 +4028,7 @@ impl NativeCodexDriver {
                             kind: PendingRequestKind::CommandApproval,
                             target: target.clone(),
                             content_digest,
+                            display,
                         },
                     );
                     self.event_for_active(DriverEvent::InnerApprovalRequest {
@@ -3842,6 +4050,10 @@ impl NativeCodexDriver {
                         state: DriverServerRequestState::Denied,
                     })
                 } else {
+                    let text = approval_text(&params);
+                    let display = self.retain_pending_display(Some(text.as_str().len()), || {
+                        PendingRequestDisplay::Approval(text.clone())
+                    });
                     self.pending.insert(
                         request_ref.clone(),
                         PendingRequest {
@@ -3849,12 +4061,13 @@ impl NativeCodexDriver {
                             kind: PendingRequestKind::FileApproval,
                             target: target.clone(),
                             content_digest,
+                            display,
                         },
                     );
                     self.event_for_active(DriverEvent::InnerApprovalRequest {
                         target,
                         request_ref,
-                        text: approval_text(&params),
+                        text,
                     })
                 }
             }
@@ -4009,6 +4222,10 @@ impl NativeCodexDriver {
                 options,
             });
         }
+        let display = self.retain_pending_display(
+            question_display_allocation(&normalized, normalized.capacity()),
+            || PendingRequestDisplay::Questions(normalized.clone()),
+        );
         self.pending.insert(
             request_ref.clone(),
             PendingRequest {
@@ -4016,6 +4233,7 @@ impl NativeCodexDriver {
                 kind: PendingRequestKind::RequestUserInput { question_ids },
                 target: target.clone(),
                 content_digest,
+                display,
             },
         );
         self.event_for_active(DriverEvent::RequestUserInput {
@@ -4261,6 +4479,8 @@ impl NativeCodexDriver {
             remote_pairing_result: None,
             active: None,
             pending: BTreeMap::new(),
+            pending_display_budget: Some(PendingDisplayBudget::new()),
+            pending_display_usage: Arc::new(Mutex::new(PendingDisplayUsage::default())),
             buffered_events: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
@@ -6562,6 +6782,7 @@ mod tests {
                 kind: PendingRequestKind::CommandApproval,
                 target,
                 content_digest: Digest::of_text("pending request"),
+                display: None,
             },
         );
 
@@ -6776,11 +6997,23 @@ mod tests {
         else {
             panic!("expected replayed approval request");
         };
+        let display = driver
+            .pending_request_display(&request_ref, &target)
+            .unwrap();
+        assert!(
+            matches!(display.payload(), super::PendingRequestDisplay::Approval(text)
+            if text.as_str() == "approve?")
+        );
         let resolved = driver.poll_event().unwrap().unwrap();
         assert!(matches!(
             resolved.event,
             DriverEvent::ServerRequestResolved { .. }
         ));
+        assert!(
+            driver
+                .pending_request_display(&request_ref, &target)
+                .is_none()
+        );
         let existing = crate::ExistingDriverThreadBinding::from_new(
             binding(&compatibility),
             OpaqueRef::new(thread).unwrap(),
@@ -6811,6 +7044,527 @@ mod tests {
             }
         ));
         assert_eq!(state.lock().unwrap().outbound.len(), 3);
+    }
+
+    fn home_pending_driver() -> (NativeCodexDriver, Arc<Mutex<FakeState>>, TurnTarget) {
+        let (mut driver, state, _) = driver(vec![]);
+        driver.compatibility = AcceptedDriverCompatibility::new(
+            "0.150.0",
+            digest("runtime"),
+            crate::DriverArchitecture::LinuxAmd64,
+            RequestUserInputCapability::G1rAccepted,
+        )
+        .unwrap();
+        let thread_ref = OpaqueRef::new("home-display-thread").unwrap();
+        let target = TurnTarget::new(OpaqueRef::new("home-display-turn").unwrap(), 1).unwrap();
+        driver.attached_thread = Some((thread_ref.clone(), 1));
+        driver.active = Some(ActiveDriverTurn {
+            command_id: id("observation:home-display"),
+            radio_owned: false,
+            thread_ref,
+            thread_generation: 1,
+            target: target.clone(),
+            next_event_sequence: 0,
+        });
+        (driver, state, target)
+    }
+
+    fn home_approval_request(request_id: usize, text: &str) -> Value {
+        json!({"id":request_id,"method":"item/commandExecution/requestApproval","params":{
+            "threadId":"home-display-thread","turnId":"home-display-turn","reason":text
+        }})
+    }
+
+    fn home_approval_ref(
+        driver: &mut NativeCodexDriver,
+        request_id: usize,
+        text: &str,
+    ) -> OpaqueRef {
+        let event = driver
+            .process_server_request(home_approval_request(request_id, text))
+            .unwrap()
+            .unwrap();
+        let DriverEvent::InnerApprovalRequest {
+            request_ref,
+            text: emitted,
+            ..
+        } = event.event
+        else {
+            panic!("expected an approval request");
+        };
+        assert_eq!(emitted.as_str(), text);
+        request_ref
+    }
+
+    /// TC-ACC-RADIO-003: real normalized bodies remain inert and exact-target bound.
+    #[test]
+    fn home_pending_display_preserves_question_options_and_approval_text_without_answering() {
+        let (mut driver, state, target) = home_pending_driver();
+        let approval = home_approval_ref(
+            &mut driver,
+            1,
+            "Supplied reason: inspect <item> & continue?",
+        );
+        let event = driver
+            .process_server_request(json!({
+                "id":2,"method":"item/tool/requestUserInput","params":{
+                    "threadId":"home-display-thread","turnId":"home-display-turn",
+                    "questions":[{"id":"choice-1","question":"Choose the next step?",
+                        "options":[{"label":"Inspect"},{"label":"Pause"}]}]
+                }
+            }))
+            .unwrap()
+            .unwrap();
+        let DriverEvent::RequestUserInput {
+            request_ref,
+            questions,
+            ..
+        } = event.event
+        else {
+            panic!("expected a question request");
+        };
+        let display = driver
+            .pending_request_display(&request_ref, &target)
+            .unwrap();
+        let super::PendingRequestDisplay::Questions(retained) = display.payload() else {
+            panic!("expected retained questions");
+        };
+        assert_eq!(retained, &questions);
+        let approval_display = driver.pending_request_display(&approval, &target).unwrap();
+        assert!(
+            matches!(approval_display.payload(), super::PendingRequestDisplay::Approval(text)
+            if text.as_str() == "Supplied reason: inspect <item> & continue?")
+        );
+        let again = driver.pending_request_display(&approval, &target).unwrap();
+        assert!(Arc::ptr_eq(&approval_display, &again));
+        let stale = TurnTarget::new(target.turn_ref.clone(), 2).unwrap();
+        assert!(driver.pending_request_display(&approval, &stale).is_none());
+        driver.attached_thread.as_mut().unwrap().1 = 2;
+        assert!(driver.pending_request_display(&approval, &target).is_none());
+        assert_eq!(driver.pending.len(), 2);
+        assert!(state.lock().unwrap().outbound.is_empty());
+    }
+
+    /// TC-ACC-RADIO-003: delivered outbox cleanup cannot become Home's content source.
+    #[cfg(unix)]
+    #[test]
+    fn home_pending_display_survives_controller_delivery_and_outbox_removal() {
+        use crate::{
+            ActiveTurn, ContentKeyStore, DeliveryState, EncryptedSpool, LocalBindingTarget,
+            OutboundPresentation, ProviderDeliveryReceipt, ProviderIdentity, RadioBinding,
+            RadioController, RadioCore, RadioStateStore, RadioTimestamp, SpoolScope,
+        };
+        struct MemoryKeyStore;
+        impl ContentKeyStore for MemoryKeyStore {
+            fn load(&self) -> Result<Option<Vec<u8>>, RadioError> {
+                Ok(Some(vec![7_u8; 32]))
+            }
+            fn store(&self, _key: &[u8]) -> Result<(), RadioError> {
+                panic!("this fixture already supplies its in-memory content key")
+            }
+            fn delete(&self) -> Result<(), RadioError> {
+                panic!("delivery does not delete the content key")
+            }
+        }
+        const TEXT: &str = "Synthetic pending approval survives delivered output removal";
+        let (driver, wire, target) = home_pending_driver();
+        let route = driver.route_binding();
+        let binding = RadioBinding::new(
+            id("home-delivery-binding"),
+            ProviderIdentity::slack(id("installation-1"), id("team-1"), id("app-1")),
+            id("owner-1"),
+            id("channel-1"),
+            id("root-1"),
+            LocalBindingTarget {
+                project_id: route.project_id.clone(),
+                environment_id: route.environment_id.clone(),
+                environment_generation: route.environment_generation,
+                stable_app_server_id: route.app_server_instance_id.clone(),
+                app_server_process_generation: route.app_server_process_generation,
+                plan_fingerprint: route.plan_fingerprint.clone(),
+                driver_compatibility_key: route.driver_compatibility_digest.clone(),
+            },
+            None,
+            RadioFence::new(1).unwrap(),
+        )
+        .unwrap();
+        let mut core = RadioCore::new(binding);
+        core.register_observed_turn(
+            OpaqueRef::new("home-display-thread").unwrap(),
+            ActiveTurn {
+                radio_job_id: None,
+                turn_ref: target.turn_ref.clone(),
+                turn_generation: target.turn_generation,
+                app_server_process_generation: route.app_server_process_generation,
+                radio_fence: RadioFence::new(1).unwrap(),
+            },
+        )
+        .unwrap();
+        let root = driver.test_result_root.as_ref().unwrap();
+        let state_path = root.join("controller-state");
+        let spool_path = root.join("controller-spool");
+        let staging_path = root.join("controller-staging");
+        let observed_at = RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap();
+        wire.lock()
+            .unwrap()
+            .inbound
+            .push_back(home_approval_request(1, TEXT));
+        let mut controller = RadioController::create(
+            core,
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &MemoryKeyStore, true).unwrap(),
+            staging_path,
+            driver,
+        )
+        .unwrap();
+        let outbound = controller.pump(observed_at.clone()).unwrap();
+        assert_eq!(outbound.len(), 1);
+        let approval = &outbound[0];
+        let OutboundPresentation::InnerApproval {
+            interaction_correlation_ref,
+            text,
+        } = &approval.presentation
+        else {
+            panic!("the native request must reach the existing approval presentation");
+        };
+        assert_eq!(text.as_str(), TEXT);
+        let correlation = interaction_correlation_ref.clone();
+        controller
+            .record_delivery(
+                &ProviderDeliveryReceipt::new(
+                    approval.presentation_id.clone(),
+                    approval.job_id.clone(),
+                    approval.command_id.clone(),
+                    DeliveryState::Delivered,
+                    Some(id("delivered-home-approval")),
+                    observed_at.clone(),
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        drop(outbound);
+        assert_eq!(controller.core().pending_outbound().count(), 0);
+        assert!(
+            EncryptedSpool::open(&spool_path, &MemoryKeyStore, false)
+                .unwrap()
+                .identities(SpoolScope::Outbox)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            controller
+                .recover_pending_outbound(&observed_at)
+                .unwrap()
+                .is_empty()
+        );
+        let request = controller
+            .core()
+            .authorized_pending_owner_interaction(
+                &correlation,
+                crate::state::PendingOwnerRequestKind::Approval,
+                &observed_at,
+            )
+            .unwrap();
+        let display = controller
+            .driver()
+            .pending_request_display(&request.request_ref, &target)
+            .unwrap();
+        assert!(
+            matches!(display.payload(), super::PendingRequestDisplay::Approval(text)
+            if text.as_str() == TEXT)
+        );
+        let persisted = RadioStateStore::open(&state_path)
+            .unwrap()
+            .read()
+            .unwrap()
+            .unwrap();
+        assert!(
+            !String::from_utf8(persisted.snapshot_bytes().unwrap())
+                .unwrap()
+                .contains(TEXT)
+        );
+        assert!(wire.lock().unwrap().outbound.is_empty());
+    }
+
+    /// TC-ACC-RADIO-003: all retained bodies, including detached clones, count toward limits.
+    #[test]
+    fn home_pending_display_slots_and_last_clone_release_preserve_overflow_requests() {
+        let (mut driver, state, target) = home_pending_driver();
+        let mut displays = Vec::new();
+        for request_id in 0..super::MAX_PENDING_DISPLAYS {
+            let request_ref = home_approval_ref(&mut driver, request_id, "Approve?");
+            displays.push(
+                driver
+                    .pending_request_display(&request_ref, &target)
+                    .unwrap(),
+            );
+        }
+        let overflow = home_approval_ref(&mut driver, 8, "Keep this request pending");
+        assert!(driver.pending_request_display(&overflow, &target).is_none());
+        assert_eq!(driver.pending.len(), 9);
+        assert_eq!(
+            driver
+                .pending
+                .values()
+                .filter(|pending| pending.display.is_some())
+                .count(),
+            8
+        );
+        driver.pending.clear();
+        let detached_overflow = home_approval_ref(&mut driver, 9, "Still full");
+        assert!(
+            driver
+                .pending_request_display(&detached_overflow, &target)
+                .is_none()
+        );
+        displays.pop();
+        assert!(
+            driver
+                .process_server_request(home_approval_request(9, "Still full"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            driver
+                .pending_request_display(&detached_overflow, &target)
+                .is_none()
+        );
+        let admitted = home_approval_ref(&mut driver, 10, "One slot released");
+        assert!(driver.pending_request_display(&admitted, &target).is_some());
+        let response = driver
+            .resolve_approval(
+                &id("answer-display-overflow"),
+                &target,
+                &detached_overflow,
+                crate::ApprovalDecision::Deny,
+            )
+            .unwrap();
+        assert!(matches!(
+            response.event,
+            DriverEvent::ServerRequestResult {
+                state: crate::DriverServerRequestState::Denied,
+                ..
+            }
+        ));
+        assert_eq!(
+            state.lock().unwrap().outbound,
+            vec![json!({"id":9,"result":{"decision":"decline"}})]
+        );
+        let budget = Arc::clone(driver.pending_display_budget.as_ref().unwrap());
+        drop(driver);
+        assert!(budget.bytes.load(super::Ordering::Relaxed) > 0);
+        drop(displays);
+        assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 0);
+    }
+
+    /// TC-ACC-RADIO-003: UTF-8 bytes and vector storage participate in admission.
+    #[test]
+    fn home_pending_display_byte_limit_includes_utf8_and_collection_allocation() {
+        let (mut driver, _, target) = home_pending_driver();
+        let text = "🪐".repeat(65_536);
+        let maximum = home_approval_ref(&mut driver, 1, &text);
+        let display = driver.pending_request_display(&maximum, &target).unwrap();
+        assert_eq!(display._lease.bytes, super::MAX_PENDING_DISPLAY_BYTES);
+        let overflow = home_approval_ref(&mut driver, 2, "a");
+        assert!(driver.pending_request_display(&overflow, &target).is_none());
+        assert!(driver.pending_request_display(&maximum, &target).is_some());
+        let options = vec![
+            BoundedText::new("é").unwrap(),
+            BoundedText::new("🪐").unwrap(),
+        ];
+        let questions = vec![crate::InteractiveQuestion {
+            question_id: id("q1"),
+            text: BoundedText::new("選択").unwrap(),
+            response_mode: crate::QuestionResponseMode::SingleChoice,
+            options,
+        }];
+        let expected = questions.capacity() * size_of::<crate::InteractiveQuestion>()
+            + questions[0].options.capacity() * size_of::<BoundedText>()
+            + 2
+            + 6
+            + 2
+            + 4;
+        assert_eq!(
+            super::question_display_allocation(&questions, questions.capacity()),
+            Some(expected)
+        );
+        let mut cloned = false;
+        assert!(
+            driver
+                .retain_pending_display(Some(expected), || {
+                    cloned = true;
+                    super::PendingRequestDisplay::Questions(questions)
+                })
+                .is_none()
+        );
+        assert!(!cloned);
+        assert_eq!(driver.pending.len(), 2);
+    }
+
+    /// TC-ACC-RADIO-003: the shared Hub ceiling spans independent drivers and final clones.
+    #[test]
+    fn home_pending_display_hub_budget_caps_all_drivers_at_sixteen_mib() {
+        let budget = super::PendingDisplayBudget::new();
+        let payload = BoundedText::new("🪐".repeat(65_536)).unwrap();
+        let mut displays = Vec::new();
+        for _ in 0..64 {
+            let (mut driver, _, _) = driver(vec![]);
+            driver
+                .set_pending_display_budget(Arc::clone(&budget))
+                .unwrap();
+            displays.push(
+                driver
+                    .retain_pending_display(Some(payload.as_str().len()), || {
+                        super::PendingRequestDisplay::Approval(payload.clone())
+                    })
+                    .unwrap(),
+            );
+        }
+        assert_eq!(
+            budget.bytes.load(super::Ordering::Relaxed),
+            super::MAX_HUB_PENDING_DISPLAY_BYTES
+        );
+        let (mut extra, _, _) = driver(vec![]);
+        extra
+            .set_pending_display_budget(Arc::clone(&budget))
+            .unwrap();
+        let mut cloned = false;
+        assert!(
+            extra
+                .retain_pending_display(Some(1), || {
+                    cloned = true;
+                    super::PendingRequestDisplay::Approval(BoundedText::new("a").unwrap())
+                })
+                .is_none()
+        );
+        assert!(!cloned);
+        displays.pop();
+        let admitted = extra
+            .retain_pending_display(Some(1), || {
+                super::PendingRequestDisplay::Approval(BoundedText::new("a").unwrap())
+            })
+            .unwrap();
+        drop(displays);
+        assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 1);
+        drop(admitted);
+        assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 0);
+    }
+
+    /// TC-ACC-RADIO-003: display expiry does not renew or remove native request authority.
+    #[test]
+    fn home_pending_display_expiry_keeps_metadata_and_duplicates_do_not_refill() {
+        let (mut driver, state, target) = home_pending_driver();
+        let request_ref = home_approval_ref(&mut driver, 1, "Keep pending after display expiry");
+        let first = driver
+            .pending_request_display(&request_ref, &target)
+            .unwrap();
+        let deadline = first.expires_at;
+        assert!(deadline <= std::time::Instant::now() + super::PENDING_DISPLAY_TTL);
+        assert!(
+            driver
+                .process_server_request(home_approval_request(
+                    1,
+                    "Keep pending after display expiry"
+                ))
+                .unwrap()
+                .is_none()
+        );
+        let again = driver
+            .pending_request_display(&request_ref, &target)
+            .unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+        assert_eq!(again.expires_at, deadline);
+        drop(first);
+        drop(again);
+        let retained = driver
+            .pending
+            .get_mut(&request_ref)
+            .unwrap()
+            .display
+            .as_mut()
+            .unwrap();
+        Arc::get_mut(retained).unwrap().expires_at = std::time::Instant::now();
+        assert!(
+            driver
+                .pending_request_display(&request_ref, &target)
+                .is_none()
+        );
+        assert!(driver.poll_event().unwrap().is_none());
+        let metadata = driver.pending.get(&request_ref).unwrap();
+        assert!(metadata.display.is_none());
+        assert_eq!(metadata.target, target);
+        assert!(
+            driver
+                .process_server_request(home_approval_request(
+                    1,
+                    "Keep pending after display expiry"
+                ))
+                .unwrap()
+                .is_none()
+        );
+        assert!(driver.pending.get(&request_ref).unwrap().display.is_none());
+        let response = driver
+            .resolve_approval(
+                &id("answer-expired-display"),
+                &target,
+                &request_ref,
+                crate::ApprovalDecision::ApproveWithinFrozenPlan,
+            )
+            .unwrap();
+        assert!(matches!(
+            response.event,
+            DriverEvent::ServerRequestResult {
+                state: crate::DriverServerRequestState::Applied,
+                ..
+            }
+        ));
+        assert_eq!(
+            state.lock().unwrap().outbound,
+            vec![json!({"id":1,"result":{"decision":"accept"}})]
+        );
+    }
+
+    /// TC-ACC-RADIO-003: authoritative resolution and turn settlement remove display eligibility.
+    #[test]
+    fn home_pending_display_resolution_and_turn_cleanup_release_content() {
+        let (mut driver, _, target) = home_pending_driver();
+        let budget = Arc::clone(driver.pending_display_budget.as_ref().unwrap());
+        let request_ref = home_approval_ref(&mut driver, 1, "Approve once");
+        let display = driver
+            .pending_request_display(&request_ref, &target)
+            .unwrap();
+        let resolved = driver
+            .process_unsolicited(json!({"method":"serverRequest/resolved",
+            "params":{"threadId":"home-display-thread","requestId":1}}))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            resolved.event,
+            DriverEvent::ServerRequestResolved { .. }
+        ));
+        assert!(
+            driver
+                .pending_request_display(&request_ref, &target)
+                .is_none()
+        );
+        assert!(budget.bytes.load(super::Ordering::Relaxed) > 0);
+        drop(display);
+        assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 0);
+        let pending = home_approval_ref(&mut driver, 2, "Turn settles");
+        driver
+            .process_unsolicited(json!({"method":"turn/completed","params":{
+            "threadId":"home-display-thread","turn":{"id":"home-display-turn",
+                "status":"completed","items":[]}}}))
+            .unwrap();
+        assert!(driver.pending_request_display(&pending, &target).is_none());
+        assert!(driver.pending.is_empty());
+        assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 0);
+        assert!(
+            driver
+                .set_pending_display_budget(super::PendingDisplayBudget::new())
+                .is_ok()
+        );
     }
 
     #[test]
@@ -6931,6 +7685,7 @@ mod tests {
                 kind: PendingRequestKind::CommandApproval,
                 target: target.clone(),
                 content_digest: Digest::of_text("pending request"),
+                display: None,
             },
         );
 

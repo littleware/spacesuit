@@ -8,6 +8,8 @@ use crate::{
 
 pub const APP_TOKEN_SCOPES: [&str; 1] = ["connections:write"];
 pub(crate) const MISSION_CONTROL_STEER_ACTION_ID: &str = "spacesuit_radio_mission_control_steer";
+pub(crate) const MISSION_CONTROL_ANSWER_ACTION_ID: &str = "spacesuit_radio_mission_control_answer";
+pub(crate) const MISSION_CONTROL_REVIEW_ACTION_ID: &str = "spacesuit_radio_mission_control_review";
 pub(crate) const MISSION_CONTROL_INTERRUPT_ACTION_ID: &str =
     "spacesuit_radio_mission_control_interrupt";
 pub(crate) const MISSION_CONTROL_STATUS_ACTION_ID: &str = "spacesuit_radio_mission_control_status";

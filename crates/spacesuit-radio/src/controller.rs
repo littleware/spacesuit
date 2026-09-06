@@ -14,7 +14,7 @@ use crate::{
     DriverPreflightRejection, DriverQuestionAnswer, DriverRouteBinding, DriverSelectionKind,
     DriverServerRequestState, DriverTerminalOutcome, DriverThreadOperation,
     ExistingDriverThreadBinding, InboundAction, InboundAttachment, IngestDisposition,
-    JOB_ADMISSION_TTL_SECONDS, JobState, MAX_INGRESS_RETENTION_SECONDS,
+    InteractiveQuestion, JOB_ADMISSION_TTL_SECONDS, JobState, MAX_INGRESS_RETENTION_SECONDS,
     MAX_PENDING_OUTBOUND_RETENTION_SECONDS, MAX_STAGING_RETENTION_SECONDS, NativeCodexDriver,
     NewDriverThreadBinding, NotificationHint, OutboundAttachment, OutboundPresentation,
     PROGRESS_POST_MINIMUM_INTERVAL_SECONDS, ProviderAcknowledgement, ProviderAttachmentIntent,
@@ -24,6 +24,33 @@ use crate::{
     RadioError, RadioErrorCode, RadioId, RadioStateStore, RadioTimestamp, ResultArtifactSource,
     SpoolRecordIdentity, SpoolScope, ThreadLifecycle, TurnTarget,
 };
+
+pub(crate) fn provider_questions(
+    questions: &[InteractiveQuestion],
+) -> Result<Vec<ProviderInteractiveQuestion>, RadioError> {
+    questions
+        .iter()
+        .map(|question| {
+            let (mode, options) = match question.response_mode {
+                QuestionResponseMode::SingleChoice => (
+                    ProviderQuestionResponseMode::SingleChoice,
+                    Some(question.options.clone()),
+                ),
+                QuestionResponseMode::MultipleChoice => (
+                    ProviderQuestionResponseMode::MultipleChoice,
+                    Some(question.options.clone()),
+                ),
+                QuestionResponseMode::FreeText => (ProviderQuestionResponseMode::FreeText, None),
+            };
+            ProviderInteractiveQuestion::new(
+                question.question_id.clone(),
+                question.text.clone(),
+                mode,
+                options,
+            )
+        })
+        .collect()
+}
 
 pub trait CodexDriverPort {
     fn request_user_input_qualified(&self) -> bool;
@@ -1517,30 +1544,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                     self.driver.request_user_input_qualified(),
                     expires_at(observed_at, JOB_ADMISSION_TTL_SECONDS)?,
                 )?;
-                let questions = questions
-                    .iter()
-                    .map(|question| {
-                        let (mode, options) = match question.response_mode {
-                            QuestionResponseMode::SingleChoice => (
-                                ProviderQuestionResponseMode::SingleChoice,
-                                Some(question.options.clone()),
-                            ),
-                            QuestionResponseMode::MultipleChoice => (
-                                ProviderQuestionResponseMode::MultipleChoice,
-                                Some(question.options.clone()),
-                            ),
-                            QuestionResponseMode::FreeText => {
-                                (ProviderQuestionResponseMode::FreeText, None)
-                            }
-                        };
-                        ProviderInteractiveQuestion::new(
-                            question.question_id.clone(),
-                            question.text.clone(),
-                            mode,
-                            options,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let questions = provider_questions(questions)?;
                 output = Some((
                     OutboundPresentation::RequestUserInput {
                         interaction_correlation_ref: correlation,
@@ -2737,6 +2741,7 @@ fn validate_controller_route(
     let target = &core.binding().target;
     if route.project_id != target.project_id
         || route.environment_id != target.environment_id
+        || route.environment_generation != target.environment_generation
         || route.app_server_instance_id != target.stable_app_server_id
         || route.app_server_process_generation != target.app_server_process_generation
         || route.plan_fingerprint != target.plan_fingerprint
@@ -3643,6 +3648,30 @@ mod tests {
             control_target: None,
             interaction_request_ref: None,
             attachment_refs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn controller_rejects_an_environment_generation_mismatch_before_writing_state() {
+        for (core_generation, driver_generation) in [(1, 2), (2, 1)] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut binding = binding();
+            binding.target.environment_generation = core_generation;
+            let mut driver = FakeDriver::new();
+            driver.route.environment_generation = driver_generation;
+            let state_path = root.path().join("state");
+            let error = RadioController::create(
+                crate::RadioCore::new(binding),
+                RadioStateStore::open(&state_path).unwrap(),
+                EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+                root.path().join("staging"),
+                driver,
+            )
+            .err()
+            .expect("cross-generation controller must be rejected");
+            assert_eq!(error.code, RadioErrorCode::PlanDrift);
+            assert!(!state_path.exists());
         }
     }
 

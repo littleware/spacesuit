@@ -212,6 +212,18 @@ model controls and **Stop current turn**. If Slack cannot supply a conversation
 link, open Details and use **Retry conversation link**. A changed or expired
 page returns to the current attention list; select the task again.
 
+For a pending question, **Answer** opens its native form. **Review** shows the
+approval request text supplied by Codex and requires an explicit Approve or
+Deny choice before submission. That text may contain a reason or command;
+it is not a complete change preview. Opening or closing a form leaves the
+request pending. When several requests need you, **Review requests** opens
+Details so you can choose the exact request.
+
+Request text is kept temporarily while pending. If it is unavailable or cannot
+fit a native form, Home keeps the attention state and offers **Open task** for
+recovery. A response in another Codex client or an expired control invalidates
+the old form; return to the current task before continuing.
+
 **Reply ready** means a Codex turn finished successfully. **Goal complete**
 requires Codex to report a completed goal. Descriptive agent text does not
 determine either state. Tasks in one environment share its writable workspace;

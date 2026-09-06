@@ -39,15 +39,21 @@ use spacesuit_core::runtime_control::{
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(unix)]
-use crate::driver::{DriverMissionControlSnapshot, DriverMissionControlState};
+use crate::controller::provider_questions;
+#[cfg(unix)]
+use crate::driver::{
+    DriverMissionControlSnapshot, DriverMissionControlState, PendingDisplayBudget,
+    PendingRequestDisplay, RetainedPendingRequestDisplay,
+};
 #[cfg(unix)]
 use crate::mission_control::{
     MissionControlAgent, MissionControlAgentState, MissionControlAttention,
     MissionControlEnvironment, MissionControlEnvironmentState, MissionControlNavigation,
-    MissionControlNavigationIntent, MissionControlProject, MissionControlSnapshot,
-    MissionControlTaskCursor, MissionControlTaskLink, MissionControlThreadCounts,
-    MissionControlThreadState, MissionControlView, mission_control_navigation_intents,
-    mission_control_revision, render_slack_app_home, visible_mission_control_tasks,
+    MissionControlNavigationIntent, MissionControlPendingRequest, MissionControlPendingRequestKind,
+    MissionControlProject, MissionControlSnapshot, MissionControlTaskCursor,
+    MissionControlTaskLink, MissionControlThreadCounts, MissionControlThreadState,
+    MissionControlView, mission_control_navigation_intents, mission_control_revision,
+    render_slack_app_home, visible_mission_control_tasks,
 };
 #[cfg(unix)]
 use crate::mission_control_correlation::{
@@ -57,8 +63,11 @@ use crate::mission_control_correlation::{
 #[cfg(unix)]
 use crate::slack_transport::{
     SlackMissionControlEnvironmentControl, SlackMissionControlLifecycleControl,
-    SlackMissionControlNavigation, SlackRemotePairDelivery,
+    SlackMissionControlNavigation, SlackRemotePairDelivery, validate_home_approval_modal,
+    validate_home_question_modal,
 };
+#[cfg(unix)]
+use crate::state::PendingOwnerRequestKind;
 #[cfg(unix)]
 use crate::{
     AcquiredAttachment, AttachmentAcquisition, BoundedText, ContentKeyStore,
@@ -824,6 +833,54 @@ impl HubSlackRouter {
                         .borrow_mut()
                         .connection
                         .open_mission_control_steer(&request)?;
+                    return Ok(HubSlackPumpStep::ControllerInteraction { binding });
+                }
+                if matches!(
+                    &request.action,
+                    SlackMissionControlAgentAction::OpenQuestion { .. }
+                        | SlackMissionControlAgentAction::OpenApproval { .. }
+                ) {
+                    let (correlation, kind) =
+                        request.action.pending_owner_interaction().ok_or_else(|| {
+                            radio_error(
+                                RadioErrorCode::Authority,
+                                false,
+                                "Home request has no exact pending interaction",
+                            )
+                        })?;
+                    let display = services.get(&binding.binding_id).and_then(|service| {
+                        service.pending_owner_request_display(correlation, kind, &observed_at)
+                    });
+                    let Some(display) = display else {
+                        self.shared
+                            .borrow_mut()
+                            .connection
+                            .open_mission_control_pending_unavailable(&request, &binding)?;
+                        return Ok(HubSlackPumpStep::ControllerInteraction { binding });
+                    };
+                    let mut shared = self.shared.borrow_mut();
+                    match display.payload() {
+                        PendingRequestDisplay::Questions(questions)
+                            if kind == PendingOwnerRequestKind::Question =>
+                        {
+                            shared.connection.open_mission_control_question(
+                                &request,
+                                &binding,
+                                &provider_questions(questions)?,
+                            )?;
+                        }
+                        PendingRequestDisplay::Approval(text)
+                            if kind == PendingOwnerRequestKind::Approval =>
+                        {
+                            shared
+                                .connection
+                                .open_mission_control_approval(&request, &binding, text)?;
+                        }
+                        _ => {
+                            shared.connection.acknowledge(&delivery_id)?;
+                            return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+                        }
+                    }
                     return Ok(HubSlackPumpStep::ControllerInteraction { binding });
                 }
                 let mut shared = self.shared.borrow_mut();
@@ -2242,6 +2299,94 @@ impl HubRadioService {
         ))
     }
 
+    fn pending_owner_request_display(
+        &self,
+        correlation: &OpaqueRef,
+        kind: PendingOwnerRequestKind,
+        observed_at: &RadioTimestamp,
+    ) -> Option<Arc<RetainedPendingRequestDisplay>> {
+        let controller = self.service.controller();
+        if kind == PendingOwnerRequestKind::Question
+            && !controller.driver().request_user_input_qualified()
+        {
+            return None;
+        }
+        let request = controller.core().authorized_pending_owner_interaction(
+            correlation,
+            kind,
+            observed_at,
+        )?;
+        let target =
+            crate::TurnTarget::new(request.target.turn_ref, request.target.turn_generation).ok()?;
+        controller
+            .driver()
+            .pending_request_display(&request.request_ref, &target)
+    }
+
+    fn mission_control_pending_requests(
+        &self,
+        observed_at: &RadioTimestamp,
+    ) -> Vec<MissionControlPendingRequest> {
+        let controller = self.service.controller();
+        let binding = controller.core().binding();
+        controller
+            .core()
+            .pending_owner_interactions(observed_at)
+            .filter_map(|request| {
+                let target =
+                    crate::TurnTarget::new(request.target.turn_ref, request.target.turn_generation)
+                        .ok()?;
+                let display = controller
+                    .driver()
+                    .pending_request_display(&request.request_ref, &target)?;
+                let (kind, text) = match (request.kind, display.payload()) {
+                    (
+                        PendingOwnerRequestKind::Question,
+                        PendingRequestDisplay::Questions(questions),
+                    ) => {
+                        if !controller.driver().request_user_input_qualified() {
+                            return None;
+                        }
+                        validate_home_question_modal(
+                            &request.correlation,
+                            &provider_questions(questions).ok()?,
+                            &binding.conversation_id,
+                            &binding.provider_thread_id,
+                        )
+                        .ok()?;
+                        (
+                            MissionControlPendingRequestKind::Question,
+                            questions.first()?.text.as_str(),
+                        )
+                    }
+                    (PendingOwnerRequestKind::Approval, PendingRequestDisplay::Approval(text)) => {
+                        validate_home_approval_modal(
+                            &request.correlation,
+                            text,
+                            &binding.conversation_id,
+                            &binding.provider_thread_id,
+                        )
+                        .ok()?;
+                        (MissionControlPendingRequestKind::Approval, text.as_str())
+                    }
+                    _ => return None,
+                };
+                let mut characters = text.chars();
+                let mut preview = characters.by_ref().take(240).collect::<String>();
+                if characters.next().is_some() {
+                    preview.pop();
+                    preview.push('…');
+                }
+                Some(MissionControlPendingRequest {
+                    kind,
+                    preview,
+                    interaction_correlation_ref: request.correlation,
+                })
+            })
+            .take(8)
+            .collect()
+    }
+
     fn acknowledge_thread_fork_projection(
         &mut self,
         source: &OpaqueRef,
@@ -2274,6 +2419,17 @@ impl HubRadioService {
             && self.service.controller().core().binding() == expected
             && self.service.provider().notification_policy == notification_policy
             && &self.service.provider().owner_user_id == owner_user_id
+    }
+
+    fn has_current_pending_route(&self, state: &HubState) -> bool {
+        let controller = self.service.controller();
+        state
+            .environment(&controller.core().binding().target.environment_id)
+            .is_some_and(|environment| {
+                self.environment_route_generation == environment.route_generation
+                    && controller.driver().route_binding().agent_session_id
+                        == environment.session.credential_ref
+            })
     }
 
     fn sync_thread_binding(
@@ -2420,6 +2576,7 @@ pub fn open_hub_radio_service(
         binding,
         provider,
         Some(&recovery_observed_at),
+        PendingDisplayBudget::new(),
     )
 }
 
@@ -2431,6 +2588,7 @@ fn open_hub_radio_service_with_recovery(
     binding: RadioBinding,
     provider: HubSlackRoutePort,
     recovery_observed_at: Option<&RadioTimestamp>,
+    pending_display_budget: Arc<PendingDisplayBudget>,
 ) -> Result<HubRadioService, RadioError> {
     #[cfg(test)]
     tests::SERVICE_OPEN_ATTEMPTS.with(|attempts| attempts.set(attempts.get() + 1));
@@ -2545,7 +2703,7 @@ fn open_hub_radio_service_with_recovery(
         environment.plan_fingerprint.clone(),
         environment.driver_compatibility.digest()?,
     )?;
-    let driver = NativeCodexDriver::connect_environment_session(
+    let mut driver = NativeCodexDriver::connect_environment_session(
         connection.reader,
         connection.writer,
         expected_identity,
@@ -2554,6 +2712,9 @@ fn open_hub_radio_service_with_recovery(
         Box::<MappedAttachmentResolver>::default(),
         result_path,
     )?;
+    // Recovery may immediately replay a still-pending request. Its display must
+    // be charged to the same Hub budget before that replay can be admitted.
+    driver.set_pending_display_budget(pending_display_budget)?;
 
     let content_keys = HubContentKeyStore::open(secrets_root, &binding.binding_id)?;
     let spool = EncryptedSpool::open(spool_path, &content_keys, !restoring)?;
@@ -4272,6 +4433,7 @@ impl HubLiveSlack {
                 binding,
                 provider,
                 Some(observed_at),
+                Arc::clone(&runtime.pending_display_budget),
             )?;
             service.recover_with_store(&mut runtime.state, &runtime.store, observed_at.clone())?;
             recovered.push((attachment_id, service));
@@ -4554,12 +4716,14 @@ impl HubLiveSlack {
                 .map(|provider| (binding, provider))
         })
         .and_then(|(binding, provider)| {
-            open_hub_radio_service(
+            open_hub_radio_service_with_recovery(
                 &config.state_root,
                 &config.secrets_root,
                 &runtime.state,
                 binding,
                 provider,
+                Some(&current_radio_timestamp()?),
+                Arc::clone(&runtime.pending_display_budget),
             )
         })
         .and_then(|mut service| {
@@ -5679,6 +5843,7 @@ fn authorize_mission_control_agent_control(
 ) -> Result<RadioBinding, RadioError> {
     let cores = services
         .values()
+        .filter(|service| service.has_current_pending_route(state))
         .map(|service| {
             (
                 service.provider_attachment_id(),
@@ -5719,6 +5884,18 @@ fn authorize_mission_control_agent_control_with_key(
             }
             unique_mission_control_core(cores, |core| {
                 core.authorizes_pending_interrupt_interaction(correlation, observed_at)
+            })?
+        } else if let Some((correlation, kind)) = request.action.pending_owner_interaction() {
+            if request.route_correlation.is_some() {
+                return Err(radio_error(
+                    RadioErrorCode::Authority,
+                    false,
+                    "Slack Mission Control pending request contains raw route authority",
+                ));
+            }
+            unique_mission_control_core(cores, |core| {
+                core.authorized_pending_owner_interaction(correlation, kind, observed_at)
+                    .is_some()
             })?
         } else {
             if request.action.is_active_turn_control() {
@@ -6136,6 +6313,16 @@ fn mission_control_snapshot(
                     interrupt_interaction_correlation_ref: service.and_then(|service| {
                         service.mission_control_interrupt_interaction_correlation(observed_at)
                     }),
+                    pending_request_count: service.map_or(0, |service| {
+                        let pending = service.service.controller().core().pending_owner_requests();
+                        pending.questions + pending.approvals
+                    }),
+                    pending_requests: service.filter(|service| {
+                        state.environment_ready(&thread.environment_id)
+                            && service.has_current_pending_route(state)
+                            && service.service.controller().core().thread_generation() == thread.thread_generation
+                            && persisted_attachment_binding(state, attachment).is_ok_and(|binding| service.service.controller().core().binding() == &binding)
+                    }).map_or_else(Vec::new, |service| service.mission_control_pending_requests(observed_at)),
                     environment_id: thread.environment_id.clone(),
                     codex_thread_id: thread.codex_thread_id.clone(),
                     shared_environment: threads_per_environment
@@ -6707,6 +6894,7 @@ struct HubRuntime {
     secrets: HubSecretStore,
     ssh_credentials: HubSshCredentialStore,
     mission_control_correlations: MissionControlCorrelationKey,
+    pending_display_budget: Arc<PendingDisplayBudget>,
 }
 
 #[cfg(unix)]
@@ -6736,6 +6924,7 @@ impl HubRuntime {
             secrets: HubSecretStore(config.secrets_root.clone()),
             ssh_credentials,
             mission_control_correlations,
+            pending_display_budget: PendingDisplayBudget::new(),
         })
     }
 
@@ -6757,6 +6946,7 @@ impl HubRuntime {
             secrets: HubSecretStore(config.secrets_root.clone()),
             ssh_credentials,
             mission_control_correlations,
+            pending_display_budget: PendingDisplayBudget::new(),
         })
     }
 
@@ -11643,8 +11833,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn mission_control_active_turn_correlations_revalidate_exact_live_authority_without_mutation() {
+    fn active_mission_control_context() -> (HubState, RadioCore, RadioBinding, RadioId, RadioId) {
         let mut state = HubState::new();
         state.local_enable();
         state.register_provider(provider()).unwrap();
@@ -11724,6 +11913,13 @@ mod tests {
                 RadioFence::new(1).unwrap(),
             )
             .unwrap();
+        (state, core, binding, attachment_id, codex_thread_id)
+    }
+
+    #[test]
+    fn mission_control_active_turn_correlations_revalidate_exact_live_authority_without_mutation() {
+        let (state, mut core, binding, attachment_id, codex_thread_id) =
+            active_mission_control_context();
         let steer_correlation =
             OpaqueRef::new("radio-interaction-v1.steer-control-current").unwrap();
         let interrupt_correlation =
@@ -11873,6 +12069,195 @@ mod tests {
             RadioErrorCode::Authority
         );
         assert_eq!(core.snapshot_bytes().unwrap(), before_replay);
+    }
+
+    // TC-ACC-RADIO-003: opening does not consume the request, and another
+    // client's resolution retires its exact Home control.
+    #[test]
+    fn home_pending_controls_revalidate_owner_kind_route_expiry_and_resolution() {
+        let (state, mut core, binding, attachment_id, codex_thread_id) =
+            active_mission_control_context();
+        let observed_at = RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap();
+        let expires_at = RadioTimestamp::new("2026-08-30T01:10:00Z").unwrap();
+        let question = OpaqueRef::new("radio-interaction-v1.question-current").unwrap();
+        let approval = OpaqueRef::new("radio-interaction-v1.approval-current").unwrap();
+        let question_ref = OpaqueRef::new("question-request-1").unwrap();
+        core.register_pending_request_user_input(
+            question.clone(),
+            question_ref.clone(),
+            true,
+            expires_at.clone(),
+        )
+        .unwrap();
+        core.register_pending_inner_approval(
+            approval.clone(),
+            OpaqueRef::new("approval-request-1").unwrap(),
+            expires_at.clone(),
+        )
+        .unwrap();
+        let launcher = |kind, correlation: OpaqueRef| SlackMissionControlAgentControl {
+            delivery_id: RadioId::new("home-pending-delivery").unwrap(),
+            job_id: RadioId::new("home-pending-job").unwrap(),
+            message_id: RadioId::new("home-pending-message").unwrap(),
+            provider_timestamp: None,
+            provider: binding.provider.clone(),
+            owner_user_id: binding.owner_user_id.clone(),
+            route_correlation: None,
+            action: match kind {
+                PendingOwnerRequestKind::Question => SlackMissionControlAgentAction::OpenQuestion {
+                    trigger_id: Zeroizing::new("pending-modal-trigger".to_owned()),
+                    interaction_correlation_ref: correlation,
+                },
+                PendingOwnerRequestKind::Approval => SlackMissionControlAgentAction::OpenApproval {
+                    trigger_id: Zeroizing::new("pending-modal-trigger".to_owned()),
+                    interaction_correlation_ref: correlation,
+                },
+            },
+            content_digest: Digest::of_text("synthetic pending Home interaction"),
+        };
+        let before = core.snapshot_bytes().unwrap();
+        for (kind, correlation) in [
+            (PendingOwnerRequestKind::Question, &question),
+            (PendingOwnerRequestKind::Approval, &approval),
+        ] {
+            let authorize = |state: &HubState,
+                             core: &RadioCore,
+                             request: &SlackMissionControlAgentControl,
+                             at: &RadioTimestamp| {
+                authorize_mission_control_agent_control_with_cores(
+                    state,
+                    &[(&attachment_id, core)],
+                    request,
+                    at,
+                )
+            };
+            assert_eq!(
+                authorize(
+                    &state,
+                    &core,
+                    &launcher(kind, correlation.clone()),
+                    &observed_at
+                )
+                .unwrap(),
+                binding
+            );
+            assert!(
+                authorize(
+                    &state,
+                    &core,
+                    &launcher(kind, correlation.clone()),
+                    &expires_at
+                )
+                .is_err()
+            );
+            let mut crossed = launcher(kind, correlation.clone());
+            crossed.owner_user_id = RadioId::new("other-owner").unwrap();
+            assert!(authorize(&state, &core, &crossed, &observed_at).is_err());
+            for provider in [
+                crate::ProviderIdentity::slack(
+                    RadioId::new("other-installation").unwrap(),
+                    RadioId::new("tenant-1").unwrap(),
+                    RadioId::new("application-1").unwrap(),
+                ),
+                crate::ProviderIdentity::slack(
+                    RadioId::new("installation-1").unwrap(),
+                    RadioId::new("other-tenant").unwrap(),
+                    RadioId::new("application-1").unwrap(),
+                ),
+                crate::ProviderIdentity::slack(
+                    RadioId::new("installation-1").unwrap(),
+                    RadioId::new("tenant-1").unwrap(),
+                    RadioId::new("other-application").unwrap(),
+                ),
+            ] {
+                let mut crossed = launcher(kind, correlation.clone());
+                crossed.provider = provider;
+                assert!(authorize(&state, &core, &crossed, &observed_at).is_err());
+            }
+            let mut raw_route = launcher(kind, correlation.clone());
+            raw_route.route_correlation = Some(RadioId::new("caller-supplied-route").unwrap());
+            assert!(authorize(&state, &core, &raw_route, &observed_at).is_err());
+            let mut advanced_state = state.clone();
+            advanced_state
+                .bind_thread(
+                    RadioId::new("project-1").unwrap(),
+                    RadioId::new("environment-1").unwrap(),
+                    codex_thread_id.clone(),
+                    attachment_id.clone(),
+                    Some(2),
+                    3,
+                    3,
+                    RadioFence::new(1).unwrap(),
+                )
+                .unwrap();
+            assert!(
+                authorize(
+                    &advanced_state,
+                    &core,
+                    &launcher(kind, correlation.clone()),
+                    &observed_at
+                )
+                .is_err()
+            );
+            let other_kind = if kind == PendingOwnerRequestKind::Question {
+                PendingOwnerRequestKind::Approval
+            } else {
+                PendingOwnerRequestKind::Question
+            };
+            assert!(
+                authorize(
+                    &state,
+                    &core,
+                    &launcher(other_kind, correlation.clone()),
+                    &observed_at
+                )
+                .is_err()
+            );
+        }
+        assert_eq!(core.snapshot_bytes().unwrap(), before);
+        assert_eq!(core.invalidate_resolved_server_request(&question_ref), 1);
+        assert!(
+            authorize_mission_control_agent_control_with_cores(
+                &state,
+                &[(&attachment_id, &core)],
+                &launcher(PendingOwnerRequestKind::Question, question),
+                &observed_at
+            )
+            .is_err()
+        );
+        assert!(
+            authorize_mission_control_agent_control_with_cores(
+                &state,
+                &[(&attachment_id, &core)],
+                &launcher(PendingOwnerRequestKind::Approval, approval.clone()),
+                &observed_at
+            )
+            .is_ok()
+        );
+        let mut submission = launcher(PendingOwnerRequestKind::Approval, approval.clone());
+        submission.action =
+            SlackMissionControlAgentAction::Dispatch(InboundAction::InnerApprovalResponse {
+                decision: crate::ApprovalDecision::Deny,
+                interaction_correlation_ref: approval.clone(),
+            });
+        let exact = authorize_mission_control_agent_control_with_cores(
+            &state,
+            &[(&attachment_id, &core)],
+            &submission,
+            &observed_at,
+        )
+        .unwrap();
+        core.ingest(submission.normalize(&exact, observed_at.clone()).unwrap())
+            .unwrap();
+        assert!(
+            authorize_mission_control_agent_control_with_cores(
+                &state,
+                &[(&attachment_id, &core)],
+                &launcher(PendingOwnerRequestKind::Approval, approval),
+                &observed_at
+            )
+            .is_err()
+        );
     }
 
     fn candidate(owner: &str, thread: &str, is_new_root: bool) -> ProviderRouteCandidate {
