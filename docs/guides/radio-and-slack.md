@@ -267,6 +267,58 @@ Archived or deleted Codex tasks can prevent remote Stop when Codex cannot
 provide the required current settlement proof. Spacesuit then reports that
 Stop was not completed; it does not infer settlement from missing task data.
 
+## Enable Fresh task creation on this host
+
+Fresh prepares an independent environment from a locally registered project
+configuration. The project must use a remote repository, enable Radio and
+disable the environment-private Docker engine. Enable the optional Runtime
+Controller, then register the project's canonical directory and a local
+template name:
+
+```console
+spacesuit radio remote-lifecycle enable
+spacesuit radio fresh register --project <project-directory> --template-id standard
+spacesuit radio fresh status
+spacesuit radio fresh enable
+```
+
+`fresh enable` runs one foreground native worker. Keep that command running
+while Fresh should be available; it has no automatic reboot startup. The host
+uses the same configuration, credentials and launch path as ordinary local
+launch. `fresh status` reports the local registration generation and template
+count; it does not prove that the worker or Controller is currently available.
+
+Registration defaults to at most eight environments and four running
+environments per project. Select smaller limits with `--max-environments` and
+`--max-running-environments`; the Controller's installation limits also apply.
+Each actual launch or relaunch reads the current `spacesuit.yaml`, including
+a Retry that launches again. A running environment keeps its applied settings
+during Refresh, reconnect and registration recovery. Register again after
+changing the project location, template or quota, then restart the foreground
+worker to use that registration generation.
+
+In Slack, **New task** defaults to **Fresh**. Choose the registered project and
+source, or explicitly choose **Reuse** and one ready environment. Reuse shares
+that environment's writable files. Creation takes no prompt and starts no
+model turn. Wait for **Ready**, then send the first message in the new
+conversation. Messages sent before the confirmed Ready edit are excluded from
+live delivery and history recovery. If Slack's update cannot be confirmed,
+Home shows the pending publication and input stays closed. A retry keeps the
+same environment identity. Registration recovery preserves the running
+environment; an actual new launch uses current YAML or the explicit source
+selected in the creation form. Cancellation retains any environment already created; it
+does not purge partial resources.
+
+To disable new Fresh admission from another terminal, run:
+
+```console
+spacesuit radio fresh disable
+```
+
+Disabling Fresh leaves existing environments running. A claimed creation may
+still need exact reconciliation; its pending or uncertain state is not proof
+that its host effects stopped.
+
 ## Control grammar
 
 Controls must begin with an exact mention of the bound app followed by one

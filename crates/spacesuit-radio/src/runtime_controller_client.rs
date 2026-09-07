@@ -5,11 +5,14 @@ use serde::{Deserialize, Serialize};
 #[cfg(any(unix, test))]
 use spacesuit_core::runtime_control::{
     RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
-    RuntimeControllerControlResponse, RuntimeControllerReceipt, RuntimeControllerRequest,
+    RuntimeControllerControlResponse, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
+    RuntimeControllerRequest,
 };
 
 #[cfg(unix)]
-use spacesuit_core::runtime_control::RuntimeControllerControlRequest;
+use spacesuit_core::runtime_control::{
+    RuntimeControllerControlRequest, RuntimeControllerRemoteRequest,
+};
 
 #[cfg(unix)]
 use std::{net::Shutdown, os::unix::net::UnixStream, time::Duration};
@@ -114,9 +117,33 @@ impl RuntimeControllerClient {
     ) -> Result<RuntimeControllerReceipt, RuntimeControllerClientError> {
         request.validate().map_err(|_| invalid_contract())?;
         let response = self.exchange(&RuntimeControllerControlRequest::Runtime {
-            request: Box::new(request.clone()),
+            request: Box::new(RuntimeControllerRemoteRequest::Retained(request.clone())),
         })?;
         validate_runtime_response(&request, response)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn fresh_request(
+        &self,
+        request: RuntimeControllerRemoteRequest,
+    ) -> Result<RuntimeControllerRemoteReceipt, RuntimeControllerClientError> {
+        if matches!(request, RuntimeControllerRemoteRequest::Retained(_)) {
+            return Err(invalid_contract());
+        }
+        request.validate().map_err(|_| invalid_contract())?;
+        let response = self.exchange(&RuntimeControllerControlRequest::Runtime {
+            request: Box::new(request.clone()),
+        })?;
+        match response {
+            RuntimeControllerControlResponse::Runtime { receipt } => {
+                receipt
+                    .validate_for_request(&request)
+                    .map_err(|_| outcome_unknown())?;
+                Ok(*receipt)
+            }
+            RuntimeControllerControlResponse::Failed { .. }
+            | RuntimeControllerControlResponse::Healthy { .. } => Err(outcome_unknown()),
+        }
     }
 
     #[cfg(unix)]
@@ -195,10 +222,13 @@ fn validate_runtime_response(
 ) -> Result<RuntimeControllerReceipt, RuntimeControllerClientError> {
     match response {
         RuntimeControllerControlResponse::Runtime { receipt } => {
+            let RuntimeControllerRemoteReceipt::Retained(receipt) = *receipt else {
+                return Err(outcome_unknown());
+            };
             receipt
                 .validate_for_request(request)
                 .map_err(|_| outcome_unknown())?;
-            Ok(*receipt)
+            Ok(receipt)
         }
         RuntimeControllerControlResponse::Failed { .. } => Err(outcome_unknown()),
         RuntimeControllerControlResponse::Healthy { .. } => Err(outcome_unknown()),
@@ -298,6 +328,7 @@ mod tests {
         RuntimeControllerCapabilitySnapshot {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: id("runtime-1"),
+            fresh_host: None,
             installation_quota: RuntimeControllerQuota {
                 max_environments: 2,
                 max_running_environments: 1,
@@ -327,7 +358,7 @@ mod tests {
         );
 
         let mut incompatible = capability();
-        incompatible.contract_version = "2.0.0".to_owned();
+        incompatible.contract_version = "9.0.0".to_owned();
         assert!(
             validate_health_response(RuntimeControllerControlResponse::Healthy {
                 capability: Box::new(incompatible),
@@ -345,7 +376,7 @@ mod tests {
         );
         assert!(
             validate_health_response(RuntimeControllerControlResponse::Runtime {
-                receipt: Box::new(receipt()),
+                receipt: Box::new(RuntimeControllerRemoteReceipt::Retained(receipt())),
             })
             .is_err()
         );
@@ -358,7 +389,7 @@ mod tests {
             validate_runtime_response(
                 &request,
                 RuntimeControllerControlResponse::Runtime {
-                    receipt: Box::new(receipt()),
+                    receipt: Box::new(RuntimeControllerRemoteReceipt::Retained(receipt())),
                 },
             )
             .is_ok()
@@ -369,7 +400,7 @@ mod tests {
         let error = validate_runtime_response(
             &request,
             RuntimeControllerControlResponse::Runtime {
-                receipt: Box::new(crossed),
+                receipt: Box::new(RuntimeControllerRemoteReceipt::Retained(crossed)),
             },
         )
         .unwrap_err();
@@ -470,13 +501,13 @@ mod tests {
             assert_eq!(
                 runtime_request,
                 RuntimeControllerControlRequest::Runtime {
-                    request: Box::new(server_request),
+                    request: Box::new(RuntimeControllerRemoteRequest::Retained(server_request)),
                 }
             );
             write_runtime_controller_frame(
                 &mut runtime,
                 &RuntimeControllerControlResponse::Runtime {
-                    receipt: Box::new(receipt()),
+                    receipt: Box::new(RuntimeControllerRemoteReceipt::Retained(receipt())),
                 },
             )
             .unwrap();
@@ -503,7 +534,7 @@ mod tests {
         configure_io_timeout(
             &lifecycle,
             &RuntimeControllerControlRequest::Runtime {
-                request: Box::new(request()),
+                request: Box::new(RuntimeControllerRemoteRequest::Retained(request())),
             },
         )
         .unwrap();

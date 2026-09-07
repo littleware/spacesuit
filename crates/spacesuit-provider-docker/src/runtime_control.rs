@@ -12,10 +12,12 @@ use spacesuit_core::{
     host_control::{HostControlError, Id, require_exact_ownership, require_same_ownership_lineage},
     network_control::PrivateControlIngress,
     runtime_control::{
+        FreshClaim, FreshClaimFence, FreshHostRegistration, FreshReceipt,
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
         RuntimeBackendFailure, RuntimeController, RuntimeControllerCapabilitySnapshot,
-        RuntimeControllerControlFailure, RuntimeControllerOperation, RuntimeControllerQuota,
-        RuntimeControllerReceipt, RuntimeControllerRequest, RuntimeEnvironmentObservation,
+        RuntimeControllerControlFailure, RuntimeControllerErrorCode, RuntimeControllerOperation,
+        RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
+        RuntimeControllerRemoteRequest, RuntimeControllerRequest, RuntimeEnvironmentObservation,
         RuntimeEnvironmentRecord,
     },
 };
@@ -513,6 +515,16 @@ impl DockerBackendStore {
 }
 
 trait DockerLifecycle: Send {
+    fn fresh_resources_absent(
+        &mut self,
+        _project: &Id,
+        _environment: &Id,
+    ) -> Result<bool, ProviderFailure> {
+        Err(ProviderFailure {
+            retryable: false,
+            may_have_mutated: true,
+        })
+    }
     fn invoke(
         &mut self,
         request: ProviderRequest<DockerFoundationRequest>,
@@ -528,6 +540,13 @@ trait DockerLifecycle: Send {
 }
 
 impl DockerLifecycle for DockerFoundationProvider {
+    fn fresh_resources_absent(
+        &mut self,
+        project: &Id,
+        environment: &Id,
+    ) -> Result<bool, ProviderFailure> {
+        DockerFoundationProvider::fresh_resources_absent(self, project, environment)
+    }
     fn invoke(
         &mut self,
         request: ProviderRequest<DockerFoundationRequest>,
@@ -592,6 +611,28 @@ impl DockerRuntimeBackend {
         })
     }
 
+    fn validate_import(
+        &self,
+        profile: &RegisteredEnvironmentProfile,
+        realization: &DockerRuntimeRealization,
+        environment_generation: u64,
+        readiness: &DockerEnvironmentReadinessRegistration,
+        resources: &DockerResourceSet,
+    ) -> Result<(), HostControlError> {
+        realization.validate_for(profile, &self.state.target)?;
+        readiness.validate_for_resources(resources)?;
+        if environment_generation == 0
+            || resources.owner_id != profile.project_id
+            || resources.target_fingerprint != *self.state.target.fingerprint()
+            || !realization.accepts_resources(resources)
+        {
+            return Err(HostControlError::invalid(
+                "imported Docker environment is invalid or outside its profile",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn import_environment(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
@@ -600,19 +641,19 @@ impl DockerRuntimeBackend {
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
-        realization.validate_for(profile, &self.state.target)?;
-        readiness.validate_for_resources(&resources)?;
-        let digest = realization.digest()?;
-        if self.state.pending.is_some()
-            || environment_generation == 0
-            || resources.owner_id != profile.project_id
-            || resources.target_fingerprint != *self.state.target.fingerprint()
-            || !realization.accepts_resources(&resources)
-        {
+        self.validate_import(
+            profile,
+            &realization,
+            environment_generation,
+            &readiness,
+            &resources,
+        )?;
+        if self.state.pending.is_some() {
             return Err(HostControlError::invalid(
-                "imported Docker environment is invalid or outside its profile",
+                "Docker import cannot race pending mutation",
             ));
         }
+        let digest = realization.digest()?;
         let request = observation_request(profile, &resources.environment_id)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         let observed = self
@@ -1333,27 +1374,23 @@ impl DockerRuntimeControllerService {
 
     pub fn import_environment(
         &mut self,
-        profile: RegisteredEnvironmentProfile,
+        mut profile: RegisteredEnvironmentProfile,
         realization: DockerRuntimeRealization,
         environment_generation: u64,
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<(), HostControlError> {
-        let restart_supported = resources.network_access != crate::DockerNetworkAccess::Isolated;
-        let registration = RuntimeEnvironmentRecord {
-            runtime_id: profile.runtime_id.clone(),
-            project_id: profile.project_id.clone(),
-            environment_id: resources.environment_id.clone(),
-            profile_id: profile.profile_id.clone(),
-            profile_generation: profile.generation,
-            environment_generation,
-            app_server_process_generation: readiness.app_server_process_generation,
-            running: resources.running,
-            restart_supported,
-            retained_workspace: true,
-            retained_codex_home: true,
-            ownership: resources.container_ownership.clone(),
-        };
+        if let Some(current) = self.controller.profile(&profile.profile_id)
+            && current.generation == profile.generation
+        {
+            let mut comparable = profile.clone();
+            comparable.contract_version = current.contract_version.clone();
+            if comparable == *current {
+                profile = comparable;
+            }
+        }
+        let registration =
+            imported_environment_record(&profile, environment_generation, &readiness, &resources);
         self.controller
             .validate_imported_environment_registration(&profile, &registration)?;
         let environment = self.backend.import_environment(
@@ -1460,12 +1497,229 @@ impl DockerRuntimeControllerService {
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
         self.controller.handle(request, &mut self.backend)
     }
+
+    pub fn handle_remote(
+        &mut self,
+        request: RuntimeControllerRemoteRequest,
+    ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
+        self.controller.handle_remote(request, &mut self.backend)
+    }
+
+    pub fn register_fresh_host(
+        &mut self,
+        registration: FreshHostRegistration,
+    ) -> Result<(), HostControlError> {
+        if registration.target_fingerprint != *self.backend.state.target.fingerprint() {
+            return Err(HostControlError::invalid(
+                "Fresh host target differs from the controller target",
+            ));
+        }
+        self.controller.register_fresh_host(registration)
+    }
+
+    pub fn revoke_fresh_host(
+        &mut self,
+        runtime: &Id,
+        host: &Id,
+        generation: u64,
+    ) -> Result<(), HostControlError> {
+        self.controller.revoke_fresh_host(runtime, host, generation)
+    }
+
+    pub fn begin_fresh_wait(
+        &mut self,
+        runtime: &Id,
+        host: &Id,
+        generation: u64,
+    ) -> Result<spacesuit_core::runtime_control::FreshWaitLease, HostControlError> {
+        self.controller.begin_fresh_wait(runtime, host, generation)
+    }
+
+    pub fn end_fresh_wait(&mut self) {
+        self.controller.end_fresh_wait();
+    }
+
+    pub fn claim_fresh_launch(
+        &mut self,
+        runtime: &Id,
+        host: &Id,
+        generation: u64,
+    ) -> Result<Option<FreshClaim>, HostControlError> {
+        self.controller
+            .claim_fresh_launch(runtime, host, generation)
+    }
+
+    pub fn complete_fresh_launch(
+        &mut self,
+        fence: FreshClaimFence,
+        result: DockerFreshHostResult,
+    ) -> Result<FreshReceipt, HostControlError> {
+        let claim = self.controller.fresh_claim_for_completion(&fence)?;
+        match result {
+            DockerFreshHostResult::Created { import } => {
+                let DockerFreshEnvironmentImport {
+                    profile,
+                    realization,
+                    environment_generation,
+                    readiness,
+                    resources,
+                } = *import;
+                if resources.environment_instance_id != claim.environment_instance_id {
+                    return Err(HostControlError::invalid(
+                        "Fresh import instance differs from its claim",
+                    ));
+                }
+                self.backend.validate_import(
+                    &profile,
+                    &realization,
+                    environment_generation,
+                    &readiness,
+                    &resources,
+                )?;
+                let registration = imported_environment_record(
+                    &profile,
+                    environment_generation,
+                    &readiness,
+                    &resources,
+                );
+                if let Some(receipt) =
+                    self.controller
+                        .validate_fresh_import(&fence, &profile, &registration)?
+                {
+                    return Ok(receipt);
+                }
+                let environment = self.backend.import_environment(
+                    &profile,
+                    realization,
+                    environment_generation,
+                    readiness,
+                    *resources,
+                )?;
+                if environment != registration {
+                    return Err(HostControlError::invalid(
+                        "Fresh Docker registration changed during import",
+                    ));
+                }
+                self.controller
+                    .finish_fresh_created(&fence, profile, environment)
+            }
+            DockerFreshHostResult::NoEffect { error_code } => {
+                if error_code == RuntimeControllerErrorCode::Uncertain {
+                    return Err(HostControlError::invalid(
+                        "Fresh no-effect cannot assert uncertainty",
+                    ));
+                }
+                if let Some(receipt) = self.controller.prepare_fresh_completion(&fence)? {
+                    return Ok(receipt);
+                }
+                // Host failures alone cannot release a reservation. Check the selected
+                // engine independently, including partial volumes and networks.
+                let absent = !self
+                    .backend
+                    .state
+                    .environments
+                    .contains_key(&claim.environment_id)
+                    && self
+                        .backend
+                        .provider
+                        .fresh_resources_absent(&claim.project_id, &claim.environment_id)
+                        .unwrap_or(false);
+                if absent {
+                    self.controller.finish_fresh_no_effect(&fence, error_code)
+                } else {
+                    self.controller.finish_fresh_uncertain(&fence)
+                }
+            }
+            DockerFreshHostResult::Uncertain => self.controller.finish_fresh_uncertain(&fence),
+        }
+    }
+}
+
+fn imported_environment_record(
+    profile: &RegisteredEnvironmentProfile,
+    environment_generation: u64,
+    readiness: &DockerEnvironmentReadinessRegistration,
+    resources: &DockerResourceSet,
+) -> RuntimeEnvironmentRecord {
+    RuntimeEnvironmentRecord {
+        runtime_id: profile.runtime_id.clone(),
+        project_id: profile.project_id.clone(),
+        environment_id: resources.environment_id.clone(),
+        profile_id: profile.profile_id.clone(),
+        profile_generation: profile.generation,
+        environment_generation,
+        app_server_process_generation: readiness.app_server_process_generation,
+        running: resources.running,
+        restart_supported: resources.network_access != crate::DockerNetworkAccess::Isolated,
+        retained_workspace: true,
+        retained_codex_home: true,
+        ownership: resources.container_ownership.clone(),
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerFreshEnvironmentImport {
+    pub profile: RegisteredEnvironmentProfile,
+    pub realization: DockerRuntimeRealization,
+    pub environment_generation: u64,
+    pub readiness: DockerEnvironmentReadinessRegistration,
+    pub resources: Box<DockerResourceSet>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum DockerFreshHostResult {
+    Created {
+        import: Box<DockerFreshEnvironmentImport>,
+    },
+    NoEffect {
+        #[serde(
+            rename = "errorCode",
+            deserialize_with = "deserialize_fresh_no_effect_code"
+        )]
+        error_code: RuntimeControllerErrorCode,
+    },
+    Uncertain,
+}
+
+fn deserialize_fresh_no_effect_code<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<RuntimeControllerErrorCode, D::Error> {
+    let code = RuntimeControllerErrorCode::deserialize(deserializer)?;
+    if code == RuntimeControllerErrorCode::Uncertain {
+        return Err(serde::de::Error::custom("no-effect excludes uncertainty"));
+    }
+    Ok(code)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
+    RegisterFreshHost {
+        registration: FreshHostRegistration,
+    },
+    RevokeFreshHost {
+        #[serde(rename = "runtimeId")]
+        runtime_id: Id,
+        #[serde(rename = "hostId")]
+        host_id: Id,
+        #[serde(rename = "hostGeneration")]
+        host_generation: u64,
+    },
+    WaitAndClaimFreshLaunch {
+        #[serde(rename = "runtimeId")]
+        runtime_id: Id,
+        #[serde(rename = "hostId")]
+        host_id: Id,
+        #[serde(rename = "hostGeneration")]
+        host_generation: u64,
+    },
+    CompleteFreshLaunch {
+        fence: FreshClaimFence,
+        result: DockerFreshHostResult,
+    },
     QueryInstallationQuota,
     ImportEnvironment {
         profile: RegisteredEnvironmentProfile,
@@ -1547,6 +1801,29 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    FreshHostRegistered {
+        #[serde(rename = "runtimeId")]
+        runtime_id: Id,
+        #[serde(rename = "hostId")]
+        host_id: Id,
+        #[serde(rename = "hostGeneration")]
+        host_generation: u64,
+    },
+    FreshHostRevoked {
+        #[serde(rename = "runtimeId")]
+        runtime_id: Id,
+        #[serde(rename = "hostId")]
+        host_id: Id,
+        #[serde(rename = "hostGeneration")]
+        host_generation: u64,
+    },
+    FreshClaim {
+        claim: Box<FreshClaim>,
+    },
+    FreshEmpty,
+    FreshCompleted {
+        receipt: FreshReceipt,
+    },
     InstallationQuota {
         quota: RuntimeControllerQuota,
     },
@@ -2051,6 +2328,9 @@ mod tests {
         fail_next_ssh: bool,
         uncertain_before_next_start: bool,
         uncertain_after_next_start: bool,
+        fresh_absence_error: bool,
+        fresh_partial_resources: BTreeSet<&'static str>,
+        fresh_absence_requests: Vec<(Id, Id)>,
     }
 
     struct FakeDockerLifecycle {
@@ -2058,6 +2338,25 @@ mod tests {
     }
 
     impl DockerLifecycle for FakeDockerLifecycle {
+        fn fresh_resources_absent(
+            &mut self,
+            project: &Id,
+            environment: &Id,
+        ) -> Result<bool, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("fresh-absence");
+            state
+                .fresh_absence_requests
+                .push((project.clone(), environment.clone()));
+            if state.fresh_absence_error {
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: false,
+                });
+            }
+            Ok(!state.environments.contains_key(environment)
+                && state.fresh_partial_resources.is_empty())
+        }
         fn invoke(
             &mut self,
             request: ProviderRequest<DockerFoundationRequest>,
@@ -2194,6 +2493,356 @@ mod tests {
                 host_public_key: readiness.ssh_host_public_key.clone(),
             })
         }
+    }
+
+    struct FreshFixture {
+        root: PathBuf,
+        service: DockerRuntimeControllerService,
+        fake: Arc<Mutex<FakeDockerState>>,
+        claim: FreshClaim,
+        _wait: spacesuit_core::runtime_control::FreshWaitLease,
+    }
+
+    impl FreshFixture {
+        fn new() -> Self {
+            use spacesuit_core::runtime_control::{
+                CreateFreshOperation, CreateFreshRequest, FreshTemplateCapability,
+            };
+            let root = std::env::temp_dir().join(format!(
+                "spacesuit-docker-fresh-{}-{}",
+                std::process::id(),
+                jiff::Timestamp::now().as_nanosecond()
+            ));
+            fs::create_dir_all(&root).unwrap();
+            let fake = Arc::new(Mutex::new(FakeDockerState::default()));
+            let quota = RuntimeControllerQuota {
+                max_environments: 2,
+                max_running_environments: 2,
+            };
+            let runtime = Id::new("runtime-1").unwrap();
+            let host = Id::new("host-1").unwrap();
+            let mut service = DockerRuntimeControllerService {
+                controller: RuntimeController::open(
+                    root.join("controller"),
+                    runtime.clone(),
+                    quota,
+                )
+                .unwrap(),
+                backend: DockerRuntimeBackend::open_with_provider(
+                    root.join("docker"),
+                    target(),
+                    Box::new(FakeDockerLifecycle {
+                        state: Arc::clone(&fake),
+                    }),
+                )
+                .unwrap(),
+            };
+            service
+                .register_fresh_host(FreshHostRegistration {
+                    contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                    runtime_id: runtime.clone(),
+                    host_id: host.clone(),
+                    host_generation: 1,
+                    target_fingerprint: target().fingerprint().clone(),
+                    templates: vec![FreshTemplateCapability {
+                        project_id: Id::new("project-1").unwrap(),
+                        template_id: Id::new("template-1").unwrap(),
+                        template_revision: Digest::of_text("fresh-template"),
+                        project_quota: quota,
+                        configured_ref: None,
+                    }],
+                })
+                .unwrap();
+            let wait = service.begin_fresh_wait(&runtime, &host, 1).unwrap();
+            service
+                .handle_remote(RuntimeControllerRemoteRequest::CreateFresh(
+                    CreateFreshRequest {
+                        contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                        operation: CreateFreshOperation::CreateFreshEnvironment,
+                        runtime_id: runtime.clone(),
+                        host_id: host.clone(),
+                        host_generation: 1,
+                        project_id: Id::new("project-1").unwrap(),
+                        template_id: Id::new("template-1").unwrap(),
+                        template_revision: Digest::of_text("fresh-template"),
+                        idempotency_key: Id::new("fresh-create").unwrap(),
+                        source_ref: None,
+                    },
+                ))
+                .unwrap();
+            let claim = service
+                .claim_fresh_launch(&runtime, &host, 1)
+                .unwrap()
+                .unwrap();
+            Self {
+                root,
+                service,
+                fake,
+                claim,
+                _wait: wait,
+            }
+        }
+
+        fn imported_resources(&self) -> DockerFreshEnvironmentImport {
+            let mut resources = fake_resources_for(
+                &target(),
+                self.claim.environment_id.as_str(),
+                "fresh-nonce",
+                true,
+            );
+            resources.environment_instance_id = self.claim.environment_instance_id.clone();
+            let readiness = readiness(&resources, 1);
+            let process = fake_app_server(
+                &readiness.app_server_request(resources.clone(), 1).unwrap(),
+                true,
+            );
+            let mut fake = self.fake.lock().unwrap();
+            fake.environments
+                .insert(resources.environment_id.clone(), resources.clone());
+            fake.app_servers
+                .insert(resources.environment_id.clone(), process);
+            DockerFreshEnvironmentImport {
+                profile: profile(&target(), &resources),
+                realization: realization(&target(), &resources),
+                environment_generation: 1,
+                readiness,
+                resources: Box::new(resources),
+            }
+        }
+
+        fn finish(
+            &mut self,
+            import: DockerFreshEnvironmentImport,
+        ) -> Result<FreshReceipt, HostControlError> {
+            self.service.complete_fresh_launch(
+                self.claim.fence(),
+                DockerFreshHostResult::Created {
+                    import: Box::new(import),
+                },
+            )
+        }
+    }
+
+    impl Drop for FreshFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn fresh_crossed_imports_fail_before_backend_writes() {
+        let mut fixture = FreshFixture::new();
+        let original = fixture.imported_resources();
+        let before = fs::read(fixture.root.join("docker/docker-runtime-state.json")).ok();
+        for crossing in [
+            "instance",
+            "target",
+            "ownership",
+            "realization",
+            "readiness",
+        ] {
+            let mut import = original.clone();
+            match crossing {
+                "instance" => {
+                    import.resources.environment_instance_id =
+                        spacesuit_core::environment::EnvironmentInstanceId::new("other-instance")
+                            .unwrap()
+                }
+                "target" => import.resources.target_fingerprint = Digest::of_text("other-target"),
+                "ownership" => {
+                    import.resources.container_ownership.owner_id =
+                        Id::new("foreign-project").unwrap()
+                }
+                "realization" => {
+                    import.realization.plan_fingerprint = Digest::of_text("other-plan")
+                }
+                "readiness" => import.readiness.ssh_host_public_key = "invalid".to_owned(),
+                _ => unreachable!(),
+            }
+            assert!(fixture.finish(import).is_err(), "{crossing}");
+            assert!(fixture.service.backend.state.environments.is_empty());
+            assert_eq!(
+                fs::read(fixture.root.join("docker/docker-runtime-state.json")).ok(),
+                before
+            );
+            assert!(fixture.fake.lock().unwrap().calls.is_empty());
+        }
+        let receipt = fixture.finish(original).unwrap();
+        assert_eq!(
+            receipt.outcome,
+            spacesuit_core::runtime_control::FreshOutcome::Created
+        );
+    }
+
+    #[test]
+    fn fresh_no_effect_wire_excludes_uncertainty() {
+        for code in [
+            "RTC_AUTH",
+            "RTC_REGISTRATION",
+            "RTC_FORBIDDEN",
+            "RTC_QUOTA",
+            "RTC_OWNERSHIP",
+            "RTC_CONFLICT",
+            "RTC_RUNTIME",
+        ] {
+            assert!(
+                serde_json::from_value::<DockerFreshHostResult>(
+                    serde_json::json!({"kind":"no-effect", "errorCode":code})
+                )
+                .is_ok()
+            );
+        }
+        assert!(
+            serde_json::from_value::<DockerFreshHostResult>(
+                serde_json::json!({"kind":"no-effect", "errorCode":"RTC_UNCERTAIN"})
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<DockerFreshHostResult>(
+                serde_json::json!({"kind":"uncertain"})
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn fresh_host_acknowledgements_require_exact_camel_case_identity_fields() {
+        for kind in ["fresh-host-registered", "fresh-host-revoked"] {
+            let value = serde_json::json!({"kind":kind, "runtimeId":"runtime-1", "hostId":"host-1", "hostGeneration":2});
+            let response: DockerControllerAdminResponse =
+                serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(response).unwrap(), value);
+            for field in ["runtimeId", "hostId", "hostGeneration"] {
+                let mut incomplete = value.clone();
+                incomplete.as_object_mut().unwrap().remove(field);
+                assert!(
+                    serde_json::from_value::<DockerControllerAdminResponse>(incomplete).is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_created_repetition_still_validates_provider_import_identity() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        let created = fixture.finish(import.clone()).unwrap();
+        let calls = fixture.fake.lock().unwrap().calls.clone();
+        let before = fs::read(fixture.root.join("docker/docker-runtime-state.json")).unwrap();
+        let mut crossed = import.clone();
+        crossed.resources.target_fingerprint = Digest::of_text("other-target");
+        assert!(fixture.finish(crossed).is_err());
+        let mut crossed = import.clone();
+        crossed.realization.plan_fingerprint = Digest::of_text("other-realization");
+        assert!(fixture.finish(crossed).is_err());
+        let mut crossed = import.clone();
+        crossed.readiness.ssh_host_public_key = "invalid".to_owned();
+        assert!(fixture.finish(crossed).is_err());
+        assert_eq!(fixture.finish(import).unwrap(), created);
+        assert_eq!(fixture.fake.lock().unwrap().calls, calls);
+        assert_eq!(
+            fs::read(fixture.root.join("docker/docker-runtime-state.json")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn fresh_no_effect_needs_independent_absence_and_keeps_partial_or_error_reserved() {
+        use spacesuit_core::runtime_control::FreshOutcome;
+        for resource in ["container", "volume", "network", "provider-error", "absent"] {
+            let mut fixture = FreshFixture::new();
+            {
+                let mut fake = fixture.fake.lock().unwrap();
+                if resource == "provider-error" {
+                    fake.fresh_absence_error = true;
+                } else if resource != "absent" {
+                    fake.fresh_partial_resources.insert(resource);
+                }
+            }
+            let receipt = fixture
+                .service
+                .complete_fresh_launch(
+                    fixture.claim.fence(),
+                    DockerFreshHostResult::NoEffect {
+                        error_code: RuntimeControllerErrorCode::Runtime,
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                receipt.outcome,
+                if resource == "absent" {
+                    FreshOutcome::Failed
+                } else {
+                    FreshOutcome::Uncertain
+                },
+                "{resource}"
+            );
+            let fake = fixture.fake.lock().unwrap();
+            assert_eq!(fake.calls, vec!["fresh-absence"]);
+            assert_eq!(
+                fake.fresh_absence_requests,
+                vec![(
+                    fixture.claim.project_id.clone(),
+                    fixture.claim.environment_id.clone()
+                )]
+            );
+            let state: serde_json::Value = serde_json::from_slice(
+                &fs::read(fixture.root.join("controller/controller-state.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(state.get("freshPending").is_some(), resource != "absent");
+        }
+    }
+
+    #[test]
+    fn exact_same_generation_import_preserves_a_stored_v1_profile() {
+        let fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        // Use a separate ordinary controller with the same fake provider and resources.
+        let ordinary = fixture.root.join("ordinary");
+        let mut service = DockerRuntimeControllerService {
+            controller: RuntimeController::open(
+                ordinary.join("controller"),
+                Id::new("runtime-1").unwrap(),
+                import.profile.project_quota,
+            )
+            .unwrap(),
+            backend: DockerRuntimeBackend::open_with_provider(
+                ordinary.join("docker"),
+                target(),
+                Box::new(FakeDockerLifecycle {
+                    state: Arc::clone(&fixture.fake),
+                }),
+            )
+            .unwrap(),
+        };
+        let mut legacy = import.profile.clone();
+        legacy.contract_version = "1.0.0".to_owned();
+        service
+            .import_environment(
+                legacy.clone(),
+                import.realization.clone(),
+                1,
+                import.readiness.clone(),
+                *import.resources.clone(),
+            )
+            .unwrap();
+        let before =
+            serde_json::to_vec(service.controller.profile(&legacy.profile_id).unwrap()).unwrap();
+        service
+            .import_environment(
+                import.profile,
+                import.realization,
+                1,
+                import.readiness,
+                *import.resources,
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_vec(service.controller.profile(&legacy.profile_id).unwrap()).unwrap(),
+            before
+        );
     }
 
     fn fake_app_server(request: &AppServerRequest, running: bool) -> AppServerProcess {

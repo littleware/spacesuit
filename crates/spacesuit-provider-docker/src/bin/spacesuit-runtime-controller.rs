@@ -198,10 +198,12 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
     let control = bind_socket(&configuration.socket, 0o711, 0o666)?;
     let admin = bind_socket(&configuration.admin_socket, 0o700, 0o600)?;
     let service = Arc::new(Mutex::new(service));
+    let wake = Arc::new((Mutex::new(()), std::sync::Condvar::new()));
     let (failure_sender, failure_receiver) = mpsc::sync_channel(2);
 
     let control_service = Arc::clone(&service);
     let control_failure = failure_sender.clone();
+    let control_wake = Arc::clone(&wake);
     thread::Builder::new()
         .name("spacesuit-controller-control".to_owned())
         .spawn(move || {
@@ -209,7 +211,7 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                 match control.accept() {
                     Ok((mut stream, _)) => {
                         if configure_stream(&stream).is_ok() {
-                            let _ = handle_control(&control_service, &mut stream);
+                            let _ = handle_control(&control_service, &control_wake, &mut stream);
                         }
                     }
                     Err(error) => {
@@ -222,6 +224,7 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
 
     let admin_service = Arc::clone(&service);
     let admin_failure = failure_sender.clone();
+    let admin_wake = Arc::clone(&wake);
     thread::Builder::new()
         .name("spacesuit-controller-admin".to_owned())
         .spawn(move || {
@@ -229,7 +232,7 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                 match admin.accept() {
                     Ok((mut stream, _)) => {
                         if configure_stream(&stream).is_ok() {
-                            let _ = handle_admin(&admin_service, &mut stream);
+                            let _ = handle_admin(&admin_service, &admin_wake, &mut stream);
                         }
                     }
                     Err(error) => {
@@ -317,6 +320,7 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
 
     fn handle_control(
         service: &Mutex<DockerRuntimeControllerService>,
+        wake: &(Mutex<()>, std::sync::Condvar),
         stream: &mut UnixStream,
     ) -> io::Result<()> {
         let request: RuntimeControllerControlRequest =
@@ -343,11 +347,16 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
             }
         };
         let response = control_response(&mut service, request);
+        drop(service);
+        if let Ok(_guard) = wake.0.lock() {
+            wake.1.notify_all();
+        }
         write_runtime_controller_frame(stream, &response)
     }
 
     fn handle_admin(
-        service: &Mutex<DockerRuntimeControllerService>,
+        service: &Arc<Mutex<DockerRuntimeControllerService>>,
+        wake: &Arc<(Mutex<()>, std::sync::Condvar)>,
         stream: &mut UnixStream,
     ) -> io::Result<()> {
         let request: DockerControllerAdminRequest =
@@ -362,6 +371,94 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                     );
                 }
             };
+        if let DockerControllerAdminRequest::WaitAndClaimFreshLaunch {
+            runtime_id,
+            host_id,
+            host_generation,
+        } = request
+        {
+            let admission = try_admin_lock(service).and_then(|mut owner| {
+                owner
+                    .begin_fresh_wait(&runtime_id, &host_id, host_generation)
+                    .map_err(|error| classify_error(&error))
+            });
+            let wait_lease = match admission {
+                Ok(lease) => lease,
+                Err(failure) => {
+                    return write_runtime_controller_frame(
+                        stream,
+                        &DockerControllerAdminResponse::Failed { failure },
+                    );
+                }
+            };
+            let waiting_stream = stream.try_clone();
+            let wait_service = Arc::clone(service);
+            let wait_wake = Arc::clone(wake);
+            let spawned = waiting_stream.and_then(|mut waiting_stream| {
+                thread::Builder::new()
+                    .name("spacesuit-controller-fresh-wait".to_owned())
+                    .spawn(move || {
+                        use std::io::Read as _;
+                        let deadline = std::time::Instant::now() + Duration::from_secs(90);
+                        let mut response = DockerControllerAdminResponse::FreshEmpty;
+                        let connected = waiting_stream.set_nonblocking(true).is_ok();
+                        while connected && std::time::Instant::now() < deadline {
+                            match waiting_stream.read(&mut [0_u8; 1]) {
+                                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                                _ => break,
+                            }
+                            let Ok(wake_guard) = wait_wake.0.lock() else {
+                                break;
+                            };
+                            if let Ok(mut owner) = try_admin_lock(&wait_service) {
+                                match owner.claim_fresh_launch(
+                                    &runtime_id,
+                                    &host_id,
+                                    host_generation,
+                                ) {
+                                    Ok(Some(claim)) => {
+                                        response = DockerControllerAdminResponse::FreshClaim {
+                                            claim: Box::new(claim),
+                                        };
+                                        break;
+                                    }
+                                    Ok(None) => {
+                                        if owner
+                                            .capability_snapshot()
+                                            .ok()
+                                            .and_then(|snapshot| snapshot.fresh_host)
+                                            .is_none_or(|host| {
+                                                host.host_id != host_id
+                                                    || host.host_generation != host_generation
+                                                    || !host.available
+                                            })
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    Err(error) => {
+                                        response = DockerControllerAdminResponse::Failed {
+                                            failure: classify_error(&error),
+                                        };
+                                        break;
+                                    }
+                                }
+                            }
+                            let remaining =
+                                deadline.saturating_duration_since(std::time::Instant::now());
+                            let _ = wait_wake.1.wait_timeout(
+                                wake_guard,
+                                remaining.min(Duration::from_millis(100)),
+                            );
+                        }
+                        drop(wait_lease);
+                        let _ = waiting_stream.set_nonblocking(false);
+                        let _ = write_runtime_controller_frame(&mut waiting_stream, &response);
+                    })
+            });
+            spawned?;
+            return Ok(());
+        }
         let mut service = match try_admin_lock(service) {
             Ok(service) => service,
             Err(failure) => {
@@ -372,6 +469,10 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
             }
         };
         let response = admin_response(&mut service, request);
+        drop(service);
+        if let Ok(_guard) = wake.0.lock() {
+            wake.1.notify_all();
+        }
         write_runtime_controller_frame(stream, &response)
     }
 }
@@ -407,14 +508,16 @@ fn control_response(
                 failure: classify_error(&error),
             },
         },
-        RuntimeControllerControlRequest::Runtime { request } => match service.handle(*request) {
-            Ok(receipt) => RuntimeControllerControlResponse::Runtime {
-                receipt: Box::new(receipt),
-            },
-            Err(error) => RuntimeControllerControlResponse::Failed {
-                failure: classify_error(&error),
-            },
-        },
+        RuntimeControllerControlRequest::Runtime { request } => {
+            match service.handle_remote(*request) {
+                Ok(receipt) => RuntimeControllerControlResponse::Runtime {
+                    receipt: Box::new(receipt),
+                },
+                Err(error) => RuntimeControllerControlResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
     }
 }
 
@@ -424,6 +527,48 @@ fn admin_response(
     request: DockerControllerAdminRequest,
 ) -> DockerControllerAdminResponse {
     match request {
+        DockerControllerAdminRequest::RegisterFreshHost { registration } => {
+            let runtime_id = registration.runtime_id.clone();
+            let host_id = registration.host_id.clone();
+            let host_generation = registration.host_generation;
+            match service.register_fresh_host(registration) {
+                Ok(()) => DockerControllerAdminResponse::FreshHostRegistered {
+                    runtime_id,
+                    host_id,
+                    host_generation,
+                },
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
+        DockerControllerAdminRequest::RevokeFreshHost {
+            runtime_id,
+            host_id,
+            host_generation,
+        } => match service.revoke_fresh_host(&runtime_id, &host_id, host_generation) {
+            Ok(()) => DockerControllerAdminResponse::FreshHostRevoked {
+                runtime_id,
+                host_id,
+                host_generation,
+            },
+            Err(error) => DockerControllerAdminResponse::Failed {
+                failure: classify_error(&error),
+            },
+        },
+        DockerControllerAdminRequest::CompleteFreshLaunch { fence, result } => {
+            match service.complete_fresh_launch(fence, result) {
+                Ok(receipt) => DockerControllerAdminResponse::FreshCompleted { receipt },
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
+        DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. } => {
+            DockerControllerAdminResponse::Failed {
+                failure: RuntimeControllerControlFailure::Invalid,
+            }
+        }
         DockerControllerAdminRequest::QueryInstallationQuota => {
             DockerControllerAdminResponse::InstallationQuota {
                 quota: service.installation_quota(),
@@ -596,7 +741,14 @@ fn admin(socket: PathBuf) -> Result<(), Box<dyn Error>> {
         read_bounded_runtime_controller_json(io::stdin().lock())?;
     let mut stream = UnixStream::connect(socket)?;
     write_runtime_controller_frame(&mut stream, &request)?;
-    stream.shutdown(Shutdown::Write)?;
+    // A waiting worker keeps the write half open so the service can observe
+    // disconnects without adding a heartbeat protocol or an extra listener.
+    if !matches!(
+        request,
+        DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
+    ) {
+        stream.shutdown(Shutdown::Write)?;
+    }
     let response: DockerControllerAdminResponse = read_runtime_controller_frame(&mut stream)?;
     serde_json::to_writer(io::stdout().lock(), &response)?;
     io::stdout().lock().write_all(b"\n")?;

@@ -18,19 +18,21 @@ use spacesuit_core::{
         SupervisionLimits,
     },
     runtime_control::{
-        RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile,
+        FreshOutcome, RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile,
         RuntimeControllerControlFailure, RuntimeControllerControlRequest,
         RuntimeControllerControlResponse, RuntimeControllerEnvironmentCapability,
         RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerOutcome,
-        RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRequest,
+        RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
+        RuntimeControllerRemoteRequest, RuntimeControllerRequest,
     },
 };
 use spacesuit_provider_docker::{
     AppServerProcess, CodexRuntimeIdentity, DOCKER_RUNTIME_BACKEND_KIND,
     DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,
     DockerControllerAdminResponse, DockerControllerUnregistrationFences, DockerDesktopSshReady,
-    DockerEnvironmentReadinessRegistration, DockerHostArchitecture, DockerRadioHubStatus,
-    DockerRadioSystem, DockerResourceSet, DockerRuntimeRealization,
+    DockerEnvironmentReadinessRegistration, DockerFreshEnvironmentImport, DockerFreshHostResult,
+    DockerHostArchitecture, DockerRadioHubStatus, DockerRadioSystem, DockerResourceSet,
+    DockerRuntimeRealization,
 };
 use spacesuit_radio::{
     DriverArchitecture, HubAdminResponse, HubAdminResult, HubEnvironmentRoute,
@@ -59,6 +61,8 @@ pub struct RadioCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
 enum RadioAction {
+    /// Register templates and run the optional native Fresh worker.
+    Fresh(super::fresh::FreshCommand),
     /// Ensure the installation-scoped Hub container is running.
     Ensure(EnsureCommand),
     /// Install configured Slack credentials and enable Radio.
@@ -195,6 +199,8 @@ struct SlackCredentialInstall<'a> {
     bot_token: &'a str,
 }
 
+#[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RadioEnvironmentCredential {
     pub credential_ref: RadioId,
     pub public_key: Vec<u8>,
@@ -284,6 +290,7 @@ impl RadioCommand {
 
     fn run_unlocked(self) -> Result<(), CommandError> {
         match self.action {
+            RadioAction::Fresh(command) => command.run(),
             RadioAction::Ensure(command) => ensure(command),
             RadioAction::Enable(command) => enable(command),
             RadioAction::Status => status(),
@@ -304,6 +311,7 @@ impl RadioAction {
         !matches!(
             self,
             Self::Status
+                | Self::Fresh(_)
                 | Self::RemoteLifecycle(RemoteLifecycleCommand {
                     action: RemoteLifecycleAction::Status,
                 })
@@ -1110,13 +1118,15 @@ fn observe_controller_environment(
         retain_state: None,
     };
     let control = RuntimeControllerControlRequest::Runtime {
-        request: Box::new(request.clone()),
+        request: Box::new(RuntimeControllerRemoteRequest::Retained(request.clone())),
     };
     retry_reconciliation(|| {
         let response = controller_request_via(system, transport, &control)?;
         match response {
             RuntimeControllerControlResponse::Runtime { receipt } => {
-                let receipt = *receipt;
+                let RuntimeControllerRemoteReceipt::Retained(receipt) = *receipt else {
+                    return Err(HostControlError::provider_contract_mismatch().into());
+                };
                 receipt.validate_for_request(&request)?;
                 match (receipt.outcome, receipt.error_code) {
                     (RuntimeControllerOutcome::Observed, None) => Ok(Some(receipt)),
@@ -1470,12 +1480,7 @@ fn validate_controller_unregistration_response(
         DockerControllerAdminResponse::Failed {
             failure: RuntimeControllerControlFailure::Unavailable,
         } => Err(HostControlError::backend_failure(true).into()),
-        DockerControllerAdminResponse::InstallationQuota { .. }
-        | DockerControllerAdminResponse::Registered { .. }
-        | DockerControllerAdminResponse::Unregistered { .. }
-        | DockerControllerAdminResponse::Failed {
-            failure: RuntimeControllerControlFailure::Invalid,
-        } => Err(HostControlError::backend_failure(false).into()),
+        _ => Err(HostControlError::backend_failure(false).into()),
     }
 }
 
@@ -1489,6 +1494,7 @@ pub(crate) fn register_remote_lifecycle_profile(
     process: &AppServerProcess,
     desktop_authorized_public_key: &[u8],
     ssh: &DockerDesktopSshReady,
+    codex_runtime: &CodexRuntimeIdentity,
 ) -> Result<RemoteLifecycleRegistration, CommandError> {
     let system = radio_system()?;
     let registered = with_enabled_controller_reconciliation(&system, |system, transport| {
@@ -1526,7 +1532,17 @@ pub(crate) fn register_remote_lifecycle_profile(
             plan_fingerprint: active.plan_fingerprint().clone(),
             resource_set_fingerprint,
         };
-        let project_quota = runtime_controller_project_quota(system, transport)?;
+        let fresh_claim = active.fresh_claim().cloned();
+        let project_quota = if let Some(claim) = &fresh_claim {
+            super::fresh::FreshOperation::load(
+                claim.project_id.as_str(),
+                &claim.environment_instance_id,
+                &claim.operation_id,
+            )?
+            .project_quota()
+        } else {
+            runtime_controller_project_quota(system, transport)?
+        };
         let profile = RegisteredEnvironmentProfile {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             profile_id: core_profile_id.clone(),
@@ -1544,12 +1560,26 @@ pub(crate) fn register_remote_lifecycle_profile(
             &credential.public_key,
         )?;
         let app_server_process_generation = readiness.app_server_process_generation;
-        let import = DockerControllerAdminRequest::ImportEnvironment {
-            profile,
-            realization,
-            environment_generation: active.environment_generation(),
-            readiness,
-            resources: Box::new(active.resources.clone()),
+        let import = match &fresh_claim {
+            Some(claim) => DockerControllerAdminRequest::CompleteFreshLaunch {
+                fence: claim.fence(),
+                result: DockerFreshHostResult::Created {
+                    import: Box::new(DockerFreshEnvironmentImport {
+                        profile,
+                        realization,
+                        environment_generation: active.environment_generation(),
+                        readiness,
+                        resources: Box::new(active.resources.clone()),
+                    }),
+                },
+            },
+            None => DockerControllerAdminRequest::ImportEnvironment {
+                profile,
+                realization,
+                environment_generation: active.environment_generation(),
+                readiness,
+                resources: Box::new(active.resources.clone()),
+            },
         };
         let import_fence = active.begin_runtime_controller_import(
             core_profile_id.clone(),
@@ -1557,6 +1587,29 @@ pub(crate) fn register_remote_lifecycle_profile(
         )?;
         retry_reconciliation(|| {
             let response = controller_admin_via(system, transport, &import)?;
+            if let Some(claim) = &fresh_claim {
+                return match response {
+                    DockerControllerAdminResponse::FreshCompleted { receipt }
+                        if receipt.outcome == FreshOutcome::Created
+                            && receipt.operation_id.as_ref() == Some(&claim.operation_id)
+                            && receipt.attempt == Some(claim.attempt)
+                            && receipt.runtime_id == claim.runtime_id
+                            && receipt.project_id == claim.project_id
+                            && receipt.environment_id.as_ref() == Some(&claim.environment_id)
+                            && receipt.profile_id.as_ref() == Some(&core_profile_id)
+                            && receipt.profile_generation
+                                == Some(hub_profile.profile_generation)
+                            && receipt.environment_generation
+                                == Some(active.environment_generation())
+                            && receipt.app_server_process_generation
+                                == Some(app_server_process_generation) =>
+                    {
+                        receipt.validate()?;
+                        Ok(())
+                    }
+                    _ => Err(HostControlError::backend_failure(true).into()),
+                };
+            }
             validate_controller_registration_response(
                 response,
                 &core_profile_id,
@@ -1565,6 +1618,20 @@ pub(crate) fn register_remote_lifecycle_profile(
             )
         })?;
         active.complete_runtime_controller_import(&import_fence)?;
+
+        if fresh_claim.is_some() {
+            register_environment(
+                credential,
+                project_id.as_str(),
+                &active.resources.environment_id,
+                active.environment_generation(),
+                active.plan_fingerprint(),
+                codex_runtime,
+                process,
+                ssh,
+                false,
+            )?;
+        }
 
         let body = json!({
             "expectedProfileGeneration": expected_profile_generation,
@@ -1582,6 +1649,9 @@ pub(crate) fn register_remote_lifecycle_profile(
                 .into());
             }
             Err(read_error) => return Err(read_error),
+        }
+        if fresh_claim.is_some() {
+            active.complete_fresh_hub_registration()?;
         }
         Ok(())
     })?;
@@ -1613,12 +1683,7 @@ fn validate_controller_registration_response(
         DockerControllerAdminResponse::Failed {
             failure: RuntimeControllerControlFailure::Unavailable,
         } => Err(HostControlError::backend_failure(true).into()),
-        DockerControllerAdminResponse::InstallationQuota { .. }
-        | DockerControllerAdminResponse::Registered { .. }
-        | DockerControllerAdminResponse::Unregistered { .. }
-        | DockerControllerAdminResponse::Failed {
-            failure: RuntimeControllerControlFailure::Invalid,
-        } => Err(HostControlError::backend_failure(false).into()),
+        _ => Err(HostControlError::backend_failure(false).into()),
     }
 }
 
@@ -1706,11 +1771,7 @@ fn validated_runtime_controller_project_quota(
             quota.validate()?;
             Ok(quota)
         }
-        DockerControllerAdminResponse::Registered { .. }
-        | DockerControllerAdminResponse::Unregistered { .. }
-        | DockerControllerAdminResponse::Failed { .. } => {
-            Err(HostControlError::backend_failure(false))
-        }
+        _ => Err(HostControlError::backend_failure(false)),
     }
 }
 
@@ -1844,7 +1905,7 @@ fn mode_action(action: &'static str) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn radio_system() -> Result<DockerRadioSystem, CommandError> {
+pub(crate) fn radio_system() -> Result<DockerRadioSystem, CommandError> {
     Ok(DockerRadioSystem::open(
         runtime::selected_docker_target()?,
         radio_system_root()?,
@@ -1922,7 +1983,7 @@ fn recorded_docker_resources() -> Result<Vec<DockerResourceSet>, CommandError> {
     Ok(resources)
 }
 
-fn radio_system_root() -> Result<PathBuf, RadioError> {
+pub(crate) fn radio_system_root() -> Result<PathBuf, RadioError> {
     dirs::data_local_dir()
         .map(|root| root.join("spacesuit").join("system"))
         .filter(|root| root.is_absolute())

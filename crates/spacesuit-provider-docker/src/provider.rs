@@ -881,6 +881,7 @@ pub struct DockerFoundationProvider {
     nvidia_gpu_support: Option<bool>,
     workspace_https_credential: Option<WorkspaceHttpsCredential>,
     workspace_ssh_credential: Option<WorkspaceSshCredential>,
+    workspace_checkpoint: Option<WorkspacePlan>,
     pending_network_admissions: BTreeMap<String, PendingNetworkAdmission>,
     active_network_admissions: BTreeMap<String, ActiveNetworkAdmission>,
     borrowed_network_admissions: BTreeMap<String, Digest>,
@@ -1278,6 +1279,7 @@ impl DockerFoundationProvider {
             nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
+            workspace_checkpoint: None,
             pending_network_admissions: BTreeMap::new(),
             active_network_admissions: BTreeMap::new(),
             borrowed_network_admissions: BTreeMap::new(),
@@ -1296,6 +1298,27 @@ impl DockerFoundationProvider {
     #[must_use]
     pub fn target(&self) -> &DockerTarget {
         &self.target
+    }
+
+    /// Resolve once before persistent workspace effects. The native operation
+    /// owner persists the returned existing workspace plan before invoking ensure.
+    pub fn resolve_workspace_checkpoint(
+        &mut self,
+        request: &ProviderRequest<EnsureWorkspaceRequest>,
+        networked: bool,
+    ) -> Result<WorkspacePlan, ProviderFailure> {
+        let metadata = RequestMetadata {
+            operation_id: request.operation_id.clone(),
+            idempotency_key: request.idempotency_key.clone(),
+            intent_digest: request.intent_digest.clone(),
+        };
+        match self.prepare_workspace_for_ensure(&metadata, &request.payload, networked)? {
+            WorkspacePreparation::Ready { plan, .. } if !plan.creation().is_local_only() => {
+                self.workspace_checkpoint = Some(plan.clone());
+                Ok(plan)
+            }
+            _ => Err(provider_contract()),
+        }
     }
 
     /// Bind one opaque HTTPS token to one exact workspace credential handle
@@ -3409,6 +3432,7 @@ impl DockerFoundationProvider {
             nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
+            workspace_checkpoint: None,
             pending_network_admissions: BTreeMap::new(),
             active_network_admissions: BTreeMap::new(),
             borrowed_network_admissions: BTreeMap::new(),
@@ -3833,6 +3857,34 @@ impl DockerFoundationProvider {
                     &request.environment_id,
                     &workspace_id,
                 );
+                let pinned_resolution = self
+                    .workspace_checkpoint
+                    .as_ref()
+                    .map(|plan| {
+                        let ResolvedWorkspaceCreation::Remote {
+                            resolved_ref,
+                            ref_source,
+                            ..
+                        } = plan.creation()
+                        else {
+                            return Err(provider_contract());
+                        };
+                        let resolution = RemoteRefResolution::new(
+                            resolved_ref.selected().clone(),
+                            resolved_ref.commit(),
+                            *ref_source,
+                        )
+                        .map_err(|_| provider_contract())?;
+                        if intent
+                            .resolve(resolution.clone())
+                            .map_err(|_| provider_contract())?
+                            != *plan
+                        {
+                            return Err(provider_contract());
+                        }
+                        Ok(resolution)
+                    })
+                    .transpose()?;
                 let resolution = match self.observe_volume(&volume_name) {
                     Ok(Some(volume)) => {
                         match remote_resolution_from_labels(intent, &volume.labels) {
@@ -3845,6 +3897,9 @@ impl DockerFoundationProvider {
                             }
                         }
                     }
+                    Ok(None) if pinned_resolution.is_some() => pinned_resolution
+                        .clone()
+                        .expect("checked pinned resolution"),
                     Ok(None) => {
                         match self.resolve_remote_ref(metadata, request, intent, &workspace_id)? {
                             RemoteResolutionAttempt::Ready(resolution) => resolution,
@@ -3861,6 +3916,12 @@ impl DockerFoundationProvider {
                     }
                     Err(ObservationIssue::Failure(failure)) => return Err(failure),
                 };
+                if pinned_resolution
+                    .as_ref()
+                    .is_some_and(|pinned| pinned != &resolution)
+                {
+                    return Err(provider_contract());
+                }
                 let plan = match intent.resolve(resolution.clone()) {
                     Ok(plan) => plan,
                     Err(_) => {
@@ -4288,6 +4349,12 @@ impl DockerFoundationProvider {
             }
             match self.observe_expected(&expected, false) {
                 Ok(resources) => {
+                    if self.workspace_checkpoint.is_some()
+                        && let Some(remote) = &remote
+                        && !self.remote_workspace_matches(&expected, remote)?
+                    {
+                        return Err(uncertain());
+                    }
                     return Handled::success(DockerFoundationResponse::Workspace(Box::new(
                         resources,
                     )));
@@ -4347,6 +4414,13 @@ impl DockerFoundationProvider {
             && !reused_durable_volume
         {
             self.initialize_remote_git(&expected, remote)?;
+        }
+        if self.workspace_checkpoint.is_some()
+            && reused_durable_volume
+            && let Some(remote) = &remote
+            && !self.remote_workspace_matches(&expected, remote)?
+        {
+            return Err(uncertain());
         }
 
         let reused_codex_session_volume = if codex_session_volume_exists {
@@ -8497,6 +8571,29 @@ impl DockerFoundationProvider {
             resources.running = container.state.running;
         }
         Ok(refreshed)
+    }
+
+    pub(crate) fn fresh_resources_absent(
+        &mut self,
+        _project: &Id,
+        environment: &Id,
+    ) -> Result<bool, ProviderFailure> {
+        let environment = format!("label={LABEL_ENVIRONMENT}={environment}");
+        for resource in ["container", "volume", "network"] {
+            let mut args = strings([resource, "ls", "--quiet", "--filter", &environment]);
+            if resource == "container" {
+                args.push("--all".to_owned());
+            }
+            if !self
+                .successful_docker(args, false)?
+                .stdout
+                .iter()
+                .all(u8::is_ascii_whitespace)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn observe_volume(
@@ -15340,6 +15437,158 @@ mod tests {
             remote_ref_name(&pull_request).as_deref(),
             Some("refs/pull/184/head")
         );
+    }
+
+    #[test]
+    fn fresh_workspace_resolution_is_cached_within_one_launch_and_new_launch_reads_its_source() {
+        struct Resolver(Arc<Mutex<Vec<Vec<String>>>>);
+        impl CommandRunner for Resolver {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                self.0.lock().unwrap().push(arguments.to_vec());
+                let stdout = if arguments.iter().any(|arg| arg == "ls-remote") {
+                    let reference = arguments.last().unwrap();
+                    if reference == "HEAD" {
+                        b"ref: refs/heads/main\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n".to_vec()
+                    } else {
+                        format!("{}\t{reference}\n", "b".repeat(40)).into_bytes()
+                    }
+                } else {
+                    assert!(
+                        arguments
+                            .windows(2)
+                            .any(|pair| pair == ["volume", "ls"] || pair == ["container", "ls"])
+                    );
+                    Vec::new()
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider =
+            DockerFoundationProvider::with_runner(target(), Box::new(Resolver(Arc::clone(&calls))));
+        let intent = RemoteWorkspaceIntent::new(
+            "workspace-1",
+            GitRemote::parse(GitRemoteKind::Https, "https://example.test/owner/repo.git").unwrap(),
+            None,
+            None,
+            false,
+            false,
+        )
+        .unwrap();
+        let request = ProviderRequest {
+            operation_id: Id::new("fresh-operation").unwrap(),
+            idempotency_key: Id::new("fresh-key").unwrap(),
+            intent_digest: Digest::of_bytes(b"fresh"),
+            payload: ensure_request(PreparedWorkspace::Remote(intent)),
+        };
+        let original = remote_plan();
+        assert_eq!(
+            provider
+                .resolve_workspace_checkpoint(&request, false)
+                .unwrap(),
+            original
+        );
+        assert_eq!(
+            provider
+                .resolve_workspace_checkpoint(&request, false)
+                .unwrap(),
+            original
+        );
+        assert_eq!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.iter().any(|arg| arg == "ls-remote"))
+                .count(),
+            1
+        );
+        let changed_intent = RemoteWorkspaceIntent::new(
+            "workspace-1",
+            GitRemote::parse(GitRemoteKind::Https, "https://example.test/owner/repo.git").unwrap(),
+            None,
+            Some(WorkspaceRef::new(WorkspaceRefKind::Branch, "updated-config").unwrap()),
+            false,
+            false,
+        )
+        .unwrap();
+        let changed_request = ProviderRequest {
+            payload: ensure_request(PreparedWorkspace::Remote(changed_intent)),
+            ..request
+        };
+        assert!(
+            provider
+                .resolve_workspace_checkpoint(&changed_request, false)
+                .is_err()
+        );
+        let mut new_launch =
+            DockerFoundationProvider::with_runner(target(), Box::new(Resolver(Arc::clone(&calls))));
+        let updated = new_launch
+            .resolve_workspace_checkpoint(&changed_request, false)
+            .unwrap();
+        let spacesuit_core::workspace::ResolvedWorkspaceCreation::Remote { resolved_ref, .. } =
+            updated.creation()
+        else {
+            panic!("remote workspace required")
+        };
+        assert_eq!(resolved_ref.selected().value(), "updated-config");
+        assert_eq!(resolved_ref.commit(), "b".repeat(40));
+        assert_eq!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.iter().any(|arg| arg == "ls-remote"))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn fresh_absence_checks_partial_resources_even_when_owner_labels_are_missing() {
+        struct PartialResourceRunner(Arc<Mutex<Vec<Vec<String>>>>);
+        impl CommandRunner for PartialResourceRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                self.0.lock().unwrap().push(arguments.to_vec());
+                let partial = arguments.windows(2).any(|pair| pair == ["volume", "ls"])
+                    && !arguments
+                        .iter()
+                        .any(|argument| argument.starts_with("label=dev.spacesuit.owner="));
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout: if partial {
+                        b"partial-volume\n".to_vec()
+                    } else {
+                        Vec::new()
+                    },
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(PartialResourceRunner(Arc::clone(&calls))),
+        );
+        assert!(
+            !provider
+                .fresh_resources_absent(
+                    &Id::new("owner-1").unwrap(),
+                    &Id::new("environment-1").unwrap()
+                )
+                .unwrap()
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|call| {
+            call.iter()
+                .any(|argument| argument == "label=dev.spacesuit.environment=environment-1")
+        }));
+        assert!(calls[0].iter().any(|argument| argument == "--all"));
     }
 
     #[test]

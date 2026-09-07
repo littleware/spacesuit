@@ -611,6 +611,7 @@ fn run_destructive(
             PreparedProject {
                 canonical_root: project_root,
                 configuration,
+                fresh: None,
             },
             &environment_instance,
             false,

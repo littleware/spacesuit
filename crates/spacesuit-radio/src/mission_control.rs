@@ -26,6 +26,95 @@ const MAX_TASK_REPORT_VALUE_CHARACTERS: usize = 128;
 const MAX_PROJECT_CARD_TITLE_CHARACTERS: usize = 96;
 const MAX_VISIBLE_PENDING_REQUESTS: usize = 8;
 const MAX_PENDING_REQUEST_PREVIEW_CHARACTERS: usize = 240;
+
+pub(crate) const MISSION_CONTROL_NEW_TASK_ACTION_ID: &str = "spacesuit_radio_new_task";
+pub(crate) const MISSION_CONTROL_NEW_PROJECT_TASK_ACTION_ID: &str =
+    "spacesuit_radio_new_project_task";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum MissionControlCreationMode {
+    #[default]
+    Fresh,
+    Reuse,
+}
+
+/// Bounded native input. The Hub validates it through the existing workspace
+/// ref contract; a provider never resolves a repository, branch or PR itself.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
+pub(crate) enum MissionControlCreationSourceInput {
+    #[default]
+    Configured,
+    Branch(String),
+    PullRequest(String),
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MissionControlCreationSelection {
+    pub project: Option<RadioId>,
+    pub mode: MissionControlCreationMode,
+    pub target: Option<RadioId>,
+    pub source: MissionControlCreationSourceInput,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MissionControlCreationChoice {
+    pub label: String,
+    pub value: RadioId,
+    pub description: Option<String>,
+    pub selected: bool,
+}
+
+pub(crate) struct MissionControlCreationPage<'a> {
+    pub choices: &'a [MissionControlCreationChoice],
+    pub previous: Option<&'a RadioId>,
+    pub next: Option<&'a RadioId>,
+    pub label: &'a str,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct MissionControlCreationExistingTask {
+    pub title: String,
+    pub detail: String,
+}
+
+pub(crate) struct MissionControlCreationTaskPage<'a> {
+    pub tasks: &'a [MissionControlCreationExistingTask],
+    pub previous: Option<&'a RadioId>,
+    pub next: Option<&'a RadioId>,
+    pub label: &'a str,
+}
+
+/// Shared, transient selection projection. Tokens are authored by the Hub;
+/// this view contains neither creation authority nor a copy of its catalog.
+pub(crate) struct MissionControlCreationView<'a> {
+    pub selection: &'a MissionControlCreationSelection,
+    pub projects: MissionControlCreationPage<'a>,
+    pub targets: MissionControlCreationPage<'a>,
+    pub shared_tasks: Option<MissionControlCreationTaskPage<'a>>,
+    /// None means the configured source omits a ref and uses repository default.
+    pub configured_source: Option<&'a str>,
+    pub notice: Option<&'a str>,
+    pub can_submit: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MissionControlCreationField {
+    Project,
+    Mode,
+    Target,
+    Source,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum MissionControlCreationProgressAction {
+    Retry,
+    Cancel,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub(crate) struct MissionControlThreadCounts {
     pub working: usize,
@@ -184,6 +273,26 @@ pub(crate) struct MissionControlProject {
     pub notification_choices: Option<[MissionControlNotificationChoice; 3]>,
     pub threads: MissionControlThreadCounts,
     pub agents: Vec<MissionControlAgent>,
+    pub blank_tasks: Vec<MissionControlBlankTask>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(crate) enum MissionControlBlankTaskState {
+    Starting,
+    Ready,
+    Failed,
+    Unavailable,
+}
+
+/// A creation job or reserved provider conversation awaiting its first message.
+/// Its destination is never an app-server thread identifier.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct MissionControlBlankTask {
+    pub destination_id: RadioId,
+    pub environment_id: Option<RadioId>,
+    pub state: MissionControlBlankTaskState,
+    pub detail: String,
+    pub updated_at: Option<RadioTimestamp>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -199,8 +308,15 @@ pub(crate) struct MissionControlSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(crate) struct MissionControlTaskCursor {
     pub project_id: RadioId,
-    pub after: RadioId,
+    pub after: MissionControlTaskIdentity,
     pub order_revision: Digest,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(tag = "kind", content = "id", rename_all = "camelCase")]
+pub(crate) enum MissionControlTaskIdentity {
+    Thread(RadioId),
+    Blank(RadioId),
 }
 
 /// Provider-neutral destination represented by one Hub-signed opaque value.
@@ -218,8 +334,7 @@ pub(crate) enum MissionControlNavigationIntent<'a> {
     Project {
         project_id: &'a RadioId,
         environment_after: Option<&'a RadioId>,
-        agent_after: Option<&'a RadioId>,
-        agent_order_revision: Option<Digest>,
+        task_after: Option<MissionControlTaskCursor>,
     },
     Thread {
         project_id: &'a RadioId,
@@ -248,12 +363,23 @@ pub(crate) struct MissionControlView<'a> {
     pub observed_at: &'a RadioTimestamp,
     #[serde(skip)]
     pub task_links: &'a [MissionControlTaskLink<'a>],
+    #[serde(skip)]
+    pub blank_task_links: &'a [MissionControlBlankTaskLink<'a>],
+    #[serde(skip)]
+    pub new_task_correlation: Option<&'a RadioId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct MissionControlTaskLink<'a> {
     pub project_id: &'a RadioId,
     pub codex_thread_id: &'a RadioId,
+    pub url: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct MissionControlBlankTaskLink<'a> {
+    pub project_id: &'a RadioId,
+    pub destination_id: &'a RadioId,
     pub url: &'a str,
 }
 
@@ -284,12 +410,11 @@ pub(crate) fn mission_control_navigation_intents<'a>(
                     MissionControlNavigationIntent::AllWork { after }
                 });
             }
-            intents.extend(page.items.into_iter().map(|(project, agent)| {
-                MissionControlNavigationIntent::Thread {
-                    project_id: &project.project_id,
-                    codex_thread_id: &agent.codex_thread_id,
-                }
-            }));
+            intents.extend(
+                page.items
+                    .into_iter()
+                    .map(|(project, item)| item.navigation(project)),
+            );
         }
         MissionControlNavigationIntent::Projects => intents.extend(
             sorted_projects(snapshot)?
@@ -299,16 +424,11 @@ pub(crate) fn mission_control_navigation_intents<'a>(
         MissionControlNavigationIntent::Project {
             project_id,
             environment_after,
-            agent_after,
-            agent_order_revision,
+            task_after,
         } => {
             let project = exact_project(snapshot, project_id)?;
-            let (environments, agents, revision) = project_pages(
-                project,
-                environment_after,
-                agent_after,
-                agent_order_revision.as_ref(),
-            )?;
+            let (environments, tasks) =
+                project_pages(project, environment_after, task_after.as_ref())?;
             for environment_after in [
                 environments.previous_after,
                 environments.next_after.map(Some),
@@ -319,27 +439,25 @@ pub(crate) fn mission_control_navigation_intents<'a>(
                 intents.push(MissionControlNavigationIntent::Project {
                     project_id: &project.project_id,
                     environment_after,
-                    agent_after,
-                    agent_order_revision: agent_after.map(|_| revision.clone()),
+                    task_after: task_after.clone(),
                 });
             }
-            for agent_after in [agents.previous_after, agents.next_after.map(Some)]
+            for task_after in [tasks.previous_after, tasks.next_after.map(Some)]
                 .into_iter()
                 .flatten()
             {
                 intents.push(MissionControlNavigationIntent::Project {
                     project_id: &project.project_id,
                     environment_after,
-                    agent_after,
-                    agent_order_revision: agent_after.map(|_| revision.clone()),
+                    task_after,
                 });
             }
-            intents.extend(agents.items.into_iter().map(|agent| {
-                MissionControlNavigationIntent::Thread {
-                    project_id: &project.project_id,
-                    codex_thread_id: &agent.codex_thread_id,
-                }
-            }));
+            intents.extend(
+                tasks
+                    .items
+                    .into_iter()
+                    .map(|(project, item)| item.navigation(project)),
+            );
         }
         MissionControlNavigationIntent::Thread {
             project_id,
@@ -368,8 +486,7 @@ fn project_intent(project: &MissionControlProject) -> MissionControlNavigationIn
     MissionControlNavigationIntent::Project {
         project_id: &project.project_id,
         environment_after: None,
-        agent_after: None,
-        agent_order_revision: None,
+        task_after: None,
     }
 }
 
@@ -378,6 +495,32 @@ pub(crate) fn visible_mission_control_tasks<'a>(
     snapshot: &'a MissionControlSnapshot,
     intent: &MissionControlNavigationIntent<'_>,
 ) -> Result<Vec<(&'a MissionControlProject, &'a MissionControlAgent)>, RadioError> {
+    Ok(visible_work_items(snapshot, intent)?
+        .into_iter()
+        .filter_map(|(project, item)| match item {
+            WorkItem::Thread(agent) => Some((project, agent)),
+            WorkItem::Blank(_) => None,
+        })
+        .collect())
+}
+
+pub(crate) fn visible_mission_control_blank_tasks<'a>(
+    snapshot: &'a MissionControlSnapshot,
+    intent: &MissionControlNavigationIntent<'_>,
+) -> Result<Vec<(&'a MissionControlProject, &'a MissionControlBlankTask)>, RadioError> {
+    Ok(visible_work_items(snapshot, intent)?
+        .into_iter()
+        .filter_map(|(project, item)| match item {
+            WorkItem::Blank(task) => Some((project, task)),
+            WorkItem::Thread(_) => None,
+        })
+        .collect())
+}
+
+fn visible_work_items<'a>(
+    snapshot: &'a MissionControlSnapshot,
+    intent: &MissionControlNavigationIntent<'_>,
+) -> Result<Vec<(&'a MissionControlProject, WorkItem<'a>)>, RadioError> {
     match intent {
         MissionControlNavigationIntent::Overview
         | MissionControlNavigationIntent::NeedsYou { .. }
@@ -389,28 +532,21 @@ pub(crate) fn visible_mission_control_tasks<'a>(
         MissionControlNavigationIntent::Project {
             project_id,
             environment_after,
-            agent_after,
-            agent_order_revision,
+            task_after,
         } => {
             let project = exact_project(snapshot, project_id)?;
-            let (_, agents, _) = project_pages(
-                project,
-                *environment_after,
-                *agent_after,
-                agent_order_revision.as_ref(),
-            )?;
-            Ok(agents
-                .items
-                .into_iter()
-                .map(|agent| (project, agent))
-                .collect())
+            let (_, tasks) = project_pages(project, *environment_after, task_after.as_ref())?;
+            Ok(tasks.items)
         }
         MissionControlNavigationIntent::Thread {
             project_id,
             codex_thread_id,
         } => {
             let project = exact_project(snapshot, project_id)?;
-            Ok(vec![(project, exact_agent(project, codex_thread_id)?)])
+            Ok(vec![(
+                project,
+                WorkItem::Thread(exact_agent(project, codex_thread_id)?),
+            )])
         }
     }
 }
@@ -421,7 +557,7 @@ pub(crate) fn render_slack_app_home(
     snapshot: &MissionControlSnapshot,
     view: MissionControlView<'_>,
 ) -> Result<Value, RadioError> {
-    let blocks = match &view.intent {
+    let mut blocks = match &view.intent {
         MissionControlNavigationIntent::Overview
         | MissionControlNavigationIntent::NeedsYou { .. }
         | MissionControlNavigationIntent::AllWork { .. } => render_tasks(snapshot, &view)?,
@@ -429,14 +565,12 @@ pub(crate) fn render_slack_app_home(
         MissionControlNavigationIntent::Project {
             project_id,
             environment_after,
-            agent_after,
-            agent_order_revision,
+            task_after,
         } => render_project(
             snapshot,
             exact_project(snapshot, project_id)?,
             *environment_after,
-            *agent_after,
-            agent_order_revision.as_ref(),
+            task_after.as_ref(),
             &view,
         )?,
         MissionControlNavigationIntent::Thread {
@@ -450,6 +584,23 @@ pub(crate) fn render_slack_app_home(
             view.conversation_url,
         )?,
     };
+    if let Some(correlation) = view.new_task_correlation {
+        let action_id = match view.intent {
+            MissionControlNavigationIntent::Project { .. }
+            | MissionControlNavigationIntent::Thread { .. } => {
+                MISSION_CONTROL_NEW_PROJECT_TASK_ACTION_ID
+            }
+            _ => MISSION_CONTROL_NEW_TASK_ACTION_ID,
+        };
+        blocks.insert(
+            1,
+            json!({"type": "actions", "elements": [{
+                "type": "button", "action_id": action_id,
+                "text": {"type": "plain_text", "text": "New task"},
+                "value": correlation, "style": "primary",
+            }]}),
+        );
+    }
     let view = json!({"type": "home", "blocks": blocks});
     validate_slack_app_home(&view)?;
     Ok(view)
@@ -505,8 +656,8 @@ fn render_tasks(
             "No tasks currently need your attention in the available task state. Use All work to see activity or Projects to check connections."
         } else { "No tasks are available. Open Projects to inspect registered environments." }}}));
     }
-    for (project, agent) in page.items {
-        push_task_row(&mut blocks, project, agent, view)?;
+    for (project, item) in page.items {
+        push_work_row(&mut blocks, project, item, view)?;
     }
     for (label, cursor) in [
         ("Previous tasks", page.previous_after),
@@ -574,7 +725,12 @@ fn project_overview_card(project: &MissionControlProject) -> Value {
         .agents
         .iter()
         .filter(|agent| task_priority(agent) == 0)
-        .count();
+        .count()
+        + project
+            .blank_tasks
+            .iter()
+            .filter(|task| blank_task_priority(task) == 0)
+            .count();
     let working = project
         .agents
         .iter()
@@ -590,8 +746,8 @@ fn project_overview_card(project: &MissionControlProject) -> Value {
                     &escape_slack_text(&project.display_name),
                     MAX_PROJECT_CARD_TITLE_CHARACTERS,
                 ),
-                project.threads.total(),
-                plural(project.threads.total()),
+                project.threads.total() + project.blank_tasks.len(),
+                plural(project.threads.total() + project.blank_tasks.len()),
                 needs_you,
                 working,
                 project.environment_count,
@@ -606,16 +762,10 @@ fn render_project<'a>(
     snapshot: &MissionControlSnapshot,
     project: &'a MissionControlProject,
     environment_after: Option<&'a RadioId>,
-    agent_after: Option<&'a RadioId>,
-    agent_order_revision: Option<&Digest>,
+    task_after: Option<&MissionControlTaskCursor>,
     view: &MissionControlView<'a>,
 ) -> Result<Vec<Value>, RadioError> {
-    let (environments, agents, revision) = project_pages(
-        project,
-        environment_after,
-        agent_after,
-        agent_order_revision,
-    )?;
+    let (environments, tasks) = project_pages(project, environment_after, task_after)?;
     let mut blocks = mission_control_header(snapshot);
     blocks.push(primary_navigation(view.navigation, &view.intent)?);
     blocks.push(json!({"type": "header", "text": {"type": "plain_text", "text": bounded_text(&project.display_name, 150)}}));
@@ -634,8 +784,7 @@ fn render_project<'a>(
             blocks.push(
                 json!({"type": "actions", "elements": [navigation_button(label, navigation_value(
                 view.navigation, MissionControlNavigationIntent::Project {
-                    project_id: &project.project_id, environment_after, agent_after,
-                    agent_order_revision: agent_after.map(|_| revision.clone()),
+                    project_id: &project.project_id, environment_after, task_after: task_after.cloned(),
                 },
             )?)]}),
             );
@@ -643,22 +792,21 @@ fn render_project<'a>(
     }
     blocks.push(
         json!({"type": "context", "elements": [{"type": "plain_text", "text":
-            page_label("Tasks", agents.start, agents.items.len(), agents.total)
+            page_label("Tasks", tasks.start, tasks.items.len(), tasks.total)
         }]}),
     );
-    for agent in agents.items {
-        push_task_row(&mut blocks, project, agent, view)?;
+    for (project, item) in tasks.items {
+        push_work_row(&mut blocks, project, item, view)?;
     }
     for (label, cursor) in [
-        ("Previous tasks", agents.previous_after),
-        ("Next tasks", agents.next_after.map(Some)),
+        ("Previous tasks", tasks.previous_after),
+        ("Next tasks", tasks.next_after.map(Some)),
     ] {
-        if let Some(agent_after) = cursor {
+        if let Some(task_after) = cursor {
             blocks.push(
                 json!({"type": "actions", "elements": [navigation_button(label, navigation_value(
                 view.navigation, MissionControlNavigationIntent::Project {
-                    project_id: &project.project_id, environment_after, agent_after,
-                    agent_order_revision: agent_after.map(|_| revision.clone()),
+                    project_id: &project.project_id, environment_after, task_after,
                 },
             )?)]}),
             );
@@ -725,6 +873,70 @@ fn project_notification_control(
         "options": options,
     });
     Ok(block)
+}
+
+fn push_work_row(
+    blocks: &mut Vec<Value>,
+    project: &MissionControlProject,
+    item: WorkItem<'_>,
+    view: &MissionControlView<'_>,
+) -> Result<(), RadioError> {
+    match item {
+        WorkItem::Thread(agent) => push_task_row(blocks, project, agent, view),
+        WorkItem::Blank(task) => push_blank_task_row(blocks, project, task, view),
+    }
+}
+
+fn push_blank_task_row(
+    blocks: &mut Vec<Value>,
+    project: &MissionControlProject,
+    task: &MissionControlBlankTask,
+    view: &MissionControlView<'_>,
+) -> Result<(), RadioError> {
+    if task.detail.chars().count() > 1_000 {
+        return Err(malformed_home());
+    }
+    let state = match task.state {
+        MissionControlBlankTaskState::Starting => "Starting",
+        MissionControlBlankTaskState::Ready => "Ready",
+        MissionControlBlankTaskState::Failed => "Setup failed",
+        MissionControlBlankTaskState::Unavailable => "Unavailable",
+    };
+    let mut text = format!(
+        "*New task*\n{}{}\n*{state}* · {}\n{}",
+        bounded_text(&escape_slack_text(&project.display_name), 80),
+        task.environment_id
+            .as_ref()
+            .map(|id| format!(" · {}", bounded_text(&escape_slack_text(id.as_str()), 80)))
+            .unwrap_or_default(),
+        activity_age(task.updated_at.as_ref(), view.observed_at),
+        bounded_text(&escape_slack_text(&task.detail), 240),
+    );
+    if task.state == MissionControlBlankTaskState::Ready {
+        text.push_str("\nSend your first message in the task conversation to begin.");
+    }
+    let mut matches = view.blank_task_links.iter().filter(|link| {
+        link.project_id == &project.project_id && link.destination_id == &task.destination_id
+    });
+    let link = matches.next();
+    if matches.next().is_some() {
+        return Err(malformed_home());
+    }
+    let mut block = json!({"type": "section", "text": {"type": "mrkdwn", "text": text}});
+    if let Some(link) = link {
+        let mut open = navigation_button(
+            "Open task",
+            navigation_value(view.navigation, project_intent(project))?,
+        );
+        open["url"] = json!(link.url);
+        block["accessory"] = open;
+    } else {
+        block["text"]["text"] = json!(format!(
+            "{text}\nConversation link unavailable; refresh Home."
+        ));
+    }
+    blocks.push(block);
+    Ok(())
 }
 
 fn push_task_row(
@@ -962,8 +1174,7 @@ fn render_thread<'a>(
                     MissionControlNavigationIntent::Project {
                         project_id: &project.project_id,
                         environment_after: None,
-                        agent_after: None,
-                        agent_order_revision: None,
+                        task_after: None,
                     },
                 )?,
             ),
@@ -1070,12 +1281,30 @@ fn project_summary(
         .last_update
         .as_ref()
         .map_or("No task activity", RadioTimestamp::as_str);
+    let blank_summary = if project.blank_tasks.is_empty() {
+        String::new()
+    } else {
+        let count = |state| {
+            project
+                .blank_tasks
+                .iter()
+                .filter(|task| task.state == state)
+                .count()
+        };
+        format!(
+            "\nNew tasks: {} starting · {} ready · {} setup failed · {} unavailable",
+            count(MissionControlBlankTaskState::Starting),
+            count(MissionControlBlankTaskState::Ready),
+            count(MissionControlBlankTaskState::Failed),
+            count(MissionControlBlankTaskState::Unavailable)
+        )
+    };
     json!({
         "type": "section",
         "text": {
             "type": "mrkdwn",
             "text": format!(
-                "Project: `{}`\n{} environment{} · Radio sessions: {}\n{}\nRuntime Controller: {} · {} registered environment{}\nTasks: {} working · {} idle · {} waiting · {} failed · {} goals complete · {} replies ready · {} unavailable\nUpdated: {}",
+                "Project: `{}`\n{} environment{} · Radio sessions: {}\n{}\nRuntime Controller: {} · {} registered environment{}\nTasks: {} working · {} idle · {} waiting · {} failed · {} goals complete · {} replies ready · {} unavailable{}\nUpdated: {}",
                 project.project_id,
                 project.environment_count,
                 plural(project.environment_count),
@@ -1091,6 +1320,7 @@ fn project_summary(
                 project.threads.completed,
                 project.threads.reply_ready,
                 project.threads.unavailable,
+                blank_summary,
                 last_update,
             )
         }
@@ -1314,34 +1544,8 @@ struct KeysetPage<'a, T> {
 fn project_pages<'a>(
     project: &'a MissionControlProject,
     environment_after: Option<&RadioId>,
-    agent_after: Option<&RadioId>,
-    agent_order_revision: Option<&Digest>,
-) -> Result<
-    (
-        KeysetPage<'a, MissionControlEnvironment>,
-        KeysetPage<'a, MissionControlAgent>,
-        Digest,
-    ),
-    RadioError,
-> {
-    let mut tasks = project
-        .agents
-        .iter()
-        .map(|agent| (project, agent))
-        .collect::<Vec<_>>();
-    sort_tasks(&mut tasks)?;
-    let revision = task_order_revision(&tasks)?;
-    if agent_after.is_some() != agent_order_revision.is_some()
-        || agent_order_revision.is_some_and(|expected| expected != &revision)
-    {
-        return Err(stale_page());
-    }
-    let agents = ordered_page(
-        tasks.iter().map(|(_, agent)| *agent).collect(),
-        agent_after,
-        MAX_VISIBLE_AGENTS,
-        |agent| &agent.codex_thread_id,
-    )?;
+    task_after: Option<&MissionControlTaskCursor>,
+) -> Result<(KeysetPage<'a, MissionControlEnvironment>, TaskPage<'a>), RadioError> {
     Ok((
         keyset_page(
             project.environments.iter().collect(),
@@ -1349,13 +1553,78 @@ fn project_pages<'a>(
             MAX_VISIBLE_ENVIRONMENTS_PER_PROJECT,
             |environment| &environment.environment_id,
         )?,
-        agents,
-        revision,
+        work_page(project_work_items(project).collect(), task_after)?,
     ))
 }
 
+#[derive(Clone, Copy)]
+enum WorkItem<'a> {
+    Thread(&'a MissionControlAgent),
+    Blank(&'a MissionControlBlankTask),
+}
+
+impl<'a> WorkItem<'a> {
+    fn identity(self) -> MissionControlTaskIdentity {
+        match self {
+            Self::Thread(agent) => {
+                MissionControlTaskIdentity::Thread(agent.codex_thread_id.clone())
+            }
+            Self::Blank(task) => MissionControlTaskIdentity::Blank(task.destination_id.clone()),
+        }
+    }
+
+    fn identity_key(self) -> (u8, &'a str) {
+        match self {
+            Self::Thread(agent) => (0, agent.codex_thread_id.as_str()),
+            Self::Blank(task) => (1, task.destination_id.as_str()),
+        }
+    }
+
+    fn updated_at(self) -> Option<&'a RadioTimestamp> {
+        match self {
+            Self::Thread(agent) => agent.updated_at.as_ref(),
+            Self::Blank(task) => task.updated_at.as_ref(),
+        }
+    }
+
+    fn environment_id(self) -> Option<&'a RadioId> {
+        match self {
+            Self::Thread(agent) => Some(&agent.environment_id),
+            Self::Blank(task) => task.environment_id.as_ref(),
+        }
+    }
+
+    fn priority(self) -> u8 {
+        match self {
+            Self::Thread(agent) => task_priority(agent),
+            Self::Blank(task) => blank_task_priority(task),
+        }
+    }
+
+    fn navigation(self, project: &'a MissionControlProject) -> MissionControlNavigationIntent<'a> {
+        match self {
+            Self::Thread(agent) => MissionControlNavigationIntent::Thread {
+                project_id: &project.project_id,
+                codex_thread_id: &agent.codex_thread_id,
+            },
+            Self::Blank(_) => project_intent(project),
+        }
+    }
+}
+
+fn project_work_items(
+    project: &MissionControlProject,
+) -> impl Iterator<Item = (&MissionControlProject, WorkItem<'_>)> {
+    project
+        .agents
+        .iter()
+        .map(WorkItem::Thread)
+        .chain(project.blank_tasks.iter().map(WorkItem::Blank))
+        .map(move |item| (project, item))
+}
+
 struct TaskPage<'a> {
-    items: Vec<(&'a MissionControlProject, &'a MissionControlAgent)>,
+    items: Vec<(&'a MissionControlProject, WorkItem<'a>)>,
     start: usize,
     total: usize,
     previous_after: Option<Option<MissionControlTaskCursor>>,
@@ -1377,16 +1646,18 @@ fn task_page<'a>(
     needs_you: bool,
     after: Option<&MissionControlTaskCursor>,
 ) -> Result<TaskPage<'a>, RadioError> {
-    let mut items = sorted_projects(snapshot)?
+    let items = sorted_projects(snapshot)?
         .into_iter()
-        .flat_map(|project| {
-            project
-                .agents
-                .iter()
-                .filter(move |agent| !needs_you || task_priority(agent) == 0)
-                .map(move |agent| (project, agent))
-        })
+        .flat_map(project_work_items)
+        .filter(|(_, item)| !needs_you || item.priority() == 0)
         .collect::<Vec<_>>();
+    work_page(items, after)
+}
+
+fn work_page<'a>(
+    mut items: Vec<(&'a MissionControlProject, WorkItem<'a>)>,
+    after: Option<&MissionControlTaskCursor>,
+) -> Result<TaskPage<'a>, RadioError> {
     sort_tasks(&mut items)?;
     let revision = task_order_revision(&items)?;
     let start = if let Some(after) = after {
@@ -1395,8 +1666,8 @@ fn task_page<'a>(
         }
         items
             .iter()
-            .position(|(project, agent)| {
-                project.project_id == after.project_id && agent.codex_thread_id == after.after
+            .position(|(project, item)| {
+                project.project_id == after.project_id && item.identity() == after.after
             })
             .map(|index| index + 1)
             .ok_or_else(stale_page)?
@@ -1407,7 +1678,7 @@ fn task_page<'a>(
     let end = start.saturating_add(MAX_VISIBLE_AGENTS).min(total);
     let cursor = |index: usize| MissionControlTaskCursor {
         project_id: items[index].0.project_id.clone(),
-        after: items[index].1.codex_thread_id.clone(),
+        after: items[index].1.identity(),
         order_revision: revision.clone(),
     };
     let previous_after = (start > 0).then(|| {
@@ -1441,24 +1712,29 @@ fn task_priority(agent: &MissionControlAgent) -> u8 {
     }
 }
 
-fn sort_tasks(
-    items: &mut [(&MissionControlProject, &MissionControlAgent)],
-) -> Result<(), RadioError> {
+fn blank_task_priority(task: &MissionControlBlankTask) -> u8 {
+    match task.state {
+        MissionControlBlankTaskState::Failed | MissionControlBlankTaskState::Unavailable => 0,
+        MissionControlBlankTaskState::Starting => 1,
+        MissionControlBlankTaskState::Ready => 2,
+    }
+}
+
+fn sort_tasks(items: &mut [(&MissionControlProject, WorkItem<'_>)]) -> Result<(), RadioError> {
     let mut identities = std::collections::BTreeSet::new();
-    if items.iter().any(|(project, agent)| {
-        !identities.insert((project.project_id.as_str(), agent.codex_thread_id.as_str()))
+    if items.iter().any(|(project, item)| {
+        !identities.insert((project.project_id.as_str(), item.identity_key()))
     }) {
         return Err(malformed_home());
     }
     items.sort_by(|(left_project, left), (right_project, right)| {
-        task_priority(left)
-            .cmp(&task_priority(right))
+        left.priority()
+            .cmp(&right.priority())
             .then_with(|| {
                 right
-                    .updated_at
-                    .as_ref()
+                    .updated_at()
                     .map(RadioTimestamp::instant)
-                    .cmp(&left.updated_at.as_ref().map(RadioTimestamp::instant))
+                    .cmp(&left.updated_at().map(RadioTimestamp::instant))
             })
             .then_with(|| {
                 left_project
@@ -1466,61 +1742,27 @@ fn sort_tasks(
                     .as_str()
                     .cmp(right_project.project_id.as_str())
             })
-            .then_with(|| {
-                left.codex_thread_id
-                    .as_str()
-                    .cmp(right.codex_thread_id.as_str())
-            })
+            .then_with(|| left.identity_key().cmp(&right.identity_key()))
     });
     Ok(())
 }
 
 fn task_order_revision(
-    items: &[(&MissionControlProject, &MissionControlAgent)],
+    items: &[(&MissionControlProject, WorkItem<'_>)],
 ) -> Result<Digest, RadioError> {
     let keys = items
         .iter()
-        .map(|(project, agent)| {
+        .map(|(project, item)| {
             json!([
-                task_priority(agent),
-                agent.updated_at.as_ref().map(|at| at.instant().to_string()),
+                item.priority(),
+                item.updated_at().map(|at| at.instant().to_string()),
                 project.project_id,
-                agent.environment_id,
-                agent.codex_thread_id,
+                item.environment_id(),
+                item.identity(),
             ])
         })
         .collect::<Vec<_>>();
     Digest::of_json(&json!(keys)).map_err(|_| malformed_home())
-}
-
-fn ordered_page<'a, T>(
-    items: Vec<&'a T>,
-    after: Option<&RadioId>,
-    size: usize,
-    key: impl Copy + Fn(&T) -> &RadioId,
-) -> Result<KeysetPage<'a, T>, RadioError> {
-    let start = after.map_or(Ok(0), |after| {
-        items
-            .iter()
-            .position(|item| key(item) == after)
-            .map(|index| index + 1)
-            .ok_or_else(stale_page)
-    })?;
-    let end = start.saturating_add(size).min(items.len());
-    let previous_after = (start > 0).then(|| {
-        start
-            .saturating_sub(size)
-            .checked_sub(1)
-            .map(|index| key(items[index]))
-    });
-    let next_after = (end < items.len()).then(|| key(items[end - 1]));
-    Ok(KeysetPage {
-        total: items.len(),
-        items: items[start..end].to_vec(),
-        start,
-        previous_after,
-        next_after,
-    })
 }
 
 fn stale_page() -> RadioError {
@@ -1726,7 +1968,7 @@ const fn agent_state_label(state: MissionControlAgentState) -> &'static str {
     }
 }
 
-const fn task_state_label(agent: &MissionControlAgent) -> &'static str {
+pub(crate) const fn task_state_label(agent: &MissionControlAgent) -> &'static str {
     match agent.attention {
         MissionControlAttention::Approval => "Approval needed",
         MissionControlAttention::Question => "Answer needed",
@@ -1820,6 +2062,7 @@ mod tests {
                 ..Default::default()
             },
             agents: (0..agent_count).map(sample_agent).collect(),
+            blank_tasks: Vec::new(),
         }
     }
 
@@ -1845,6 +2088,16 @@ mod tests {
         links: &[MissionControlTaskLink<'_>],
         conversation_url: Option<&str>,
     ) -> Value {
+        render_with_blank_links(snapshot, intent, links, &[], conversation_url)
+    }
+
+    fn render_with_blank_links(
+        snapshot: &MissionControlSnapshot,
+        intent: MissionControlNavigationIntent<'_>,
+        links: &[MissionControlTaskLink<'_>],
+        blank_task_links: &[MissionControlBlankTaskLink<'_>],
+        conversation_url: Option<&str>,
+    ) -> Value {
         let navigation = mission_control_navigation_intents(snapshot, intent.clone())
             .unwrap()
             .into_iter()
@@ -1863,6 +2116,8 @@ mod tests {
                 conversation_url,
                 observed_at: &observed_at,
                 task_links: links,
+                blank_task_links,
+                new_task_correlation: None,
             },
         )
         .unwrap();
@@ -1881,6 +2136,299 @@ mod tests {
             }
         }
         view
+    }
+
+    #[test]
+    fn new_task_home_launcher_keeps_global_and_exact_project_entry_points_distinct() {
+        let snapshot = snapshot(vec![sample_project(0, 1, 0)]);
+        let correlation = RadioId::new(format!("mcc.{}", "a".repeat(79))).unwrap();
+        let observed_at = timestamp("2026-09-05T12:00:00Z");
+        for (intent, expected_action) in [
+            (
+                MissionControlNavigationIntent::Overview,
+                MISSION_CONTROL_NEW_TASK_ACTION_ID,
+            ),
+            (
+                project_intent(&snapshot.projects[0]),
+                MISSION_CONTROL_NEW_PROJECT_TASK_ACTION_ID,
+            ),
+        ] {
+            let navigation = mission_control_navigation_intents(&snapshot, intent.clone())
+                .unwrap()
+                .into_iter()
+                .enumerate()
+                .map(|(index, intent)| MissionControlNavigation {
+                    intent,
+                    opaque_value: RadioId::new(format!("navigation-{index}")).unwrap(),
+                })
+                .collect::<Vec<_>>();
+            let rendered = render_slack_app_home(
+                &snapshot,
+                MissionControlView {
+                    intent,
+                    navigation: &navigation,
+                    conversation_url: None,
+                    observed_at: &observed_at,
+                    task_links: &[],
+                    blank_task_links: &[],
+                    new_task_correlation: Some(&correlation),
+                },
+            )
+            .unwrap();
+            let button = &rendered["blocks"][1]["elements"][0];
+            assert_eq!(button["text"]["text"], "New task");
+            assert_eq!(button["action_id"], expected_action);
+            assert_eq!(button["value"], correlation.as_str());
+            validate_slack_app_home(&rendered).unwrap();
+        }
+    }
+
+    fn sample_blank_task(
+        index: usize,
+        state: MissionControlBlankTaskState,
+    ) -> MissionControlBlankTask {
+        MissionControlBlankTask {
+            destination_id: RadioId::new(format!("reserved-{index:03}")).unwrap(),
+            environment_id: Some(RadioId::new("environment-000").unwrap()),
+            state,
+            detail: format!("Creation progress {index:03}"),
+            updated_at: None,
+        }
+    }
+
+    #[test]
+    fn blank_tasks_show_startup_and_ready_without_a_codex_thread_or_agent_controls() {
+        let mut project = sample_project(0, 0, 0);
+        project.blank_tasks = [
+            MissionControlBlankTaskState::Starting,
+            MissionControlBlankTaskState::Ready,
+            MissionControlBlankTaskState::Failed,
+            MissionControlBlankTaskState::Unavailable,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, state)| sample_blank_task(index, state))
+        .collect();
+        project.blank_tasks[0].environment_id = None;
+        project.blank_tasks[1].detail = "Ready <workspace> & source".to_owned();
+        let snapshot = snapshot(vec![project]);
+        let all_work = MissionControlNavigationIntent::AllWork { after: None };
+        let visible = visible_mission_control_blank_tasks(&snapshot, &all_work).unwrap();
+        assert_eq!(visible.len(), 4);
+        assert!(
+            visible_mission_control_tasks(&snapshot, &all_work)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            mission_control_navigation_intents(&snapshot, all_work.clone())
+                .unwrap()
+                .iter()
+                .all(|intent| !matches!(intent, MissionControlNavigationIntent::Thread { .. }))
+        );
+        let view = render_view(&snapshot, all_work);
+        let rendered = text(&view);
+        assert!(rendered.contains("*Starting*"));
+        assert!(rendered.contains("*Ready*"));
+        assert!(rendered.contains("*Setup failed*"));
+        assert!(rendered.contains("*Unavailable*"));
+        assert!(rendered.contains("Ready &lt;workspace&gt; &amp; source"));
+        assert!(rendered.contains("Send your first message in the task conversation to begin."));
+        assert!(!has_action(&view, MISSION_CONTROL_MORE_ACTION_ID));
+        assert!(!has_action(&view, MISSION_CONTROL_STEER_ACTION_ID));
+        assert!(!has_action(&view, MISSION_CONTROL_INTERRUPT_ACTION_ID));
+        let needs_you = visible_mission_control_blank_tasks(
+            &snapshot,
+            &MissionControlNavigationIntent::Overview,
+        )
+        .unwrap();
+        assert_eq!(
+            needs_you
+                .iter()
+                .map(|(_, task)| task.state)
+                .collect::<Vec<_>>(),
+            vec![
+                MissionControlBlankTaskState::Failed,
+                MissionControlBlankTaskState::Unavailable
+            ]
+        );
+        let project_view = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+        assert!(
+            text(&project_view)
+                .contains("New tasks: 1 starting · 1 ready · 1 setup failed · 1 unavailable")
+        );
+    }
+
+    #[test]
+    fn blank_and_real_destinations_use_separate_exact_links_even_when_ids_match() {
+        let mut project = sample_project(0, 1, 1);
+        let mut blank = sample_blank_task(0, MissionControlBlankTaskState::Ready);
+        blank.destination_id = project.agents[0].codex_thread_id.clone();
+        project.blank_tasks.push(blank);
+        let snapshot = snapshot(vec![project]);
+        let project = &snapshot.projects[0];
+        let real_url = "https://workspace.slack.com/archives/C123/p1750000000000001";
+        let blank_url = "https://workspace.slack.com/archives/C123/p1750000000000002";
+        let real_links = [MissionControlTaskLink {
+            project_id: &project.project_id,
+            codex_thread_id: &project.agents[0].codex_thread_id,
+            url: real_url,
+        }];
+        let blank_links = [MissionControlBlankTaskLink {
+            project_id: &project.project_id,
+            destination_id: &project.blank_tasks[0].destination_id,
+            url: blank_url,
+        }];
+        let intent = MissionControlNavigationIntent::AllWork { after: None };
+        let view =
+            render_with_blank_links(&snapshot, intent.clone(), &real_links, &blank_links, None);
+        let blocks = view["blocks"].as_array().unwrap();
+        let blank_row = blocks
+            .iter()
+            .find(|block| {
+                block["text"]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("*New task*"))
+            })
+            .unwrap();
+        assert_eq!(blank_row["accessory"]["url"], blank_url);
+        let real_row = blocks
+            .iter()
+            .find(|block| {
+                block["text"]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("*Objective 000*"))
+            })
+            .unwrap();
+        assert_eq!(real_row["accessory"]["url"], real_url);
+        assert_eq!(
+            visible_mission_control_tasks(&snapshot, &intent)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            visible_mission_control_blank_tasks(&snapshot, &intent)
+                .unwrap()
+                .len(),
+            1
+        );
+        let view = render_with_links(&snapshot, intent, &real_links, None);
+        assert_eq!(
+            actions(&view)
+                .iter()
+                .filter(|action| action.get("url").is_some())
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn mixed_pages_visit_each_typed_destination_once_and_bound_visible_link_work() {
+        let snapshot = snapshot(
+            (0..2)
+                .map(|index| {
+                    let mut project = sample_project(index, 1, 28);
+                    project.blank_tasks = (0..27)
+                        .map(|index| {
+                            sample_blank_task(index, MissionControlBlankTaskState::Starting)
+                        })
+                        .collect();
+                    project
+                })
+                .collect(),
+        );
+        let expected = snapshot
+            .projects
+            .iter()
+            .flat_map(project_work_items)
+            .map(|(project, item)| (project.project_id.clone(), item.identity()))
+            .collect::<BTreeSet<_>>();
+        let mut seen = BTreeSet::new();
+        let mut after = None;
+        let mut blank_cursor_seen = false;
+        loop {
+            let intent = MissionControlNavigationIntent::AllWork {
+                after: after.clone(),
+            };
+            let page = task_page(&snapshot, false, after.as_ref()).unwrap();
+            let real = visible_mission_control_tasks(&snapshot, &intent).unwrap();
+            let blank = visible_mission_control_blank_tasks(&snapshot, &intent).unwrap();
+            assert_eq!(real.len() + blank.len(), page.items.len());
+            assert!(page.items.len() <= MAX_VISIBLE_AGENTS);
+            let rendered = render_view(&snapshot, intent);
+            validate_slack_app_home(&rendered).unwrap();
+            for (project, item) in page.items {
+                assert!(seen.insert((project.project_id.clone(), item.identity())));
+            }
+            if let Some(cursor) = &page.next_after {
+                blank_cursor_seen |= matches!(cursor.after, MissionControlTaskIdentity::Blank(_));
+                let encoded = serde_json::to_value(cursor).unwrap();
+                assert!(matches!(
+                    encoded["after"]["kind"].as_str(),
+                    Some("thread" | "blank")
+                ));
+            }
+            after = page.next_after;
+            if after.is_none() {
+                break;
+            }
+        }
+        assert_eq!(seen, expected);
+        assert!(blank_cursor_seen);
+        for project in &snapshot.projects {
+            let mut after = None;
+            let mut seen = BTreeSet::new();
+            loop {
+                let (_, page) = project_pages(project, None, after.as_ref()).unwrap();
+                let intent = MissionControlNavigationIntent::Project {
+                    project_id: &project.project_id,
+                    environment_after: None,
+                    task_after: after.clone(),
+                };
+                render_view(&snapshot, intent);
+                for (_, item) in page.items {
+                    assert!(seen.insert(item.identity()));
+                }
+                after = page.next_after;
+                if after.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(seen.len(), 55);
+        }
+    }
+
+    #[test]
+    fn blank_task_cursor_rejects_replaced_state_environment_or_destination() {
+        let mut project = sample_project(0, 1, 0);
+        project.blank_tasks = (0..27)
+            .map(|index| sample_blank_task(index, MissionControlBlankTaskState::Starting))
+            .collect();
+        let original = snapshot(vec![project]);
+        let cursor = task_page(&original, false, None)
+            .unwrap()
+            .next_after
+            .unwrap();
+        assert!(matches!(cursor.after, MissionControlTaskIdentity::Blank(_)));
+        for change in 0..4 {
+            let mut changed = original.clone();
+            match change {
+                0 => changed.projects[0].blank_tasks[0].state = MissionControlBlankTaskState::Ready,
+                1 => {
+                    changed.projects[0].blank_tasks[0].environment_id =
+                        Some(RadioId::new("replacement-environment").unwrap())
+                }
+                2 => {
+                    changed.projects[0].blank_tasks[0].updated_at =
+                        Some(timestamp("2026-09-05T11:59:00Z"))
+                }
+                _ => {
+                    changed.projects[0].blank_tasks.remove(23);
+                }
+            }
+            assert!(task_page(&changed, false, Some(&cursor)).is_err());
+        }
     }
 
     fn text(view: &Value) -> String {
@@ -2425,11 +2973,11 @@ mod tests {
             ]
         );
         let project = &snapshot.projects[1];
-        let (_, page, _) = project_pages(project, None, None, None).unwrap();
+        let (_, page) = project_pages(project, None, None).unwrap();
         assert_eq!(
             page.items
                 .iter()
-                .map(|agent| agent.codex_thread_id.as_str())
+                .map(|(_, item)| item.identity_key().1)
                 .collect::<Vec<_>>(),
             vec!["thread-003", "thread-002", "thread-000", "thread-001"]
         );
@@ -2543,8 +3091,8 @@ mod tests {
                 },
             );
             assert!(view["blocks"].as_array().unwrap().len() <= MAX_HOME_BLOCKS);
-            for (project, agent) in &page.items {
-                assert!(seen.insert((project.project_id.clone(), agent.codex_thread_id.clone())));
+            for (project, item) in &page.items {
+                assert!(seen.insert((project.project_id.clone(), item.identity())));
             }
             if let Some(previous) = page.previous_after {
                 let previous_page = task_page(&snapshot, false, previous.as_ref()).unwrap();
@@ -2589,17 +3137,14 @@ mod tests {
             };
             assert!(visible_mission_control_tasks(&changed, &intent).is_err());
             assert!(mission_control_navigation_intents(&changed, intent).is_err());
-            assert!(
-                project_pages(
-                    &changed.projects[0],
-                    None,
-                    Some(&after.after),
-                    Some(&after.order_revision)
-                )
-                .is_err()
-            );
+            assert!(project_pages(&changed.projects[0], None, Some(&after),).is_err());
         }
-        assert!(project_pages(&original.projects[0], None, Some(&after.after), None).is_err());
+        let mut wrong_kind = after.clone();
+        let MissionControlTaskIdentity::Thread(id) = wrong_kind.after else {
+            panic!("expected thread cursor")
+        };
+        wrong_kind.after = MissionControlTaskIdentity::Blank(id);
+        assert!(project_pages(&original.projects[0], None, Some(&wrong_kind)).is_err());
         let mut descriptive_change = original.clone();
         descriptive_change.projects[0].agents[0].latest =
             Some("Same ordering, refreshed wording".into());
@@ -2632,7 +3177,7 @@ mod tests {
             .unwrap()
             .next_after
             .unwrap();
-        cursor.after = RadioId::new("missing-thread").unwrap();
+        cursor.after = MissionControlTaskIdentity::Thread(RadioId::new("missing-thread").unwrap());
         assert!(task_page(&snapshot, true, Some(&cursor)).is_err());
         assert!(text(&render_view(&snapshot, next)).contains("Needs you: 25-25 of 25"));
     }
@@ -2755,8 +3300,7 @@ mod tests {
         let mut environment_after = None;
         let mut environment_ids = BTreeSet::new();
         loop {
-            let (environments, _, _) =
-                project_pages(project, environment_after, None, None).unwrap();
+            let (environments, _) = project_pages(project, environment_after, None).unwrap();
             for environment in environments.items {
                 assert!(environment_ids.insert(environment.environment_id.clone()));
             }
@@ -2766,28 +3310,24 @@ mod tests {
             }
         }
         assert_eq!(environment_ids.len(), 19);
-        let mut agent_after = None;
-        let mut revision = None;
+        let mut task_after = None;
         let mut task_ids = BTreeSet::new();
         loop {
-            let (_, agents, current_revision) =
-                project_pages(project, None, agent_after, revision.as_ref()).unwrap();
+            let (_, tasks) = project_pages(project, None, task_after.as_ref()).unwrap();
             let view = render_view(
                 &snapshot,
                 MissionControlNavigationIntent::Project {
                     project_id: &project.project_id,
                     environment_after: None,
-                    agent_after,
-                    agent_order_revision: revision.clone(),
+                    task_after: task_after.clone(),
                 },
             );
             assert!(view["blocks"].as_array().unwrap().len() <= MAX_HOME_BLOCKS);
-            for agent in agents.items {
-                assert!(task_ids.insert(agent.codex_thread_id.clone()));
+            for (_, item) in tasks.items {
+                assert!(task_ids.insert(item.identity()));
             }
-            agent_after = agents.next_after;
-            revision = Some(current_revision);
-            if agent_after.is_none() {
+            task_after = tasks.next_after;
+            if task_after.is_none() {
                 break;
             }
         }

@@ -50,12 +50,22 @@ pub(crate) struct NetworkControllerCommand {
 
     #[command(flatten)]
     session: SessionArguments,
+    #[arg(long, hide = true, value_parser = crate::commands::fresh::parse_id)]
+    fresh_operation: Option<spacesuit_core::host_control::Id>,
 }
 
 impl NetworkControllerCommand {
     pub(crate) fn run(self) -> Result<(), CommandError> {
         let overrides = self.overrides.resolve(&self.project_root);
-        let prepared = prepare_project(&self.project_root, &overrides)?;
+        let mut prepared = prepare_project(&self.project_root, &overrides)?;
+        if let Some(operation) = self.fresh_operation {
+            prepared = crate::commands::fresh::FreshOperation::load(
+                prepared.configuration.project_id(),
+                &self.session.selected(),
+                &operation,
+            )?
+            .prepare()?;
+        }
         if !prepared.configuration.network_control_enabled() {
             return Err(HostControlError::invalid(
                 "the private network controller requires default-deny network control",
@@ -73,6 +83,8 @@ struct ControllerRecord {
     controller_release: String,
     project_root: PathBuf,
     configuration_digest: Digest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fresh_operation: Option<spacesuit_core::host_control::Id>,
     environment_instance_id: EnvironmentInstanceId,
     environment_generation: u64,
     process_id: u32,
@@ -242,6 +254,34 @@ pub(crate) fn ensure(
     if let Some(record) = read_record(&paths.record)? {
         if !rebuild
             && record_matches(&record, prepared, environment_instance)
+            && prepared.fresh.as_ref().is_some_and(|fresh| {
+                record.fresh_operation.as_ref() == Some(&fresh.claim.operation_id)
+            })
+        {
+            let deadline = Instant::now() + CONTROLLER_START_TIMEOUT;
+            while Instant::now() < deadline {
+                let current = read_record(&paths.record)?
+                    .filter(|current| record_matches(current, prepared, environment_instance))
+                    .ok_or_else(|| HostControlError::backend_failure(true))?;
+                if fresh_registration_ready(&current, prepared)
+                    && send_control(
+                        &current,
+                        ControlRequest {
+                            token: current.control_token.clone(),
+                            action: ControlAction::Health,
+                        },
+                    )
+                    .is_ok()
+                {
+                    return Ok(ControllerHandle { record: current });
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            return Err(HostControlError::backend_failure(true).into());
+        }
+        if !rebuild
+            && record_matches(&record, prepared, environment_instance)
+            && fresh_registration_ready(&record, prepared)
             && send_control(
                 &record,
                 ControlRequest {
@@ -269,11 +309,16 @@ pub(crate) fn ensure(
         overrides,
         environment_instance,
         rebuild,
+        prepared
+            .fresh
+            .as_ref()
+            .map(|fresh| &fresh.claim.operation_id),
     )?;
     let deadline = Instant::now() + CONTROLLER_START_TIMEOUT;
     while Instant::now() < deadline {
         if let Some(record) = read_record(&paths.record)?
             && record_matches(&record, prepared, environment_instance)
+            && fresh_registration_ready(&record, prepared)
             && send_control(
                 &record,
                 ControlRequest {
@@ -306,6 +351,10 @@ fn run_controller(
     ensure_private_directory(&paths.root)?;
     let configuration_digest = prepared.configuration.configuration_digest().clone();
     let canonical_root = prepared.canonical_root.clone();
+    let fresh_operation = prepared
+        .fresh
+        .as_ref()
+        .map(|fresh| fresh.claim.operation_id.clone());
     let mut launched = activate_prepared_project(prepared, environment_instance, rebuild)?;
     let resources = launched.active.resources.clone();
     let network_admission_epoch = launched
@@ -330,11 +379,12 @@ fn run_controller(
         .to_string();
     let control_token = generate_token()?;
     let codex_update = launched.active.codex_update_result().cloned();
-    let record = ControllerRecord {
+    let mut record = ControllerRecord {
         contract_version: CONTROLLER_CONTRACT_VERSION.to_owned(),
         controller_release: env!("CARGO_PKG_VERSION").to_owned(),
         project_root: canonical_root,
         configuration_digest,
+        fresh_operation,
         environment_instance_id: launched.active.environment_instance_id().clone(),
         environment_generation: launched.active.environment_generation(),
         process_id: std::process::id(),
@@ -353,20 +403,35 @@ fn run_controller(
     };
     write_record(&paths.record, &record)?;
 
-    let outcome = controller_loop(&listener, &record, &mut launched, &tunnel);
+    let outcome = controller_loop(
+        &listener,
+        &mut record,
+        &paths.record,
+        &mut launched,
+        &tunnel,
+    );
     remove_owned_record(&paths.record, &record);
     outcome
 }
 
 fn controller_loop(
     listener: &TcpListener,
-    record: &ControllerRecord,
+    record: &mut ControllerRecord,
+    record_path: &Path,
     launched: &mut super::LaunchedProject,
     tunnel: &RemoteTunnel,
 ) -> Result<(), CommandError> {
+    let mut next_registration = Instant::now();
     loop {
         if !launched.active.controller_is_healthy() || tunnel.check_health().is_err() {
             return Err(HostControlError::backend_failure(true).into());
+        }
+        if launched.active.fresh_claim().is_some() && Instant::now() >= next_registration {
+            let _ = launched.retry_fresh_registration()?;
+            record.radio = launched.radio.clone();
+            record.remote_lifecycle = launched.remote_lifecycle.clone();
+            write_record(record_path, record)?;
+            next_registration = Instant::now() + Duration::from_secs(5);
         }
         match listener.accept() {
             Ok((mut stream, peer)) if peer.ip().is_loopback() => {
@@ -487,11 +552,20 @@ fn record_matches(
         && record.app_server.running
 }
 
+fn fresh_registration_ready(record: &ControllerRecord, prepared: &PreparedProject) -> bool {
+    prepared.fresh.as_ref().is_none_or(|fresh| {
+        record.fresh_operation.as_ref() == Some(&fresh.claim.operation_id)
+            && record.radio == RadioLaunchStatus::ready()
+            && record.remote_lifecycle == RemoteLifecycleLaunchStatus::ready()
+    })
+}
+
 fn spawn_controller(
     project_root: &Path,
     overrides: &ProjectConfigurationOverrides,
     environment_instance: &EnvironmentInstanceId,
     rebuild: bool,
+    fresh_operation: Option<&spacesuit_core::host_control::Id>,
 ) -> Result<std::process::Child, CommandError> {
     let executable = std::env::current_exe()
         .map_err(|_| HostControlError::invalid("the Spacesuit executable is unavailable"))?;
@@ -504,6 +578,10 @@ fn spawn_controller(
     ];
     if rebuild {
         arguments.push(OsString::from("--rebuild"));
+    }
+    if let Some(operation) = fresh_operation {
+        arguments.push(OsString::from("--fresh-operation"));
+        arguments.push(OsString::from(operation.as_str()));
     }
     if let Some(path) = &overrides.overlay_path {
         arguments.push(OsString::from("--config-overlay"));

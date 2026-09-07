@@ -2236,6 +2236,21 @@ impl RadioCore {
             })
     }
 
+    /// A creation-owned reservation can be retired only before any ordinary
+    /// ingress, upstream thread, driver command or provider output exists.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn is_unused_reservation(&self) -> bool {
+        self.binding.codex_thread_ref.is_none()
+            && self.thread_generation == 0
+            && self.logical_messages.is_empty()
+            && self.jobs.is_empty()
+            && self.queue.is_empty()
+            && self.active_turn.is_none()
+            && self.pending_interactions.is_empty()
+            && self.pending_outbound.is_empty()
+            && self.next_driver_sequence == 0
+    }
+
     /// Rebind durable Radio state to a replacement realization of the same
     /// logical environment. An exact retry is idempotent; a real rebase must
     /// never move generations backward and requires quiescent driver state.
@@ -2784,6 +2799,26 @@ mod tests {
 
     fn provider() -> ProviderIdentity {
         ProviderIdentity::slack(id("install-1"), id("team-1"), id("app-1"))
+    }
+
+    #[test]
+    fn unused_reservation_cannot_discard_even_queued_first_input() {
+        let mut core = RadioCore::new(binding());
+        assert!(core.is_unused_reservation());
+        core.ingest(envelope(
+            "first-job",
+            "first-message",
+            "2026-08-23T18:00:00Z",
+            message("first input"),
+        ))
+        .unwrap();
+        assert!(!core.is_unused_reservation());
+        assert!(core.is_quiescent_for_environment_restart());
+        let restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert!(!restored.is_unused_reservation());
+        let mut attached = binding();
+        attached.codex_thread_ref = Some(OpaqueRef::new("existing-thread-0001").unwrap());
+        assert!(!RadioCore::new(attached).is_unused_reservation());
     }
 
     fn binding() -> RadioBinding {

@@ -35,6 +35,7 @@ pub(crate) enum MissionControlCorrelationPurpose {
     Navigation = 3,
     NotificationPolicy = 4,
     Settings = 5,
+    Creation = 6,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,6 +53,12 @@ pub(crate) enum MissionControlStaticAction {
     SetNotificationPolicy = 9,
     SetModel = 10,
     SetEffort = 11,
+    OpenCreation = 12,
+    SelectCreationProject = 13,
+    SelectCreationTarget = 14,
+    PageCreation = 15,
+    RetryCreation = 16,
+    CancelCreation = 17,
 }
 
 /// Read the original deadline of a token already authenticated by the Hub.

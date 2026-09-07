@@ -61,7 +61,7 @@ use spacesuit_core::{
     runtime_control::{
         RuntimeControllerEnvironmentCapability, RuntimeControllerOutcome, RuntimeControllerReceipt,
     },
-    workspace::{GitRemoteKind, prepare_workspace},
+    workspace::{GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, prepare_workspace},
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage,
@@ -440,6 +440,10 @@ pub(crate) struct DockerOperationRecord {
     radio_credential: DockerRadioCredentialRegistration,
     runtime_controller: DockerRuntimeControllerRegistration,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    fresh_claim: Option<spacesuit_core::runtime_control::FreshClaim>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fresh_registration: Option<super::fresh::FreshRegistration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     codex_runtime: Option<CodexRuntimeIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     authentication_source_version: Option<String>,
@@ -468,6 +472,8 @@ impl DockerOperationRecord {
             resources,
             radio_credential: DockerRadioCredentialRegistration::Unregistered,
             runtime_controller: DockerRuntimeControllerRegistration::Unregistered,
+            fresh_claim: None,
+            fresh_registration: None,
             codex_runtime: None,
             authentication_source_version,
             remote_pairing_offered: false,
@@ -477,6 +483,27 @@ impl DockerOperationRecord {
     }
 
     fn validate(&self) -> Result<(), HostControlError> {
+        if let Some(pending) = &self.fresh_registration
+            && (self.fresh_claim.is_none()
+                || self.codex_runtime.as_ref() != Some(&pending.runtime)
+                || self.app_server_process_generation != Some(pending.process.process_generation)
+                || self.resources.container_ownership.resource_id
+                    != pending.process.primary_container_id
+                || pending.runtime.primary_container_id != pending.process.primary_container_id
+                || pending.runtime.runtime_digest != pending.process.runtime_digest
+                || !pending.process.running
+                || self.radio_credential_ref().map(Id::as_str)
+                    != Some(pending.credential.credential_ref.as_str()))
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        if self.fresh_claim.as_ref().is_some_and(|claim| {
+            claim.environment_id != self.resources.environment_id
+                || claim.project_id != self.resources.owner_id
+                || claim.environment_instance_id != self.environment_instance_id
+        }) {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
         if self.contract_version != "1.0.0"
             || self.environment_generation == 0
             || self.app_server_process_generation == Some(0)
@@ -639,6 +666,7 @@ impl DockerOperationRecord {
         }
         self.radio_credential = previous.radio_credential.clone();
         self.runtime_controller = previous.runtime_controller.clone();
+        self.fresh_claim = previous.fresh_claim.clone();
         self.remote_pairing_offered = previous.remote_pairing_offered
             && self.resources.codex_session_volume_ownership
                 == previous.resources.codex_session_volume_ownership;
@@ -1510,6 +1538,127 @@ impl ActiveDockerEnvironment {
         self.operation_record.environment_generation()
     }
 
+    pub(crate) fn fresh_claim(&self) -> Option<&spacesuit_core::runtime_control::FreshClaim> {
+        self.operation_record.fresh_claim.as_ref()
+    }
+
+    pub(crate) fn fresh_registration(&self) -> Option<&super::fresh::FreshRegistration> {
+        self.operation_record.fresh_registration.as_ref()
+    }
+
+    pub(crate) fn record_fresh_registration(
+        &mut self,
+        pending: super::fresh::FreshRegistration,
+    ) -> Result<(), CommandError> {
+        let mut next = self.operation_record.clone();
+        next.fresh_registration = Some(pending);
+        persist_docker_operation_state(&self.store, &mut self.state, &next, LifecycleState::Ready)?;
+        self.operation_record = next;
+        Ok(())
+    }
+
+    // A restarted worker and the existing network controller may both retry.
+    // Accept only progress in these registration fields under the shared lock;
+    // all environment, process, resource and credential identities must agree.
+    pub(crate) fn lock_fresh_registration(&mut self) -> Result<EnvironmentSetGuard, CommandError> {
+        self.lock_fresh_registration_with(|claim| {
+            let operation = super::fresh::FreshOperation::load(
+                claim.project_id.as_str(),
+                &claim.environment_instance_id,
+                &claim.operation_id,
+            )?;
+            if operation.claim != *claim {
+                return Err(HostControlError::destructive_refused().into());
+            }
+            Ok(())
+        })
+    }
+
+    fn lock_fresh_registration_with(
+        &mut self,
+        validate_recorded_successor: impl FnOnce(
+            &spacesuit_core::runtime_control::FreshClaim,
+        ) -> Result<(), CommandError>,
+    ) -> Result<EnvironmentSetGuard, CommandError> {
+        let state = self
+            .store
+            .read_environment(&self.state.project_id, &self.state.environment_id)?
+            .ok_or_else(HostControlError::destructive_refused)?;
+        let record = load_docker_operation_record(&self.store, &state)?;
+        let mut expected_record = self.operation_record.clone();
+        if let (Some(previous), Some(current)) = (&expected_record.fresh_claim, &record.fresh_claim)
+            && previous != current
+        {
+            if !fresh_registration_successor(previous, current) {
+                return Err(HostControlError::destructive_refused().into());
+            }
+            // The worker authorized this native successor before persisting
+            // it. It may now be Uncertain or Created and no longer claimable;
+            // the exact completion fence still governs registration effects.
+            validate_recorded_successor(current)?;
+            expected_record.fresh_claim = Some(current.clone());
+        }
+        if record.fresh_claim.is_some()
+            && (record.fresh_claim != expected_record.fresh_claim
+                || record.fresh_registration != expected_record.fresh_registration)
+        {
+            return Err(HostControlError::destructive_refused().into());
+        }
+        expected_record.fresh_claim.clone_from(&record.fresh_claim);
+        expected_record
+            .fresh_registration
+            .clone_from(&record.fresh_registration);
+        expected_record
+            .runtime_controller
+            .clone_from(&record.runtime_controller);
+        let mut expected_state = self.state.clone();
+        if let (Some(expected), Some(current)) = (&mut expected_state.image, &state.image) {
+            expected.evidence.clone_from(&current.evidence);
+        }
+        expected_state.updated_at.clone_from(&state.updated_at);
+        if expected_record != record || expected_state != state {
+            return Err(HostControlError::destructive_refused().into());
+        }
+        let guard = self.store.lock_environment_set()?;
+        let current = self
+            .store
+            .read_environment(&state.project_id, &state.environment_id)?
+            .ok_or_else(HostControlError::destructive_refused)?;
+        if current != state || load_docker_operation_record(&self.store, &current)? != record {
+            return Err(HostControlError::destructive_refused().into());
+        }
+        self.journal = self
+            .store
+            .open_or_create_journal(&state.project_id, &state.environment_id)?;
+        self.state = state;
+        self.operation_record = record;
+        Ok(guard)
+    }
+
+    pub(crate) fn complete_fresh_hub_registration(&mut self) -> Result<(), CommandError> {
+        if let Some(claim) = self.operation_record.fresh_claim.clone() {
+            let mut next = self.operation_record.clone();
+            next.fresh_claim = None;
+            next.fresh_registration = None;
+            if !self.journal.records().iter().any(|record| matches!(&record.event, JournalEvent::Terminal { operation_id, disposition: TerminalDisposition::Succeeded } if operation_id == &claim.operation_id)) {
+                self.journal.append(current_timestamp(), JournalEvent::Terminal { operation_id: claim.operation_id.clone(), disposition: TerminalDisposition::Succeeded })?;
+            }
+            persist_docker_operation_state(
+                &self.store,
+                &mut self.state,
+                &next,
+                LifecycleState::Ready,
+            )?;
+            self.operation_record = next;
+            super::fresh::FreshOperation::remove_completed(
+                &self.store,
+                &self.journal,
+                &claim.operation_id,
+            )?;
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub const fn app_server_process_generation(&self) -> Option<u64> {
         self.operation_record.app_server_process_generation()
@@ -2176,12 +2325,33 @@ pub(crate) fn activate_persistent_for_project_instance_with_configuration_locked
     rebuild: bool,
     private_control_ingress: Option<PrivateControlIngress>,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
+    activate_fresh_or_retained_locked(
+        _environment_set,
+        project_root,
+        configuration,
+        environment_instance,
+        rebuild,
+        private_control_ingress,
+        None,
+    )
+}
+
+pub(crate) fn activate_fresh_or_retained_locked(
+    _environment_set: &EnvironmentSetGuard,
+    project_root: &Path,
+    configuration: ConfigurationDocument,
+    environment_instance: &EnvironmentInstanceId,
+    rebuild: bool,
+    private_control_ingress: Option<PrivateControlIngress>,
+    fresh: Option<super::fresh::FreshOperation>,
+) -> Result<ActiveDockerEnvironment, CommandError> {
     activate_for_project_with_configuration(
         project_root,
         configuration,
         environment_instance,
         rebuild,
         private_control_ingress,
+        fresh,
     )
 }
 
@@ -2247,6 +2417,7 @@ fn activate_for_project_with_configuration(
     environment_instance: &EnvironmentInstanceId,
     rebuild: bool,
     private_control_ingress: Option<PrivateControlIngress>,
+    mut fresh: Option<super::fresh::FreshOperation>,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
     validate_activation_configuration(&configuration, rebuild)?;
     let strong_network_control = configuration.network_control_enabled();
@@ -2314,7 +2485,26 @@ fn activate_for_project_with_configuration(
         },
         None => None,
     };
-    let workspace = prepare_workspace(&configuration, &plan)?;
+    let mut workspace = prepare_workspace(&configuration, &plan)?;
+    if let Some(reference) = fresh
+        .as_ref()
+        .and_then(|operation| operation.claim.source_ref.as_ref())
+    {
+        let PreparedWorkspace::Remote(intent) = &workspace else {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        };
+        workspace = PreparedWorkspace::Remote(
+            RemoteWorkspaceIntent::new(
+                intent.workspace_id(),
+                intent.repository().canonical_remote().clone(),
+                intent.repository().credential_handle().map(str::to_owned),
+                Some(reference.clone()),
+                intent.submodules(),
+                intent.lfs(),
+            )?
+            .with_clone_depth(intent.shallow(), intent.depth())?,
+        );
+    }
     if let Some(intent) = workspace.remote_intent() {
         match intent.repository().canonical_remote().kind() {
             GitRemoteKind::Https => {
@@ -2482,6 +2672,65 @@ fn activate_for_project_with_configuration(
     ensure = ensure.with_gpus(configured_gpus(&configuration)?)?;
     ensure = configure_engine_authority(ensure, &configuration, &target, private_engine_plan)?;
     let mut journal = store.open_or_create_journal(&owner_id, &environment_id)?;
+    if let Some(operation) = &mut fresh {
+        operation.check_current_claim()?;
+        if operation.claim.environment_id != environment_id
+            || operation.claim.environment_instance_id != *environment_instance
+            || operation.claim.project_id != owner_id
+        {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        let source_prefix = format!("{}-source-", operation.claim.operation_id);
+        let source_operation = Id::new(format!("{source_prefix}{}", operation.claim.attempt))?;
+        if operation.workspace.is_none() {
+            for record in journal.records() {
+                if let JournalEvent::Intent { operation_id, .. } = &record.event
+                    && operation_id.as_str().starts_with(&source_prefix)
+                {
+                    let settled_resolution = journal.records().iter().any(|terminal| matches!(&terminal.event, JournalEvent::Terminal { operation_id: completed, disposition: TerminalDisposition::Failed | TerminalDisposition::Succeeded } if completed == operation_id));
+                    if !settled_resolution || operation_id == &source_operation {
+                        return Err(HostControlError::backend_failure(true).into());
+                    }
+                }
+            }
+            journal.append(
+                current_timestamp(),
+                JournalEvent::Intent {
+                    operation_id: source_operation.clone(),
+                    idempotency_key: operation.claim.creation_idempotency_key.clone(),
+                    intent_digest: operation.claim.request_digest.clone(),
+                },
+            )?;
+        }
+        let pinned = match provider.resolve_workspace_checkpoint(
+            &ProviderRequest {
+                operation_id: operation.claim.operation_id.clone(),
+                idempotency_key: operation.claim.creation_idempotency_key.clone(),
+                intent_digest: operation.claim.request_digest.clone(),
+                payload: ensure.clone(),
+            },
+            strong_network_control,
+        ) {
+            Ok(pinned) => pinned,
+            Err(failure) => {
+                if !failure.may_have_mutated && operation.workspace.is_none() {
+                    journal.append(
+                        current_timestamp(),
+                        JournalEvent::Terminal {
+                            operation_id: source_operation,
+                            disposition: TerminalDisposition::Failed,
+                        },
+                    )?;
+                }
+                return Err(provider_failure(failure));
+            }
+        };
+        operation.workspace = Some(pinned);
+        operation.persist(&store, &mut journal)?;
+        if !journal.records().iter().any(|record| matches!(&record.event, JournalEvent::Terminal { operation_id, .. } if operation_id == &source_operation)) {
+            journal.append(current_timestamp(), JournalEvent::Terminal { operation_id: source_operation, disposition: TerminalDisposition::Succeeded })?;
+        }
+    }
     let ensure_intent = Digest::of_json(&json!({
         "kind": "ensure-workspace",
         "configuration": configuration.configuration_digest(),
@@ -2628,6 +2877,9 @@ fn activate_for_project_with_configuration(
     )?;
     if let Some(previous) = &prior_operation_record {
         operation_record.carry_remote_registration_state(previous)?;
+    }
+    if let Some(fresh) = fresh {
+        operation_record.fresh_claim = Some(fresh.claim);
     }
     if !prior_state.as_ref().is_some_and(|state| {
         state
@@ -2781,6 +3033,89 @@ pub(crate) fn load_docker_operation_record(
         return Err(HostControlError::provider_contract_mismatch());
     }
     Ok(record)
+}
+
+/// Reopen only the registration context of an already provisioned Fresh launch.
+/// This does not activate Docker, authentication, networking, or an app-server.
+pub(crate) fn recover_fresh_registration(
+    store: OperationsStore,
+    state: EnvironmentStateRecord,
+) -> Result<Option<ActiveDockerEnvironment>, CommandError> {
+    let Some(record) = prior_docker_operation_record(&store, Some(&state))? else {
+        return Ok(None);
+    };
+    if record.fresh_registration.is_none() {
+        return Ok(None);
+    }
+    let journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+    Ok(Some(ActiveDockerEnvironment {
+        provider: DockerFoundationProvider::new(record.target.clone()),
+        resources: record.resources.clone(),
+        journal,
+        store,
+        state,
+        codex_auto_update: false,
+        codex_update_checked: true,
+        codex_update_result: None,
+        authentication: None,
+        _network_services: None,
+        _network_admission: None,
+        operation_record: record,
+    }))
+}
+
+fn fresh_registration_successor(
+    previous: &spacesuit_core::runtime_control::FreshClaim,
+    current: &spacesuit_core::runtime_control::FreshClaim,
+) -> bool {
+    let cancellation = previous.attempt == current.attempt
+        && previous.attempt_idempotency_key == current.attempt_idempotency_key
+        && !previous.cancellation_requested
+        && current.cancellation_requested;
+    let retry = !previous.cancellation_requested
+        && previous.attempt.checked_add(1) == Some(current.attempt)
+        && previous.attempt_idempotency_key != current.attempt_idempotency_key;
+    if !cancellation && !retry {
+        return false;
+    }
+    let mut expected = previous.clone();
+    expected.attempt = current.attempt;
+    expected
+        .attempt_idempotency_key
+        .clone_from(&current.attempt_idempotency_key);
+    expected.cancellation_requested = current.cancellation_requested;
+    expected == *current
+}
+
+// The caller verifies the current Controller claim before acquiring the native
+// environment-set lock. A retry may reuse this exact pending registration;
+// it cannot adopt another source, configuration, target, or environment.
+pub(crate) fn advance_fresh_registration_attempt(
+    store: &OperationsStore,
+    claim: &spacesuit_core::runtime_control::FreshClaim,
+    target: &Digest,
+) -> Result<Option<EnvironmentStateRecord>, CommandError> {
+    let Some(mut state) = store.read_environment(&claim.project_id, &claim.environment_id)? else {
+        return Ok(None);
+    };
+    let Some(mut record) = prior_docker_operation_record(store, Some(&state))? else {
+        return Ok(None);
+    };
+    if record.fresh_registration.is_none() {
+        return Ok(None);
+    }
+    if record.target.fingerprint() != target
+        || !record.fresh_claim.as_ref().is_some_and(|previous| {
+            previous == claim || fresh_registration_successor(previous, claim)
+        })
+    {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    if record.fresh_claim.as_ref() != Some(claim) {
+        record.fresh_claim = Some(claim.clone());
+        persist_docker_operation_state(store, &mut state, &record, LifecycleState::Ready)?;
+    }
+    Ok(Some(state))
 }
 
 fn prior_docker_operation_record(
@@ -4615,8 +4950,12 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn remote_generation_and_confirmed_controller_retirement_are_durable_before_local_stop() {
+    fn registered_native_environment_fixture() -> (
+        std::path::PathBuf,
+        OperationsStore,
+        EnvironmentStateRecord,
+        DockerOperationRecord,
+    ) {
         let root = std::env::temp_dir().join(format!(
             "spacesuit-remote-restart-remove-{}-{}",
             std::process::id(),
@@ -4697,7 +5036,7 @@ mod tests {
             persisted_before_hub_ensure.radio_credential_ref(),
             Some(&credential_ref)
         );
-        let mut state = EnvironmentStateRecord::new(
+        let state = EnvironmentStateRecord::new(
             owner_id.clone(),
             environment_id.clone(),
             LifecycleState::Ready,
@@ -4731,6 +5070,16 @@ mod tests {
         )
         .unwrap();
         store.write_environment(&state).unwrap();
+        (root, store, state, record)
+    }
+
+    #[test]
+    fn remote_generation_and_confirmed_controller_retirement_are_durable_before_local_stop() {
+        let (root, store, mut state, mut record) = registered_native_environment_fixture();
+        let resources = record.resources.clone();
+        let owner_id = resources.owner_id.clone();
+        let environment_id = resources.environment_id.clone();
+        let credential_ref = record.radio_credential_ref().unwrap().clone();
         let ownership_fingerprint =
             Digest::of_json(&serde_json::to_value(&resources.container_ownership).unwrap())
                 .unwrap();
@@ -4846,6 +5195,207 @@ mod tests {
         drifted.updated_at = "2099-01-01T00:00:00Z".to_owned();
         store.write_environment(&drifted).unwrap();
         assert!(lock_unchanged_docker_environment(&store, &expected_state, &record).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // TC-CON-HOST-CONTROL-002: process loss after Created must retain enough
+    // native context for registration without activating another environment.
+    #[test]
+    fn fresh_registration_survives_restart_and_converges_with_an_existing_retry() {
+        use crate::commands::{fresh::FreshRegistration, radio::RadioEnvironmentCredential};
+        use spacesuit_core::runtime_control::FreshClaim;
+        use spacesuit_provider_docker::{
+            CodexRuntimeIdentity, DockerDesktopSshEndpoint, DockerDesktopSshReady,
+        };
+
+        let (root, store, mut state, mut record) = registered_native_environment_fixture();
+        let claim = FreshClaim {
+            operation_id: Id::new("fresh-registration").unwrap(),
+            request_digest: Digest::of_text("request"),
+            runtime_id: Id::new("local-runtime").unwrap(),
+            host_id: Id::new("local-host").unwrap(),
+            host_generation: 1,
+            creation_idempotency_key: Id::new("fresh-registration-key").unwrap(),
+            project_id: state.project_id.clone(),
+            template_id: Id::new("standard").unwrap(),
+            template_revision: Digest::of_text("registered-template-mapping"),
+            environment_id: state.environment_id.clone(),
+            environment_instance_id: record.environment_instance_id.clone(),
+            cancellation_requested: false,
+            attempt: 1,
+            attempt_idempotency_key: Id::new("fresh-registration-key").unwrap(),
+            source_ref: None,
+        };
+        let mut journal = store
+            .open_or_create_journal(&state.project_id, &state.environment_id)
+            .unwrap();
+        journal
+            .append(
+                "2026-09-06T00:00:00Z",
+                JournalEvent::Intent {
+                    operation_id: claim.operation_id.clone(),
+                    idempotency_key: claim.creation_idempotency_key.clone(),
+                    intent_digest: claim.request_digest.clone(),
+                },
+            )
+            .unwrap();
+        let runtime = CodexRuntimeIdentity {
+            primary_container_id: record.resources.container_ownership.resource_id.clone(),
+            installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
+            release: "0.110.0".to_owned(),
+            architecture: DockerHostArchitecture::Amd64,
+            runtime_digest: Digest::of_text("runtime"),
+        };
+        let pending = FreshRegistration {
+            credential: RadioEnvironmentCredential {
+                credential_ref: spacesuit_radio::RadioId::new(
+                    record.radio_credential_ref().unwrap().as_str(),
+                )
+                .unwrap(),
+                public_key: b"radio public key".to_vec(),
+            },
+            desktop_public_key: b"desktop public key".to_vec(),
+            ssh: DockerDesktopSshReady {
+                endpoint: DockerDesktopSshEndpoint {
+                    host_address: "127.0.0.1".to_owned(),
+                    host_port: 2222,
+                    runtime_user: record.resources.runtime_user.clone(),
+                },
+                radio_endpoint: None,
+                host_public_key: "host public key".to_owned(),
+            },
+            process: AppServerProcess {
+                primary_container_id: runtime.primary_container_id.clone(),
+                process_generation: 1,
+                ..inspected_app_server(true)
+            },
+            runtime: runtime.clone(),
+        };
+        record.codex_runtime = Some(runtime);
+        record.fresh_claim = Some(claim);
+        record.fresh_registration = Some(pending.clone());
+        super::persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)
+            .unwrap();
+        let mut original =
+            super::recover_fresh_registration(OperationsStore::open(&root).unwrap(), state.clone())
+                .unwrap()
+                .unwrap();
+        let mut recovered =
+            super::recover_fresh_registration(OperationsStore::open(&root).unwrap(), state.clone())
+                .unwrap()
+                .unwrap();
+        assert_eq!(recovered.fresh_registration(), Some(&pending));
+        assert_eq!(recovered.resources, original.resources);
+        assert_eq!(recovered.app_server_process_generation(), Some(1));
+        assert!(recovered.authentication.is_none());
+        assert!(recovered._network_services.is_none());
+
+        let mut drifted = record.clone();
+        drifted
+            .fresh_registration
+            .as_mut()
+            .unwrap()
+            .process
+            .process_generation += 1;
+        assert!(store_docker_operation_record(&store, &drifted).is_err());
+        drifted = record.clone();
+        drifted.environment_generation += 1;
+        super::persist_docker_operation_state(&store, &mut state, &drifted, LifecycleState::Ready)
+            .unwrap();
+        assert!(original.lock_fresh_registration().is_err());
+        super::persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)
+            .unwrap();
+
+        // The Controller admitted attempt 2 after attempt 1 became Uncertain.
+        // Advance only the native claim; the existing controller keeps the
+        // exact registration, resources, process and configuration it launched.
+        let mut next_claim = record.fresh_claim.clone().unwrap();
+        next_claim.attempt += 1;
+        next_claim.attempt_idempotency_key = Id::new("fresh-registration-retry").unwrap();
+        let native_lock = store.lock_environment_set().unwrap();
+        assert!(
+            super::advance_fresh_registration_attempt(
+                &store,
+                &next_claim,
+                &Digest::of_text("another target"),
+            )
+            .is_err()
+        );
+        let mut crossed_claim = next_claim.clone();
+        crossed_claim.source_ref = Some(
+            spacesuit_core::workspace::WorkspaceRef::new(
+                spacesuit_core::workspace::WorkspaceRefKind::Branch,
+                "different-source",
+            )
+            .unwrap(),
+        );
+        assert!(
+            super::advance_fresh_registration_attempt(
+                &store,
+                &crossed_claim,
+                record.target.fingerprint(),
+            )
+            .is_err()
+        );
+        crossed_claim = next_claim.clone();
+        crossed_claim.attempt += 1;
+        assert!(
+            super::advance_fresh_registration_attempt(
+                &store,
+                &crossed_claim,
+                record.target.fingerprint(),
+            )
+            .is_err()
+        );
+        super::advance_fresh_registration_attempt(&store, &next_claim, record.target.fingerprint())
+            .unwrap();
+        drop(native_lock);
+        assert!(
+            original
+                .lock_fresh_registration_with(|_| {
+                    Err(HostControlError::destructive_refused().into())
+                })
+                .is_err()
+        );
+        let original_lock = original
+            .lock_fresh_registration_with(|claim| {
+                assert_eq!(claim, &next_claim);
+                // Reading the corresponding operation precedes the locked reread.
+                drop(store.lock_environment_set().unwrap());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(original.fresh_claim(), Some(&next_claim));
+        assert_eq!(original.fresh_registration(), Some(&pending));
+        assert_eq!(original.resources, record.resources);
+        assert_eq!(
+            original.operation_record.configuration_digest,
+            record.configuration_digest
+        );
+        drop(original_lock);
+        let recovery_lock = recovered
+            .lock_fresh_registration_with(|claim| {
+                assert_eq!(claim, &next_claim);
+                Ok(())
+            })
+            .unwrap();
+        recovered.complete_fresh_hub_registration().unwrap();
+        drop(recovery_lock);
+        let original_lock = original.lock_fresh_registration().unwrap();
+        assert!(original.fresh_claim().is_none());
+        assert!(original.fresh_registration().is_none());
+        drop(original_lock);
+        let completed = store
+            .read_environment(&state.project_id, &state.environment_id)
+            .unwrap()
+            .unwrap();
+        assert!(
+            super::recover_fresh_registration(OperationsStore::open(&root).unwrap(), completed)
+                .unwrap()
+                .is_none()
+        );
+        drop(original);
+        drop(recovered);
         fs::remove_dir_all(root).unwrap();
     }
 

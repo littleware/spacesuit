@@ -31,10 +31,14 @@ use spacesuit_core::configuration::Digest;
 use spacesuit_core::host_control::Id as HostControlId;
 #[cfg(unix)]
 use spacesuit_core::runtime_control::{
+    CreateFreshOperation, CreateFreshRequest, FreshTemplateCapability,
     RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerCapabilitySnapshot,
     RuntimeControllerEnvironmentCapability, RuntimeControllerErrorCode, RuntimeControllerOutcome,
-    RuntimeControllerReceipt, RuntimeControllerRequest,
+    RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+    RuntimeControllerRequest,
 };
+#[cfg(unix)]
+use spacesuit_core::workspace::{WorkspaceRef, WorkspaceRefKind};
 #[cfg(unix)]
 use zeroize::{Zeroize, Zeroizing};
 
@@ -46,14 +50,24 @@ use crate::driver::{
     PendingRequestDisplay, RetainedPendingRequestDisplay,
 };
 #[cfg(unix)]
+use crate::hub_state::{
+    HubCreationJob, HubCreationProgress, HubCreationReadyDelivery, HubCreationTarget,
+};
+#[cfg(unix)]
 use crate::mission_control::{
     MissionControlAgent, MissionControlAgentState, MissionControlAttention,
-    MissionControlEnvironment, MissionControlEnvironmentState, MissionControlNavigation,
-    MissionControlNavigationIntent, MissionControlNotificationChoice, MissionControlPendingRequest,
+    MissionControlBlankTask, MissionControlBlankTaskLink, MissionControlBlankTaskState,
+    MissionControlCreationChoice, MissionControlCreationExistingTask, MissionControlCreationField,
+    MissionControlCreationMode, MissionControlCreationPage, MissionControlCreationProgressAction,
+    MissionControlCreationSelection, MissionControlCreationSourceInput,
+    MissionControlCreationTaskPage, MissionControlCreationView, MissionControlEnvironment,
+    MissionControlEnvironmentState, MissionControlNavigation, MissionControlNavigationIntent,
+    MissionControlNotificationChoice, MissionControlPendingRequest,
     MissionControlPendingRequestKind, MissionControlProject, MissionControlSnapshot,
     MissionControlTaskCursor, MissionControlTaskLink, MissionControlThreadCounts,
     MissionControlThreadState, MissionControlView, mission_control_navigation_intents,
-    mission_control_revision, render_slack_app_home, visible_mission_control_tasks,
+    mission_control_revision, render_slack_app_home, task_state_label,
+    visible_mission_control_blank_tasks, visible_mission_control_tasks,
 };
 #[cfg(unix)]
 use crate::mission_control_correlation::{
@@ -63,11 +77,12 @@ use crate::mission_control_correlation::{
 };
 #[cfg(unix)]
 use crate::slack_transport::{
-    SettingsChoice, SettingsView, SettingsViewState, SlackMissionControlEnvironmentControl,
-    SlackMissionControlLifecycleControl, SlackMissionControlNavigation,
-    SlackMissionControlNotificationPolicy, SlackRemotePairDelivery, SlackSettingsAction,
-    SlackSettingsMetadata, SlackSettingsRequest, SlackSettingsViewRef,
-    validate_home_approval_modal, validate_home_question_modal,
+    SLACK_CREATION_READY_TEXT, SettingsChoice, SettingsView, SettingsViewState,
+    SlackCreationReadyUpdate, SlackMissionControlLifecycleControl, SlackMissionControlNavigation,
+    SlackMissionControlNotificationPolicy, SlackNewTaskAction, SlackNewTaskOpenContext,
+    SlackNewTaskRequest, SlackRemotePairDelivery, SlackSettingsAction, SlackSettingsMetadata,
+    SlackSettingsRequest, SlackSettingsViewRef, validate_home_approval_modal,
+    validate_home_question_modal,
 };
 #[cfg(unix)]
 use crate::state::PendingOwnerRequestKind;
@@ -520,6 +535,9 @@ pub enum HubSlackPumpStep {
     Settings {
         request: SlackSettingsRequest,
     },
+    NewTask {
+        request: SlackNewTaskRequest,
+    },
     LifecycleCapabilityRequired {
         profile: HubLifecycleProfile,
     },
@@ -601,6 +619,7 @@ impl HubSlackRouter {
             notification_policy,
             owner_user_id,
             notification_context: None,
+            input_after: None,
             shared: Rc::clone(&self.shared),
         })
     }
@@ -736,91 +755,8 @@ impl HubSlackRouter {
                     },
                 });
             }
-            SlackRouteReceive::MissionControlEnvironmentControl(request) => {
-                let delivery_id = request.delivery_id.clone();
-                let choice = match authorize_mission_control_environment_control(
-                    state,
-                    mission_control_correlations,
-                    &request,
-                    &observed_at,
-                ) {
-                    Ok(choice) => choice,
-                    Err(error) if !error.retryable => {
-                        self.shared
-                            .borrow_mut()
-                            .connection
-                            .acknowledge(&delivery_id)?;
-                        return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
-                    }
-                    Err(error) => return Err(error),
-                };
-                let mut next = state.clone();
-                if !next.remember_event(
-                    &choice.project.provider_registration_id,
-                    &choice.project.conversation_id,
-                    request.delivery_id.clone(),
-                    request.content_digest.clone(),
-                )? {
-                    self.shared
-                        .borrow_mut()
-                        .connection
-                        .acknowledge(&delivery_id)?;
-                    return Ok(HubSlackPumpStep::InteractionHandled { delivery_id });
-                }
-                let text = format!(
-                    "Environment `{}` selected. Reply here with a prompt to start a task, or `resume <thread-id>` to attach an active task already running here.",
-                    choice.environment.environment_id,
-                );
-                let provider_thread_id =
-                    self.shared.borrow().connection.post_mission_control_root(
-                        &choice.project.conversation_id,
-                        &request.request_id,
-                        &text,
-                    )?;
-                let candidate = ProviderRouteCandidate {
-                    provider: request.provider.clone(),
-                    owner_user_id: request.owner_user_id.clone(),
-                    conversation_id: choice.project.conversation_id.clone(),
-                    provider_thread_id,
-                    is_new_root: true,
-                };
-                let attachment = HubProviderAttachment {
-                    provider_attachment_id: deterministic_attachment_id(
-                        &choice.project.provider_registration_id,
-                        &candidate,
-                    )?,
-                    project_id: choice.project.project_id.clone(),
-                    environment_id: choice.environment.environment_id.clone(),
-                    provider_registration_id: choice.project.provider_registration_id.clone(),
-                    conversation_id: choice.project.conversation_id.clone(),
-                    provider_thread_id: candidate.provider_thread_id.clone(),
-                    principal_id: request.owner_user_id.clone(),
-                    target: HubAttachmentTarget::Reserved {
-                        environment_route_generation: choice.environment.route_generation,
-                    },
-                };
-                next.reserve_provider_attachment(attachment.clone())?;
-                store.write(&next)?;
-                *state = next;
-                harden_state_files(store.root()).map_err(|_| {
-                    radio_error(
-                        RadioErrorCode::Storage,
-                        true,
-                        "Hub routing state permissions could not be restricted",
-                    )
-                })?;
-                self.shared
-                    .borrow_mut()
-                    .connection
-                    .acknowledge(&delivery_id)?;
-                let binding = binding_for_attachment_with_readiness(
-                    state,
-                    &choice.project.provider_registration_id,
-                    &candidate,
-                    &attachment,
-                    true,
-                )?;
-                return Ok(HubSlackPumpStep::Routed { binding });
+            SlackRouteReceive::NewTask(request) => {
+                return Ok(HubSlackPumpStep::NewTask { request });
             }
             SlackRouteReceive::MissionControlAgentControl(request) => {
                 let delivery_id = request.delivery_id.clone();
@@ -936,6 +872,44 @@ impl HubSlackRouter {
             }
             Err(error) => return Err(error),
         };
+        if let Some(job) = state.creation_for_root(
+            &project.provider_registration_id,
+            &routed.candidate().conversation_id,
+            &routed.candidate().provider_thread_id,
+        ) {
+            if job.ready_delivery == Some(HubCreationReadyDelivery::Attempted)
+                || (job.ready_delivery == Some(HubCreationReadyDelivery::Confirmed)
+                    && job.progress == HubCreationProgress::Ready)
+            {
+                // This may be post-Ready input. Leave it with Slack's existing
+                // retry/history recovery until the durable boundary is known.
+                return Ok(HubSlackPumpStep::Idle);
+            }
+            self.acknowledge(&delivery_id)?;
+            let _ = self.post_thread_notice(&job.conversation_id, &routed.candidate().provider_thread_id, &delivery_id,
+                "This task is not ready for input. Your message was not saved or sent. Wait for Ready on the root message, then send it again.");
+            return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+        }
+        if let Some(cutoff) = state
+            .provider_attachment_for_thread(
+                &project.provider_registration_id,
+                &routed.candidate().conversation_id,
+                &routed.candidate().provider_thread_id,
+            )
+            .and_then(|attachment| attachment.input_after.as_ref())
+        {
+            match routed.input_timestamp() {
+                Ok(Some(timestamp)) if timestamp.instant() <= cutoff.instant() => {
+                    self.acknowledge(&delivery_id)?;
+                    return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+                }
+                Err(_) => {
+                    self.acknowledge(&delivery_id)?;
+                    return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
+                }
+                _ => {}
+            }
+        }
         let pairing = self
             .shared
             .borrow()
@@ -1161,6 +1135,7 @@ pub struct HubSlackRoutePort {
     notification_policy: ProjectNotificationPolicy,
     owner_user_id: RadioId,
     notification_context: Option<HubNotificationContext>,
+    input_after: Option<RadioTimestamp>,
     shared: Rc<RefCell<HubSlackShared>>,
 }
 
@@ -1207,7 +1182,7 @@ impl RadioProviderPort for HubSlackRoutePort {
         self.shared
             .borrow_mut()
             .connection
-            .reconcile(binding, watermark, observed_at)
+            .reconcile_with_input_after(binding, watermark, observed_at, self.input_after.as_ref())
     }
 
     fn poll(
@@ -1466,6 +1441,21 @@ fn select_hub_slack_binding_with_store(
         )?
         .clone();
 
+    if state
+        .creation_for_root(
+            &registration.provider_registration_id,
+            &candidate.conversation_id,
+            &candidate.provider_thread_id,
+        )
+        .is_some()
+    {
+        return Err(radio_error(
+            RadioErrorCode::Binding,
+            false,
+            "creation is not ready for task input",
+        ));
+    }
+
     let attachment = match state.provider_attachment_for_thread(
         &registration.provider_registration_id,
         &candidate.conversation_id,
@@ -1502,6 +1492,7 @@ fn select_hub_slack_binding_with_store(
                 ));
             }
             let attachment = HubProviderAttachment {
+                input_after: None,
                 provider_attachment_id: deterministic_attachment_id(
                     &registration.provider_registration_id,
                     candidate,
@@ -1722,6 +1713,7 @@ fn hub_resume_context(
         is_new_root: delivery.is_new_root,
     };
     let attachment = existing_reservation.unwrap_or(HubProviderAttachment {
+        input_after: None,
         provider_attachment_id: deterministic_attachment_id(
             &current_project.provider_registration_id,
             &candidate,
@@ -2291,6 +2283,30 @@ fn settings_static_action(
 
 #[cfg(unix)]
 impl HubRadioService {
+    fn hold_creation_input(&mut self, state: &HubState) -> Result<bool, RadioError> {
+        let attachment = state
+            .provider_attachment(&self.provider_attachment_id)
+            .ok_or_else(|| {
+                radio_error(
+                    RadioErrorCode::Binding,
+                    false,
+                    "Hub input attachment is unavailable",
+                )
+            })?;
+        self.service
+            .provider_mut()
+            .input_after
+            .clone_from(&attachment.input_after);
+        let hold = creation_owns_attachment(state, &self.provider_attachment_id);
+        if hold && !self.service.controller().core().is_unused_reservation() {
+            return Err(radio_error(
+                RadioErrorCode::Integrity,
+                false,
+                "unsettled creation cannot ingest or recover task work",
+            ));
+        }
+        Ok(hold)
+    }
     #[must_use]
     pub fn provider_attachment_id(&self) -> &RadioId {
         &self.provider_attachment_id
@@ -2311,6 +2327,9 @@ impl HubRadioService {
         store: &dyn HubStateAccess,
         observed_at: RadioTimestamp,
     ) -> Result<usize, RadioError> {
+        if self.hold_creation_input(state)? {
+            return Ok(0);
+        }
         self.service.provider_mut().notification_context = None;
         self.sync_thread_binding(state, store)?;
         self.sync_thread_tombstone(state, store)?;
@@ -2370,6 +2389,9 @@ impl HubRadioService {
         store: &dyn HubStateAccess,
         observed_at: RadioTimestamp,
     ) -> Result<RadioServiceStep, RadioError> {
+        if self.hold_creation_input(state)? {
+            return Ok(RadioServiceStep::Idle);
+        }
         self.service.provider_mut().notification_context = None;
         let provider_attachment_id = self.provider_attachment_id.clone();
         let environment_route_generation = self.environment_route_generation;
@@ -3019,6 +3041,17 @@ fn open_hub_radio_service_with_recovery(
 
     let state_store = RadioStateStore::open(state_path)?;
     let mut persisted_core = state_store.read()?;
+    if creation_owns_attachment(state, &binding.binding_id)
+        && persisted_core
+            .as_ref()
+            .is_some_and(|core| !core.is_unused_reservation())
+    {
+        return Err(radio_error(
+            RadioErrorCode::Integrity,
+            false,
+            "unsettled creation cannot recover task work",
+        ));
+    }
     if persisted_core.as_ref().is_some_and(|core| {
         !core
             .binding()
@@ -3144,6 +3177,10 @@ fn session_identifier(value: &RadioId) -> Result<Identifier, RadioError> {
 #[cfg(unix)]
 enum RuntimeControllerWorkerRequest {
     Capabilities,
+    Fresh {
+        job_id: RadioId,
+        request: RuntimeControllerRemoteRequest,
+    },
     Runtime {
         job_id: RadioId,
         request: RuntimeControllerRequest,
@@ -3153,6 +3190,11 @@ enum RuntimeControllerWorkerRequest {
 #[cfg(unix)]
 enum RuntimeControllerWorkerResult {
     Capabilities(Result<RuntimeControllerCapabilitySnapshot, RuntimeControllerClientError>),
+    Fresh {
+        job_id: RadioId,
+        request: RuntimeControllerRemoteRequest,
+        result: Box<Result<RuntimeControllerRemoteReceipt, RuntimeControllerClientError>>,
+    },
     Runtime {
         job_id: RadioId,
         result: Result<RuntimeControllerReceipt, RuntimeControllerClientError>,
@@ -3183,6 +3225,14 @@ impl RuntimeControllerWorker {
             .spawn(move || {
                 while let Ok(request) = request_receiver.recv() {
                     let result = match request {
+                        RuntimeControllerWorkerRequest::Fresh { job_id, request } => {
+                            let result = client.fresh_request(request.clone());
+                            RuntimeControllerWorkerResult::Fresh {
+                                job_id,
+                                request,
+                                result: Box::new(result),
+                            }
+                        }
                         RuntimeControllerWorkerRequest::Capabilities => {
                             RuntimeControllerWorkerResult::Capabilities(client.health())
                         }
@@ -3253,8 +3303,7 @@ enum MissionControlViewState {
     Project {
         project_id: RadioId,
         environment_after: Option<RadioId>,
-        agent_after: Option<RadioId>,
-        agent_order_revision: Option<Digest>,
+        task_after: Option<MissionControlTaskCursor>,
     },
     Thread {
         project_id: RadioId,
@@ -3277,13 +3326,11 @@ impl MissionControlViewState {
             Self::Project {
                 project_id,
                 environment_after,
-                agent_after,
-                agent_order_revision,
+                task_after,
             } => MissionControlNavigationIntent::Project {
                 project_id,
                 environment_after: environment_after.as_ref(),
-                agent_after: agent_after.as_ref(),
-                agent_order_revision: agent_order_revision.clone(),
+                task_after: task_after.clone(),
             },
             Self::Thread {
                 project_id,
@@ -3304,13 +3351,11 @@ impl MissionControlViewState {
             MissionControlNavigationIntent::Project {
                 project_id,
                 environment_after,
-                agent_after,
-                agent_order_revision,
+                task_after,
             } => Self::Project {
                 project_id: project_id.clone(),
                 environment_after: environment_after.cloned(),
-                agent_after: agent_after.cloned(),
-                agent_order_revision,
+                task_after,
             },
             MissionControlNavigationIntent::Thread {
                 project_id,
@@ -3327,6 +3372,7 @@ impl MissionControlViewState {
 #[derive(Default)]
 struct MissionControlConversationLink {
     selected: Vec<(HubProviderAttachment, String)>,
+    creations: Vec<(RadioId, RadioId, RadioId, RadioId, String)>,
     retry_after: Option<Instant>,
 }
 
@@ -3382,6 +3428,27 @@ impl MissionControlConversationLink {
                     url,
                 })
             })
+            .collect()
+    }
+
+    fn blank_links(&self) -> Vec<MissionControlBlankTaskLink<'_>> {
+        self.selected
+            .iter()
+            .filter(|(attachment, _)| {
+                matches!(attachment.target, HubAttachmentTarget::Reserved { .. })
+            })
+            .map(|(attachment, url)| MissionControlBlankTaskLink {
+                project_id: &attachment.project_id,
+                destination_id: &attachment.provider_attachment_id,
+                url,
+            })
+            .chain(self.creations.iter().map(|(job, project, _, _, url)| {
+                MissionControlBlankTaskLink {
+                    project_id: project,
+                    destination_id: job,
+                    url,
+                }
+            }))
             .collect()
     }
 }
@@ -3464,6 +3531,7 @@ impl HubLiveSlack {
     fn step(&mut self, runtime: &mut HubRuntime, config: &HubConfig) -> Result<(), RadioError> {
         let observed_at = current_radio_timestamp()?;
         self.drain_runtime_controller_results(runtime)?;
+        self.drive_one_creation(runtime, config, &observed_at)?;
         self.drive_one_lifecycle(runtime, config, observed_at.clone())?;
         self.ensure_persisted_services(runtime, config);
         let runtime_controller_capability = self.fresh_runtime_controller_capability().cloned();
@@ -3484,6 +3552,7 @@ impl HubLiveSlack {
                     &request,
                 ) {
                     Ok(()) => {
+                        self.schedule_creation_capability_probe();
                         self.schedule_demanded_lifecycle_capability_probe(&runtime.state);
                         // Socket Mode delivery must be acknowledged before the
                         // replaceable Web API projection can block or rate-limit.
@@ -3507,7 +3576,7 @@ impl HubLiveSlack {
                             &request.owner_user_id,
                             &self.mission_control_view,
                             &observed_at,
-                            &self.conversation_link.links(),
+                            &self.conversation_link,
                         )?;
                         match self.router.publish_app_home(&request, &view) {
                             Ok(()) => {
@@ -3516,6 +3585,7 @@ impl HubLiveSlack {
                                     &self.mission_control_view,
                                     &observed_at,
                                     &self.conversation_link.links(),
+                                    &self.conversation_link.blank_links(),
                                 )?);
                                 self.next_app_home_refresh_check =
                                     Instant::now() + APP_HOME_REFRESH_INTERVAL;
@@ -3565,7 +3635,7 @@ impl HubLiveSlack {
                             &request.owner_user_id,
                             &self.mission_control_view,
                             &observed_at,
-                            &self.conversation_link.links(),
+                            &self.conversation_link,
                         )?;
                         match self.router.refresh_app_home(&request.owner_user_id, &view) {
                             Ok(()) => {
@@ -3574,6 +3644,7 @@ impl HubLiveSlack {
                                     &self.mission_control_view,
                                     &observed_at,
                                     &self.conversation_link.links(),
+                                    &self.conversation_link.blank_links(),
                                 )?);
                                 self.next_app_home_refresh_check =
                                     Instant::now() + APP_HOME_REFRESH_INTERVAL;
@@ -3600,7 +3671,7 @@ impl HubLiveSlack {
                                 &request.owner_user_id,
                                 &self.mission_control_view,
                                 &observed_at,
-                                &self.conversation_link.links(),
+                                &self.conversation_link,
                             )?;
                             mark_stale_mission_control_view(&mut view)?;
                             // The expired action never runs. Reopening the
@@ -3615,6 +3686,7 @@ impl HubLiveSlack {
                                     &self.mission_control_view,
                                     &observed_at,
                                     &self.conversation_link.links(),
+                                    &self.conversation_link.blank_links(),
                                 )?);
                             }
                         }
@@ -3627,6 +3699,9 @@ impl HubLiveSlack {
             }
             HubSlackPumpStep::Settings { request } => {
                 self.handle_settings(runtime, &request, &observed_at)?;
+            }
+            HubSlackPumpStep::NewTask { request } => {
+                self.handle_new_task(runtime, &request, &observed_at)?;
             }
             HubSlackPumpStep::LifecycleCapabilityRequired { profile } => {
                 self.schedule_runtime_controller_capability_probe(
@@ -4500,6 +4575,967 @@ impl HubLiveSlack {
         }
     }
 
+    fn handle_new_task(
+        &mut self,
+        runtime: &mut HubRuntime,
+        request: &SlackNewTaskRequest,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        if !mission_control_principal_matches(
+            &runtime.state,
+            &self.provider_registration_id,
+            &request.provider,
+            &request.owner_user_id,
+        ) {
+            return self.router.acknowledge(&request.delivery_id);
+        }
+        if let SlackNewTaskAction::Submit { view, selection } = &request.action {
+            let job_id =
+                creation_job_identity(&request.provider, &request.owner_user_id, &view.view_id)?;
+            let digest = creation_selection_digest(request, selection)?;
+            match runtime
+                .state
+                .creation_seen(&self.provider_registration_id, &job_id, &digest)
+            {
+                Ok(true) => {
+                    return self
+                        .router
+                        .shared
+                        .borrow_mut()
+                        .connection
+                        .acknowledge_new_task_submission(&request.delivery_id);
+                }
+                Err(error) => {
+                    return self
+                        .router
+                        .shared
+                        .borrow_mut()
+                        .connection
+                        .reject_new_task_submission(
+                            &request.delivery_id,
+                            view,
+                            MissionControlCreationField::Target,
+                            error.message(),
+                        );
+                }
+                Ok(false) => {}
+            }
+            if !runtime.state.mode().enabled() {
+                return self
+                    .router
+                    .shared
+                    .borrow_mut()
+                    .connection
+                    .reject_new_task_submission(
+                        &request.delivery_id,
+                        view,
+                        MissionControlCreationField::Mode,
+                        "New task is disabled. Reopen this form after Radio is enabled.",
+                    );
+            }
+            if selection.project.is_none() {
+                return self
+                    .router
+                    .shared
+                    .borrow_mut()
+                    .connection
+                    .reject_new_task_submission(
+                        &request.delivery_id,
+                        view,
+                        MissionControlCreationField::Project,
+                        "Choose a project before creating a task.",
+                    );
+            }
+            let admission = (|| {
+                if !runtime.state.mode().enabled()
+                    || !creation_launcher_authenticates(
+                        &runtime.mission_control_correlations,
+                        &self.provider_registration_id,
+                        request,
+                        None,
+                        observed_at,
+                    )?
+                {
+                    return Err(radio_error(
+                        RadioErrorCode::Authority,
+                        false,
+                        "New task is disabled or this form expired. Reopen it from Home.",
+                    ));
+                }
+                if selection.project.is_none() || selection.target.is_none() {
+                    return Err(radio_error(
+                        RadioErrorCode::Authority,
+                        false,
+                        "Choose the project and exact environment setup.",
+                    ));
+                }
+                let projection = creation_projection(
+                    &runtime.state,
+                    &runtime.mission_control_correlations,
+                    &self.provider_registration_id,
+                    selection,
+                    &request.launcher_correlation,
+                    None,
+                    observed_at,
+                    self.fresh_runtime_controller_capability(),
+                )?;
+                let project = projection.project.ok_or_else(|| {
+                    radio_error(
+                        RadioErrorCode::Authority,
+                        false,
+                        "Project selection changed. Select the project again.",
+                    )
+                })?;
+                let selected = projection.target.ok_or_else(|| {
+                    radio_error(
+                        RadioErrorCode::Authority,
+                        false,
+                        "Environment setup is unavailable or changed. Refresh the choices.",
+                    )
+                })?;
+                let target = selected.admit(
+                    HostControlId::new(job_id.as_str().to_owned()).map_err(|_| {
+                        radio_error(
+                            RadioErrorCode::InvalidState,
+                            false,
+                            "creation identity is incompatible",
+                        )
+                    })?,
+                    &selection.source,
+                )?;
+                let environment_id = match &target {
+                    HubCreationTarget::Reuse { environment_id, .. } => Some(environment_id.clone()),
+                    HubCreationTarget::Fresh { .. } => None,
+                };
+                Ok(HubCreationJob {
+                    ready_delivery: None,
+                    job_id,
+                    content_digest: digest,
+                    provider_registration_id: self.provider_registration_id.clone(),
+                    provider: request.provider.clone(),
+                    principal_id: request.owner_user_id.clone(),
+                    project_id: project.project_id,
+                    project_channel_registration_id: project.project_channel_registration_id,
+                    conversation_id: project.conversation_id,
+                    admitted_at: observed_at.clone(),
+                    target,
+                    progress: HubCreationProgress::Admitted,
+                    provider_thread_id: None,
+                    environment_id,
+                    provider_attachment_id: None,
+                    retry_key: None,
+                    cancel_key: None,
+                    cancel_confirmed: false,
+                    receipt: None,
+                    client_failure: None,
+                    presented_revision: None,
+                })
+            })();
+            let job = match admission {
+                Ok(job) => job,
+                Err(error) => {
+                    let field = if error.code == RadioErrorCode::Malformed {
+                        MissionControlCreationField::Source
+                    } else {
+                        MissionControlCreationField::Target
+                    };
+                    return self
+                        .router
+                        .shared
+                        .borrow_mut()
+                        .connection
+                        .reject_new_task_submission(
+                            &request.delivery_id,
+                            view,
+                            field,
+                            error.message(),
+                        );
+                }
+            };
+            let mut next = runtime.state.clone();
+            if let Err(error) = next.admit_creation(job) {
+                return self
+                    .router
+                    .shared
+                    .borrow_mut()
+                    .connection
+                    .reject_new_task_submission(
+                        &request.delivery_id,
+                        view,
+                        MissionControlCreationField::Target,
+                        error.message(),
+                    );
+            }
+            runtime.commit(next)?;
+            return self
+                .router
+                .shared
+                .borrow_mut()
+                .connection
+                .acknowledge_new_task_submission(&request.delivery_id);
+        }
+        if matches!(request.action, SlackNewTaskAction::Progress { .. }) {
+            return self.handle_creation_progress(runtime, request, observed_at);
+        }
+        if !runtime.state.mode().enabled() {
+            return self.router.acknowledge(&request.delivery_id);
+        }
+        match &request.action {
+            SlackNewTaskAction::Open { context, .. } => {
+                let registration = runtime
+                    .state
+                    .provider(&self.provider_registration_id)
+                    .expect("authorized creation provider");
+                let mut selection = MissionControlCreationSelection::default();
+                let mut environment = None;
+                let project = match context {
+                    SlackNewTaskOpenContext::Environment => {
+                        let choice = match authorize_creation_reuse_launcher(
+                            &runtime.state,
+                            &runtime.mission_control_correlations,
+                            request,
+                            observed_at,
+                        ) {
+                            Ok(choice) => choice,
+                            Err(_) => return self.router.acknowledge(&request.delivery_id),
+                        };
+                        selection.mode = MissionControlCreationMode::Reuse;
+                        environment = Some(choice.environment);
+                        Some(choice.project)
+                    }
+                    SlackNewTaskOpenContext::Project => runtime
+                        .state
+                        .project_routes()
+                        .filter(|project| {
+                            project.provider_registration_id == self.provider_registration_id
+                                && project
+                                    .authorized_principals
+                                    .contains(&request.owner_user_id)
+                        })
+                        .find(|project| {
+                            creation_launcher_authenticates(
+                                &runtime.mission_control_correlations,
+                                &self.provider_registration_id,
+                                request,
+                                Some(&project.project_id),
+                                observed_at,
+                            )
+                            .unwrap_or(false)
+                        })
+                        .cloned(),
+                    SlackNewTaskOpenContext::Global => {
+                        if !creation_launcher_authenticates(
+                            &runtime.mission_control_correlations,
+                            &self.provider_registration_id,
+                            request,
+                            None,
+                            observed_at,
+                        )? {
+                            return self.router.acknowledge(&request.delivery_id);
+                        }
+                        let projects = runtime
+                            .state
+                            .project_routes()
+                            .filter(|project| {
+                                project.provider_registration_id == self.provider_registration_id
+                                    && project
+                                        .authorized_principals
+                                        .contains(&request.owner_user_id)
+                            })
+                            .collect::<Vec<_>>();
+                        (projects.len() == 1).then(|| projects[0].clone())
+                    }
+                };
+                if *context == SlackNewTaskOpenContext::Project && project.is_none() {
+                    return self.router.acknowledge(&request.delivery_id);
+                }
+                let issued_at =
+                    mission_control_correlation_issued_at(&request.launcher_correlation)?;
+                let mut open_request = request.clone();
+                open_request.launcher_correlation = runtime.mission_control_correlations.issue(
+                    MissionControlCorrelationPurpose::Creation,
+                    MissionControlStaticAction::OpenCreation,
+                    &creation_launcher_claims(
+                        &self.provider_registration_id,
+                        &request.owner_user_id,
+                        None,
+                    )?,
+                    &issued_at,
+                )?;
+                if let Some(project) = &project {
+                    selection.project = Some(runtime.mission_control_correlations.issue(
+                        MissionControlCorrelationPurpose::Creation,
+                        MissionControlStaticAction::SelectCreationProject,
+                        &creation_project_claims(registration, project)?,
+                        &issued_at,
+                    )?);
+                    let mut targets = creation_targets(
+                        &runtime.state,
+                        project,
+                        selection.mode,
+                        self.fresh_runtime_controller_capability(),
+                    );
+                    let selected = environment
+                        .map(SelectedCreationTarget::Reuse)
+                        .or_else(|| (targets.len() == 1).then(|| targets.remove(0)));
+                    if let Some(target) = selected {
+                        selection.target = Some(runtime.mission_control_correlations.issue(
+                            MissionControlCorrelationPurpose::Creation,
+                            MissionControlStaticAction::SelectCreationTarget,
+                            &target.claims(registration, project)?,
+                            &issued_at,
+                        )?);
+                    }
+                }
+                let projection = creation_view_projection(
+                    &runtime.state,
+                    &self.services,
+                    &runtime.mission_control_correlations,
+                    &self.provider_registration_id,
+                    &selection,
+                    &open_request.launcher_correlation,
+                    None,
+                    observed_at,
+                    self.fresh_runtime_controller_capability(),
+                )?;
+                self.schedule_creation_capability_probe();
+                self.router
+                    .shared
+                    .borrow_mut()
+                    .connection
+                    .open_new_task_modal(&open_request, &projection.view())?;
+                Ok(())
+            }
+            SlackNewTaskAction::Change { view, selection }
+            | SlackNewTaskAction::Refresh { view, selection }
+            | SlackNewTaskAction::Page {
+                view, selection, ..
+            } => {
+                if !creation_launcher_authenticates(
+                    &runtime.mission_control_correlations,
+                    &self.provider_registration_id,
+                    request,
+                    None,
+                    observed_at,
+                )? {
+                    return self.router.acknowledge(&request.delivery_id);
+                }
+                let page = match &request.action {
+                    SlackNewTaskAction::Page {
+                        page_correlation, ..
+                    } => Some(page_correlation),
+                    _ => None,
+                };
+                let mut projection = match creation_view_projection(
+                    &runtime.state,
+                    &self.services,
+                    &runtime.mission_control_correlations,
+                    &self.provider_registration_id,
+                    selection,
+                    &request.launcher_correlation,
+                    page,
+                    observed_at,
+                    self.fresh_runtime_controller_capability(),
+                ) {
+                    Ok(projection) => projection,
+                    Err(error) if error.code == RadioErrorCode::Authority => {
+                        let mut projection = creation_view_projection(
+                            &runtime.state,
+                            &self.services,
+                            &runtime.mission_control_correlations,
+                            &self.provider_registration_id,
+                            selection,
+                            &request.launcher_correlation,
+                            None,
+                            observed_at,
+                            self.fresh_runtime_controller_capability(),
+                        )?;
+                        projection.notice = Some(
+                            "Choices changed. Review the current selection before creating a task.",
+                        );
+                        projection
+                    }
+                    Err(error) => return Err(error),
+                };
+                if matches!(request.action, SlackNewTaskAction::Refresh { .. }) {
+                    self.schedule_creation_capability_probe();
+                    if self.runtime_controller_probe_in_flight && projection.targets.is_empty() {
+                        projection.notice = Some(
+                            "Checking the registered host. Refresh choices again in a moment.",
+                        );
+                    }
+                }
+                self.router.acknowledge(&request.delivery_id)?;
+                self.router
+                    .shared
+                    .borrow()
+                    .connection
+                    .update_new_task_modal(
+                        view,
+                        &request.launcher_correlation,
+                        &projection.view(),
+                    )?;
+                Ok(())
+            }
+            SlackNewTaskAction::Close { .. } => self.router.acknowledge(&request.delivery_id),
+            SlackNewTaskAction::Submit { .. } | SlackNewTaskAction::Progress { .. } => {
+                unreachable!("mutating creation paths handled before view actions")
+            }
+        }
+    }
+
+    fn handle_creation_progress(
+        &mut self,
+        runtime: &mut HubRuntime,
+        request: &SlackNewTaskRequest,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        let SlackNewTaskAction::Progress {
+            action,
+            conversation_id,
+            provider_thread_id,
+            request_id,
+        } = &request.action
+        else {
+            unreachable!("creation progress action")
+        };
+        let digest = Digest::of_json(&json!({"action": format!("{action:?}"), "correlation": request.launcher_correlation, "channel": conversation_id, "root": provider_thread_id}))
+            .map_err(|_| radio_error(RadioErrorCode::Integrity, false, "creation action is not canonical"))?;
+        // Provider redelivery observes the durable outcome before token expiry.
+        match runtime
+            .state
+            .creation_seen(&self.provider_registration_id, request_id, &digest)
+        {
+            Ok(true) | Err(_) => return self.router.acknowledge(&request.delivery_id),
+            Ok(false) => {}
+        }
+        let Some(job) = runtime
+            .state
+            .creation_for_root(
+                &self.provider_registration_id,
+                conversation_id,
+                provider_thread_id,
+            )
+            .cloned()
+            .filter(|job| {
+                job.principal_id == request.owner_user_id
+                    && runtime.state.creation_authority_current(job)
+            })
+        else {
+            return self.router.acknowledge(&request.delivery_id);
+        };
+        let static_action = match action {
+            MissionControlCreationProgressAction::Retry => {
+                MissionControlStaticAction::RetryCreation
+            }
+            MissionControlCreationProgressAction::Cancel => {
+                MissionControlStaticAction::CancelCreation
+            }
+        };
+        let claims = creation_progress_claims(&job)?;
+        let authenticates = |claims: &[u8]| {
+            runtime
+                .mission_control_correlations
+                .authenticates(
+                    &request.launcher_correlation,
+                    MissionControlCorrelationPurpose::Creation,
+                    static_action,
+                    claims,
+                    observed_at,
+                )
+                .unwrap_or(false)
+        };
+        let pending_cancel = matches!(action, MissionControlCreationProgressAction::Cancel)
+            && job.ready_delivery == Some(HubCreationReadyDelivery::Attempted)
+            && job.presented_revision.as_ref().is_some_and(|revision| {
+                creation_progress_claims_at_revision(&job, revision)
+                    .is_ok_and(|claims| authenticates(&claims))
+            });
+        if !authenticates(&claims) && !pending_cancel {
+            self.router.acknowledge(&request.delivery_id)?;
+            // A current root may replace expired controls; this grants no mutation.
+            return self.present_creation(runtime, &job, observed_at, true);
+        }
+        let key = HostControlId::new(request_id.as_str().to_owned()).map_err(|_| {
+            radio_error(
+                RadioErrorCode::InvalidState,
+                false,
+                "creation action identity is incompatible",
+            )
+        })?;
+        let mut next = runtime.state.clone();
+        let result = match action {
+            MissionControlCreationProgressAction::Retry => {
+                next.request_creation_retry(&job.job_id, key)
+            }
+            MissionControlCreationProgressAction::Cancel => {
+                next.request_creation_cancel(&job.job_id, key)
+            }
+        };
+        if result.is_ok() {
+            next.remember_event(
+                &self.provider_registration_id,
+                conversation_id,
+                request_id.clone(),
+                digest,
+            )?;
+            runtime.commit(next)?;
+            self.lifecycle_retry_after.remove(&job.job_id);
+        }
+        self.router.acknowledge(&request.delivery_id)
+    }
+
+    fn drive_one_creation(
+        &mut self,
+        runtime: &mut HubRuntime,
+        config: &HubConfig,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        let Some(job) = runtime
+            .state
+            .creation_jobs()
+            .find(|job| {
+                job.provider_registration_id == self.provider_registration_id
+                    && runtime.state.creation_authority_current(job)
+                    && self
+                        .lifecycle_retry_after
+                        .get(&job.job_id)
+                        .is_none_or(|retry| retry <= &Instant::now())
+            })
+            .cloned()
+        else {
+            return Ok(());
+        };
+        if !runtime.state.creation_authority_current(&job) {
+            return Ok(());
+        }
+        if job.provider_thread_id.is_none() {
+            let posted = self.router.shared.borrow().connection.post_creation_root(
+                &job.conversation_id,
+                &job.job_id,
+                creation_progress_text(&job),
+                None,
+                None,
+            );
+            match posted {
+                Ok(root) => {
+                    let mut next = runtime.state.clone();
+                    next.record_creation_root(&job.job_id, root)?;
+                    runtime.commit(next)?;
+                }
+                Err(error) => {
+                    self.lifecycle_retry_after
+                        .insert(job.job_id, Instant::now() + live_retry_delay(&error));
+                }
+            }
+            return Ok(());
+        }
+        if matches!(
+            job.progress,
+            HubCreationProgress::Queued
+                | HubCreationProgress::Preparing
+                | HubCreationProgress::CancelPending
+        ) && self.runtime_controller_job_in_flight.is_none()
+            && !self.runtime_controller_probe_in_flight
+            && let Some(request) = job.controller_request()
+        {
+            if job.progress == HubCreationProgress::Queued {
+                let mut next = runtime.state.clone();
+                next.mark_creation_dispatched(&job.job_id)?;
+                runtime.commit(next)?;
+            }
+            match self
+                .runtime_controller
+                .try_send(RuntimeControllerWorkerRequest::Fresh {
+                    job_id: job.job_id.clone(),
+                    request,
+                }) {
+                Ok(()) => self.runtime_controller_job_in_flight = Some(job.job_id.clone()),
+                Err(RuntimeControllerWorkerSendError::Full) => {}
+                Err(RuntimeControllerWorkerSendError::Disconnected) => {
+                    let mut next = runtime.state.clone();
+                    next.record_creation_client_failure(
+                        &job.job_id,
+                        RuntimeControllerClientErrorCode::Unavailable,
+                    )?;
+                    runtime.commit(next)?;
+                }
+            }
+        }
+        if matches!(
+            job.progress,
+            HubCreationProgress::Connecting | HubCreationProgress::Ready
+        ) && runtime.state.creation_target_ready(&job)
+        {
+            let attachment_id = if let Some(id) = &job.provider_attachment_id {
+                id.clone()
+            } else {
+                let root = job.provider_thread_id.clone().expect("known creation root");
+                let environment_id = job
+                    .environment_id
+                    .clone()
+                    .expect("ready creation environment");
+                let environment = runtime
+                    .state
+                    .environment(&environment_id)
+                    .expect("ready route");
+                let candidate = ProviderRouteCandidate {
+                    provider: job.provider.clone(),
+                    conversation_id: job.conversation_id.clone(),
+                    provider_thread_id: root.clone(),
+                    owner_user_id: job.principal_id.clone(),
+                    is_new_root: false,
+                };
+                let id = deterministic_attachment_id(&self.provider_registration_id, &candidate)?;
+                let attachment = HubProviderAttachment {
+                    input_after: None,
+                    provider_attachment_id: id.clone(),
+                    project_id: job.project_id.clone(),
+                    environment_id,
+                    provider_registration_id: self.provider_registration_id.clone(),
+                    conversation_id: job.conversation_id.clone(),
+                    provider_thread_id: root,
+                    principal_id: job.principal_id.clone(),
+                    target: HubAttachmentTarget::Reserved {
+                        environment_route_generation: environment.route_generation,
+                    },
+                };
+                let mut next = runtime.state.clone();
+                next.reserve_creation_attachment(&job.job_id, attachment)?;
+                runtime.commit(next)?;
+                id
+            };
+            let attachment = runtime
+                .state
+                .provider_attachment(&attachment_id)
+                .expect("committed creation reservation");
+            let binding =
+                persisted_attachment_binding_with_readiness(&runtime.state, attachment, true)?;
+            self.ensure_service(runtime, config, binding.clone(), true);
+            let (_, owner) = hub_route_notifications(&runtime.state, &attachment_id)?;
+            if job.progress == HubCreationProgress::Connecting
+                && self.services.get(&attachment_id).is_some_and(|service| {
+                    service.matches_committed_route(&runtime.state, &binding, &owner)
+                        && service.has_current_pending_route(&runtime.state)
+                })
+            {
+                let mut next = runtime.state.clone();
+                next.mark_creation_ready(&job.job_id)?;
+                runtime.commit(next)?;
+            }
+        }
+        if job.progress == HubCreationProgress::Cancelled
+            && job.provider_attachment_id.is_some()
+            && job.ready_delivery != Some(HubCreationReadyDelivery::Attempted)
+            && let Err(error) = self.retire_cancelled_creation_reservation(runtime, config, &job)
+        {
+            self.lifecycle_retry_after.insert(
+                job.job_id.clone(),
+                Instant::now() + live_retry_delay(&error),
+            );
+            return Ok(());
+        }
+        let current = runtime
+            .state
+            .creation_job(&job.job_id)
+            .expect("creation remains until presentation")
+            .clone();
+        self.lifecycle_retry_after.insert(
+            job.job_id.clone(),
+            Instant::now() + APP_HOME_REFRESH_INTERVAL,
+        );
+        self.present_creation(runtime, &current, observed_at, false)?;
+        Ok(())
+    }
+
+    fn retire_cancelled_creation_reservation(
+        &mut self,
+        runtime: &mut HubRuntime,
+        config: &HubConfig,
+        job: &HubCreationJob,
+    ) -> Result<(), RadioError> {
+        let Some(attachment_id) = &job.provider_attachment_id else {
+            return Ok(());
+        };
+        // Validate the exact reservation before touching only its local empty
+        // Radio state. The creation remains durable until cleanup and commit.
+        let mut next = runtime.state.clone();
+        next.release_cancelled_creation_attachment(&job.job_id)?;
+        let attachment = runtime
+            .state
+            .provider_attachment(attachment_id)
+            .expect("validated cancelled reservation");
+        let binding =
+            persisted_attachment_binding_with_readiness(&runtime.state, attachment, false)?;
+        let unused = |core: &RadioCore| {
+            core.binding()
+                .same_route_across_runtime_replacement(&binding)
+                && core.is_unused_reservation()
+        };
+        if self
+            .services
+            .get(attachment_id)
+            .is_some_and(|service| !unused(service.service.controller().core()))
+        {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "cancelled reservation contains task work",
+            ));
+        }
+        let controller_root = config
+            .state_root
+            .join("controllers")
+            .join(attachment_id.as_str());
+        if RadioStateStore::open(controller_root.join("state"))?
+            .read()?
+            .as_ref()
+            .is_some_and(|core| !unused(core))
+        {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "cancelled reservation contains retained task work",
+            ));
+        }
+        self.services.remove(attachment_id);
+        remove_safe_directory(&controller_root).map_err(|_| {
+            radio_error(
+                RadioErrorCode::Storage,
+                true,
+                "cancelled blank reservation cleanup is pending",
+            )
+        })?;
+        HubContentKeyStore::open(&config.secrets_root, attachment_id)?.delete()?;
+        runtime.commit(next)?;
+        self.retry_after.remove(attachment_id);
+        self.retry_started_at.remove(attachment_id);
+        Ok(())
+    }
+
+    fn present_creation(
+        &mut self,
+        runtime: &mut HubRuntime,
+        job: &HubCreationJob,
+        observed_at: &RadioTimestamp,
+        force: bool,
+    ) -> Result<(), RadioError> {
+        let Some(root) = &job.provider_thread_id else {
+            return Ok(());
+        };
+        let ready = creation_session_ready(&runtime.state, &self.services, job);
+        if job.ready_delivery == Some(HubCreationReadyDelivery::Attempted) {
+            return self.reconcile_creation_ready(runtime, job, observed_at);
+        }
+        if job.progress == HubCreationProgress::Ready {
+            if job.ready_delivery == Some(HubCreationReadyDelivery::Confirmed) {
+                if ready {
+                    self.complete_creation_ready(runtime, job, None, observed_at)?;
+                }
+                return Ok(());
+            }
+            if ready
+                && matches!(
+                    job.ready_delivery,
+                    None | Some(HubCreationReadyDelivery::Rejected { retryable: true })
+                )
+            {
+                let mut next = runtime.state.clone();
+                next.begin_creation_ready_delivery(&job.job_id)?;
+                runtime.commit(next)?;
+                let marker = creation_ready_marker(job)?;
+                let result = self
+                    .router
+                    .shared
+                    .borrow()
+                    .connection
+                    .update_creation_ready_root(&job.conversation_id, root, &marker);
+                match result {
+                    Ok(SlackCreationReadyUpdate::Submitted) => {
+                        return self.reconcile_creation_ready(runtime, job, observed_at);
+                    }
+                    Ok(SlackCreationReadyUpdate::Rejected { retryable }) => {
+                        let mut next = runtime.state.clone();
+                        next.reject_creation_ready_delivery(&job.job_id, retryable)?;
+                        runtime.commit(next)?;
+                    }
+                    Err(error) => {
+                        self.lifecycle_retry_after.insert(
+                            job.job_id.clone(),
+                            Instant::now() + live_retry_delay(&error),
+                        );
+                    }
+                }
+                return Ok(());
+            }
+        }
+        let connection_unavailable = (job.progress == HubCreationProgress::Ready && !ready)
+            || (job.progress == HubCreationProgress::Connecting
+                && (job.environment_id.as_ref().is_some_and(|id| {
+                    runtime.state.environment(id).is_some() && !runtime.state.environment_ready(id)
+                }) || job.provider_attachment_id.as_ref().is_some_and(|id| {
+                    !self.services.contains_key(id) && self.retry_after.contains_key(id)
+                })));
+        let revision = if connection_unavailable {
+            Digest::of_json(
+                &json!({"progress":job.presentation_revision()?, "session":"unavailable"}),
+            )
+            .map_err(|_| {
+                radio_error(
+                    RadioErrorCode::Integrity,
+                    false,
+                    "creation connection progress is not canonical",
+                )
+            })?
+        } else {
+            job.presentation_revision()?
+        };
+        if !force && job.presented_revision.as_ref() == Some(&revision) {
+            return Ok(());
+        }
+        let claims = creation_progress_claims(job)?;
+        let issue = |action| {
+            runtime.mission_control_correlations.issue(
+                MissionControlCorrelationPurpose::Creation,
+                action,
+                &claims,
+                observed_at,
+            )
+        };
+        let retry = job
+            .can_retry()
+            .then(|| issue(MissionControlStaticAction::RetryCreation))
+            .transpose()?;
+        let cancel = job
+            .can_cancel()
+            .then(|| issue(MissionControlStaticAction::CancelCreation))
+            .transpose()?;
+        let text = if connection_unavailable {
+            "The environment session is unavailable. No task message was sent. Restore the environment connection and wait for Ready before sending your first message."
+        } else {
+            creation_progress_text(job)
+        };
+        let result = self.router.shared.borrow().connection.update_creation_root(
+            &job.conversation_id,
+            root,
+            text,
+            retry.as_ref(),
+            cancel.as_ref(),
+        );
+        match result {
+            Ok(()) => {
+                let mut next = runtime.state.clone();
+                next.record_creation_presentation(&job.job_id, revision)?;
+                if job.progress == HubCreationProgress::Cancelled
+                    && job.provider_attachment_id.is_none()
+                {
+                    next.settle_creation(&job.job_id)?;
+                }
+                runtime.commit(next)?;
+            }
+            Err(error) => {
+                self.lifecycle_retry_after.insert(
+                    job.job_id.clone(),
+                    Instant::now() + live_retry_delay(&error),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn reconcile_creation_ready(
+        &mut self,
+        runtime: &mut HubRuntime,
+        job: &HubCreationJob,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        let marker = creation_ready_marker(job)?;
+        let result = self
+            .router
+            .shared
+            .borrow()
+            .connection
+            .read_creation_ready_edit(
+                &job.conversation_id,
+                job.provider_thread_id
+                    .as_ref()
+                    .expect("attempted Ready has a root"),
+                &job.provider.application_id,
+                &marker,
+            );
+        match result {
+            Ok(cutoff) => self.complete_creation_ready(runtime, job, Some(cutoff), observed_at),
+            Err(error) => {
+                self.lifecycle_retry_after.insert(
+                    job.job_id.clone(),
+                    Instant::now() + live_retry_delay(&error),
+                );
+                Ok(())
+            }
+        }
+    }
+
+    fn complete_creation_ready(
+        &mut self,
+        runtime: &mut HubRuntime,
+        job: &HubCreationJob,
+        cutoff: Option<RadioTimestamp>,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        let handoff = job.progress == HubCreationProgress::Ready
+            && creation_session_ready(&runtime.state, &self.services, job);
+        let mut next = runtime.state.clone();
+        if let Some(cutoff) = cutoff {
+            next.confirm_creation_ready_delivery(&job.job_id, cutoff)?;
+        }
+        if handoff {
+            let revision = next
+                .creation_job(&job.job_id)
+                .expect("confirmed creation")
+                .presentation_revision()?;
+            next.record_creation_presentation(&job.job_id, revision)?;
+            next.settle_creation(&job.job_id)?;
+        }
+        runtime.commit(next)?;
+        if handoff {
+            let attachment = job
+                .provider_attachment_id
+                .as_ref()
+                .expect("Ready reservation");
+            if let Some(service) = self.services.get_mut(attachment)
+                && let Err(error) = service.recover_with_store(
+                    &mut runtime.state,
+                    &runtime.store,
+                    observed_at.clone(),
+                )
+            {
+                self.services.remove(attachment);
+                self.retry_after.insert(
+                    attachment.clone(),
+                    Instant::now() + live_retry_delay(&error),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn schedule_creation_capability_probe(&mut self) {
+        if self.runtime_controller_probe_in_flight
+            || self.runtime_controller_job_in_flight.is_some()
+            || Instant::now() < self.next_runtime_controller_health_check
+        {
+            return;
+        }
+        self.next_runtime_controller_health_check = Instant::now() + APP_HOME_REFRESH_INTERVAL;
+        if self
+            .runtime_controller
+            .try_send(RuntimeControllerWorkerRequest::Capabilities)
+            .is_ok()
+        {
+            self.runtime_controller_probe_in_flight = true;
+        }
+    }
+
     fn change_notification_policy(
         &mut self,
         runtime: &mut HubRuntime,
@@ -4526,8 +5562,7 @@ impl HubLiveSlack {
                 self.mission_control_view = MissionControlViewState::Project {
                     project_id,
                     environment_after: None,
-                    agent_after: None,
-                    agent_order_revision: None,
+                    task_after: None,
                 };
                 "Notification preference saved. Pending requests remain in Needs you."
             }
@@ -4581,7 +5616,7 @@ impl HubLiveSlack {
             &request.owner_user_id,
             &self.mission_control_view,
             observed_at,
-            &self.conversation_link.links(),
+            &self.conversation_link,
         )?;
         if let Some(blocks) = view
             .get_mut("blocks")
@@ -4603,6 +5638,7 @@ impl HubLiveSlack {
                     &self.mission_control_view,
                     observed_at,
                     &self.conversation_link.links(),
+                    &self.conversation_link.blank_links(),
                 )?)
             }
             Err(error) => {
@@ -4666,6 +5702,39 @@ impl HubLiveSlack {
     ) -> Result<(), RadioError> {
         loop {
             match self.runtime_controller.results.try_recv() {
+                Ok(RuntimeControllerWorkerResult::Fresh {
+                    job_id,
+                    request,
+                    result,
+                }) => {
+                    if self.runtime_controller_job_in_flight.as_ref() != Some(&job_id) {
+                        return Err(radio_error(
+                            RadioErrorCode::Conflict,
+                            false,
+                            "Runtime Controller returned a crossed creation result",
+                        ));
+                    }
+                    self.runtime_controller_job_in_flight = None;
+                    // A committed Retry or Cancel may supersede an in-flight poll.
+                    if runtime
+                        .state
+                        .creation_job(&job_id)
+                        .and_then(HubCreationJob::controller_request)
+                        .as_ref()
+                        != Some(&request)
+                    {
+                        continue;
+                    }
+                    let mut next = runtime.state.clone();
+                    match *result {
+                        Ok(receipt) => next.record_creation_result(&job_id, &request, receipt)?,
+                        Err(error) => next.record_creation_client_failure(&job_id, error.code)?,
+                    }
+                    runtime.commit(next)?;
+                    self.lifecycle_retry_after
+                        .insert(job_id, Instant::now() + APP_HOME_REFRESH_INTERVAL);
+                    self.runtime_controller_capability = None;
+                }
                 Ok(RuntimeControllerWorkerResult::Capabilities(result)) => {
                     self.runtime_controller_probe_in_flight = false;
                     self.next_runtime_controller_health_check =
@@ -4718,6 +5787,15 @@ impl HubLiveSlack {
                     self.runtime_controller_capability = None;
                     self.runtime_controller_probe_in_flight = false;
                     if let Some(job_id) = self.runtime_controller_job_in_flight.take() {
+                        if runtime.state.creation_job(&job_id).is_some() {
+                            let mut next = runtime.state.clone();
+                            next.record_creation_client_failure(
+                                &job_id,
+                                RuntimeControllerClientErrorCode::OutcomeUnknown,
+                            )?;
+                            runtime.commit(next)?;
+                            return Ok(());
+                        }
                         let job = runtime.state.lifecycle_job(&job_id).cloned().ok_or_else(|| {
                             radio_error(
                                 RadioErrorCode::Binding,
@@ -4752,6 +5830,25 @@ impl HubLiveSlack {
             &self.mission_control_view,
         )?;
         self.conversation_link.retain(&attachments);
+        let creations =
+            visible_mission_control_blank_tasks(snapshot, &self.mission_control_view.intent())?
+                .into_iter()
+                .filter_map(|(_, blank)| runtime.state.creation_job(&blank.destination_id))
+                .filter(|job| {
+                    runtime.state.creation_authority_current(job)
+                        && job.provider_thread_id.is_some()
+                })
+                .collect::<Vec<_>>();
+        self.conversation_link
+            .creations
+            .retain(|(id, project, channel, root, _)| {
+                creations.iter().any(|job| {
+                    &job.job_id == id
+                        && &job.project_id == project
+                        && &job.conversation_id == channel
+                        && job.provider_thread_id.as_ref() == Some(root)
+                })
+            });
         if resolve {
             // Every lookup shares the remaining five-second budget, including
             // its HTTP response body. A slow provider cannot delay the page by
@@ -4766,6 +5863,47 @@ impl HubLiveSlack {
                 self.conversation_link.resolve(attachment, now, |target| {
                     self.router.thread_permalink(target, remaining)
                 });
+            }
+            for job in creations {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero()
+                    || self
+                        .conversation_link
+                        .retry_after
+                        .is_some_and(|retry| retry > Instant::now())
+                {
+                    break;
+                }
+                if self
+                    .conversation_link
+                    .creations
+                    .iter()
+                    .any(|(id, _, _, _, _)| id == &job.job_id)
+                {
+                    continue;
+                }
+                let root = job
+                    .provider_thread_id
+                    .as_ref()
+                    .expect("known creation root");
+                match self.router.shared.borrow().connection.thread_permalink(
+                    &job.conversation_id,
+                    root,
+                    remaining,
+                ) {
+                    Ok(url) => self.conversation_link.creations.push((
+                        job.job_id.clone(),
+                        job.project_id.clone(),
+                        job.conversation_id.clone(),
+                        root.clone(),
+                        url,
+                    )),
+                    Err(error) if error.retryable => {
+                        self.conversation_link.retry_after =
+                            Some(Instant::now() + live_retry_delay(&error))
+                    }
+                    Err(_) => {}
+                }
             }
         }
         Ok(())
@@ -4818,6 +5956,7 @@ impl HubLiveSlack {
             &self.mission_control_view,
             observed_at,
             &self.conversation_link.links(),
+            &self.conversation_link.blank_links(),
         )?;
         if self.last_app_home_revision.as_ref() == Some(&revision) {
             return Ok(());
@@ -4829,7 +5968,7 @@ impl HubLiveSlack {
             &owner_user_id,
             &self.mission_control_view,
             observed_at,
-            &self.conversation_link.links(),
+            &self.conversation_link,
         ) {
             Ok(view) => view,
             Err(error)
@@ -4846,6 +5985,7 @@ impl HubLiveSlack {
                     &self.mission_control_view,
                     observed_at,
                     &self.conversation_link.links(),
+                    &self.conversation_link.blank_links(),
                 )?;
                 render_current_mission_control_view(
                     &snapshot,
@@ -4854,7 +5994,7 @@ impl HubLiveSlack {
                     &owner_user_id,
                     &self.mission_control_view,
                     observed_at,
-                    &self.conversation_link.links(),
+                    &self.conversation_link,
                 )?
             }
             Err(error) => return Err(error),
@@ -5070,6 +6210,7 @@ impl HubLiveSlack {
                 )
             })?;
         let fork_attachment = HubProviderAttachment {
+            input_after: None,
             provider_attachment_id: deterministic_attachment_id(
                 &source_attachment.provider_registration_id,
                 &candidate,
@@ -5783,8 +6924,9 @@ impl HubLiveSlack {
             .retain(|attachment_id, _| eligible_ids.contains(attachment_id));
         self.retry_started_at
             .retain(|attachment_id, _| eligible_ids.contains(attachment_id));
-        self.lifecycle_retry_after
-            .retain(|job_id, _| state.lifecycle_job(job_id).is_some());
+        self.lifecycle_retry_after.retain(|job_id, _| {
+            state.lifecycle_job(job_id).is_some() || state.creation_job(job_id).is_some()
+        });
         self.runtime_controller_capability = None;
         self.next_runtime_controller_health_check = Instant::now();
     }
@@ -5798,6 +6940,19 @@ impl HubLiveSlack {
                     &attachment.environment_id,
                 );
             (attachment.provider_registration_id == self.provider_registration_id
+                && runtime
+                    .state
+                    .creation_for_root(
+                        &attachment.provider_registration_id,
+                        &attachment.conversation_id,
+                        &attachment.provider_thread_id,
+                    )
+                    .is_none_or(|job| {
+                        matches!(
+                            job.progress,
+                            HubCreationProgress::Connecting | HubCreationProgress::Ready
+                        )
+                    })
                 && (ready || drains_fenced_work)
                 && !self
                     .services
@@ -6156,6 +7311,7 @@ fn new_hub_lifecycle_job(
     }
     Ok(HubLifecycleJob {
         job_id: delivery.job_id.clone(),
+        controller_contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
         project_id: project.project_id.clone(),
         provider_thread_id: delivery.provider_thread_id.clone(),
         content_digest: delivery.content_digest.clone(),
@@ -6477,6 +7633,794 @@ fn mission_control_principal_matches(
                         registration.application_id.clone(),
                     )
         })
+}
+
+#[cfg(unix)]
+fn creation_session_ready(
+    state: &HubState,
+    services: &BTreeMap<RadioId, HubRadioService>,
+    job: &HubCreationJob,
+) -> bool {
+    state.creation_target_ready(job)
+        && job
+            .provider_attachment_id
+            .as_ref()
+            .and_then(|id| state.provider_attachment(id))
+            .is_some_and(|attachment| {
+                persisted_attachment_binding(state, attachment).is_ok_and(|binding| {
+                    services
+                        .get(&attachment.provider_attachment_id)
+                        .is_some_and(|service| {
+                            service.matches_committed_route(state, &binding, &job.principal_id)
+                                && service.has_current_pending_route(state)
+                        })
+                })
+            })
+}
+
+#[cfg(unix)]
+fn creation_owns_attachment(state: &HubState, attachment_id: &RadioId) -> bool {
+    state
+        .creation_jobs()
+        .any(|job| job.provider_attachment_id.as_ref() == Some(attachment_id))
+}
+
+#[cfg(unix)]
+fn creation_ready_marker(job: &HubCreationJob) -> Result<String, RadioError> {
+    Digest::of_json(&json!({"job": job.job_id, "digest": job.content_digest,
+        "provider": job.provider, "channel": job.conversation_id, "root": job.provider_thread_id}))
+    .map(|digest| format!("spacesuit-ready-{}", digest.as_str()))
+    .map_err(|_| {
+        radio_error(
+            RadioErrorCode::Integrity,
+            false,
+            "Ready edit identity is invalid",
+        )
+    })
+}
+
+#[cfg(unix)]
+fn creation_progress_text(job: &HubCreationJob) -> &'static str {
+    if job.ready_delivery == Some(HubCreationReadyDelivery::Attempted) {
+        return if matches!(
+            job.progress,
+            HubCreationProgress::CancelPending | HubCreationProgress::Cancelled
+        ) {
+            "Cancellation is waiting for Slack to confirm the Ready update. No task has started."
+        } else {
+            "Ready publication is unconfirmed. Input is pending while the Slack update is checked."
+        };
+    }
+    if matches!(
+        job.ready_delivery,
+        Some(HubCreationReadyDelivery::Rejected { .. })
+    ) && job.progress == HubCreationProgress::Ready
+    {
+        return "Slack could not publish Ready. Task input is closed. Check the Slack connection or cancel this creation.";
+    }
+    if job.progress == HubCreationProgress::Failed && job.cancel_key.is_some() {
+        return "Cancellation could not be confirmed. No task message was sent. Check this creation on the registered host before taking further action; any existing environment is retained.";
+    }
+    if job.progress == HubCreationProgress::Failed
+        && matches!(job.receipt.as_deref(), Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) if receipt.outcome == spacesuit_core::runtime_control::FreshOutcome::Failed && receipt.operation_id.is_none())
+        && job.client_failure.is_none()
+    {
+        return "The host did not admit this creation. Check the registered setup and available capacity, then open New task to submit a new request. No environment or task message was created by this request.";
+    }
+    match job.progress {
+        HubCreationProgress::Queued => {
+            "Starting — waiting to prepare the selected environment. Wait for Ready, then reply here with your first message. Early messages are not saved or sent."
+        }
+        HubCreationProgress::Admitted | HubCreationProgress::Preparing => {
+            "Starting — preparing the environment. Wait for Ready, then reply here with your first message. Early messages are not saved or sent."
+        }
+        HubCreationProgress::Connecting => {
+            "Starting — connecting the environment session. Wait for Ready, then reply here with your first message. Early messages are not saved or sent."
+        }
+        HubCreationProgress::Ready => SLACK_CREATION_READY_TEXT,
+        HubCreationProgress::Failed => {
+            "Creation failed. No task message was sent. Review the current host and environment state, then use Retry when available or Cancel."
+        }
+        HubCreationProgress::Uncertain => {
+            "Creation outcome is uncertain. No task message was sent. Retry reconciles this same creation before any further attempt; Cancel may also require host reconciliation."
+        }
+        HubCreationProgress::CancelPending => {
+            "Cancelling — waiting for the host to reconcile this creation. A retained environment may remain; cancellation does not delete it. No task message was sent."
+        }
+        HubCreationProgress::Cancelled => {
+            "Creation cancelled. No task message was sent. Any environment already created is retained; cancellation does not delete it."
+        }
+    }
+}
+
+#[cfg(unix)]
+fn creation_progress_claims(job: &HubCreationJob) -> Result<Vec<u8>, RadioError> {
+    creation_progress_claims_at_revision(job, &job.presentation_revision()?)
+}
+
+#[cfg(unix)]
+fn creation_progress_claims_at_revision(
+    job: &HubCreationJob,
+    revision: &Digest,
+) -> Result<Vec<u8>, RadioError> {
+    serde_json::to_vec(&json!({"kind":"spacesuit-creation-progress-v1", "job":job.job_id, "provider":job.provider,
+        "providerRegistration":job.provider_registration_id, "owner":job.principal_id, "project":job.project_id,
+        "projectRegistration":job.project_channel_registration_id, "channel":job.conversation_id,
+        "root":job.provider_thread_id, "revision":revision}))
+        .map_err(|_| radio_error(RadioErrorCode::Integrity, false, "creation progress is not canonical"))
+}
+
+#[cfg(unix)]
+fn creation_launcher_claims(
+    provider: &RadioId,
+    owner: &RadioId,
+    project: Option<&RadioId>,
+) -> Result<Vec<u8>, RadioError> {
+    serde_json::to_vec(&json!({"provider": provider, "owner": owner, "project": project})).map_err(
+        |_| {
+            radio_error(
+                RadioErrorCode::Integrity,
+                false,
+                "creation launcher cannot be encoded",
+            )
+        },
+    )
+}
+
+#[cfg(unix)]
+fn creation_launcher_authenticates(
+    key: &MissionControlCorrelationKey,
+    provider: &RadioId,
+    request: &SlackNewTaskRequest,
+    project: Option<&RadioId>,
+    observed_at: &RadioTimestamp,
+) -> Result<bool, RadioError> {
+    Ok(key
+        .authenticates(
+            &request.launcher_correlation,
+            MissionControlCorrelationPurpose::Creation,
+            MissionControlStaticAction::OpenCreation,
+            &creation_launcher_claims(provider, &request.owner_user_id, project)?,
+            observed_at,
+        )
+        .unwrap_or(false))
+}
+
+#[cfg(unix)]
+fn creation_job_identity(
+    provider: &ProviderIdentity,
+    owner: &RadioId,
+    native_view_id: &RadioId,
+) -> Result<RadioId, RadioError> {
+    let digest = Digest::of_json(&json!({"kind": "spacesuit-new-task/v1", "provider": provider, "owner": owner, "nativeSubmission": native_view_id}))
+        .map_err(|_| radio_error(RadioErrorCode::Integrity, false, "creation identity cannot be canonicalized"))?;
+    RadioId::new(format!("creation-{}", &digest.as_str()[7..]))
+}
+
+#[cfg(unix)]
+fn creation_selection_digest(
+    request: &SlackNewTaskRequest,
+    selection: &MissionControlCreationSelection,
+) -> Result<Digest, RadioError> {
+    Digest::of_json(&json!({"launcher": request.launcher_correlation, "selection": selection}))
+        .map_err(|_| {
+            radio_error(
+                RadioErrorCode::Integrity,
+                false,
+                "creation selection cannot be canonicalized",
+            )
+        })
+}
+
+#[cfg(unix)]
+fn creation_project_claims(
+    registration: &HubProviderRegistration,
+    project: &HubProjectRoute,
+) -> Result<Vec<u8>, RadioError> {
+    serde_json::to_vec(&json!({
+        "provider": registration.provider_registration_id, "installation": registration.installation_id,
+        "tenant": registration.tenant_id, "application": registration.application_id,
+        "owner": registration.owner_user_id, "project": project.project_id,
+        "registration": project.project_channel_registration_id, "channel": project.conversation_id,
+    })).map_err(|_| radio_error(RadioErrorCode::Integrity, false, "creation project cannot be encoded"))
+}
+
+#[cfg(unix)]
+#[derive(Clone, Serialize)]
+enum SelectedCreationTarget {
+    Reuse(HubEnvironmentRoute),
+    Fresh {
+        runtime_id: HostControlId,
+        host_id: HostControlId,
+        host_generation: u64,
+        template: FreshTemplateCapability,
+    },
+}
+
+#[cfg(unix)]
+impl SelectedCreationTarget {
+    fn claims(
+        &self,
+        registration: &HubProviderRegistration,
+        project: &HubProjectRoute,
+    ) -> Result<Vec<u8>, RadioError> {
+        serde_json::to_vec(
+            &json!({"project": creation_project_claims(registration, project)?, "target": self}),
+        )
+        .map_err(|_| {
+            radio_error(
+                RadioErrorCode::Integrity,
+                false,
+                "creation target cannot be encoded",
+            )
+        })
+    }
+
+    fn admit(
+        &self,
+        key: HostControlId,
+        source: &MissionControlCreationSourceInput,
+    ) -> Result<HubCreationTarget, RadioError> {
+        Ok(match self {
+            Self::Reuse(environment) => HubCreationTarget::Reuse {
+                environment_id: environment.environment_id.clone(),
+                route_revision: HubState::creation_route_revision(environment)?,
+            },
+            Self::Fresh {
+                runtime_id,
+                host_id,
+                host_generation,
+                template,
+            } => HubCreationTarget::Fresh {
+                request: Box::new(CreateFreshRequest {
+                    contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                    operation: CreateFreshOperation::CreateFreshEnvironment,
+                    runtime_id: runtime_id.clone(),
+                    host_id: host_id.clone(),
+                    host_generation: *host_generation,
+                    project_id: template.project_id.clone(),
+                    template_id: template.template_id.clone(),
+                    template_revision: template.template_revision.clone(),
+                    idempotency_key: key,
+                    source_ref: creation_source_ref(source)?,
+                }),
+            },
+        })
+    }
+}
+
+#[cfg(unix)]
+fn creation_source_ref(
+    source: &MissionControlCreationSourceInput,
+) -> Result<Option<WorkspaceRef>, RadioError> {
+    let (kind, value) = match source {
+        MissionControlCreationSourceInput::Configured => return Ok(None),
+        MissionControlCreationSourceInput::Branch(value) => (WorkspaceRefKind::Branch, value),
+        MissionControlCreationSourceInput::PullRequest(value) => {
+            (WorkspaceRefKind::PullRequest, value)
+        }
+    };
+    WorkspaceRef::new(kind, value.clone())
+        .map(Some)
+        .map_err(|_| {
+            radio_error(
+                RadioErrorCode::Malformed,
+                false,
+                "Enter a valid branch name or pull request number.",
+            )
+        })
+}
+
+#[cfg(unix)]
+struct CreationProjection {
+    selection: MissionControlCreationSelection,
+    project: Option<HubProjectRoute>,
+    target: Option<SelectedCreationTarget>,
+    projects: Vec<MissionControlCreationChoice>,
+    targets: Vec<MissionControlCreationChoice>,
+    previous: Option<RadioId>,
+    next: Option<RadioId>,
+    page_label: String,
+    shared_tasks: Vec<MissionControlCreationExistingTask>,
+    shared_previous: Option<RadioId>,
+    shared_next: Option<RadioId>,
+    shared_page_label: String,
+    configured_source: Option<String>,
+    notice: Option<&'static str>,
+}
+
+#[cfg(unix)]
+impl CreationProjection {
+    fn view(&self) -> MissionControlCreationView<'_> {
+        MissionControlCreationView {
+            selection: &self.selection,
+            projects: MissionControlCreationPage {
+                choices: &self.projects,
+                previous: None,
+                next: None,
+                label: "",
+            },
+            targets: MissionControlCreationPage {
+                choices: &self.targets,
+                previous: self.previous.as_ref(),
+                next: self.next.as_ref(),
+                label: &self.page_label,
+            },
+            shared_tasks: matches!(self.target, Some(SelectedCreationTarget::Reuse(_))).then_some(
+                MissionControlCreationTaskPage {
+                    tasks: &self.shared_tasks,
+                    previous: self.shared_previous.as_ref(),
+                    next: self.shared_next.as_ref(),
+                    label: &self.shared_page_label,
+                },
+            ),
+            configured_source: self.configured_source.as_deref(),
+            notice: self.notice,
+            can_submit: self.project.is_some() && self.target.is_some(),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn creation_targets(
+    state: &HubState,
+    project: &HubProjectRoute,
+    mode: MissionControlCreationMode,
+    capability: Option<&RuntimeControllerCapabilitySnapshot>,
+) -> Vec<SelectedCreationTarget> {
+    match mode {
+        MissionControlCreationMode::Reuse => state
+            .environment_routes()
+            .filter(|environment| {
+                environment.project_id == project.project_id
+                    && state.environment_ready(&environment.environment_id)
+            })
+            .cloned()
+            .map(SelectedCreationTarget::Reuse)
+            .collect(),
+        MissionControlCreationMode::Fresh => capability
+            .and_then(|capability| {
+                capability
+                    .fresh_host
+                    .as_ref()
+                    .filter(|host| host.available)
+                    .map(|host| (capability, host))
+            })
+            .map(|(capability, host)| {
+                host.templates
+                    .iter()
+                    .filter(|template| template.project_id.as_str() == project.project_id.as_str())
+                    .cloned()
+                    .map(|template| SelectedCreationTarget::Fresh {
+                        runtime_id: capability.runtime_id.clone(),
+                        host_id: host.host_id.clone(),
+                        host_generation: host.host_generation,
+                        template,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+#[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
+fn creation_projection(
+    state: &HubState,
+    key: &MissionControlCorrelationKey,
+    provider_id: &RadioId,
+    selection: &MissionControlCreationSelection,
+    launcher: &RadioId,
+    page_token: Option<&RadioId>,
+    observed_at: &RadioTimestamp,
+    capability: Option<&RuntimeControllerCapabilitySnapshot>,
+) -> Result<CreationProjection, RadioError> {
+    let registration = state.provider(provider_id).ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Creation provider is unavailable.",
+        )
+    })?;
+    let issued_at = mission_control_correlation_issued_at(launcher)?;
+    let mut selected_project = None;
+    let mut projects = Vec::new();
+    for project in state.project_routes().filter(|project| {
+        &project.provider_registration_id == provider_id
+            && project
+                .authorized_principals
+                .contains(&registration.owner_user_id)
+    }) {
+        let claims = creation_project_claims(registration, project)?;
+        let selected = selection.project.as_ref().is_some_and(|token| {
+            key.authenticates(
+                token,
+                MissionControlCorrelationPurpose::Creation,
+                MissionControlStaticAction::SelectCreationProject,
+                &claims,
+                observed_at,
+            )
+            .unwrap_or(false)
+        });
+        if selected {
+            selected_project = Some(project.clone());
+        }
+        projects.push(MissionControlCreationChoice {
+            label: project
+                .display_name
+                .as_deref()
+                .unwrap_or(project.project_id.as_str())
+                .chars()
+                .take(75)
+                .collect(),
+            value: key.issue(
+                MissionControlCorrelationPurpose::Creation,
+                MissionControlStaticAction::SelectCreationProject,
+                &claims,
+                &issued_at,
+            )?,
+            selected,
+            description: None,
+        });
+    }
+    let mut normalized = selection.clone();
+    normalized.project = projects
+        .iter()
+        .find(|choice| choice.selected)
+        .map(|choice| choice.value.clone());
+    normalized.target = None;
+    if normalized.mode == MissionControlCreationMode::Reuse {
+        normalized.source = MissionControlCreationSourceInput::Configured;
+    }
+    let mut projection = CreationProjection {
+        selection: normalized,
+        project: selected_project,
+        target: None,
+        projects,
+        targets: Vec::new(),
+        previous: None,
+        next: None,
+        page_label: String::new(),
+        shared_tasks: Vec::new(),
+        shared_previous: None,
+        shared_next: None,
+        shared_page_label: String::new(),
+        configured_source: None,
+        notice: None,
+    };
+    let Some(project) = projection.project.as_ref() else {
+        projection.notice = Some("Choose a project to create a task.");
+        return Ok(projection);
+    };
+    let targets = creation_targets(state, project, selection.mode, capability);
+    let catalog = serde_json::to_value(&targets).map_err(|_| {
+        radio_error(
+            RadioErrorCode::Integrity,
+            false,
+            "creation choices cannot be encoded",
+        )
+    })?;
+    let revision = Digest::of_json(&catalog).map_err(|_| {
+        radio_error(
+            RadioErrorCode::Integrity,
+            false,
+            "creation choices cannot be canonicalized",
+        )
+    })?;
+    let page_claims = |page: usize| {
+        serde_json::to_vec(&json!({
+            "kind": "targets",
+            "project": creation_project_claims(registration, project)?, "mode": selection.mode,
+            "source": projection.selection.source, "revision": revision, "page": page,
+        }))
+        .map_err(|_| {
+            radio_error(
+                RadioErrorCode::Integrity,
+                false,
+                "creation page cannot be encoded",
+            )
+        })
+    };
+    let page_count = targets.len().div_ceil(8).max(1);
+    let mut selected_target_index = None;
+    for (index, target) in targets.iter().enumerate() {
+        if selection.target.as_ref().is_some_and(|token| {
+            key.authenticates(
+                token,
+                MissionControlCorrelationPurpose::Creation,
+                MissionControlStaticAction::SelectCreationTarget,
+                &target.claims(registration, project).unwrap_or_default(),
+                observed_at,
+            )
+            .unwrap_or(false)
+        }) {
+            selected_target_index = Some(index);
+        }
+    }
+    let page = if let Some(token) = page_token {
+        let mut selected = None;
+        for page in 0..page_count {
+            if key.authenticates(
+                token,
+                MissionControlCorrelationPurpose::Creation,
+                MissionControlStaticAction::PageCreation,
+                &page_claims(page)?,
+                observed_at,
+            )? {
+                selected = Some(page);
+            }
+        }
+        selected.ok_or_else(|| {
+            radio_error(
+                RadioErrorCode::Authority,
+                false,
+                "Creation choices changed. Refresh the form.",
+            )
+        })?
+    } else {
+        selected_target_index.unwrap_or(0) / 8
+    };
+    if page > 0 {
+        projection.previous = Some(key.issue(
+            MissionControlCorrelationPurpose::Creation,
+            MissionControlStaticAction::PageCreation,
+            &page_claims(page - 1)?,
+            &issued_at,
+        )?);
+    }
+    if page + 1 < page_count {
+        projection.next = Some(key.issue(
+            MissionControlCorrelationPurpose::Creation,
+            MissionControlStaticAction::PageCreation,
+            &page_claims(page + 1)?,
+            &issued_at,
+        )?);
+    }
+    let start = page * 8;
+    for (index, target) in targets.iter().enumerate().skip(start).take(8) {
+        let selected = selected_target_index == Some(index);
+        let (label, description) = match target {
+            SelectedCreationTarget::Reuse(environment) => (
+                environment
+                    .environment_id
+                    .as_str()
+                    .chars()
+                    .take(75)
+                    .collect(),
+                Some("Shares files with existing tasks".to_owned()),
+            ),
+            SelectedCreationTarget::Fresh {
+                host_id, template, ..
+            } => (
+                format!("{} · {}", host_id.as_str(), template.template_id.as_str())
+                    .chars()
+                    .take(75)
+                    .collect(),
+                Some("Independent workspace and Codex history".to_owned()),
+            ),
+        };
+        let value = key.issue(
+            MissionControlCorrelationPurpose::Creation,
+            MissionControlStaticAction::SelectCreationTarget,
+            &target.claims(registration, project)?,
+            &issued_at,
+        )?;
+        if selected {
+            projection.target = Some(target.clone());
+            projection.selection.target = Some(value.clone());
+            if let SelectedCreationTarget::Fresh { template, .. } = target {
+                projection.configured_source = template.configured_ref.as_ref().map(|source| {
+                    format!("{:?}: {}", source.kind(), source.value())
+                        .chars()
+                        .take(256)
+                        .collect()
+                });
+            }
+        }
+        projection.targets.push(MissionControlCreationChoice {
+            label,
+            value,
+            description,
+            selected,
+        });
+    }
+    if targets.is_empty() {
+        projection.notice = Some(match selection.mode {
+            MissionControlCreationMode::Fresh => {
+                "Fresh is unavailable. Start the registered host worker, then refresh this form. You can also explicitly choose Reuse."
+            }
+            MissionControlCreationMode::Reuse => "This project has no ready environment to reuse.",
+        });
+    } else {
+        projection.page_label = format!(
+            "Choices {}–{} of {}",
+            start + 1,
+            (start + 8).min(targets.len()),
+            targets.len()
+        );
+    }
+    Ok(projection)
+}
+
+#[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
+fn creation_view_projection(
+    state: &HubState,
+    services: &BTreeMap<RadioId, HubRadioService>,
+    key: &MissionControlCorrelationKey,
+    provider_id: &RadioId,
+    selection: &MissionControlCreationSelection,
+    launcher: &RadioId,
+    page_token: Option<&RadioId>,
+    observed_at: &RadioTimestamp,
+    capability: Option<&RuntimeControllerCapabilitySnapshot>,
+) -> Result<CreationProjection, RadioError> {
+    let mut projection = creation_projection(
+        state,
+        key,
+        provider_id,
+        selection,
+        launcher,
+        None,
+        observed_at,
+        capability,
+    )?;
+    let registration = state
+        .provider(provider_id)
+        .expect("projection checked provider");
+    if let (Some(project), Some(target @ SelectedCreationTarget::Reuse(environment))) =
+        (projection.project.as_ref(), projection.target.as_ref())
+    {
+        // Read the same current, in-memory task facts as Home. Nothing in this
+        // read-only chooser asks a provider or an app-server for history.
+        let snapshot = mission_control_snapshot(
+            state,
+            services,
+            key,
+            provider_id,
+            &registration.owner_user_id,
+            observed_at,
+            capability,
+        )?;
+        let project_tasks = snapshot
+            .projects
+            .into_iter()
+            .find(|candidate| candidate.project_id == project.project_id)
+            .expect("selected project belongs to owner snapshot");
+        let agents = project_tasks
+            .agents
+            .into_iter()
+            .filter(|agent| agent.environment_id == environment.environment_id)
+            .collect::<Vec<_>>();
+        let blanks = project_tasks
+            .blank_tasks
+            .into_iter()
+            .filter(|task| task.environment_id.as_ref() == Some(&environment.environment_id))
+            .collect::<Vec<_>>();
+        let revision = Digest::of_json(&json!({ "agents": agents, "blankTasks": blanks }))
+            .map_err(|_| {
+                radio_error(
+                    RadioErrorCode::Integrity,
+                    false,
+                    "Shared task choices cannot be encoded.",
+                )
+            })?;
+        let target_claims = target.claims(registration, project)?;
+        let claims = |page: usize| {
+            serde_json::to_vec(&json!({
+                "kind": "shared-tasks", "target": target_claims,
+                "revision": revision, "page": page,
+            }))
+            .map_err(|_| {
+                radio_error(
+                    RadioErrorCode::Integrity,
+                    false,
+                    "Shared task page cannot be encoded.",
+                )
+            })
+        };
+        let count = agents.len() + blanks.len();
+        let page_count = count.div_ceil(8).max(1);
+        let mut shared_page = page_token.is_none().then_some(0);
+        if let Some(token) = page_token {
+            for page in 0..page_count {
+                if key.authenticates(
+                    token,
+                    MissionControlCorrelationPurpose::Creation,
+                    MissionControlStaticAction::PageCreation,
+                    &claims(page)?,
+                    observed_at,
+                )? {
+                    shared_page = Some(page);
+                    break;
+                }
+            }
+        }
+        if let Some(page) = shared_page {
+            let issued_at = mission_control_correlation_issued_at(launcher)?;
+            let issue = |page| {
+                key.issue(
+                    MissionControlCorrelationPurpose::Creation,
+                    MissionControlStaticAction::PageCreation,
+                    &claims(page)?,
+                    &issued_at,
+                )
+            };
+            projection.shared_previous = (page > 0).then(|| issue(page - 1)).transpose()?;
+            projection.shared_next = (page + 1 < page_count)
+                .then(|| issue(page + 1))
+                .transpose()?;
+            projection.shared_tasks = agents
+                .iter()
+                .map(|agent| MissionControlCreationExistingTask {
+                    title: agent
+                        .title
+                        .as_deref()
+                        .or(agent.objective.as_deref())
+                        .filter(|title| !title.trim().is_empty())
+                        .unwrap_or("Untitled task")
+                        .chars()
+                        .take(180)
+                        .collect(),
+                    detail: task_state_label(agent).to_owned(),
+                })
+                .chain(blanks.iter().map(|task| {
+                    MissionControlCreationExistingTask {
+                        title: "New task".to_owned(),
+                        detail: match task.state {
+                            MissionControlBlankTaskState::Starting => "Starting",
+                            MissionControlBlankTaskState::Ready => {
+                                "Ready · waiting for the first message"
+                            }
+                            MissionControlBlankTaskState::Failed => "Failed",
+                            MissionControlBlankTaskState::Unavailable => "Unavailable",
+                        }
+                        .to_owned(),
+                    }
+                }))
+                .skip(page * 8)
+                .take(8)
+                .collect();
+            projection.shared_page_label = if count == 0 {
+                String::new()
+            } else {
+                format!(
+                    "Tasks {}–{} of {count}",
+                    page * 8 + 1,
+                    ((page + 1) * 8).min(count)
+                )
+            };
+            return Ok(projection);
+        }
+    }
+    // Target pages have a different signed purpose claim. A stale task page
+    // cannot silently become a target page or widen the selected environment.
+    if page_token.is_some() {
+        projection = creation_projection(
+            state,
+            key,
+            provider_id,
+            selection,
+            launcher,
+            page_token,
+            observed_at,
+            capability,
+        )?;
+        if projection.target.is_some() {
+            return creation_view_projection(
+                state,
+                services,
+                key,
+                provider_id,
+                &projection.selection,
+                launcher,
+                None,
+                observed_at,
+                capability,
+            );
+        }
+    }
+    Ok(projection)
 }
 
 #[cfg(unix)]
@@ -6919,10 +8863,10 @@ fn environment_lifecycle_correlation(
 }
 
 #[cfg(unix)]
-fn authorize_mission_control_environment_control(
+fn authorize_creation_reuse_launcher(
     state: &HubState,
     key: &MissionControlCorrelationKey,
-    request: &SlackMissionControlEnvironmentControl,
+    request: &SlackNewTaskRequest,
     observed_at: &RadioTimestamp,
 ) -> Result<AuthorizedEnvironmentChoice, RadioError> {
     authorize_mission_control_environment_target(
@@ -6931,7 +8875,7 @@ fn authorize_mission_control_environment_control(
         None,
         &request.provider,
         &request.owner_user_id,
-        &request.chooser_correlation,
+        &request.launcher_correlation,
         MissionControlStaticAction::SelectEnvironment,
         true,
         observed_at,
@@ -7747,6 +9691,7 @@ fn mission_control_snapshot(
                 )?,
                 threads,
                 agents,
+                blank_tasks: mission_control_blank_tasks(state, services, project),
             })
         })
         .collect::<Result<Vec<_>, RadioError>>()?;
@@ -7756,6 +9701,61 @@ fn mission_control_snapshot(
         runtime_controller_available: runtime_controller_capability.is_some(),
         projects,
     })
+}
+
+#[cfg(unix)]
+fn mission_control_blank_tasks(
+    state: &HubState,
+    services: &BTreeMap<RadioId, HubRadioService>,
+    project: &HubProjectRoute,
+) -> Vec<MissionControlBlankTask> {
+    let mut blank = state
+        .creation_jobs()
+        .filter(|job| job.project_id == project.project_id && state.creation_authority_current(job))
+        .map(|job| MissionControlBlankTask {
+            destination_id: job.job_id.clone(),
+            environment_id: job.environment_id.clone(),
+            state: if matches!(
+                job.ready_delivery,
+                Some(
+                    HubCreationReadyDelivery::Attempted | HubCreationReadyDelivery::Rejected { .. }
+                )
+            ) {
+                MissionControlBlankTaskState::Unavailable
+            } else {
+                match job.progress {
+                    HubCreationProgress::Failed => MissionControlBlankTaskState::Failed,
+                    HubCreationProgress::Uncertain | HubCreationProgress::Cancelled => {
+                        MissionControlBlankTaskState::Unavailable
+                    }
+                    _ => MissionControlBlankTaskState::Starting,
+                }
+            },
+            detail: creation_progress_text(job).to_owned(),
+            updated_at: Some(job.admitted_at.clone()),
+        })
+        .collect::<Vec<_>>();
+    for attachment in state.provider_attachments().filter(|attachment| {
+        attachment.project_id == project.project_id
+            && matches!(attachment.target, HubAttachmentTarget::Reserved { .. })
+            && !state.creation_jobs().any(|job| {
+                job.provider_attachment_id.as_ref() == Some(&attachment.provider_attachment_id)
+            })
+    }) {
+        let ready = persisted_attachment_binding(state, attachment).is_ok_and(|binding| {
+            services
+                .get(&attachment.provider_attachment_id)
+                .is_some_and(|service| {
+                    service.matches_committed_route(state, &binding, &attachment.principal_id)
+                        && service.has_current_pending_route(state)
+                })
+        });
+        let available = state.environment_ready(&attachment.environment_id);
+        blank.push(MissionControlBlankTask { destination_id: attachment.provider_attachment_id.clone(), environment_id: Some(attachment.environment_id.clone()),
+            state: if ready { MissionControlBlankTaskState::Ready } else if available { MissionControlBlankTaskState::Starting } else { MissionControlBlankTaskState::Unavailable },
+            detail: if ready { "Reply in the task thread with your first message." } else if available { "Connecting the environment session. Wait for Ready before sending your first message." } else { "The environment is unavailable. Restore it before sending your first message." }.to_owned(), updated_at: None });
+    }
+    blank
 }
 
 #[cfg(unix)]
@@ -7857,6 +9857,13 @@ fn reconcile_persisted_hub_thread(
     let Some(mut core) = controller_state.read()? else {
         return Ok(());
     };
+    if creation_owns_attachment(state, provider_attachment_id) && !core.is_unused_reservation() {
+        return Err(radio_error(
+            RadioErrorCode::Integrity,
+            false,
+            "unsettled creation cannot adopt persisted task work",
+        ));
+    }
     let attachment = state
         .provider_attachment(provider_attachment_id)
         .cloned()
@@ -7948,10 +9955,12 @@ fn app_home_revision(
     view: &MissionControlViewState,
     observed_at: &RadioTimestamp,
     task_links: &[MissionControlTaskLink<'_>],
+    blank_task_links: &[MissionControlBlankTaskLink<'_>],
 ) -> Result<Digest, RadioError> {
     let snapshot_revision = mission_control_revision(snapshot)?;
     Digest::of_json(&json!({
         "snapshotRevision": snapshot_revision,
+        "blankTaskLinks": blank_task_links.iter().map(|link| json!({"project": link.project_id, "destination": link.destination_id, "url": link.url})).collect::<Vec<_>>(),
         "taskLinks": task_links.iter().map(|link| json!({
             "project": link.project_id, "thread": link.codex_thread_id, "url": link.url,
         })).collect::<Vec<_>>(),
@@ -8026,7 +10035,7 @@ fn mission_control_visible_attachments<'a>(
     provider_registration_id: &RadioId,
     view: &MissionControlViewState,
 ) -> Result<Vec<&'a HubProviderAttachment>, RadioError> {
-    Ok(visible_mission_control_tasks(snapshot, &view.intent())?
+    let mut attachments = visible_mission_control_tasks(snapshot, &view.intent())?
         .into_iter()
         .filter_map(|(project, task)| {
             mission_control_conversation_attachment(
@@ -8038,7 +10047,21 @@ fn mission_control_visible_attachments<'a>(
                 },
             )
         })
-        .collect())
+        .collect::<Vec<_>>();
+    attachments.extend(
+        visible_mission_control_blank_tasks(snapshot, &view.intent())?
+            .into_iter()
+            .filter_map(|(project, blank)| {
+                state
+                    .provider_attachment(&blank.destination_id)
+                    .filter(|attachment| {
+                        attachment.project_id == project.project_id
+                            && &attachment.provider_registration_id == provider_registration_id
+                            && matches!(attachment.target, HubAttachmentTarget::Reserved { .. })
+                    })
+            }),
+    );
+    Ok(attachments)
 }
 
 #[cfg(unix)]
@@ -8049,8 +10072,10 @@ fn render_current_mission_control_view(
     owner_user_id: &RadioId,
     view: &MissionControlViewState,
     observed_at: &RadioTimestamp,
-    task_links: &[MissionControlTaskLink<'_>],
+    conversation_links: &MissionControlConversationLink,
 ) -> Result<serde_json::Value, RadioError> {
+    let task_links = conversation_links.links();
+    let blank_task_links = conversation_links.blank_links();
     let source = view.intent();
     let intents = mission_control_navigation_intents(snapshot, source.clone())?;
     let navigation = intents
@@ -8073,6 +10098,26 @@ fn render_current_mission_control_view(
             })
         })
         .collect::<Result<Vec<_>, RadioError>>()?;
+    let creation_project = match view {
+        MissionControlViewState::Project { project_id, .. }
+        | MissionControlViewState::Thread { project_id, .. } => Some(project_id),
+        _ => None,
+    };
+    let new_task_correlation = snapshot
+        .radio_enabled
+        .then(|| {
+            key.issue(
+                MissionControlCorrelationPurpose::Creation,
+                MissionControlStaticAction::OpenCreation,
+                &creation_launcher_claims(
+                    provider_registration_id,
+                    owner_user_id,
+                    creation_project,
+                )?,
+                observed_at,
+            )
+        })
+        .transpose()?;
     render_slack_app_home(
         snapshot,
         MissionControlView {
@@ -8083,7 +10128,9 @@ fn render_current_mission_control_view(
                     if *project_id == link.project_id && *codex_thread_id == link.codex_thread_id
             )).map(|link| link.url),
             observed_at,
-            task_links,
+            task_links: &task_links,
+            blank_task_links: &blank_task_links,
+            new_task_correlation: new_task_correlation.as_ref(),
         },
     )
 }
@@ -11144,18 +13191,20 @@ mod tests {
         correlation: RadioId,
         owner: &str,
         delivery: &str,
-    ) -> SlackMissionControlEnvironmentControl {
-        SlackMissionControlEnvironmentControl {
+    ) -> SlackNewTaskRequest {
+        SlackNewTaskRequest {
             delivery_id: RadioId::new(delivery).unwrap(),
-            request_id: RadioId::new(format!("request-{delivery}")).unwrap(),
             provider: crate::ProviderIdentity::slack(
                 RadioId::new("installation-1").unwrap(),
                 RadioId::new("tenant-1").unwrap(),
                 RadioId::new("application-1").unwrap(),
             ),
             owner_user_id: RadioId::new(owner).unwrap(),
-            chooser_correlation: correlation,
-            content_digest: Digest::of_text(delivery),
+            launcher_correlation: correlation,
+            action: SlackNewTaskAction::Open {
+                context: SlackNewTaskOpenContext::Environment,
+                trigger_id: Zeroizing::new("trigger".to_owned()),
+            },
         }
     }
 
@@ -11246,6 +13295,7 @@ mod tests {
         running: bool,
     ) -> RuntimeControllerCapabilitySnapshot {
         RuntimeControllerCapabilitySnapshot {
+            fresh_host: None,
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             runtime_id: spacesuit_core::host_control::Id::new(profile.runtime_id.as_str()).unwrap(),
             installation_quota: spacesuit_core::runtime_control::RuntimeControllerQuota {
@@ -11691,6 +13741,7 @@ mod tests {
         let fork_thread = RadioId::new("019c1234-1234-7000-8000-fedcbafedcba").unwrap();
         let source_candidate = raw_slack_candidate("owner-1", "provider-root-source-fork", false);
         let source_attachment = HubProviderAttachment {
+            input_after: None,
             provider_attachment_id: deterministic_attachment_id(
                 &project.provider_registration_id,
                 &source_candidate,
@@ -12015,6 +14066,7 @@ mod tests {
         let root_candidate =
             raw_slack_candidate("owner-1", "provider-root-selected-environment", false);
         let attachment = HubProviderAttachment {
+            input_after: None,
             provider_attachment_id: deterministic_attachment_id(
                 &project.provider_registration_id,
                 &root_candidate,
@@ -12232,6 +14284,7 @@ mod tests {
             .unwrap();
         state
             .reserve_provider_attachment(HubProviderAttachment {
+                input_after: None,
                 provider_attachment_id: RadioId::new("attachment-1").unwrap(),
                 project_id: RadioId::new("project-1").unwrap(),
                 environment_id: RadioId::new("environment-1").unwrap(),
@@ -12568,6 +14621,7 @@ mod tests {
         let codex_thread_id = RadioId::new("codex-thread-rebase-1").unwrap();
         state
             .reserve_provider_attachment(HubProviderAttachment {
+                input_after: None,
                 provider_attachment_id: attachment_id.clone(),
                 project_id: RadioId::new("project-1").unwrap(),
                 environment_id: RadioId::new("environment-1").unwrap(),
@@ -12639,6 +14693,7 @@ mod tests {
         let codex_thread_id = RadioId::new("codex-thread-navigation").unwrap();
         state
             .reserve_provider_attachment(HubProviderAttachment {
+                input_after: None,
                 provider_attachment_id: attachment_id.clone(),
                 project_id: project.project_id.clone(),
                 environment_id: RadioId::new("environment-1").unwrap(),
@@ -12684,8 +14739,7 @@ mod tests {
         let source = MissionControlNavigationIntent::Project {
             project_id: &project.project_id,
             environment_after: None,
-            agent_after: None,
-            agent_order_revision: None,
+            task_after: None,
         };
         let target = mission_control_navigation_intents(&snapshot, source.clone())
             .unwrap()
@@ -12743,8 +14797,7 @@ mod tests {
             &MissionControlViewState::Project {
                 project_id: project.project_id.clone(),
                 environment_after: None,
-                agent_after: None,
-                agent_order_revision: None,
+                task_after: None,
             },
             &request,
             &observed_at,
@@ -12815,8 +14868,15 @@ mod tests {
         });
         assert_eq!(link.links().len(), 1);
         assert_ne!(
-            app_home_revision(&snapshot, &selected, &observed_at, &link.links()).unwrap(),
-            app_home_revision(&snapshot, &selected, &observed_at, &[]).unwrap(),
+            app_home_revision(
+                &snapshot,
+                &selected,
+                &observed_at,
+                &link.links(),
+                &link.blank_links()
+            )
+            .unwrap(),
+            app_home_revision(&snapshot, &selected, &observed_at, &[], &[]).unwrap(),
         );
         let mut crossed = attachment.clone();
         crossed.provider_thread_id = RadioId::new("another-root").unwrap();
@@ -12870,8 +14930,7 @@ mod tests {
                 &MissionControlViewState::Project {
                     project_id: project.project_id.clone(),
                     environment_after: None,
-                    agent_after: None,
-                    agent_order_revision: None,
+                    task_after: None,
                 },
                 &request,
                 &observed_at,
@@ -12893,8 +14952,7 @@ mod tests {
                 &MissionControlViewState::Project {
                     project_id: project.project_id.clone(),
                     environment_after: None,
-                    agent_after: None,
-                    agent_order_revision: None,
+                    task_after: None,
                 },
                 &request,
                 &observed_at,
@@ -12915,8 +14973,7 @@ mod tests {
                 &MissionControlViewState::Project {
                     project_id: project.project_id.clone(),
                     environment_after: None,
-                    agent_after: None,
-                    agent_order_revision: None,
+                    task_after: None,
                 },
                 &crossed_owner,
                 &observed_at,
@@ -12952,8 +15009,7 @@ mod tests {
                 &MissionControlViewState::Project {
                     project_id: project.project_id,
                     environment_after: None,
-                    agent_after: None,
-                    agent_order_revision: None,
+                    task_after: None,
                 },
                 &forged,
                 &observed_at,
@@ -13088,13 +15144,9 @@ mod tests {
             "owner-1",
             "delivery-environment-choice",
         );
-        let selected = authorize_mission_control_environment_control(
-            &state,
-            &correlation_key,
-            &request,
-            &observed_at,
-        )
-        .unwrap();
+        let selected =
+            authorize_creation_reuse_launcher(&state, &correlation_key, &request, &observed_at)
+                .unwrap();
         assert_eq!(selected.project.project_id, project.project_id);
         assert_eq!(
             selected.environment.environment_id,
@@ -13107,14 +15159,9 @@ mod tests {
             "delivery-environment-forged",
         );
         assert_eq!(
-            authorize_mission_control_environment_control(
-                &state,
-                &correlation_key,
-                &forged,
-                &observed_at,
-            )
-            .unwrap_err()
-            .code,
+            authorize_creation_reuse_launcher(&state, &correlation_key, &forged, &observed_at,)
+                .unwrap_err()
+                .code,
             RadioErrorCode::Authority
         );
         let crossed_owner = environment_choice_request(
@@ -13123,7 +15170,7 @@ mod tests {
             "delivery-environment-crossed-owner",
         );
         assert_eq!(
-            authorize_mission_control_environment_control(
+            authorize_creation_reuse_launcher(
                 &state,
                 &correlation_key,
                 &crossed_owner,
@@ -13140,14 +15187,9 @@ mod tests {
         advanced.app_server_process_generation = 2;
         state.bind_environment(Some(1), advanced).unwrap();
         assert_eq!(
-            authorize_mission_control_environment_control(
-                &state,
-                &correlation_key,
-                &request,
-                &observed_at,
-            )
-            .unwrap_err()
-            .code,
+            authorize_creation_reuse_launcher(&state, &correlation_key, &request, &observed_at,)
+                .unwrap_err()
+                .code,
             RadioErrorCode::Authority
         );
     }
@@ -13163,6 +15205,7 @@ mod tests {
         let codex_thread_id = RadioId::new("codex-thread-static-1").unwrap();
         state
             .reserve_provider_attachment(HubProviderAttachment {
+                input_after: None,
                 provider_attachment_id: attachment_id.clone(),
                 project_id: RadioId::new("project-1").unwrap(),
                 environment_id: RadioId::new("environment-1").unwrap(),
@@ -13581,6 +15624,7 @@ mod tests {
         let codex_thread_id = RadioId::new("codex-thread-control-1").unwrap();
         state
             .reserve_provider_attachment(HubProviderAttachment {
+                input_after: None,
                 provider_attachment_id: attachment_id.clone(),
                 project_id: RadioId::new("project-1").unwrap(),
                 environment_id: RadioId::new("environment-1").unwrap(),
@@ -14031,6 +16075,7 @@ mod tests {
         assert!(remote_pair_binding(&state, &project, &owner).is_err());
         assert_eq!(serde_json::to_vec(&state).unwrap(), before);
         let attachment = HubProviderAttachment {
+            input_after: None,
             provider_attachment_id: RadioId::new("attachment-pair").unwrap(),
             project_id: project.project_id.clone(),
             environment_id: RadioId::new("environment-1").unwrap(),
@@ -14310,6 +16355,7 @@ mod tests {
         state
             .attach_existing_provider_root(
                 HubProviderAttachment {
+                    input_after: None,
                     provider_attachment_id: RadioId::new("idle-attachment").unwrap(),
                     project_id: environment.project_id.clone(),
                     environment_id: environment.environment_id.clone(),
@@ -14467,7 +16513,22 @@ mod tests {
         assert_eq!(acknowledgement, json!({"envelope_id": "idle-owner-home"}));
         assert_eq!(take_http_attempts(), 1);
         assert_eq!(SERVICE_OPEN_ATTEMPTS.get(), initial_service_opens);
-        drop(live); // Join the Controller worker before the final zero-call check.
+        // Opening Home explicitly discovers the registered Fresh host even
+        // when there is no retained environment. Idle steps above probe none.
+        controller.set_nonblocking(false).unwrap();
+        let (mut probe, _) = controller.accept().unwrap();
+        probe
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let request: spacesuit_core::runtime_control::RuntimeControllerControlRequest =
+            spacesuit_core::runtime_control::read_runtime_controller_frame(&mut probe).unwrap();
+        assert!(matches!(
+            request,
+            spacesuit_core::runtime_control::RuntimeControllerControlRequest::Health
+        ));
+        drop(probe);
+        drop(live);
+        controller.set_nonblocking(true).unwrap();
         assert!(
             matches!(controller.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
         );
@@ -14821,6 +16882,7 @@ mod tests {
         next.bind_environment(None, environment.clone()).unwrap();
         let attachment_id = RadioId::new("attachment-owned-by-environment").unwrap();
         next.reserve_provider_attachment(HubProviderAttachment {
+            input_after: None,
             provider_attachment_id: attachment_id.clone(),
             project_id: environment.project_id.clone(),
             environment_id: environment.environment_id.clone(),
@@ -15007,6 +17069,7 @@ mod tests {
                 RadioId::new(format!("attachment-{}", route.environment_id.as_str())).unwrap();
             state
                 .reserve_provider_attachment(HubProviderAttachment {
+                    input_after: None,
                     provider_attachment_id: attachment_id.clone(),
                     project_id: route.project_id.clone(),
                     environment_id: route.environment_id.clone(),
@@ -15135,6 +17198,7 @@ mod tests {
         next.bind_environment(None, environment.clone()).unwrap();
         let attachment_id = RadioId::new("attachment-cleanup-crash").unwrap();
         next.reserve_provider_attachment(HubProviderAttachment {
+            input_after: None,
             provider_attachment_id: attachment_id.clone(),
             project_id: environment.project_id.clone(),
             environment_id: environment.environment_id.clone(),
@@ -16384,6 +18448,7 @@ mod tests {
             runtime
                 .state
                 .reserve_provider_attachment(HubProviderAttachment {
+                    input_after: None,
                     provider_attachment_id: RadioId::new(attachment_id).unwrap(),
                     project_id: RadioId::new(project_id).unwrap(),
                     environment_id: RadioId::new(environment_id).unwrap(),
@@ -17034,6 +19099,874 @@ mod tests {
     }
 
     #[test]
+    fn new_task_projection_pages_every_exact_reuse_target_and_preserves_original_expiry() {
+        let mut state = HubState::new();
+        state.local_enable();
+        let registration = provider();
+        state.register_provider(registration.clone()).unwrap();
+        let project = project();
+        state.register_project(project.clone()).unwrap();
+        for index in 0..256 {
+            let mut route = environment();
+            route.environment_id = RadioId::new(format!("environment-{index:03}")).unwrap();
+            route.app_server_instance_id = RadioId::new(format!("app-server-{index:03}")).unwrap();
+            route.session.credential_ref =
+                RadioId::new(format!("ssh-credential-{index:03}")).unwrap();
+            state.bind_environment(None, route).unwrap();
+        }
+        let key = MissionControlCorrelationKey::from_bytes([49; 32]);
+        let issued = RadioTimestamp::new("2026-09-06T01:00:00Z").unwrap();
+        let launcher = key
+            .issue(
+                MissionControlCorrelationPurpose::Creation,
+                MissionControlStaticAction::OpenCreation,
+                &creation_launcher_claims(
+                    &registration.provider_registration_id,
+                    &registration.owner_user_id,
+                    None,
+                )
+                .unwrap(),
+                &issued,
+            )
+            .unwrap();
+        let project_choice = key
+            .issue(
+                MissionControlCorrelationPurpose::Creation,
+                MissionControlStaticAction::SelectCreationProject,
+                &creation_project_claims(&registration, &project).unwrap(),
+                &issued,
+            )
+            .unwrap();
+        let selection = MissionControlCreationSelection {
+            project: Some(project_choice),
+            mode: MissionControlCreationMode::Reuse,
+            target: None,
+            source: MissionControlCreationSourceInput::Configured,
+        };
+        let mut page = None;
+        let mut seen = BTreeSet::new();
+        let later = RadioTimestamp::new("2026-09-06T01:05:00Z").unwrap();
+        for index in 0..32 {
+            let projection = creation_projection(
+                &state,
+                &key,
+                &registration.provider_registration_id,
+                &selection,
+                &launcher,
+                page.as_ref(),
+                &later,
+                None,
+            )
+            .unwrap();
+            assert_eq!(projection.targets.len(), 8);
+            for target in &projection.targets {
+                assert_eq!(
+                    mission_control_correlation_expiry(&target.value).unwrap(),
+                    mission_control_correlation_expiry(&launcher).unwrap()
+                );
+                let selected = MissionControlCreationSelection {
+                    target: Some(target.value.clone()),
+                    ..selection.clone()
+                };
+                let exact = creation_projection(
+                    &state,
+                    &key,
+                    &registration.provider_registration_id,
+                    &selected,
+                    &launcher,
+                    None,
+                    &later,
+                    None,
+                )
+                .unwrap();
+                let Some(SelectedCreationTarget::Reuse(route)) = exact.target else {
+                    panic!("exact Reuse route required")
+                };
+                assert!(seen.insert(route.environment_id));
+            }
+            page = projection.next;
+            assert_eq!(page.is_some(), index < 31);
+        }
+        assert_eq!(seen.len(), 256);
+        let first = creation_projection(
+            &state,
+            &key,
+            &registration.provider_registration_id,
+            &selection,
+            &launcher,
+            None,
+            &later,
+            None,
+        )
+        .unwrap();
+        let mut changed = state
+            .environment(&RadioId::new("environment-000").unwrap())
+            .unwrap()
+            .clone();
+        changed.route_generation += 1;
+        changed.environment_generation += 1;
+        changed.app_server_process_generation += 1;
+        state.bind_environment(Some(1), changed).unwrap();
+        assert!(
+            creation_projection(
+                &state,
+                &key,
+                &registration.provider_registration_id,
+                &selection,
+                &launcher,
+                first.next.as_ref(),
+                &later,
+                None
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn new_task_shared_pages_use_only_the_selected_environment_and_reject_stale_authority() {
+        let mut state = HubState::new();
+        state.local_enable();
+        let registration = provider();
+        let project = project();
+        state.register_provider(registration.clone()).unwrap();
+        state.register_project(project.clone()).unwrap();
+        let selected_environment = environment();
+        let other_environment = secondary_environment();
+        state
+            .bind_environment(None, selected_environment.clone())
+            .unwrap();
+        state
+            .bind_environment(None, other_environment.clone())
+            .unwrap();
+        let reserve = |state: &mut HubState, index: usize, environment: &HubEnvironmentRoute| {
+            let attachment = HubProviderAttachment {
+                input_after: None,
+                provider_attachment_id: RadioId::new(format!("attachment-shared-{index:03}"))
+                    .unwrap(),
+                project_id: project.project_id.clone(),
+                environment_id: environment.environment_id.clone(),
+                provider_registration_id: registration.provider_registration_id.clone(),
+                conversation_id: project.conversation_id.clone(),
+                provider_thread_id: RadioId::new(format!("root-shared-{index:03}")).unwrap(),
+                principal_id: registration.owner_user_id.clone(),
+                target: HubAttachmentTarget::Reserved {
+                    environment_route_generation: environment.route_generation,
+                },
+            };
+            state
+                .reserve_provider_attachment(attachment.clone())
+                .unwrap();
+            attachment
+        };
+        for index in 0..18 {
+            let environment = if index < 17 {
+                &selected_environment
+            } else {
+                &other_environment
+            };
+            let attachment = reserve(&mut state, index, environment);
+            if index < 12 {
+                let thread = RadioId::new(format!("thread-shared-{index:03}")).unwrap();
+                state
+                    .bind_thread(
+                        project.project_id.clone(),
+                        environment.environment_id.clone(),
+                        thread.clone(),
+                        attachment.provider_attachment_id.clone(),
+                        None,
+                        1,
+                        1,
+                        RadioFence::new(1).unwrap(),
+                    )
+                    .unwrap();
+                state
+                    .finalize_provider_attachment(&attachment.provider_attachment_id, &thread, 1)
+                    .unwrap();
+            }
+        }
+        let key = MissionControlCorrelationKey::from_bytes([53; 32]);
+        let issued = RadioTimestamp::new("2026-09-06T01:00:00Z").unwrap();
+        let observed = RadioTimestamp::new("2026-09-06T01:05:00Z").unwrap();
+        let launcher = key
+            .issue(
+                MissionControlCorrelationPurpose::Creation,
+                MissionControlStaticAction::OpenCreation,
+                &creation_launcher_claims(
+                    &registration.provider_registration_id,
+                    &registration.owner_user_id,
+                    None,
+                )
+                .unwrap(),
+                &issued,
+            )
+            .unwrap();
+        let select_target = |environment: HubEnvironmentRoute| {
+            key.issue(
+                MissionControlCorrelationPurpose::Creation,
+                MissionControlStaticAction::SelectCreationTarget,
+                &SelectedCreationTarget::Reuse(environment)
+                    .claims(&registration, &project)
+                    .unwrap(),
+                &issued,
+            )
+            .unwrap()
+        };
+        let selection = MissionControlCreationSelection {
+            project: Some(
+                key.issue(
+                    MissionControlCorrelationPurpose::Creation,
+                    MissionControlStaticAction::SelectCreationProject,
+                    &creation_project_claims(&registration, &project).unwrap(),
+                    &issued,
+                )
+                .unwrap(),
+            ),
+            mode: MissionControlCreationMode::Reuse,
+            target: Some(select_target(selected_environment.clone())),
+            source: MissionControlCreationSourceInput::Configured,
+        };
+        let services = BTreeMap::new();
+        let project_view = |state: &HubState,
+                            selection: &MissionControlCreationSelection,
+                            page: Option<&RadioId>| {
+            creation_view_projection(
+                state,
+                &services,
+                &key,
+                &registration.provider_registration_id,
+                selection,
+                &launcher,
+                page,
+                &observed,
+                None,
+            )
+        };
+        let before = state.clone();
+        let first = project_view(&state, &selection, None).unwrap();
+        assert_eq!(first.shared_page_label, "Tasks 1–8 of 17");
+        assert!(first.view().shared_tasks.is_some());
+        let next = first.shared_next.unwrap();
+        assert_eq!(
+            mission_control_correlation_expiry(&next).unwrap(),
+            mission_control_correlation_expiry(&launcher).unwrap()
+        );
+        let second = project_view(&state, &selection, Some(&next)).unwrap();
+        assert_eq!(second.shared_page_label, "Tasks 9–16 of 17");
+        assert!(
+            key.authenticates(
+                second.selection.target.as_ref().unwrap(),
+                MissionControlCorrelationPurpose::Creation,
+                MissionControlStaticAction::SelectCreationTarget,
+                &SelectedCreationTarget::Reuse(selected_environment.clone())
+                    .claims(&registration, &project)
+                    .unwrap(),
+                &observed,
+            )
+            .unwrap()
+        );
+        let third = project_view(&state, &selection, second.shared_next.as_ref()).unwrap();
+        assert_eq!(third.shared_page_label, "Tasks 17–17 of 17");
+        assert_eq!(third.shared_tasks.len(), 1);
+        assert_eq!(third.shared_tasks[0].title, "New task");
+        assert!(third.shared_next.is_none());
+        let previous = project_view(&state, &selection, third.shared_previous.as_ref()).unwrap();
+        assert_eq!(previous.shared_tasks, second.shared_tasks);
+        let crossed = MissionControlCreationSelection {
+            target: Some(select_target(other_environment)),
+            ..selection.clone()
+        };
+        assert!(project_view(&state, &crossed, Some(&next)).is_err());
+        assert!(
+            creation_projection(
+                &state,
+                &key,
+                &registration.provider_registration_id,
+                &selection,
+                &launcher,
+                Some(&next),
+                &observed,
+                None
+            )
+            .is_err()
+        );
+        assert_eq!(state, before, "browsing must not create work");
+        reserve(&mut state, 18, &selected_environment);
+        assert!(project_view(&state, &selection, Some(&next)).is_err());
+        let refreshed = project_view(&state, &selection, None).unwrap();
+        assert_eq!(refreshed.shared_page_label, "Tasks 1–8 of 18");
+    }
+
+    #[test]
+    fn new_task_submission_commits_before_ack_and_duplicate_survives_expiry_without_driver_work() {
+        use std::net::{TcpListener, TcpStream};
+        use std::os::unix::net::UnixListener;
+        let test_name = "creation-admission";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(provider()).unwrap();
+        state.register_project(project()).unwrap();
+        state.bind_environment(None, environment()).unwrap();
+        runtime.commit(state).unwrap();
+        let observed = current_radio_timestamp().unwrap();
+        let registration = provider();
+        let project = project();
+        let key = &runtime.mission_control_correlations;
+        let launcher = key
+            .issue(
+                MissionControlCorrelationPurpose::Creation,
+                MissionControlStaticAction::OpenCreation,
+                &creation_launcher_claims(
+                    &registration.provider_registration_id,
+                    &registration.owner_user_id,
+                    None,
+                )
+                .unwrap(),
+                &observed,
+            )
+            .unwrap();
+        let selection = MissionControlCreationSelection {
+            project: Some(
+                key.issue(
+                    MissionControlCorrelationPurpose::Creation,
+                    MissionControlStaticAction::SelectCreationProject,
+                    &creation_project_claims(&registration, &project).unwrap(),
+                    &observed,
+                )
+                .unwrap(),
+            ),
+            mode: MissionControlCreationMode::Reuse,
+            target: Some(
+                key.issue(
+                    MissionControlCorrelationPurpose::Creation,
+                    MissionControlStaticAction::SelectCreationTarget,
+                    &SelectedCreationTarget::Reuse(environment())
+                        .claims(&registration, &project)
+                        .unwrap(),
+                    &observed,
+                )
+                .unwrap(),
+            ),
+            source: MissionControlCreationSourceInput::Configured,
+        };
+        let request = SlackNewTaskRequest {
+            delivery_id: RadioId::new("creation-delivery").unwrap(),
+            provider: ProviderIdentity::slack(
+                registration.installation_id.clone(),
+                registration.tenant_id.clone(),
+                registration.application_id.clone(),
+            ),
+            owner_user_id: registration.owner_user_id.clone(),
+            launcher_correlation: launcher,
+            action: SlackNewTaskAction::Submit {
+                view: crate::slack_transport::SlackNewTaskViewRef {
+                    view_id: RadioId::new("creation-native-view").unwrap(),
+                    hash: "hash".to_owned(),
+                    input_blocks: vec!["spacesuit_new_task_target".to_owned()],
+                },
+                selection,
+            },
+        };
+        let http = TcpListener::bind("127.0.0.1:0").unwrap();
+        http.set_nonblocking(true).unwrap();
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+        let (mut server, _) = socket.accept().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let controller_socket = config.state_root.join("creation-controller.sock");
+        let controller = UnixListener::bind(&controller_socket).unwrap();
+        controller.set_nonblocking(true).unwrap();
+        let mut live = HubLiveSlack {
+            provider_registration_id: registration.provider_registration_id.clone(),
+            router: HubSlackRouter::new(SlackConnection::local_test_connection(
+                client,
+                http.local_addr().unwrap(),
+                slack_identity(),
+            )),
+            runtime_controller: RuntimeControllerWorker::start(
+                RuntimeControllerClient::new(&controller_socket).unwrap(),
+            )
+            .unwrap(),
+            services: BTreeMap::new(),
+            retry_after: BTreeMap::new(),
+            retry_started_at: BTreeMap::new(),
+            lifecycle_retry_after: BTreeMap::new(),
+            runtime_controller_capability: None,
+            runtime_controller_probe_in_flight: false,
+            runtime_controller_job_in_flight: None,
+            next_runtime_controller_health_check: Instant::now(),
+            mission_control_view: MissionControlViewState::Overview,
+            conversation_link: MissionControlConversationLink::default(),
+            last_app_home_revision: None,
+            next_app_home_refresh_check: Instant::now(),
+        };
+        let original_store = std::mem::replace(
+            &mut runtime.store,
+            Box::new(FailOneWriteStateStore {
+                root: config.state_root.clone(),
+                state: Arc::new(Mutex::new(Some(runtime.state.clone()))),
+                writes: AtomicUsize::new(0),
+                fail_on_write: 1,
+            }),
+        );
+        assert!(
+            live.handle_new_task(&mut runtime, &request, &observed)
+                .is_err()
+        );
+        assert_eq!(runtime.state.creation_jobs().count(), 0);
+        server.set_nonblocking(true).unwrap();
+        let mut acknowledgement = [0; 2_048];
+        assert!(
+            matches!(server.read(&mut acknowledgement), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+        );
+        assert!(
+            matches!(controller.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+        );
+        assert!(matches!(http.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+        runtime.store = original_store;
+        server.set_nonblocking(false).unwrap();
+        live.handle_new_task(&mut runtime, &request, &observed)
+            .unwrap();
+        let saved = runtime.store.read().unwrap().unwrap();
+        assert_eq!(saved.creation_jobs().count(), 1);
+        assert_eq!(saved.attachment_count(), 0);
+        assert_eq!(saved.thread_count(), 0);
+        let job = saved.creation_jobs().next().unwrap();
+        assert_eq!(job.progress, HubCreationProgress::Admitted);
+        assert!(job.provider_thread_id.is_none());
+        assert!(
+            matches!(controller.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+        );
+        assert!(matches!(http.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+        assert!(server.read(&mut acknowledgement).unwrap() > 0);
+        let mut disabled = runtime.state.clone();
+        disabled.local_disable();
+        runtime.commit(disabled).unwrap();
+        let expired = RadioTimestamp::new(
+            (observed.instant() + jiff::SignedDuration::from_secs(601)).to_string(),
+        )
+        .unwrap();
+        live.handle_new_task(&mut runtime, &request, &expired)
+            .unwrap();
+        assert_eq!(
+            runtime.state.creation_jobs().collect::<Vec<_>>(),
+            saved.creation_jobs().collect::<Vec<_>>()
+        );
+        assert!(server.read(&mut acknowledgement).unwrap() > 0);
+        assert!(live.services.is_empty());
+        drop(live);
+        drop(controller);
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
+    fn creation_handoff_blocks_history_and_delayed_input_then_starts_one_durable_native_turn() {
+        use std::net::{TcpListener, TcpStream};
+        use tungstenite::{Message, WebSocket, protocol::Role};
+
+        struct FirstTurnSession {
+            input: Cursor<Vec<u8>>,
+            output: CapturedSessionOutput,
+            pending: Option<Value>,
+            thread: &'static str,
+        }
+        impl Read for FirstTurnSession {
+            fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+                let count = self.input.read(bytes)?;
+                if count > 0 {
+                    return Ok(count);
+                }
+                let mut sent = FrameReader::new(Cursor::new(self.output.0.lock().unwrap().clone()));
+                let _: SessionHello = sent.read_header().unwrap().unwrap();
+                let mut latest = None;
+                while let Some(request) = sent.read_header::<SessionRequest>().unwrap() {
+                    let body = sent
+                        .read_body(
+                            request.body_length,
+                            spacesuit_agent_session::REQUEST_BODY_MAX,
+                        )
+                        .unwrap();
+                    latest = Some((request, body));
+                }
+                let (request, request_body) = latest.expect("native request before its reply");
+                let mut outcome = "succeeded";
+                let mut metadata = None;
+                let mut body = Vec::new();
+                match request.operation {
+                    Operation::AppServerSend => {
+                        let call: Value = serde_json::from_slice(&request_body).unwrap();
+                        let result = match call["method"].as_str().unwrap() {
+                            "thread/start" => resumed_thread(self.thread),
+                            "turn/start" => {
+                                json!({"turn":{"id":"019c1234-1234-7000-8000-222222222222"}})
+                            }
+                            method => panic!("unexpected native call: {method}"),
+                        };
+                        self.pending = Some(json!({"id":call["id"], "result":result}));
+                    }
+                    Operation::AppServerPoll => {
+                        if let Some(reply) = self.pending.take() {
+                            body = serde_json::to_vec(&reply).unwrap();
+                        } else {
+                            outcome = "idle";
+                        }
+                    }
+                    Operation::PrepareResultDrop => {
+                        let resource = request.metadata.as_ref().unwrap()["resultDropId"]
+                            .as_str()
+                            .unwrap();
+                        let digest = SessionDigest::of(resource.as_bytes()).to_string();
+                        metadata = Some(
+                            json!({"path":format!("/run/spacesuit/radio/outbox/result-{}", digest.trim_start_matches("sha256:"))}),
+                        );
+                    }
+                    operation => panic!("unexpected environment operation: {operation:?}"),
+                }
+                self.input = Cursor::new(resume_session_frame(
+                    json!({
+                        "kind":"session-response", "requestId":request.request_id, "outcome":outcome,
+                        "bodyLength":body.len(), "contentDigest":(!body.is_empty()).then(|| SessionDigest::of(&body)), "metadata":metadata,
+                    }),
+                    &body,
+                ));
+                self.input.read(bytes)
+            }
+        }
+
+        let test_name = "creation-ready-first-native-turn";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let registration = raw_slack_provider();
+        let project = project();
+        let environment = environment();
+        let root_id = RadioId::new("1700000000.000001").unwrap();
+        let observed = current_radio_timestamp().unwrap();
+        let mut state = HubState::new();
+        state.local_enable();
+        state.register_provider(registration.clone()).unwrap();
+        state.register_project(project.clone()).unwrap();
+        state.bind_environment(None, environment.clone()).unwrap();
+        let job = HubCreationJob {
+            job_id: RadioId::new("creation-first-native-turn").unwrap(),
+            content_digest: Digest::of_text("create a blank task"),
+            provider_registration_id: registration.provider_registration_id.clone(),
+            provider: ProviderIdentity::slack(
+                registration.installation_id.clone(),
+                registration.tenant_id.clone(),
+                registration.application_id.clone(),
+            ),
+            principal_id: registration.owner_user_id.clone(),
+            project_id: project.project_id.clone(),
+            project_channel_registration_id: project.project_channel_registration_id.clone(),
+            conversation_id: project.conversation_id.clone(),
+            admitted_at: observed.clone(),
+            target: HubCreationTarget::Reuse {
+                environment_id: environment.environment_id.clone(),
+                route_revision: HubState::creation_route_revision(&environment).unwrap(),
+            },
+            progress: HubCreationProgress::Admitted,
+            provider_thread_id: None,
+            environment_id: Some(environment.environment_id.clone()),
+            provider_attachment_id: None,
+            retry_key: None,
+            cancel_key: None,
+            cancel_confirmed: false,
+            receipt: None,
+            client_failure: None,
+            presented_revision: None,
+            ready_delivery: None,
+        };
+        state.admit_creation(job.clone()).unwrap();
+        state
+            .record_creation_root(&job.job_id, root_id.clone())
+            .unwrap();
+        let attachment_id = RadioId::new("creation-first-attachment").unwrap();
+        let attachment = HubProviderAttachment {
+            provider_attachment_id: attachment_id.clone(),
+            project_id: project.project_id.clone(),
+            environment_id: environment.environment_id.clone(),
+            provider_registration_id: registration.provider_registration_id.clone(),
+            conversation_id: project.conversation_id.clone(),
+            provider_thread_id: root_id.clone(),
+            principal_id: registration.owner_user_id.clone(),
+            target: HubAttachmentTarget::Reserved {
+                environment_route_generation: environment.route_generation,
+            },
+            input_after: None,
+        };
+        state
+            .reserve_creation_attachment(&job.job_id, attachment.clone())
+            .unwrap();
+        runtime.commit(state).unwrap();
+        let binding = persisted_attachment_binding(&runtime.state, &attachment).unwrap();
+        let thread_id = "019c1234-1234-7000-8000-123456789abc";
+        let identity = AgentSessionIdentity::new(
+            Identifier::new(binding.target.project_id.as_str()).unwrap(),
+            Identifier::new(binding.target.environment_id.as_str()).unwrap(),
+            Identifier::new(binding.target.stable_app_server_id.as_str()).unwrap(),
+            binding.target.environment_generation,
+        )
+        .unwrap();
+        let pending = PendingDriverRouteBinding::new(
+            binding.binding_id.clone(),
+            project.project_id.clone(),
+            environment.environment_id.clone(),
+            environment.environment_generation,
+            environment.session.credential_ref.clone(),
+            environment.app_server_instance_id.clone(),
+            environment.app_server_process_generation,
+            environment.plan_fingerprint.clone(),
+            environment.driver_compatibility.digest().unwrap(),
+        )
+        .unwrap();
+        let output = CapturedSessionOutput::default();
+        let input = FirstTurnSession {
+            input: Cursor::new(scripted_session_input(&identity, vec![])),
+            output: output.clone(),
+            pending: None,
+            thread: thread_id,
+        };
+        let driver = NativeCodexDriver::connect_environment_session(
+            input,
+            output.clone(),
+            identity,
+            pending,
+            environment.driver_compatibility.clone(),
+            Box::<MappedAttachmentResolver>::default(),
+            config.state_root.join("scripted-first-input-results"),
+        )
+        .unwrap();
+        let controller_root = config
+            .state_root
+            .join("controllers")
+            .join(attachment_id.as_str());
+        let keys = HubContentKeyStore::open(&config.secrets_root, &attachment_id).unwrap();
+        let mut controller = RadioController::create(
+            RadioCore::new(binding.clone()),
+            RadioStateStore::open(controller_root.join("state")).unwrap(),
+            EncryptedSpool::open(controller_root.join("spool"), &keys, true).unwrap(),
+            controller_root.join("attachments"),
+            driver,
+        )
+        .unwrap();
+        controller.set_enabled(true).unwrap();
+        let http = TcpListener::bind("127.0.0.1:0").unwrap();
+        http.set_nonblocking(true).unwrap();
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+        let (server, _) = socket.accept().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let mut server = WebSocket::from_raw_socket(server, Role::Server, None);
+        let router = HubSlackRouter::new(SlackConnection::local_test_connection(
+            client,
+            http.local_addr().unwrap(),
+            slack_identity(),
+        ));
+        let port = router
+            .route_port(
+                attachment_id.clone(),
+                project.notification_policy,
+                registration.owner_user_id.clone(),
+            )
+            .unwrap();
+        let mut service = HubRadioService {
+            provider_attachment_id: attachment_id.clone(),
+            environment_route_generation: 1,
+            service: RadioService::new(controller, port),
+            settings_view: None,
+        };
+
+        let initial = output.app_server_sends();
+        assert!(
+            initial.iter().all(|send| !matches!(
+                send["method"].as_str(),
+                Some("thread/start" | "turn/start")
+            ))
+        );
+        assert_eq!(
+            service
+                .recover_with_store(&mut runtime.state, &runtime.store, observed.clone())
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            service
+                .step_with_store(&mut runtime.state, &runtime.store, observed.clone())
+                .unwrap(),
+            RadioServiceStep::Idle
+        );
+        assert!(matches!(http.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+        assert_eq!(output.app_server_sends(), initial);
+        let mut next = runtime.state.clone();
+        next.mark_creation_ready(&job.job_id).unwrap();
+        next.begin_creation_ready_delivery(&job.job_id).unwrap();
+        runtime.commit(next).unwrap();
+        server
+            .send(Message::text(
+                json!({"type":"hello", "connection_info":{"app_id":"application-1"}}).to_string(),
+            ))
+            .unwrap();
+        server
+            .send(Message::text(slack_message_frame(
+                "early-delivery",
+                "1700000001.000001",
+                root_id.as_str(),
+                "early message",
+                false,
+            )))
+            .unwrap();
+        assert!(matches!(
+            router
+                .route_once(
+                    observed.clone(),
+                    &mut runtime.state,
+                    &runtime.store,
+                    &BTreeMap::new(),
+                    &runtime.mission_control_correlations,
+                    None
+                )
+                .unwrap(),
+            HubSlackPumpStep::Idle
+        ));
+        assert!(server.read().is_err());
+        assert_eq!(router.queued_deliveries(), 0);
+        assert!(service.service.controller().core().is_unused_reservation());
+
+        let cutoff =
+            crate::slack_transport::slack_timestamp(&RadioId::new("1700000002.000003").unwrap())
+                .unwrap();
+        let mut next = runtime.state.clone();
+        next.confirm_creation_ready_delivery(&job.job_id, cutoff.clone())
+            .unwrap();
+        let revision = next
+            .creation_job(&job.job_id)
+            .unwrap()
+            .presentation_revision()
+            .unwrap();
+        next.record_creation_presentation(&job.job_id, revision)
+            .unwrap();
+        next.settle_creation(&job.job_id).unwrap();
+        runtime.commit(next).unwrap();
+        runtime.state = runtime.store.read().unwrap().unwrap();
+        server
+            .send(Message::text(slack_message_frame(
+                "early-delivery",
+                "1700000001.000001",
+                root_id.as_str(),
+                "early message",
+                false,
+            )))
+            .unwrap();
+        assert!(matches!(
+            router
+                .route_once(
+                    observed.clone(),
+                    &mut runtime.state,
+                    &runtime.store,
+                    &BTreeMap::new(),
+                    &runtime.mission_control_correlations,
+                    None
+                )
+                .unwrap(),
+            HubSlackPumpStep::PermanentlyRejected { .. }
+        ));
+        assert!(server.read().unwrap().is_text());
+        assert_eq!(output.app_server_sends(), initial);
+        server
+            .send(Message::text(slack_message_frame(
+                "first-delivery",
+                "1700000003.000004",
+                root_id.as_str(),
+                "first accepted message",
+                false,
+            )))
+            .unwrap();
+        assert!(matches!(
+            router
+                .route_once(
+                    observed.clone(),
+                    &mut runtime.state,
+                    &runtime.store,
+                    &BTreeMap::new(),
+                    &runtime.mission_control_correlations,
+                    None
+                )
+                .unwrap(),
+            HubSlackPumpStep::Routed { .. }
+        ));
+        let mut steps = Vec::new();
+        for _ in 0..4 {
+            steps.push(service.step_with_store(
+                &mut runtime.state,
+                &runtime.store,
+                observed.clone(),
+            ));
+            if output
+                .app_server_sends()
+                .iter()
+                .any(|send| send["method"] == "turn/start")
+            {
+                break;
+            }
+        }
+        let sends = output.app_server_sends();
+        assert_eq!(
+            sends
+                .iter()
+                .filter(|send| send["method"] == "thread/start")
+                .count(),
+            1,
+            "{steps:?}"
+        );
+        assert_eq!(
+            sends
+                .iter()
+                .filter(|send| send["method"] == "turn/start")
+                .count(),
+            1
+        );
+        assert!(
+            serde_json::to_string(&sends)
+                .unwrap()
+                .contains("first accepted message")
+        );
+        assert!(
+            !serde_json::to_string(&sends)
+                .unwrap()
+                .contains("early message")
+        );
+        let saved = RadioStateStore::open(controller_root.join("state"))
+            .unwrap()
+            .read()
+            .unwrap()
+            .unwrap();
+        assert!(saved.binding().codex_thread_ref.is_some());
+        assert!(!saved.is_unused_reservation());
+        assert_eq!(
+            runtime
+                .store
+                .read()
+                .unwrap()
+                .unwrap()
+                .provider_attachment(&attachment_id)
+                .unwrap()
+                .input_after
+                .as_ref(),
+            Some(&cutoff)
+        );
+        drop(service);
+        drop(router);
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
     fn non_default_environment_choice_reserves_one_root_and_first_reply_creates_its_thread() {
         let config = config("slack-non-default-environment-choice");
         let mut runtime = HubRuntime::open(&config).unwrap();
@@ -17069,7 +20002,7 @@ mod tests {
         .unwrap();
         let request =
             environment_choice_request(correlation, "owner-1", "delivery-environment-secondary");
-        let choice = authorize_mission_control_environment_control(
+        let choice = authorize_creation_reuse_launcher(
             &runtime.state,
             &runtime.mission_control_correlations,
             &request,
@@ -17079,6 +20012,7 @@ mod tests {
         assert_eq!(choice.environment.environment_id, secondary.environment_id);
         let root_candidate = candidate("owner-1", "1712345.000020", true);
         let attachment = HubProviderAttachment {
+            input_after: None,
             provider_attachment_id: deterministic_attachment_id(
                 &project.provider_registration_id,
                 &root_candidate,
@@ -17095,31 +20029,11 @@ mod tests {
             },
         };
         let mut next = runtime.state.clone();
-        assert!(
-            next.remember_event(
-                &project.provider_registration_id,
-                &project.conversation_id,
-                request.delivery_id.clone(),
-                request.content_digest.clone(),
-            )
-            .unwrap()
-        );
         next.reserve_provider_attachment(attachment.clone())
             .unwrap();
         runtime.commit(next).unwrap();
 
-        let mut replay = runtime.state.clone();
-        assert!(
-            !replay
-                .remember_event(
-                    &project.provider_registration_id,
-                    &project.conversation_id,
-                    request.delivery_id,
-                    request.content_digest,
-                )
-                .unwrap()
-        );
-        assert_eq!(replay.attachment_count(), 1);
+        assert_eq!(runtime.state.attachment_count(), 1);
 
         let reply_candidate = candidate("owner-1", "1712345.000020", false);
         let binding = select_hub_slack_binding_with_store(
@@ -17836,7 +20750,7 @@ mod tests {
             )
             .unwrap();
             // Hold the refresh epoch fixed so only changed task content advances it.
-            let revision = app_home_revision(&snapshot, &view, &observed_at, &[]).unwrap();
+            let revision = app_home_revision(&snapshot, &view, &observed_at, &[], &[]).unwrap();
             (snapshot.projects[0].agents[0].latest.clone(), revision)
         };
         let mut previous_revision = home(&services).1;
@@ -18257,8 +21171,11 @@ mod tests {
         else {
             panic!("Stop must send a runtime mutation");
         };
+        let RuntimeControllerRemoteRequest::Retained(request) = *request else {
+            panic!("Stop must send a retained mutation");
+        };
         assert_eq!(
-            *request,
+            request,
             runtime
                 .state
                 .lifecycle_job(&job.job_id)
@@ -18292,7 +21209,7 @@ mod tests {
         write_runtime_controller_frame(
             &mut connection,
             &RuntimeControllerControlResponse::Runtime {
-                receipt: Box::new(receipt.clone()),
+                receipt: Box::new(RuntimeControllerRemoteReceipt::Retained(receipt.clone())),
             },
         )
         .unwrap();
@@ -18307,6 +21224,7 @@ mod tests {
                 assert_eq!(result.unwrap(), receipt);
             }
             RuntimeControllerWorkerResult::Capabilities(_) => panic!("unexpected capability probe"),
+            RuntimeControllerWorkerResult::Fresh { .. } => panic!("unexpected creation result"),
         }
         let sends = output.app_server_sends();
         let proofs: Vec<_> = sends

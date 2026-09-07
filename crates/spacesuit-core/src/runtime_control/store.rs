@@ -16,9 +16,14 @@ use crate::{
 };
 
 use super::{
+    CreateFreshRequest, FreshClaim, FreshHostRegistration, FreshOutcome,
     RegisteredEnvironmentProfile, RuntimeControllerOutcome, RuntimeControllerQuota,
-    RuntimeControllerReceipt, RuntimeControllerRequest, RuntimeEnvironmentRecord,
-    contract::{MAX_RUNTIME_CONTROLLER_ENVIRONMENTS, RUNTIME_CONTROLLER_CONTRACT_VERSION},
+    RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRequest,
+    RuntimeEnvironmentRecord,
+    contract::{
+        MAX_RUNTIME_CONTROLLER_ENVIRONMENTS, RUNTIME_CONTROLLER_CONTRACT_VERSION, fresh_bound,
+        retained_version,
+    },
 };
 
 const MAX_STATE_BYTES: u64 = 8 * 1024 * 1024;
@@ -43,6 +48,24 @@ pub(crate) struct PendingMutation {
     pub request: RuntimeControllerRequest,
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FreshCreation {
+    pub request: CreateFreshRequest,
+    pub claim: FreshClaim,
+    pub project_quota: RuntimeControllerQuota,
+    pub claimed_attempts: std::collections::BTreeSet<u8>,
+    pub attempt_keys: Vec<Id>,
+    pub cancelled: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct StoredFreshReceipt {
+    pub request_digest: Digest,
+    pub receipt: RuntimeControllerRemoteReceipt,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum MutationJournalProgress {
     Absent,
@@ -65,6 +88,16 @@ pub(crate) struct DurableControllerState {
     pub receipts: BTreeMap<Id, StoredReceipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<PendingMutation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fresh_host: Option<FreshHostRegistration>,
+    #[serde(default)]
+    pub fresh_revoked: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fresh_creations: BTreeMap<Id, FreshCreation>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fresh_receipts: BTreeMap<Id, StoredFreshReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fresh_pending: Option<Id>,
 }
 
 impl DurableControllerState {
@@ -77,15 +110,26 @@ impl DurableControllerState {
             environments: BTreeMap::new(),
             receipts: BTreeMap::new(),
             pending: None,
+            fresh_host: None,
+            fresh_revoked: false,
+            fresh_creations: BTreeMap::new(),
+            fresh_receipts: BTreeMap::new(),
+            fresh_pending: None,
         }
     }
 
     pub fn validate(&self) -> Result<(), HostControlError> {
         self.installation_quota.validate()?;
-        if self.contract_version != RUNTIME_CONTROLLER_CONTRACT_VERSION
+        if !retained_version(&self.contract_version)
             || self.profiles.len() > MAX_PROFILES
             || self.environments.len() > MAX_RUNTIME_CONTROLLER_ENVIRONMENTS
-            || self.receipts.len() > MAX_RECEIPTS
+            || self
+                .receipts
+                .len()
+                .saturating_add(self.fresh_receipts.len())
+                > MAX_RECEIPTS
+            || self.fresh_creations.len() > self.fresh_receipts.len()
+            || (self.pending.is_some() && self.fresh_pending.is_some())
             || self.installation_quota.max_environments as usize
                 > MAX_RUNTIME_CONTROLLER_ENVIRONMENTS
         {
@@ -94,6 +138,12 @@ impl DurableControllerState {
             ));
         }
         let mut project_quotas = BTreeMap::new();
+        if let Some(host) = &self.fresh_host {
+            host.validate()?;
+            if host.runtime_id != self.runtime_id {
+                return Err(HostControlError::invalid("Fresh host runtime is crossed"));
+            }
+        }
         for (profile_id, profile) in &self.profiles {
             profile.validate()?;
             if profile_id != &profile.profile_id || profile.runtime_id != self.runtime_id {
@@ -157,7 +207,107 @@ impl DurableControllerState {
                 }
             }
         }
-        if self.environments.len() > self.installation_quota.max_environments as usize
+        for (key, creation) in &self.fresh_creations {
+            fresh_bound(creation, 4096)?;
+            creation.project_quota.validate()?;
+            if let Some(source) = &creation.claim.source_ref {
+                source
+                    .validate()
+                    .map_err(|_| HostControlError::invalid("Fresh selection is invalid"))?;
+            }
+            super::RuntimeControllerRemoteRequest::CreateFresh(creation.request.clone())
+                .validate()?;
+            if key != &creation.request.idempotency_key
+                || key != &creation.claim.creation_idempotency_key
+                || creation.claim.runtime_id != self.runtime_id
+                || creation.request.runtime_id != self.runtime_id
+                || creation
+                    .claimed_attempts
+                    .iter()
+                    .any(|attempt| *attempt == 0 || *attempt > creation.claim.attempt)
+                || !(1..=3).contains(&creation.claim.attempt)
+                || creation.attempt_keys.len() != usize::from(creation.claim.attempt)
+                || creation.attempt_keys.last() != Some(&creation.claim.attempt_idempotency_key)
+                || creation.attempt_keys.first() != Some(key)
+                || creation.claim.request_digest
+                    != super::RuntimeControllerRemoteRequest::CreateFresh(creation.request.clone())
+                        .digest()?
+                || creation.claim.project_id != creation.request.project_id
+                || creation.claim.host_id != creation.request.host_id
+                || creation.claim.host_generation != creation.request.host_generation
+                || creation.claim.template_id != creation.request.template_id
+                || creation.claim.template_revision != creation.request.template_revision
+                || creation
+                    .request
+                    .source_ref
+                    .as_ref()
+                    .is_some_and(|source| creation.claim.source_ref.as_ref() != Some(source))
+                || super::controller::operation_id(&creation.claim.request_digest)?
+                    != creation.claim.operation_id
+                || crate::environment::derive_environment_id(
+                    creation.claim.project_id.as_str(),
+                    &creation.claim.environment_instance_id,
+                )
+                .ok()
+                .as_deref()
+                    != Some(creation.claim.environment_id.as_str())
+            {
+                return Err(HostControlError::invalid(
+                    "Fresh creation identity is inconsistent",
+                ));
+            }
+            for (index, attempt_key) in creation.attempt_keys.iter().enumerate() {
+                if !matches!(self.fresh_receipts.get(attempt_key).map(|stored| &stored.receipt), Some(RuntimeControllerRemoteReceipt::Fresh(receipt)) if receipt.creation_idempotency_key == *key && receipt.operation_id.as_ref() == Some(&creation.claim.operation_id) && receipt.attempt == Some((index + 1) as u8) && receipt.environment_id.as_ref() == Some(&creation.claim.environment_id) && receipt.project_id == creation.claim.project_id)
+                {
+                    return Err(HostControlError::invalid(
+                        "Fresh attempt crosses its creation",
+                    ));
+                }
+            }
+        }
+        for (key, stored) in &self.fresh_receipts {
+            stored.receipt.validate()?;
+            if key != stored.receipt.idempotency_key()
+                || stored.receipt.runtime_id() != &self.runtime_id
+                || self.receipts.contains_key(key)
+            {
+                return Err(HostControlError::invalid(
+                    "Fresh receipt identity is inconsistent",
+                ));
+            }
+        }
+        if let Some(key) = &self.fresh_pending {
+            let creation = self
+                .fresh_creations
+                .get(key)
+                .ok_or_else(|| HostControlError::invalid("Fresh reservation is missing"))?;
+            let receipt = self
+                .fresh_receipts
+                .get(&creation.claim.attempt_idempotency_key)
+                .ok_or_else(|| HostControlError::invalid("Fresh attempt is missing"))?;
+            if !matches!(&receipt.receipt, RuntimeControllerRemoteReceipt::Fresh(value) if matches!(value.outcome, FreshOutcome::Pending | FreshOutcome::Uncertain))
+                || self
+                    .environments
+                    .contains_key(&creation.claim.environment_id)
+                || project_environment_counts
+                    .get(&creation.claim.project_id)
+                    .copied()
+                    .unwrap_or(0)
+                    >= creation.project_quota.max_environments as usize
+                || project_running_counts
+                    .get(&creation.claim.project_id)
+                    .copied()
+                    .unwrap_or(0)
+                    >= creation.project_quota.max_running_environments as usize
+            {
+                return Err(HostControlError::invalid(
+                    "Fresh reservation is inconsistent or exceeds quota",
+                ));
+            }
+            installation_running += 1;
+        }
+        if self.environments.len() + usize::from(self.fresh_pending.is_some())
+            > self.installation_quota.max_environments as usize
             || installation_running > self.installation_quota.max_running_environments as usize
         {
             return Err(HostControlError::invalid(
@@ -191,7 +341,13 @@ impl DurableControllerState {
     }
 
     pub fn has_capacity_for_receipt(&self, key: &Id) -> bool {
-        self.receipts.contains_key(key) || self.receipts.len() < MAX_RECEIPTS
+        self.receipts.contains_key(key)
+            || self.fresh_receipts.contains_key(key)
+            || self
+                .receipts
+                .len()
+                .saturating_add(self.fresh_receipts.len())
+                < MAX_RECEIPTS
     }
 
     pub fn has_capacity_for_profile(&self, profile_id: &Id) -> bool {
@@ -350,6 +506,19 @@ impl RuntimeControllerStore {
         &self,
         pending: &PendingMutation,
     ) -> Result<MutationJournalProgress, HostControlError> {
+        self.operation_progress(
+            &pending.operation_id,
+            &pending.request.idempotency_key,
+            &pending.request_digest,
+        )
+    }
+
+    pub fn operation_progress(
+        &self,
+        operation_id: &Id,
+        key: &Id,
+        digest: &Digest,
+    ) -> Result<MutationJournalProgress, HostControlError> {
         let mut progress = MutationJournalProgress::Absent;
         let mut last_matching_index = None;
         for (index, record) in self.journal.records().iter().enumerate() {
@@ -359,7 +528,7 @@ impl RuntimeControllerStore {
                 | JournalEvent::AdmissionNonceConsumed { operation_id, .. }
                 | JournalEvent::Terminal { operation_id, .. } => operation_id,
             };
-            if event_operation_id != &pending.operation_id {
+            if event_operation_id != operation_id {
                 continue;
             }
             last_matching_index = Some(index);
@@ -371,9 +540,7 @@ impl RuntimeControllerStore {
                         intent_digest,
                         ..
                     },
-                ) if idempotency_key == &pending.request.idempotency_key
-                    && intent_digest == &pending.request_digest =>
-                {
+                ) if idempotency_key == key && intent_digest == digest => {
                     MutationJournalProgress::Intent
                 }
                 (
@@ -404,10 +571,35 @@ impl RuntimeControllerStore {
         Ok(progress)
     }
 
-    fn reconcile_journal(
+    pub(crate) fn reconcile_journal(
         &mut self,
         state: &DurableControllerState,
     ) -> Result<(), HostControlError> {
+        if let Some(key) = &state.fresh_pending {
+            let creation = state
+                .fresh_creations
+                .get(key)
+                .ok_or_else(journal_state_mismatch)?;
+            let key = &creation.claim.attempt_idempotency_key;
+            let stored = state
+                .fresh_receipts
+                .get(key)
+                .ok_or_else(journal_state_mismatch)?;
+            let operation_id = super::controller::operation_id(&stored.request_digest)?;
+            return match self.operation_progress(&operation_id, key, &stored.request_digest)? {
+                MutationJournalProgress::Absent => {
+                    self.close_superseded_fresh_attempt(state, &creation.claim)?;
+                    self.append(JournalEvent::Intent {
+                        operation_id,
+                        idempotency_key: key.clone(),
+                        intent_digest: stored.request_digest.clone(),
+                    })
+                }
+                MutationJournalProgress::Intent
+                | MutationJournalProgress::ProviderObserved { .. } => Ok(()),
+                MutationJournalProgress::Terminal => Err(journal_state_mismatch()),
+            };
+        }
         if let Some(pending) = &state.pending {
             return match self.mutation_progress(pending)? {
                 MutationJournalProgress::Absent => {
@@ -428,6 +620,24 @@ impl RuntimeControllerStore {
             };
         }
 
+        if let Some(JournalEvent::Intent {
+            operation_id,
+            idempotency_key,
+            intent_digest,
+        }) = self
+            .journal
+            .records()
+            .last()
+            .map(|record| record.event.clone())
+            && let Some(stored) = state.fresh_receipts.get(&idempotency_key)
+        {
+            if stored.request_digest != intent_digest
+                || !matches!(&stored.receipt, RuntimeControllerRemoteReceipt::Fresh(receipt) if matches!(receipt.outcome, FreshOutcome::Created | FreshOutcome::Failed | FreshOutcome::Cancelled))
+            {
+                return Err(journal_state_mismatch());
+            }
+            self.append(JournalEvent::ProviderObserved { operation_id, disposition: if matches!(&stored.receipt, RuntimeControllerRemoteReceipt::Fresh(receipt) if receipt.outcome == FreshOutcome::Created) { ProviderDisposition::Succeeded } else { ProviderDisposition::Failed }, receipt_digest: Some(stored.receipt.digest()?) })?;
+        }
         let Some(JournalEvent::ProviderObserved {
             operation_id,
             disposition,
@@ -500,6 +710,21 @@ impl RuntimeControllerStore {
                 && recorded_receipt_digest == &receipt_digest => {}
             _ => return Err(journal_state_mismatch()),
         }
+        if let Some(stored) = state.fresh_receipts.get(&idempotency_key) {
+            if stored.request_digest != intent_digest
+                || receipt_digest.as_ref() != Some(&stored.receipt.digest()?)
+            {
+                return Err(journal_state_mismatch());
+            }
+            return self.append(JournalEvent::Terminal {
+                operation_id,
+                disposition: if disposition == ProviderDisposition::Succeeded {
+                    TerminalDisposition::Succeeded
+                } else {
+                    TerminalDisposition::Failed
+                },
+            });
+        }
         let stored = state
             .receipts
             .get(&idempotency_key)
@@ -513,6 +738,50 @@ impl RuntimeControllerStore {
         self.append(JournalEvent::Terminal {
             operation_id,
             disposition: terminal_disposition,
+        })
+    }
+
+    fn close_superseded_fresh_attempt(
+        &mut self,
+        state: &DurableControllerState,
+        claim: &FreshClaim,
+    ) -> Result<(), HostControlError> {
+        let Some(last) = self.journal.records().last() else {
+            return Ok(());
+        };
+        let operation = match &last.event {
+            JournalEvent::Terminal { .. } => return Ok(()),
+            JournalEvent::Intent { operation_id, .. }
+            | JournalEvent::ProviderObserved { operation_id, .. } => operation_id.clone(),
+            _ => return Err(journal_state_mismatch()),
+        };
+        let (key, stored) = state
+            .fresh_receipts
+            .iter()
+            .find(|(_, stored)| {
+                super::controller::operation_id(&stored.request_digest).as_ref() == Ok(&operation)
+            })
+            .ok_or_else(journal_state_mismatch)?;
+        if !matches!(&stored.receipt, RuntimeControllerRemoteReceipt::Fresh(receipt) if receipt.outcome == FreshOutcome::Uncertain && receipt.operation_id.as_ref() == Some(&claim.operation_id) && receipt.attempt.is_some_and(|attempt| attempt + 1 == claim.attempt))
+        {
+            return Err(journal_state_mismatch());
+        }
+        let fingerprint = stored.receipt.digest()?;
+        match self.operation_progress(&operation, key, &stored.request_digest)? {
+            MutationJournalProgress::Intent => self.append(JournalEvent::ProviderObserved {
+                operation_id: operation.clone(),
+                disposition: ProviderDisposition::Partial,
+                receipt_digest: Some(fingerprint.clone()),
+            })?,
+            MutationJournalProgress::ProviderObserved {
+                disposition: ProviderDisposition::Partial,
+                receipt_digest,
+            } if receipt_digest.as_ref() == Some(&fingerprint) => {}
+            _ => return Err(journal_state_mismatch()),
+        }
+        self.append(JournalEvent::Terminal {
+            operation_id: operation,
+            disposition: TerminalDisposition::Partial,
         })
     }
 }

@@ -17,7 +17,7 @@ mod hub;
 mod hub_ssh;
 mod hub_state;
 mod lifecycle;
-#[cfg(unix)]
+#[cfg_attr(not(unix), allow(dead_code))]
 mod mission_control;
 mod mission_control_correlation;
 mod result;
