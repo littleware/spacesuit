@@ -94,7 +94,8 @@ pub(crate) struct MissionControlCreationView<'a> {
     pub projects: MissionControlCreationPage<'a>,
     pub targets: MissionControlCreationPage<'a>,
     pub shared_tasks: Option<MissionControlCreationTaskPage<'a>>,
-    /// None means the configured source omits a ref and uses repository default.
+    /// Advisory source from the last registration; launch reads current YAML.
+    /// None means that registration used the repository default.
     pub configured_source: Option<&'a str>,
     pub notice: Option<&'a str>,
     pub can_submit: bool,

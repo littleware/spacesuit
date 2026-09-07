@@ -6475,7 +6475,7 @@ pub(crate) fn render_slack_new_task_view(
     push_new_task_page(&mut blocks, &view.targets, false, view.selection.mode)?;
     if fresh {
         let options = [
-            json!({"text": new_task_text("Project default"), "value": "configured"}),
+            json!({"text": new_task_text("Use spacesuit.yaml at launch"), "value": "configured"}),
             json!({"text": new_task_text("Branch"), "value": "branch"}),
             json!({"text": new_task_text("Pull request"), "value": "pull-request"}),
         ];
@@ -6491,12 +6491,11 @@ pub(crate) fn render_slack_new_task_view(
             MissionControlCreationSourceInput::Configured => {
                 let text = if view.selection.target.is_some() {
                     format!(
-                        "Configured in spacesuit.yaml: {}",
-                        view.configured_source
-                            .unwrap_or("Repository default, resolved during launch")
+                        "Last registered source: {}. Launch reads the current spacesuit.yaml.",
+                        view.configured_source.unwrap_or("Repository default")
                     )
                 } else {
-                    "Select a registered host and template to see its configured source.".to_owned()
+                    "Launch reads the current spacesuit.yaml. Select a registered host and template to see its last registered source.".to_owned()
                 };
                 blocks.push(json!({"type": "context", "elements": [new_task_text(&text)]}));
             }
@@ -9089,11 +9088,9 @@ mod tests {
                 .iter()
                 .any(|block| block["element"]["type"] == "plain_text_input")
         );
-        assert!(
-            rendered
-                .to_string()
-                .contains("Repository default, resolved during launch")
-        );
+        assert!(rendered.to_string().contains(
+            "Last registered source: Repository default. Launch reads the current spacesuit.yaml."
+        ));
         assert!(
             rendered
                 .to_string()

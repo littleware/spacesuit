@@ -8227,7 +8227,7 @@ fn creation_projection(
     if targets.is_empty() {
         projection.notice = Some(match selection.mode {
             MissionControlCreationMode::Fresh => {
-                "Fresh is unavailable. Start the registered host worker, then refresh this form. You can also explicitly choose Reuse."
+                "Fresh is unavailable. Check the host's Fresh registration and worker, then refresh this form. You can also explicitly choose Reuse."
             }
             MissionControlCreationMode::Reuse => "This project has no ready environment to reuse.",
         });
