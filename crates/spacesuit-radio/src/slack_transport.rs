@@ -8812,7 +8812,7 @@ mod tests {
     }
 
     #[test]
-    // FR-RADIO-010 / TC-ACC-RADIO-003 / TC-SEC-RADIO-004.
+    // FR-RADIO-010-CATALOG-CONTROLS / TC-ACC-RADIO-003 / TC-SEC-RADIO-004.
     fn native_settings_authenticates_origin_and_keeps_open_close_read_only() {
         let mut open = notification_policy_frame(&format!(
             "{}|{}",
@@ -9113,7 +9113,7 @@ mod tests {
     }
 
     #[test]
-    // FR-RADIO-010 / TC-ACC-RADIO-003: catalog text remains complete and inert.
+    // FR-RADIO-010-CATALOG-CONTROLS / TC-ACC-RADIO-003: complete inert catalog text.
     fn model_catalog_preserves_every_text_chunk_and_points_to_task_settings() {
         let binding = binding();
         let catalog = format!(
