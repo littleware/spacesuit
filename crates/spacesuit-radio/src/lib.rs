@@ -19,7 +19,6 @@ mod hub_state;
 mod lifecycle;
 #[cfg(unix)]
 mod mission_control;
-#[cfg(any(unix, test))]
 mod mission_control_correlation;
 mod result;
 mod runtime_controller_client;

@@ -26,15 +26,16 @@ use crate::slack::{
     MISSION_CONTROL_STATUS_ACTION_ID, MISSION_CONTROL_STEER_ACTION_ID,
 };
 use crate::{
-    APP_TOKEN_SCOPES, AcquiredAttachment, ActionSource, ApprovalDecision, AttachmentAcquisition,
-    AttachmentDestination, BOT_TOKEN_SCOPES, BoundedText, HubLifecycleAction, InboundAction,
-    MediaClass, NotificationHint, OpaqueRef, OutboundPresentation, ProviderAttachmentIntent,
-    ProviderAttachmentMetadata, ProviderConversation, ProviderHistoryItem, ProviderInboundEnvelope,
-    ProviderInteractiveQuestion, ProviderModelOption, ProviderOutboundEnvelope,
-    ProviderQuestionResponseMode, ProviderReconciliation, ProviderWatermark, RadioBinding,
-    RadioError, RadioErrorCode, RadioId, RadioTimestamp, RemotePrincipal, ResultArtifactSource,
-    SlackEventKind, escape_slack_text, parse_slack_attachment_text, parse_slack_hub_lifecycle,
-    parse_slack_hub_resume, parse_slack_message, validate_slack_scopes,
+    APP_TOKEN_SCOPES, AcquiredAttachment, ActionKind, ActionSource, ApprovalDecision,
+    AttachmentAcquisition, AttachmentDestination, BOT_TOKEN_SCOPES, BoundedText,
+    HubLifecycleAction, InboundAction, MediaClass, NotificationHint, OpaqueRef,
+    OutboundPresentation, ProviderAttachmentIntent, ProviderAttachmentMetadata,
+    ProviderConversation, ProviderHistoryItem, ProviderInboundEnvelope,
+    ProviderInteractiveQuestion, ProviderOutboundEnvelope, ProviderQuestionResponseMode,
+    ProviderReconciliation, ProviderWatermark, RadioBinding, RadioError, RadioErrorCode, RadioId,
+    RadioTimestamp, RemotePrincipal, ResultArtifactSource, SlackEventKind, escape_slack_text,
+    parse_slack_attachment_text, parse_slack_hub_lifecycle, parse_slack_hub_resume,
+    parse_slack_message, validate_slack_scopes,
 };
 
 const SLACK_API_ROOT: &str = "https://slack.com/api";
@@ -71,7 +72,16 @@ const MAX_SLACK_OPTION_VALUE_CHARACTERS: usize = 150;
 const MAX_SLACK_MODAL_METADATA_CHARACTERS: usize = 3_000;
 const MAX_SLACK_MODAL_LABEL_CHARACTERS: usize = 2_000;
 const MAX_SLACK_OPTION_TEXT_CHARACTERS: usize = 75;
+#[cfg(any(unix, test))]
 const MAX_SLACK_STATIC_SELECT_OPTIONS: usize = 100;
+const SETTINGS_MODAL_CALLBACK_ID: &str = "spacesuit_radio_settings";
+const SETTINGS_MODEL_ACTION_ID: &str = "spacesuit_radio_settings_model";
+const SETTINGS_EFFORT_ACTION_ID: &str = "spacesuit_radio_settings_effort";
+const SETTINGS_PREVIOUS_PAGE_ACTION_ID: &str = "spacesuit_radio_settings_previous";
+const SETTINGS_NEXT_PAGE_ACTION_ID: &str = "spacesuit_radio_settings_next";
+const SETTINGS_REFRESH_ACTION_ID: &str = "spacesuit_radio_settings_refresh";
+const MAX_SETTINGS_METADATA_BYTES: usize = 115;
+const MAX_SETTINGS_VIEW_HASH_BYTES: usize = 256;
 const MAX_SLACK_QUESTION_ANSWER_CHARACTERS: usize = 3_000;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 const APP_TOKEN_SERVICE: &str = "dev.spacesuit.radio-slack-app-token";
@@ -90,6 +100,142 @@ struct SlackSteerModalMetadata {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SlackMissionControlSteerMetadata {
     interaction_correlation_ref: OpaqueRef,
+}
+
+#[derive(Clone, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SlackSettingsMetadata {
+    pub route_correlation: RadioId,
+    pub page: u8,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SlackSettingsViewRef {
+    pub view_id: RadioId,
+    pub hash: String,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+#[derive(Clone, Eq, PartialEq)]
+pub struct SlackSettingsRequest {
+    pub(crate) delivery_id: RadioId,
+    pub(crate) provider: crate::ProviderIdentity,
+    pub(crate) owner_user_id: RadioId,
+    pub(crate) metadata: SlackSettingsMetadata,
+    pub(crate) action: SlackSettingsAction,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+#[derive(Clone, Eq, PartialEq)]
+pub(crate) enum SlackSettingsAction {
+    Open {
+        trigger_id: Zeroizing<String>,
+    },
+    Select {
+        view: SlackSettingsViewRef,
+        action_kind: ActionKind,
+        choice: RadioId,
+        job_id: RadioId,
+        message_id: RadioId,
+        provider_timestamp: RadioTimestamp,
+        content_digest: Digest,
+    },
+    Page {
+        view: SlackSettingsViewRef,
+        page: u8,
+    },
+    Refresh {
+        view: SlackSettingsViewRef,
+    },
+    Close {
+        view_id: RadioId,
+    },
+}
+
+impl fmt::Debug for SlackSettingsRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let action = match self.action {
+            SlackSettingsAction::Open { .. } => "Open",
+            SlackSettingsAction::Select { .. } => "Select",
+            SlackSettingsAction::Page { .. } => "Page",
+            SlackSettingsAction::Refresh { .. } => "Refresh",
+            SlackSettingsAction::Close { .. } => "Close",
+        };
+        formatter
+            .debug_struct("SlackSettingsRequest")
+            .field("action", &action)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(any(unix, test))]
+pub(crate) struct SettingsChoice {
+    pub label: String,
+    pub value: RadioId,
+    pub selected: bool,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[cfg(any(unix, test))]
+pub(crate) enum SettingsViewState {
+    Loading,
+    Ready,
+    Pending,
+    Unavailable,
+}
+
+#[cfg(any(unix, test))]
+pub(crate) struct SettingsView<'a> {
+    pub current_model: Option<&'a str>,
+    pub current_effort: Option<&'a str>,
+    pub model_choices: &'a [SettingsChoice],
+    pub effort_choices: &'a [SettingsChoice],
+    pub page_count: u8,
+    pub state: SettingsViewState,
+    pub notice: Option<&'a str>,
+}
+
+#[cfg(any(unix, test))]
+impl SlackSettingsRequest {
+    pub(crate) fn selection_envelope(
+        &self,
+        binding: &RadioBinding,
+        resolved_action: InboundAction,
+        received_at: RadioTimestamp,
+    ) -> Result<ProviderInboundEnvelope, RadioError> {
+        let SlackSettingsAction::Select {
+            action_kind,
+            job_id,
+            message_id,
+            provider_timestamp,
+            content_digest,
+            ..
+        } = &self.action
+        else {
+            return Err(interaction_error(
+                "Slack Settings request is not a selection",
+            ));
+        };
+        if resolved_action.kind() != *action_kind
+            || !matches!(action_kind, ActionKind::SetModel | ActionKind::SetEffort)
+        {
+            return Err(interaction_error(
+                "Slack Settings selection changed its authorized target",
+            ));
+        }
+        SlackMissionControlAgentControl {
+            delivery_id: self.delivery_id.clone(),
+            job_id: job_id.clone(),
+            message_id: message_id.clone(),
+            provider_timestamp: Some(provider_timestamp.clone()),
+            provider: self.provider.clone(),
+            owner_user_id: self.owner_user_id.clone(),
+            route_correlation: Some(self.metadata.route_correlation.clone()),
+            action: SlackMissionControlAgentAction::Dispatch(resolved_action),
+            content_digest: content_digest.clone(),
+        }
+        .normalize(binding, received_at)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -669,6 +815,7 @@ pub enum SlackRouteReceive {
     MissionControlNavigation(SlackMissionControlNavigation),
     MissionControlNotificationPolicy(SlackMissionControlNotificationPolicy),
     MissionControlAgentControl(SlackMissionControlAgentControl),
+    Settings(SlackSettingsRequest),
     PermanentlyRejected(RadioId),
     Idle,
     Disconnect,
@@ -2188,6 +2335,17 @@ impl SlackConnection {
                         }
                         Err(error) => return Err(error),
                     }
+                    match delivery.settings_candidate(&self.identity, application_id) {
+                        Ok(Some(request)) => return Ok(SlackRouteReceive::Settings(request)),
+                        Ok(None) => {}
+                        Err(error) if error.code == RadioErrorCode::Identity => return Err(error),
+                        Err(error) if !error.retryable => {
+                            return Ok(SlackRouteReceive::PermanentlyRejected(
+                                delivery.delivery_id,
+                            ));
+                        }
+                        Err(error) => return Err(error),
+                    }
                     match delivery
                         .mission_control_agent_control_candidate(&self.identity, application_id)
                     {
@@ -2587,6 +2745,53 @@ impl SlackConnection {
         self.socket.acknowledge(&request.delivery_id)?;
         self.transport.call_bot("views.open", &modal)?;
         Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn open_settings_loading(
+        &mut self,
+        request: &SlackSettingsRequest,
+    ) -> Result<SlackSettingsViewRef, RadioError> {
+        let SlackSettingsAction::Open { trigger_id } = &request.action else {
+            return Err(interaction_error(
+                "Slack Settings request is not a launcher",
+            ));
+        };
+        let view = render_settings_view(
+            &request.metadata,
+            &SettingsView {
+                current_model: None,
+                current_effort: None,
+                model_choices: &[],
+                effort_choices: &[],
+                page_count: 0,
+                state: SettingsViewState::Loading,
+                notice: None,
+            },
+        )?;
+        self.socket.acknowledge(&request.delivery_id)?;
+        let response = self.transport.call_bot(
+            "views.open",
+            &json!({"trigger_id": trigger_id.as_str(), "view": view}),
+        )?;
+        settings_view_ref(&response.value)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn update_settings_view(
+        &self,
+        target: &SlackSettingsViewRef,
+        metadata: &SlackSettingsMetadata,
+        view: &SettingsView<'_>,
+    ) -> Result<String, RadioError> {
+        let response = self.transport.call_bot(
+            "views.update",
+            &json!({
+                "view_id": target.view_id, "hash": target.hash,
+                "view": render_settings_view(metadata, view)?,
+            }),
+        )?;
+        settings_updated_hash(target, &response.value)
     }
 
     pub fn present(
@@ -3054,6 +3259,182 @@ impl SlackSocketDelivery {
             provider,
             owner_user_id,
             route_correlation,
+        }))
+    }
+
+    fn settings_candidate(
+        &self,
+        identity: &SlackAuthIdentity,
+        application_id: &RadioId,
+    ) -> Result<Option<SlackSettingsRequest>, RadioError> {
+        if self.kind != SlackSocketPayloadKind::Interactive {
+            return Ok(None);
+        }
+        if self
+            .payload
+            .pointer("/actions/0/action_id")
+            .and_then(Value::as_str)
+            == Some(MISSION_CONTROL_MORE_ACTION_ID)
+            && let Some((MISSION_CONTROL_MORE_MODELS, correlation)) = self
+                .payload
+                .pointer("/actions/0/selected_option/value")
+                .and_then(Value::as_str)
+                .and_then(|value| value.split_once('|'))
+        {
+            let Some(AuthenticatedAppHomeAction {
+                provider,
+                owner_user_id,
+                ..
+            }) = self.authenticated_app_home_action(
+                identity,
+                application_id,
+                MISSION_CONTROL_MORE_ACTION_ID,
+            )?
+            else {
+                return Ok(None);
+            };
+            let trigger_id = self
+                .payload
+                .get("trigger_id")
+                .and_then(Value::as_str)
+                .filter(|value| {
+                    !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
+                })
+                .ok_or_else(|| malformed_provider("Slack Settings trigger is malformed"))?;
+            let metadata = SlackSettingsMetadata {
+                route_correlation: RadioId::new(correlation.to_owned())?,
+                page: 0,
+            };
+            settings_metadata_json(&metadata)?;
+            return Ok(Some(SlackSettingsRequest {
+                delivery_id: self.delivery_id.clone(),
+                provider,
+                owner_user_id,
+                metadata,
+                action: SlackSettingsAction::Open {
+                    trigger_id: Zeroizing::new(trigger_id.to_owned()),
+                },
+            }));
+        }
+        if self
+            .payload
+            .pointer("/view/callback_id")
+            .and_then(Value::as_str)
+            != Some(SETTINGS_MODAL_CALLBACK_ID)
+        {
+            return Ok(None);
+        }
+        let payload_type = self.payload.get("type").and_then(Value::as_str);
+        if !matches!(payload_type, Some("block_actions" | "view_closed"))
+            || self.payload.pointer("/view/type").and_then(Value::as_str) != Some("modal")
+        {
+            return Err(malformed_provider(
+                "Slack Settings interaction is not from its modal",
+            ));
+        }
+        let team_id = json_id(&self.payload, "/team/id")?;
+        let api_app_id = json_id(&self.payload, "/api_app_id")?;
+        if team_id != identity.team_id || api_app_id != *application_id {
+            return Err(provider_error(
+                RadioErrorCode::Identity,
+                false,
+                "Slack Settings changed installation identity",
+            ));
+        }
+        let provider = crate::ProviderIdentity::slack(
+            stable_slack_id("installation", &[team_id.as_str(), api_app_id.as_str()])?,
+            team_id,
+            api_app_id,
+        );
+        let owner_user_id = json_id(&self.payload, "/user/id")?;
+        let encoded_metadata = self
+            .payload
+            .pointer("/view/private_metadata")
+            .and_then(Value::as_str)
+            .filter(|value| value.len() <= MAX_SETTINGS_METADATA_BYTES)
+            .ok_or_else(|| malformed_provider("Slack Settings metadata is malformed"))?;
+        let metadata: SlackSettingsMetadata = serde_json::from_str(encoded_metadata)
+            .map_err(|_| malformed_provider("Slack Settings metadata is malformed"))?;
+        settings_metadata_json(&metadata)?;
+        let action = if payload_type == Some("view_closed") {
+            SlackSettingsAction::Close {
+                view_id: json_id(&self.payload, "/view/id")?,
+            }
+        } else {
+            let view = settings_view_ref(&self.payload)?;
+            if self
+                .payload
+                .pointer("/container/type")
+                .and_then(Value::as_str)
+                != Some("view")
+                || json_id(&self.payload, "/container/view_id")? != view.view_id
+            {
+                return Err(malformed_provider(
+                    "Slack Settings action changed its native view",
+                ));
+            }
+            let actions = self
+                .payload
+                .get("actions")
+                .and_then(Value::as_array)
+                .filter(|actions| actions.len() == 1)
+                .ok_or_else(|| malformed_provider("Slack Settings action is malformed"))?;
+            let action = &actions[0];
+            match action.get("action_id").and_then(Value::as_str) {
+                Some(SETTINGS_MODEL_ACTION_ID | SETTINGS_EFFORT_ACTION_ID) => {
+                    let action_kind = if action["action_id"] == SETTINGS_MODEL_ACTION_ID {
+                        ActionKind::SetModel
+                    } else {
+                        ActionKind::SetEffort
+                    };
+                    let choice = action
+                        .pointer("/selected_option/value")
+                        .and_then(Value::as_str)
+                        .filter(|value| value.len() <= MAX_SLACK_OPTION_VALUE_CHARACTERS)
+                        .ok_or_else(|| malformed_provider("Slack Settings choice is malformed"))?;
+                    let choice = RadioId::new(choice.to_owned())?;
+                    let message_id = json_id_value(action, "action_ts")?;
+                    let provider_timestamp = slack_timestamp(&message_id)?;
+                    // Use only the original authenticated event. Catalog resolution,
+                    // delivery retries and replaceable view state cannot change identity.
+                    let content_digest = Digest::of_json(&json!({
+                        "kind": "spacesuit-slack-settings-v1", "provider": &provider,
+                        "ownerUserId": &owner_user_id, "viewId": &view.view_id,
+                        "action": action_kind, "choice": &choice, "actionTimestamp": &message_id,
+                    }))
+                    .map_err(|_| {
+                        malformed_provider("Slack Settings action cannot be canonicalized")
+                    })?;
+                    let job_id = stable_slack_id("settings", &[content_digest.as_str()])?;
+                    SlackSettingsAction::Select {
+                        view,
+                        action_kind,
+                        choice,
+                        job_id,
+                        message_id,
+                        provider_timestamp,
+                        content_digest,
+                    }
+                }
+                Some(SETTINGS_PREVIOUS_PAGE_ACTION_ID | SETTINGS_NEXT_PAGE_ACTION_ID) => {
+                    let page = action
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .and_then(|value| value.parse::<u8>().ok())
+                        .filter(|page| *page < 10)
+                        .ok_or_else(|| malformed_provider("Slack Settings page is malformed"))?;
+                    SlackSettingsAction::Page { view, page }
+                }
+                Some(SETTINGS_REFRESH_ACTION_ID) => SlackSettingsAction::Refresh { view },
+                _ => return Err(malformed_provider("Slack Settings action is unsupported")),
+            }
+        };
+        Ok(Some(SlackSettingsRequest {
+            delivery_id: self.delivery_id.clone(),
+            provider,
+            owner_user_id,
+            metadata,
+            action,
         }))
     }
 
@@ -4670,10 +5051,7 @@ enum ControllerBlocks<'a> {
         steer: &'a OpaqueRef,
         interrupt: &'a OpaqueRef,
     },
-    ModelCatalog {
-        models: &'a [ProviderModelOption],
-        selected_model_id: Option<&'a RadioId>,
-    },
+    ModelCatalog,
 }
 
 #[cfg(test)]
@@ -4696,17 +5074,10 @@ fn render_message_requests_with_owner_notification(
         | OutboundPresentation::Status { text } => {
             (text.as_str(), envelope.notification_hint, None)
         }
-        OutboundPresentation::ModelCatalog {
-            text,
-            models,
-            selected_model_id,
-        } => (
+        OutboundPresentation::ModelCatalog { text, .. } => (
             text.as_str(),
             NotificationHint::None,
-            Some(ControllerBlocks::ModelCatalog {
-                models,
-                selected_model_id: selected_model_id.as_ref(),
-            }),
+            Some(ControllerBlocks::ModelCatalog),
         ),
         OutboundPresentation::InnerApproval {
             interaction_correlation_ref,
@@ -4835,10 +5206,7 @@ fn render_message_requests_with_owner_notification(
                 ControllerBlocks::ActiveTurn { steer, interrupt } => {
                     active_turn_blocks(text, steer, interrupt)
                 }
-                ControllerBlocks::ModelCatalog {
-                    models,
-                    selected_model_id,
-                } => model_catalog_blocks(text, models, *selected_model_id),
+                ControllerBlocks::ModelCatalog => model_catalog_blocks(chunk),
             };
         }
         requests.push(request);
@@ -5073,117 +5441,180 @@ fn active_turn_blocks(
     ])
 }
 
-fn model_catalog_blocks(
-    text: &str,
-    models: &[ProviderModelOption],
-    selected_model_id: Option<&RadioId>,
-) -> Value {
-    let mut model_options = Vec::new();
-    let mut effort_options = Vec::new();
-    let mut provider_limited = false;
+fn settings_metadata_json(metadata: &SlackSettingsMetadata) -> Result<String, RadioError> {
+    if metadata.page >= 10 || metadata.route_correlation.as_str().len() != 83 {
+        return Err(interaction_error(
+            "Slack Settings metadata is outside its bound",
+        ));
+    }
+    let encoded = serde_json::to_string(metadata)
+        .map_err(|_| interaction_error("Slack Settings metadata cannot be encoded"))?;
+    if encoded.len() > MAX_SETTINGS_METADATA_BYTES {
+        return Err(interaction_error(
+            "Slack Settings metadata is outside its bound",
+        ));
+    }
+    Ok(encoded)
+}
 
-    for model in models {
-        let model_id = model.model_id.as_str();
-        if model_id.chars().count() <= MAX_SLACK_OPTION_TEXT_CHARACTERS
-            && model_options.len() < MAX_SLACK_STATIC_SELECT_OPTIONS
-        {
-            model_options.push(json!({
-                "text": {
-                    "type": "plain_text",
-                    "text": prefix_chars(
-                        model.display_name.as_str(),
-                        MAX_SLACK_OPTION_TEXT_CHARACTERS,
-                    ),
-                    "emoji": false,
-                },
-                "value": model_id,
-            }));
-        } else {
-            provider_limited = true;
+fn settings_view_ref(value: &Value) -> Result<SlackSettingsViewRef, RadioError> {
+    let view_id = json_id(value, "/view/id")?;
+    let hash = value
+        .pointer("/view/hash")
+        .and_then(Value::as_str)
+        .filter(|hash| {
+            !hash.is_empty()
+                && hash.len() <= MAX_SETTINGS_VIEW_HASH_BYTES
+                && !hash.chars().any(char::is_control)
+        })
+        .ok_or_else(|| interaction_error("Slack Settings view hash is malformed"))?;
+    Ok(SlackSettingsViewRef {
+        view_id,
+        hash: hash.to_owned(),
+    })
+}
+
+#[cfg(any(unix, test))]
+fn settings_updated_hash(
+    target: &SlackSettingsViewRef,
+    response: &Value,
+) -> Result<String, RadioError> {
+    let updated = settings_view_ref(response)?;
+    if updated.view_id != target.view_id {
+        return Err(interaction_error(
+            "Slack Settings update changed its native view",
+        ));
+    }
+    Ok(updated.hash)
+}
+
+#[cfg(any(unix, test))]
+fn render_settings_view(
+    metadata: &SlackSettingsMetadata,
+    view: &SettingsView<'_>,
+) -> Result<Value, RadioError> {
+    let text = |text: &str| json!({"type": "plain_text", "text": text, "emoji": false});
+    let section = |value: &str| json!({"type": "section", "text": text(value)});
+    let mut blocks = Vec::new();
+    if view.state == SettingsViewState::Loading {
+        blocks.push(section("Loading current model and reasoning effort…"));
+    } else {
+        blocks.push(section(&format!(
+            "Current model: {}\nCurrent reasoning effort: {}",
+            view.current_model.unwrap_or("Unavailable"),
+            view.current_effort
+                .unwrap_or(if view.state == SettingsViewState::Unavailable {
+                    "Unavailable"
+                } else {
+                    "Unset"
+                }),
+        )));
+        blocks.push(json!({"type": "context", "elements": [text("Changes apply independently to the next turn.")]}));
+        if view.state == SettingsViewState::Pending {
+            blocks.push(section("Change pending confirmation…"));
+        } else if view.state == SettingsViewState::Unavailable {
+            blocks.push(section(
+                "Settings are unavailable. Refresh or reopen Settings from Home.",
+            ));
         }
-        if selected_model_id != Some(&model.model_id) {
-            continue;
+        if let Some(notice) = view.notice {
+            if notice.is_empty() || notice.chars().count() > MAX_SLACK_BLOCK_TEXT_CHARACTERS {
+                return Err(interaction_error(
+                    "Slack Settings notice is outside its bound",
+                ));
+            }
+            blocks.push(section(notice));
         }
-        for effort in &model.efforts {
-            if effort.as_str().chars().count() <= MAX_SLACK_OPTION_TEXT_CHARACTERS
-                && effort_options.len() < MAX_SLACK_STATIC_SELECT_OPTIONS
-            {
-                effort_options.push(json!({
-                    "text": {
-                        "type": "plain_text",
-                        "text": effort.as_str(),
-                        "emoji": false,
-                    },
-                    "value": effort.as_str(),
-                }));
-            } else {
-                provider_limited = true;
+        if view.state == SettingsViewState::Ready {
+            if !(1..=10).contains(&view.page_count) || metadata.page >= view.page_count {
+                return Err(interaction_error(
+                    "Slack Settings page is outside its catalog",
+                ));
+            }
+            for (label, action_id, choices) in [
+                ("Model", SETTINGS_MODEL_ACTION_ID, view.model_choices),
+                (
+                    "Reasoning effort",
+                    SETTINGS_EFFORT_ACTION_ID,
+                    view.effort_choices,
+                ),
+            ] {
+                if choices.is_empty() {
+                    blocks.push(section(if action_id == SETTINGS_EFFORT_ACTION_ID {
+                        "Reasoning effort selection is unavailable for the current model."
+                    } else {
+                        "Model choices are unavailable."
+                    }));
+                    continue;
+                }
+                if choices.len() > MAX_SLACK_STATIC_SELECT_OPTIONS
+                    || choices.iter().filter(|choice| choice.selected).count() > 1
+                    || choices
+                        .iter()
+                        .map(|choice| &choice.value)
+                        .collect::<BTreeSet<_>>()
+                        .len()
+                        != choices.len()
+                    || choices.iter().any(|choice| {
+                        choice.label.is_empty()
+                            || choice.value.as_str().len() > MAX_SLACK_OPTION_VALUE_CHARACTERS
+                    })
+                {
+                    return Err(interaction_error(
+                        "Slack Settings choices exceed native menu limits",
+                    ));
+                }
+                let options = choices.iter().map(|choice| json!({"text": text(prefix_chars(&choice.label, MAX_SLACK_OPTION_TEXT_CHARACTERS)), "value": choice.value})).collect::<Vec<_>>();
+                let mut select = json!({"type": "static_select", "action_id": action_id, "placeholder": text(label), "options": options});
+                if let Some(index) = choices.iter().position(|choice| choice.selected) {
+                    select["initial_option"] = select["options"][index].clone();
+                }
+                // Fresh opaque choices also replace block identity, so the native
+                // view cannot retain a previous input over confirmed current values.
+                blocks.push(json!({"type": "section", "block_id": format!("{action_id}_{}", choices[0].value), "text": text(label), "accessory": select}));
             }
         }
+        if matches!(
+            view.state,
+            SettingsViewState::Ready | SettingsViewState::Unavailable
+        ) {
+            let mut actions = Vec::new();
+            if view.state == SettingsViewState::Ready && metadata.page > 0 {
+                actions.push(json!({"type": "button", "action_id": SETTINGS_PREVIOUS_PAGE_ACTION_ID, "text": text("Previous models"), "value": (metadata.page - 1).to_string()}));
+            }
+            if view.state == SettingsViewState::Ready && metadata.page + 1 < view.page_count {
+                actions.push(json!({"type": "button", "action_id": SETTINGS_NEXT_PAGE_ACTION_ID, "text": text("Next models"), "value": (metadata.page + 1).to_string()}));
+            }
+            actions.push(json!({"type": "button", "action_id": SETTINGS_REFRESH_ACTION_ID, "text": text("Refresh")}));
+            blocks.push(json!({"type": "actions", "elements": actions}));
+        }
     }
+    if blocks
+        .iter()
+        .filter_map(|block| block.pointer("/text/text").and_then(Value::as_str))
+        .any(|text| text.chars().count() > MAX_SLACK_BLOCK_TEXT_CHARACTERS)
+    {
+        return Err(interaction_error(
+            "Slack Settings text exceeds its native bound",
+        ));
+    }
+    Ok(
+        json!({"type": "modal", "callback_id": SETTINGS_MODAL_CALLBACK_ID, "notify_on_close": true,
+            "title": text("Settings"), "close": text("Close"),
+            "private_metadata": settings_metadata_json(metadata)?, "blocks": blocks,
+        }),
+    )
+}
 
-    let mut blocks = vec![json!({
-        "type": "section",
-        "block_id": "spacesuit_radio_model_catalog_text",
-        "text": {
-            "type": "plain_text",
-            "text": prefix_chars(text, MAX_SLACK_BLOCK_TEXT_CHARACTERS),
-            "emoji": false,
-        }
-    })];
-    let mut elements = Vec::new();
-    if !model_options.is_empty() {
-        let selected_option = selected_model_id.and_then(|selected| {
-            model_options
-                .iter()
-                .find(|option| option["value"].as_str() == Some(selected.as_str()))
-                .cloned()
-        });
-        let mut model_select = json!({
-            "type": "static_select",
-            "action_id": MODEL_SELECT_ACTION_ID,
-            "placeholder": {
-                "type": "plain_text",
-                "text": "Set model",
-                "emoji": false,
-            },
-            "options": model_options,
-        });
-        if let Some(selected_option) = selected_option {
-            model_select["initial_option"] = selected_option;
-        }
-        elements.push(model_select);
-    }
-    if !effort_options.is_empty() {
-        elements.push(json!({
-            "type": "static_select",
-            "action_id": EFFORT_SELECT_ACTION_ID,
-            "placeholder": {
-                "type": "plain_text",
-                "text": "Set reasoning effort",
-                "emoji": false,
-            },
-            "options": effort_options,
-        }));
-    }
-    if !elements.is_empty() {
-        blocks.push(json!({
-            "type": "actions",
-            "block_id": "spacesuit_radio_model_catalog_actions",
-            "elements": elements,
-        }));
-    }
-    if provider_limited {
-        blocks.push(json!({
-            "type": "context",
-            "block_id": "spacesuit_radio_model_catalog_limit",
-            "elements": [{
-                "type": "plain_text",
-                "text": "Slack cannot fit every catalog entry in a menu; the complete ordered catalog remains in the message text.",
-                "emoji": false,
-            }],
-        }));
-    }
+fn model_catalog_blocks(text: &str) -> Value {
+    let mut blocks = split_chars(text, MAX_SLACK_BLOCK_TEXT_CHARACTERS)
+        .into_iter()
+        .map(|part| json!({"type": "section", "text": {"type": "plain_text", "text": part, "emoji": false}}))
+        .collect::<Vec<_>>();
+    blocks.push(json!({
+        "type": "context",
+        "elements": [{"type": "plain_text", "text": "Open task Settings from Home to change model or reasoning effort.", "emoji": false}],
+    }));
     Value::Array(blocks)
 }
 
@@ -6342,20 +6773,19 @@ fn provider_error(code: RadioErrorCode, retryable: bool, message: &'static str) 
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
     use spacesuit_core::configuration::Digest;
 
-    use super::{
-        EFFORT_SELECT_ACTION_ID, MODEL_SELECT_ACTION_ID, SlackCredentials, SlackSocketFrame,
-        ensure_scope_equality, normalize_history_messages, parse_retry_after_seconds,
-        parse_scope_header, parse_socket_frame, render_message_requests,
-        render_message_requests_with_owner_notification, render_question_modal_request,
-        render_steer_modal_request, validate_api_response, validate_history_api_response,
-        validate_http_status_code,
-    };
     #[cfg(unix)]
     use super::{
         MISSION_CONTROL_STEER_MODAL_CALLBACK_ID, render_mission_control_steer_modal_request,
+    };
+    use super::{
+        SlackCredentials, SlackSocketFrame, ensure_scope_equality, normalize_history_messages,
+        parse_retry_after_seconds, parse_scope_header, parse_socket_frame, render_message_requests,
+        render_message_requests_with_owner_notification, render_question_modal_request,
+        render_steer_modal_request, validate_api_response, validate_history_api_response,
+        validate_http_status_code,
     };
     #[cfg(unix)]
     use crate::slack::{MISSION_CONTROL_INTERRUPT_ACTION_ID, MISSION_CONTROL_STEER_ACTION_ID};
@@ -8345,9 +8775,351 @@ mod tests {
         }
     }
 
+    fn settings_metadata() -> super::SlackSettingsMetadata {
+        super::SlackSettingsMetadata {
+            route_correlation: id(&format!("mcc.{}", "a".repeat(79))),
+            page: 0,
+        }
+    }
+
+    fn native_settings_frame(action_id: &str) -> Value {
+        let mut frame = notification_policy_frame(&format!("mcc.{}", "b".repeat(79)));
+        frame["payload"]["view"] = json!({"id": "V123", "hash": "1700000000.abcd", "type": "modal",
+            "callback_id": super::SETTINGS_MODAL_CALLBACK_ID,
+            "private_metadata": super::settings_metadata_json(&settings_metadata()).unwrap(),
+        });
+        frame["payload"]["actions"][0]["action_id"] = action_id.into();
+        frame
+    }
+
+    fn native_settings_candidate(
+        frame: &Value,
+    ) -> Result<super::SlackSettingsRequest, crate::RadioError> {
+        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&frame.to_string()).unwrap()
+        else {
+            panic!()
+        };
+        delivery
+            .settings_candidate(
+                &super::SlackAuthIdentity {
+                    team_id: id("T123"),
+                    bot_user_id: id("B123"),
+                    bot_id: id("BOT123"),
+                },
+                &id("A123"),
+            )?
+            .ok_or_else(|| super::interaction_error("Settings request was not recognized"))
+    }
+
     #[test]
-    fn live_model_catalog_renders_ordered_exact_thread_selections() {
+    // FR-RADIO-010 / TC-ACC-RADIO-003 / TC-SEC-RADIO-004.
+    fn native_settings_authenticates_origin_and_keeps_open_close_read_only() {
+        let mut open = notification_policy_frame(&format!(
+            "{}|{}",
+            super::MISSION_CONTROL_MORE_MODELS,
+            settings_metadata().route_correlation
+        ));
+        open["payload"]["actions"][0]["action_id"] = super::MISSION_CONTROL_MORE_ACTION_ID.into();
+        open["payload"]["trigger_id"] = "private-trigger-123".into();
+        let request = native_settings_candidate(&open).unwrap();
+        assert_eq!(request.metadata.page, 0);
+        assert!(
+            matches!(&request.action, super::SlackSettingsAction::Open { trigger_id } if trigger_id.as_str() == "private-trigger-123")
+        );
+        assert!(!format!("{request:?}").contains("private-trigger"));
+        for (action_id, expected) in [
+            (super::SETTINGS_MODEL_ACTION_ID, crate::ActionKind::SetModel),
+            (
+                super::SETTINGS_EFFORT_ACTION_ID,
+                crate::ActionKind::SetEffort,
+            ),
+        ] {
+            let frame = native_settings_frame(action_id);
+            let request = native_settings_candidate(&frame).unwrap();
+            assert_eq!(request.provider, binding().provider);
+            assert_eq!(request.owner_user_id, id("U123"));
+            assert!(
+                matches!(request.action, super::SlackSettingsAction::Select { action_kind, .. } if action_kind == expected)
+            );
+        }
+        for (path, value) in [
+            ("/payload/team/id", json!("TOTHER")),
+            ("/payload/api_app_id", json!("AOTHER")),
+            ("/payload/view/type", json!("home")),
+            ("/payload/container/type", json!("message")),
+            ("/payload/container/view_id", json!("VOTHER")),
+            ("/payload/type", json!("view_submission")),
+            ("/payload/view/hash", json!("bad\nhash")),
+            ("/payload/view/hash", json!("界".repeat(86))),
+        ] {
+            let mut frame = native_settings_frame(super::SETTINGS_MODEL_ACTION_ID);
+            *frame.pointer_mut(path).unwrap() = value;
+            assert!(native_settings_candidate(&frame).is_err(), "{path}");
+        }
+        let mut crossed = native_settings_frame(super::SETTINGS_MODEL_ACTION_ID);
+        crossed["payload"]["user"]["id"] = "UOTHER".into();
+        assert!(
+            native_settings_candidate(&crossed)
+                .unwrap()
+                .selection_envelope(
+                    &binding(),
+                    InboundAction::SetModel {
+                        model_id: id("model-a")
+                    },
+                    RadioTimestamp::new("2026-08-24T00:00:00Z").unwrap()
+                )
+                .is_err()
+        );
+        let mut close = native_settings_frame(super::SETTINGS_MODEL_ACTION_ID);
+        close["payload"]["type"] = "view_closed".into();
+        close["payload"].as_object_mut().unwrap().remove("actions");
+        close["payload"]
+            .as_object_mut()
+            .unwrap()
+            .remove("container");
+        close["payload"]["view"]
+            .as_object_mut()
+            .unwrap()
+            .remove("hash");
+        let request = native_settings_candidate(&close).unwrap();
+        assert!(
+            matches!(&request.action, super::SlackSettingsAction::Close { view_id } if view_id == &id("V123"))
+        );
+        assert!(
+            request
+                .selection_envelope(
+                    &binding(),
+                    InboundAction::SetModel {
+                        model_id: id("model-a")
+                    },
+                    RadioTimestamp::new("2026-08-24T00:00:00Z").unwrap()
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    // TC-SEC-RADIO-004: duplicate identity precedes current view/catalog authority.
+    fn native_settings_retries_keep_original_identity_without_retained_view_state() {
+        let original = native_settings_frame(super::SETTINGS_MODEL_ACTION_ID);
+        let mut retry = original.clone();
+        retry["envelope_id"] = "another-delivery".into();
+        retry["payload"]["view"]["hash"] = "newer-view-hash".into();
+        let mut metadata = settings_metadata();
+        metadata.page = 9;
+        retry["payload"]["view"]["private_metadata"] =
+            super::settings_metadata_json(&metadata).unwrap().into();
+        let first = native_settings_candidate(&original).unwrap();
+        let second = native_settings_candidate(&retry).unwrap();
+        let observed = RadioTimestamp::new("2026-08-24T00:00:00Z").unwrap();
+        let resolved = InboundAction::SetModel {
+            model_id: id("model-a"),
+        };
+        let first_envelope = first
+            .selection_envelope(&binding(), resolved.clone(), observed.clone())
+            .unwrap();
+        let second_envelope = second
+            .selection_envelope(&binding(), resolved, observed.clone())
+            .unwrap();
+        assert_ne!(first_envelope.delivery_id, second_envelope.delivery_id);
+        assert_eq!(first_envelope.job_id, second_envelope.job_id);
+        assert_eq!(first_envelope.message_id, second_envelope.message_id);
+        assert_eq!(
+            first_envelope.content_digest,
+            second_envelope.content_digest
+        );
+        assert_eq!(
+            first_envelope.provider_timestamp,
+            second_envelope.provider_timestamp
+        );
+        assert_eq!(
+            first_envelope.action_source,
+            ActionSource::ControllerAuthoredInteraction
+        );
+        let mut changed = original;
+        changed["payload"]["actions"][0]["selected_option"]["value"] =
+            format!("mcc.{}", "c".repeat(79)).into();
+        let changed = native_settings_candidate(&changed)
+            .unwrap()
+            .selection_envelope(
+                &binding(),
+                InboundAction::SetModel {
+                    model_id: id("model-b"),
+                },
+                observed.clone(),
+            )
+            .unwrap();
+        assert_ne!(first_envelope.job_id, changed.job_id);
+        assert_ne!(first_envelope.content_digest, changed.content_digest);
+        assert!(
+            first
+                .selection_envelope(
+                    &binding(),
+                    InboundAction::SetEffort { effort: id("high") },
+                    observed
+                )
+                .is_err()
+        );
+        assert!(!format!("{first:?}").contains("mcc."));
+    }
+
+    #[test]
+    // TC-ACC-RADIO-003: actual effort, server order, immediate changes and native bounds.
+    fn native_settings_view_uses_actual_effort_and_bounded_ordered_choices() {
+        let metadata = settings_metadata();
+        let mut models = vec![
+            super::SettingsChoice {
+                label: "Model B".into(),
+                value: id("opaque-model-b"),
+                selected: false,
+            },
+            super::SettingsChoice {
+                label: "界".repeat(76),
+                value: id("opaque-model-a"),
+                selected: true,
+            },
+        ];
+        let efforts = vec![
+            super::SettingsChoice {
+                label: "Low".into(),
+                value: id("opaque-effort-low"),
+                selected: false,
+            },
+            super::SettingsChoice {
+                label: "High".into(),
+                value: id("opaque-effort-high"),
+                selected: true,
+            },
+        ];
+        let render =
+            |models: &[super::SettingsChoice], efforts: &[super::SettingsChoice], state| {
+                super::render_settings_view(
+                    &metadata,
+                    &super::SettingsView {
+                        current_model: Some("model-a"),
+                        current_effort: Some("high"),
+                        model_choices: models,
+                        effort_choices: efforts,
+                        page_count: 10,
+                        state,
+                        notice: None,
+                    },
+                )
+            };
+        let view = render(&models, &efforts, super::SettingsViewState::Ready).unwrap();
+        assert_eq!(view["notify_on_close"], true);
+        assert_eq!(view["close"]["text"], "Close");
+        assert!(view.get("submit").is_none());
+        assert!(view["private_metadata"].as_str().unwrap().len() <= 115);
+        assert!(
+            view["blocks"][0]["text"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Current reasoning effort: high")
+        );
+        let selects = view["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|block| block.get("accessory"))
+            .collect::<Vec<_>>();
+        assert_eq!(selects.len(), 2);
+        assert_eq!(selects[0]["options"][0]["value"], "opaque-model-b");
+        assert_eq!(selects[0]["options"][1]["value"], "opaque-model-a");
+        assert_eq!(
+            selects[0]["options"][1]["text"]["text"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count(),
+            75
+        );
+        assert_eq!(selects[1]["initial_option"]["value"], "opaque-effort-high");
+        assert!(selects.iter().all(|select| select.get("confirm").is_none()));
+        assert!(
+            view["blocks"].as_array().unwrap().last().unwrap()["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(
+                    |element| element["action_id"] == super::SETTINGS_NEXT_PAGE_ACTION_ID
+                        && element["value"] == "1"
+                )
+        );
+        for state in [
+            super::SettingsViewState::Loading,
+            super::SettingsViewState::Pending,
+            super::SettingsViewState::Unavailable,
+        ] {
+            let view = render(&models, &efforts, state).unwrap();
+            assert!(
+                view["blocks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|block| block.get("accessory").is_none())
+            );
+        }
+        let no_efforts = render(&models, &[], super::SettingsViewState::Ready).unwrap();
+        assert!(
+            no_efforts
+                .to_string()
+                .contains("Reasoning effort selection is unavailable")
+        );
+        models = (0..100)
+            .map(|index| super::SettingsChoice {
+                label: format!("Model {index}"),
+                value: id(&format!("opaque-{index}")),
+                selected: false,
+            })
+            .collect();
+        assert!(render(&models, &efforts, super::SettingsViewState::Ready).is_ok());
+        models.push(super::SettingsChoice {
+            label: "Overflow".into(),
+            value: id("opaque-overflow"),
+            selected: false,
+        });
+        assert!(render(&models, &efforts, super::SettingsViewState::Ready).is_err());
+    }
+
+    #[test]
+    // TC-SEC-RADIO-004: closed metadata and native handles have byte bounds.
+    fn native_settings_metadata_and_view_responses_reject_crossed_or_unbounded_values() {
+        for metadata in [
+            json!({"routeCorrelation": settings_metadata().route_correlation, "page": 10}),
+            json!({"routeCorrelation": settings_metadata().route_correlation, "page": 0, "extra": 1}),
+            json!({"routeCorrelation": "x".repeat(256), "page": 0}),
+        ] {
+            let mut frame = native_settings_frame(super::SETTINGS_MODEL_ACTION_ID);
+            frame["payload"]["view"]["private_metadata"] = metadata.to_string().into();
+            assert!(native_settings_candidate(&frame).is_err());
+        }
+        let response = json!({"view": {"id": "V123", "hash": "界".repeat(85)}});
+        let target = super::settings_view_ref(&response).unwrap();
+        assert_eq!(target.hash.len(), 255);
+        assert_eq!(
+            super::settings_updated_hash(&target, &response).unwrap(),
+            target.hash
+        );
+        for value in [
+            json!({"view": {"id": "VOTHER", "hash": "fresh"}}),
+            json!({"view": {"id": "V123", "hash": "界".repeat(86)}}),
+            json!({"view": {"id": "V".repeat(257), "hash": "fresh"}}),
+            json!({"view": {"id": "V123", "hash": ""}}),
+            json!({"view": {"id": "V123"}}),
+        ] {
+            assert!(super::settings_updated_hash(&target, &value).is_err());
+        }
+    }
+
+    #[test]
+    // FR-RADIO-010 / TC-ACC-RADIO-003: catalog text remains complete and inert.
+    fn model_catalog_preserves_every_text_chunk_and_points_to_task_settings() {
         let binding = binding();
+        let catalog = format!(
+            "Current model: model-a.\nModel B\nModel A\n{}",
+            "Catalog detail\n".repeat(3_000)
+        );
         let envelope = ProviderOutboundEnvelope::new(
             id("presentation-models"),
             id("job-models"),
@@ -8359,143 +9131,52 @@ mod tests {
                 binding.provider_thread_id.clone(),
             ),
             OutboundPresentation::ModelCatalog {
-                text: BoundedText::new("Available Codex models (2).").unwrap(),
-                models: vec![
-                    ProviderModelOption {
-                        model_id: id("model-b"),
-                        display_name: BoundedText::new("Model B").unwrap(),
-                        efforts: vec![id("medium"), id("high")],
-                        default_effort: Some(id("medium")),
-                        service_tiers: Vec::new(),
-                        default_service_tier: None,
-                        is_default: true,
-                    },
-                    ProviderModelOption {
-                        model_id: id("model-a"),
-                        display_name: BoundedText::new("Model A").unwrap(),
-                        efforts: vec![id("low"), id("high")],
-                        default_effort: Some(id("low")),
-                        service_tiers: Vec::new(),
-                        default_service_tier: None,
-                        is_default: false,
-                    },
-                ],
+                text: BoundedText::new(catalog.clone()).unwrap(),
+                models: vec![ProviderModelOption {
+                    model_id: id("model-a"),
+                    display_name: BoundedText::new("Model A").unwrap(),
+                    efforts: vec![id("low"), id("high")],
+                    default_effort: Some(id("low")),
+                    service_tiers: Vec::new(),
+                    default_service_tier: None,
+                    is_default: true,
+                }],
                 selected_model_id: Some(id("model-a")),
             },
             NotificationHint::None,
         )
         .unwrap();
         let requests = render_message_requests(&envelope).unwrap();
-        let actions = &requests[0]["blocks"][1]["elements"];
-        assert_eq!(actions[0]["action_id"], MODEL_SELECT_ACTION_ID);
-        assert_eq!(actions[0]["options"][0]["value"], "model-b");
-        assert_eq!(actions[0]["options"][1]["value"], "model-a");
-        assert_eq!(actions[0]["initial_option"], actions[0]["options"][1]);
-        assert_eq!(actions[1]["action_id"], EFFORT_SELECT_ACTION_ID);
-        assert_eq!(actions[1]["options"][0]["value"], "low");
-        assert_eq!(actions[1]["options"][1]["value"], "high");
-        assert_eq!(actions[1]["options"].as_array().unwrap().len(), 2);
-
-        let interaction = json!({
-            "type": "interactive",
-            "envelope_id": "delivery-model-selection",
-            "payload": {
-                "type": "block_actions",
-                "api_app_id": "A123",
-                "team": {"id": "T123"},
-                "user": {"id": "U123"},
-                "container": {
-                    "channel_id": "C123",
-                    "message_ts": "1700000002.000003"
-                },
-                "message": {"thread_ts": "1700000000.000001"},
-                "actions": [{
-                    "action_id": MODEL_SELECT_ACTION_ID,
-                    "action_ts": "1700000003.000004",
-                    "selected_option": {"value": "model-b"}
-                }]
-            }
-        })
-        .to_string();
-        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&interaction).unwrap() else {
-            panic!("expected a model selection delivery");
-        };
-        let normalized = delivery
-            .normalize_interaction(
-                &binding,
-                RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
-            )
-            .unwrap();
-        assert_eq!(
-            normalized.action,
-            InboundAction::SetModel {
-                model_id: id("model-b")
-            }
-        );
-        assert_eq!(
-            normalized.action_source,
-            ActionSource::ControllerAuthoredInteraction
-        );
-
-        let crossed = interaction.replace("1700000000.000001", "1700000099.000099");
-        let SlackSocketFrame::Delivery(delivery) = parse_socket_frame(&crossed).unwrap() else {
-            panic!("expected a crossed model selection delivery");
-        };
-        assert_eq!(
-            delivery
-                .normalize_interaction(
-                    &binding,
-                    RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
-                )
-                .unwrap_err()
-                .code,
-            RadioErrorCode::ProviderInteraction
-        );
-    }
-
-    #[test]
-    fn model_catalog_without_a_catalogued_current_model_omits_the_effort_control() {
-        let models = vec![ProviderModelOption {
-            model_id: id("model-a"),
-            display_name: BoundedText::new("Model A").unwrap(),
-            efforts: vec![id("low"), id("high")],
-            default_effort: Some(id("low")),
-            service_tiers: Vec::new(),
-            default_service_tier: None,
-            is_default: true,
-        }];
-
-        for selected_model_id in [None, Some(id("model-no-longer-catalogued"))] {
-            let blocks = super::model_catalog_blocks(
-                "Available Codex models (1).",
-                &models,
-                selected_model_id.as_ref(),
-            );
-            let actions = blocks[1]["elements"].as_array().unwrap();
-            assert_eq!(actions.len(), 1);
-            assert_eq!(actions[0]["action_id"], MODEL_SELECT_ACTION_ID);
-            assert!(actions[0].get("initial_option").is_none());
+        let chunks = super::split_chars(&catalog, super::MAX_SLACK_MESSAGE_CHARACTERS);
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), chunks.len());
+        for (request, chunk) in requests.iter().zip(&chunks) {
+            assert_eq!(request["text"], crate::escape_slack_text(chunk));
+            assert_eq!(request["mrkdwn"], false);
         }
-
-        let crowded_models = (0..=super::MAX_SLACK_STATIC_SELECT_OPTIONS)
-            .map(|index| ProviderModelOption {
-                model_id: id(&format!("model-{index}")),
-                is_default: index == 0,
-                ..models[0].clone()
-            })
-            .collect::<Vec<_>>();
-        let selected = &crowded_models.last().unwrap().model_id;
-        let blocks = super::model_catalog_blocks(
-            "The full model catalog exceeds Slack's menu limit.",
-            &crowded_models,
-            Some(selected),
+        let blocks = requests.last().unwrap()["blocks"].as_array().unwrap();
+        let displayed = blocks
+            .iter()
+            .filter_map(|block| block.pointer("/text/text").and_then(Value::as_str))
+            .collect::<String>();
+        assert_eq!(displayed, *chunks.last().unwrap());
+        assert!(
+            blocks
+                .iter()
+                .all(|block| matches!(block["type"].as_str(), Some("section" | "context")))
         );
-        let model_select = &blocks[1]["elements"][0];
-        assert_eq!(
-            model_select["options"].as_array().unwrap().len(),
-            super::MAX_SLACK_STATIC_SELECT_OPTIONS
+        assert!(
+            blocks
+                .iter()
+                .filter_map(|block| block.pointer("/text/text").and_then(Value::as_str))
+                .all(|text| text.chars().count() <= super::MAX_SLACK_BLOCK_TEXT_CHARACTERS)
         );
-        assert!(model_select.get("initial_option").is_none());
+        assert!(
+            blocks.last().unwrap()["elements"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Open task Settings from Home")
+        );
     }
 
     #[test]
@@ -9198,6 +9879,7 @@ mod tests {
             (super::MISSION_CONTROL_ANSWER_ACTION_ID, false),
             (super::MISSION_CONTROL_REVIEW_ACTION_ID, false),
             (super::MISSION_CONTROL_REVIEW_ACTION_ID, true),
+            (super::MISSION_CONTROL_MORE_ACTION_ID, false),
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -9252,6 +9934,20 @@ mod tests {
                 proxy_address,
                 identity.clone(),
             );
+            if action_id == super::MISSION_CONTROL_MORE_ACTION_ID {
+                let mut frame = notification_policy_frame(&format!(
+                    "{}|{}",
+                    super::MISSION_CONTROL_MORE_MODELS,
+                    settings_metadata().route_correlation
+                ));
+                frame["envelope_id"] = "delivery-home-pending".into();
+                frame["payload"]["actions"][0]["action_id"] = action_id.into();
+                frame["payload"]["trigger_id"] = "trigger-settings".into();
+                let request = native_settings_candidate(&frame).unwrap();
+                assert!(connection.open_settings_loading(&request).is_err());
+                observed.join().unwrap();
+                continue;
+            }
             let correlation = OpaqueRef::new("signed-pending-correlation-1234567890").unwrap();
             let frame = home_pending_launcher(action_id, &correlation);
             let SlackSocketFrame::Delivery(delivery) =

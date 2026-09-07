@@ -219,7 +219,13 @@ and environment details.
 A task is one Codex thread and its exact Slack conversation. Each compact row
 shows its objective or title, project, environment, state and activity age.
 **Open task** opens that conversation directly. **Details** contains status,
-model controls and **Stop current turn**. If Slack cannot supply a conversation
+**Settings** under **More**, and **Stop current turn**. Settings shows the task's
+confirmed model and reasoning effort, with choices from the live catalog.
+Each selection applies independently to subsequent turns and stays pending
+until Codex confirms it. After a model change, Settings refreshes the supported
+effort choices. **Close** dismisses the view; it does not cancel an accepted
+change. If Settings expires or becomes unavailable, reopen it from Home.
+If Slack cannot supply a conversation
 link, open Details and use **Retry conversation link**. A changed or expired
 page returns to the current attention list; select the task again.
 

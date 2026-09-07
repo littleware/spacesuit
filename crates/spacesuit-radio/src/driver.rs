@@ -2898,7 +2898,7 @@ impl NativeCodexDriver {
         )
     }
 
-    fn refresh_model_catalog(&mut self) -> Result<Vec<DriverModelOption>, RadioError> {
+    pub(crate) fn refresh_model_catalog(&mut self) -> Result<Vec<DriverModelOption>, RadioError> {
         let mut cursor: Option<String> = None;
         let mut models = Vec::new();
         loop {

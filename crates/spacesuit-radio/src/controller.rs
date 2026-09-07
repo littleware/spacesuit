@@ -6,7 +6,8 @@ use spacesuit_core::configuration::Digest;
 
 use crate::attachment::{AttachmentStaging, PendingAttachmentRecord};
 use crate::contract::MAX_TEXT_CHARACTERS;
-use crate::state::{AttachmentIntentDisposition, AttachmentIntentStatus};
+use crate::mission_control_correlation::mission_control_correlation_expiry;
+use crate::state::{AttachmentIntentDisposition, AttachmentIntentStatus, PendingNativeSettings};
 use crate::{
     AcknowledgementDisposition, AcquiredAttachment, ActiveTurn, AttachmentAcquisition, BoundedText,
     DeliveryState, DriverAttachmentInput, DriverBinding, DriverCommand, DriverCommandEnvelope,
@@ -388,6 +389,9 @@ impl<D: CodexDriverPort> RadioController<D> {
             .as_ref()
             .filter(|turn| turn.radio_job_id.is_some());
         let uncertain_before = core.uncertain_driver_job_ids().cloned().collect::<Vec<_>>();
+        let native_settings_job_id = core
+            .pending_native_settings()
+            .map(|stamp| stamp.job_id.clone());
         let recovery_command_id = if let Some(active) = owned_active {
             active
                 .radio_job_id
@@ -460,9 +464,10 @@ impl<D: CodexDriverPort> RadioController<D> {
             statusline: None,
         };
         let mut attention = Vec::with_capacity(interrupted.len());
-        while let Some(event) = controller.driver.poll_event()? {
-            attention.extend(controller.process_event(event, observed_at)?);
-        }
+        // Publishing any recovery output writes the entire core. Publish the
+        // native selection's required failure before another job can persist
+        // its cleared admission stamp.
+        interrupted.sort_by_key(|job_id| Some(job_id) != native_settings_job_id.as_ref());
         for job_id in interrupted {
             let job = controller
                 .core
@@ -477,14 +482,38 @@ impl<D: CodexDriverPort> RadioController<D> {
                 &job,
                 Some(command_id),
                 OutboundPresentation::Failure {
-                    text: bounded(
-                        "The app-server restarted while this Codex turn may have been running. Its outcome is uncertain, so Spacesuit marked it interrupted and did not replay it.",
-                    )?,
+                    text: bounded(if matches!(job.action_kind, crate::ActionKind::SetModel | crate::ActionKind::SetEffort) {
+                        "The Settings change outcome is uncertain after reconnect. It was not replayed. Reopen Settings to inspect the current values."
+                    } else {
+                        "The app-server restarted while this Codex turn may have been running. Its outcome is uncertain, so Spacesuit marked it interrupted and did not replay it."
+                    })?,
                 },
                 NotificationHint::Attention,
                 observed_at,
                 "app-server-restart-outcome-uncertain-v1",
             )?);
+        }
+        while let Some(event) = controller.driver.poll_event()? {
+            attention.extend(controller.process_event(event, observed_at)?);
+        }
+        if let Some(job) = controller
+            .core
+            .pending_native_settings()
+            .and_then(|stamp| controller.core.job(&stamp.job_id))
+            .filter(|job| job.state == JobState::Dispatched)
+            .cloned()
+        {
+            // A retained active turn does not prove another command's outcome.
+            // Preserve that turn and settle only this unconfirmed selection.
+            controller
+                .core
+                .complete_driver_command(&job.job_id, false)?;
+            attention.push(controller.stage_job_presentation(
+                &job, job.command_id.clone(), OutboundPresentation::Failure {
+                    text: bounded("The Settings change outcome is uncertain after reconnect. It was not replayed. Reopen Settings to inspect the current values.")?,
+                }, NotificationHint::Attention, observed_at, "settings-outcome-uncertain",
+            )?);
+            controller.release_ingress(&job.job_id)?;
         }
         if attention.is_empty() {
             controller.state_store.write(&controller.core)?;
@@ -664,10 +693,137 @@ impl<D: CodexDriverPort> RadioController<D> {
         envelope: ProviderInboundEnvelope,
         acknowledged_at: RadioTimestamp,
     ) -> Result<(ProviderAcknowledgement, Vec<ProviderOutboundEnvelope>), RadioError> {
+        self.ingest_with_settings(envelope, None, acknowledged_at)
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn native_settings_revision(&self) -> u64 {
+        self.core.native_settings_revision()
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn has_unsettled_settings(&self) -> bool {
+        self.core.has_unsettled_settings()
+    }
+
+    pub(crate) fn settings_authority_digest(
+        &self,
+        action: &InboundAction,
+        consumed_revision: u64,
+    ) -> Result<Digest, RadioError> {
+        validate_controller_route(&self.core, self.driver.route_binding())?;
+        if !self.core.workload_admission_open()
+            || self.core.binding().codex_thread_ref.is_none()
+            || self.core.thread_lifecycle().is_terminal()
+            || !matches!(
+                action,
+                InboundAction::SetModel { .. } | InboundAction::SetEffort { .. }
+            )
+        {
+            return Err(settings_authority_error());
+        }
+        let bytes = serde_json::to_vec(&(
+            "spacesuit.native-settings/v1",
+            self.core.binding(),
+            self.driver.route_binding(),
+            self.core.thread_generation(),
+            crate::AcceptedProviderCapabilities::slack(self.core.binding().provider.clone()),
+            consumed_revision,
+            action,
+        ))
+        .map_err(|_| integrity("Settings authority could not be serialized"))?;
+        Ok(Digest::of_bytes(&bytes))
+    }
+
+    #[cfg(any(unix, test))]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn native_settings_duplicate_ack(
+        &self,
+        provider: &crate::ProviderIdentity,
+        owner_user_id: &RadioId,
+        job_id: &RadioId,
+        delivery_id: &RadioId,
+        message_id: &RadioId,
+        content_digest: &Digest,
+        acknowledged_at: RadioTimestamp,
+    ) -> Result<Option<ProviderAcknowledgement>, RadioError> {
+        if !self.core.native_settings_duplicate(
+            provider,
+            owner_user_id,
+            job_id,
+            message_id,
+            content_digest,
+        )? {
+            return Ok(None);
+        }
+        Ok(Some(ProviderAcknowledgement::new(
+            job_id.clone(),
+            delivery_id.clone(),
+            message_id.clone(),
+            content_digest.clone(),
+            stable_id("ingress", &[job_id.as_str(), message_id.as_str()])?,
+            acknowledged_at,
+            AcknowledgementDisposition::Duplicate,
+        )))
+    }
+
+    /// The shared Hub has authenticated this exact native choice and owner.
+    /// A persistence error requires the Hub to discard this service and reload
+    /// durable state before any later operation, including the generic pump.
+    #[cfg(any(unix, test))]
+    pub(crate) fn ingest_native_settings(
+        &mut self,
+        envelope: ProviderInboundEnvelope,
+        native_token: RadioId,
+        authority_digest: Digest,
+        consumed_revision: u64,
+        acknowledged_at: RadioTimestamp,
+    ) -> Result<(ProviderAcknowledgement, Vec<ProviderOutboundEnvelope>), RadioError> {
+        if let Some(ack) = self.native_settings_duplicate_ack(
+            &envelope.principal.provider,
+            &envelope.principal.user_id,
+            &envelope.job_id,
+            &envelope.delivery_id,
+            &envelope.message_id,
+            &envelope.content_digest,
+            acknowledged_at.clone(),
+        )? {
+            return Ok((ack, Vec::new()));
+        }
+        if self.settings_authority_digest(&envelope.action, consumed_revision)? != authority_digest
+            || !settings_token_current(&native_token, &acknowledged_at)?
+        {
+            return Err(settings_authority_error());
+        }
+        let stamp = PendingNativeSettings {
+            job_id: envelope.job_id.clone(),
+            consumed_revision,
+            native_token,
+            authority_digest,
+        };
+        self.ingest_with_settings(envelope, Some(stamp), acknowledged_at)
+    }
+
+    fn ingest_with_settings(
+        &mut self,
+        envelope: ProviderInboundEnvelope,
+        settings: Option<PendingNativeSettings>,
+        acknowledged_at: RadioTimestamp,
+    ) -> Result<(ProviderAcknowledgement, Vec<ProviderOutboundEnvelope>), RadioError> {
         self.core.validate_inbound_identity(&envelope)?;
-        let durable_ingress_id = self.persist_ingress(&envelope, &acknowledged_at)?;
-        let disposition = self.core.ingest(envelope.clone())?;
-        self.state_store.write(&self.core)?;
+        let mut candidate = self.core.clone();
+        let (durable_ingress_id, disposition) = if let Some(stamp) = settings {
+            let disposition = candidate.ingest_with_settings(envelope.clone(), Some(stamp))?;
+            (
+                self.persist_ingress(&envelope, &acknowledged_at)?,
+                disposition,
+            )
+        } else {
+            let durable_ingress_id = self.persist_ingress(&envelope, &acknowledged_at)?;
+            (durable_ingress_id, candidate.ingest(envelope.clone())?)
+        };
+        self.state_store.write(&candidate)?;
+        self.core = candidate;
 
         let acknowledgement = ProviderAcknowledgement::new(
             envelope.job_id.clone(),
@@ -1436,6 +1592,28 @@ impl<D: CodexDriverPort> RadioController<D> {
         job_id: RadioId,
         observed_at: &RadioTimestamp,
     ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        if let Some(stamp) = self.core.pending_native_settings()
+            && stamp.job_id == job_id
+            && !settings_token_current(&stamp.native_token, observed_at)?
+        {
+            let command_id = stable_id("command", &[job_id.as_str()])?;
+            self.core
+                .assign_driver_command(&job_id, command_id.clone())?;
+            self.state_store.write(&self.core)?;
+            self.core.complete_driver_command(&job_id, false)?;
+            let job = self
+                .core
+                .job(&job_id)
+                .cloned()
+                .ok_or_else(|| unknown_job("Settings job disappeared"))?;
+            let presentation = self.stage_job_presentation(
+                &job, Some(command_id), OutboundPresentation::Failure {
+                    text: bounded("Settings authorization expired before the change could be applied. Reopen Settings and try again.")?,
+                }, NotificationHint::Attention, observed_at, "settings-expired",
+            )?;
+            self.release_ingress(&job_id)?;
+            return Ok(vec![presentation]);
+        }
         let envelope = self.read_ingress(&job_id, observed_at)?;
         self.ensure_attachments(&envelope.action)?;
         let job = self
@@ -1506,7 +1684,10 @@ impl<D: CodexDriverPort> RadioController<D> {
             return Err(error);
         }
 
-        let dispatched = match self.ensure_dispatch_control_target(&job) {
+        let dispatched = match self
+            .ensure_dispatch_control_target(&job)
+            .and_then(|()| self.ensure_dispatch_settings(&job, &envelope, observed_at))
+        {
             Ok(()) => self.driver.dispatch(driver_envelope),
             Err(error) => Err(DriverPreflightRejection::new(
                 command_id.clone(),
@@ -1527,8 +1708,14 @@ impl<D: CodexDriverPort> RadioController<D> {
                 if has_result_drop {
                     self.driver.discard_result_drop(&command_id)?;
                 }
+                let native_settings = self
+                    .core
+                    .pending_native_settings()
+                    .is_some_and(|stamp| stamp.job_id == job_id);
                 self.core.complete_driver_command(&job_id, false)?;
-                self.state_store.write(&self.core)?;
+                if !native_settings {
+                    self.state_store.write(&self.core)?;
+                }
                 let outbound = vec![self.stage_presentation(
                     &envelope,
                     Some(command_id),
@@ -1904,29 +2091,36 @@ impl<D: CodexDriverPort> RadioController<D> {
             } => {
                 command_complete = true;
                 let applied = *state == DriverOperationState::Applied;
+                let native_settings = self
+                    .core
+                    .pending_native_settings()
+                    .is_some_and(|stamp| stamp.job_id == command_job.job_id);
                 self.core
                     .complete_driver_command(&command_job.job_id, applied)?;
-                output = Some((
-                    if applied {
-                        OutboundPresentation::Status {
-                            text: BoundedText::new(format!(
-                                "Codex {} is now {}.",
-                                selection_label(*selection),
-                                selected_value
-                            ))?,
-                        }
-                    } else {
-                        OutboundPresentation::Failure {
-                            text: bounded("Codex refused the selection change.")?,
-                        }
-                    },
-                    if applied {
-                        NotificationHint::None
-                    } else {
-                        NotificationHint::Attention
-                    },
-                    "selection-result",
-                ));
+                if !native_settings || !applied {
+                    output = Some((
+                        if applied {
+                            OutboundPresentation::Status {
+                                text: BoundedText::new(format!(
+                                    "Codex {} is now {}.",
+                                    selection_label(*selection),
+                                    selected_value
+                                ))?,
+                            }
+                        } else {
+                            OutboundPresentation::Failure {
+                                text: bounded("Codex refused the selection change.")?,
+                            }
+                        },
+                        if applied {
+                            NotificationHint::None
+                        } else {
+                            NotificationHint::Attention
+                        },
+                        "selection-result",
+                    ));
+                }
+                terminal = native_settings && !applied;
             }
             DriverEvent::ControlResult { target, state } => {
                 command_complete = true;
@@ -2715,6 +2909,34 @@ impl<D: CodexDriverPort> RadioController<D> {
         Ok(())
     }
 
+    fn ensure_dispatch_settings(
+        &self,
+        job: &crate::RadioJob,
+        envelope: &ProviderInboundEnvelope,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        if !matches!(
+            job.action_kind,
+            crate::ActionKind::SetModel | crate::ActionKind::SetEffort
+        ) || envelope.action_source != crate::ActionSource::ControllerAuthoredInteraction
+        {
+            return Ok(());
+        }
+        let stamp = self
+            .core
+            .pending_native_settings()
+            .ok_or_else(settings_authority_error)?;
+        if stamp.job_id != job.job_id
+            || stamp.consumed_revision.checked_add(1) != Some(self.core.native_settings_revision())
+            || self.settings_authority_digest(&envelope.action, stamp.consumed_revision)?
+                != stamp.authority_digest
+            || !settings_token_current(&stamp.native_token, observed_at)?
+        {
+            return Err(settings_authority_error());
+        }
+        Ok(())
+    }
+
     fn validate_outbound_binding(
         &self,
         envelope: &ProviderOutboundEnvelope,
@@ -2828,7 +3050,7 @@ fn bounded(value: &'static str) -> Result<BoundedText, RadioError> {
     BoundedText::new(value)
 }
 
-fn validate_controller_route(
+pub(crate) fn validate_controller_route(
     core: &RadioCore,
     route: &DriverRouteBinding,
 ) -> Result<(), RadioError> {
@@ -2928,6 +3150,23 @@ fn model_catalog_text(models: &[DriverModelOption]) -> Result<BoundedText, Radio
 
 fn storage(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::Storage, true, message)
+}
+
+fn settings_authority_error() -> RadioError {
+    RadioError::new(
+        RadioErrorCode::Authority,
+        false,
+        "Settings interaction is stale unauthorized or another selection is pending",
+    )
+}
+
+fn settings_token_current(
+    token: &RadioId,
+    observed_at: &RadioTimestamp,
+) -> Result<bool, RadioError> {
+    let observed =
+        u64::try_from(observed_at.instant().as_second()).map_err(|_| settings_authority_error())?;
+    Ok(observed <= mission_control_correlation_expiry(token)?)
 }
 
 fn integrity(message: &'static str) -> RadioError {
@@ -3131,6 +3370,36 @@ mod tests {
                 DriverCommand::DeleteThread => Some(DriverThreadOperation::Delete),
                 _ => None,
             };
+            let selection = match &envelope.command {
+                DriverCommand::SetModel { model_id } => {
+                    Some((crate::DriverSelectionKind::Model, model_id.clone()))
+                }
+                DriverCommand::SetEffort { effort } => {
+                    Some((crate::DriverSelectionKind::Effort, effort.clone()))
+                }
+                _ => None,
+            };
+            if let Some((selection, selected_value)) = selection {
+                let event = DriverEventEnvelope::new_thread(
+                    envelope.command_id,
+                    0,
+                    &self.route,
+                    envelope.binding.thread_ref().unwrap().clone(),
+                    envelope.expected_thread_generation,
+                    DriverEvent::SelectionResult {
+                        selection,
+                        selected_value,
+                        state: self.thread_operation_state,
+                    },
+                    timestamp(),
+                )
+                .unwrap();
+                if self.complete_immediately {
+                    return Ok(vec![event]);
+                }
+                self.pending.push_back(event);
+                return Ok(Vec::new());
+            }
             if let Some(operation) = operation {
                 let source_thread_ref = envelope
                     .binding
@@ -3748,6 +4017,363 @@ mod tests {
             interaction_request_ref: None,
             attachment_refs: Vec::new(),
         }
+    }
+
+    fn native_settings_controller(
+        root: &TestRoot,
+        keys: &MemoryKeyStore,
+        driver: FakeDriver,
+    ) -> RadioController<FakeDriver> {
+        let mut attached = binding();
+        attached.codex_thread_ref = Some(opaque("codex-thread-reference-0001"));
+        RadioController::create(
+            crate::RadioCore::new(attached),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), keys, true).unwrap(),
+            root.path().join("staging"),
+            driver,
+        )
+        .unwrap()
+    }
+
+    fn native_settings_selection(
+        controller: &RadioController<FakeDriver>,
+        suffix: &str,
+    ) -> (ProviderInboundEnvelope, RadioId, Digest, u64) {
+        let mut input = action_ingress(
+            controller.core.binding(),
+            suffix,
+            InboundAction::SetModel {
+                model_id: id("model-1"),
+            },
+        );
+        input.action_source = ActionSource::ControllerAuthoredInteraction;
+        let revision = controller.native_settings_revision();
+        let digest = controller
+            .settings_authority_digest(&input.action, revision)
+            .unwrap();
+        let key =
+            crate::mission_control_correlation::MissionControlCorrelationKey::from_bytes([19; 32]);
+        let token = key
+            .issue(
+                crate::mission_control_correlation::MissionControlCorrelationPurpose::Settings,
+                crate::mission_control_correlation::MissionControlStaticAction::SetModel,
+                digest.as_str().as_bytes(),
+                &timestamp(),
+            )
+            .unwrap();
+        (input, token, digest, revision)
+    }
+
+    // TC-ACC-RADIO-003 / TC-SEC-RADIO-004: a lost ACK never replays or reallocates expired ingress.
+    #[test]
+    fn native_settings_success_is_modal_only_and_duplicate_ack_survives_expiry_and_restart() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = native_settings_controller(&root, &keys, FakeDriver::new());
+        let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+        let (first_ack, immediate) = controller
+            .ingest_native_settings(
+                input.clone(),
+                token.clone(),
+                digest.clone(),
+                revision,
+                timestamp(),
+            )
+            .unwrap();
+        assert_eq!(first_ack.disposition, AcknowledgementDisposition::Persisted);
+        assert!(immediate.is_empty());
+        assert!(controller.has_unsettled_settings());
+        assert!(controller.pump(timestamp()).unwrap().is_empty());
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Succeeded
+        );
+        assert_eq!(controller.driver.dispatched.len(), 1);
+        assert!(controller.core.pending_outbound().next().is_none());
+        assert!(
+            controller
+                .spool
+                .identities(SpoolScope::Ingress)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            controller
+                .spool
+                .identities(SpoolScope::Outbox)
+                .unwrap()
+                .is_empty()
+        );
+        drop(controller);
+        let mut controller = RadioController::restore(
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::new(),
+        )
+        .unwrap();
+        let expired = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        let (duplicate, output) = controller
+            .ingest_native_settings(input.clone(), token, digest, revision, expired.clone())
+            .unwrap();
+        assert_eq!(duplicate.disposition, AcknowledgementDisposition::Duplicate);
+        assert_eq!(duplicate.durable_ingress_id, first_ack.durable_ingress_id);
+        assert!(output.is_empty());
+        assert_eq!(controller.native_settings_revision(), 1);
+        assert!(controller.pump(expired).unwrap().is_empty());
+        assert!(controller.driver.dispatched.is_empty());
+        assert!(
+            controller
+                .spool
+                .identities(SpoolScope::Ingress)
+                .unwrap()
+                .is_empty()
+        );
+        let mut crossed = input;
+        crossed.content_digest = Digest::of_text("different-native-selection");
+        assert!(
+            controller
+                .native_settings_duplicate_ack(
+                    &crossed.principal.provider,
+                    &crossed.principal.user_id,
+                    &crossed.job_id,
+                    &crossed.delivery_id,
+                    &crossed.message_id,
+                    &crossed.content_digest,
+                    timestamp()
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn native_settings_dispatch_rechecks_expiry_and_exact_driver_authority() {
+        for expire in [false, true] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut controller = native_settings_controller(&root, &keys, FakeDriver::new());
+            let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+            controller
+                .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+                .unwrap();
+            let observed = if expire {
+                // Also exceeds ingress retention: rejection must not need its removed/expired content.
+                RadioTimestamp::new("2026-09-01T18:00:00Z").unwrap()
+            } else {
+                controller.driver.route.agent_session_connection_generation += 1;
+                timestamp()
+            };
+            let output = controller.pump(observed).unwrap();
+            assert_eq!(output.len(), 1);
+            assert!(matches!(
+                output[0].presentation,
+                OutboundPresentation::Failure { .. }
+            ));
+            assert_eq!(output[0].notification_hint, NotificationHint::Attention);
+            assert!(controller.driver.dispatched.is_empty());
+            assert_eq!(
+                controller.core.job(&input.job_id).unwrap().state,
+                JobState::Failed
+            );
+            let durable = controller.state_store.read().unwrap().unwrap();
+            assert!(durable.pending_native_settings().is_none());
+            assert_eq!(durable.native_settings_revision(), 1);
+            assert_eq!(durable.pending_outbound().count(), 1);
+        }
+    }
+
+    #[test]
+    fn native_settings_failed_commit_does_not_publish_memory_or_acknowledge() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = native_settings_controller(&root, &keys, FakeDriver::new());
+        let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(root.path().join("state/radio-state.lock"))
+            .unwrap();
+        lock.try_lock().unwrap();
+        assert!(
+            controller
+                .ingest_native_settings(
+                    input.clone(),
+                    token.clone(),
+                    digest.clone(),
+                    revision,
+                    timestamp()
+                )
+                .is_err()
+        );
+        assert_eq!(controller.native_settings_revision(), 0);
+        assert!(controller.core.job(&input.job_id).is_none());
+        assert!(controller.driver.dispatched.is_empty());
+        lock.unlock().unwrap();
+        assert_eq!(
+            controller
+                .state_store
+                .read()
+                .unwrap()
+                .unwrap()
+                .native_settings_revision(),
+            0
+        );
+        controller
+            .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+            .unwrap();
+        assert_eq!(controller.native_settings_revision(), 1);
+        assert!(controller.pump(timestamp()).unwrap().is_empty());
+        assert_eq!(controller.driver.dispatched.len(), 1);
+    }
+
+    #[test]
+    fn native_settings_refusal_retains_attention_and_consumed_revision() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = native_settings_controller(
+            &root,
+            &keys,
+            FakeDriver::thread_operation(DriverOperationState::Refused),
+        );
+        let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+        controller
+            .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+            .unwrap();
+        let output = controller.pump(timestamp()).unwrap();
+        assert_eq!(output.len(), 1);
+        assert!(matches!(
+            output[0].presentation,
+            OutboundPresentation::Failure { .. }
+        ));
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Failed
+        );
+        let durable = controller.state_store.read().unwrap().unwrap();
+        assert_eq!(durable.native_settings_revision(), 1);
+        assert!(durable.pending_native_settings().is_none());
+        assert_eq!(durable.pending_outbound().count(), 1);
+    }
+
+    #[test]
+    fn native_settings_uncertain_reconnect_preserves_retained_active_turn() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = native_settings_controller(&root, &keys, FakeDriver::active());
+        let work = ingress(controller.core.binding());
+        controller.ingest(work.clone(), timestamp()).unwrap();
+        controller.pump(timestamp()).unwrap();
+        let active = controller.core.active_turn().cloned().unwrap();
+        let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+        controller
+            .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+            .unwrap();
+        assert!(
+            controller
+                .dispatch_job(input.job_id.clone(), &timestamp())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Dispatched
+        );
+        let expected_binding = controller.core.binding().clone();
+        drop(controller);
+        let (driver, _) = RestartDriver::new(replacement_driver_route(1, 1, 2), true);
+        let (controller, attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            driver,
+            &expected_binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert_eq!(attention.len(), 1);
+        assert!(matches!(
+            attention[0].presentation,
+            OutboundPresentation::Failure { .. }
+        ));
+        assert_eq!(controller.core.active_turn(), Some(&active));
+        assert_eq!(
+            controller.core.job(&work.job_id).unwrap().state,
+            JobState::Running
+        );
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Failed
+        );
+        assert_eq!(controller.native_settings_revision(), 1);
+        assert!(!controller.has_unsettled_settings());
+        assert!(controller.core.pending_native_settings().is_none());
+        assert_eq!(
+            controller
+                .state_store
+                .read()
+                .unwrap()
+                .unwrap()
+                .pending_outbound()
+                .filter(|pending| pending.job_id == input.job_id)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn native_settings_failure_requires_durable_outbox_before_terminal_state() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = native_settings_controller(
+            &root,
+            &keys,
+            FakeDriver::thread_operation(DriverOperationState::Refused),
+        );
+        let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+        controller
+            .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+            .unwrap();
+        let expected_binding = controller.core.binding().clone();
+        let outbox = root.path().join("spool/outbox");
+        let retained_outbox = root.path().join("retained-outbox");
+        fs::rename(&outbox, &retained_outbox).unwrap();
+        fs::write(&outbox, b"simulate unavailable outbox storage").unwrap();
+        assert!(controller.pump(timestamp()).is_err());
+        let durable = controller.state_store.read().unwrap().unwrap();
+        assert_eq!(
+            durable.job(&input.job_id).unwrap().state,
+            JobState::Dispatched
+        );
+        assert!(durable.pending_native_settings().is_some());
+        assert_eq!(durable.native_settings_revision(), 1);
+        assert_eq!(controller.driver.dispatched.len(), 1);
+        drop(controller);
+        fs::remove_file(&outbox).unwrap();
+        fs::rename(&retained_outbox, &outbox).unwrap();
+        let (driver, _) = RestartDriver::new(replacement_driver_route(1, 1, 2), false);
+        let (controller, output) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            driver,
+            &expected_binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert_eq!(output.len(), 1);
+        assert!(matches!(
+            output[0].presentation,
+            OutboundPresentation::Failure { .. }
+        ));
+        assert!(controller.core.pending_native_settings().is_none());
+        let durable = controller.state_store.read().unwrap().unwrap();
+        assert_eq!(durable.native_settings_revision(), 1);
+        assert_eq!(
+            durable.job(&input.job_id).unwrap().state,
+            JobState::Interrupted
+        );
+        assert_eq!(durable.pending_outbound().count(), 1);
     }
 
     #[test]

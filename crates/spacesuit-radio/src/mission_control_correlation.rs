@@ -1,17 +1,22 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+#[cfg(any(unix, test))]
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
     aead::{AeadInOut as _, Tag},
 };
+#[cfg(any(unix, test))]
 use zeroize::Zeroizing;
 
-use crate::{RadioError, RadioErrorCode, RadioId, RadioTimestamp};
+#[cfg(any(unix, test))]
+use crate::RadioTimestamp;
+use crate::{RadioError, RadioErrorCode, RadioId};
 
 const PREFIX: &str = "mcc.";
 const VERSION: u8 = 1;
 const TTL_SECONDS: u64 = 10 * 60;
 const PAYLOAD_BYTES: usize = 1 + 1 + 1 + 8 + 8 + 24 + 16;
 
+#[cfg(any(unix, test))]
 pub(crate) fn mission_control_correlation_refresh_epoch(observed_at: &RadioTimestamp) -> i64 {
     let refresh_seconds =
         i64::try_from(TTL_SECONDS / 2).expect("correlation refresh interval fits in i64");
@@ -22,15 +27,18 @@ pub(crate) fn mission_control_correlation_refresh_epoch(observed_at: &RadioTimes
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(any(unix, test))]
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum MissionControlCorrelationPurpose {
     Environment = 1,
     Agent = 2,
     Navigation = 3,
     NotificationPolicy = 4,
+    Settings = 5,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(any(unix, test))]
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) enum MissionControlStaticAction {
     SelectEnvironment = 1,
@@ -42,10 +50,50 @@ pub(crate) enum MissionControlStaticAction {
     RestartEnvironment = 7,
     Navigate = 8,
     SetNotificationPolicy = 9,
+    SetModel = 10,
+    SetEffort = 11,
 }
 
+/// Read the original deadline of a token already authenticated by the Hub.
+/// This does not verify its MAC and must never grant admission on its own.
+pub(crate) fn mission_control_correlation_expiry(token: &RadioId) -> Result<u64, RadioError> {
+    if token.as_str().len() != 83 {
+        return Err(correlation_error());
+    }
+    let payload = URL_SAFE_NO_PAD
+        .decode(
+            token
+                .as_str()
+                .strip_prefix(PREFIX)
+                .ok_or_else(correlation_error)?,
+        )
+        .map_err(|_| correlation_error())?;
+    if payload.len() != PAYLOAD_BYTES || payload[0] != VERSION {
+        return Err(correlation_error());
+    }
+    let issued = u64::from_be_bytes(payload[3..11].try_into().expect("fixed token slice"));
+    let expiry = u64::from_be_bytes(payload[11..19].try_into().expect("fixed token slice"));
+    if issued.checked_add(TTL_SECONDS) != Some(expiry) {
+        return Err(correlation_error());
+    }
+    Ok(expiry)
+}
+
+#[cfg(any(unix, test))]
+pub(crate) fn mission_control_correlation_issued_at(
+    token: &RadioId,
+) -> Result<RadioTimestamp, RadioError> {
+    let issued = mission_control_correlation_expiry(token)? - TTL_SECONDS;
+    let instant =
+        jiff::Timestamp::from_second(i64::try_from(issued).map_err(|_| correlation_error())?)
+            .map_err(|_| correlation_error())?;
+    RadioTimestamp::new(instant.to_string())
+}
+
+#[cfg(any(unix, test))]
 pub(crate) struct MissionControlCorrelationKey(Zeroizing<[u8; 32]>);
 
+#[cfg(any(unix, test))]
 impl MissionControlCorrelationKey {
     pub(crate) fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(Zeroizing::new(bytes))
@@ -143,6 +191,7 @@ impl MissionControlCorrelationKey {
     }
 }
 
+#[cfg(any(unix, test))]
 fn correlation_aad(header: &[u8], claims: &[u8]) -> Vec<u8> {
     let mut aad = Vec::with_capacity(32 + header.len() + claims.len());
     aad.extend_from_slice(b"spacesuit.mission-control-correlation/v1");
@@ -367,6 +416,73 @@ mod tests {
                 &expiry,
             )
             .unwrap()
+        );
+    }
+
+    #[test]
+    fn native_settings_refresh_preserves_original_deadline_and_exact_consumption() {
+        let key = MissionControlCorrelationKey::from_bytes([21; 32]);
+        let issued = RadioTimestamp::new("2026-09-06T01:00:00Z").unwrap();
+        let launcher = key
+            .issue(
+                MissionControlCorrelationPurpose::Agent,
+                MissionControlStaticAction::Models,
+                b"current-route",
+                &issued,
+            )
+            .unwrap();
+        let original = super::mission_control_correlation_issued_at(&launcher).unwrap();
+        assert_eq!(original, issued);
+        for action in [
+            MissionControlStaticAction::SetModel,
+            MissionControlStaticAction::SetEffort,
+        ] {
+            let choice = key
+                .issue(
+                    MissionControlCorrelationPurpose::Settings,
+                    action,
+                    b"exact-route-revision-7-choice",
+                    &original,
+                )
+                .unwrap();
+            assert_eq!(
+                super::mission_control_correlation_expiry(&choice).unwrap(),
+                super::mission_control_correlation_expiry(&launcher).unwrap()
+            );
+            assert!(
+                key.authenticates(
+                    &choice,
+                    MissionControlCorrelationPurpose::Settings,
+                    action,
+                    b"exact-route-revision-7-choice",
+                    &RadioTimestamp::new("2026-09-06T01:09:59Z").unwrap()
+                )
+                .unwrap()
+            );
+            assert!(
+                !key.authenticates(
+                    &choice,
+                    MissionControlCorrelationPurpose::Settings,
+                    action,
+                    b"exact-route-revision-8-choice",
+                    &issued
+                )
+                .unwrap()
+            );
+            assert!(
+                key.authenticates(
+                    &choice,
+                    MissionControlCorrelationPurpose::Settings,
+                    action,
+                    b"exact-route-revision-7-choice",
+                    &RadioTimestamp::new("2026-09-06T01:10:01Z").unwrap()
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            super::mission_control_correlation_expiry(&RadioId::new("mcc.invalid").unwrap())
+                .is_err()
         );
     }
 

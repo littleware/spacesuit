@@ -356,6 +356,32 @@ struct PendingInteraction {
     expires_at: RadioTimestamp,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PendingNativeSettings {
+    pub job_id: RadioId,
+    pub consumed_revision: u64,
+    pub native_token: RadioId,
+    pub authority_digest: Digest,
+}
+
+impl PendingNativeSettings {
+    fn validate(&self) -> Result<(), RadioError> {
+        if self.native_token.as_str().len() > 150
+            || serde_json::to_vec(self)
+                .map_err(|_| state_integrity("Settings admission could not be serialized"))?
+                .len()
+                > 1024
+        {
+            return Err(state_integrity(
+                "Settings admission exceeds its fixed bound",
+            ));
+        }
+        crate::mission_control_correlation::mission_control_correlation_expiry(&self.native_token)?;
+        Ok(())
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LogicalMessageRecord {
@@ -401,6 +427,10 @@ struct RadioCoreSnapshot {
     next_driver_sequence: u64,
     pending_interactions: Vec<PendingInteractionRecord>,
     pending_outbound: Vec<PendingOutbound>,
+    #[serde(default)]
+    native_settings_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_native_settings: Option<PendingNativeSettings>,
 }
 
 /// The provider-neutral, single-binding Radio authority core.
@@ -408,6 +438,7 @@ struct RadioCoreSnapshot {
 /// Durable storage and provider/app-server adapters sit outside this type. All
 /// remote input must pass through `ingest`; controller-only methods never
 /// accept provider-selected target generations or paths.
+#[derive(Clone)]
 pub struct RadioCore {
     binding: RadioBinding,
     current_plan_fingerprint: Digest,
@@ -426,6 +457,8 @@ pub struct RadioCore {
     next_driver_sequence: u64,
     pending_interactions: BTreeMap<OpaqueRef, PendingInteraction>,
     pending_outbound: BTreeMap<RadioId, PendingOutbound>,
+    native_settings_revision: u64,
+    pending_native_settings: Option<PendingNativeSettings>,
 }
 
 impl RadioCore {
@@ -450,12 +483,22 @@ impl RadioCore {
             next_driver_sequence: 0,
             pending_interactions: BTreeMap::new(),
             pending_outbound: BTreeMap::new(),
+            native_settings_revision: 0,
+            pending_native_settings: None,
         }
     }
 
     pub fn ingest(
         &mut self,
         envelope: ProviderInboundEnvelope,
+    ) -> Result<IngestDisposition, RadioError> {
+        self.ingest_with_settings(envelope, None)
+    }
+
+    pub(crate) fn ingest_with_settings(
+        &mut self,
+        envelope: ProviderInboundEnvelope,
+        settings: Option<PendingNativeSettings>,
     ) -> Result<IngestDisposition, RadioError> {
         self.validate_identity(&envelope)?;
         let key = LogicalMessageKey {
@@ -481,6 +524,26 @@ impl RadioCore {
                 false,
                 "Radio job identity was reused for another logical message",
             ));
+        }
+
+        let is_settings = matches!(
+            envelope.action.kind(),
+            ActionKind::SetModel | ActionKind::SetEffort
+        );
+        let native = envelope.action_source == crate::ActionSource::ControllerAuthoredInteraction;
+        if let Some(stamp) = &settings {
+            stamp.validate()?;
+            if !is_settings
+                || !native
+                || stamp.job_id != envelope.job_id
+                || stamp.consumed_revision != self.native_settings_revision
+                || self.native_settings_revision == u64::MAX
+                || self.has_unsettled_settings()
+            {
+                return Err(settings_authority_error());
+            }
+        } else if is_settings && native {
+            return Err(settings_authority_error());
         }
 
         let mut job = RadioJob {
@@ -586,7 +649,69 @@ impl RadioCore {
         );
         let job_id = job.job_id.clone();
         self.jobs.insert(job_id.clone(), job);
+        if let Some(stamp) = settings {
+            self.native_settings_revision += 1;
+            self.pending_native_settings = Some(stamp);
+        }
         Ok(IngestDisposition::Accepted { job_id, action })
+    }
+
+    pub(crate) const fn native_settings_revision(&self) -> u64 {
+        self.native_settings_revision
+    }
+
+    pub(crate) fn has_unsettled_settings(&self) -> bool {
+        self.jobs.values().any(|job| {
+            matches!(
+                job.action_kind,
+                ActionKind::SetModel | ActionKind::SetEffort
+            ) && !job.state.is_terminal()
+        })
+    }
+
+    pub(crate) fn pending_native_settings(&self) -> Option<&PendingNativeSettings> {
+        self.pending_native_settings.as_ref()
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn native_settings_duplicate(
+        &self,
+        provider: &ProviderIdentity,
+        owner_user_id: &RadioId,
+        job_id: &RadioId,
+        message_id: &RadioId,
+        content_digest: &Digest,
+    ) -> Result<bool, RadioError> {
+        if provider != &self.binding.provider || owner_user_id != &self.binding.owner_user_id {
+            return Err(settings_authority_error());
+        }
+        let key = LogicalMessageKey {
+            installation_id: provider.installation_id.clone(),
+            conversation_id: self.binding.conversation_id.clone(),
+            message_id: message_id.clone(),
+        };
+        let Some(existing) = self.logical_messages.get(&key) else {
+            if self.jobs.contains_key(job_id) {
+                return Err(settings_authority_error());
+            }
+            return Ok(false);
+        };
+        if existing.job_id != *job_id
+            || existing.content_digest != *content_digest
+            || self.jobs.get(job_id).is_none_or(|job| {
+                !matches!(
+                    job.action_kind,
+                    ActionKind::SetModel | ActionKind::SetEffort
+                )
+            })
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "logical Settings interaction was reused with different content",
+            ));
+        }
+        Ok(true)
     }
 
     pub(crate) fn classify_attachment_intent(
@@ -839,6 +964,17 @@ impl RadioCore {
         action: &InboundAction,
         observed_at: &RadioTimestamp,
     ) -> Result<AuthorizedAction, RadioError> {
+        if matches!(
+            action,
+            InboundAction::SetModel { .. } | InboundAction::SetEffort { .. }
+        ) && self.pending_native_settings.is_some()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "Another model or reasoning-effort change is pending. Wait for it to finish, then reopen Settings or retry the command.",
+            ));
+        }
         if !matches!(action, InboundAction::Status) {
             self.authorize_workload_admission()?;
         }
@@ -1423,7 +1559,15 @@ impl RadioCore {
             JobState::Succeeded
         } else {
             JobState::Failed
-        })
+        })?;
+        if self
+            .pending_native_settings
+            .as_ref()
+            .is_some_and(|stamp| &stamp.job_id == job_id)
+        {
+            self.pending_native_settings = None;
+        }
+        Ok(())
     }
 
     pub(crate) fn apply_thread_tombstone(
@@ -2166,6 +2310,13 @@ impl RadioCore {
                 .expect("uncertain Radio job remains in the job map")
                 .transition(JobState::Interrupted)?;
         }
+        if self
+            .pending_native_settings
+            .as_ref()
+            .is_some_and(|stamp| uncertain.contains(&stamp.job_id))
+        {
+            self.pending_native_settings = None;
+        }
         if !uncertain.is_empty() {
             self.active_turn = None;
             self.pending_interactions.clear();
@@ -2264,6 +2415,8 @@ impl RadioCore {
                 })
                 .collect(),
             pending_outbound: self.pending_outbound.values().cloned().collect(),
+            native_settings_revision: self.native_settings_revision,
+            pending_native_settings: self.pending_native_settings.clone(),
         };
         serde_json::to_vec(&snapshot)
             .map_err(|_| state_integrity("Radio state could not be serialized"))
@@ -2436,6 +2589,22 @@ impl RadioCore {
             }
         }
 
+        if let Some(stamp) = &snapshot.pending_native_settings {
+            stamp.validate()?;
+            if stamp.consumed_revision.checked_add(1) != Some(snapshot.native_settings_revision)
+                || jobs.get(&stamp.job_id).is_none_or(|job| {
+                    !matches!(
+                        job.action_kind,
+                        ActionKind::SetModel | ActionKind::SetEffort
+                    ) || !matches!(job.state, JobState::Authorized | JobState::Dispatched)
+                })
+            {
+                return Err(state_integrity(
+                    "Settings admission is inconsistent with its job",
+                ));
+            }
+        }
+
         Ok(Self {
             binding: snapshot.binding,
             current_plan_fingerprint: snapshot.current_plan_fingerprint,
@@ -2454,6 +2623,8 @@ impl RadioCore {
             next_driver_sequence: snapshot.next_driver_sequence,
             pending_interactions,
             pending_outbound,
+            native_settings_revision: snapshot.native_settings_revision,
+            pending_native_settings: snapshot.pending_native_settings,
         })
     }
 
@@ -2578,6 +2749,14 @@ fn state_integrity(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::Integrity, false, message)
 }
 
+fn settings_authority_error() -> RadioError {
+    RadioError::new(
+        RadioErrorCode::Authority,
+        false,
+        "Settings interaction is stale unauthorized or another selection is pending",
+    )
+}
+
 fn is_observed_outbound_identity(job_id: &RadioId, command_id: &Option<RadioId>) -> bool {
     command_id.as_ref().is_some_and(|command_id| {
         command_id == job_id && job_id.as_str().starts_with("observation:")
@@ -2669,6 +2848,196 @@ mod tests {
 
     fn message(text: &str) -> InboundAction {
         InboundAction::message(Some(BoundedText::new(text).unwrap()), vec![]).unwrap()
+    }
+
+    fn native_settings_input(
+        suffix: &str,
+        revision: u64,
+    ) -> (ProviderInboundEnvelope, super::PendingNativeSettings) {
+        let mut input = envelope(
+            suffix,
+            suffix,
+            "2026-08-23T18:00:00Z",
+            InboundAction::SetModel {
+                model_id: id("model-1"),
+            },
+        );
+        input.action_source = ActionSource::ControllerAuthoredInteraction;
+        let token =
+            crate::mission_control_correlation::MissionControlCorrelationKey::from_bytes([9; 32])
+                .issue(
+                    crate::mission_control_correlation::MissionControlCorrelationPurpose::Settings,
+                    crate::mission_control_correlation::MissionControlStaticAction::SetModel,
+                    b"test-settings-authority",
+                    &input.received_at,
+                )
+                .unwrap();
+        let stamp = super::PendingNativeSettings {
+            job_id: input.job_id.clone(),
+            consumed_revision: revision,
+            native_token: token,
+            authority_digest: Digest::of_text("test-settings-authority"),
+        };
+        (input, stamp)
+    }
+
+    // TC-ACC-RADIO-003 / TC-SEC-RADIO-004: exact native event consumption survives restart.
+    #[test]
+    fn native_settings_consumption_serializes_mutations_and_preserves_duplicates() {
+        let mut attached = binding();
+        attached.codex_thread_ref = Some(OpaqueRef::new("codex-thread-reference-0001").unwrap());
+        let mut core = RadioCore::new(attached);
+        let (input, stamp) = native_settings_input("settings-one", 0);
+        assert_eq!(
+            core.ingest(input.clone()).unwrap_err().code,
+            RadioErrorCode::Authority
+        );
+        assert!(core.jobs.is_empty());
+        assert!(matches!(
+            core.ingest_with_settings(input.clone(), Some(stamp.clone()))
+                .unwrap(),
+            IngestDisposition::Accepted { .. }
+        ));
+        assert_eq!(core.native_settings_revision(), 1);
+        assert!(core.has_unsettled_settings());
+        let mut restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert!(
+            restored
+                .native_settings_duplicate(
+                    &provider(),
+                    &id("owner-1"),
+                    &input.job_id,
+                    &input.message_id,
+                    &input.content_digest
+                )
+                .unwrap()
+        );
+        assert!(matches!(
+            restored
+                .ingest_with_settings(input.clone(), Some(stamp))
+                .unwrap(),
+            IngestDisposition::Duplicate { .. }
+        ));
+        let (second, second_stamp) = native_settings_input("settings-two", 1);
+        assert!(
+            restored
+                .ingest_with_settings(second.clone(), Some(second_stamp.clone()))
+                .is_err()
+        );
+        let text = envelope(
+            "typed-setting",
+            "typed-setting",
+            "2026-08-23T18:00:01Z",
+            InboundAction::SetEffort { effort: id("high") },
+        );
+        assert!(matches!(
+            restored.ingest(text).unwrap(),
+            IngestDisposition::Rejected { .. }
+        ));
+        restored
+            .assign_driver_command(&input.job_id, id("settings-command"))
+            .unwrap();
+        restored
+            .complete_driver_command(&input.job_id, true)
+            .unwrap();
+        assert!(restored.pending_native_settings().is_none());
+        assert!(!restored.has_unsettled_settings());
+        assert_eq!(restored.native_settings_revision(), 1);
+        assert!(
+            restored
+                .native_settings_duplicate(
+                    &provider(),
+                    &id("owner-1"),
+                    &input.job_id,
+                    &input.message_id,
+                    &input.content_digest
+                )
+                .unwrap()
+        );
+        assert_eq!(
+            restored
+                .native_settings_duplicate(
+                    &provider(),
+                    &id("owner-1"),
+                    &input.job_id,
+                    &input.message_id,
+                    &Digest::of_text("changed")
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert!(
+            restored
+                .native_settings_duplicate(
+                    &provider(),
+                    &id("other-owner"),
+                    &input.job_id,
+                    &input.message_id,
+                    &input.content_digest
+                )
+                .is_err()
+        );
+        restored
+            .ingest(envelope(
+                "typed-after",
+                "typed-after",
+                "2026-08-23T18:00:02Z",
+                InboundAction::SetEffort { effort: id("high") },
+            ))
+            .unwrap();
+        assert!(
+            restored
+                .ingest_with_settings(second, Some(second_stamp))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn native_settings_state_migrates_strictly_and_never_resets_consumption() {
+        let mut attached = binding();
+        attached.codex_thread_ref = Some(OpaqueRef::new("codex-thread-reference-0001").unwrap());
+        let core = RadioCore::new(attached);
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&core.snapshot_bytes().unwrap()).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("nativeSettingsRevision");
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("pendingNativeSettings");
+        let mut restored = RadioCore::restore(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert_eq!(restored.native_settings_revision(), 0);
+        let (input, stamp) = native_settings_input("settings-one", 0);
+        restored
+            .ingest_with_settings(input.clone(), Some(stamp))
+            .unwrap();
+        let mut inconsistent: serde_json::Value =
+            serde_json::from_slice(&restored.snapshot_bytes().unwrap()).unwrap();
+        inconsistent["nativeSettingsRevision"] = serde_json::json!(9);
+        assert!(RadioCore::restore(&serde_json::to_vec(&inconsistent).unwrap()).is_err());
+        restored
+            .assign_driver_command(&input.job_id, id("settings-command"))
+            .unwrap();
+        assert_eq!(
+            restored
+                .interrupt_uncertain_work_after_app_server_restart()
+                .unwrap(),
+            [input.job_id]
+        );
+        assert!(restored.pending_native_settings().is_none());
+        assert_eq!(
+            RadioCore::restore(&restored.snapshot_bytes().unwrap())
+                .unwrap()
+                .native_settings_revision(),
+            1
+        );
+        restored.native_settings_revision = u64::MAX;
+        let (input, stamp) = native_settings_input("settings-overflow", u64::MAX);
+        assert!(restored.ingest_with_settings(input, Some(stamp)).is_err());
+        assert_eq!(restored.native_settings_revision(), u64::MAX);
     }
 
     fn attachment_intent() -> ProviderAttachmentIntent {

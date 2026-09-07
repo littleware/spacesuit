@@ -58,12 +58,15 @@ use crate::mission_control::{
 #[cfg(unix)]
 use crate::mission_control_correlation::{
     MissionControlCorrelationKey, MissionControlCorrelationPurpose, MissionControlStaticAction,
+    mission_control_correlation_expiry, mission_control_correlation_issued_at,
     mission_control_correlation_refresh_epoch,
 };
 #[cfg(unix)]
 use crate::slack_transport::{
-    SlackMissionControlEnvironmentControl, SlackMissionControlLifecycleControl,
-    SlackMissionControlNavigation, SlackMissionControlNotificationPolicy, SlackRemotePairDelivery,
+    SettingsChoice, SettingsView, SettingsViewState, SlackMissionControlEnvironmentControl,
+    SlackMissionControlLifecycleControl, SlackMissionControlNavigation,
+    SlackMissionControlNotificationPolicy, SlackRemotePairDelivery, SlackSettingsAction,
+    SlackSettingsMetadata, SlackSettingsRequest, SlackSettingsViewRef,
     validate_home_approval_modal, validate_home_question_modal,
 };
 #[cfg(unix)]
@@ -514,6 +517,9 @@ pub enum HubSlackPumpStep {
     NotificationPolicy {
         request: SlackMissionControlNotificationPolicy,
     },
+    Settings {
+        request: SlackSettingsRequest,
+    },
     LifecycleCapabilityRequired {
         profile: HubLifecycleProfile,
     },
@@ -652,6 +658,9 @@ impl HubSlackRouter {
             }
             SlackRouteReceive::MissionControlNotificationPolicy(request) => {
                 return Ok(HubSlackPumpStep::NotificationPolicy { request });
+            }
+            SlackRouteReceive::Settings(request) => {
+                return Ok(HubSlackPumpStep::Settings { request });
             }
             SlackRouteReceive::MissionControlLifecycleControl(request) => {
                 let delivery_id = request.delivery_id.clone();
@@ -2128,6 +2137,156 @@ pub struct HubRadioService {
     provider_attachment_id: RadioId,
     environment_route_generation: u64,
     service: RadioService<NativeCodexDriver, HubSlackRoutePort>,
+    settings_view: Option<SettingsViewTarget>,
+}
+
+#[cfg(unix)]
+struct SettingsViewTarget {
+    view: SlackSettingsViewRef,
+    metadata: SlackSettingsMetadata,
+    expires_at: u64,
+    rendered: Digest,
+    accepted_job: Option<RadioId>,
+}
+
+#[cfg(unix)]
+fn settings_unavailable() -> RadioError {
+    radio_error(
+        RadioErrorCode::Authority,
+        false,
+        "Settings changed or are unavailable. Reopen Settings from Home.",
+    )
+}
+
+#[cfg(unix)]
+fn settings_binding(
+    state: &HubState,
+    services: &BTreeMap<RadioId, HubRadioService>,
+    key: &MissionControlCorrelationKey,
+    provider: &ProviderIdentity,
+    owner_user_id: &RadioId,
+    route_correlation: &RadioId,
+    observed_at: &RadioTimestamp,
+) -> Result<RadioBinding, RadioError> {
+    // Authenticate the original read-only launcher. This control is never
+    // normalized or dispatched as a ListModels job.
+    let launcher = SlackMissionControlAgentControl {
+        delivery_id: route_correlation.clone(),
+        job_id: route_correlation.clone(),
+        message_id: route_correlation.clone(),
+        provider_timestamp: None,
+        provider: provider.clone(),
+        owner_user_id: owner_user_id.clone(),
+        route_correlation: Some(route_correlation.clone()),
+        action: SlackMissionControlAgentAction::Dispatch(InboundAction::ListModels),
+        content_digest: Digest::of_text("Settings launcher"),
+    };
+    let binding =
+        authorize_mission_control_agent_control(state, services, key, &launcher, observed_at)?;
+    let service = services
+        .get(&binding.binding_id)
+        .ok_or_else(settings_unavailable)?;
+    let core = service.service.controller().core();
+    let driver_route = service.service.controller().driver().route_binding();
+    crate::controller::validate_controller_route(core, driver_route)?;
+    let thread = state
+        .thread_routes()
+        .find(|thread| thread.driver_route_id == binding.binding_id)
+        .ok_or_else(settings_unavailable)?;
+    if !state.mode().enabled()
+        || state.mode().panic_locked()
+        || driver_route.driver_route_id != binding.binding_id
+        || !service.has_current_pending_route(state)
+        || !core.workload_admission_open()
+        || core.thread_lifecycle().is_terminal()
+        || core.binding() != &binding
+        || core.thread_generation() != thread.thread_generation
+    {
+        return Err(settings_unavailable());
+    }
+    Ok(binding)
+}
+
+#[cfg(unix)]
+fn settings_snapshot(service: &HubRadioService) -> Option<DriverMissionControlSnapshot> {
+    let controller = service.service.controller();
+    controller.driver().mission_control_snapshot_for(
+        controller.core().binding().codex_thread_ref.as_ref()?,
+        controller.core().thread_generation(),
+    )
+}
+
+#[cfg(unix)]
+fn settings_semantic_digest(
+    service: &HubRadioService,
+    target: &SettingsViewTarget,
+) -> Result<Digest, RadioError> {
+    let snapshot = settings_snapshot(service);
+    let controller = service.service.controller();
+    let job = target
+        .accepted_job
+        .as_ref()
+        .and_then(|id| controller.core().job(id));
+    serde_json::to_string(&json!({
+        "model": snapshot.as_ref().and_then(|value| value.model.as_deref()),
+        "effort": snapshot.as_ref().and_then(|value| value.effort.as_deref()),
+        "available": snapshot.is_some(), "page": target.metadata.page,
+        "pending": controller.has_unsettled_settings(),
+        "job": job.map(|job| (&job.job_id, job.state)),
+    }))
+    .map(|value| Digest::of_text(&value))
+    .map_err(|_| settings_unavailable())
+}
+
+#[cfg(unix)]
+fn settings_options(
+    models: &[crate::DriverModelOption],
+    current_model: Option<&str>,
+    action_kind: crate::ActionKind,
+) -> Vec<(String, InboundAction)> {
+    match action_kind {
+        crate::ActionKind::SetModel => models
+            .iter()
+            .map(|model| {
+                (
+                    model.display_name.as_str().to_owned(),
+                    InboundAction::SetModel {
+                        model_id: model.model_id.clone(),
+                    },
+                )
+            })
+            .collect(),
+        crate::ActionKind::SetEffort => models
+            .iter()
+            .find(|model| Some(model.model_id.as_str()) == current_model)
+            .map(|model| {
+                model
+                    .efforts
+                    .iter()
+                    .map(|effort| {
+                        (
+                            effort.as_str().to_owned(),
+                            InboundAction::SetEffort {
+                                effort: effort.clone(),
+                            },
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(unix)]
+fn settings_static_action(
+    action: &InboundAction,
+) -> Result<MissionControlStaticAction, RadioError> {
+    match action {
+        InboundAction::SetModel { .. } => Ok(MissionControlStaticAction::SetModel),
+        InboundAction::SetEffort { .. } => Ok(MissionControlStaticAction::SetEffort),
+        _ => Err(settings_unavailable()),
+    }
 }
 
 #[cfg(unix)]
@@ -2967,6 +3126,7 @@ fn open_hub_radio_service_with_recovery(
         provider_attachment_id: binding.binding_id,
         environment_route_generation: environment.route_generation,
         service: RadioService::new(controller, provider),
+        settings_view: None,
     })
 }
 
@@ -3465,6 +3625,9 @@ impl HubLiveSlack {
             HubSlackPumpStep::NotificationPolicy { request } => {
                 self.change_notification_policy(runtime, &request, &observed_at)?;
             }
+            HubSlackPumpStep::Settings { request } => {
+                self.handle_settings(runtime, &request, &observed_at)?;
+            }
             HubSlackPumpStep::LifecycleCapabilityRequired { profile } => {
                 self.schedule_runtime_controller_capability_probe(
                     &runtime.state,
@@ -3745,32 +3908,7 @@ impl HubLiveSlack {
                         },
                     )?;
                 }
-                let pairing_notice = self.services.remove(&service_id).and_then(|mut service| {
-                    service
-                        .service
-                        .controller_mut()
-                        .driver_mut()
-                        .abandon_remote_pairing()
-                });
-                // Check before recovery may fence the failed environment unavailable.
-                // The failure notice contains neither a code nor upstream error text.
-                let pairing_notice = pairing_notice
-                    .filter(|_| remote_pair_binding_is_current(&runtime.state, &binding));
-                if schedule_or_fence_failed_service(
-                    runtime,
-                    &mut self.retry_after,
-                    &mut self.retry_started_at,
-                    &binding,
-                    &error,
-                ) {
-                    self.suspend_environment_services(
-                        &runtime.state,
-                        &binding.target.environment_id,
-                    );
-                }
-                if let Some(notice) = pairing_notice {
-                    self.router.post_remote_pair_notice(&binding, notice)?;
-                }
+                self.recover_failed_service(runtime, &binding, &error)?;
                 continue;
             }
             self.retry_after.remove(&service_id);
@@ -3814,8 +3952,542 @@ impl HubLiveSlack {
                 }
             }
         }
+        self.refresh_settings_views(runtime, &observed_at);
         self.refresh_app_home_if_changed(runtime, &observed_at)?;
         Ok(())
+    }
+
+    fn recover_failed_service(
+        &mut self,
+        runtime: &mut HubRuntime,
+        binding: &RadioBinding,
+        error: &RadioError,
+    ) -> Result<(), RadioError> {
+        let pairing_notice = self
+            .services
+            .remove(&binding.binding_id)
+            .and_then(|mut service| {
+                service
+                    .service
+                    .controller_mut()
+                    .driver_mut()
+                    .abandon_remote_pairing()
+            });
+        // Check before recovery may fence the failed environment unavailable.
+        let pairing_notice =
+            pairing_notice.filter(|_| remote_pair_binding_is_current(&runtime.state, binding));
+        if schedule_or_fence_failed_service(
+            runtime,
+            &mut self.retry_after,
+            &mut self.retry_started_at,
+            binding,
+            error,
+        ) {
+            self.suspend_environment_services(&runtime.state, &binding.target.environment_id);
+        }
+        if let Some(notice) = pairing_notice {
+            self.router.post_remote_pair_notice(binding, notice)?;
+        }
+        Ok(())
+    }
+
+    fn handle_settings(
+        &mut self,
+        runtime: &mut HubRuntime,
+        request: &SlackSettingsRequest,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        if !mission_control_principal_matches(
+            &runtime.state,
+            &self.provider_registration_id,
+            &request.provider,
+            &request.owner_user_id,
+        ) {
+            return self.router.acknowledge(&request.delivery_id);
+        }
+        if let SlackSettingsAction::Select {
+            job_id,
+            message_id,
+            content_digest,
+            ..
+        } = &request.action
+        {
+            for service in self.services.values() {
+                match service.service.controller().native_settings_duplicate_ack(
+                    &request.provider,
+                    &request.owner_user_id,
+                    job_id,
+                    &request.delivery_id,
+                    message_id,
+                    content_digest,
+                    observed_at.clone(),
+                ) {
+                    Ok(Some(_)) => return self.router.acknowledge(&request.delivery_id),
+                    Ok(None) => {}
+                    Err(error) if !error.retryable => {
+                        return self.router.acknowledge(&request.delivery_id);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        if let SlackSettingsAction::Close { view_id } = &request.action {
+            for service in self.services.values_mut() {
+                if service
+                    .settings_view
+                    .as_ref()
+                    .is_some_and(|target| target.view.view_id == *view_id)
+                {
+                    service.settings_view = None;
+                }
+            }
+            return self.router.acknowledge(&request.delivery_id);
+        }
+        let binding = match settings_binding(
+            &runtime.state,
+            &self.services,
+            &runtime.mission_control_correlations,
+            &request.provider,
+            &request.owner_user_id,
+            &request.metadata.route_correlation,
+            observed_at,
+        ) {
+            Ok(binding) => binding,
+            Err(_) => return self.show_settings_unavailable(request),
+        };
+        let service_id = binding.binding_id.clone();
+        let service = self
+            .services
+            .get_mut(&service_id)
+            .ok_or_else(settings_unavailable)?;
+        if !matches!(request.action, SlackSettingsAction::Open { .. }) {
+            let view = match &request.action {
+                SlackSettingsAction::Select { view, .. }
+                | SlackSettingsAction::Page { view, .. }
+                | SlackSettingsAction::Refresh { view } => view,
+                _ => return self.router.acknowledge(&request.delivery_id),
+            };
+            if !service.settings_view.as_ref().is_some_and(|target| {
+                target.view.view_id == view.view_id
+                    && target.view.hash == view.hash
+                    && target.metadata.route_correlation == request.metadata.route_correlation
+                    && target.metadata.page == request.metadata.page
+            }) {
+                return self.show_settings_unavailable(request);
+            }
+        }
+        match &request.action {
+            SlackSettingsAction::Open { .. } => {
+                let view = self
+                    .router
+                    .shared
+                    .borrow_mut()
+                    .connection
+                    .open_settings_loading(request)?;
+                service.settings_view = Some(SettingsViewTarget {
+                    view,
+                    metadata: request.metadata.clone(),
+                    expires_at: mission_control_correlation_expiry(
+                        &request.metadata.route_correlation,
+                    )?,
+                    rendered: Digest::of_text("loading"),
+                    accepted_job: None,
+                });
+            }
+            SlackSettingsAction::Page { page, .. } => {
+                self.router.acknowledge(&request.delivery_id)?;
+                service
+                    .settings_view
+                    .as_mut()
+                    .expect("matched Settings view")
+                    .metadata
+                    .page = *page;
+            }
+            SlackSettingsAction::Refresh { .. } => self.router.acknowledge(&request.delivery_id)?,
+            SlackSettingsAction::Select {
+                choice,
+                action_kind,
+                job_id,
+                ..
+            } => {
+                let result = self.admit_settings(runtime, request, &binding, choice, *action_kind);
+                if let Err(error) = result {
+                    if !self.services.contains_key(&service_id) {
+                        return Err(error);
+                    }
+                    if error.code == RadioErrorCode::Storage {
+                        // An uncertain write must recover this exact controller
+                        // before the regular service pump can read or dispatch it.
+                        self.recover_failed_service(runtime, &binding, &error)?;
+                        return Err(error);
+                    }
+                    self.router.acknowledge(&request.delivery_id)?;
+                    self.render_settings_view(runtime, &service_id, Some(error.message()));
+                    return Ok(());
+                }
+                self.services
+                    .get_mut(&service_id)
+                    .and_then(|service| service.settings_view.as_mut())
+                    .expect("admitted Settings view remains present")
+                    .accepted_job = Some(job_id.clone());
+                self.router.acknowledge(&request.delivery_id)?;
+            }
+            SlackSettingsAction::Close { .. } => {
+                unreachable!("close handled before route resolution")
+            }
+        }
+        self.render_settings_view(runtime, &service_id, None);
+        Ok(())
+    }
+
+    fn show_settings_unavailable(
+        &mut self,
+        request: &SlackSettingsRequest,
+    ) -> Result<(), RadioError> {
+        let (view, metadata) = match &request.action {
+            SlackSettingsAction::Open { .. } => (
+                self.router
+                    .shared
+                    .borrow_mut()
+                    .connection
+                    .open_settings_loading(request)?,
+                request.metadata.clone(),
+            ),
+            SlackSettingsAction::Select { view, .. }
+            | SlackSettingsAction::Page { view, .. }
+            | SlackSettingsAction::Refresh { view } => {
+                self.router.acknowledge(&request.delivery_id)?;
+                let target = self.services.values_mut().find_map(|service| {
+                    if service
+                        .settings_view
+                        .as_ref()
+                        .is_some_and(|target| target.view.view_id == view.view_id)
+                    {
+                        service.settings_view.take()
+                    } else {
+                        None
+                    }
+                });
+                let Some(target) = target else {
+                    return Ok(());
+                };
+                (target.view, target.metadata)
+            }
+            SlackSettingsAction::Close { .. } => {
+                return self.router.acknowledge(&request.delivery_id);
+            }
+        };
+        // A stale launcher may display a refusal, but never current task data
+        // or controls, and cannot extend the original view's authority.
+        let _ = self.router.shared.borrow().connection.update_settings_view(
+            &view,
+            &metadata,
+            &SettingsView {
+                current_model: None,
+                current_effort: None,
+                model_choices: &[],
+                effort_choices: &[],
+                page_count: 1,
+                state: SettingsViewState::Unavailable,
+                notice: Some("Reopen Settings from Home to use the current task."),
+            },
+        );
+        Ok(())
+    }
+
+    fn admit_settings(
+        &mut self,
+        runtime: &mut HubRuntime,
+        request: &SlackSettingsRequest,
+        binding: &RadioBinding,
+        choice: &RadioId,
+        action_kind: crate::ActionKind,
+    ) -> Result<(), RadioError> {
+        let service_id = &binding.binding_id;
+        let service = self
+            .services
+            .get_mut(service_id)
+            .ok_or_else(settings_unavailable)?;
+        if service.service.controller().has_unsettled_settings() {
+            return Err(radio_error(
+                RadioErrorCode::Conflict,
+                false,
+                "A setting change is pending. Wait for confirmation, then refresh Settings.",
+            ));
+        }
+        let models = service
+            .service
+            .controller_mut()
+            .driver_mut()
+            .refresh_model_catalog()?;
+        let observed_at = current_radio_timestamp()?;
+        if settings_binding(
+            &runtime.state,
+            &self.services,
+            &runtime.mission_control_correlations,
+            &request.provider,
+            &request.owner_user_id,
+            &request.metadata.route_correlation,
+            &observed_at,
+        )? != *binding
+            || mission_control_correlation_expiry(choice)?
+                != mission_control_correlation_expiry(&request.metadata.route_correlation)?
+        {
+            return Err(settings_unavailable());
+        }
+        let service = self
+            .services
+            .get_mut(service_id)
+            .ok_or_else(settings_unavailable)?;
+        let snapshot = settings_snapshot(service).ok_or_else(settings_unavailable)?;
+        let controller = service.service.controller_mut();
+        let revision = controller.native_settings_revision();
+        let mut resolved = None;
+        for (_, action) in settings_options(&models, snapshot.model.as_deref(), action_kind) {
+            let digest = controller.settings_authority_digest(&action, revision)?;
+            if runtime.mission_control_correlations.authenticates(
+                choice,
+                MissionControlCorrelationPurpose::Settings,
+                settings_static_action(&action)?,
+                digest.as_str().as_bytes(),
+                &observed_at,
+            )? && resolved.replace((action, digest)).is_some()
+            {
+                return Err(settings_unavailable());
+            }
+        }
+        let (action, digest) = resolved.ok_or_else(settings_unavailable)?;
+        let envelope = request.selection_envelope(binding, action, observed_at.clone())?;
+        let (acknowledgement, _) = match controller.ingest_native_settings(
+            envelope,
+            choice.clone(),
+            digest,
+            revision,
+            observed_at,
+        ) {
+            Ok(result) => result,
+            Err(error) => {
+                self.recover_failed_service(runtime, binding, &error)?;
+                return Err(error);
+            }
+        };
+        if acknowledgement.disposition == crate::AcknowledgementDisposition::PermanentlyRejected {
+            return Err(radio_error(
+                RadioErrorCode::Authority,
+                false,
+                "The setting change was rejected. Refresh Settings before trying again.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn refresh_settings_views(&mut self, runtime: &HubRuntime, observed_at: &RadioTimestamp) {
+        let ids = self
+            .services
+            .iter()
+            .filter_map(|(id, service)| service.settings_view.as_ref().map(|_| id.clone()))
+            .collect::<Vec<_>>();
+        for id in ids {
+            let service = &self.services[&id];
+            let target = service
+                .settings_view
+                .as_ref()
+                .expect("collected Settings view");
+            let binding = service.service.controller().core().binding();
+            if u64::try_from(observed_at.instant().as_second())
+                .map_or(true, |now| now > target.expires_at)
+                || settings_binding(
+                    &runtime.state,
+                    &self.services,
+                    &runtime.mission_control_correlations,
+                    &binding.provider,
+                    &binding.owner_user_id,
+                    &target.metadata.route_correlation,
+                    observed_at,
+                )
+                .is_err()
+            {
+                self.services
+                    .get_mut(&id)
+                    .expect("collected service")
+                    .settings_view = None;
+            } else if settings_semantic_digest(service, target).as_ref() != Ok(&target.rendered) {
+                self.render_settings_view(runtime, &id, None);
+            }
+        }
+    }
+
+    fn render_settings_view(
+        &mut self,
+        runtime: &HubRuntime,
+        service_id: &RadioId,
+        notice: Option<&str>,
+    ) {
+        let Some(mut target) = self
+            .services
+            .get_mut(service_id)
+            .and_then(|service| service.settings_view.take())
+        else {
+            return;
+        };
+        let mut provider_update_started = false;
+        let result = (|| -> Result<(), RadioError> {
+            let binding = self.services[service_id]
+                .service
+                .controller()
+                .core()
+                .binding();
+            settings_binding(
+                &runtime.state,
+                &self.services,
+                &runtime.mission_control_correlations,
+                &binding.provider,
+                &binding.owner_user_id,
+                &target.metadata.route_correlation,
+                &current_radio_timestamp()?,
+            )?;
+            let service = self
+                .services
+                .get_mut(service_id)
+                .ok_or_else(settings_unavailable)?;
+            let models = if service.service.controller().has_unsettled_settings() {
+                Ok(Vec::new())
+            } else {
+                service
+                    .service
+                    .controller_mut()
+                    .driver_mut()
+                    .refresh_model_catalog()
+            };
+            let service = &self.services[service_id];
+            let binding = service.service.controller().core().binding();
+            let now = current_radio_timestamp()?;
+            settings_binding(
+                &runtime.state,
+                &self.services,
+                &runtime.mission_control_correlations,
+                &binding.provider,
+                &binding.owner_user_id,
+                &target.metadata.route_correlation,
+                &now,
+            )?;
+            let snapshot = settings_snapshot(service);
+            let current_model = snapshot.as_ref().and_then(|value| value.model.as_deref());
+            let current_effort = snapshot.as_ref().and_then(|value| value.effort.as_deref());
+            let controller = service.service.controller();
+            let pending = controller.has_unsettled_settings();
+            let catalog_available = models.as_ref().is_ok_and(|models| !models.is_empty());
+            let state = if pending {
+                SettingsViewState::Pending
+            } else if !catalog_available || snapshot.is_none() {
+                SettingsViewState::Unavailable
+            } else {
+                SettingsViewState::Ready
+            };
+            let models = models.unwrap_or_default();
+            let page_count = u8::try_from(models.len().div_ceil(100).max(1))
+                .map_err(|_| settings_unavailable())?;
+            if !models.is_empty() {
+                target.metadata.page = target.metadata.page.min(page_count.saturating_sub(1));
+            }
+            let issued_at =
+                mission_control_correlation_issued_at(&target.metadata.route_correlation)?;
+            let choices = |kind, current| -> Result<Vec<SettingsChoice>, RadioError> {
+                settings_options(&models, current_model, kind)
+                    .into_iter()
+                    .skip(if kind == crate::ActionKind::SetModel {
+                        usize::from(target.metadata.page) * 100
+                    } else {
+                        0
+                    })
+                    .take(100)
+                    .map(|(label, action)| {
+                        let value = match &action {
+                            InboundAction::SetModel { model_id } => model_id,
+                            InboundAction::SetEffort { effort } => effort,
+                            _ => return Err(settings_unavailable()),
+                        };
+                        let digest = controller.settings_authority_digest(
+                            &action,
+                            controller.native_settings_revision(),
+                        )?;
+                        Ok(SettingsChoice {
+                            label,
+                            selected: Some(value.as_str()) == current,
+                            value: runtime.mission_control_correlations.issue(
+                                MissionControlCorrelationPurpose::Settings,
+                                settings_static_action(&action)?,
+                                digest.as_str().as_bytes(),
+                                &issued_at,
+                            )?,
+                        })
+                    })
+                    .collect()
+            };
+            let (model_choices, effort_choices) = if state == SettingsViewState::Ready {
+                (
+                    choices(crate::ActionKind::SetModel, current_model)?,
+                    choices(crate::ActionKind::SetEffort, current_effort)?,
+                )
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let failed = target
+                .accepted_job
+                .as_ref()
+                .and_then(|id| controller.core().job(id))
+                .is_some_and(|job| {
+                    matches!(
+                        job.state,
+                        crate::JobState::Failed
+                            | crate::JobState::Expired
+                            | crate::JobState::Cancelled
+                            | crate::JobState::Interrupted
+                    )
+                });
+            let rendered = settings_semantic_digest(service, &target)?;
+            provider_update_started = true;
+            target.view.hash = self
+                .router
+                .shared
+                .borrow()
+                .connection
+                .update_settings_view(
+                    &target.view,
+                    &target.metadata,
+                    &SettingsView {
+                        current_model,
+                        current_effort,
+                        model_choices: &model_choices,
+                        effort_choices: &effort_choices,
+                        page_count,
+                        state,
+                        notice: notice.or(failed.then_some("The setting change did not succeed.")),
+                    },
+                )?;
+            target.rendered = rendered;
+            Ok(())
+        })();
+        if result.is_ok() {
+            self.services
+                .get_mut(service_id)
+                .expect("rendered service remains present")
+                .settings_view = Some(target);
+        } else if !provider_update_started {
+            let _ = self.router.shared.borrow().connection.update_settings_view(
+                &target.view,
+                &target.metadata,
+                &SettingsView {
+                    current_model: None,
+                    current_effort: None,
+                    model_choices: &[],
+                    effort_choices: &[],
+                    page_count: 1,
+                    state: SettingsViewState::Unavailable,
+                    notice: Some("Reopen Settings from Home to use the current task."),
+                },
+            );
+        }
     }
 
     fn refresh_notification_policies(&mut self, state: &HubState) {
@@ -12617,6 +13289,288 @@ mod tests {
         );
     }
 
+    #[test]
+    fn settings_options_preserve_server_order_and_use_only_the_current_models_efforts() {
+        let model = |name: &str, efforts: &[&str]| crate::DriverModelOption {
+            model_id: RadioId::new(name).unwrap(),
+            display_name: BoundedText::new(name).unwrap(),
+            efforts: efforts
+                .iter()
+                .map(|effort| RadioId::new(*effort).unwrap())
+                .collect(),
+            default_effort: Some(RadioId::new(efforts[0]).unwrap()),
+            service_tiers: vec![],
+            default_service_tier: None,
+            is_default: false,
+        };
+        let models = vec![
+            model("z-model", &["high", "low"]),
+            model("a-model", &["low", "medium"]),
+        ];
+        let choices = settings_options(&models, None, crate::ActionKind::SetModel);
+        assert_eq!(
+            choices
+                .iter()
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            ["z-model", "a-model"]
+        );
+        let choices = settings_options(&models, Some("a-model"), crate::ActionKind::SetEffort);
+        assert_eq!(
+            choices
+                .iter()
+                .map(|(_, action)| action.clone())
+                .collect::<Vec<_>>(),
+            [
+                InboundAction::SetEffort {
+                    effort: RadioId::new("low").unwrap()
+                },
+                InboundAction::SetEffort {
+                    effort: RadioId::new("medium").unwrap()
+                },
+            ]
+        );
+        for current in [None, Some("unavailable-model")] {
+            assert!(settings_options(&models, current, crate::ActionKind::SetEffort).is_empty());
+        }
+    }
+
+    #[test]
+    fn native_settings_admission_preserves_active_work_and_deduplicates_after_view_close_and_expiry()
+     {
+        use std::net::TcpListener;
+        let test_name = "native-settings-live";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let (state, core, binding, attachment_id, thread_id) = active_mission_control_context();
+        runtime.commit(state).unwrap();
+        let active = core.active_turn().unwrap().clone();
+        let command_id = core
+            .job(active.radio_job_id.as_ref().unwrap())
+            .unwrap()
+            .command_id
+            .clone()
+            .unwrap();
+        let active_thread = json!({"thread": {
+            "id": thread_id, "status": {"type": "active", "activeFlags": []},
+            "turns": [{"id": active.turn_ref, "status": "inProgress"}],
+        }});
+        let mut resumed = resumed_thread(thread_id.as_str());
+        resumed["thread"] = active_thread["thread"].clone();
+        let catalog = json!({"data": [{
+            "id": "picker-model", "model": "chosen-model", "displayName": "Chosen model",
+            "supportedReasoningEfforts": [{"reasoningEffort": "high"}],
+            "defaultReasoningEffort": "high", "serviceTiers": [],
+            "defaultServiceTier": null, "isDefault": false,
+        }], "nextCursor": null});
+        let (mut driver, output) = scripted_driver(
+            &binding,
+            environment().driver_compatibility,
+            vec![active_thread.clone(), resumed, active_thread, catalog],
+            config.state_root.join("results"),
+        );
+        assert!(
+            driver
+                .restore_after_app_server_restart(
+                    binding.codex_thread_ref.as_ref(),
+                    core.thread_generation(),
+                    Some(&command_id),
+                    Some(
+                        &TurnTarget::new(active.turn_ref.clone(), active.turn_generation).unwrap()
+                    ),
+                    true
+                )
+                .unwrap()
+        );
+        let initial_sends = output.app_server_sends().len();
+        let controller_root = config
+            .state_root
+            .join("controllers")
+            .join(attachment_id.as_str());
+        let keys = HubContentKeyStore::open(&config.secrets_root, &attachment_id).unwrap();
+        let controller = RadioController::create(
+            core,
+            RadioStateStore::open(controller_root.join("state")).unwrap(),
+            EncryptedSpool::open(controller_root.join("spool"), &keys, true).unwrap(),
+            controller_root.join("attachments"),
+            driver,
+        )
+        .unwrap();
+        let issued_at = current_radio_timestamp().unwrap();
+        let claims = agent_control_claims(
+            &runtime.state,
+            runtime.state.provider_attachment(&attachment_id).unwrap(),
+            runtime.state.thread(&thread_id).unwrap(),
+        )
+        .unwrap();
+        let route_correlation = runtime
+            .mission_control_correlations
+            .issue(
+                MissionControlCorrelationPurpose::Agent,
+                MissionControlStaticAction::Models,
+                &claims,
+                &issued_at,
+            )
+            .unwrap();
+        let action = InboundAction::SetModel {
+            model_id: RadioId::new("chosen-model").unwrap(),
+        };
+        let digest = controller.settings_authority_digest(&action, 0).unwrap();
+        let choice = runtime
+            .mission_control_correlations
+            .issue(
+                MissionControlCorrelationPurpose::Settings,
+                MissionControlStaticAction::SetModel,
+                digest.as_str().as_bytes(),
+                &issued_at,
+            )
+            .unwrap();
+        let view = SlackSettingsViewRef {
+            view_id: RadioId::new("settings-view").unwrap(),
+            hash: "view-hash".to_owned(),
+        };
+        let metadata = SlackSettingsMetadata {
+            route_correlation,
+            page: 0,
+        };
+        let request = SlackSettingsRequest {
+            delivery_id: RadioId::new("settings-delivery").unwrap(),
+            provider: binding.provider.clone(),
+            owner_user_id: binding.owner_user_id.clone(),
+            metadata: metadata.clone(),
+            action: SlackSettingsAction::Select {
+                view: view.clone(),
+                action_kind: crate::ActionKind::SetModel,
+                choice: choice.clone(),
+                job_id: RadioId::new("settings-job").unwrap(),
+                message_id: RadioId::new("settings-message").unwrap(),
+                provider_timestamp: issued_at.clone(),
+                content_digest: Digest::of_text("native selection event"),
+            },
+        };
+        let http = TcpListener::bind("127.0.0.1:0").unwrap();
+        http.set_nonblocking(true).unwrap();
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+        let (_server, _) = socket.accept().unwrap();
+        let router = HubSlackRouter::new(SlackConnection::local_test_connection(
+            client,
+            http.local_addr().unwrap(),
+            slack_identity(),
+        ));
+        let port = router
+            .route_port(
+                attachment_id.clone(),
+                ProjectNotificationPolicy::Off,
+                binding.owner_user_id.clone(),
+            )
+            .unwrap();
+        let service = HubRadioService {
+            provider_attachment_id: attachment_id.clone(),
+            environment_route_generation: 1,
+            service: RadioService::new(controller, port),
+            settings_view: None,
+        };
+        let mut live = HubLiveSlack {
+            provider_registration_id: provider().provider_registration_id,
+            router,
+            runtime_controller: RuntimeControllerWorker::start(
+                RuntimeControllerClient::new(config.state_root.join("unused-controller.sock"))
+                    .unwrap(),
+            )
+            .unwrap(),
+            services: BTreeMap::from([(attachment_id.clone(), service)]),
+            retry_after: BTreeMap::new(),
+            retry_started_at: BTreeMap::new(),
+            lifecycle_retry_after: BTreeMap::new(),
+            runtime_controller_capability: None,
+            runtime_controller_probe_in_flight: false,
+            runtime_controller_job_in_flight: None,
+            next_runtime_controller_health_check: Instant::now(),
+            mission_control_view: MissionControlViewState::Overview,
+            conversation_link: MissionControlConversationLink::default(),
+            last_app_home_revision: None,
+            next_app_home_refresh_check: Instant::now(),
+        };
+        let mut disabled = runtime.state.clone();
+        disabled.local_panic();
+        assert!(
+            settings_binding(
+                &disabled,
+                &live.services,
+                &runtime.mission_control_correlations,
+                &binding.provider,
+                &binding.owner_user_id,
+                &metadata.route_correlation,
+                &issued_at
+            )
+            .is_err()
+        );
+        assert_eq!(output.app_server_sends().len(), initial_sends);
+        live.admit_settings(
+            &mut runtime,
+            &request,
+            &binding,
+            &choice,
+            crate::ActionKind::SetModel,
+        )
+        .unwrap();
+        let service = live.services.get_mut(&attachment_id).unwrap();
+        let controller = service.service.controller();
+        assert_eq!(controller.native_settings_revision(), 1);
+        assert_eq!(controller.core().active_turn(), Some(&active));
+        assert_eq!(
+            controller
+                .core()
+                .job(&RadioId::new("settings-job").unwrap())
+                .unwrap()
+                .state,
+            JobState::Authorized
+        );
+        let mut target = SettingsViewTarget {
+            view: view.clone(),
+            metadata: metadata.clone(),
+            expires_at: mission_control_correlation_expiry(&metadata.route_correlation).unwrap(),
+            rendered: Digest::of_text("initial"),
+            accepted_job: Some(RadioId::new("settings-job").unwrap()),
+        };
+        target.rendered = settings_semantic_digest(service, &target).unwrap();
+        service.settings_view = Some(target);
+        live.refresh_settings_views(&runtime, &issued_at);
+        assert_eq!(
+            output.app_server_sends()[initial_sends..]
+                .iter()
+                .map(|value| value["method"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["model/list"]
+        );
+        assert!(matches!(http.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+        let close = SlackSettingsRequest {
+            action: SlackSettingsAction::Close {
+                view_id: view.view_id,
+            },
+            ..request.clone()
+        };
+        live.handle_settings(&mut runtime, &close, &issued_at)
+            .unwrap();
+        assert!(live.services[&attachment_id].settings_view.is_none());
+        let expired = RadioTimestamp::new(
+            (issued_at.instant() + jiff::SignedDuration::from_secs(601)).to_string(),
+        )
+        .unwrap();
+        live.handle_settings(&mut runtime, &request, &expired)
+            .unwrap();
+        let controller = live.services[&attachment_id].service.controller();
+        assert_eq!(controller.native_settings_revision(), 1);
+        assert!(controller.has_unsettled_settings());
+        assert_eq!(output.app_server_sends().len(), initial_sends + 1);
+        assert_eq!(controller.core().pending_outbound().count(), 0);
+        assert!(matches!(http.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+        drop(live);
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
     fn active_mission_control_context() -> (HubState, RadioCore, RadioBinding, RadioId, RadioId) {
         let mut state = HubState::new();
         state.local_enable();
@@ -15597,6 +16551,7 @@ mod tests {
             provider_attachment_id: attachment_id.clone(),
             environment_route_generation: environment().route_generation,
             service: RadioService::new(controller, provider_port),
+            settings_view: None,
         };
         let mut live = HubLiveSlack {
             provider_registration_id: provider().provider_registration_id,
@@ -16721,6 +17676,7 @@ mod tests {
             provider_attachment_id: attachment_id.clone(),
             environment_route_generation: 1,
             service: RadioService::new(controller, port),
+            settings_view: None,
         };
         let publication = fail_publication();
         assert!(retryable_lifecycle_publication(
@@ -16860,6 +17816,7 @@ mod tests {
                 provider_attachment_id: attachment_id.clone(),
                 environment_route_generation: environment.route_generation,
                 service: RadioService::new(controller, port),
+                settings_view: None,
             },
         )]);
         let key = MissionControlCorrelationKey::from_bytes([13_u8; 32]);
@@ -17110,6 +18067,7 @@ mod tests {
             provider_attachment_id: attachment_id.clone(),
             environment_route_generation: environment.route_generation,
             service: RadioService::new(controller, provider_port),
+            settings_view: None,
         };
         let controller_socket = config.state_root.join("stop.sock");
         let listener = UnixListener::bind(&controller_socket).unwrap();
