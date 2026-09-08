@@ -448,6 +448,7 @@ pub struct HubOutboxMetadata {
 pub enum HubLifecycleAction {
     Stop,
     Restart,
+    Delete,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -505,6 +506,14 @@ pub struct HubLifecycleJob {
 
 impl HubLifecycleJob {
     #[must_use]
+    pub(crate) fn blocks_environment_cleanup(&self) -> bool {
+        (self.result.is_none() || self.recovery_pending())
+            && !(self.action == HubLifecycleAction::Delete
+                && self.controller_cycles > 0
+                && self.controller_outcome_unknown)
+    }
+
+    #[must_use]
     fn blocks_environment_registration(&self) -> bool {
         self.result.is_none()
             || self.recovery_pending()
@@ -513,13 +522,14 @@ impl HubLifecycleJob {
 
     #[must_use]
     pub fn recovery_pending(&self) -> bool {
-        matches!(
-            &self.result,
-            Some(HubLifecycleResult::Controller {
-                receipt,
-                recovery_complete: false,
-            }) if receipt.outcome == RuntimeControllerOutcome::Restarted
-        )
+        (self.action == HubLifecycleAction::Delete && self.controller_outcome_unknown)
+            || matches!(
+                &self.result,
+                Some(HubLifecycleResult::Controller {
+                    receipt,
+                    recovery_complete: false,
+                }) if receipt.outcome == RuntimeControllerOutcome::Restarted
+            )
     }
 
     #[must_use]
@@ -539,6 +549,9 @@ impl HubLifecycleJob {
         let (operation, retain_state) = match self.action {
             HubLifecycleAction::Stop => (RuntimeControllerOperation::StopEnvironment, Some(true)),
             HubLifecycleAction::Restart => (RuntimeControllerOperation::RestartEnvironment, None),
+            HubLifecycleAction::Delete => {
+                (RuntimeControllerOperation::DeleteEnvironment, Some(false))
+            }
         };
         let request = RuntimeControllerRequest {
             contract_version: self.controller_contract_version.clone(),
@@ -600,6 +613,7 @@ fn lifecycle_capability_revision(job: &HubLifecycleJob) -> Result<Digest, RadioE
         app_server_process_generation: job.expected_app_server_process_generation,
         running: job.controller_capability_running,
         restart_supported: false,
+        delete_supported: job.action == HubLifecycleAction::Delete,
     };
     runtime_controller_capability_revision(&capability)
 }
@@ -1545,7 +1559,7 @@ impl HubState {
 
     /// Fence one exact environment route after its local runtime stops. Exact
     /// retries are idempotent; a moved route cannot be fenced by stale work.
-    /// An admitted lifecycle operation must finish first.
+    /// An admitted Delete already owns this fence and may finish its cleanup.
     pub fn mark_environment_unavailable(
         &mut self,
         project_id: &RadioId,
@@ -1565,10 +1579,11 @@ impl HubState {
                 "environment route is stale",
             ));
         }
-        if self.lifecycle_jobs.iter().any(|job| {
-            &job.environment_id == environment_id
-                && (job.result.is_none() || job.recovery_pending())
-        }) {
+        if self
+            .lifecycle_jobs
+            .iter()
+            .any(|job| &job.environment_id == environment_id && job.blocks_environment_cleanup())
+        {
             return Err(error(
                 RadioErrorCode::Conflict,
                 "environment lifecycle work is still active",
@@ -1625,10 +1640,11 @@ impl HubState {
                 "environment cleanup fence is stale",
             ));
         }
-        if self.lifecycle_jobs.iter().any(|job| {
-            &job.environment_id == environment_id
-                && (job.result.is_none() || job.recovery_pending())
-        }) {
+        if self
+            .lifecycle_jobs
+            .iter()
+            .any(|job| &job.environment_id == environment_id && job.blocks_environment_cleanup())
+        {
             return Err(error(
                 RadioErrorCode::Conflict,
                 "environment lifecycle work is still active",
@@ -1735,8 +1751,13 @@ impl HubState {
             .retain(|_, attachment| &attachment.environment_id != environment_id);
         next.threads
             .retain(|_, thread| &thread.environment_id != environment_id);
-        next.lifecycle_jobs
-            .retain(|job| &job.environment_id != environment_id);
+        next.lifecycle_jobs.retain(|job| {
+            &job.environment_id != environment_id
+                || (job.action == HubLifecycleAction::Delete
+                    && &job.project_id == project_id
+                    && job.controller_cycles > 0
+                    && !job.presentation_terminal())
+        });
         next.environments.remove(environment_id);
         next.validate()?;
         *self = next;
@@ -2097,7 +2118,7 @@ impl HubState {
         }
         if !job.controller_outcome_unknown {
             return if self.environment_ready(&job.environment_id)
-                != (job.action != HubLifecycleAction::Stop && job.controller_capability_running)
+                != (job.action == HubLifecycleAction::Restart && job.controller_capability_running)
             {
                 Err(error(
                     RadioErrorCode::Integrity,
@@ -2116,7 +2137,7 @@ impl HubState {
 
         let mut next = self.clone();
         next.lifecycle_job_mut(job_id)?.controller_outcome_unknown = false;
-        if job.action != HubLifecycleAction::Stop && job.controller_capability_running {
+        if job.action == HubLifecycleAction::Restart && job.controller_capability_running {
             next.unavailable_environments.remove(&job.environment_id);
         } else {
             next.unavailable_environments
@@ -2140,6 +2161,9 @@ impl HubState {
             .lifecycle_job(job_id)
             .cloned()
             .ok_or_else(|| error(RadioErrorCode::Binding, "lifecycle job is missing"))?;
+        if job.action == HubLifecycleAction::Delete {
+            return self.apply_delete_receipt(&job, receipt);
+        }
         if let Some(old) = &job.result {
             return match old {
                 HubLifecycleResult::Controller {
@@ -2253,7 +2277,9 @@ impl HubState {
                 }
             }
             RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain => {}
-            RuntimeControllerOutcome::Observed => {
+            RuntimeControllerOutcome::Observed
+            | RuntimeControllerOutcome::Pending
+            | RuntimeControllerOutcome::Deleted => {
                 return Err(error(
                     RadioErrorCode::Conflict,
                     "lifecycle controller result is crossed",
@@ -2266,7 +2292,7 @@ impl HubState {
         next_job.controller_outcome_unknown = controller_outcome_unknown;
         if next.environments.contains_key(&job.environment_id) {
             if receipt.outcome == RuntimeControllerOutcome::Failed
-                && job.action != HubLifecycleAction::Stop
+                && job.action == HubLifecycleAction::Restart
             {
                 if job.controller_capability_running {
                     next.unavailable_environments.remove(&job.environment_id);
@@ -2279,6 +2305,46 @@ impl HubState {
                     .insert(job.environment_id.clone());
             }
         }
+        next.validate()?;
+        *self = next;
+        Ok(())
+    }
+
+    fn apply_delete_receipt(
+        &mut self,
+        job: &HubLifecycleJob,
+        receipt: RuntimeControllerReceipt,
+    ) -> Result<(), RadioError> {
+        let result = HubLifecycleResult::Controller {
+            receipt: Box::new(receipt.clone()),
+            recovery_complete: false,
+        };
+        if job.result.as_ref() == Some(&result) {
+            return Ok(());
+        }
+        if !latest_lifecycle_job_is(self, job)
+            || job.controller_cycles == 0
+            || !job.controller_outcome_unknown
+            || !lifecycle_result_matches(job, &result)
+            || !lifecycle_capability_facts_match(self, job)
+            || self.environments.contains_key(&job.environment_id)
+                && !self.unavailable_environments.contains(&job.environment_id)
+            || receipt.outcome == RuntimeControllerOutcome::Deleted
+                && (self.environments.contains_key(&job.environment_id)
+                    || self.lifecycle_profiles.contains_key(&job.environment_id))
+        {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "Delete completion is outside its original cleanup",
+            ));
+        }
+        let mut next = self.clone();
+        let next_job = next.lifecycle_job_mut(&job.job_id)?;
+        next_job.controller_outcome_unknown = matches!(
+            receipt.outcome,
+            RuntimeControllerOutcome::Pending | RuntimeControllerOutcome::Uncertain
+        );
+        next_job.result = Some(result);
         next.validate()?;
         *self = next;
         Ok(())
@@ -2388,7 +2454,7 @@ impl HubState {
                 .get(&job.environment_id)
                 .is_none_or(|route| route.project_id != job.project_id)
             || (self.environment_ready(&job.environment_id) != job.controller_capability_running
-                && (job.action != HubLifecycleAction::Stop
+                && (job.action == HubLifecycleAction::Restart
                     || self.environment_ready(&job.environment_id)))
         {
             return Err(error(
@@ -2399,7 +2465,7 @@ impl HubState {
 
         let mut next = self.clone();
         next.lifecycle_job_mut(job_id)?.result = Some(result);
-        if job.action != HubLifecycleAction::Stop && job.controller_capability_running {
+        if job.action == HubLifecycleAction::Restart && job.controller_capability_running {
             next.unavailable_environments.remove(&job.environment_id);
         } else {
             next.unavailable_environments
@@ -2444,7 +2510,14 @@ impl HubState {
         {
             return self.reject_lifecycle_while_busy(job_id);
         }
-        if let Some(old) = &job.result {
+        if let Some(old) = &job.result
+            && !(job.action == HubLifecycleAction::Delete
+                && job.controller_outcome_unknown
+                && result
+                    == (HubLifecycleResult::ClientFailure {
+                        failure: RuntimeControllerClientErrorCode::OutcomeUnknown,
+                    }))
+        {
             return if old == &result {
                 Ok(())
             } else {
@@ -2467,7 +2540,8 @@ impl HubState {
         if outcome_unknown
             && (job.controller_cycles == 0
                 || !job.controller_outcome_unknown
-                || !self.unavailable_environments.contains(&job.environment_id))
+                || (self.environments.contains_key(&job.environment_id)
+                    && !self.unavailable_environments.contains(&job.environment_id)))
         {
             return Err(error(
                 RadioErrorCode::Conflict,
@@ -2479,7 +2553,7 @@ impl HubState {
         next_job.result = Some(result);
         next_job.controller_outcome_unknown = outcome_unknown;
         if next.environments.contains_key(&job.environment_id) {
-            if outcome_unknown || job.action == HubLifecycleAction::Stop {
+            if outcome_unknown || job.action != HubLifecycleAction::Restart {
                 next.unavailable_environments
                     .insert(job.environment_id.clone());
             } else if job.controller_capability_running {
@@ -2500,7 +2574,7 @@ impl HubState {
         delivery_unknown: bool,
     ) -> Result<(), RadioError> {
         let job = self.lifecycle_job_mut(job_id)?;
-        if job.result.is_none() || job.provider_message_id.is_some() {
+        if !job.presentation_pending() {
             return Err(error(
                 RadioErrorCode::InvalidState,
                 "lifecycle presentation is not pending",
@@ -2522,7 +2596,7 @@ impl HubState {
         provider_message_id: RadioId,
     ) -> Result<(), RadioError> {
         let job = self.lifecycle_job_mut(job_id)?;
-        if job.result.is_none() || job.delivery_attempts == 0 {
+        if job.result.is_none() || job.recovery_pending() || job.delivery_attempts == 0 {
             return Err(error(
                 RadioErrorCode::InvalidState,
                 "lifecycle presentation has not been attempted",
@@ -2540,6 +2614,7 @@ impl HubState {
         }
         job.provider_message_id = Some(provider_message_id);
         job.delivery_unknown = false;
+        self.retire_delivered_delete(job_id);
         Ok(())
     }
 
@@ -2548,14 +2623,30 @@ impl HubState {
     /// exact ingress deduplication, but it no longer blocks later work.
     pub fn fail_lifecycle_delivery(&mut self, job_id: &RadioId) -> Result<(), RadioError> {
         let job = self.lifecycle_job_mut(job_id)?;
-        if job.result.is_none() || job.provider_message_id.is_some() || job.delivery_attempts == 0 {
+        if job.result.is_none()
+            || job.recovery_pending()
+            || job.provider_message_id.is_some()
+            || job.delivery_attempts == 0
+        {
             return Err(error(
                 RadioErrorCode::InvalidState,
                 "lifecycle presentation failure is not pending",
             ));
         }
         job.delivery_unknown = false;
+        self.retire_delivered_delete(job_id);
         Ok(())
+    }
+
+    fn retire_delivered_delete(&mut self, job_id: &RadioId) {
+        self.lifecycle_jobs.retain(|job| {
+            &job.job_id != job_id
+                || !matches!(
+                    &job.result,
+                    Some(HubLifecycleResult::Controller { receipt, .. })
+                        if receipt.outcome == RuntimeControllerOutcome::Deleted
+                )
+        });
     }
 
     fn lifecycle_job_mut(&mut self, job_id: &RadioId) -> Result<&mut HubLifecycleJob, RadioError> {
@@ -2574,7 +2665,7 @@ impl HubState {
         })?;
         let profile = self.active_lifecycle_profile(&job.project_id, &job.environment_id);
         let route = self.environments.get(&job.environment_id);
-        let retries_failed_stop = job.action == HubLifecycleAction::Stop
+        let retries_failed_stop = job.action != HubLifecycleAction::Restart
             && job.controller_capability_running
             && !self.environment_ready(&job.environment_id)
             && self
@@ -2590,7 +2681,7 @@ impl HubState {
                         }
                         None => false,
                     };
-                    previous.action == HubLifecycleAction::Stop
+                    previous.action == job.action
                         && previous.presentation_terminal()
                         && !previous.controller_outcome_unknown
                         && previous.project_id == job.project_id
@@ -3791,14 +3882,21 @@ fn lifecycle_waits_for_quiescence(state: &HubState, job: &HubLifecycleJob) -> bo
 }
 
 fn lifecycle_job_matches(state: &HubState, job: &HubLifecycleJob) -> bool {
-    let Some(profile) = state.lifecycle_profiles.get(&job.environment_id) else {
-        return false;
+    let profile_matches = match state.lifecycle_profiles.get(&job.environment_id) {
+        Some(profile) => {
+            profile.runtime_id == job.runtime_id
+                && profile.project_id == job.project_id
+                && profile.profile_id == job.profile_id
+                && job.profile_generation <= profile.profile_generation
+        }
+        None => {
+            job.action == HubLifecycleAction::Delete
+                && job.controller_cycles > 0
+                && !state.environments.contains_key(&job.environment_id)
+        }
     };
     if !state.projects.contains_key(&job.project_id)
-        || profile.runtime_id != job.runtime_id
-        || profile.project_id != job.project_id
-        || profile.profile_id != job.profile_id
-        || job.profile_generation > profile.profile_generation
+        || !profile_matches
         || job.profile_generation == 0
         || job.expected_environment_generation == 0
         || job.expected_app_server_process_generation == 0
@@ -3832,7 +3930,10 @@ fn lifecycle_controller_outcome_matches(job: &HubLifecycleJob) -> bool {
         None => true,
         Some(HubLifecycleResult::Controller { receipt, .. }) => {
             job.controller_outcome_unknown
-                == (receipt.outcome == RuntimeControllerOutcome::Uncertain)
+                == matches!(
+                    receipt.outcome,
+                    RuntimeControllerOutcome::Uncertain | RuntimeControllerOutcome::Pending
+                )
         }
         Some(HubLifecycleResult::ClientFailure { failure }) => {
             job.controller_outcome_unknown
@@ -3856,7 +3957,9 @@ fn lifecycle_capability_facts_match(state: &HubState, job: &HubLifecycleJob) -> 
         .get(&job.environment_id)
         .filter(|route| route.project_id == job.project_id)
     else {
-        return false;
+        return job.action == HubLifecycleAction::Delete
+            && job.controller_cycles > 0
+            && !state.lifecycle_profiles.contains_key(&job.environment_id);
     };
     match &job.result {
         Some(HubLifecycleResult::Controller { receipt, .. })
@@ -3928,6 +4031,9 @@ fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) 
                         HubLifecycleAction::Stop,
                         &RuntimeControllerOutcome::StoppedRetained
                     ) | (
+                        HubLifecycleAction::Delete,
+                        &RuntimeControllerOutcome::Pending | &RuntimeControllerOutcome::Deleted
+                    ) | (
                         HubLifecycleAction::Restart,
                         &RuntimeControllerOutcome::Restarted
                     ) | (
@@ -3944,7 +4050,10 @@ fn lifecycle_result_matches(job: &HubLifecycleJob, result: &HubLifecycleResult) 
                         receipt.app_server_process_generation
                             == job.expected_app_server_process_generation.checked_add(1)
                     }
-                    RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain => true,
+                    RuntimeControllerOutcome::Failed
+                    | RuntimeControllerOutcome::Uncertain
+                    | RuntimeControllerOutcome::Pending
+                    | RuntimeControllerOutcome::Deleted => true,
                     RuntimeControllerOutcome::Observed => false,
                 }
                 && (!recovery_complete
@@ -5461,12 +5570,18 @@ mod tests {
         let original_request = retained.mutation_request().unwrap();
         state.accept_lifecycle_job(retained.clone()).unwrap();
         for index in 0..MAX_HUB_LIFECYCLE_JOBS - 1 {
-            assert!(
-                state
-                    .admit_creation(fresh_creation(&format!("creation-capacity-{index}")))
-                    .unwrap()
-            );
+            let mut creation = fresh_creation(&format!("creation-capacity-{index}"));
+            if index % 2 == 0
+                && let HubCreationTarget::Fresh { request, .. } = &mut creation.target
+            {
+                request.contract_version = "2.0.0".to_owned();
+            }
+            assert!(state.admit_creation(creation).unwrap());
         }
+        let original_creations = state
+            .creation_jobs()
+            .map(|job| job.controller_request())
+            .collect::<Vec<_>>();
         let before = state.bytes().unwrap();
         assert!(before.len() < MAX_STATE_BYTES as usize);
         assert_eq!(
@@ -5502,11 +5617,13 @@ mod tests {
                 .unwrap(),
             original_request.digest().unwrap()
         );
-        for job in restored.creation_jobs() {
-            assert!(
-                matches!(job.controller_request(), Some(RuntimeControllerRemoteRequest::CreateFresh(request)) if request.contract_version == "2.0.0")
-            );
-        }
+        assert_eq!(
+            restored
+                .creation_jobs()
+                .map(|job| job.controller_request())
+                .collect::<Vec<_>>(),
+            original_creations
+        );
         assert_eq!(
             HubState::restore(&restored.bytes().unwrap()).unwrap(),
             restored
@@ -5876,6 +5993,182 @@ mod tests {
             .register_lifecycle_profile(None, lifecycle_profile("p1", 1))
             .unwrap();
         state
+    }
+
+    #[test]
+    fn delete_preserves_its_original_result_through_cleanup_and_delivery_recovery() {
+        for delivery_succeeds in [false, true] {
+            let mut state = populated();
+            state
+                .register_lifecycle_profile(None, lifecycle_profile("p1", 1))
+                .unwrap();
+            let job = lifecycle_job(HubLifecycleAction::Delete);
+            let request = job.mutation_request().unwrap();
+            let route = state.environment(&job.environment_id).unwrap().clone();
+            let other_environment = state.environment(&id("environment-p2")).unwrap().clone();
+            let original_project = state.project(&job.project_id).unwrap().clone();
+            let credential = &route.session.credential_ref;
+            state.accept_lifecycle_job(job.clone()).unwrap();
+            state.fence_lifecycle_environment(&job.job_id).unwrap();
+            assert!(
+                state
+                    .begin_environment_cleanup(&job.project_id, &job.environment_id, 1, credential)
+                    .is_err()
+            );
+            state
+                .record_lifecycle_controller_cycle(&job.job_id)
+                .unwrap();
+            let pending = RuntimeControllerReceipt {
+                contract_version: request.contract_version.clone(),
+                idempotency_key: request.idempotency_key.clone(),
+                outcome: RuntimeControllerOutcome::Pending,
+                runtime_id: request.runtime_id.clone(),
+                project_id: request.project_id.clone(),
+                environment_id: request.environment_id.clone(),
+                environment_generation: request.expected_environment_generation,
+                app_server_process_generation: None,
+                running: None,
+                retained_workspace: None,
+                retained_codex_home: None,
+                ownership_fingerprint: None,
+                error_code: None,
+                retryable: None,
+            };
+            state
+                .apply_lifecycle_receipt(&job.job_id, pending.clone())
+                .unwrap();
+            let before = state.bytes().unwrap();
+            assert!(
+                state
+                    .record_lifecycle_delivery_attempt(&job.job_id, true)
+                    .is_err()
+            );
+            assert!(
+                state
+                    .mark_environment_unavailable(&id("other-project"), &job.environment_id, 1)
+                    .is_err()
+            );
+            assert!(
+                state
+                    .begin_environment_cleanup(&job.project_id, &job.environment_id, 2, credential)
+                    .is_err()
+            );
+            assert_eq!(state.bytes().unwrap(), before);
+            let mut competing = job.clone();
+            competing.job_id = id("another-delete");
+            assert!(state.accept_lifecycle_job(competing).is_err());
+            assert!(
+                !state
+                    .mark_environment_unavailable(&job.project_id, &job.environment_id, 1)
+                    .unwrap()
+            );
+            let deleted = RuntimeControllerReceipt {
+                outcome: RuntimeControllerOutcome::Deleted,
+                running: Some(false),
+                retained_workspace: Some(false),
+                retained_codex_home: Some(false),
+                ..pending.clone()
+            };
+            assert!(
+                state
+                    .apply_lifecycle_receipt(&job.job_id, deleted.clone())
+                    .is_err()
+            );
+            state
+                .begin_environment_cleanup(&job.project_id, &job.environment_id, 1, credential)
+                .unwrap();
+            state = HubState::restore(&state.bytes().unwrap()).unwrap();
+            assert!(
+                !state
+                    .begin_environment_cleanup(&job.project_id, &job.environment_id, 1, credential)
+                    .unwrap()
+            );
+            assert_eq!(
+                state
+                    .unregister_environment(
+                        &job.project_id,
+                        &job.environment_id,
+                        Some(1),
+                        credential
+                    )
+                    .unwrap()
+                    .as_ref(),
+                Some(credential)
+            );
+            state = HubState::restore(&state.bytes().unwrap()).unwrap();
+            assert!(state.environment(&job.environment_id).is_none());
+            assert!(
+                state
+                    .lifecycle_profile(&job.project_id, &job.environment_id)
+                    .is_none()
+            );
+            assert!(
+                state
+                    .thread_routes()
+                    .all(|thread| thread.environment_id != job.environment_id)
+            );
+            assert!(
+                state
+                    .provider_attachments()
+                    .all(|attachment| attachment.environment_id != job.environment_id)
+            );
+            assert_eq!(
+                state.environment(&other_environment.environment_id),
+                Some(&other_environment)
+            );
+            let mut expected_project = original_project;
+            expected_project.default_environment_id = None;
+            assert_eq!(state.project(&job.project_id), Some(&expected_project));
+            state
+                .complete_lifecycle_controller(
+                    &job.job_id,
+                    HubLifecycleResult::ClientFailure {
+                        failure: RuntimeControllerClientErrorCode::OutcomeUnknown,
+                    },
+                )
+                .unwrap();
+            assert!(state.lifecycle_job(&job.job_id).unwrap().recovery_pending());
+            state = HubState::restore(&state.bytes().unwrap()).unwrap();
+            state.apply_lifecycle_receipt(&job.job_id, pending).unwrap();
+            assert_eq!(
+                state
+                    .lifecycle_job(&job.job_id)
+                    .unwrap()
+                    .mutation_request()
+                    .unwrap(),
+                request
+            );
+            state
+                .apply_lifecycle_receipt(&job.job_id, deleted.clone())
+                .unwrap();
+            state = HubState::restore(&state.bytes().unwrap()).unwrap();
+            assert_eq!(
+                state
+                    .unregister_environment(&job.project_id, &job.environment_id, None, credential)
+                    .unwrap(),
+                None
+            );
+            assert!(
+                state
+                    .lifecycle_job(&job.job_id)
+                    .unwrap()
+                    .presentation_pending()
+            );
+            state.apply_lifecycle_receipt(&job.job_id, deleted).unwrap();
+            state
+                .record_lifecycle_delivery_attempt(&job.job_id, true)
+                .unwrap();
+            state = HubState::restore(&state.bytes().unwrap()).unwrap();
+            if delivery_succeeds {
+                state
+                    .complete_lifecycle_delivery(&job.job_id, id("delete-result-message"))
+                    .unwrap();
+            } else {
+                state.fail_lifecycle_delivery(&job.job_id).unwrap();
+            }
+            assert!(state.lifecycle_job(&job.job_id).is_none());
+            assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+        }
     }
 
     // TC-ACC-RADIO-003 / FR-RADIO-009-CONCURRENT-AGENTS.
@@ -6575,10 +6868,15 @@ mod tests {
     }
 
     #[test]
-    fn known_stop_failures_keep_the_fence_and_allow_a_fresh_stop_after_delivery() {
-        for controller_failed in [false, true] {
+    fn known_stop_and_delete_failures_allow_a_new_owner_attempt_after_delivery() {
+        for (action, controller_failed) in [
+            (HubLifecycleAction::Stop, false),
+            (HubLifecycleAction::Stop, true),
+            (HubLifecycleAction::Delete, false),
+            (HubLifecycleAction::Delete, true),
+        ] {
             let mut state = lifecycle_state();
-            let job = lifecycle_job(HubLifecycleAction::Stop);
+            let job = lifecycle_job(action);
             state.accept_lifecycle_job(job.clone()).unwrap();
             state
                 .record_lifecycle_controller_cycle(&job.job_id)
@@ -6609,7 +6907,7 @@ mod tests {
             );
             assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
 
-            let mut fresh = lifecycle_job(HubLifecycleAction::Stop);
+            let mut fresh = lifecycle_job(action);
             fresh.job_id = id("fresh-stop-job");
             fresh.provider_thread_id = id("fresh-stop-provider-thread");
             fresh.content_digest = Digest::of_text("fresh-stop");
@@ -7015,7 +7313,11 @@ mod tests {
                 RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain => {
                     controller_failure_receipt(&durable, outcome, false)
                 }
-                RuntimeControllerOutcome::Observed => unreachable!("not a lifecycle result"),
+                RuntimeControllerOutcome::Observed
+                | RuntimeControllerOutcome::Pending
+                | RuntimeControllerOutcome::Deleted => {
+                    unreachable!("this case covers retained lifecycle")
+                }
             };
             state.apply_lifecycle_receipt(&job.job_id, receipt).unwrap();
             if outcome == RuntimeControllerOutcome::Restarted {

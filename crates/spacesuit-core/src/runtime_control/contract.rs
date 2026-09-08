@@ -7,9 +7,12 @@ use crate::{
     host_control::{HostControlError, Id, OwnershipProof},
 };
 
-pub const RUNTIME_CONTROLLER_CONTRACT_VERSION: &str = "2.0.0";
+pub const RUNTIME_CONTROLLER_CONTRACT_VERSION: &str = "3.0.0";
 pub(crate) fn retained_version(version: &str) -> bool {
-    matches!(version, "1.0.0" | "2.0.0")
+    matches!(version, "1.0.0" | "2.0.0" | "3.0.0")
+}
+pub(crate) fn fresh_version(version: &str) -> bool {
+    matches!(version, "2.0.0" | "3.0.0")
 }
 pub(crate) const MAX_RUNTIME_CONTROLLER_ENVIRONMENTS: usize = 4_096;
 
@@ -20,6 +23,18 @@ pub enum RuntimeControllerRemoteRequest {
     CreateFresh(CreateFreshRequest),
     RetryFresh(RetryFreshRequest),
     CancelFresh(CancelFreshRequest),
+}
+
+impl RuntimeControllerRemoteRequest {
+    #[must_use]
+    pub fn contract_version(&self) -> &str {
+        match self {
+            Self::Retained(value) => &value.contract_version,
+            Self::CreateFresh(value) => &value.contract_version,
+            Self::RetryFresh(value) => &value.contract_version,
+            Self::CancelFresh(value) => &value.contract_version,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -166,6 +181,87 @@ impl FreshClaim {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteClaimFence {
+    pub operation_id: Id,
+    pub request_digest: Digest,
+    pub runtime_id: Id,
+    pub host_id: Id,
+    pub host_generation: u64,
+}
+
+impl DeleteClaimFence {
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        if self.host_generation == 0 {
+            return Err(HostControlError::invalid(
+                "Delete host generation is invalid",
+            ));
+        }
+        fresh_bound(self, 1024)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteClaim {
+    pub operation_id: Id,
+    pub request_digest: Digest,
+    pub runtime_id: Id,
+    pub host_id: Id,
+    pub host_generation: u64,
+    pub request: RuntimeControllerRequest,
+    pub profile_id: Id,
+    pub resource_set_fingerprint: Digest,
+}
+
+impl DeleteClaim {
+    #[must_use]
+    pub fn fence(&self) -> DeleteClaimFence {
+        DeleteClaimFence {
+            operation_id: self.operation_id.clone(),
+            request_digest: self.request_digest.clone(),
+            runtime_id: self.runtime_id.clone(),
+            host_id: self.host_id.clone(),
+            host_generation: self.host_generation,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), HostControlError> {
+        self.fence().validate()?;
+        if self.request.operation != RuntimeControllerOperation::DeleteEnvironment
+            || self.request.runtime_id != self.runtime_id
+            || self.request.digest()? != self.request_digest
+        {
+            return Err(HostControlError::invalid(
+                "Delete claim crosses its request",
+            ));
+        }
+        fresh_bound(self, 4096)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum DeleteHostResult {
+    Deleted,
+    NoEffect {
+        #[serde(rename = "errorCode", deserialize_with = "delete_no_effect_code")]
+        error_code: RuntimeControllerErrorCode,
+    },
+    Uncertain,
+}
+
+fn delete_no_effect_code<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<RuntimeControllerErrorCode, D::Error> {
+    let code = RuntimeControllerErrorCode::deserialize(deserializer)?;
+    if code == RuntimeControllerErrorCode::Uncertain {
+        return Err(serde::de::Error::custom("no-effect excludes uncertainty"));
+    }
+    Ok(code)
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FreshOutcome {
@@ -282,8 +378,10 @@ fn validate_fresh_templates(
 
 impl FreshHostRegistration {
     pub fn validate(&self) -> Result<(), HostControlError> {
-        if self.contract_version != RUNTIME_CONTROLLER_CONTRACT_VERSION {
-            return Err(HostControlError::invalid("Fresh requires contract v2"));
+        if !fresh_version(&self.contract_version) {
+            return Err(HostControlError::invalid(
+                "Fresh requires contract v2 or v3",
+            ));
         }
         fresh_bound(self, 64 * 1024)?;
         validate_fresh_templates(self.host_generation, &self.templates)
@@ -316,7 +414,7 @@ impl FreshReceipt {
             }
             _ => self.error_code.is_none() && self.retryable.is_none(),
         };
-        if self.contract_version != RUNTIME_CONTROLLER_CONTRACT_VERSION
+        if !fresh_version(&self.contract_version)
             || !error
             || (self.outcome != FreshOutcome::Failed && !admitted)
             || (self.operation_id.is_some() && !admitted)
@@ -368,8 +466,10 @@ impl RuntimeControllerRemoteRequest {
             Self::RetryFresh(request) => &request.contract_version,
             Self::CancelFresh(request) => &request.contract_version,
         };
-        if version != RUNTIME_CONTROLLER_CONTRACT_VERSION {
-            return Err(HostControlError::invalid("Fresh requires contract v2"));
+        if !fresh_version(version) {
+            return Err(HostControlError::invalid(
+                "Fresh requires contract v2 or v3",
+            ));
         }
         fresh_bound(self, 4096)
     }
@@ -410,7 +510,7 @@ impl RuntimeControllerRemoteReceipt {
                 } else {
                     v.operation_id.is_some() && v.error_code.is_none() && v.retryable.is_none()
                 };
-                if v.contract_version != RUNTIME_CONTROLLER_CONTRACT_VERSION || !valid {
+                if !fresh_version(&v.contract_version) || !valid {
                     return Err(HostControlError::invalid(
                         "Fresh cancellation receipt is invalid",
                     ));
@@ -520,7 +620,7 @@ impl RuntimeControllerCapabilitySnapshot {
                 ));
             }
         }
-        if self.contract_version != RUNTIME_CONTROLLER_CONTRACT_VERSION
+        if !fresh_version(&self.contract_version)
             || self.installation_quota.max_environments as usize
                 > MAX_RUNTIME_CONTROLLER_ENVIRONMENTS
             || self.environments.len() > self.installation_quota.max_environments as usize
@@ -541,6 +641,15 @@ impl RuntimeControllerCapabilitySnapshot {
         for environment in &self.environments {
             environment.validate()?;
             if environment.runtime_id != self.runtime_id
+                || (environment.delete_supported
+                    && (self.contract_version != "3.0.0"
+                        || self.fresh_host.as_ref().is_none_or(|host| {
+                            !host.available
+                                || !host
+                                    .templates
+                                    .iter()
+                                    .any(|template| template.project_id == environment.project_id)
+                        })))
                 || previous_environment_id
                     .is_some_and(|previous| previous >= &environment.environment_id)
                 || !profile_ids.insert(&environment.profile_id)
@@ -576,6 +685,12 @@ pub struct RuntimeControllerEnvironmentCapability {
     pub app_server_process_generation: u64,
     pub running: bool,
     pub restart_supported: bool,
+    #[serde(default, skip_serializing_if = "absent_delete_support")]
+    pub delete_supported: bool,
+}
+
+fn absent_delete_support(value: &bool) -> bool {
+    !value
 }
 
 impl RuntimeControllerEnvironmentCapability {
@@ -608,9 +723,10 @@ pub enum RuntimeControllerOperation {
     ObserveEnvironment,
     StopEnvironment,
     RestartEnvironment,
+    DeleteEnvironment,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeControllerRequest {
     pub contract_version: String,
@@ -662,6 +778,13 @@ impl RuntimeControllerRequest {
                     && self.profile_generation.is_some()
                     && self.expected_environment_generation.is_some()
                     && self.retain_state.is_none()
+            }
+            RuntimeControllerOperation::DeleteEnvironment => {
+                self.contract_version == "3.0.0"
+                    && self.project_id.is_some()
+                    && self.profile_generation.is_some()
+                    && self.expected_environment_generation.is_some()
+                    && self.retain_state == Some(false)
             }
         };
         if valid {
@@ -730,6 +853,8 @@ pub enum RuntimeControllerOutcome {
     Observed,
     StoppedRetained,
     Restarted,
+    Pending,
+    Deleted,
     Failed,
     Uncertain,
 }
@@ -797,6 +922,18 @@ impl RuntimeControllerReceipt {
                     && self.retained_workspace == Some(true)
                     && self.retained_codex_home == Some(true)
             }
+            RuntimeControllerOutcome::Pending | RuntimeControllerOutcome::Deleted => {
+                let deleted = self.outcome == RuntimeControllerOutcome::Deleted;
+                self.contract_version == "3.0.0"
+                    && no_error
+                    && self.project_id.is_some()
+                    && self.environment_generation.is_some()
+                    && self.app_server_process_generation.is_none()
+                    && self.ownership_fingerprint.is_none()
+                    && self.running == deleted.then_some(false)
+                    && self.retained_workspace == deleted.then_some(false)
+                    && self.retained_codex_home == deleted.then_some(false)
+            }
             RuntimeControllerOutcome::Failed => {
                 self.error_code
                     .is_some_and(|code| code != RuntimeControllerErrorCode::Uncertain)
@@ -860,7 +997,9 @@ impl RuntimeControllerReceipt {
                 self.project_id == request.project_id
             };
         let generation_matches = match self.outcome {
-            RuntimeControllerOutcome::StoppedRetained => {
+            RuntimeControllerOutcome::StoppedRetained
+            | RuntimeControllerOutcome::Pending
+            | RuntimeControllerOutcome::Deleted => {
                 self.environment_generation == request.expected_environment_generation
             }
             RuntimeControllerOutcome::Restarted => {
@@ -891,6 +1030,9 @@ impl RuntimeControllerReceipt {
             ) | (
                 RuntimeControllerOperation::RestartEnvironment,
                 RuntimeControllerOutcome::Restarted
+            ) | (
+                RuntimeControllerOperation::DeleteEnvironment,
+                RuntimeControllerOutcome::Pending | RuntimeControllerOutcome::Deleted
             ) | (
                 _,
                 RuntimeControllerOutcome::Failed | RuntimeControllerOutcome::Uncertain
@@ -1052,6 +1194,13 @@ pub struct RuntimeBackendFailure {
 /// pre-mutation state permits the controller to replay the same durable request
 /// and idempotency identity.
 pub trait RuntimeBackend {
+    /// The immutable locally imported set, not caller-selected resource handles.
+    fn registered_resource_set_fingerprint(
+        &self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+    ) -> Result<Digest, RuntimeBackendFailure>;
+
     fn observe(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
@@ -1141,6 +1290,7 @@ mod tests {
             app_server_process_generation: 1,
             running: true,
             restart_supported: true,
+            delete_supported: false,
         }
     }
 
@@ -1211,7 +1361,7 @@ mod tests {
     #[test]
     fn capability_snapshot_rejects_invalid_contract_and_controller_quota() {
         let mut incompatible = capability_snapshot();
-        incompatible.contract_version = "3.0.0".to_owned();
+        incompatible.contract_version = "4.0.0".to_owned();
         assert!(incompatible.validate().is_err());
 
         let mut unbounded = capability_snapshot();

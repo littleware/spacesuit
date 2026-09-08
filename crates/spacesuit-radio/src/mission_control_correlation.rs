@@ -59,6 +59,7 @@ pub(crate) enum MissionControlStaticAction {
     PageCreation = 15,
     RetryCreation = 16,
     CancelCreation = 17,
+    DeleteEnvironment = 18,
 }
 
 /// Read the original deadline of a token already authenticated by the Hub.

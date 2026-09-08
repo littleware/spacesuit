@@ -13,7 +13,7 @@ use spacesuit_core::{
     host_control::{HostControlError, Id, Journal, JournalEvent, ProviderDisposition},
     operations::{ContractRecordReference, OperationsStore},
     runtime_control::{
-        FreshClaim, FreshHostRegistration, FreshTemplateCapability,
+        DeleteClaim, DeleteHostResult, FreshClaim, FreshHostRegistration, FreshTemplateCapability,
         RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerErrorCode, RuntimeControllerQuota,
     },
     workspace::{WorkspacePlan, WorkspaceRef},
@@ -44,7 +44,7 @@ enum FreshAction {
         #[arg(long, default_value_t = 4)]
         max_running_environments: u32,
     },
-    /// Serve Fresh requests as one foreground worker until interrupted.
+    /// Serve registered Fresh and confirmed Delete requests until interrupted.
     Enable,
     /// Revoke Fresh admission without stopping existing environments.
     Disable,
@@ -389,12 +389,38 @@ fn run_worker() -> Result<(), CommandError> {
             return Ok(());
         }
         recover_registrations(&registration)?;
-        let response = system.controller_admin(&Request::WaitAndClaimFreshLaunch {
+        let response = system.controller_admin(&Request::WaitAndClaimHostOperation {
             runtime_id: public.runtime_id.clone(),
             host_id: public.host_id.clone(),
             host_generation: public.host_generation,
         })?;
         let claim = match response {
+            Response::DeleteClaim { claim } => {
+                let result = if validate_delete_mapping(&registration, &public, &claim).is_ok()
+                    && super::extensions::operations::remove_claimed_environment(
+                        &claim,
+                        &registration.target,
+                    )
+                    .is_ok()
+                {
+                    DeleteHostResult::Deleted
+                } else {
+                    // A reclaimed operation may already have partial effects.
+                    // An absent record or current error is never no-effect proof.
+                    DeleteHostResult::Uncertain
+                };
+                let response = system.controller_admin(&Request::CompleteDeleteEnvironment {
+                    fence: claim.fence(),
+                    result,
+                })?;
+                if !matches!(response, Response::DeleteCompleted { .. }) {
+                    return Err(invalid());
+                }
+                if result == DeleteHostResult::Uncertain {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                }
+                continue;
+            }
             Response::FreshClaim { claim } => *claim,
             Response::FreshEmpty => continue,
             _ => return Err(invalid()),
@@ -472,6 +498,25 @@ fn run_worker() -> Result<(), CommandError> {
             }
         }
     }
+}
+
+fn validate_delete_mapping(
+    registration: &Registration,
+    public: &FreshHostRegistration,
+    claim: &DeleteClaim,
+) -> Result<(), CommandError> {
+    claim.validate()?;
+    if claim.runtime_id != public.runtime_id
+        || claim.host_id != public.host_id
+        || claim.host_generation != public.host_generation
+        || public.target_fingerprint != registration.target
+        || !registration.templates.iter().any(|template| {
+            Some(&template.capability.project_id) == claim.request.project_id.as_ref()
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 // Registration can outlive the Controller's Created settlement. These public
@@ -924,6 +969,57 @@ mod tests {
 
     // TC-CON-HOST-CONTROL-002: a worker restart cannot convert an outstanding
     // native launcher into a no-effect failure, even before Docker resources exist.
+    #[test]
+    fn delete_mapping_checks_registered_authority_without_reading_yaml() {
+        let project = ProjectDirectory::new();
+        let (registration, operation) = project.registered();
+        let public = registration.public().unwrap();
+        let request = spacesuit_core::runtime_control::RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation:
+                spacesuit_core::runtime_control::RuntimeControllerOperation::DeleteEnvironment,
+            runtime_id: public.runtime_id.clone(),
+            project_id: Some(operation.claim.project_id),
+            environment_id: operation.claim.environment_id,
+            profile_generation: Some(1),
+            expected_environment_generation: Some(1),
+            idempotency_key: Id::new("delete-1").unwrap(),
+            retain_state: Some(false),
+        };
+        let claim = DeleteClaim {
+            operation_id: Id::new("delete-operation").unwrap(),
+            request_digest: request.digest().unwrap(),
+            runtime_id: public.runtime_id.clone(),
+            host_id: public.host_id.clone(),
+            host_generation: public.host_generation,
+            request,
+            profile_id: Id::new("profile-1").unwrap(),
+            resource_set_fingerprint: Digest::of_text("owned-resources"),
+        };
+        fs::write(
+            project.0.join(".devcontainer/spacesuit.yaml"),
+            "invalid edited configuration",
+        )
+        .unwrap();
+        validate_delete_mapping(&registration, &public, &claim).unwrap();
+        for dimension in ["host", "generation", "project", "target"] {
+            let mut crossed = claim.clone();
+            let mut registered = registration.clone();
+            match dimension {
+                "host" => crossed.host_id = Id::new("other-host").unwrap(),
+                "generation" => crossed.host_generation += 1,
+                "project" => crossed.request.project_id = Some(Id::new("other-project").unwrap()),
+                "target" => registered.target = Digest::of_text("other-target"),
+                _ => unreachable!(),
+            }
+            crossed.request_digest = crossed.request.digest().unwrap();
+            assert!(
+                validate_delete_mapping(&registered, &public, &crossed).is_err(),
+                "{dimension}"
+            );
+        }
+    }
+
     #[test]
     fn fresh_launch_start_survives_worker_loss_and_preserves_exact_attempt() {
         let project = ProjectDirectory::new();

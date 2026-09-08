@@ -4017,19 +4017,24 @@ impl SlackSocketDelivery {
             provider,
             owner_user_id,
         } = authenticated;
-        let selected = slack_action
-            .pointer("/selected_option/value")
-            .and_then(Value::as_str)
-            .filter(|value| value.chars().count() <= MAX_SLACK_ACTION_VALUE_CHARACTERS)
-            .ok_or_else(|| {
-                malformed_provider("Slack Mission Control lifecycle selection is malformed")
-            })?;
+        let selected = match slack_action.get("type").and_then(Value::as_str) {
+            Some("button") => slack_action.get("value"),
+            _ => slack_action.pointer("/selected_option/value"),
+        }
+        .and_then(Value::as_str)
+        .filter(|value| value.chars().count() <= MAX_SLACK_ACTION_VALUE_CHARACTERS)
+        .ok_or_else(|| {
+            malformed_provider("Slack Mission Control lifecycle selection is malformed")
+        })?;
         let (operation, correlation) = selected.split_once('|').ok_or_else(|| {
             malformed_provider("Slack Mission Control lifecycle selection is malformed")
         })?;
         let action = match operation {
             "stop" => HubLifecycleAction::Stop,
             "restart" => HubLifecycleAction::Restart,
+            "delete" if slack_action.get("type").and_then(Value::as_str) == Some("button") => {
+                HubLifecycleAction::Delete
+            }
             _ => {
                 return Err(malformed_provider(
                     "Slack Mission Control lifecycle operation is unsupported",
@@ -10086,6 +10091,41 @@ mod tests {
         }
         assert_ne!(job_ids[0], job_ids[1]);
 
+        // Slack sends the button action only after its native confirmation.
+        // A dropdown cannot acquire Delete authority by changing its value.
+        let mut confirmed: Value =
+            serde_json::from_str(&frame("T123", "delete|mcc.delete-correlation")).unwrap();
+        confirmed["payload"]["actions"][0] = json!({
+            "type": "button",
+            "action_id": MISSION_CONTROL_LIFECYCLE_ACTION_ID,
+            "action_ts": "1700000004.000008",
+            "value": "delete|mcc.delete-correlation",
+        });
+        let SlackSocketFrame::Delivery(delivery) =
+            parse_socket_frame(&confirmed.to_string()).unwrap()
+        else {
+            panic!("expected a confirmed Delete delivery");
+        };
+        let request = delivery
+            .mission_control_lifecycle_control_candidate(&identity, &id("A123"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(request.action, HubLifecycleAction::Delete);
+        assert_eq!(request.route_correlation, id("mcc.delete-correlation"));
+        assert!(!job_ids.contains(&request.job_id));
+        confirmed["payload"]["actions"] = json!([]);
+        let SlackSocketFrame::Delivery(delivery) =
+            parse_socket_frame(&confirmed.to_string()).unwrap()
+        else {
+            panic!("expected a non-action delivery");
+        };
+        assert!(
+            delivery
+                .mission_control_lifecycle_control_candidate(&identity, &id("A123"))
+                .unwrap()
+                .is_none()
+        );
+
         let SlackSocketFrame::Delivery(crossed) =
             parse_socket_frame(&frame("T999", "stop|mcc.stop-correlation")).unwrap()
         else {
@@ -10099,7 +10139,13 @@ mod tests {
             RadioErrorCode::Identity
         );
 
-        for malformed in ["stop", "purge|mcc.correlation", "stop|", "stop|mcc.one|two"] {
+        for malformed in [
+            "stop",
+            "purge|mcc.correlation",
+            "delete|mcc.delete-correlation",
+            "stop|",
+            "stop|mcc.one|two",
+        ] {
             let SlackSocketFrame::Delivery(delivery) =
                 parse_socket_frame(&frame("T123", malformed)).unwrap()
             else {

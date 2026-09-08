@@ -267,6 +267,21 @@ Archived or deleted Codex tasks can prevent remote Stop when Codex cannot
 provide the required current settlement proof. Spacesuit then reports that
 Stop was not completed; it does not infer settlement from missing task data.
 
+Project details also offer **Delete** for an environment when the Runtime
+Controller and the current native worker support it. Its confirmation names
+the exact environment and explains that its workspace files, Codex history,
+and every contained task will be permanently removed. **Cancel** has no
+effects. The project registration and its other environments remain available.
+
+Running compute requires the same verified interruption and settlement as
+Stop. Already stopped or absent compute requires a fresh ownership check and
+Hub quiescence. **Delete pending** means cleanup is in progress. **Delete
+uncertain** means the original cleanup still needs reconciliation; reconnecting
+continues that same operation. Other lifecycle controls stay unavailable for
+that environment until it settles. Spacesuit reports **Deleted** only after
+the owned runtime, workspace, history, and native, Controller and Hub
+registrations are absent.
+
 ## Enable Fresh task creation on this host
 
 Fresh prepares an independent environment from a locally registered project
@@ -283,10 +298,12 @@ spacesuit radio fresh enable
 ```
 
 `fresh enable` runs one foreground native worker. Keep that command running
-while Fresh should be available; it has no automatic reboot startup. The host
-uses the same configuration, credentials and launch path as ordinary local
+while Fresh and environment Delete should be available; it has no automatic
+reboot startup. The host uses the same configuration, credentials and launch path as ordinary local
 launch. `fresh status` reports the local registration generation and template
 count; it does not prove that the worker or Controller is currently available.
+Use matching current native, Hub and Controller artifacts for Delete. An older
+worker that accepts only Fresh claims does not enable Delete.
 
 Registration defaults to at most eight environments and four running
 environments per project. Select smaller limits with `--max-environments` and
@@ -310,15 +327,15 @@ environment; an actual new launch uses current YAML or the explicit source
 selected in the creation form. Cancellation retains any environment already created; it
 does not purge partial resources.
 
-To disable new Fresh admission from another terminal, run:
+To disable new Fresh and Delete admission from another terminal, run:
 
 ```console
 spacesuit radio fresh disable
 ```
 
-Disabling Fresh leaves existing environments running. A claimed creation may
-still need exact reconciliation; its pending or uncertain state is not proof
-that its host effects stopped.
+Disabling the worker leaves existing environments running. A claimed creation
+or deletion may still need exact reconciliation; its pending or uncertain
+state is not proof that its host effects stopped.
 
 ## Control grammar
 

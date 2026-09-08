@@ -343,6 +343,7 @@ mod tests {
                 app_server_process_generation: 1,
                 running: true,
                 restart_supported: true,
+                delete_supported: false,
             }],
         }
     }

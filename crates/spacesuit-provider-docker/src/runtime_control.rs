@@ -12,13 +12,13 @@ use spacesuit_core::{
     host_control::{HostControlError, Id, require_exact_ownership, require_same_ownership_lineage},
     network_control::PrivateControlIngress,
     runtime_control::{
-        FreshClaim, FreshClaimFence, FreshHostRegistration, FreshReceipt,
-        RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
-        RuntimeBackendFailure, RuntimeController, RuntimeControllerCapabilitySnapshot,
-        RuntimeControllerControlFailure, RuntimeControllerErrorCode, RuntimeControllerOperation,
-        RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
-        RuntimeControllerRemoteRequest, RuntimeControllerRequest, RuntimeEnvironmentObservation,
-        RuntimeEnvironmentRecord,
+        DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshClaim, FreshClaimFence,
+        FreshHostRegistration, FreshReceipt, RUNTIME_CONTROLLER_CONTRACT_VERSION,
+        RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeController,
+        RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
+        RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerQuota,
+        RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+        RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
     },
 };
 
@@ -370,7 +370,8 @@ impl DockerRuntimeBackendState {
                     })
                 }
                 RuntimeControllerOperation::ObserveEnvironment
-                | RuntimeControllerOperation::StopEnvironment => false,
+                | RuntimeControllerOperation::StopEnvironment
+                | RuntimeControllerOperation::DeleteEnvironment => false,
             };
             let resources_are_valid = |resources: &DockerResourceSet| {
                 realization.is_some_and(|realization| {
@@ -515,6 +516,11 @@ impl DockerBackendStore {
 }
 
 trait DockerLifecycle: Send {
+    fn observe_cleanup_resources(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure>;
+
     fn fresh_resources_absent(
         &mut self,
         _project: &Id,
@@ -540,6 +546,13 @@ trait DockerLifecycle: Send {
 }
 
 impl DockerLifecycle for DockerFoundationProvider {
+    fn observe_cleanup_resources(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
+        DockerFoundationProvider::observe_cleanup_resources(self, resources)
+    }
+
     fn fresh_resources_absent(
         &mut self,
         project: &Id,
@@ -990,7 +1003,8 @@ impl DockerRuntimeBackend {
         let environment_generation = match pending.request.operation {
             RuntimeControllerOperation::RestartEnvironment => pending.environment_generation,
             RuntimeControllerOperation::ObserveEnvironment
-            | RuntimeControllerOperation::StopEnvironment => return Err(definitive_failure()),
+            | RuntimeControllerOperation::StopEnvironment
+            | RuntimeControllerOperation::DeleteEnvironment => return Err(definitive_failure()),
         };
         if readiness.app_server_process_generation != pending.target_app_server_process_generation {
             return Err(definitive_failure());
@@ -1206,6 +1220,26 @@ impl DockerRuntimeBackend {
 }
 
 impl RuntimeBackend for DockerRuntimeBackend {
+    fn registered_resource_set_fingerprint(
+        &self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+    ) -> Result<Digest, RuntimeBackendFailure> {
+        let realization = self.realization(profile)?;
+        let environment = self
+            .state
+            .environments
+            .get(&recorded.environment_id)
+            .ok_or_else(definitive_failure)?;
+        if environment.environment_generation != recorded.environment_generation
+            || environment.realization_digest != profile.realization_digest
+            || !realization.accepts_resources(&environment.resources)
+        {
+            return Err(definitive_failure());
+        }
+        Ok(realization.resource_set_fingerprint)
+    }
+
     fn observe(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
@@ -1236,7 +1270,31 @@ impl RuntimeBackend for DockerRuntimeBackend {
             };
         };
         let request = observation_request(profile, environment_id)?;
-        let resources = self.inspect(&request, environment.resources)?;
+        let resources = match self.inspect(&request, environment.resources.clone()) {
+            Ok(resources) => resources,
+            Err(failure) if !failure.may_have_mutated => {
+                // An incomplete retained realization cannot promise retained
+                // state. Fresh exact removal observations may still prove no
+                // running owned compute for v3 Delete; v1/v2 stay closed.
+                let remaining = self
+                    .provider
+                    .observe_cleanup_resources(&environment.resources)
+                    .map_err(|failure| RuntimeBackendFailure {
+                        retryable: failure.retryable,
+                        may_have_mutated: failure.may_have_mutated,
+                    })?;
+                if !remaining.running
+                    && remaining
+                        .private_engine
+                        .as_ref()
+                        .is_none_or(|engine| !engine.running)
+                {
+                    return Ok(RuntimeEnvironmentObservation::Absent);
+                }
+                return Err(failure);
+            }
+            Err(failure) => return Err(failure),
+        };
         if resources.running {
             let _ = self.inspect_registered_app_server(
                 &request,
@@ -1461,6 +1519,20 @@ impl DockerRuntimeControllerService {
             backend_fence.profile_generation,
             backend_fence.environment_generation,
         )?;
+        if self
+            .controller
+            .claimed_delete_for_environment(environment_id)
+            .is_some()
+            && !self
+                .backend
+                .provider
+                .fresh_resources_absent(project_id, environment_id)
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+        {
+            return Err(HostControlError::invalid(
+                "Delete resources remain registered in Docker",
+            ));
+        }
         let backend_removed = self.backend.unregister_environment(
             runtime_id,
             project_id,
@@ -1533,6 +1605,62 @@ impl DockerRuntimeControllerService {
         generation: u64,
     ) -> Result<spacesuit_core::runtime_control::FreshWaitLease, HostControlError> {
         self.controller.begin_fresh_wait(runtime, host, generation)
+    }
+
+    pub fn begin_host_wait(
+        &mut self,
+        runtime: &Id,
+        host: &Id,
+        generation: u64,
+    ) -> Result<spacesuit_core::runtime_control::FreshWaitLease, HostControlError> {
+        self.controller.begin_host_wait(runtime, host, generation)
+    }
+
+    pub fn claim_delete(
+        &mut self,
+        runtime: &Id,
+        host: &Id,
+        generation: u64,
+    ) -> Result<Option<DeleteClaim>, HostControlError> {
+        self.controller.claim_delete(runtime, host, generation)
+    }
+
+    pub fn complete_delete(
+        &mut self,
+        fence: &DeleteClaimFence,
+        result: DeleteHostResult,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        if result == DeleteHostResult::Deleted
+            && let Some(claim) = self.controller.pending_delete_claim(fence)
+            && (self
+                .backend
+                .state
+                .environments
+                .contains_key(&claim.request.environment_id)
+                || self
+                    .backend
+                    .state
+                    .realizations
+                    .values()
+                    .any(|realization| realization.profile_id == claim.profile_id)
+                || !self
+                    .backend
+                    .provider
+                    .fresh_resources_absent(
+                        claim
+                            .request
+                            .project_id
+                            .as_ref()
+                            .expect("validated Delete project"),
+                        &claim.request.environment_id,
+                    )
+                    .map_err(|failure| HostControlError::backend_failure(failure.retryable))?)
+        {
+            return Err(HostControlError::invalid(
+                "Delete completion still has a Docker registration",
+            ));
+        }
+        self.controller.complete_delete(fence, result)
     }
 
     pub fn end_fresh_wait(&mut self) {
@@ -1716,6 +1844,18 @@ pub enum DockerControllerAdminRequest {
         #[serde(rename = "hostGeneration")]
         host_generation: u64,
     },
+    WaitAndClaimHostOperation {
+        #[serde(rename = "runtimeId")]
+        runtime_id: Id,
+        #[serde(rename = "hostId")]
+        host_id: Id,
+        #[serde(rename = "hostGeneration")]
+        host_generation: u64,
+    },
+    CompleteDeleteEnvironment {
+        fence: DeleteClaimFence,
+        result: DeleteHostResult,
+    },
     CompleteFreshLaunch {
         fence: FreshClaimFence,
         result: DockerFreshHostResult,
@@ -1819,6 +1959,12 @@ pub enum DockerControllerAdminResponse {
     },
     FreshClaim {
         claim: Box<FreshClaim>,
+    },
+    DeleteClaim {
+        claim: Box<DeleteClaim>,
+    },
+    DeleteCompleted {
+        receipt: RuntimeControllerReceipt,
     },
     FreshEmpty,
     FreshCompleted {
@@ -2338,6 +2484,38 @@ mod tests {
     }
 
     impl DockerLifecycle for FakeDockerLifecycle {
+        fn observe_cleanup_resources(
+            &mut self,
+            resources: &DockerResourceSet,
+        ) -> Result<DockerResourceSet, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("cleanup-observe");
+            if state.fresh_absence_error {
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: false,
+                });
+            }
+            match state.environments.get(&resources.environment_id) {
+                Some(observed)
+                    if DockerRuntimeRealization::fingerprint_imported_resources(observed)
+                        .unwrap()
+                        == DockerRuntimeRealization::fingerprint_imported_resources(resources)
+                            .unwrap() =>
+                {
+                    Ok(observed.clone())
+                }
+                Some(_) => Err(ProviderFailure {
+                    retryable: false,
+                    may_have_mutated: false,
+                }),
+                None => {
+                    let mut absent = resources.clone();
+                    absent.running = false;
+                    Ok(absent)
+                }
+            }
+        }
         fn fresh_resources_absent(
             &mut self,
             project: &Id,
@@ -2376,7 +2554,10 @@ mod tests {
                         .environments
                         .get(&recorded.environment_id)
                         .cloned()
-                        .unwrap();
+                        .unwrap_or_else(|| {
+                            status = ProviderStatus::Failed;
+                            recorded.clone()
+                        });
                     let mut normalized_recorded = recorded;
                     normalized_recorded.compute_instance_id = observed.compute_instance_id.clone();
                     normalized_recorded.running = observed.running;
@@ -2793,6 +2974,177 @@ mod tests {
             .unwrap();
             assert_eq!(state.get("freshPending").is_some(), resource != "absent");
         }
+    }
+
+    #[test]
+    fn delete_compute_observation_requires_fresh_owned_absence_and_preserves_old_contracts() {
+        use spacesuit_core::runtime_control::RuntimeControllerOutcome;
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        let profile = import.profile.clone();
+        fixture.finish(import).unwrap();
+        let mut request = observation_request(&profile, &fixture.claim.environment_id).unwrap();
+        {
+            let mut fake = fixture.fake.lock().unwrap();
+            fake.calls.clear();
+            fake.fail_next_inspect = true;
+        }
+        // Failed inspection cannot turn a still-running owned realization into
+        // an inactive proof, even when the cached Controller state is intact.
+        assert_eq!(
+            fixture.service.handle(request.clone()).unwrap().outcome,
+            RuntimeControllerOutcome::Failed
+        );
+        fixture
+            .fake
+            .lock()
+            .unwrap()
+            .environments
+            .remove(&request.environment_id);
+        let observed = fixture.service.handle(request.clone()).unwrap();
+        assert_eq!(observed.outcome, RuntimeControllerOutcome::Observed);
+        assert_eq!(observed.running, Some(false));
+        assert_eq!(observed.project_id, None);
+        assert_eq!(observed.retained_workspace, None);
+        assert_eq!(observed.retained_codex_home, None);
+        assert!(observed.validate_for_request(&request).is_ok());
+        for version in ["1.0.0", "2.0.0"] {
+            request.contract_version = version.to_owned();
+            assert_eq!(
+                fixture.service.handle(request.clone()).unwrap().outcome,
+                RuntimeControllerOutcome::Failed
+            );
+        }
+        request.contract_version = RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned();
+        fixture.fake.lock().unwrap().fresh_absence_error = true;
+        assert_eq!(
+            fixture.service.handle(request).unwrap().outcome,
+            RuntimeControllerOutcome::Failed
+        );
+        let fake = fixture.fake.lock().unwrap();
+        assert!(
+            fake.calls
+                .iter()
+                .all(|call| matches!(*call, "inspect" | "cleanup-observe"))
+        );
+    }
+
+    #[test]
+    fn delete_requires_independent_resource_absence_before_deregistration_and_completion() {
+        use spacesuit_core::runtime_control::RuntimeControllerOutcome;
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        let profile = import.profile.clone();
+        fixture.finish(import).unwrap();
+        fixture.service.end_fresh_wait();
+        let _wait = fixture
+            .service
+            .begin_host_wait(&fixture.claim.runtime_id, &fixture.claim.host_id, 1)
+            .unwrap();
+        let request = RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: RuntimeControllerOperation::DeleteEnvironment,
+            runtime_id: profile.runtime_id.clone(),
+            project_id: Some(profile.project_id.clone()),
+            environment_id: fixture.claim.environment_id.clone(),
+            profile_generation: Some(profile.generation),
+            expected_environment_generation: Some(1),
+            idempotency_key: Id::new("delete-fresh").unwrap(),
+            retain_state: Some(false),
+        };
+        assert_eq!(
+            fixture.service.handle(request.clone()).unwrap().outcome,
+            RuntimeControllerOutcome::Pending
+        );
+        let claim = fixture
+            .service
+            .claim_delete(&fixture.claim.runtime_id, &fixture.claim.host_id, 1)
+            .unwrap()
+            .unwrap();
+        let fences = unregistration_fences(profile.profile_id.as_str(), profile.generation, 1);
+        assert!(
+            fixture
+                .service
+                .unregister_environment(
+                    &profile.runtime_id,
+                    &profile.project_id,
+                    &request.environment_id,
+                    &fences
+                )
+                .is_err()
+        );
+        assert!(
+            fixture
+                .service
+                .complete_delete(&claim.fence(), DeleteHostResult::Deleted)
+                .is_err()
+        );
+        {
+            let mut fake = fixture.fake.lock().unwrap();
+            fake.environments.remove(&request.environment_id);
+            fake.fresh_partial_resources.insert("volume");
+        }
+        assert!(
+            fixture
+                .service
+                .unregister_environment(
+                    &profile.runtime_id,
+                    &profile.project_id,
+                    &request.environment_id,
+                    &fences
+                )
+                .is_err()
+        );
+        fixture.fake.lock().unwrap().fresh_partial_resources.clear();
+        assert!(
+            fixture
+                .service
+                .unregister_environment(
+                    &profile.runtime_id,
+                    &profile.project_id,
+                    &request.environment_id,
+                    &fences
+                )
+                .unwrap()
+        );
+        fixture.fake.lock().unwrap().fresh_absence_error = true;
+        assert!(
+            fixture
+                .service
+                .complete_delete(&claim.fence(), DeleteHostResult::Deleted)
+                .is_err()
+        );
+        fixture.fake.lock().unwrap().fresh_absence_error = false;
+        let deleted = fixture
+            .service
+            .complete_delete(&claim.fence(), DeleteHostResult::Deleted)
+            .unwrap();
+        assert_eq!(deleted.outcome, RuntimeControllerOutcome::Deleted);
+        assert_eq!(
+            fixture
+                .service
+                .complete_delete(&claim.fence(), DeleteHostResult::Deleted)
+                .unwrap(),
+            deleted
+        );
+        assert_eq!(fixture.service.handle(request).unwrap(), deleted);
+        assert!(
+            fixture
+                .service
+                .capability_snapshot()
+                .unwrap()
+                .environments
+                .is_empty()
+        );
+        assert!(
+            !fixture
+                .fake
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .any(|call| ["stop", "start"].contains(call))
+        );
     }
 
     #[test]

@@ -18,12 +18,13 @@ use spacesuit_core::{
         SupervisionLimits,
     },
     runtime_control::{
-        FreshOutcome, RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile,
-        RuntimeControllerControlFailure, RuntimeControllerControlRequest,
-        RuntimeControllerControlResponse, RuntimeControllerEnvironmentCapability,
-        RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerOutcome,
-        RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
-        RuntimeControllerRemoteRequest, RuntimeControllerRequest,
+        DeleteClaim, FreshOutcome, RUNTIME_CONTROLLER_CONTRACT_VERSION,
+        RegisteredEnvironmentProfile, RuntimeControllerControlFailure,
+        RuntimeControllerControlRequest, RuntimeControllerControlResponse,
+        RuntimeControllerEnvironmentCapability, RuntimeControllerErrorCode,
+        RuntimeControllerOperation, RuntimeControllerOutcome, RuntimeControllerQuota,
+        RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+        RuntimeControllerRequest,
     },
 };
 use spacesuit_provider_docker::{
@@ -982,6 +983,46 @@ pub(crate) fn reconcile_controller_before_local_removal(
             capability: None,
             receipt: None,
         })
+    })
+}
+
+pub(crate) fn claimed_delete_capability(
+    claim: &DeleteClaim,
+) -> Result<Option<RuntimeControllerEnvironmentCapability>, CommandError> {
+    let system = radio_system()?;
+    controller_environment_capability(
+        &system,
+        controller_reconciliation_transport(&system)?,
+        claim
+            .request
+            .project_id
+            .as_ref()
+            .ok_or_else(HostControlError::destructive_refused)?,
+        &claim.request.environment_id,
+    )
+}
+
+/// Missing local records can finish only after exact Hub absence; Controller
+/// completion independently requires the original durable deregistration stage.
+pub(crate) fn require_deleted_environment_unregistered(
+    claim: &DeleteClaim,
+) -> Result<(), CommandError> {
+    with_hub_lifecycle_reconciliation(|system, transport| {
+        let project = RadioId::new(
+            claim
+                .request
+                .project_id
+                .as_ref()
+                .ok_or_else(HostControlError::destructive_refused)?
+                .as_str(),
+        )?;
+        let environment = RadioId::new(claim.request.environment_id.as_str())?;
+        if existing_environment_route_via(system, transport, &environment)?.is_some()
+            || existing_lifecycle_profile_via(system, transport, &project, &environment)?.is_some()
+        {
+            return Err(HostControlError::destructive_refused().into());
+        }
+        Ok(())
     })
 }
 

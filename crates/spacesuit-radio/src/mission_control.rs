@@ -168,6 +168,8 @@ pub(crate) enum MissionControlEnvironmentState {
     Available,
     Unavailable,
     StopPending,
+    DeletePending,
+    DeleteUncertain,
     Stopped,
 }
 
@@ -253,6 +255,8 @@ pub(crate) struct MissionControlEnvironment {
     pub stop_correlation: Option<RadioId>,
     #[serde(skip)]
     pub restart_correlation: Option<RadioId>,
+    #[serde(skip)]
+    pub delete_correlation: Option<RadioId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -776,6 +780,7 @@ fn render_project<'a>(
         &mut blocks,
         snapshot.runtime_controller_available,
         &environments.items,
+        &project.display_name,
     );
     for (label, cursor) in [
         ("Previous environments", environments.previous_after),
@@ -1344,6 +1349,7 @@ fn push_environment_actions(
     blocks: &mut Vec<Value>,
     controller_available: bool,
     environments: &[&MissionControlEnvironment],
+    project_name: &str,
 ) {
     let environment_options = environments
         .iter()
@@ -1363,7 +1369,14 @@ fn push_environment_actions(
     let lifecycle_options = if controller_available {
         environments
             .iter()
-            .filter(|environment| environment.state != MissionControlEnvironmentState::StopPending)
+            .filter(|environment| {
+                !matches!(
+                    environment.state,
+                    MissionControlEnvironmentState::StopPending
+                        | MissionControlEnvironmentState::DeletePending
+                        | MissionControlEnvironmentState::DeleteUncertain
+                )
+            })
             .flat_map(|environment| {
                 let label = prefix_chars(environment.environment_id.as_str(), 55);
                 [
@@ -1406,6 +1419,29 @@ fn push_environment_actions(
     }
     if !actions.is_empty() {
         blocks.push(json!({"type": "actions", "elements": actions}));
+    }
+    if controller_available {
+        for environment in environments {
+            if !matches!(
+                environment.state,
+                MissionControlEnvironmentState::StopPending
+                    | MissionControlEnvironmentState::DeletePending
+                    | MissionControlEnvironmentState::DeleteUncertain
+            ) && let Some(correlation) = &environment.delete_correlation
+            {
+                blocks.push(json!({"type": "actions", "elements": [{
+                    "type": "button", "action_id": MISSION_CONTROL_LIFECYCLE_ACTION_ID,
+                    "text": {"type": "plain_text", "text": format!("Delete {}", prefix_chars(environment.environment_id.as_str(), 65))},
+                    "style": "danger", "value": format!("delete|{correlation}"),
+                    "confirm": {
+                        "title": {"type": "plain_text", "text": format!("Delete from {}?", prefix_chars(project_name, 85))},
+                        "text": {"type": "plain_text", "text": format!("Environment: {}\nPermanently delete its workspace files, Codex history, and every contained task. This cannot be undone.", environment.environment_id)},
+                        "confirm": {"type": "plain_text", "text": "Permanently delete"},
+                        "deny": {"type": "plain_text", "text": "Cancel"}, "style": "danger",
+                    }
+                }]}));
+            }
+        }
     }
 }
 
@@ -1820,6 +1856,10 @@ fn environment_state_label(state: &MissionControlEnvironmentState) -> &'static s
         MissionControlEnvironmentState::Available => "available",
         MissionControlEnvironmentState::Unavailable => "unavailable",
         MissionControlEnvironmentState::StopPending => "Stop pending",
+        MissionControlEnvironmentState::DeletePending => "Delete pending",
+        MissionControlEnvironmentState::DeleteUncertain => {
+            "Delete uncertain — cleanup is reconciling"
+        }
         MissionControlEnvironmentState::Stopped => "stopped",
     }
 }
@@ -2052,6 +2092,7 @@ mod tests {
                     lifecycle_registered: false,
                     stop_correlation: None,
                     restart_correlation: None,
+                    delete_correlation: None,
                 })
                 .collect(),
             last_update: None,
@@ -3365,6 +3406,73 @@ mod tests {
         let unregistered = render_view(&snapshot, project_intent(&snapshot.projects[0]));
         assert!(!has_action(
             &unregistered,
+            MISSION_CONTROL_LIFECYCLE_ACTION_ID
+        ));
+    }
+
+    #[test]
+    fn delete_confirmation_names_the_exact_environment_and_respects_pending_work() {
+        let mut project = sample_project(0, 8, 20);
+        project.display_name = "Project ".repeat(20);
+        for (index, environment) in project.environments.iter_mut().enumerate() {
+            environment.environment_id =
+                RadioId::new(format!("{index}{}", "e".repeat(127))).unwrap();
+            environment.delete_correlation = Some(RadioId::new(format!("delete-{index}")).unwrap());
+        }
+        let mut snapshot = snapshot(vec![project]);
+        let view = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+        assert!(view["blocks"].as_array().unwrap().len() <= MAX_HOME_BLOCKS);
+        let controls = actions(&view)
+            .into_iter()
+            .filter(|action| action["action_id"] == MISSION_CONTROL_LIFECYCLE_ACTION_ID)
+            .collect::<Vec<_>>();
+        assert_eq!(controls.len(), 8);
+        for (control, environment) in controls.iter().zip(&snapshot.projects[0].environments) {
+            assert_eq!(control["type"], "button");
+            assert_eq!(control["style"], "danger");
+            assert_eq!(
+                control["value"],
+                format!(
+                    "delete|{}",
+                    environment.delete_correlation.as_ref().unwrap()
+                )
+            );
+            let confirmation = &control["confirm"];
+            assert_eq!(confirmation["deny"]["text"], "Cancel");
+            assert_eq!(confirmation["confirm"]["text"], "Permanently delete");
+            let description = confirmation["text"]["text"].as_str().unwrap();
+            assert!(description.contains(environment.environment_id.as_str()));
+            assert!(
+                description.contains("workspace files, Codex history, and every contained task")
+            );
+            assert!(description.chars().count() <= 300);
+            assert!(
+                confirmation["title"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .chars()
+                    .count()
+                    <= 100
+            );
+        }
+        for state in [
+            MissionControlEnvironmentState::StopPending,
+            MissionControlEnvironmentState::DeletePending,
+            MissionControlEnvironmentState::DeleteUncertain,
+        ] {
+            for environment in &mut snapshot.projects[0].environments {
+                environment.state = state.clone();
+            }
+            let pending = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+            assert!(!has_action(&pending, MISSION_CONTROL_LIFECYCLE_ACTION_ID));
+        }
+        for environment in &mut snapshot.projects[0].environments {
+            environment.state = MissionControlEnvironmentState::Available;
+        }
+        snapshot.runtime_controller_available = false;
+        let unavailable = render_view(&snapshot, project_intent(&snapshot.projects[0]));
+        assert!(!has_action(
+            &unavailable,
             MISSION_CONTROL_LIFECYCLE_ACTION_ID
         ));
     }

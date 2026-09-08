@@ -17,6 +17,7 @@ use spacesuit_core::{
         compile_recorded_projection_manifest, configured_authentication_intent,
         inspect_authentication_source, prepare_generated_projection_files,
     },
+    runtime_control::DeleteClaim,
 };
 use spacesuit_provider_docker::{DockerFoundationProvider, DockerFoundationRequest};
 
@@ -238,20 +239,22 @@ pub(super) fn stop_environment(
     store: &OperationsStore,
     state: &mut EnvironmentStateRecord,
 ) -> Result<DockerOperationRecord, CommandError> {
-    stop_environment_with_control_plane(store, state, true)
+    stop_environment_with_control_plane(store, state, true, None)
 }
 
 pub(super) fn stop_environment_for_removal(
     store: &OperationsStore,
     state: &mut EnvironmentStateRecord,
+    delete_claim: Option<&DeleteClaim>,
 ) -> Result<DockerOperationRecord, CommandError> {
-    stop_environment_with_control_plane(store, state, false)
+    stop_environment_with_control_plane(store, state, false, delete_claim)
 }
 
 fn stop_environment_with_control_plane(
     store: &OperationsStore,
     state: &mut EnvironmentStateRecord,
     fence_hub_route: bool,
+    delete_claim: Option<&DeleteClaim>,
 ) -> Result<DockerOperationRecord, CommandError> {
     if !matches!(
         state.lifecycle,
@@ -263,7 +266,8 @@ fn stop_environment_with_control_plane(
         .into());
     }
     let mut record = load_docker_operation_record(store, state)?;
-    if record.resources().private_control_ingress.is_some()
+    if delete_claim.is_none()
+        && record.resources().private_control_ingress.is_some()
         && record.radio_credential_ref().is_some()
     {
         let observation = if fence_hub_route {
@@ -304,6 +308,21 @@ fn stop_environment_with_control_plane(
         )?;
     }
     let mut provider = DockerFoundationProvider::new(record.target().clone());
+    if delete_claim.is_some() {
+        let resources = provider
+            .observe_cleanup_resources(record.resources())
+            .map_err(provider_failure)?;
+        if !resources.running
+            && resources
+                .private_engine
+                .as_ref()
+                .is_none_or(|engine| !engine.running)
+        {
+            record.replace_resources(resources)?;
+            persist_docker_operation_state(store, state, &record, LifecycleState::Stopped)?;
+            return Ok(record);
+        }
+    }
     let mut journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
     let intent = Digest::of_json(&json!({
         "kind": "stop-workspace",

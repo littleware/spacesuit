@@ -371,16 +371,28 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                     );
                 }
             };
+        let allow_delete = matches!(
+            request,
+            DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
+        );
         if let DockerControllerAdminRequest::WaitAndClaimFreshLaunch {
+            runtime_id,
+            host_id,
+            host_generation,
+        }
+        | DockerControllerAdminRequest::WaitAndClaimHostOperation {
             runtime_id,
             host_id,
             host_generation,
         } = request
         {
             let admission = try_admin_lock(service).and_then(|mut owner| {
-                owner
-                    .begin_fresh_wait(&runtime_id, &host_id, host_generation)
-                    .map_err(|error| classify_error(&error))
+                (if allow_delete {
+                    owner.begin_host_wait(&runtime_id, &host_id, host_generation)
+                } else {
+                    owner.begin_fresh_wait(&runtime_id, &host_id, host_generation)
+                })
+                .map_err(|error| classify_error(&error))
             });
             let wait_lease = match admission {
                 Ok(lease) => lease,
@@ -411,6 +423,24 @@ fn serve(configuration: ServeConfiguration) -> Result<(), Box<dyn Error>> {
                                 break;
                             };
                             if let Ok(mut owner) = try_admin_lock(&wait_service) {
+                                if allow_delete {
+                                    match owner.claim_delete(&runtime_id, &host_id, host_generation)
+                                    {
+                                        Ok(Some(claim)) => {
+                                            response = DockerControllerAdminResponse::DeleteClaim {
+                                                claim: Box::new(claim),
+                                            };
+                                            break;
+                                        }
+                                        Ok(None) => {}
+                                        Err(error) => {
+                                            response = DockerControllerAdminResponse::Failed {
+                                                failure: classify_error(&error),
+                                            };
+                                            break;
+                                        }
+                                    }
+                                }
                                 match owner.claim_fresh_launch(
                                     &runtime_id,
                                     &host_id,
@@ -564,7 +594,16 @@ fn admin_response(
                 },
             }
         }
-        DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. } => {
+        DockerControllerAdminRequest::CompleteDeleteEnvironment { fence, result } => {
+            match service.complete_delete(&fence, result) {
+                Ok(receipt) => DockerControllerAdminResponse::DeleteCompleted { receipt },
+                Err(error) => DockerControllerAdminResponse::Failed {
+                    failure: classify_error(&error),
+                },
+            }
+        }
+        DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
+        | DockerControllerAdminRequest::WaitAndClaimHostOperation { .. } => {
             DockerControllerAdminResponse::Failed {
                 failure: RuntimeControllerControlFailure::Invalid,
             }
@@ -746,6 +785,7 @@ fn admin(socket: PathBuf) -> Result<(), Box<dyn Error>> {
     if !matches!(
         request,
         DockerControllerAdminRequest::WaitAndClaimFreshLaunch { .. }
+            | DockerControllerAdminRequest::WaitAndClaimHostOperation { .. }
     ) {
         stream.shutdown(Shutdown::Write)?;
     }

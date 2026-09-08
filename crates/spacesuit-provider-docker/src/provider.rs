@@ -4852,7 +4852,7 @@ impl DockerFoundationProvider {
         {
             return self.remove_retained_volumes(request);
         }
-        let resources = match self.observe_recorded(&request.resources) {
+        let resources = match self.observe_cleanup_resources_checked(&request.resources) {
             Ok(resources) => resources,
             Err(ObservationIssue::Mismatch) => {
                 return Ok(Handled::rejected(
@@ -6197,10 +6197,9 @@ impl DockerFoundationProvider {
         name: &str,
         recorded: &OwnershipProof,
     ) -> Result<(), ProviderFailure> {
-        let observed = self
-            .observe_container(name)
-            .map_err(observation_failure)?
-            .ok_or_else(provider_contract)?;
+        let Some(observed) = self.observe_container(name).map_err(observation_failure)? else {
+            return Ok(());
+        };
         require_fresh_ownership(&self.target, name, &observed.config.labels, recorded)?;
         if observed.state.running {
             return Err(provider_contract());
@@ -6539,10 +6538,12 @@ impl DockerFoundationProvider {
         environment_id: &Id,
         workspace_id: &Id,
     ) -> Result<(), ProviderFailure> {
-        let network = self
+        let Some(network) = self
             .observe_network(network_name)
             .map_err(observation_failure)?
-            .ok_or_else(provider_contract)?;
+        else {
+            return Ok(());
+        };
         let named_hub_members = network
             .containers
             .values()
@@ -6602,10 +6603,9 @@ impl DockerFoundationProvider {
         name: &str,
         recorded: &OwnershipProof,
     ) -> Result<(), ProviderFailure> {
-        let observed = self
-            .observe_network(name)
-            .map_err(observation_failure)?
-            .ok_or_else(provider_contract)?;
+        let Some(observed) = self.observe_network(name).map_err(observation_failure)? else {
+            return Ok(());
+        };
         require_fresh_ownership(&self.target, name, &observed.labels, recorded)?;
         if !observed.containers.is_empty() {
             return Err(provider_contract());
@@ -6622,10 +6622,9 @@ impl DockerFoundationProvider {
         name: &str,
         recorded: &OwnershipProof,
     ) -> Result<(), ProviderFailure> {
-        let observed = self
-            .observe_volume(name)
-            .map_err(observation_failure)?
-            .ok_or_else(provider_contract)?;
+        let Some(observed) = self.observe_volume(name).map_err(observation_failure)? else {
+            return Ok(());
+        };
         require_fresh_ownership(&self.target, name, &observed.labels, recorded)?;
         self.successful_docker(strings(["volume", "rm", name]), true)?;
         if self.volume_exists(name).map_err(cleanup_uncertain)? {
@@ -8569,6 +8568,99 @@ impl DockerFoundationProvider {
             (&mut refreshed.private_engine, &private_engine)
         {
             resources.running = container.state.running;
+        }
+        Ok(refreshed)
+    }
+
+    /// Observe only the frozen removal set, accepting freshly proven absence
+    /// of an already removed component. Every remaining component must retain
+    /// its exact ownership. The returned ledger keeps all original identities.
+    pub fn observe_cleanup_resources(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
+        self.observe_cleanup_resources_checked(recorded)
+            .map_err(observation_failure)
+    }
+
+    fn observe_cleanup_resources_checked(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ObservationIssue> {
+        if !recorded_resource_contract_matches(recorded, &self.target) {
+            return Err(ObservationIssue::Mismatch);
+        }
+        let mut volumes = vec![
+            (&recorded.volume_name, &recorded.volume_ownership),
+            (
+                &recorded.codex_session_volume_name,
+                &recorded.codex_session_volume_ownership,
+            ),
+        ];
+        if let Some(engine) = &recorded.private_engine {
+            volumes.extend([
+                (&engine.state_volume_name, &engine.state_volume_ownership),
+                (&engine.socket_volume_name, &engine.socket_volume_ownership),
+            ]);
+        }
+        for (name, ownership) in volumes {
+            if let Some(observed) = self.observe_volume(name)? {
+                require_fresh_ownership(&self.target, name, &observed.labels, ownership)
+                    .map_err(|_| ObservationIssue::Mismatch)?;
+            }
+        }
+        let mut refreshed = recorded.clone();
+        refreshed.running = false;
+        let mut containers = vec![(&recorded.container_name, &recorded.container_ownership)];
+        if let Some(engine) = &recorded.private_engine {
+            containers.push((&engine.container_name, &engine.container_ownership));
+        }
+        for (name, ownership) in &containers {
+            let observed = self.observe_container(name)?;
+            if let Some(observed) = &observed {
+                require_fresh_ownership(&self.target, name, &observed.config.labels, ownership)
+                    .map_err(|_| ObservationIssue::Mismatch)?;
+            }
+            let running = observed.is_some_and(|container| container.state.running);
+            if *name == &recorded.container_name {
+                refreshed.running = running;
+            } else if let Some(engine) = &mut refreshed.private_engine {
+                engine.running = running;
+            }
+        }
+        if let (Some(name), Some(ownership)) = (&recorded.network_name, &recorded.network_ownership)
+            && let Some(network) = self.observe_network(name)?
+        {
+            require_fresh_ownership(&self.target, name, &network.labels, ownership)
+                .map_err(|_| ObservationIssue::Mismatch)?;
+            if network.containers.values().any(|member| {
+                member.name != RADIO_HUB_CONTAINER
+                    && !containers.iter().any(|(name, _)| **name == member.name)
+            }) {
+                return Err(ObservationIssue::Mismatch);
+            }
+            if network
+                .containers
+                .values()
+                .any(|member| member.name == RADIO_HUB_CONTAINER)
+            {
+                let hub = self
+                    .observe_container(RADIO_HUB_CONTAINER)?
+                    .ok_or(ObservationIssue::Mismatch)?;
+                let attachment = Self::radio_hub_attachment(
+                    &network,
+                    &recorded.owner_id,
+                    &recorded.environment_id,
+                    &recorded.workspace_id,
+                    &hub,
+                )
+                .map_err(ObservationIssue::Failure)?;
+                if !radio_hub_container_is_verified(&hub, false)
+                    || !Self::radio_hub_attachment_matches(&network, &hub, &attachment)
+                {
+                    return Err(ObservationIssue::Mismatch);
+                }
+            }
         }
         Ok(refreshed)
     }
@@ -13790,7 +13882,12 @@ mod tests {
                 })
             };
             let stdout = if arguments.windows(2).any(|pair| pair == ["volume", "ls"]) {
-                if self.volume_present {
+                let present = if name().is_some_and(|name| name.contains("codex-session")) {
+                    !self.codex_session_volume_output.is_empty()
+                } else {
+                    !self.volume_output.is_empty()
+                };
+                if self.volume_present && present {
                     format!(
                         "{}\n",
                         serde_json::to_string(name().ok_or(())?).map_err(|_| ())?
@@ -13861,7 +13958,14 @@ mod tests {
                 self.network_present = false;
                 Vec::new()
             } else if arguments.windows(2).any(|pair| pair == ["volume", "rm"]) {
-                self.volume_present = false;
+                if arguments
+                    .last()
+                    .is_some_and(|name| name.contains("codex-session"))
+                {
+                    self.codex_session_volume_output.clear();
+                } else {
+                    self.volume_output.clear();
+                }
                 Vec::new()
             } else {
                 return Err(());
@@ -15665,6 +15769,103 @@ mod tests {
                     .iter()
                     .any(|value| value == &resources.codex_session_volume_name)
         }));
+    }
+
+    #[test]
+    fn full_cleanup_reconciles_the_original_set_after_each_removed_subset() {
+        for (volume_present, container_present, network_present) in [
+            (true, true, true),
+            (true, false, true),
+            (true, false, false),
+            (false, false, false),
+        ] {
+            let (
+                resources,
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                mut network_output,
+            ) = stopped_recorded_resources();
+            if !container_present {
+                let mut network: serde_json::Value =
+                    serde_json::from_slice(&network_output).unwrap();
+                network["Containers"] = json!({});
+                network_output = serde_json::to_vec(&network).unwrap();
+            }
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(CleanupRunner {
+                    calls: Arc::clone(&calls),
+                    volume_output,
+                    codex_session_volume_output,
+                    container_output,
+                    network_output,
+                    volume_present,
+                    container_present,
+                    network_present,
+                }),
+            );
+            let request = || ProviderRequest {
+                operation_id: Id::new("delete-operation").unwrap(),
+                idempotency_key: Id::new("delete-key").unwrap(),
+                intent_digest: Digest::of_text("delete-intent"),
+                payload: DockerFoundationRequest::Remove(
+                    RemoveWorkspaceRequest::new(
+                        resources.clone(),
+                        Id::new("delete-authorization").unwrap(),
+                        [
+                            DockerCleanupScope::Compute,
+                            DockerCleanupScope::Workspace,
+                            DockerCleanupScope::CodexSession,
+                        ],
+                    )
+                    .unwrap(),
+                ),
+            };
+            let first = provider.invoke(request()).unwrap();
+            assert_eq!(first.status, ProviderStatus::Succeeded);
+            let DockerFoundationResponse::Cleanup(first) = first.payload else {
+                panic!("cleanup receipt required")
+            };
+            assert_eq!(first.removed_resources.len(), 4);
+            assert!(
+                first
+                    .removed_resources
+                    .contains(&resources.volume_ownership)
+            );
+            assert!(
+                first
+                    .removed_resources
+                    .contains(&resources.codex_session_volume_ownership)
+            );
+            let first_mutations = calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.iter().any(|arg| arg == "rm"))
+                .count();
+            assert_eq!(
+                first_mutations,
+                usize::from(container_present)
+                    + usize::from(network_present)
+                    + 2 * usize::from(volume_present)
+            );
+            let repeated = provider.invoke(request()).unwrap();
+            let DockerFoundationResponse::Cleanup(repeated) = repeated.payload else {
+                panic!("cleanup receipt required")
+            };
+            assert_eq!(repeated, first);
+            assert_eq!(
+                calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|call| call.iter().any(|arg| arg == "rm"))
+                    .count(),
+                first_mutations
+            );
+        }
     }
 
     #[test]

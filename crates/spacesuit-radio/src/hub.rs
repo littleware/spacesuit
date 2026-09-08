@@ -33,9 +33,9 @@ use spacesuit_core::host_control::Id as HostControlId;
 use spacesuit_core::runtime_control::{
     CreateFreshOperation, CreateFreshRequest, FreshTemplateCapability,
     RUNTIME_CONTROLLER_CONTRACT_VERSION, RuntimeControllerCapabilitySnapshot,
-    RuntimeControllerEnvironmentCapability, RuntimeControllerErrorCode, RuntimeControllerOutcome,
-    RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
-    RuntimeControllerRequest,
+    RuntimeControllerEnvironmentCapability, RuntimeControllerErrorCode, RuntimeControllerOperation,
+    RuntimeControllerOutcome, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
+    RuntimeControllerRemoteRequest, RuntimeControllerRequest,
 };
 #[cfg(unix)]
 use spacesuit_core::workspace::{WorkspaceRef, WorkspaceRefKind};
@@ -714,6 +714,7 @@ impl HubSlackRouter {
                 let action_label = match request.action {
                     HubLifecycleAction::Stop => "Stop",
                     HubLifecycleAction::Restart => "Restart",
+                    HubLifecycleAction::Delete => "Delete",
                 };
                 let text = format!(
                     "{action_label} requested for environment `{}`. Lifecycle results will appear in this thread.",
@@ -3176,6 +3177,10 @@ fn session_identifier(value: &RadioId) -> Result<Identifier, RadioError> {
 
 #[cfg(unix)]
 enum RuntimeControllerWorkerRequest {
+    DeleteObservation {
+        job_id: RadioId,
+        request: RuntimeControllerRequest,
+    },
     Capabilities,
     Fresh {
         job_id: RadioId,
@@ -3189,6 +3194,10 @@ enum RuntimeControllerWorkerRequest {
 
 #[cfg(unix)]
 enum RuntimeControllerWorkerResult {
+    DeleteObservation {
+        job_id: RadioId,
+        result: Result<RuntimeControllerReceipt, RuntimeControllerClientError>,
+    },
     Capabilities(Result<RuntimeControllerCapabilitySnapshot, RuntimeControllerClientError>),
     Fresh {
         job_id: RadioId,
@@ -3225,6 +3234,12 @@ impl RuntimeControllerWorker {
             .spawn(move || {
                 while let Ok(request) = request_receiver.recv() {
                     let result = match request {
+                        RuntimeControllerWorkerRequest::DeleteObservation { job_id, request } => {
+                            RuntimeControllerWorkerResult::DeleteObservation {
+                                job_id,
+                                result: client.request(request),
+                            }
+                        }
                         RuntimeControllerWorkerRequest::Fresh { job_id, request } => {
                             let result = client.fresh_request(request.clone());
                             RuntimeControllerWorkerResult::Fresh {
@@ -3465,6 +3480,7 @@ struct HubLiveSlack {
     runtime_controller_capability: Option<(RuntimeControllerCapabilitySnapshot, Instant)>,
     runtime_controller_probe_in_flight: bool,
     runtime_controller_job_in_flight: Option<RadioId>,
+    delete_observation: Option<(RadioId, bool, Instant)>,
     next_runtime_controller_health_check: Instant,
     mission_control_view: MissionControlViewState,
     conversation_link: MissionControlConversationLink,
@@ -3520,6 +3536,7 @@ impl HubLiveSlack {
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
+            delete_observation: None,
             next_runtime_controller_health_check: Instant::now(),
             mission_control_view: MissionControlViewState::Overview,
             conversation_link: MissionControlConversationLink::default(),
@@ -3973,6 +3990,7 @@ impl HubLiveSlack {
                 }
                 if !error.retryable
                     && let Some(job) = &stop_job
+                    && job.action == HubLifecycleAction::Stop
                     && pending_lifecycle_controller_work_is_authorized(&runtime.state, job)
                 {
                     persist_lifecycle_result(
@@ -5800,6 +5818,58 @@ impl HubLiveSlack {
                     self.runtime_controller_capability =
                         result.ok().map(|capability| (capability, Instant::now()));
                 }
+                Ok(RuntimeControllerWorkerResult::DeleteObservation { job_id, result }) => {
+                    if self.runtime_controller_job_in_flight.take().as_ref() != Some(&job_id) {
+                        return Err(radio_error(
+                            RadioErrorCode::Conflict,
+                            false,
+                            "Delete observation is crossed",
+                        ));
+                    }
+                    let job = runtime
+                        .state
+                        .lifecycle_job(&job_id)
+                        .ok_or_else(|| {
+                            radio_error(
+                                RadioErrorCode::Binding,
+                                false,
+                                "Delete observation lost its operation",
+                            )
+                        })?
+                        .clone();
+                    match result {
+                        Ok(receipt) => match validate_delete_observation(&job, &receipt) {
+                            Ok(running) => {
+                                self.delete_observation = Some((job_id, running, Instant::now()));
+                            }
+                            Err(_) => persist_lifecycle_result(
+                                runtime,
+                                &job,
+                                HubLifecycleResult::ClientFailure {
+                                    failure: RuntimeControllerClientErrorCode::Rejected,
+                                },
+                            )?,
+                        },
+                        Err(error) if error.retryable => {
+                            self.lifecycle_retry_after.insert(
+                                job_id,
+                                Instant::now()
+                                    + live_retry_delay(&radio_error(
+                                        RadioErrorCode::ProviderUnavailable,
+                                        true,
+                                        "Delete observation unavailable",
+                                    )),
+                            );
+                        }
+                        Err(_) => persist_lifecycle_result(
+                            runtime,
+                            &job,
+                            HubLifecycleResult::ClientFailure {
+                                failure: RuntimeControllerClientErrorCode::Rejected,
+                            },
+                        )?,
+                    }
+                }
                 Ok(RuntimeControllerWorkerResult::Runtime { job_id, result }) => {
                     if self.runtime_controller_job_in_flight.as_ref() != Some(&job_id) {
                         return Err(radio_error(
@@ -6384,7 +6454,9 @@ impl HubLiveSlack {
                     "Hub lifecycle job is unavailable",
                 )
             })?;
-        if job.result.is_none() {
+        if job.result.is_none()
+            || (job.action == HubLifecycleAction::Delete && job.recovery_pending())
+        {
             self.drive_lifecycle_controller(runtime, config, &job)?;
         }
         let job = runtime
@@ -6398,7 +6470,7 @@ impl HubLiveSlack {
                     "Hub lifecycle job disappeared",
                 )
             })?;
-        if job.recovery_pending() {
+        if job.action == HubLifecycleAction::Restart && job.recovery_pending() {
             if let Err(error) = self.recover_lifecycle_job(runtime, config, &job, &observed_at) {
                 self.lifecycle_retry_after.insert(
                     job.job_id.clone(),
@@ -6460,6 +6532,11 @@ impl HubLiveSlack {
         {
             return Ok(());
         }
+        if job.action == HubLifecycleAction::Delete && job.controller_outcome_unknown {
+            // The original admitted request owns cleanup even after its
+            // Controller profile and Hub route have been removed.
+            return self.dispatch_lifecycle_request(runtime, job);
+        }
         let Some(capability_snapshot) = self.fresh_runtime_controller_capability().cloned() else {
             self.schedule_runtime_controller_capability_probe(&runtime.state, Some(job), None);
             return Ok(());
@@ -6520,6 +6597,28 @@ impl HubLiveSlack {
         }
         let mut job = job.clone();
         if !job.controller_outcome_unknown {
+            let inactive_delete = if job.action == HubLifecycleAction::Delete {
+                match self.delete_observation.as_ref().filter(|(id, _, at)| {
+                    *id == job.job_id && at.elapsed() <= Duration::from_secs(5)
+                }) {
+                    Some((_, running, _)) => !running,
+                    None => {
+                        if self
+                            .runtime_controller
+                            .try_send(RuntimeControllerWorkerRequest::DeleteObservation {
+                                job_id: job.job_id.clone(),
+                                request: delete_observation_request(&job)?,
+                            })
+                            .is_ok()
+                        {
+                            self.runtime_controller_job_in_flight = Some(job.job_id.clone());
+                        }
+                        return Ok(());
+                    }
+                }
+            } else {
+                false
+            };
             if lifecycle_requires_quiescent_environment(job.action)
                 && runtime.state.environment(&job.environment_id).is_some()
             {
@@ -6528,7 +6627,16 @@ impl HubLiveSlack {
                 if next != runtime.state {
                     runtime.commit(next)?;
                 }
-                let quiescent = if job.action == HubLifecycleAction::Stop {
+                let quiescent = if inactive_delete {
+                    // This runs on the live Hub worker after the exact fresh
+                    // provider observation has returned. No task I/O is in
+                    // flight here; dropping services below acknowledges the
+                    // worker boundary. No retained-history claim is made.
+                    true
+                } else if matches!(
+                    job.action,
+                    HubLifecycleAction::Stop | HubLifecycleAction::Delete
+                ) {
                     match self.environment_quiescent_for_stop(
                         &runtime.state,
                         &config.state_root,
@@ -6579,6 +6687,15 @@ impl HubLiveSlack {
             // idempotency key without reopening the old route.
             self.suspend_environment_services(&runtime.state, &job.environment_id);
         }
+        self.delete_observation = None;
+        self.dispatch_lifecycle_request(runtime, &job)
+    }
+
+    fn dispatch_lifecycle_request(
+        &mut self,
+        runtime: &mut HubRuntime,
+        job: &HubLifecycleJob,
+    ) -> Result<(), RadioError> {
         let request = job.mutation_request()?;
         let worker_request = RuntimeControllerWorkerRequest::Runtime {
             job_id: job.job_id.clone(),
@@ -6590,11 +6707,11 @@ impl HubLiveSlack {
                 Ok(())
             }
             Err(RuntimeControllerWorkerSendError::Full) => {
-                self.reopen_lifecycle_after_local_dispatch_failure(runtime, &job)
+                self.reopen_lifecycle_after_local_dispatch_failure(runtime, job)
             }
             Err(RuntimeControllerWorkerSendError::Disconnected) => {
                 self.runtime_controller_capability = None;
-                self.reopen_lifecycle_after_local_dispatch_failure(runtime, &job)
+                self.reopen_lifecycle_after_local_dispatch_failure(runtime, job)
             }
         }
     }
@@ -6604,6 +6721,13 @@ impl HubLiveSlack {
         runtime: &mut HubRuntime,
         job: &HubLifecycleJob,
     ) -> Result<(), RadioError> {
+        if job.action == HubLifecycleAction::Delete && job.controller_outcome_unknown {
+            self.lifecycle_retry_after.insert(
+                job.job_id.clone(),
+                Instant::now() + APP_HOME_REFRESH_INTERVAL,
+            );
+            return Ok(());
+        }
         let mut next = runtime.state.clone();
         next.reopen_lifecycle_for_retry(
             &job.job_id,
@@ -6809,6 +6933,29 @@ impl HubLiveSlack {
         job: &HubLifecycleJob,
         receipt: RuntimeControllerReceipt,
     ) -> Result<(), RadioError> {
+        if job.action == HubLifecycleAction::Delete {
+            let pending = matches!(
+                receipt.outcome,
+                RuntimeControllerOutcome::Pending | RuntimeControllerOutcome::Uncertain
+            );
+            persist_lifecycle_result(
+                runtime,
+                job,
+                HubLifecycleResult::Controller {
+                    receipt: Box::new(receipt),
+                    recovery_complete: false,
+                },
+            )?;
+            if pending {
+                self.lifecycle_retry_after.insert(
+                    job.job_id.clone(),
+                    Instant::now() + APP_HOME_REFRESH_INTERVAL,
+                );
+            } else {
+                self.lifecycle_retry_after.remove(&job.job_id);
+            }
+            return Ok(());
+        }
         if should_retry_lifecycle_receipt(receipt.outcome, receipt.retryable, job.controller_cycles)
         {
             if receipt.outcome == RuntimeControllerOutcome::Failed {
@@ -6843,6 +6990,20 @@ impl HubLiveSlack {
         failure: RuntimeControllerClientErrorCode,
         retryable: bool,
     ) -> Result<(), RadioError> {
+        if job.action == HubLifecycleAction::Delete && job.controller_outcome_unknown {
+            persist_lifecycle_result(
+                runtime,
+                job,
+                HubLifecycleResult::ClientFailure {
+                    failure: RuntimeControllerClientErrorCode::OutcomeUnknown,
+                },
+            )?;
+            lifecycle_retry_after.insert(
+                job.job_id.clone(),
+                Instant::now() + APP_HOME_REFRESH_INTERVAL,
+            );
+            return Ok(());
+        }
         if failure == RuntimeControllerClientErrorCode::OutcomeUnknown {
             lifecycle_retry_after.remove(&job.job_id);
             return persist_lifecycle_result(
@@ -7125,6 +7286,7 @@ impl HubLiveSlack {
                         &failed_binding.target.environment_id,
                     )
                     .cloned()
+                    && job.action == HubLifecycleAction::Stop
                 {
                     let _ = persist_lifecycle_result(
                         runtime,
@@ -7238,11 +7400,84 @@ fn exact_lifecycle_profile_is_active(state: &HubState, profile: &HubLifecyclePro
 }
 
 #[cfg(unix)]
+fn delete_observation_request(
+    job: &HubLifecycleJob,
+) -> Result<RuntimeControllerRequest, RadioError> {
+    let mut request = job.mutation_request()?;
+    request.operation = RuntimeControllerOperation::ObserveEnvironment;
+    request.project_id = None;
+    request.profile_generation = None;
+    request.expected_environment_generation = None;
+    request.retain_state = None;
+    request.idempotency_key = HostControlId::new(job.derived_id("delete-observe")?.as_str())
+        .map_err(|_| {
+            radio_error(
+                RadioErrorCode::InvalidState,
+                false,
+                "Delete observation identity is invalid",
+            )
+        })?;
+    Ok(request)
+}
+
+#[cfg(unix)]
+fn validate_delete_observation(
+    job: &HubLifecycleJob,
+    receipt: &RuntimeControllerReceipt,
+) -> Result<bool, RadioError> {
+    if job.action != HubLifecycleAction::Delete
+        || job.controller_cycles != 0
+        || job.result.is_some()
+        || receipt
+            .validate_for_request(&delete_observation_request(job)?)
+            .is_err()
+        || receipt.outcome != RuntimeControllerOutcome::Observed
+        || !(receipt.running == Some(false) && receipt.project_id.is_none()
+            || receipt
+                .project_id
+                .as_ref()
+                .is_some_and(|project| project.as_str() == job.project_id.as_str())
+                && receipt.environment_generation == Some(job.expected_environment_generation)
+                && receipt.app_server_process_generation
+                    == Some(job.expected_app_server_process_generation))
+    {
+        return Err(radio_error(
+            RadioErrorCode::Conflict,
+            false,
+            "Delete compute observation is not current",
+        ));
+    }
+    Ok(receipt.running == Some(true))
+}
+
+#[cfg(unix)]
 fn pending_lifecycle_controller_work_is_authorized(
     state: &HubState,
     job: &HubLifecycleJob,
 ) -> bool {
-    if job.result.is_some() || state.lifecycle_job(&job.job_id) != Some(job) {
+    if state.lifecycle_job(&job.job_id) != Some(job) {
+        return false;
+    }
+    if job.action == HubLifecycleAction::Delete
+        && job.controller_cycles > 0
+        && job.controller_outcome_unknown
+    {
+        return state.project(&job.project_id).is_some()
+            && state.environment(&job.environment_id).is_none_or(|route| {
+                route.project_id == job.project_id
+                    && route.environment_generation == job.expected_environment_generation
+                    && route.app_server_process_generation
+                        == job.expected_app_server_process_generation
+            })
+            && state
+                .lifecycle_profile(&job.project_id, &job.environment_id)
+                .is_none_or(|profile| {
+                    profile.runtime_id == job.runtime_id
+                        && profile.profile_id == job.profile_id
+                        && profile.profile_generation == job.profile_generation
+                });
+    }
+    if job.result.is_some() {
         return false;
     }
     let Some(environment) = state.environment(&job.environment_id) else {
@@ -7281,7 +7516,10 @@ fn pending_environment_stop<'a>(
     }
     state.lifecycle_jobs().find(|job| {
         &job.environment_id == environment_id
-            && job.action == HubLifecycleAction::Stop
+            && matches!(
+                job.action,
+                HubLifecycleAction::Stop | HubLifecycleAction::Delete
+            )
             && !job.controller_outcome_unknown
             && pending_lifecycle_controller_work_is_authorized(state, job)
     })
@@ -7300,9 +7538,9 @@ fn retryable_lifecycle_publication(error: &RadioError) -> bool {
 
 #[cfg(unix)]
 fn lifecycle_environment_has_active_work(state: &HubState, environment_id: &RadioId) -> bool {
-    state.lifecycle_jobs().any(|job| {
-        &job.environment_id == environment_id && (job.result.is_none() || job.recovery_pending())
-    })
+    state
+        .lifecycle_jobs()
+        .any(|job| &job.environment_id == environment_id && job.blocks_environment_cleanup())
 }
 
 #[cfg(unix)]
@@ -7336,7 +7574,7 @@ fn environment_attachments_recovered(
 const fn lifecycle_requires_quiescent_environment(action: HubLifecycleAction) -> bool {
     matches!(
         action,
-        HubLifecycleAction::Stop | HubLifecycleAction::Restart
+        HubLifecycleAction::Stop | HubLifecycleAction::Restart | HubLifecycleAction::Delete
     )
 }
 
@@ -7360,11 +7598,13 @@ fn new_hub_lifecycle_job(
     capability: &RuntimeControllerEnvironmentCapability,
     delivery: &SlackHubLifecycleDelivery,
 ) -> Result<HubLifecycleJob, RadioError> {
-    if delivery.action == HubLifecycleAction::Restart && !capability.restart_supported {
+    if (delivery.action == HubLifecycleAction::Restart && !capability.restart_supported)
+        || (delivery.action == HubLifecycleAction::Delete && !capability.delete_supported)
+    {
         return Err(radio_error(
             RadioErrorCode::Authority,
             false,
-            "remote restart is unavailable for this environment",
+            "the requested remote lifecycle action is unavailable for this environment",
         ));
     }
     Ok(HubLifecycleJob {
@@ -7407,7 +7647,10 @@ where
     let job_id = job.job_id.clone();
     let mut next = runtime.state.clone();
     if next.accept_lifecycle_job(job)? {
-        if delivery.action == HubLifecycleAction::Stop {
+        if matches!(
+            delivery.action,
+            HubLifecycleAction::Stop | HubLifecycleAction::Delete
+        ) {
             next.fence_lifecycle_environment(&job_id)?;
         }
         runtime.commit(next)?;
@@ -7461,6 +7704,20 @@ fn lifecycle_presentation(
             receipt,
             recovery_complete,
         }) => match receipt.outcome {
+            RuntimeControllerOutcome::Deleted => (
+                format!(
+                    "Environment `{}` was deleted. Its workspace files, Codex history, and contained tasks were permanently removed.",
+                    job.environment_id
+                ),
+                true,
+            ),
+            RuntimeControllerOutcome::Pending => {
+                return Err(radio_error(
+                    RadioErrorCode::InvalidState,
+                    true,
+                    "Delete cleanup is still pending",
+                ));
+            }
             RuntimeControllerOutcome::StoppedRetained => (
                 format!(
                     "Environment `{}` compute stopped; workspace and Codex state were retained.",
@@ -8813,6 +9070,7 @@ fn registered_lifecycle_capability(
         app_server_process_generation: environment.app_server_process_generation,
         running: state.environment_ready(&environment.environment_id),
         restart_supported: false,
+        delete_supported: false,
     })
 }
 
@@ -8844,6 +9102,7 @@ fn lifecycle_capability_matches_accepted_job(
                 == job.expected_app_server_process_generation
             && capability.running == job.controller_capability_running
             && (job.action != HubLifecycleAction::Restart || capability.restart_supported)
+            && (job.action != HubLifecycleAction::Delete || capability.delete_supported)
             && controller_environment_capability_revision(capability)?
                 == job.controller_capability_revision,
     )
@@ -8911,6 +9170,7 @@ fn environment_lifecycle_correlation(
     let action = match action {
         HubLifecycleAction::Stop => MissionControlStaticAction::StopEnvironment,
         HubLifecycleAction::Restart => MissionControlStaticAction::RestartEnvironment,
+        HubLifecycleAction::Delete => MissionControlStaticAction::DeleteEnvironment,
     };
     key.issue(
         MissionControlCorrelationPurpose::Environment,
@@ -8951,6 +9211,7 @@ fn authorize_mission_control_lifecycle_control(
     let action = match request.action {
         HubLifecycleAction::Stop => MissionControlStaticAction::StopEnvironment,
         HubLifecycleAction::Restart => MissionControlStaticAction::RestartEnvironment,
+        HubLifecycleAction::Delete => MissionControlStaticAction::DeleteEnvironment,
     };
     authorize_mission_control_environment_target(
         state,
@@ -9013,7 +9274,14 @@ fn authorize_mission_control_environment_target(
                 )
                 .map(|claims| (claims, None))?,
                 MissionControlStaticAction::StopEnvironment
-                | MissionControlStaticAction::RestartEnvironment => {
+                | MissionControlStaticAction::RestartEnvironment
+                | MissionControlStaticAction::DeleteEnvironment => {
+                    if state.lifecycle_jobs().any(|job| {
+                        job.environment_id == environment.environment_id
+                            && !job.presentation_terminal()
+                    }) {
+                        continue;
+                    }
                     let Some(profile) = state
                         .active_lifecycle_profile(&project.project_id, &environment.environment_id)
                     else {
@@ -9033,9 +9301,11 @@ fn authorize_mission_control_environment_target(
                     let Some(capability) = capability else {
                         continue;
                     };
-                    if runtime_controller_capability.is_some()
-                        && action == MissionControlStaticAction::RestartEnvironment
-                        && !capability.restart_supported
+                    if (action == MissionControlStaticAction::DeleteEnvironment
+                        && !capability.delete_supported)
+                        || (runtime_controller_capability.is_some()
+                            && action == MissionControlStaticAction::RestartEnvironment
+                            && !capability.restart_supported)
                     {
                         continue;
                     }
@@ -9499,10 +9769,14 @@ fn mission_control_snapshot(
                     .filter(|profile| profile.project_id == project.project_id)
                     .map(|profile| profile.environment_id.clone()),
             );
+            environment_ids.extend(state.lifecycle_jobs().filter(|job| job.project_id == project.project_id
+                && job.action == HubLifecycleAction::Delete && !job.presentation_terminal()).map(|job| job.environment_id.clone()));
             let environments = environment_ids
                 .into_iter()
                 .map(
                     |environment_id| -> Result<MissionControlEnvironment, RadioError> {
+                        let deleting = state.lifecycle_jobs().find(|job| job.environment_id == environment_id
+                            && job.action == HubLifecycleAction::Delete && !job.presentation_terminal());
                         let stop_pending = state.lifecycle_jobs().any(|job| {
                             job.environment_id == environment_id
                                 && job.action == HubLifecycleAction::Stop
@@ -9524,7 +9798,12 @@ fn mission_control_snapshot(
                                     }) if receipt.outcome == RuntimeControllerOutcome::StoppedRetained
                                 )
                             });
-                        let environment_state = if stop_pending {
+                        let environment_state = if let Some(job) = deleting {
+                            if matches!(&job.result, Some(HubLifecycleResult::ClientFailure { .. }))
+                                || matches!(&job.result, Some(HubLifecycleResult::Controller { receipt, .. }) if receipt.outcome == RuntimeControllerOutcome::Uncertain) {
+                                MissionControlEnvironmentState::DeleteUncertain
+                            } else { MissionControlEnvironmentState::DeletePending }
+                        } else if stop_pending {
                             MissionControlEnvironmentState::StopPending
                         } else if stopped {
                             MissionControlEnvironmentState::Stopped
@@ -9550,7 +9829,7 @@ fn mission_control_snapshot(
                             _ => None,
                         };
                         let lifecycle_registered = lifecycle_capability.is_some();
-                        let (stop_correlation, restart_correlation) =
+                        let (stop_correlation, restart_correlation, delete_correlation) =
                             match (current_environment, lifecycle_profile, lifecycle_capability) {
                                     (Some(environment), Some(profile), Some(capability))
                                         if !lifecycle_busy => {
@@ -9585,9 +9864,11 @@ fn mission_control_snapshot(
                                                 )
                                             })
                                             .transpose()?;
-                                        (stop, restart)
+                                        let delete = capability.delete_supported.then(|| environment_lifecycle_correlation(
+                                            key, &lifecycle_claims, HubLifecycleAction::Delete, observed_at)).transpose()?;
+                                        (stop, restart, delete)
                                     }
-                                    _ => (None, None),
+                                    _ => (None, None, None),
                                 };
                         Ok(MissionControlEnvironment {
                             is_default: project.default_environment_id.as_ref()
@@ -9615,6 +9896,7 @@ fn mission_control_snapshot(
                             lifecycle_registered,
                             stop_correlation,
                             restart_correlation,
+                            delete_correlation,
                             environment_id,
                             state: environment_state,
                         })
@@ -13346,6 +13628,7 @@ mod tests {
             app_server_process_generation: environment.app_server_process_generation,
             running,
             restart_supported: true,
+            delete_supported: false,
         }
     }
 
@@ -14509,7 +14792,9 @@ mod tests {
             .active_lifecycle_profile(&project.project_id, &environment.environment_id)
             .unwrap()
             .clone();
-        let controller_capability = controller_capability_snapshot(&environment, &profile, true);
+        let mut controller_capability =
+            controller_capability_snapshot(&environment, &profile, true);
+        controller_capability.environments[0].delete_supported = true;
         let available = mission_control_snapshot(
             &state,
             &BTreeMap::new(),
@@ -14523,8 +14808,10 @@ mod tests {
         let available_environment = &available.projects[0].environments[0];
         let stop = available_environment.stop_correlation.clone().unwrap();
         let restart = available_environment.restart_correlation.clone().unwrap();
+        let delete = available_environment.delete_correlation.clone().unwrap();
         let mut stop_only_capability = controller_capability.clone();
         stop_only_capability.environments[0].restart_supported = false;
+        stop_only_capability.environments[0].delete_supported = false;
         let stop_only = mission_control_snapshot(
             &state,
             &BTreeMap::new(),
@@ -14538,6 +14825,7 @@ mod tests {
         let stop_only_environment = &stop_only.projects[0].environments[0];
         assert!(stop_only_environment.stop_correlation.is_some());
         assert!(stop_only_environment.restart_correlation.is_none());
+        assert!(stop_only_environment.delete_correlation.is_none());
         let request = |action, route_correlation: RadioId, suffix: &str| {
             SlackMissionControlLifecycleControl {
                 delivery_id: RadioId::new(format!("delivery-lifecycle-{suffix}")).unwrap(),
@@ -14556,6 +14844,7 @@ mod tests {
         for exact in [
             request(HubLifecycleAction::Stop, stop.clone(), "stop"),
             request(HubLifecycleAction::Restart, restart.clone(), "restart"),
+            request(HubLifecycleAction::Delete, delete.clone(), "delete"),
         ] {
             let choice = authorize_mission_control_lifecycle_control(
                 &state,
@@ -14571,6 +14860,48 @@ mod tests {
                 environment.environment_id
             );
         }
+        let delete_request = request(
+            HubLifecycleAction::Delete,
+            delete.clone(),
+            "delete-withdrawn",
+        );
+        for capability in [None, Some(&stop_only_capability)] {
+            assert!(
+                authorize_mission_control_lifecycle_control(
+                    &state,
+                    &key,
+                    capability,
+                    &delete_request,
+                    &observed_at
+                )
+                .is_err()
+            );
+        }
+        let before = state.clone();
+        let mut crossed_owner = delete_request.clone();
+        crossed_owner.owner_user_id = RadioId::new("another-owner").unwrap();
+        assert!(
+            authorize_mission_control_lifecycle_control(
+                &state,
+                &key,
+                Some(&controller_capability),
+                &crossed_owner,
+                &observed_at
+            )
+            .is_err()
+        );
+        let expired_at = RadioTimestamp::new("2026-08-31T01:00:00Z").unwrap();
+        assert!(
+            authorize_mission_control_lifecycle_control(
+                &state,
+                &key,
+                Some(&controller_capability),
+                &delete_request,
+                &expired_at
+            )
+            .is_err()
+        );
+        assert_eq!(state, before);
         assert!(
             authorize_mission_control_lifecycle_control(
                 &state,
@@ -14600,6 +14931,12 @@ mod tests {
         for crossed in [
             request(HubLifecycleAction::Restart, stop.clone(), "crossed-stop"),
             request(HubLifecycleAction::Stop, restart.clone(), "crossed-restart"),
+            request(HubLifecycleAction::Delete, stop.clone(), "crossed-delete"),
+            request(
+                HubLifecycleAction::Stop,
+                delete.clone(),
+                "crossed-delete-stop",
+            ),
         ] {
             assert!(
                 authorize_mission_control_lifecycle_control(
@@ -14628,6 +14965,7 @@ mod tests {
             .unwrap();
         for stale in [
             request(HubLifecycleAction::Stop, stop.clone(), "stale-stop"),
+            request(HubLifecycleAction::Delete, delete, "stale-delete"),
             request(
                 HubLifecycleAction::Restart,
                 restart.clone(),
@@ -15589,6 +15927,7 @@ mod tests {
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
+            delete_observation: None,
             next_runtime_controller_health_check: Instant::now(),
             mission_control_view: MissionControlViewState::Overview,
             conversation_link: MissionControlConversationLink::default(),
@@ -16551,6 +16890,7 @@ mod tests {
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
+            delete_observation: None,
             next_runtime_controller_health_check: Instant::now(),
             mission_control_view: MissionControlViewState::Overview,
             conversation_link: MissionControlConversationLink::default(),
@@ -18256,6 +18596,7 @@ mod tests {
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
+            delete_observation: None,
             next_runtime_controller_health_check: Instant::now(),
             mission_control_view: MissionControlViewState::Overview,
             conversation_link: MissionControlConversationLink::default(),
@@ -18761,6 +19102,7 @@ mod tests {
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
+            delete_observation: None,
             next_runtime_controller_health_check: Instant::now(),
             mission_control_view: MissionControlViewState::Overview,
             conversation_link: MissionControlConversationLink::default(),
@@ -19625,6 +19967,7 @@ mod tests {
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
+            delete_observation: None,
             next_runtime_controller_health_check: Instant::now(),
             mission_control_view: MissionControlViewState::Overview,
             conversation_link: MissionControlConversationLink::default(),
@@ -20962,6 +21305,20 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn stop_native_quiescence_gates_controller_dispatch_after_authoritative_drain() {
+        lifecycle_native_quiescence_case(HubLifecycleAction::Stop, false);
+    }
+
+    #[test]
+    fn delete_running_compute_requires_the_complete_native_stop_drain() {
+        lifecycle_native_quiescence_case(HubLifecycleAction::Delete, false);
+    }
+
+    #[test]
+    fn delete_absent_compute_requires_fresh_observation_and_live_worker_quiescence() {
+        lifecycle_native_quiescence_case(HubLifecycleAction::Delete, true);
+    }
+
+    fn lifecycle_native_quiescence_case(action: HubLifecycleAction, inactive: bool) {
         enum Reply {
             Sent,
             Idle,
@@ -20974,7 +21331,12 @@ mod tests {
         };
         use std::{net::TcpListener, os::unix::net::UnixListener};
 
-        let test_name = "stop-native-gate";
+        let test_name = match (action, inactive) {
+            (HubLifecycleAction::Stop, _) => "stop-native-gate",
+            (HubLifecycleAction::Delete, false) => "delete-running-gate",
+            (HubLifecycleAction::Delete, true) => "delete-absent-gate",
+            _ => unreachable!(),
+        };
         let config = config(test_name);
         let mut runtime = HubRuntime::open(&config).unwrap();
         let (mut state, mut core, binding, attachment_id, thread_id) =
@@ -20987,7 +21349,8 @@ mod tests {
             .register_lifecycle_profile(None, profile.clone())
             .unwrap();
         runtime.commit(state).unwrap();
-        let capability = controller_environment_capability(&environment, &profile, true);
+        let mut capability = controller_environment_capability(&environment, &profile, true);
+        capability.delete_supported = action == HubLifecycleAction::Delete;
         let delivery = SlackHubLifecycleDelivery {
             delivery_id: RadioId::new("delivery-stop-native").unwrap(),
             job_id: RadioId::new("job-stop-native").unwrap(),
@@ -21000,7 +21363,7 @@ mod tests {
                 controller_environment_capability_revision(&capability).unwrap(),
             ),
             content_digest: Digest::of_text("stop-native"),
-            action: HubLifecycleAction::Stop,
+            action,
             environment_id: Some(environment.environment_id.clone()),
         };
         let job = new_hub_lifecycle_job(&project(), &profile, &capability, &delivery).unwrap();
@@ -21131,12 +21494,103 @@ mod tests {
             )),
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
+            delete_observation: None,
             next_runtime_controller_health_check: Instant::now(),
             mission_control_view: MissionControlViewState::Overview,
             conversation_link: MissionControlConversationLink::default(),
             last_app_home_revision: None,
             next_app_home_refresh_check: Instant::now(),
         };
+        if action == HubLifecycleAction::Delete {
+            live.runtime_controller_capability
+                .as_mut()
+                .unwrap()
+                .0
+                .environments[0]
+                .delete_supported = true;
+            // An expired inactive observation grants no mutation even when
+            // cached thread state is idle and no live route service exists.
+            live.delete_observation = Some((
+                job.job_id.clone(),
+                false,
+                Instant::now() - Duration::from_secs(6),
+            ));
+            live.drive_lifecycle_controller(&mut runtime, &config, &job)
+                .unwrap();
+            assert_eq!(
+                runtime
+                    .state
+                    .lifecycle_job(&job.job_id)
+                    .unwrap()
+                    .controller_cycles,
+                0
+            );
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let mut observation_connection = loop {
+                match listener.accept() {
+                    Ok((connection, _)) => break connection,
+                    Err(error)
+                        if error.kind() == io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(error) => panic!("Delete observation did not arrive: {error}"),
+                }
+            };
+            observation_connection
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let RuntimeControllerControlRequest::Runtime { request } =
+                read_runtime_controller_frame(&mut observation_connection).unwrap()
+            else {
+                panic!("expected observation");
+            };
+            let RuntimeControllerRemoteRequest::Retained(request) = *request else {
+                panic!("expected runtime observation");
+            };
+            assert_eq!(request, delete_observation_request(&job).unwrap());
+            let observation = RuntimeControllerReceipt {
+                contract_version: request.contract_version,
+                idempotency_key: request.idempotency_key,
+                outcome: RuntimeControllerOutcome::Observed,
+                runtime_id: request.runtime_id,
+                project_id: (!inactive).then(|| capability.project_id.clone()),
+                environment_id: request.environment_id,
+                environment_generation: (!inactive).then_some(1),
+                app_server_process_generation: (!inactive).then_some(1),
+                running: Some(!inactive),
+                retained_workspace: (!inactive).then_some(true),
+                retained_codex_home: (!inactive).then_some(true),
+                ownership_fingerprint: (!inactive)
+                    .then(|| Digest::of_text("current-owned-compute")),
+                error_code: None,
+                retryable: None,
+            };
+            let mut crossed = observation.clone();
+            crossed.environment_id = HostControlId::new("crossed-environment").unwrap();
+            assert!(validate_delete_observation(&job, &crossed).is_err());
+            crossed = observation.clone();
+            crossed.environment_generation = Some(2);
+            assert!(validate_delete_observation(&job, &crossed).is_err());
+            write_runtime_controller_frame(
+                &mut observation_connection,
+                &RuntimeControllerControlResponse::Runtime {
+                    receipt: Box::new(RuntimeControllerRemoteReceipt::Retained(observation)),
+                },
+            )
+            .unwrap();
+            while live.runtime_controller_job_in_flight.is_some() && Instant::now() < deadline {
+                live.drain_runtime_controller_results(&mut runtime).unwrap();
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(
+                live.delete_observation
+                    .as_ref()
+                    .map(|(_, running, _)| *running),
+                Some(!inactive)
+            );
+        }
         let assert_no_dispatch = |live: &HubLiveSlack, runtime: &HubRuntime| {
             assert!(live.runtime_controller_job_in_flight.is_none());
             assert_eq!(
@@ -21153,127 +21607,132 @@ mod tests {
             );
         };
 
-        // Persisted idle state without a current service cannot authorize Stop.
-        let before_missing_service = output.0.lock().unwrap().clone();
-        live.drive_lifecycle_controller(&mut runtime, &config, &job)
-            .unwrap();
-        assert_no_dispatch(&live, &runtime);
-        assert_eq!(*output.0.lock().unwrap(), before_missing_service);
-        let stale_thread_state = runtime.state.clone();
-        live.services.insert(attachment_id.clone(), service);
+        if !inactive {
+            // Persisted idle state without a current service cannot authorize running compute removal.
+            let before_missing_service = output.0.lock().unwrap().clone();
+            live.drive_lifecycle_controller(&mut runtime, &config, &job)
+                .unwrap();
+            assert_no_dispatch(&live, &runtime);
+            assert_eq!(*output.0.lock().unwrap(), before_missing_service);
+            let stale_thread_state = runtime.state.clone();
+            live.services.insert(attachment_id.clone(), service);
 
-        // Cached idle state loses to a fresh native observation of active work.
-        append(vec![
-            Reply::Sent,
-            Reply::Message(json!({
-                "id": "spacesuit-radio-5", "result": {"thread": {
-                    "id": thread_id.as_str(), "status": {"type": "active", "activeFlags": []},
-                    "turns": [{"id": "stop-observed-native-turn", "status": "inProgress", "items": []}],
-                }},
-            })),
-        ]);
-        live.drive_lifecycle_controller(&mut runtime, &config, &job)
-            .unwrap();
-        assert_no_dispatch(&live, &runtime);
-        let observed_at = RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap();
-        append(vec![Reply::Idle]);
-        let drained = live
-            .services
-            .get_mut(&attachment_id)
-            .unwrap()
-            .recover_with_store(&mut runtime.state, &runtime.store, observed_at.clone());
-        let publication_error = drained.unwrap_err();
-        assert!(
-            retryable_lifecycle_publication(&publication_error),
-            "unexpected publication error: {:?}, retryable={}: {}",
-            publication_error.code,
-            publication_error.retryable,
-            publication_error.message(),
-        );
-        assert_eq!(
-            live.services[&attachment_id]
-                .service
-                .controller()
-                .core()
-                .active_turn()
-                .unwrap()
-                .turn_ref
-                .as_str(),
-            "stop-observed-native-turn"
-        );
-        assert_eq!(
-            runtime.state.thread(&thread_id).unwrap().thread_generation,
-            3
-        );
-        let before_active = output.0.lock().unwrap().clone();
-        live.drive_lifecycle_controller(&mut runtime, &config, &job)
-            .unwrap();
-        assert_no_dispatch(&live, &runtime);
-        assert_eq!(*output.0.lock().unwrap(), before_active);
-
-        // The authoritative terminal must traverse the actual driver and drain
-        // before a further read can prove quiescence; delivery can remain pending.
-        append(vec![
-            Reply::Message(json!({"method": "turn/completed", "params": {
-                "threadId": thread_id.as_str(),
-                "turn": {"id": "stop-observed-native-turn", "status": "interrupted", "items": []},
-            }})),
-            Reply::Idle,
-        ]);
-        assert!(
-            live.services
+            // Cached idle state loses to a fresh native observation of active work.
+            append(vec![
+                Reply::Sent,
+                Reply::Message(json!({
+                    "id": "spacesuit-radio-5", "result": {"thread": {
+                        "id": thread_id.as_str(), "status": {"type": "active", "activeFlags": []},
+                        "turns": [{"id": "stop-observed-native-turn", "status": "inProgress", "items": []}],
+                    }},
+                })),
+            ]);
+            live.drive_lifecycle_controller(&mut runtime, &config, &job)
+                .unwrap();
+            assert_no_dispatch(&live, &runtime);
+            let observed_at = RadioTimestamp::new("2026-08-30T01:01:00Z").unwrap();
+            append(vec![Reply::Idle]);
+            let drained = live
+                .services
                 .get_mut(&attachment_id)
                 .unwrap()
-                .recover_with_store(&mut runtime.state, &runtime.store, observed_at)
-                .is_err()
-        );
-        let controller = live.services[&attachment_id].service.controller();
-        assert!(controller.core().is_quiescent_for_environment_restart());
-        assert!(controller.core().pending_outbound().count() > 0);
-        assert!(
-            RadioStateStore::open(controller_root.join("state"))
-                .unwrap()
-                .read()
-                .unwrap()
-                .unwrap()
-                .pending_outbound()
-                .count()
-                > 0
-        );
-        let before_stale_projection = output.0.lock().unwrap().clone();
-        assert!(
-            !live
-                .environment_quiescent_for_stop(
-                    &stale_thread_state,
-                    &config.state_root,
-                    &environment.environment_id,
-                )
-                .unwrap()
-        );
-        assert_eq!(*output.0.lock().unwrap(), before_stale_projection);
+                .recover_with_store(&mut runtime.state, &runtime.store, observed_at.clone());
+            let publication_error = drained.unwrap_err();
+            assert!(
+                retryable_lifecycle_publication(&publication_error),
+                "unexpected publication error: {:?}, retryable={}: {}",
+                publication_error.code,
+                publication_error.retryable,
+                publication_error.message(),
+            );
+            assert_eq!(
+                live.services[&attachment_id]
+                    .service
+                    .controller()
+                    .core()
+                    .active_turn()
+                    .unwrap()
+                    .turn_ref
+                    .as_str(),
+                "stop-observed-native-turn"
+            );
+            assert_eq!(
+                runtime.state.thread(&thread_id).unwrap().thread_generation,
+                3
+            );
+            let before_active = output.0.lock().unwrap().clone();
+            live.drive_lifecycle_controller(&mut runtime, &config, &job)
+                .unwrap();
+            assert_no_dispatch(&live, &runtime);
+            assert_eq!(*output.0.lock().unwrap(), before_active);
 
-        append(vec![
-            Reply::Sent,
-            Reply::Message(json!({
-                "id": "spacesuit-radio-6", "result": {"thread": {
-                    "id": thread_id.as_str(), "status": {"type": "notLoaded"}, "turns": [],
-                }},
-            })),
-        ]);
-        live.drive_lifecycle_controller(&mut runtime, &config, &job)
-            .unwrap();
-        assert_no_dispatch(&live, &runtime);
-        append(vec![
-            Reply::Sent,
-            Reply::Message(json!({
-                "id": "spacesuit-radio-7", "result": {"thread": {
-                    "id": thread_id.as_str(), "status": {"type": "idle"},
-                    "turns": [{"id": "stop-observed-native-turn", "status": "interrupted", "items": []}],
-                }},
-            })),
-        ]);
-        live.drive_lifecycle_controller(&mut runtime, &config, &job)
-            .unwrap();
+            // The authoritative terminal must traverse the actual driver and drain
+            // before a further read can prove quiescence; delivery can remain pending.
+            append(vec![
+                Reply::Message(json!({"method": "turn/completed", "params": {
+                    "threadId": thread_id.as_str(),
+                    "turn": {"id": "stop-observed-native-turn", "status": "interrupted", "items": []},
+                }})),
+                Reply::Idle,
+            ]);
+            assert!(
+                live.services
+                    .get_mut(&attachment_id)
+                    .unwrap()
+                    .recover_with_store(&mut runtime.state, &runtime.store, observed_at)
+                    .is_err()
+            );
+            let controller = live.services[&attachment_id].service.controller();
+            assert!(controller.core().is_quiescent_for_environment_restart());
+            assert!(controller.core().pending_outbound().count() > 0);
+            assert!(
+                RadioStateStore::open(controller_root.join("state"))
+                    .unwrap()
+                    .read()
+                    .unwrap()
+                    .unwrap()
+                    .pending_outbound()
+                    .count()
+                    > 0
+            );
+            let before_stale_projection = output.0.lock().unwrap().clone();
+            assert!(
+                !live
+                    .environment_quiescent_for_stop(
+                        &stale_thread_state,
+                        &config.state_root,
+                        &environment.environment_id,
+                    )
+                    .unwrap()
+            );
+            assert_eq!(*output.0.lock().unwrap(), before_stale_projection);
+
+            append(vec![
+                Reply::Sent,
+                Reply::Message(json!({
+                    "id": "spacesuit-radio-6", "result": {"thread": {
+                        "id": thread_id.as_str(), "status": {"type": "notLoaded"}, "turns": [],
+                    }},
+                })),
+            ]);
+            live.drive_lifecycle_controller(&mut runtime, &config, &job)
+                .unwrap();
+            assert_no_dispatch(&live, &runtime);
+            append(vec![
+                Reply::Sent,
+                Reply::Message(json!({
+                    "id": "spacesuit-radio-7", "result": {"thread": {
+                        "id": thread_id.as_str(), "status": {"type": "idle"},
+                        "turns": [{"id": "stop-observed-native-turn", "status": "interrupted", "items": []}],
+                    }},
+                })),
+            ]);
+            live.drive_lifecycle_controller(&mut runtime, &config, &job)
+                .unwrap();
+        } else {
+            live.drive_lifecycle_controller(&mut runtime, &config, &job)
+                .unwrap();
+        }
         assert_eq!(
             live.runtime_controller_job_in_flight.as_ref(),
             Some(&job.job_id)
@@ -21313,10 +21772,17 @@ mod tests {
         );
         assert_eq!(
             request.operation,
-            RuntimeControllerOperation::StopEnvironment
+            if action == HubLifecycleAction::Delete {
+                RuntimeControllerOperation::DeleteEnvironment
+            } else {
+                RuntimeControllerOperation::StopEnvironment
+            }
         );
-        assert_eq!(request.retain_state, Some(true));
-        let receipt = RuntimeControllerReceipt {
+        assert_eq!(
+            request.retain_state,
+            Some(action == HubLifecycleAction::Stop)
+        );
+        let mut receipt = RuntimeControllerReceipt {
             contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
             idempotency_key: request.idempotency_key.clone(),
             outcome: RuntimeControllerOutcome::StoppedRetained,
@@ -21334,6 +21800,14 @@ mod tests {
             error_code: None,
             retryable: None,
         };
+        if action == HubLifecycleAction::Delete {
+            receipt.outcome = RuntimeControllerOutcome::Pending;
+            receipt.app_server_process_generation = None;
+            receipt.running = None;
+            receipt.retained_workspace = None;
+            receipt.retained_codex_home = None;
+            receipt.ownership_fingerprint = None;
+        }
         write_runtime_controller_frame(
             &mut connection,
             &RuntimeControllerControlResponse::Runtime {
@@ -21353,6 +21827,9 @@ mod tests {
             }
             RuntimeControllerWorkerResult::Capabilities(_) => panic!("unexpected capability probe"),
             RuntimeControllerWorkerResult::Fresh { .. } => panic!("unexpected creation result"),
+            RuntimeControllerWorkerResult::DeleteObservation { .. } => {
+                panic!("unexpected Delete observation")
+            }
         }
         let sends = output.app_server_sends();
         let proofs: Vec<_> = sends
@@ -21360,7 +21837,7 @@ mod tests {
             .filter(|request| request["method"] == "thread/read")
             .skip(1)
             .collect();
-        assert_eq!(proofs.len(), 3);
+        assert_eq!(proofs.len(), if inactive { 0 } else { 3 });
         for proof in proofs {
             assert_eq!(
                 proof["params"],

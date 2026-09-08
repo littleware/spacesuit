@@ -59,7 +59,8 @@ use spacesuit_core::{
         projection_target_claims, resolve_declared_forward_secret, resolve_declared_ssh_material,
     },
     runtime_control::{
-        RuntimeControllerEnvironmentCapability, RuntimeControllerOutcome, RuntimeControllerReceipt,
+        DeleteClaim, RuntimeControllerEnvironmentCapability, RuntimeControllerOutcome,
+        RuntimeControllerReceipt,
     },
     workspace::{GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, prepare_workspace},
 };
@@ -809,6 +810,72 @@ pub(crate) fn reconcile_docker_operation_controller_state(
         };
         persist_docker_operation_state(store, state, &next, lifecycle)?;
         *record = next;
+    }
+    Ok(())
+}
+
+pub(crate) fn reconcile_docker_delete_claim(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+    claim: &DeleteClaim,
+    target: &Digest,
+    capability: Option<&RuntimeControllerEnvironmentCapability>,
+) -> Result<(), CommandError> {
+    let mut record = load_docker_operation_record(store, state)?;
+    validate_docker_delete_claim(&record, claim, target)?;
+    if let Some(capability) = capability {
+        if capability.runtime_id != claim.runtime_id
+            || Some(&capability.project_id) != claim.request.project_id.as_ref()
+            || capability.environment_id != claim.request.environment_id
+            || capability.profile_id != claim.profile_id
+            || Some(capability.profile_generation) != claim.request.profile_generation
+            || Some(capability.environment_generation)
+                != claim.request.expected_environment_generation
+        {
+            return Err(HostControlError::destructive_refused().into());
+        }
+        if state.lifecycle != LifecycleState::Absent {
+            record.set_runtime_generations(
+                capability.environment_generation,
+                capability.app_server_process_generation,
+            )?;
+            record.resolve_runtime_controller_registration(Some(capability), false)?;
+            persist_docker_operation_state(store, state, &record, state.lifecycle)?;
+        }
+    } else if state.lifecycle != LifecycleState::Absent {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    if Some(record.environment_generation) != claim.request.expected_environment_generation {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    Ok(())
+}
+
+fn validate_docker_delete_claim(
+    record: &DockerOperationRecord,
+    claim: &DeleteClaim,
+    target: &Digest,
+) -> Result<(), CommandError> {
+    claim.validate()?;
+    let fences = record
+        .runtime_controller
+        .cleanup_fences()
+        .ok_or_else(HostControlError::destructive_refused)?;
+    let matches = |fence: &DockerControllerEnvironmentFence| {
+        fence.profile_id == claim.profile_id
+            && Some(fence.profile_generation) == claim.request.profile_generation
+            && Some(fence.environment_generation) <= claim.request.expected_environment_generation
+    };
+    if record.target.fingerprint() != target
+        || Some(&record.resources.owner_id) != claim.request.project_id.as_ref()
+        || record.resources.environment_id != claim.request.environment_id
+        || Some(record.environment_generation) > claim.request.expected_environment_generation
+        || (!matches(&fences.current) && !fences.previous.as_ref().is_some_and(matches))
+        || spacesuit_provider_docker::DockerRuntimeRealization::fingerprint_imported_resources(
+            &record.resources,
+        )? != claim.resource_set_fingerprint
+    {
+        return Err(HostControlError::destructive_refused().into());
     }
     Ok(())
 }
@@ -4678,6 +4745,7 @@ mod tests {
             app_server_process_generation: environment_generation,
             running: true,
             restart_supported: true,
+            delete_supported: false,
         }
     }
 
@@ -5071,6 +5139,102 @@ mod tests {
         .unwrap();
         store.write_environment(&state).unwrap();
         (root, store, state, record)
+    }
+
+    #[test]
+    fn native_delete_matches_frozen_ownership_and_preserves_its_controller_fence() {
+        use super::{DeleteClaim, reconcile_docker_delete_claim};
+        let (root, store, mut state, record) = registered_native_environment_fixture();
+        let capability = controller_capability("profile-1", 1, 2);
+        let request = spacesuit_core::runtime_control::RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation:
+                spacesuit_core::runtime_control::RuntimeControllerOperation::DeleteEnvironment,
+            runtime_id: capability.runtime_id.clone(),
+            project_id: Some(state.project_id.clone()),
+            environment_id: state.environment_id.clone(),
+            profile_generation: Some(1),
+            expected_environment_generation: Some(2),
+            idempotency_key: Id::new("native-delete").unwrap(),
+            retain_state: Some(false),
+        };
+        let claim = DeleteClaim {
+            operation_id: Id::new("delete-operation").unwrap(),
+            request_digest: request.digest().unwrap(),
+            runtime_id: request.runtime_id.clone(),
+            host_id: Id::new("host-1").unwrap(),
+            host_generation: 1,
+            request,
+            profile_id: capability.profile_id.clone(),
+            resource_set_fingerprint:
+                spacesuit_provider_docker::DockerRuntimeRealization::fingerprint_imported_resources(
+                    record.resources(),
+                )
+                .unwrap(),
+        };
+        let before = state.clone();
+        for dimension in [
+            "project",
+            "environment",
+            "profile",
+            "generation",
+            "resources",
+            "target",
+        ] {
+            let mut crossed = claim.clone();
+            let mut target = record.target.fingerprint().clone();
+            match dimension {
+                "project" => crossed.request.project_id = Some(Id::new("project-2").unwrap()),
+                "environment" => crossed.request.environment_id = Id::new("environment-2").unwrap(),
+                "profile" => crossed.profile_id = Id::new("profile-2").unwrap(),
+                "generation" => crossed.request.profile_generation = Some(2),
+                "resources" => {
+                    crossed.resource_set_fingerprint = Digest::of_text("different-resources")
+                }
+                "target" => target = Digest::of_text("different-target"),
+                _ => unreachable!(),
+            }
+            crossed.request_digest = crossed.request.digest().unwrap();
+            assert!(
+                reconcile_docker_delete_claim(
+                    &store,
+                    &mut state,
+                    &crossed,
+                    &target,
+                    Some(&capability)
+                )
+                .is_err(),
+                "{dimension}"
+            );
+            assert_eq!(state, before);
+            assert_eq!(
+                load_docker_operation_record(&store, &state).unwrap(),
+                record
+            );
+        }
+        reconcile_docker_delete_claim(
+            &store,
+            &mut state,
+            &claim,
+            record.target.fingerprint(),
+            Some(&capability),
+        )
+        .unwrap();
+        let recovered = load_docker_operation_record(&store, &state).unwrap();
+        assert_eq!(recovered.environment_generation(), 2);
+        assert_eq!(
+            recovered
+                .runtime_controller
+                .cleanup_fences()
+                .unwrap()
+                .current
+                .environment_generation,
+            2
+        );
+        assert_eq!(recovered.resources(), record.resources());
+        assert!(recovered.runtime_controller.requires_reconciliation());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

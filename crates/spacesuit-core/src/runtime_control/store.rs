@@ -16,10 +16,10 @@ use crate::{
 };
 
 use super::{
-    CreateFreshRequest, FreshClaim, FreshHostRegistration, FreshOutcome,
-    RegisteredEnvironmentProfile, RuntimeControllerOutcome, RuntimeControllerQuota,
-    RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRequest,
-    RuntimeEnvironmentRecord,
+    CreateFreshRequest, DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshClaim,
+    FreshHostRegistration, FreshOutcome, RegisteredEnvironmentProfile, RuntimeControllerOutcome,
+    RuntimeControllerQuota, RuntimeControllerReceipt, RuntimeControllerRemoteReceipt,
+    RuntimeControllerRequest, RuntimeEnvironmentRecord,
     contract::{
         MAX_RUNTIME_CONTROLLER_ENVIRONMENTS, RUNTIME_CONTROLLER_CONTRACT_VERSION, fresh_bound,
         retained_version,
@@ -38,6 +38,18 @@ const MAX_RECEIPTS: usize = 16_384;
 pub(crate) struct StoredReceipt {
     pub request_digest: Digest,
     pub receipt: RuntimeControllerReceipt,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_fence: Option<DeleteClaimFence>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PendingDelete {
+    pub claim: DeleteClaim,
+    pub claimed: bool,
+    pub registration_removed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion: Option<DeleteHostResult>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -46,6 +58,8 @@ pub(crate) struct PendingMutation {
     pub operation_id: Id,
     pub request_digest: Digest,
     pub request: RuntimeControllerRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete: Option<PendingDelete>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -316,6 +330,27 @@ impl DurableControllerState {
         }
         for (idempotency_key, stored) in &self.receipts {
             stored.receipt.validate()?;
+            if let Some(fence) = &stored.delete_fence {
+                fence.validate()?;
+                if fence.request_digest != stored.request_digest
+                    || fence.runtime_id != self.runtime_id
+                    || fence.operation_id
+                        != super::controller::operation_id(&stored.request_digest)?
+                    || stored.receipt.contract_version != "3.0.0"
+                    || !matches!(
+                        stored.receipt.outcome,
+                        RuntimeControllerOutcome::Deleted | RuntimeControllerOutcome::Failed
+                    )
+                {
+                    return Err(HostControlError::invalid(
+                        "Delete receipt fence is inconsistent",
+                    ));
+                }
+            } else if stored.receipt.outcome == RuntimeControllerOutcome::Deleted {
+                return Err(HostControlError::invalid(
+                    "Delete receipt omitted its original fence",
+                ));
+            }
             if idempotency_key != &stored.receipt.idempotency_key
                 || stored.receipt.runtime_id != self.runtime_id
             {
@@ -328,6 +363,50 @@ impl DurableControllerState {
             pending.request.validate().map_err(|_| {
                 HostControlError::invalid("runtime-controller pending intent is invalid")
             })?;
+            if let Some(delete) = &pending.delete {
+                delete.claim.validate()?;
+                fresh_bound(delete, 4096)?;
+                let environment = self.environments.get(&pending.request.environment_id);
+                let registration_matches = if delete.registration_removed {
+                    environment.is_none() && !self.profiles.contains_key(&delete.claim.profile_id)
+                } else {
+                    environment.is_some_and(|environment| {
+                        environment.profile_id == delete.claim.profile_id
+                            && Some(environment.profile_generation)
+                                == pending.request.profile_generation
+                            && Some(environment.environment_generation)
+                                == pending.request.expected_environment_generation
+                            && Some(&environment.project_id) == pending.request.project_id.as_ref()
+                    })
+                };
+                if delete.claim.request != pending.request
+                    || delete.claim.operation_id != pending.operation_id
+                    || delete.claim.request_digest != pending.request_digest
+                    || !registration_matches
+                    || (!delete.claimed
+                        && (delete.registration_removed || delete.completion.is_some()))
+                    || (delete.completion == Some(DeleteHostResult::Deleted)
+                        && !delete.registration_removed)
+                    || matches!(
+                        delete.completion,
+                        Some(DeleteHostResult::NoEffect {
+                            error_code: super::RuntimeControllerErrorCode::Uncertain
+                        })
+                    )
+                    || (matches!(delete.completion, Some(DeleteHostResult::NoEffect { .. }))
+                        && delete.registration_removed)
+                {
+                    return Err(HostControlError::invalid(
+                        "pending Delete identity or cleanup stage is inconsistent",
+                    ));
+                }
+            } else if pending.request.operation
+                == super::RuntimeControllerOperation::DeleteEnvironment
+            {
+                return Err(HostControlError::invalid(
+                    "pending Delete omitted its frozen claim",
+                ));
+            }
             if !pending.request.is_mutation()
                 || pending.request.runtime_id != self.runtime_id
                 || pending.request.digest()? != pending.request_digest
@@ -792,7 +871,9 @@ fn terminal_disposition(
 ) -> Result<TerminalDisposition, HostControlError> {
     match (receipt.outcome, provider_disposition) {
         (
-            RuntimeControllerOutcome::StoppedRetained | RuntimeControllerOutcome::Restarted,
+            RuntimeControllerOutcome::StoppedRetained
+            | RuntimeControllerOutcome::Restarted
+            | RuntimeControllerOutcome::Deleted,
             ProviderDisposition::Succeeded,
         ) => Ok(TerminalDisposition::Succeeded),
         (

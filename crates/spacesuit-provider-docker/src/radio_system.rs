@@ -667,6 +667,8 @@ fn decode_controller_admin_response(
         | (DockerControllerAdminResponse::FreshHostRegistered { .. }, true)
         | (DockerControllerAdminResponse::FreshHostRevoked { .. }, true)
         | (DockerControllerAdminResponse::FreshClaim { .. }, true)
+        | (DockerControllerAdminResponse::DeleteClaim { .. }, true)
+        | (DockerControllerAdminResponse::DeleteCompleted { .. }, true)
         | (DockerControllerAdminResponse::FreshEmpty, true)
         | (DockerControllerAdminResponse::FreshCompleted { .. }, true)
         | (DockerControllerAdminResponse::Registered { .. }, true)
