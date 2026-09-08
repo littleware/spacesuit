@@ -3723,7 +3723,11 @@ impl NativeCodexDriver {
                 let Some(thread_ref) = self.attached_notification_thread(&params)? else {
                     return Ok(None);
                 };
-                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                // Resume also reports the absence of a goal. Reobserving that
+                // absence does not establish new task activity.
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref)
+                    && (runtime.objective.is_some() || runtime.goal_status.is_some())
+                {
                     runtime.objective = None;
                     runtime.goal_status = None;
                     runtime.updated_at = Some(now());
@@ -6370,6 +6374,7 @@ mod tests {
                 json!({"method":"thread/status/changed","params":{
                     "threadId":thread,"status":{"type":"idle"}
                 }}),
+                json!({"method":"thread/goal/cleared","params":{"threadId":thread}}),
             ] {
                 assert!(driver.process_unsolicited(notification).unwrap().is_none());
                 assert_eq!(
@@ -6476,6 +6481,23 @@ mod tests {
                 .unwrap()
                 .goal_status,
             Some(ObservedGoalStatus::Blocked)
+        );
+        assert!(
+            driver
+                .process_unsolicited(json!({
+                    "method":"thread/goal/cleared","params":{"threadId":thread}
+                }))
+                .unwrap()
+                .is_none()
+        );
+        let snapshot = &driver.thread_runtime[&OpaqueRef::new(thread).unwrap()];
+        assert!(snapshot.objective.is_none());
+        assert!(snapshot.goal_status.is_none());
+        assert!(
+            snapshot.updated_at.as_ref().unwrap().instant()
+                > radio_timestamp_from_epoch(1788000004, "test timestamp")
+                    .unwrap()
+                    .instant()
         );
     }
 

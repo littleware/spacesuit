@@ -4039,8 +4039,7 @@ impl HubLiveSlack {
         error: &RadioError,
     ) -> Result<(), RadioError> {
         let pairing_notice = self
-            .services
-            .remove(&binding.binding_id)
+            .remove_service(&binding.binding_id)
             .and_then(|mut service| {
                 service
                     .service
@@ -4243,20 +4242,29 @@ impl HubLiveSlack {
                         None
                     }
                 });
-                let Some(target) = target else {
-                    return Ok(());
-                };
-                (target.view, target.metadata)
+                target.map_or_else(
+                    || (view.clone(), request.metadata.clone()),
+                    |target| (target.view, target.metadata),
+                )
             }
             SlackSettingsAction::Close { .. } => {
                 return self.router.acknowledge(&request.delivery_id);
             }
         };
-        // A stale launcher may display a refusal, but never current task data
-        // or controls, and cannot extend the original view's authority.
+        self.update_settings_unavailable(&view, &metadata);
+        Ok(())
+    }
+
+    fn update_settings_unavailable(
+        &self,
+        view: &SlackSettingsViewRef,
+        metadata: &SlackSettingsMetadata,
+    ) {
+        // An authenticated stale view may display a refusal, but never current
+        // task data or choices, and cannot extend the original view's authority.
         let _ = self.router.shared.borrow().connection.update_settings_view(
-            &view,
-            &metadata,
+            view,
+            metadata,
             &SettingsView {
                 current_model: None,
                 current_effort: None,
@@ -4267,7 +4275,21 @@ impl HubLiveSlack {
                 notice: Some("Reopen Settings from Home to use the current task."),
             },
         );
-        Ok(())
+    }
+
+    fn retire_settings_view(&mut self, service_id: &RadioId) {
+        if let Some(target) = self
+            .services
+            .get_mut(service_id)
+            .and_then(|service| service.settings_view.take())
+        {
+            self.update_settings_unavailable(&target.view, &target.metadata);
+        }
+    }
+
+    fn remove_service(&mut self, service_id: &RadioId) -> Option<HubRadioService> {
+        self.retire_settings_view(service_id);
+        self.services.remove(service_id)
     }
 
     fn admit_settings(
@@ -4382,10 +4404,7 @@ impl HubLiveSlack {
                 )
                 .is_err()
             {
-                self.services
-                    .get_mut(&id)
-                    .expect("collected service")
-                    .settings_view = None;
+                self.retire_settings_view(&id);
             } else if settings_semantic_digest(service, target).as_ref() != Ok(&target.rendered) {
                 self.render_settings_view(runtime, &id, None);
             }
@@ -4549,19 +4568,7 @@ impl HubLiveSlack {
                 .expect("rendered service remains present")
                 .settings_view = Some(target);
         } else if !provider_update_started {
-            let _ = self.router.shared.borrow().connection.update_settings_view(
-                &target.view,
-                &target.metadata,
-                &SettingsView {
-                    current_model: None,
-                    current_effort: None,
-                    model_choices: &[],
-                    effort_choices: &[],
-                    page_count: 1,
-                    state: SettingsViewState::Unavailable,
-                    notice: Some("Reopen Settings from Home to use the current task."),
-                },
-            );
+            self.update_settings_unavailable(&target.view, &target.metadata);
         }
     }
 
@@ -5298,7 +5305,7 @@ impl HubLiveSlack {
                 "cancelled reservation contains retained task work",
             ));
         }
-        self.services.remove(attachment_id);
+        self.remove_service(attachment_id);
         remove_safe_directory(&controller_root).map_err(|_| {
             radio_error(
                 RadioErrorCode::Storage,
@@ -5560,7 +5567,7 @@ impl HubLiveSlack {
                     observed_at.clone(),
                 )
             {
-                self.services.remove(attachment);
+                self.remove_service(attachment);
                 self.retry_after.insert(
                     attachment.clone(),
                     Instant::now() + live_retry_delay(&error),
@@ -6914,7 +6921,7 @@ impl HubLiveSlack {
             .map(|attachment| attachment.provider_attachment_id.clone())
             .collect::<BTreeSet<_>>();
         for attachment_id in &attachment_ids {
-            self.services.remove(attachment_id);
+            self.remove_service(attachment_id);
             self.retry_after.remove(attachment_id);
             self.retry_started_at.remove(attachment_id);
         }
@@ -6963,7 +6970,7 @@ impl HubLiveSlack {
             .map(|(attachment_id, _)| attachment_id.clone())
             .collect::<BTreeSet<_>>();
         for attachment_id in &reset {
-            self.services.remove(attachment_id);
+            self.remove_service(attachment_id);
             self.retry_after.remove(attachment_id);
             self.retry_started_at.remove(attachment_id);
         }
@@ -15432,8 +15439,8 @@ mod tests {
     }
 
     #[test]
-    fn native_settings_admission_preserves_active_work_and_deduplicates_after_view_close_and_expiry()
-     {
+    fn native_settings_preserve_accepted_work_across_view_close_expiry_and_reconnect() {
+        use std::io::BufRead;
         use std::net::TcpListener;
         let test_name = "native-settings-live";
         let config = config(test_name);
@@ -15643,7 +15650,7 @@ mod tests {
         assert!(matches!(http.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
         let close = SlackSettingsRequest {
             action: SlackSettingsAction::Close {
-                view_id: view.view_id,
+                view_id: view.view_id.clone(),
             },
             ..request.clone()
         };
@@ -15662,6 +15669,74 @@ mod tests {
         assert_eq!(output.app_server_sends().len(), initial_sends + 1);
         assert_eq!(controller.core().pending_outbound().count(), 0);
         assert!(matches!(http.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+
+        let accepted_core = controller.core().snapshot_bytes().unwrap();
+        let updates = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let (stream, _) = loop {
+                    match http.accept() {
+                        Ok(value) => break value,
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            assert!(
+                                Instant::now() < deadline,
+                                "Settings retirement did not attempt its view update"
+                            );
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(error) => panic!("{error}"),
+                    }
+                };
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut reader = std::io::BufReader::new(stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert!(line.starts_with("CONNECT slack.com:443 "));
+                loop {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                // No external traffic: failed presentation must still retire
+                // the descriptor and preserve the accepted Settings job.
+                reader.get_mut().write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        });
+        let target = || SettingsViewTarget {
+            view: view.clone(),
+            metadata: metadata.clone(),
+            expires_at: mission_control_correlation_expiry(&metadata.route_correlation).unwrap(),
+            rendered: Digest::of_text("initial"),
+            accepted_job: Some(RadioId::new("settings-job").unwrap()),
+        };
+        live.services.get_mut(&attachment_id).unwrap().settings_view = Some(target());
+        live.refresh_settings_views(&runtime, &expired);
+        assert!(live.services[&attachment_id].settings_view.is_none());
+        live.services.get_mut(&attachment_id).unwrap().settings_view = Some(target());
+        let removed = live.remove_service(&attachment_id).unwrap();
+        assert!(removed.settings_view.is_none());
+        assert_eq!(
+            removed
+                .service
+                .controller()
+                .core()
+                .snapshot_bytes()
+                .unwrap(),
+            accepted_core
+        );
+        let refresh = SlackSettingsRequest {
+            action: SlackSettingsAction::Refresh { view },
+            ..request.clone()
+        };
+        live.handle_settings(&mut runtime, &refresh, &issued_at)
+            .unwrap();
+        updates.join().unwrap();
+        assert!(live.services.is_empty());
+        assert_eq!(output.app_server_sends().len(), initial_sends + 1);
         drop(live);
         drop(runtime);
         fs::remove_dir_all(root(test_name)).unwrap();
