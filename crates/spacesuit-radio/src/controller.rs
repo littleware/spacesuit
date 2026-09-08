@@ -485,7 +485,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                     text: bounded(if matches!(job.action_kind, crate::ActionKind::SetModel | crate::ActionKind::SetEffort) {
                         "The Settings change outcome is uncertain after reconnect. It was not replayed. Reopen Settings to inspect the current values."
                     } else {
-                        "The app-server restarted while this Codex turn may have been running. Its outcome is uncertain, so Spacesuit marked it interrupted and did not replay it."
+                        "Radio reconnected before it could confirm this Codex turn. Its outcome is uncertain, so Spacesuit marked the work interrupted and did not replay it."
                     })?,
                 },
                 NotificationHint::Attention,
@@ -6943,6 +6943,79 @@ mod tests {
         .unwrap();
         assert!(repeated_attention.is_empty());
         assert_eq!(retried.core().pending_outbound().count(), outbox_count);
+    }
+
+    #[test]
+    fn reconnect_terminalizes_an_uncertain_first_message_once() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("state");
+        let spool_path = root.path().join("spool");
+        let staging_path = root.path().join("staging");
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+            &staging_path,
+            FakeDriver::new(),
+        )
+        .unwrap();
+        controller.ingest(ingress(&binding), timestamp()).unwrap();
+        let command_id = id("command-first-message");
+        assert_eq!(controller.core.take_next_queued(), Some(id("job-1")));
+        controller
+            .core
+            .assign_driver_command(&id("job-1"), command_id.clone())
+            .unwrap();
+        controller.state_store.write(&controller.core).unwrap();
+        drop(controller);
+
+        let (driver, calls) = RestartDriver::new(driver_route(), false);
+        let (restored, attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            driver,
+            &binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert!(matches!(
+            &attention[..],
+            [ProviderOutboundEnvelope {
+                presentation: OutboundPresentation::Failure { text },
+                notification_hint: NotificationHint::Attention,
+                ..
+            }] if text.as_str().contains("outcome is uncertain")
+                && text.as_str().contains("did not replay")
+        ));
+        assert_eq!(
+            restored.core().job(&id("job-1")).unwrap().state,
+            JobState::Interrupted
+        );
+        assert!(restored.core().binding().codex_thread_ref.is_none());
+        assert_eq!(restored.core().thread_generation(), 0);
+        assert!(restored.core().active_turn().is_none());
+        assert_eq!(restored.core().pending_outbound().count(), 1);
+        assert_eq!(
+            calls.lock().unwrap()[0].recovery_command_id,
+            Some(command_id)
+        );
+        drop(restored);
+
+        let (driver, _) = RestartDriver::new(driver_route(), false);
+        let (retried, repeated_attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            driver,
+            &binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert!(repeated_attention.is_empty());
+        assert_eq!(retried.core().pending_outbound().count(), 1);
     }
 
     #[test]

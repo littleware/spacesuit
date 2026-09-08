@@ -301,8 +301,9 @@ In Slack, **New task** defaults to **Fresh**. Choose the registered project and
 source, or explicitly choose **Reuse** and one ready environment. Reuse shares
 that environment's writable files. Creation takes no prompt and starts no
 model turn. Wait for **Ready**, then send the first message in the new
-conversation. Messages sent before the confirmed Ready edit are excluded from
-live delivery and history recovery. If Slack's update cannot be confirmed,
+conversation. One Ready reply establishes the exact message-time boundary;
+earlier messages are excluded from live delivery and history recovery.
+If Slack's publication cannot be confirmed,
 Home shows the pending publication and input stays closed. A retry keeps the
 same environment identity. Registration recovery preserves the running
 environment; an actual new launch uses current YAML or the explicit source

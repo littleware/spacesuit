@@ -224,8 +224,13 @@ pub(crate) enum HubCreationProgress {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum HubCreationReadyDelivery {
+    /// Retained root-edit attempt from before Ready used its own reply.
     Attempted,
-    Rejected { retryable: bool },
+    RootConfirmed,
+    ReplyAttempted,
+    Rejected {
+        retryable: bool,
+    },
     Confirmed,
 }
 
@@ -269,6 +274,13 @@ pub(crate) struct HubCreationJob {
 
 #[cfg_attr(not(unix), allow(dead_code))]
 impl HubCreationJob {
+    pub(crate) fn ready_publication_pending(&self) -> bool {
+        matches!(
+            self.ready_delivery,
+            Some(HubCreationReadyDelivery::Attempted | HubCreationReadyDelivery::ReplyAttempted)
+        )
+    }
+
     pub(crate) fn controller_request(&self) -> Option<RuntimeControllerRemoteRequest> {
         let HubCreationTarget::Fresh { request } = &self.target else {
             return None;
@@ -320,8 +332,7 @@ impl HubCreationJob {
             || self.ready_delivery.is_some_and(|delivery| {
                 self.provider_thread_id.is_none()
                     || !serde_json::to_vec(&delivery).is_ok_and(|bytes| bytes.len() <= 64)
-                    || (delivery == HubCreationReadyDelivery::Attempted
-                        && self.provider_attachment_id.is_none())
+                    || (self.ready_publication_pending() && self.provider_attachment_id.is_none())
             })
             || (self.provider_attachment_id.is_some()
                 && (self.provider_thread_id.is_none() || self.environment_id.is_none()))
@@ -1249,7 +1260,7 @@ impl HubState {
         if attachment.input_after.is_some() {
             return Err(error(
                 RadioErrorCode::Authority,
-                "new reservation has no confirmed Ready edit",
+                "new reservation has no confirmed Ready publication",
             ));
         }
         if self
@@ -2709,11 +2720,11 @@ impl HubState {
         let bytes = canonical_json_bytes(&value)
             .map_err(|_| error(RadioErrorCode::Integrity, "Hub state is not canonical"))?;
         // Preserve room for the immutable timestamp and presentation revision
-        // during every intervening commit, before Slack can accept the edit.
+        // during every intervening commit, before Slack can accept Ready.
         let pending_ready = self
             .creation_jobs
             .iter()
-            .filter(|job| job.ready_delivery == Some(HubCreationReadyDelivery::Attempted))
+            .filter(|job| job.ready_publication_pending())
             .count();
         if bytes.len() as u64 + pending_ready as u64 * 164 > MAX_STATE_BYTES {
             return Err(error(
@@ -3343,9 +3354,7 @@ impl HubState {
         let job = self
             .creation_job(job_id)
             .ok_or_else(|| error(RadioErrorCode::Binding, "creation is unavailable"))?;
-        if job.progress != HubCreationProgress::Cancelled
-            || job.ready_delivery == Some(HubCreationReadyDelivery::Attempted)
-        {
+        if job.progress != HubCreationProgress::Cancelled || job.ready_publication_pending() {
             return Err(error(
                 RadioErrorCode::Conflict,
                 "creation cancellation is not settled",
@@ -3451,7 +3460,10 @@ impl HubState {
         if job.progress != HubCreationProgress::Ready
             || !matches!(
                 job.ready_delivery,
-                None | Some(HubCreationReadyDelivery::Rejected { retryable: true })
+                None | Some(
+                    HubCreationReadyDelivery::RootConfirmed
+                        | HubCreationReadyDelivery::Rejected { retryable: true }
+                )
             )
             || self.unused_creation_attachment(job)?.is_none()
         {
@@ -3461,7 +3473,8 @@ impl HubState {
             ));
         }
         let mut next = self.clone();
-        next.creation_job_mut(job_id)?.ready_delivery = Some(HubCreationReadyDelivery::Attempted);
+        next.creation_job_mut(job_id)?.ready_delivery =
+            Some(HubCreationReadyDelivery::ReplyAttempted);
         next.bytes()?;
         *self = next;
         Ok(())
@@ -3473,13 +3486,28 @@ impl HubState {
         retryable: bool,
     ) -> Result<(), RadioError> {
         let job = self.creation_job_mut(job_id)?;
-        if job.ready_delivery != Some(HubCreationReadyDelivery::Attempted) {
+        if job.ready_delivery != Some(HubCreationReadyDelivery::ReplyAttempted) {
             return Err(error(
                 RadioErrorCode::Conflict,
-                "Ready rejection has no exact attempted edit",
+                "Ready rejection has no exact attempted reply",
             ));
         }
         job.ready_delivery = Some(HubCreationReadyDelivery::Rejected { retryable });
+        Ok(())
+    }
+
+    pub(crate) fn confirm_creation_ready_root(
+        &mut self,
+        job_id: &RadioId,
+    ) -> Result<(), RadioError> {
+        let job = self.creation_job_mut(job_id)?;
+        if job.ready_delivery != Some(HubCreationReadyDelivery::Attempted) {
+            return Err(error(
+                RadioErrorCode::Conflict,
+                "Ready root confirmation has no retained edit attempt",
+            ));
+        }
+        job.ready_delivery = Some(HubCreationReadyDelivery::RootConfirmed);
         Ok(())
     }
 
@@ -3502,7 +3530,7 @@ impl HubState {
         {
             return Ok(());
         }
-        if job.ready_delivery != Some(HubCreationReadyDelivery::Attempted)
+        if job.ready_delivery != Some(HubCreationReadyDelivery::ReplyAttempted)
             || attachment.input_after.is_some()
             || !valid_input_after(attachment, &input_after)
         {
@@ -3529,7 +3557,7 @@ impl HubState {
             job.progress,
             HubCreationProgress::Ready | HubCreationProgress::Cancelled
         ) || job.presented_revision.as_ref() != Some(&job.presentation_revision()?)
-            || job.ready_delivery == Some(HubCreationReadyDelivery::Attempted)
+            || job.ready_publication_pending()
             || (job.progress == HubCreationProgress::Ready
                 && (job.ready_delivery != Some(HubCreationReadyDelivery::Confirmed)
                     || self
@@ -4855,7 +4883,7 @@ mod tests {
     }
 
     #[test]
-    fn creation_cancel_retains_its_reservation_until_the_ready_edit_is_reconciled() {
+    fn creation_cancel_retains_its_reservation_until_the_ready_reply_is_reconciled() {
         for accepted in [false, true] {
             let mut state = lifecycle_state();
             state.local_enable();
@@ -4920,6 +4948,76 @@ mod tests {
                 HubState::restore(&restored.bytes().unwrap()).unwrap(),
                 restored
             );
+        }
+    }
+
+    #[test]
+    fn creation_upgrade_reconciles_the_retained_root_before_a_reply_or_cancellation() {
+        for cancel in [false, true] {
+            let mut state = lifecycle_state();
+            state.local_enable();
+            let job = reuse_creation(&state, "upgrade-ready-publication");
+            state.admit_creation(job.clone()).unwrap();
+            state
+                .record_creation_root(&job.job_id, id("1700000000.000001"))
+                .unwrap();
+            let attachment = creation_attachment(state.creation_job(&job.job_id).unwrap());
+            state
+                .reserve_creation_attachment(&job.job_id, attachment.clone())
+                .unwrap();
+            state.mark_creation_ready(&job.job_id).unwrap();
+            state.creation_job_mut(&job.job_id).unwrap().ready_delivery =
+                Some(HubCreationReadyDelivery::Attempted);
+            let mut restored = HubState::restore(&state.bytes().unwrap()).unwrap();
+            let cutoff = crate::slack_transport::slack_timestamp(&id("1700000000.000003")).unwrap();
+            assert!(restored.begin_creation_ready_delivery(&job.job_id).is_err());
+            assert!(
+                restored
+                    .confirm_creation_ready_delivery(&job.job_id, cutoff.clone())
+                    .is_err()
+            );
+            if cancel {
+                restored
+                    .request_creation_cancel(
+                        &job.job_id,
+                        HostControlId::new("cancel-upgrade").unwrap(),
+                    )
+                    .unwrap();
+                assert!(
+                    restored
+                        .release_cancelled_creation_attachment(&job.job_id)
+                        .is_err()
+                );
+            }
+            restored.confirm_creation_ready_root(&job.job_id).unwrap();
+            let mut restored = HubState::restore(&restored.bytes().unwrap()).unwrap();
+            assert!(
+                restored
+                    .provider_attachment(&attachment.provider_attachment_id)
+                    .unwrap()
+                    .input_after
+                    .is_none()
+            );
+            if cancel {
+                assert!(restored.begin_creation_ready_delivery(&job.job_id).is_err());
+                restored
+                    .release_cancelled_creation_attachment(&job.job_id)
+                    .unwrap();
+            } else {
+                restored.begin_creation_ready_delivery(&job.job_id).unwrap();
+                let mut restored = HubState::restore(&restored.bytes().unwrap()).unwrap();
+                assert!(restored.begin_creation_ready_delivery(&job.job_id).is_err());
+                restored
+                    .confirm_creation_ready_delivery(&job.job_id, cutoff.clone())
+                    .unwrap();
+                assert_eq!(
+                    restored
+                        .provider_attachment(&attachment.provider_attachment_id)
+                        .unwrap()
+                        .input_after,
+                    Some(cutoff)
+                );
+            }
         }
     }
 

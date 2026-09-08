@@ -643,9 +643,9 @@ pub(crate) const SLACK_CREATION_READY_TEXT: &str =
     "Ready — reply in this thread with your first message to start the task.";
 
 #[cfg(any(unix, test))]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SlackCreationReadyUpdate {
-    Submitted,
+    Confirmed(RadioTimestamp),
     Rejected { retryable: bool },
 }
 
@@ -2481,7 +2481,9 @@ impl SlackConnection {
                         Err(error) => return Err(error),
                     }
                     match delivery.settings_candidate(&self.identity, application_id) {
-                        Ok(Some(request)) => return Ok(SlackRouteReceive::Settings(request)),
+                        Ok(Some(request)) => {
+                            return Ok(SlackRouteReceive::Settings(request));
+                        }
                         Ok(None) => {}
                         Err(error) if error.code == RadioErrorCode::Identity => return Err(error),
                         Err(error) if !error.retryable => {
@@ -2732,31 +2734,64 @@ impl SlackConnection {
     }
 
     #[cfg(unix)]
-    pub(crate) fn update_creation_ready_root(
+    pub(crate) fn post_creation_ready_reply(
         &self,
         conversation_id: &RadioId,
         root: &RadioId,
+        application_id: &RadioId,
         marker: &str,
     ) -> Result<SlackCreationReadyUpdate, RadioError> {
         validate_permalink_coordinates(conversation_id, root)?;
         let mut body = render_slack_creation_progress(SLACK_CREATION_READY_TEXT, None, None)?;
         body["blocks"][0]["block_id"] = json!(marker);
         body["channel"] = json!(conversation_id);
-        body["ts"] = json!(root);
-        let response =
-            self.transport
-                .call_raw("chat.update", &self.transport.credentials.bot_token, &body)?;
+        body["thread_ts"] = json!(root);
+        body["client_msg_id"] = json!(deterministic_client_message_id(&RadioId::new(marker)?, 0));
+        let response = self.transport.call_raw(
+            "chat.postMessage",
+            &self.transport.credentials.bot_token,
+            &body,
+        )?;
         ensure_scope_equality(&response.granted_scopes, &BOT_TOKEN_SCOPES)?;
-        creation_ready_update_result(
+        creation_ready_post_result(
             response.value,
             conversation_id,
             root,
+            &self.identity,
+            application_id,
+            marker,
             response.retry_after_seconds,
         )
     }
 
     #[cfg(unix)]
-    pub(crate) fn read_creation_ready_edit(
+    pub(crate) fn read_creation_ready_root(
+        &self,
+        conversation_id: &RadioId,
+        root: &RadioId,
+        application_id: &RadioId,
+        marker: &str,
+    ) -> Result<(), RadioError> {
+        validate_permalink_coordinates(conversation_id, root)?;
+        let response = self.transport.call_bot_history(
+            "conversations.replies",
+            &json!({
+                "channel": conversation_id, "ts": root, "oldest": root,
+                "inclusive": true, "limit": 1,
+            }),
+        )?;
+        confirmed_creation_ready_root(
+            &response.value,
+            conversation_id,
+            root,
+            &self.identity,
+            application_id,
+            marker,
+        )
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn read_creation_ready_reply(
         &self,
         conversation_id: &RadioId,
         root: &RadioId,
@@ -2768,10 +2803,10 @@ impl SlackConnection {
             "conversations.replies",
             &json!({
                 "channel": conversation_id, "ts": root, "oldest": root,
-                "inclusive": true, "limit": 1,
+                "inclusive": true, "limit": 100,
             }),
         )?;
-        confirmed_creation_ready_edit(
+        confirmed_creation_ready_reply(
             &response.value,
             conversation_id,
             root,
@@ -7428,10 +7463,13 @@ fn final_text_client_message_id(
 }
 
 #[cfg(any(unix, test))]
-fn creation_ready_update_result(
+fn creation_ready_post_result(
     value: Value,
     conversation: &RadioId,
     root: &RadioId,
+    identity: &SlackAuthIdentity,
+    application_id: &RadioId,
+    marker: &str,
     retry_after_seconds: Option<u64>,
 ) -> Result<SlackCreationReadyUpdate, RadioError> {
     if value.get("ok").and_then(Value::as_bool) == Some(false) {
@@ -7451,9 +7489,9 @@ fn creation_ready_update_result(
                 | "channel_not_found"
                 | "invalid_channel"
                 | "not_in_channel"
-                | "message_not_found"
-                | "cant_update_message"
-                | "edit_window_closed"
+                | "cannot_reply_to_message"
+                | "thread_not_found"
+                | "is_archived"
                 | "invalid_arguments"
                 | "invalid_blocks"
                 | "invalid_blocks_format"
@@ -7467,17 +7505,67 @@ fn creation_ready_update_result(
             return Ok(SlackCreationReadyUpdate::Rejected { retryable });
         }
     }
-    let value = validate_api_response("chat.update", value, retry_after_seconds)?;
-    if json_id(&value, "/channel")? != *conversation || json_id(&value, "/ts")? != *root {
+    let value = validate_api_response("chat.postMessage", value, retry_after_seconds)?;
+    if json_id(&value, "/channel")? != *conversation
+        || json_id(&value, "/ts")? != json_id(&value, "/message/ts")?
+    {
         return Err(malformed_provider(
-            "Slack Ready edit did not confirm its exact root",
+            "Slack Ready reply did not confirm its exact message",
         ));
     }
-    Ok(SlackCreationReadyUpdate::Submitted)
+    creation_ready_reply_timestamp(
+        value
+            .get("message")
+            .ok_or_else(ready_publication_unconfirmed)?,
+        conversation,
+        root,
+        identity,
+        application_id,
+        marker,
+    )
+    .map(SlackCreationReadyUpdate::Confirmed)
 }
 
 #[cfg(any(unix, test))]
-fn confirmed_creation_ready_edit(
+fn ready_publication_unconfirmed() -> RadioError {
+    provider_error(
+        RadioErrorCode::ProviderDelivery,
+        true,
+        "Slack Ready publication has no verified message; task input remains pending",
+    )
+}
+
+#[cfg(any(unix, test))]
+fn confirmed_creation_ready_root(
+    value: &Value,
+    conversation: &RadioId,
+    root: &RadioId,
+    identity: &SlackAuthIdentity,
+    application_id: &RadioId,
+    marker: &str,
+) -> Result<(), RadioError> {
+    let message = value
+        .get("messages")
+        .and_then(Value::as_array)
+        .filter(|messages| messages.len() == 1)
+        .and_then(|messages| messages.first())
+        .ok_or_else(ready_publication_unconfirmed)?;
+    validate_creation_ready_message(message, conversation, identity, application_id, marker)?;
+    if message.get("ts").and_then(Value::as_str) != Some(root.as_str())
+        || message
+            .get("thread_ts")
+            .and_then(Value::as_str)
+            .is_some_and(|thread| thread != root.as_str())
+        || message.pointer("/edited/user").and_then(Value::as_str)
+            != Some(identity.bot_user_id.as_str())
+    {
+        return Err(ready_publication_unconfirmed());
+    }
+    Ok(())
+}
+
+#[cfg(any(unix, test))]
+fn confirmed_creation_ready_reply(
     value: &Value,
     conversation: &RadioId,
     root: &RadioId,
@@ -7485,22 +7573,66 @@ fn confirmed_creation_ready_edit(
     application_id: &RadioId,
     marker: &str,
 ) -> Result<RadioTimestamp, RadioError> {
-    let unconfirmed = || {
-        provider_error(
-            RadioErrorCode::ProviderDelivery,
-            true,
-            "Slack Ready publication has no verified edit timestamp; task input remains pending",
-        )
-    };
-    let message = value
+    let messages = value
         .get("messages")
         .and_then(Value::as_array)
-        .filter(|messages| messages.len() == 1)
-        .and_then(|messages| messages.first())
-        .ok_or_else(unconfirmed)?;
+        .filter(|messages| messages.len() <= 100)
+        .ok_or_else(ready_publication_unconfirmed)?;
+    let mut matching = messages.iter().filter(|message| {
+        message.get("ts").and_then(Value::as_str) != Some(root.as_str())
+            && message
+                .get("blocks")
+                .and_then(Value::as_array)
+                .is_some_and(|blocks| {
+                    blocks
+                        .iter()
+                        .any(|block| block.get("block_id").and_then(Value::as_str) == Some(marker))
+                })
+    });
+    let message = matching.next().ok_or_else(ready_publication_unconfirmed)?;
+    if matching.next().is_some() {
+        return Err(ready_publication_unconfirmed());
+    }
+    creation_ready_reply_timestamp(
+        message,
+        conversation,
+        root,
+        identity,
+        application_id,
+        marker,
+    )
+}
+
+#[cfg(any(unix, test))]
+fn creation_ready_reply_timestamp(
+    message: &Value,
+    conversation: &RadioId,
+    root: &RadioId,
+    identity: &SlackAuthIdentity,
+    application_id: &RadioId,
+    marker: &str,
+) -> Result<RadioTimestamp, RadioError> {
+    validate_creation_ready_message(message, conversation, identity, application_id, marker)?;
+    if message.get("thread_ts").and_then(Value::as_str) != Some(root.as_str()) {
+        return Err(ready_publication_unconfirmed());
+    }
+    let timestamp = slack_timestamp(&json_id(message, "/ts")?)?;
+    if timestamp.instant() <= slack_timestamp(root)?.instant() {
+        return Err(ready_publication_unconfirmed());
+    }
+    Ok(timestamp)
+}
+
+#[cfg(any(unix, test))]
+fn validate_creation_ready_message(
+    message: &Value,
+    conversation: &RadioId,
+    identity: &SlackAuthIdentity,
+    application_id: &RadioId,
+    marker: &str,
+) -> Result<(), RadioError> {
     let matches = |key, expected| message.get(key).and_then(Value::as_str) == Some(expected);
     if !matches("type", "message")
-        || !matches("ts", root.as_str())
         || !matches("user", identity.bot_user_id.as_str())
         || !matches("bot_id", identity.bot_id.as_str())
         || !matches("app_id", application_id.as_str())
@@ -7510,16 +7642,10 @@ fn confirmed_creation_ready_edit(
             .and_then(Value::as_str)
             .is_some_and(|channel| channel != conversation.as_str())
         || message
-            .get("thread_ts")
-            .and_then(Value::as_str)
-            .is_some_and(|thread| thread != root.as_str())
-        || message
             .get("subtype")
             .and_then(Value::as_str)
             .is_some_and(|kind| kind != "bot_message")
         || message.get("hidden").and_then(Value::as_bool) == Some(true)
-        || message.pointer("/edited/user").and_then(Value::as_str)
-            != Some(identity.bot_user_id.as_str())
         || message
             .get("blocks")
             .and_then(Value::as_array)
@@ -7532,14 +7658,9 @@ fn confirmed_creation_ready_edit(
                         != Some(SLACK_CREATION_READY_TEXT)
             })
     {
-        return Err(unconfirmed());
+        return Err(ready_publication_unconfirmed());
     }
-    let edited = slack_timestamp(&json_id(message, "/edited/ts").map_err(|_| unconfirmed())?)
-        .map_err(|_| unconfirmed())?;
-    if edited.instant() <= slack_timestamp(root)?.instant() {
-        return Err(unconfirmed());
-    }
-    Ok(edited)
+    Ok(())
 }
 
 pub(crate) fn slack_timestamp(value: &RadioId) -> Result<RadioTimestamp, RadioError> {
@@ -8061,7 +8182,7 @@ mod tests {
     }
 
     #[test]
-    fn creation_ready_readback_requires_the_exact_native_edit_and_keeps_its_timestamp() {
+    fn creation_ready_readback_requires_the_exact_native_reply_and_keeps_its_timestamp() {
         let identity = super::SlackAuthIdentity {
             team_id: id("T123"),
             bot_user_id: id("U-BOT"),
@@ -8071,13 +8192,12 @@ mod tests {
         let marker = "spacesuit-ready-exact-job";
         let value = json!({"ok": true, "has_more": true, "messages": [{
             "type": "message", "user": "U-BOT", "bot_id": "B123", "app_id": "A123",
-            "ts": root, "thread_ts": root, "text": super::SLACK_CREATION_READY_TEXT,
-            "edited": {"user": "U-BOT", "ts": "1700000002.000003"},
+            "ts": "1700000000.000003", "thread_ts": root, "text": super::SLACK_CREATION_READY_TEXT,
             "blocks": [{"type": "section", "block_id": marker,
                 "text": {"type": "plain_text", "text": super::SLACK_CREATION_READY_TEXT}}]
         }]});
         let read = |value: &Value| {
-            super::confirmed_creation_ready_edit(
+            super::confirmed_creation_ready_reply(
                 value,
                 &id("C123"),
                 &root,
@@ -8088,7 +8208,7 @@ mod tests {
         };
         assert_eq!(
             read(&value).unwrap(),
-            super::slack_timestamp(&id("1700000002.000003")).unwrap()
+            super::slack_timestamp(&id("1700000000.000003")).unwrap()
         );
         for path in [
             "/messages/0/type",
@@ -8098,8 +8218,6 @@ mod tests {
             "/messages/0/ts",
             "/messages/0/thread_ts",
             "/messages/0/text",
-            "/messages/0/edited/user",
-            "/messages/0/edited/ts",
             "/messages/0/blocks/0/block_id",
             "/messages/0/blocks/0/text/text",
         ] {
@@ -8109,10 +8227,10 @@ mod tests {
         }
         for timestamp in ["1700000000.000000", "1700000000.000001"] {
             let mut early = value.clone();
-            early["messages"][0]["edited"]["ts"] = json!(timestamp);
+            early["messages"][0]["ts"] = json!(timestamp);
             assert!(read(&early).is_err());
         }
-        for field in ["edited", "bot_id", "app_id", "blocks"] {
+        for field in ["ts", "thread_ts", "bot_id", "app_id", "blocks"] {
             let mut missing = value.clone();
             missing["messages"][0]
                 .as_object_mut()
@@ -8121,17 +8239,101 @@ mod tests {
             assert!(read(&missing).is_err());
         }
         assert!(read(&json!({"ok": true, "messages": []})).is_err());
+        let message = value["messages"][0].clone();
+        assert!(read(&json!({"messages": [message.clone(), message.clone()]})).is_err());
+        assert!(read(&json!({"messages": vec![message.clone(); 101]})).is_err());
+
+        // A retained root marker confirms the old edit only. Its rounded edit
+        // timestamp cannot replace the precise boundary from the new reply.
+        let mut old_root = message.clone();
+        old_root["ts"] = json!(root);
+        old_root["edited"] = json!({"user":"U-BOT", "ts":"1700000000.000000"});
+        let legacy = json!({"messages":[old_root.clone()]});
+        assert!(
+            super::confirmed_creation_ready_root(
+                &legacy,
+                &id("C123"),
+                &root,
+                &identity,
+                &id("A123"),
+                marker,
+            )
+            .is_ok()
+        );
+        assert!(read(&legacy).is_err());
+        assert_eq!(
+            read(&json!({"messages":[old_root.clone(), message]})).unwrap(),
+            read(&value).unwrap()
+        );
+        for path in [
+            "/user",
+            "/edited/user",
+            "/bot_id",
+            "/app_id",
+            "/ts",
+            "/thread_ts",
+            "/blocks/0/block_id",
+        ] {
+            let mut crossed = old_root.clone();
+            *crossed.pointer_mut(path).unwrap() = json!("crossed");
+            assert!(
+                super::confirmed_creation_ready_root(
+                    &json!({"messages":[crossed]}),
+                    &id("C123"),
+                    &root,
+                    &identity,
+                    &id("A123"),
+                    marker,
+                )
+                .is_err(),
+                "{path}"
+            );
+        }
     }
 
     #[test]
     fn creation_ready_write_retries_only_a_definitive_rejection() {
-        let read = |value| {
-            super::creation_ready_update_result(value, &id("C123"), &id("1700000000.000001"), None)
+        let identity = super::SlackAuthIdentity {
+            team_id: id("T123"),
+            bot_user_id: id("U-BOT"),
+            bot_id: id("B123"),
         };
+        let read = |value| {
+            super::creation_ready_post_result(
+                value,
+                &id("C123"),
+                &id("1700000000.000001"),
+                &identity,
+                &id("A123"),
+                "spacesuit-ready-exact-job",
+                None,
+            )
+        };
+        let value = json!({"ok": true, "channel":"C123", "ts":"1700000000.000003", "message": {
+            "type":"message", "user":"U-BOT", "bot_id":"B123", "app_id":"A123",
+            "ts":"1700000000.000003", "thread_ts":"1700000000.000001",
+            "text":super::SLACK_CREATION_READY_TEXT,
+            "blocks":[{"type":"section", "block_id":"spacesuit-ready-exact-job",
+                "text":{"type":"plain_text", "text":super::SLACK_CREATION_READY_TEXT}}],
+        }});
         assert_eq!(
-            read(json!({"ok": true, "channel": "C123", "ts": "1700000000.000001"})).unwrap(),
-            super::SlackCreationReadyUpdate::Submitted
+            read(value.clone()).unwrap(),
+            super::SlackCreationReadyUpdate::Confirmed(
+                super::slack_timestamp(&id("1700000000.000003")).unwrap()
+            )
         );
+        for path in [
+            "/ts",
+            "/channel",
+            "/message/ts",
+            "/message/thread_ts",
+            "/message/bot_id",
+            "/message/blocks/0/block_id",
+        ] {
+            let mut crossed = value.clone();
+            *crossed.pointer_mut(path).unwrap() = json!("crossed");
+            assert!(read(crossed).is_err(), "{path}");
+        }
         assert_eq!(
             read(json!({"ok": false, "error": "ratelimited"})).unwrap(),
             super::SlackCreationReadyUpdate::Rejected { retryable: true }

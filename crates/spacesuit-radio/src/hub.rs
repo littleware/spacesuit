@@ -877,7 +877,7 @@ impl HubSlackRouter {
             &routed.candidate().conversation_id,
             &routed.candidate().provider_thread_id,
         ) {
-            if job.ready_delivery == Some(HubCreationReadyDelivery::Attempted)
+            if job.ready_publication_pending()
                 || (job.ready_delivery == Some(HubCreationReadyDelivery::Confirmed)
                     && job.progress == HubCreationProgress::Ready)
             {
@@ -887,7 +887,7 @@ impl HubSlackRouter {
             }
             self.acknowledge(&delivery_id)?;
             let _ = self.post_thread_notice(&job.conversation_id, &routed.candidate().provider_thread_id, &delivery_id,
-                "This task is not ready for input. Your message was not saved or sent. Wait for Ready on the root message, then send it again.");
+                "This task is not ready for input. Your message was not saved or sent. Wait for the Ready reply, then send it again.");
             return Ok(HubSlackPumpStep::PermanentlyRejected { delivery_id });
         }
         if let Some(cutoff) = state
@@ -5046,7 +5046,7 @@ impl HubLiveSlack {
                 .unwrap_or(false)
         };
         let pending_cancel = matches!(action, MissionControlCreationProgressAction::Cancel)
-            && job.ready_delivery == Some(HubCreationReadyDelivery::Attempted)
+            && job.ready_publication_pending()
             && job.presented_revision.as_ref().is_some_and(|revision| {
                 creation_progress_claims_at_revision(&job, revision)
                     .is_ok_and(|claims| authenticates(&claims))
@@ -5226,7 +5226,7 @@ impl HubLiveSlack {
         }
         if job.progress == HubCreationProgress::Cancelled
             && job.provider_attachment_id.is_some()
-            && job.ready_delivery != Some(HubCreationReadyDelivery::Attempted)
+            && !job.ready_publication_pending()
             && let Err(error) = self.retire_cancelled_creation_reservation(runtime, config, &job)
         {
             self.lifecycle_retry_after.insert(
@@ -5324,7 +5324,7 @@ impl HubLiveSlack {
             return Ok(());
         };
         let ready = creation_session_ready(&runtime.state, &self.services, job);
-        if job.ready_delivery == Some(HubCreationReadyDelivery::Attempted) {
+        if job.ready_publication_pending() {
             return self.reconcile_creation_ready(runtime, job, observed_at);
         }
         if job.progress == HubCreationProgress::Ready {
@@ -5337,7 +5337,10 @@ impl HubLiveSlack {
             if ready
                 && matches!(
                     job.ready_delivery,
-                    None | Some(HubCreationReadyDelivery::Rejected { retryable: true })
+                    None | Some(
+                        HubCreationReadyDelivery::RootConfirmed
+                            | HubCreationReadyDelivery::Rejected { retryable: true }
+                    )
                 )
             {
                 let mut next = runtime.state.clone();
@@ -5349,10 +5352,20 @@ impl HubLiveSlack {
                     .shared
                     .borrow()
                     .connection
-                    .update_creation_ready_root(&job.conversation_id, root, &marker);
+                    .post_creation_ready_reply(
+                        &job.conversation_id,
+                        root,
+                        &job.provider.application_id,
+                        &marker,
+                    );
                 match result {
-                    Ok(SlackCreationReadyUpdate::Submitted) => {
-                        return self.reconcile_creation_ready(runtime, job, observed_at);
+                    Ok(SlackCreationReadyUpdate::Confirmed(cutoff)) => {
+                        return self.complete_creation_ready(
+                            runtime,
+                            job,
+                            Some(cutoff),
+                            observed_at,
+                        );
                     }
                     Ok(SlackCreationReadyUpdate::Rejected { retryable }) => {
                         let mut next = runtime.state.clone();
@@ -5450,21 +5463,43 @@ impl HubLiveSlack {
         observed_at: &RadioTimestamp,
     ) -> Result<(), RadioError> {
         let marker = creation_ready_marker(job)?;
-        let result = self
-            .router
-            .shared
-            .borrow()
-            .connection
-            .read_creation_ready_edit(
-                &job.conversation_id,
-                job.provider_thread_id
-                    .as_ref()
-                    .expect("attempted Ready has a root"),
-                &job.provider.application_id,
-                &marker,
-            );
+        let result = {
+            let shared = self.router.shared.borrow();
+            let root = job
+                .provider_thread_id
+                .as_ref()
+                .expect("attempted Ready has a root");
+            if job.ready_delivery == Some(HubCreationReadyDelivery::Attempted) {
+                shared
+                    .connection
+                    .read_creation_ready_root(
+                        &job.conversation_id,
+                        root,
+                        &job.provider.application_id,
+                        &marker,
+                    )
+                    .map(|()| None)
+            } else {
+                shared
+                    .connection
+                    .read_creation_ready_reply(
+                        &job.conversation_id,
+                        root,
+                        &job.provider.application_id,
+                        &marker,
+                    )
+                    .map(Some)
+            }
+        };
         match result {
-            Ok(cutoff) => self.complete_creation_ready(runtime, job, Some(cutoff), observed_at),
+            Ok(Some(cutoff)) => {
+                self.complete_creation_ready(runtime, job, Some(cutoff), observed_at)
+            }
+            Ok(None) => {
+                let mut next = runtime.state.clone();
+                next.confirm_creation_ready_root(&job.job_id)?;
+                runtime.commit(next)
+            }
             Err(error) => {
                 self.lifecycle_retry_after.insert(
                     job.job_id.clone(),
@@ -5484,19 +5519,35 @@ impl HubLiveSlack {
     ) -> Result<(), RadioError> {
         let handoff = job.progress == HubCreationProgress::Ready
             && creation_session_ready(&runtime.state, &self.services, job);
-        let mut next = runtime.state.clone();
         if let Some(cutoff) = cutoff {
+            let mut next = runtime.state.clone();
             next.confirm_creation_ready_delivery(&job.job_id, cutoff)?;
+            runtime.commit(next)?;
         }
         if handoff {
+            let result = self.router.shared.borrow().connection.update_creation_root(
+                &job.conversation_id,
+                job.provider_thread_id.as_ref().expect("Ready has a root"),
+                SLACK_CREATION_READY_TEXT,
+                None,
+                None,
+            );
+            if let Err(error) = result {
+                self.lifecycle_retry_after.insert(
+                    job.job_id.clone(),
+                    Instant::now() + live_retry_delay(&error),
+                );
+                return Ok(());
+            }
+            let mut next = runtime.state.clone();
             let revision = next
                 .creation_job(&job.job_id)
                 .expect("confirmed creation")
                 .presentation_revision()?;
             next.record_creation_presentation(&job.job_id, revision)?;
             next.settle_creation(&job.job_id)?;
+            runtime.commit(next)?;
         }
-        runtime.commit(next)?;
         if handoff {
             let attachment = job
                 .provider_attachment_id
@@ -7674,14 +7725,14 @@ fn creation_ready_marker(job: &HubCreationJob) -> Result<String, RadioError> {
         radio_error(
             RadioErrorCode::Integrity,
             false,
-            "Ready edit identity is invalid",
+            "Ready publication identity is invalid",
         )
     })
 }
 
 #[cfg(unix)]
 fn creation_progress_text(job: &HubCreationJob) -> &'static str {
-    if job.ready_delivery == Some(HubCreationReadyDelivery::Attempted) {
+    if job.ready_publication_pending() {
         return if matches!(
             job.progress,
             HubCreationProgress::CancelPending | HubCreationProgress::Cancelled
@@ -9718,7 +9769,9 @@ fn mission_control_blank_tasks(
             state: if matches!(
                 job.ready_delivery,
                 Some(
-                    HubCreationReadyDelivery::Attempted | HubCreationReadyDelivery::Rejected { .. }
+                    HubCreationReadyDelivery::Attempted
+                        | HubCreationReadyDelivery::ReplyAttempted
+                        | HubCreationReadyDelivery::Rejected { .. }
                 )
             ) {
                 MissionControlBlankTaskState::Unavailable

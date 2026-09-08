@@ -809,7 +809,7 @@ struct PendingSelectionUpdate {
     observed: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum ObservedThreadStatus {
     NotLoaded,
     Idle,
@@ -1375,14 +1375,16 @@ impl NativeCodexDriver {
         self.attached_thread = None;
 
         let Some(thread_ref) = thread_ref else {
-            if thread_generation != 0 || recovery_command_id.is_some() || retained_active.is_some()
-            {
+            if thread_generation != 0 || retained_active.is_some() {
                 return Err(driver_error(
                     RadioErrorCode::DriverConflict,
                     false,
                     "unattached restart recovery carried Codex thread state",
                 ));
             }
+            // A first command can be durable before thread/start or turn/start
+            // returns. Without a saved thread identity there is nothing to
+            // reconcile; the controller must settle it as uncertain.
             return Ok(false);
         };
         if thread_generation == 0 {
@@ -2259,11 +2261,30 @@ impl NativeCodexDriver {
             bounded_status_string(response.get("approvalPolicy"), "thread approval policy")?;
         let sandbox_policy = bounded_status_json(response.get("sandbox"), "thread sandbox")?;
         let previous = self.thread_runtime.get(thread_ref).cloned();
+        // The native preview concatenates input parts, including controller
+        // context. Prefer the first user text part when full history is present.
+        let first_user_text = response
+            .pointer("/thread/turns/0/items")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find(|item| item.get("type").and_then(Value::as_str) == Some("userMessage"))
+            })
+            .and_then(|item| item.pointer("/content/0"))
+            .filter(|input| input.get("type").and_then(Value::as_str) == Some("text"))
+            .and_then(|input| input.get("text").and_then(Value::as_str));
         let title = response
             .pointer("/thread/name")
             .and_then(Value::as_str)
-            .or_else(|| response.pointer("/thread/preview").and_then(Value::as_str))
             .and_then(concise_mission_control_text)
+            .or_else(|| first_user_text.and_then(concise_mission_control_text))
+            .or_else(|| {
+                response
+                    .pointer("/thread/preview")
+                    .and_then(Value::as_str)
+                    .and_then(concise_mission_control_text)
+            })
             .or_else(|| previous.as_ref().and_then(|runtime| runtime.title.clone()));
         let returned_turns = response.pointer("/thread/turns").and_then(Value::as_array);
         let latest_turn = returned_turns.and_then(|turns| turns.last());
@@ -3184,8 +3205,10 @@ impl NativeCodexDriver {
                 "thread settings confirmation targeted an unattached thread",
             )
         })?;
-        runtime.selection = selection.clone();
-        runtime.updated_at = Some(now());
+        if runtime.selection != selection {
+            runtime.selection = selection.clone();
+            runtime.updated_at = Some(now());
+        }
         if let Some(handshake) = self.status_handshake.as_mut() {
             handshake.model = selection.model.map(|value| value.as_str().to_owned());
             handshake.reasoning_effort = selection.effort.map(|value| value.as_str().to_owned());
@@ -3589,7 +3612,9 @@ impl NativeCodexDriver {
                             "thread status notification omitted its status",
                         )
                     })?)?;
-                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref)
+                    && runtime.status != status
+                {
                     runtime.status = status;
                     runtime.updated_at = Some(now());
                 }
@@ -3610,7 +3635,9 @@ impl NativeCodexDriver {
                         ));
                     }
                 };
-                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref)
+                    && runtime.title != title
+                {
                     runtime.title = title;
                     runtime.updated_at = Some(now());
                 }
@@ -3880,6 +3907,12 @@ impl NativeCodexDriver {
             "/threadId",
             "thread settings notification omitted its thread identity",
         )?;
+        // Startup may emit settings before either creation response. Until a
+        // thread is attached, the correlated response supplies its settings;
+        // an unsolicited notification cannot select or attach a thread.
+        if self.attached_thread.is_none() && self.pending_selection_update.is_none() {
+            return Ok(None);
+        }
         let settings = params
             .get("threadSettings")
             .and_then(Value::as_object)
@@ -5420,11 +5453,21 @@ mod tests {
             String::new(),
         ] {
             let inbound = vec![
+                settings_updated(
+                    "019c1234-1234-7000-8000-123456789abc",
+                    "gpt-test",
+                    Some("high"),
+                ),
                 json!({"id":"spacesuit-radio-1","result":{
                     "thread":{"id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
                     "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
                     "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
                 }}),
+                settings_updated(
+                    "019c1234-1234-7000-8000-123456789abc",
+                    "gpt-test",
+                    Some("high"),
+                ),
                 json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
                 json!({"method":"item/agentMessage/delta","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turnId":"019c1234-1234-7000-8000-abcdefabcdef","itemId":"item-1","delta":"working"}}),
                 json!({"method":"turn/completed","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef","status":"completed","itemsView":"summary","items":[{"type":"agentMessage","id":"item-2","phase":"final_answer","text":final_answer}]}}}),
@@ -5757,6 +5800,43 @@ mod tests {
                 "params":{"threadId":thread,"turnId":turn}
             })
         );
+    }
+
+    // TC-ACC-RADIO-003: native task labels preserve the owner's first input
+    // separately from extra controller context and honor explicit thread names.
+    #[test]
+    fn mission_control_title_uses_the_first_native_input_part() {
+        let thread = OpaqueRef::new("019c1234-1234-7000-8000-123456789abc").unwrap();
+        for name in [None, Some("Named task")] {
+            for prompt in [
+                "Reply with the requested marker.",
+                "Explain the Spacesuit controller result drop: behavior.",
+            ] {
+                let (mut driver, state, _) = driver(vec![]);
+                driver
+                    .update_runtime_from_thread_response(
+                        &thread,
+                        json!({
+                            "thread":{
+                                "id":thread.as_str(),"name":name,"status":{"type":"idle"},
+                                "preview":format!("{prompt}Controller context for file artifacts."),
+                                "turns":[{"items":[{"type":"userMessage","content":[
+                                    {"type":"text","text":prompt},
+                                    {"type":"text","text":"Controller context for file artifacts."}
+                                ]}]}]
+                            },
+                            "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                            "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+                        }),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    driver.thread_runtime[&thread].title.as_deref(),
+                    Some(name.unwrap_or(prompt))
+                );
+                assert!(state.lock().unwrap().outbound.is_empty());
+            }
+        }
     }
 
     #[test]
@@ -6283,6 +6363,36 @@ mod tests {
                     Some(radio_timestamp_from_epoch(1788000061, "test timestamp").unwrap())
                 );
             }
+            // A resume can repeat current settings/status notifications. They
+            // are observations, not fresh task activity.
+            for notification in [
+                settings_updated(thread, "gpt-test", Some("high")),
+                json!({"method":"thread/status/changed","params":{
+                    "threadId":thread,"status":{"type":"idle"}
+                }}),
+            ] {
+                assert!(driver.process_unsolicited(notification).unwrap().is_none());
+                assert_eq!(
+                    driver.thread_runtime[&thread_ref].updated_at,
+                    Some(radio_timestamp_from_epoch(1788000061, "test timestamp").unwrap())
+                );
+            }
+            assert!(
+                driver
+                    .process_unsolicited(settings_updated(thread, "gpt-test", Some("medium")))
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                driver.thread_runtime[&thread_ref]
+                    .updated_at
+                    .as_ref()
+                    .unwrap()
+                    .instant()
+                    > radio_timestamp_from_epoch(1788000061, "test timestamp")
+                        .unwrap()
+                        .instant()
+            );
         }
     }
 
@@ -8204,6 +8314,25 @@ mod tests {
     #[test]
     fn different_async_turn_cannot_replace_an_observed_active_turn() {
         assert_different_async_turn_is_rejected(false);
+    }
+
+    #[test]
+    fn unattached_restart_recovery_does_not_replay_an_uncertain_first_command() {
+        let (mut driver, state, _) = driver(Vec::new());
+        assert!(
+            !driver
+                .restore_after_app_server_restart(
+                    None,
+                    0,
+                    Some(&id("command-first-message")),
+                    None,
+                    true,
+                )
+                .unwrap()
+        );
+        assert!(driver.attached_thread.is_none());
+        assert!(driver.active.is_none());
+        assert!(state.lock().unwrap().outbound.is_empty());
     }
 
     #[test]
