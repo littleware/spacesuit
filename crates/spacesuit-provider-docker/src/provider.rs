@@ -4548,9 +4548,9 @@ impl DockerFoundationProvider {
             if network_exists {
                 match self.observe_network(&network.name) {
                     Ok(Some(observed)) => {
-                        let empty_exact_creation = observed.containers.is_empty()
-                            && network.structure_matches(&observed, true);
-                        let exact_radio_remainder = if !empty_exact_creation
+                        let empty_owned_network = observed.containers.is_empty()
+                            && network.structure_matches(&observed, network.restricted.is_some());
+                        let exact_radio_remainder = if !empty_owned_network
                             && network.structure_matches(&observed, false)
                             && PrivateControlIngress::radio_hub_ssh().is_ok_and(|route| {
                                 expected.private_control_ingress.as_ref() == Some(&route)
@@ -4570,17 +4570,17 @@ impl DockerFoundationProvider {
                         } else {
                             false
                         };
-                        if !empty_exact_creation && !exact_radio_remainder {
+                        if !empty_owned_network && !exact_radio_remainder {
                             return Ok(Handled::rejected(
                                 FoundationRejectionCode::DkrOwnershipMismatch,
-                                "partial network does not match this exact creation intent",
+                                "the retained network has incompatible ownership, structure, or members",
                             ));
                         }
                     }
                     Ok(_) | Err(ObservationIssue::Mismatch) => {
                         return Ok(Handled::rejected(
                             FoundationRejectionCode::DkrOwnershipMismatch,
-                            "partial network does not match this exact creation intent",
+                            "the retained network cannot be verified for this workspace",
                         ));
                     }
                     Err(ObservationIssue::Failure(failure)) => return Err(failure),
@@ -4614,7 +4614,10 @@ impl DockerFoundationProvider {
         }
         let resources = match self.observe_expected(
             &expected,
-            !(reused_durable_volume || reused_codex_session_volume),
+            !(reused_durable_volume
+                || reused_codex_session_volume
+                || (network_exists
+                    && expected.network_access == DockerNetworkAccess::Unrestricted)),
         ) {
             Ok(resources) => resources,
             Err(_) => return Err(uncertain()),
@@ -10209,6 +10212,28 @@ impl ExpectedWorkspace {
 
 impl ExpectedNetwork {
     fn structure_matches(&self, observed: &NetworkObservation, exact_creation: bool) -> bool {
+        // An ordinary network belongs to the workspace, not to a particular
+        // launch or replaceable compute template. Strong mode keeps its full
+        // creation and policy contract.
+        let ownership_matches = if !exact_creation && self.restricted.is_none() {
+            [
+                LABEL_OWNER,
+                LABEL_ENVIRONMENT,
+                LABEL_WORKSPACE,
+                LABEL_NONCE,
+                LABEL_TARGET,
+                LABEL_RESOURCE_KIND,
+            ]
+            .iter()
+            .all(|key| {
+                observed
+                    .labels
+                    .get(*key)
+                    .is_some_and(|actual| self.labels.get(*key) == Some(actual))
+            })
+        } else {
+            labels_match(&observed.labels, &self.labels, exact_creation)
+        };
         let policy_matches = match &self.restricted {
             Some(restricted) => observed
                 .labels
@@ -10221,7 +10246,7 @@ impl ExpectedNetwork {
             && observed.driver == "bridge"
             && !observed.internal
             && observed.has_owned_subnet_for(&self.name)
-            && labels_match(&observed.labels, &self.labels, exact_creation)
+            && ownership_matches
             && policy_matches
     }
 }
@@ -12231,6 +12256,25 @@ fn recorded_matches_network(
     else {
         return false;
     };
+    let ownership_matches = if recorded.network_access == DockerNetworkAccess::Unrestricted {
+        [
+            (LABEL_OWNER, recorded.owner_id.as_str()),
+            (LABEL_ENVIRONMENT, recorded.environment_id.as_str()),
+            (LABEL_WORKSPACE, recorded.workspace_id.as_str()),
+            (LABEL_NONCE, recorded.creation_nonce.as_str()),
+            (LABEL_TARGET, target.fingerprint().as_str()),
+            (LABEL_RESOURCE_KIND, "environment-network"),
+        ]
+        .iter()
+        .all(|(key, value)| {
+            observed
+                .labels
+                .get(*key)
+                .is_some_and(|actual| actual == value)
+        })
+    } else {
+        recorded_labels_match(recorded, &observed.labels, target, "environment-network")
+    };
     let policy_matches = match recorded.network_access {
         DockerNetworkAccess::Isolated => observed
             .labels
@@ -12242,7 +12286,7 @@ fn recorded_matches_network(
         || observed.driver != "bridge"
         || observed.internal
         || !observed.has_owned_subnet_for(name)
-        || !recorded_labels_match(recorded, &observed.labels, target, "environment-network")
+        || !ownership_matches
         || !policy_matches
     {
         return false;
@@ -15345,6 +15389,177 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_network_survives_replaceable_compute_intent_and_image_changes() {
+        // TC-CON-NETWORK-CONTROL-001: retained network ownership outlives compute.
+        let (mut recorded, _, _, _, network_output) = recorded_resources();
+        let network: NetworkObservation = serde_json::from_slice(&network_output).unwrap();
+        let mut successor = super::ExpectedNetwork {
+            name: network.name.clone(),
+            restricted: None,
+            labels: network.labels.clone(),
+        };
+        for (key, value) in [
+            (super::LABEL_OPERATION, "successor-operation".to_owned()),
+            (super::LABEL_IDEMPOTENCY, "successor-idempotency".to_owned()),
+            (
+                super::LABEL_INTENT,
+                Digest::of_text("successor-intent").to_string(),
+            ),
+        ] {
+            successor.labels.insert(key.to_owned(), value);
+        }
+        assert!(!successor.structure_matches(&network, true));
+        assert!(successor.structure_matches(&network, false));
+
+        recorded.image = ContainerImage::new(format!("sha256:{}", "d".repeat(64))).unwrap();
+        successor.labels.insert(
+            super::LABEL_IMAGE.to_owned(),
+            recorded.image.as_str().to_owned(),
+        );
+        assert!(!successor.structure_matches(&network, true));
+        assert!(successor.structure_matches(&network, false));
+        assert!(super::recorded_matches_network(
+            &recorded,
+            &network,
+            &target()
+        ));
+
+        recorded.runtime_user = Id::new("another-runtime-user").unwrap();
+        assert!(super::recorded_matches_network(
+            &recorded,
+            &network,
+            &target()
+        ));
+
+        recorded.network_ownership.as_mut().unwrap().receipt_digest =
+            Digest::of_text("different-network-proof");
+        assert!(!super::recorded_matches_network(
+            &recorded,
+            &network,
+            &target()
+        ));
+    }
+
+    #[test]
+    fn retained_ordinary_network_checks_ownership_and_structure_independently_of_compute() {
+        // TC-CON-NETWORK-CONTROL-001: ordinary ownership is independent of compute.
+        let (_, _, _, _, network_output) = recorded_resources();
+        let mut network: NetworkObservation = serde_json::from_slice(&network_output).unwrap();
+        network.labels.insert(
+            super::LABEL_REMOTE_REF.to_owned(),
+            r#"{"kind":"branch","value":"main"}"#.to_owned(),
+        );
+        network
+            .labels
+            .insert(super::LABEL_REMOTE_COMMIT.to_owned(), "a".repeat(40));
+        let expected = super::ExpectedNetwork {
+            name: network.name.clone(),
+            restricted: None,
+            labels: network.labels.clone(),
+        };
+        assert!(expected.structure_matches(&network, false));
+        for key in [
+            super::LABEL_OWNER,
+            super::LABEL_ENVIRONMENT,
+            super::LABEL_WORKSPACE,
+            super::LABEL_NONCE,
+            super::LABEL_TARGET,
+            super::LABEL_RESOURCE_KIND,
+        ] {
+            let original = network
+                .labels
+                .insert(key.to_owned(), "different".to_owned())
+                .unwrap();
+            assert!(
+                !expected.structure_matches(&network, false),
+                "changed {key}"
+            );
+            network.labels.remove(key);
+            assert!(
+                !expected.structure_matches(&network, false),
+                "missing {key}"
+            );
+            network.labels.insert(key.to_owned(), original);
+        }
+        for key in [
+            super::LABEL_OPERATION,
+            super::LABEL_IDEMPOTENCY,
+            super::LABEL_IMAGE,
+            super::LABEL_INTENT,
+            super::LABEL_PLAN,
+            super::LABEL_RUNTIME_USER,
+            super::LABEL_ENGINE_AUTHORITY,
+            super::LABEL_PRIVATE_ENGINE_PLAN,
+            super::LABEL_RUNTIME_SECURITY,
+            super::LABEL_GPUS,
+            super::LABEL_REMOTE_REF,
+            super::LABEL_REMOTE_COMMIT,
+        ] {
+            let original = network
+                .labels
+                .insert(key.to_owned(), "different".to_owned())
+                .unwrap();
+            assert!(
+                expected.structure_matches(&network, false),
+                "historical {key}"
+            );
+            network.labels.remove(key);
+            assert!(expected.structure_matches(&network, false), "unused {key}");
+            network.labels.insert(key.to_owned(), original);
+        }
+        network.labels.insert(
+            super::LABEL_NETWORK_POLICY.to_owned(),
+            Digest::of_text("restricted").to_string(),
+        );
+        assert!(!expected.structure_matches(&network, false));
+        network.labels.remove(super::LABEL_NETWORK_POLICY);
+        network.internal = true;
+        assert!(!expected.structure_matches(&network, false));
+        network.internal = false;
+        network.ipam.config[0].subnet = "192.0.2.0/28".to_owned();
+        assert!(!expected.structure_matches(&network, false));
+    }
+
+    #[test]
+    fn restricted_network_reuse_keeps_exact_compute_intent_and_policy_binding() {
+        // TC-CON-NETWORK-CONTROL-001: ordinary reuse cannot relax strong mode.
+        let (_, _, _, _, network_output) = recorded_resources();
+        let mut network: NetworkObservation = serde_json::from_slice(&network_output).unwrap();
+        let policy = Digest::of_text("restricted-policy");
+        network
+            .labels
+            .insert(super::LABEL_NETWORK_POLICY.to_owned(), policy.to_string());
+        let expected = super::ExpectedNetwork {
+            name: network.name.clone(),
+            restricted: Some(super::ExpectedRestrictedNetwork {
+                policy_digest: policy,
+                supervisor_identity_digest: Digest::of_text("supervisor"),
+                publications: vec![super::RequestedPublication::codex_desktop_ssh().unwrap()],
+            }),
+            labels: network.labels.clone(),
+        };
+        assert!(expected.structure_matches(&network, true));
+        for (key, value) in [
+            (super::LABEL_IMAGE, format!("sha256:{}", "d".repeat(64))),
+            (
+                super::LABEL_INTENT,
+                Digest::of_text("different-intent").to_string(),
+            ),
+            (
+                super::LABEL_NETWORK_POLICY,
+                Digest::of_text("different-policy").to_string(),
+            ),
+        ] {
+            let original = network.labels.insert(key.to_owned(), value).unwrap();
+            assert!(
+                !expected.structure_matches(&network, false),
+                "changed {key}"
+            );
+            network.labels.insert(key.to_owned(), original);
+        }
+    }
+
+    #[test]
     fn partial_network_recovery_accepts_only_the_exact_radio_hub_attachment() {
         let (resources, _, _, _, network_output) = recorded_resources();
         let mut network: NetworkObservation = serde_json::from_slice(&network_output).unwrap();
@@ -15356,6 +15571,10 @@ mod tests {
         successor_labels.insert(
             super::LABEL_IDEMPOTENCY.to_owned(),
             "successor-idempotency".to_owned(),
+        );
+        successor_labels.insert(
+            super::LABEL_INTENT.to_owned(),
+            Digest::of_text("successor-intent").to_string(),
         );
         let successor = super::ExpectedNetwork {
             name: network.name.clone(),
@@ -17997,18 +18216,20 @@ mod tests {
             }),
         );
 
-        // The runner deliberately cannot create the successor container. The
-        // call still proves the old healthy compute is stopped and removed
-        // only after its exact recorded ownership and durable volumes match.
-        let response = provider
+        // The runner deliberately refuses successor setup after removal. The
+        // resulting uncertain failure proves the old healthy compute was
+        // stopped and removed only after its ownership and durable volumes
+        // matched, and that the retained network allowed recreation to begin.
+        let failure = provider
             .invoke(ProviderRequest {
                 operation_id: Id::new("operation-restart-2").unwrap(),
                 idempotency_key: Id::new("idempotency-restart-2").unwrap(),
                 intent_digest: Digest::of_text("restart-2"),
                 payload: DockerFoundationRequest::EnsureWorkspace(request),
             })
-            .unwrap();
-        assert_ne!(response.status, ProviderStatus::Succeeded);
+            .err()
+            .expect("the test runner refuses successor setup");
+        assert!(failure.may_have_mutated);
         let calls = calls.lock().unwrap();
         assert!(
             calls

@@ -1,5 +1,15 @@
 # Network control
 
+Network control is off by default. Bare `spacesuit launch` starts an ordinary
+container with the selected runtime's normal networking. If the primary
+container was removed, launch recreates it using the project's retained
+workspace, Codex history, and owned network. Historical launch or container
+template metadata on that network does not block startup. Spacesuit checks
+workspace ownership and network usability before reuse, including any RadioHub
+attachment.
+
+The enforcement behavior below applies when strong network control is enabled.
+
 Spacesuit compiles network authority as one closed program: selected DNS
 servers, default-deny egress routes, and explicit ingress publications. A
 configuration is not merely a list of intentions. Spacesuit reports a denial
