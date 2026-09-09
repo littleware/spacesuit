@@ -18,6 +18,10 @@ equal version strings are neither required nor sufficient. Upstream
 initialization and the required Spacesuit operation set determine whether the
 combination is compatible.
 
+Connection preserves the native configuration home and platform bootstrap
+environment. The first executable on PATH is inspected with a bounded version
+probe; a failed probe is reported separately from an absent executable.
+
 Ordinary launch performs no Codex release lookup, runtime
 installation, native-client download, native-client hashing, or second
 native-client cache. Environment Codex updates arrive only through a verified
@@ -71,6 +75,19 @@ sessions, approvals, questions, attachments, slash commands, status lines,
 MCP, skills, hooks, Git, search, and subagents to the extent the accepted exact
 client/runtime combination exposes them through its supported Remote and
 app-server surfaces.
+
+The native CLI can otherwise wait for host-configured MCP servers that are
+absent from the environment. Before connecting, Spacesuit uses a bounded
+`codex -c features.plugins=false mcp list --json` inspection to identify those
+configuration entries. Plugin contributions are excluded only from this
+inspection because they do not belong to the native TUI's configured startup
+expectations. An invocation-only override disables the host expectations;
+saved settings and the environment's MCP servers stay unchanged. Upstream
+[Remote configuration handling](https://github.com/openai/codex/blob/rust-v0.153.4/codex-rs/tui/src/app_server_session.rs#L1704-L1773)
+does not forward these MCP overrides to thread start, resume, or fork.
+Inspection has a ten-second deadline and a one-MiB aggregate output limit;
+only enabled names are used, captured buffers are cleared, and failure blocks
+connection without displaying configuration contents.
 
 Clipboard images, dragged files, and path attachments use the official native
 client behavior. When the client transfers attachment bytes through the
