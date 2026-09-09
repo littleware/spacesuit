@@ -222,6 +222,14 @@ impl RemoteLifecycleReconciliation {
         &self,
         active: &mut runtime::ActiveDockerEnvironment,
     ) -> Result<(), CommandError> {
+        self.prepare_local_app_server_start_at_generation(active, active.environment_generation())
+    }
+
+    fn prepare_local_app_server_start_at_generation(
+        &self,
+        active: &mut runtime::ActiveDockerEnvironment,
+        registered_environment_generation: u64,
+    ) -> Result<(), CommandError> {
         with_hub_lifecycle_reconciliation(|system, transport| {
             let environment_id = RadioId::new(active.resources.environment_id.as_str().to_owned())?;
             let current = existing_environment_route_via(system, transport, &environment_id)?;
@@ -233,7 +241,7 @@ impl RemoteLifecycleReconciliation {
                 system,
                 &active.resources.owner_id,
                 &active.resources.environment_id,
-                active.environment_generation(),
+                registered_environment_generation,
                 active.runtime_controller_registration(),
             )?;
             active.complete_runtime_controller_unregistration()
@@ -407,11 +415,11 @@ pub(crate) fn private_control_ingress_with(
     Ok(Some(PrivateControlIngress::radio_hub_ssh()?))
 }
 
-/// Reconcile the native launcher's local generation after one retained remote
-/// restart. Observation adds no lifecycle authority and is accepted only from
-/// the exact locally enabled Controller registration. The existing Hub
-/// credential remains bound to that retained environment independently of
-/// current Controller health.
+/// Retire exact older registration after native compute replacement, or
+/// reconcile the native generation after a retained remote restart. Observation
+/// adds no lifecycle authority and is accepted only from the exact locally
+/// enabled Controller registration. The existing Hub credential remains bound
+/// to that retained environment independently of current Controller health.
 pub(crate) fn reconcile_remote_lifecycle(
     project_id: &str,
     active: &mut runtime::ActiveDockerEnvironment,
@@ -419,7 +427,27 @@ pub(crate) fn reconcile_remote_lifecycle(
     let system = radio_system()?;
     let project_id = RadioId::new(project_id.to_owned())?;
     let environment_id = RadioId::new(active.resources.environment_id.as_str().to_owned())?;
-    let route = existing_environment_route(&system, &environment_id)?;
+    let mut reconciliation = RemoteLifecycleReconciliation {
+        retained_route: existing_environment_route(&system, &environment_id)?,
+        ..RemoteLifecycleReconciliation::default()
+    };
+    let mut expectation = RetainedRadioRouteExpectation {
+        project_id,
+        environment_id,
+        maximum_environment_generation: active.environment_generation(),
+        maximum_process_generation: active.app_server_process_generation(),
+        container_host: RadioId::new(active.resources.container_name.clone())?,
+    };
+    if let Some(registered_generation) = active
+        .runtime_controller_registration()
+        .superseded_environment_generation(active.environment_generation())
+    {
+        // Validate the retained route's identity before quiescing it or retiring
+        // Controller authority for the replaced compute.
+        retained_radio_credential(&expectation, reconciliation.retained_route.as_ref())?;
+        reconciliation
+            .prepare_local_app_server_start_at_generation(active, registered_generation)?;
+    }
 
     let observation =
         reconcile_registered_controller(active.runtime_controller_registration(), || {
@@ -451,21 +479,13 @@ pub(crate) fn reconcile_remote_lifecycle(
         None => None,
     };
 
-    let container_host = RadioId::new(active.resources.container_name.clone())?;
-    let expectation = RetainedRadioRouteExpectation {
-        project_id,
-        environment_id,
-        maximum_environment_generation: active.environment_generation(),
-        maximum_process_generation: observed_process_generation
-            .or(active.app_server_process_generation()),
-        container_host,
-    };
-    let retained_credential_ref = retained_radio_credential(&expectation, route.as_ref())?;
-    Ok(RemoteLifecycleReconciliation {
-        app_server_process_generation: observed_process_generation,
-        retained_credential_ref,
-        retained_route: route,
-    })
+    expectation.maximum_environment_generation = active.environment_generation();
+    expectation.maximum_process_generation =
+        observed_process_generation.or(active.app_server_process_generation());
+    reconciliation.app_server_process_generation = observed_process_generation;
+    reconciliation.retained_credential_ref =
+        retained_radio_credential(&expectation, reconciliation.retained_route.as_ref())?;
+    Ok(reconciliation)
 }
 
 fn retained_radio_credential(
@@ -2997,6 +3017,27 @@ mod tests {
         })
         .unwrap();
         assert_eq!(attempts.get(), 2);
+    }
+
+    // TC-CON-HOST-CONTROL-002: quiescence cannot act on a crossed or newer route.
+    #[test]
+    fn recreated_compute_requires_a_prior_exact_route_before_retirement() {
+        let (route, _) = retained_route_fixture();
+        let mut expectation = retained_route_expectation();
+        expectation.maximum_process_generation = None;
+        assert_eq!(
+            retained_radio_credential(&expectation, Some(&route)).unwrap(),
+            None
+        );
+        assert_eq!(retained_radio_credential(&expectation, None).unwrap(), None);
+
+        let mut crossed = route.clone();
+        crossed.project_id = RadioId::new("other-project").unwrap();
+        assert!(retained_radio_credential(&expectation, Some(&crossed)).is_err());
+
+        let mut current = route;
+        current.environment_generation = expectation.maximum_environment_generation;
+        assert!(retained_radio_credential(&expectation, Some(&current)).is_err());
     }
 
     #[test]
