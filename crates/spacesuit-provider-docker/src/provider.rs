@@ -4327,7 +4327,10 @@ impl DockerFoundationProvider {
 
         let Some(mut container_exists) = self.select_environment_container_name(
             &mut expected,
-            request.prior_replaceable_compute_ownership.as_ref(),
+            networked
+                .and_then(|request| request.retained_resources.as_ref())
+                .map(|resources| &resources.container_ownership)
+                .or(request.prior_replaceable_compute_ownership.as_ref()),
         )?
         else {
             return Ok(Handled::rejected(
@@ -4335,6 +4338,18 @@ impl DockerFoundationProvider {
                 "no collision-free Docker container name is available for this environment",
             ));
         };
+        if let Some(recorded) = networked.and_then(|request| request.retained_resources.as_ref()) {
+            match self.bind_retained_network(&mut expected, recorded) {
+                Ok(()) => {}
+                Err(ObservationIssue::Mismatch) => {
+                    return Ok(Handled::rejected(
+                        FoundationRejectionCode::DkrOwnershipMismatch,
+                        "the retained restricted environment does not match its current immutable contract",
+                    ));
+                }
+                Err(ObservationIssue::Failure(failure)) => return Err(failure),
+            }
+        }
         let volume_exists = self.volume_exists(&expected.volume_name)?;
         let codex_session_volume_exists =
             self.volume_exists(&expected.codex_session_volume_name)?;
@@ -4659,6 +4674,18 @@ impl DockerFoundationProvider {
                 ));
             }
             expected.container_name = prior.resource_id.to_string();
+        }
+        if let Some(recorded) = &request.retained_resources {
+            match self.bind_retained_network(&mut expected, recorded) {
+                Ok(()) => {}
+                Err(ObservationIssue::Mismatch) => {
+                    return Ok(Handled::rejected(
+                        FoundationRejectionCode::DkrOwnershipMismatch,
+                        "the retained restricted environment does not match its current immutable contract",
+                    ));
+                }
+                Err(ObservationIssue::Failure(failure)) => return Err(failure),
+            }
         }
         self.close_network_admission(&expected.container_name);
         let ensured = self.ensure_workspace_mode(
@@ -8472,6 +8499,74 @@ impl DockerFoundationProvider {
         self.successful_docker(arguments, true).map(|_| ())
     }
 
+    fn bind_retained_network(
+        &mut self,
+        expected: &mut ExpectedWorkspace,
+        recorded: &DockerResourceSet,
+    ) -> Result<(), ObservationIssue> {
+        if recorded.compute_instance_id.is_none()
+            || recorded.owner_id != expected.owner_id
+            || recorded.environment_id != expected.environment_id
+            || recorded.environment_instance_id != expected.environment_instance_id
+            || !environment_container_name_matches(
+                &expected.owner_id,
+                &expected.environment_instance_id,
+                &recorded.container_name,
+            )
+        {
+            return Err(ObservationIssue::Mismatch);
+        }
+        // The retained proof covers the complete resource graph, including
+        // the immutable primary identity and every ownership receipt.
+        let retained = self.observe_recorded(recorded)?;
+        if retained.running
+            || retained
+                .private_engine
+                .as_ref()
+                .is_some_and(|engine| engine.running)
+        {
+            return Err(ObservationIssue::Mismatch);
+        }
+        let network = expected
+            .network
+            .as_mut()
+            .ok_or(ObservationIssue::Mismatch)?;
+        if recorded.network_name.as_ref() != Some(&network.name) {
+            return Err(ObservationIssue::Mismatch);
+        }
+        let observed = self
+            .observe_network(&network.name)?
+            .ok_or(ObservationIssue::Mismatch)?;
+        let creation_digest = observed
+            .labels
+            .get(LABEL_NETWORK_POLICY)
+            .and_then(|value| Digest::try_from(value.clone()).ok())
+            .ok_or(ObservationIssue::Mismatch)?;
+        network
+            .restricted
+            .as_mut()
+            .ok_or(ObservationIssue::Mismatch)?
+            .policy_digest = creation_digest.clone();
+        network
+            .labels
+            .insert(LABEL_NETWORK_POLICY.to_owned(), creation_digest.to_string());
+        expected.container_name.clone_from(&recorded.container_name);
+        // Only the recorded network creation binding is retained. All current
+        // immutable intent and graph checks still apply before any start.
+        let current = self.observe_expected(expected, false)?;
+        if current.running
+            || current
+                .private_engine
+                .as_ref()
+                .is_some_and(|engine| engine.running)
+            || current.compute_instance_id != recorded.compute_instance_id
+            || current.network_ownership != recorded.network_ownership
+        {
+            return Err(ObservationIssue::Mismatch);
+        }
+        Ok(())
+    }
+
     fn observe_expected(
         &mut self,
         expected: &ExpectedWorkspace,
@@ -8932,15 +9027,38 @@ fn network_installer_receipt_id(
 }
 
 fn network_resource_policy_digest(policy: &NetworkPolicyPlan) -> Result<Digest, ProviderFailure> {
-    // Private Hub ingress is live attachment state. Everything represented by
-    // the owned network itself remains immutable, while Radio can be enabled
-    // or disabled by atomically replacing only the in-namespace program.
+    // Backend/report provenance and the derived plan/policy/rule identities
+    // change on every launch. They bind fresh admission, not resource intent.
+    // Private Hub ingress remains live attachment state.
+    let input = &policy.input;
+    let rules: Vec<_> = policy
+        .rules
+        .iter()
+        .map(|rule| {
+            json!({
+                "originIds": &rule.origin_ids,
+                "action": rule.action,
+                "routeId": &rule.route_id,
+            })
+        })
+        .collect();
     Digest::of_json(&json!({
-        "policyId": &policy.policy_id,
-        "input": &policy.input,
+        "input": {
+            "defaultEgress": input.default_egress,
+            "routes": &input.routes,
+            "dnsMode": input.dns_mode,
+            "dnsServers": &input.dns_servers,
+            "requestedPublications": &input.requested_publications,
+            "governedOrigins": &input.governed_origins,
+            "codexEgress": &input.codex_egress,
+            "containmentEligibility": {
+                "disposition": input.containment_eligibility.disposition,
+                "disqualifyingGrants": &input.containment_eligibility.disqualifying_grants,
+            },
+        },
         "provider": policy.provider,
         "tlsHandling": policy.tls_handling,
-        "rules": &policy.rules,
+        "rules": rules,
         "interfaceInventoryDigest": &policy.interface_inventory_digest,
         "topology": &policy.topology,
         "admissionGate": policy.admission_gate,
@@ -14797,6 +14915,277 @@ mod tests {
             container_output,
             network_output,
         )
+    }
+
+    fn restart_policy() -> spacesuit_core::network_control::NetworkPolicyPlan {
+        use spacesuit_core::network_control::*;
+        let origin = NetworkId::new("primary-runtime").unwrap();
+        NetworkPolicyPlan {
+            policy_id: NetworkId::new("launch-policy-1").unwrap(),
+            input: EffectiveNetworkInput {
+                plan_fingerprint: Digest::of_text("accepted-plan"),
+                default_egress: DefaultEgress::Deny,
+                routes: Vec::new(),
+                dns_mode: DnsMode::HostPolicyResolverOnly,
+                dns_servers: Vec::new(),
+                requested_publications: vec![RequestedPublication::codex_desktop_ssh().unwrap()],
+                governed_origins: vec![GovernedOrigin {
+                    origin_id: origin.clone(),
+                    class: OriginClass::PrimaryRuntime,
+                    provider: NetworkProvider::Docker,
+                    ownership_id: NetworkId::new("owner-1").unwrap(),
+                    control_handle: NetworkId::new("primary-container").unwrap(),
+                }],
+                codex_egress: CodexEgressRequirement::active(vec![ManagedCodexRoute::new(
+                    NetworkId::new("codex-model").unwrap(),
+                    ManagedRoutePurpose::CodexModel,
+                    DnsName::new("api.openai.com").unwrap(),
+                )])
+                .unwrap(),
+                containment_eligibility: ContainmentEligibility::new(
+                    Digest::of_text("authority-report-1"),
+                    std::iter::empty(),
+                ),
+            },
+            provider: NetworkProvider::Docker,
+            tls_handling: TlsHandling::EndToEndPassThrough,
+            rules: vec![EnforcementRule {
+                rule_id: NetworkId::new("launch-deny-1").unwrap(),
+                origin_ids: vec![origin],
+                action: EnforcementAction::DenyDefault,
+                route_id: None,
+            }],
+            private_control_ingress: Vec::new(),
+            probe_plan: vec![NetworkId::new("launch-probe-1").unwrap()],
+            interface_inventory_digest: crate::local_interface_inventory_digest(),
+            topology: LocalSingleContainerTopology::new(
+                Digest::of_text("selected-image"),
+                RemoteAppServerTransport::Disabled,
+            ),
+            admission_gate: AdmissionGatePlan::default(),
+            enforcement_placement:
+                EnforcementPlacement::PrimaryNetworkNamespaceKernelWorkloadInaccessible,
+            unmatched_traffic_disposition:
+                UnmatchedTrafficDisposition::DenyBothDirectionsAllIpProtocols,
+            origin_identity_binding: OriginIdentityBinding::ProviderObservedAntiSpoof,
+            data_plane_failure_mode: DataPlaneFailureMode::DenyOrNoConnectivity,
+        }
+    }
+
+    #[test]
+    fn retained_network_identity_is_stable_across_fresh_launch_provenance() {
+        use spacesuit_core::network_control::NetworkId;
+        let first = restart_policy();
+        first.validate().unwrap();
+        let mut next = first.clone();
+        next.input.containment_eligibility.authority_report_digest =
+            Digest::of_text("authority-report-2");
+        next.input.plan_fingerprint = Digest::of_text("fresh-backend-observations-plan");
+        next.policy_id = NetworkId::new("launch-policy-2").unwrap();
+        next.rules[0].rule_id = NetworkId::new("launch-deny-2").unwrap();
+        next.probe_plan[0] = NetworkId::new("launch-probe-2").unwrap();
+        next.validate().unwrap();
+        assert_ne!(
+            Digest::of_json(&json!(first)).unwrap(),
+            Digest::of_json(&json!(next)).unwrap()
+        );
+        assert_eq!(
+            super::network_resource_policy_digest(&first).unwrap(),
+            super::network_resource_policy_digest(&next).unwrap()
+        );
+    }
+
+    #[test]
+    fn retained_network_identity_distinguishes_effective_intent_changes() {
+        use spacesuit_core::network_control::*;
+        let baseline = restart_policy();
+        let changes: [fn(&mut NetworkPolicyPlan); 9] = [
+            |policy| {
+                policy.input.containment_eligibility = ContainmentEligibility::new(
+                    policy
+                        .input
+                        .containment_eligibility
+                        .authority_report_digest
+                        .clone(),
+                    [ContainmentDisqualifyingGrant::RawHostEngineEndpoint],
+                )
+            },
+            |policy| policy.input.default_egress = DefaultEgress::Allow,
+            |policy| {
+                policy.input.dns_servers.push(IpAddress::Ipv4 {
+                    address: "1.1.1.1".parse().unwrap(),
+                })
+            },
+            |policy| policy.input.requested_publications[0].environment_port = 3333,
+            |policy| {
+                policy.input.governed_origins[0].ownership_id =
+                    NetworkId::new("other-owner").unwrap()
+            },
+            |policy| {
+                policy.input.codex_egress =
+                    CodexEgressRequirement::active(vec![ManagedCodexRoute::new(
+                        NetworkId::new("codex-model").unwrap(),
+                        ManagedRoutePurpose::CodexModel,
+                        DnsName::new("chatgpt.com").unwrap(),
+                    )])
+                    .unwrap()
+            },
+            |policy| policy.topology.installer.image_digest = Digest::of_text("different-image"),
+            |policy| policy.rules[0].action = EnforcementAction::AllowRoute,
+            |policy| {
+                policy
+                    .input
+                    .routes
+                    .push(NetworkRoute::Transport(TransportRoute {
+                        route_id: NetworkId::new("user-grant").unwrap(),
+                        destination: Destination::DnsName {
+                            value: DnsName::new("example.com").unwrap(),
+                        },
+                        protocols: vec![TransportProtocol::Tcp],
+                        ports: vec![443],
+                        routing_mode: RoutingMode::HostPolicyGateway,
+                    }))
+            },
+        ];
+        let expected = super::network_resource_policy_digest(&baseline).unwrap();
+        for (index, change) in changes.into_iter().enumerate() {
+            let mut changed = baseline.clone();
+            change(&mut changed);
+            assert_ne!(
+                expected,
+                super::network_resource_policy_digest(&changed).unwrap(),
+                "intent change {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn retained_network_reuse_requires_exact_stopped_owned_resources_and_current_intent() {
+        let plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1", "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable", "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        for case in [
+            "exact",
+            "running",
+            "owner",
+            "instance",
+            "replacement",
+            "unknown-compute",
+            "intent",
+            "image",
+            "network-proof",
+            "network-peer",
+            "privileged",
+        ] {
+            let request = ensure_request(PreparedWorkspace::Local(plan.clone()));
+            let mut expected = ExpectedWorkspace::new(
+                &target(),
+                &metadata(),
+                &request,
+                Id::new(plan.workspace_id()).unwrap(),
+                super::digest_json(&plan).unwrap(),
+            )
+            .unwrap();
+            let (
+                mut recorded,
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                network_output,
+            ) = stopped_recorded_resources();
+            let mut container: serde_json::Value =
+                serde_json::from_slice(&container_output).unwrap();
+            let mut network: serde_json::Value = serde_json::from_slice(&network_output).unwrap();
+            recorded.network_access = crate::DockerNetworkAccess::Isolated;
+            let creation_policy = Digest::of_text("creation-policy-with-earlier-provenance");
+            network["Labels"][super::LABEL_NETWORK_POLICY] = json!(creation_policy);
+            let labels = serde_json::from_value(network["Labels"].clone()).unwrap();
+            recorded.network_ownership = Some(super::ownership_proof(
+                &super::provider_id(&target()).unwrap(),
+                recorded.network_name.as_deref().unwrap(),
+                &labels,
+            ));
+            container["Config"]["User"] = json!("0");
+            container["Config"]["Entrypoint"] = json!(["/usr/bin/tini", "--"]);
+            container["Config"]["Cmd"] = json!([super::ADMISSION_SUPERVISOR_PATH]);
+            container["Config"]["Env"] = json!(["PATH=/usr/bin:/bin"]);
+            container["Config"]["OpenStdin"] = json!(true);
+            container["Config"]["StdinOnce"] = json!(true);
+            container["HostConfig"]["Dns"] = json!([super::POLICY_RESOLVER_ADDRESS]);
+            container["HostConfig"]["DnsOptions"] = json!(["attempts:1", "timeout:1"]);
+            container["HostConfig"]["ExtraHosts"] =
+                json!([format!("{}:host-gateway", super::HOST_GATEWAY_NAME)]);
+            let current_policy = Digest::of_text("current-policy");
+            let expected_network = expected.network.as_mut().unwrap();
+            expected_network.labels.insert(
+                super::LABEL_NETWORK_POLICY.to_owned(),
+                current_policy.to_string(),
+            );
+            expected_network.restricted = Some(super::ExpectedRestrictedNetwork {
+                policy_digest: current_policy,
+                supervisor_identity_digest: expected.image.admission_supervisor_identity(),
+                publications: vec![
+                    spacesuit_core::network_control::RequestedPublication::codex_desktop_ssh()
+                        .unwrap(),
+                ],
+            });
+            match case {
+                "running" => container["State"]["Running"] = json!(true),
+                "owner" => recorded.owner_id = Id::new("other-owner").unwrap(),
+                "instance" => {
+                    recorded.environment_instance_id = EnvironmentInstanceId::new("other").unwrap()
+                }
+                "replacement" => container["Id"] = json!("replacement-container"),
+                "unknown-compute" => recorded.compute_instance_id = None,
+                "intent" => {
+                    expected.container_labels.insert(
+                        super::LABEL_INTENT.to_owned(),
+                        Digest::of_text("changed-intent").to_string(),
+                    );
+                }
+                "image" => {
+                    expected.image =
+                        ContainerImage::new(format!("sha256:{}", "b".repeat(64))).unwrap()
+                }
+                "network-proof" => {
+                    network["Labels"][super::LABEL_NETWORK_POLICY] =
+                        json!(Digest::of_text("unrecorded-policy"));
+                }
+                "network-peer" => {
+                    network["Containers"]["peer-id"] = json!({"Name":"peer", "EndpointID":"peer-endpoint", "IPv4Address":"198.18.0.3/28", "IPv6Address":""})
+                }
+                "privileged" => container["HostConfig"]["Privileged"] = json!(true),
+                "exact" => {}
+                _ => unreachable!(),
+            }
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(SshRestorePreflightRunner {
+                    calls: Arc::clone(&calls),
+                    volume_output,
+                    codex_session_volume_output,
+                    container_output: serde_json::to_vec(&container).unwrap(),
+                    network_output: serde_json::to_vec(&network).unwrap(),
+                    retained_host_public_key: None,
+                }),
+            );
+            let result = provider.bind_retained_network(&mut expected, &recorded);
+            assert_eq!(result.is_ok(), case == "exact", "retained case {case}");
+            assert!(calls.lock().unwrap().iter().all(|call| {
+                call.iter()
+                    .any(|argument| matches!(argument.as_str(), "inspect" | "ls"))
+            }));
+            if case == "exact" {
+                assert_eq!(
+                    expected.network.unwrap().restricted.unwrap().policy_digest,
+                    creation_policy
+                );
+            }
+        }
     }
 
     fn stopped_recorded_resources() -> (super::DockerResourceSet, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)

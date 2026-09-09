@@ -923,6 +923,9 @@ pub struct EnsureNetworkedWorkspaceRequest {
     pub plans: CompiledNetworkControlPlans,
     pub services: HostPolicyServiceBinding,
     pub admission: NetworkAdmissionEvidence,
+    /// Prior operation resources, bound by the caller to the same target,
+    /// configuration and environment generation after fresh plan validation.
+    pub retained_resources: Option<DockerResourceSet>,
 }
 
 fn supported_private_control_ingress(route: &PrivateControlIngress) -> bool {
@@ -963,6 +966,7 @@ impl EnsureNetworkedWorkspaceRequest {
             plans,
             services,
             admission,
+            retained_resources: None,
         })
     }
 }

@@ -758,6 +758,20 @@ impl DockerOperationRecord {
         &self.plan_fingerprint
     }
 
+    fn retained_network_resources(
+        &self,
+        target: &DockerTarget,
+        configuration_digest: &Digest,
+        environment_instance: &EnvironmentInstanceId,
+    ) -> Option<&DockerResourceSet> {
+        // Current compilation validates fresh backend evidence. Its full plan
+        // fingerprint changes with observation times, even for identical intent.
+        (self.target == *target
+            && self.configuration_digest == *configuration_digest
+            && self.environment_instance_id == *environment_instance)
+            .then_some(&self.resources)
+    }
+
     pub(crate) fn authentication_source_version(
         &self,
     ) -> Result<Option<SourceVersion>, ProjectionError> {
@@ -2947,7 +2961,7 @@ fn activate_for_project_with_configuration(
                 "routes": plans.policy.input.codex_egress.routes(),
                 "observedAt": observed_at,
             }))?;
-            let request = EnsureNetworkedWorkspaceRequest::new(
+            let mut request = EnsureNetworkedWorkspaceRequest::new(
                 ensure,
                 plans,
                 services.binding().clone(),
@@ -2961,6 +2975,15 @@ fn activate_for_project_with_configuration(
                     observed_at,
                 },
             )?;
+            request.retained_resources = prior_operation_record.as_ref().and_then(|record| {
+                record
+                    .retained_network_resources(
+                        &target,
+                        configuration.configuration_digest(),
+                        environment.instance_id(),
+                    )
+                    .cloned()
+            });
             let response = invoke_foundation(
                 &mut provider,
                 &mut journal,
@@ -5967,6 +5990,50 @@ container: {engine: {host: deny}}
         .unwrap_err();
 
         assert_eq!(error.code.as_str(), "OPS_PROVIDER_CONTRACT_MISMATCH");
+    }
+
+    #[test]
+    fn retained_network_resources_require_the_same_accepted_launch_binding() {
+        let (root, store, _state, record) = registered_native_environment_fixture();
+        assert!(
+            record
+                .retained_network_resources(
+                    &record.target,
+                    &record.configuration_digest,
+                    &record.environment_instance_id
+                )
+                .is_some()
+        );
+        let different_target =
+            DockerTarget::new(DockerProduct::DockerDesktop, "other-context").unwrap();
+        let different_digest = Digest::of_text("different-intent");
+        let different_instance =
+            spacesuit_core::environment::EnvironmentInstanceId::new("other-session").unwrap();
+        for (target, configuration, instance) in [
+            (
+                &different_target,
+                &record.configuration_digest,
+                &record.environment_instance_id,
+            ),
+            (
+                &record.target,
+                &different_digest,
+                &record.environment_instance_id,
+            ),
+            (
+                &record.target,
+                &record.configuration_digest,
+                &different_instance,
+            ),
+        ] {
+            assert!(
+                record
+                    .retained_network_resources(target, configuration, instance)
+                    .is_none()
+            );
+        }
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     fn terminal(operation_id: &str, disposition: TerminalDisposition) -> JournalEvent {
