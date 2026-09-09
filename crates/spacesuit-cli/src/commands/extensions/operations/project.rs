@@ -20,7 +20,9 @@ use spacesuit_core::{
     },
     runtime_control::DeleteClaim,
 };
-use spacesuit_provider_docker::{DockerFoundationProvider, DockerFoundationRequest};
+use spacesuit_provider_docker::{
+    DockerFoundationProvider, DockerFoundationRequest, DockerResourceSet,
+};
 
 use crate::commands::{
     CommandError,
@@ -577,26 +579,63 @@ impl AuthRefreshCommand {
                 &prepared,
                 record.environment_instance_id(),
             )?;
-            let state_digest = Digest::of_json(&json!(state))?;
-            let source_version = snapshot.source_version().as_str().to_owned();
-            drop(snapshot);
-            drop(environment_set);
-            controller.refresh_authentication(state_digest, source_version)?
+            let mut provider = controller.provider()?;
+            if let Some(report) =
+                unchanged_authentication_report(&mut provider, controller.resources(), &snapshot)?
+            {
+                report
+            } else {
+                let state_digest = Digest::of_json(&json!(state))?;
+                let source_version = snapshot.source_version().as_str().to_owned();
+                drop(snapshot);
+                drop(environment_set);
+                controller.refresh_authentication(state_digest, source_version)?
+            }
         } else {
             let mut active = crate::commands::runtime::reopen_ready_environment(store, state)?;
             active.authentication_refresh_source(&configuration, None)?;
-            let (materialization, clients) =
-                refresh_active_authentication(&mut active, &configuration, snapshot)?;
-            authentication_refresh_report(&active, materialization, &clients)
+            if let Some(report) =
+                unchanged_authentication_report(&mut active.provider, &active.resources, &snapshot)?
+            {
+                report
+            } else {
+                let (materialization, clients) =
+                    refresh_active_authentication(&mut active, &configuration, snapshot)?;
+                authentication_refresh_report(&active, materialization, &clients)
+            }
         };
         match self.format {
             OperationFormat::Json => print_json(&report),
+            OperationFormat::Human
+                if report.get("unchanged").and_then(serde_json::Value::as_bool) == Some(true) =>
+            {
+                println!("authentication unchanged; Codex and connected clients were left running")
+            }
             OperationFormat::Human => println!(
                 "authentication refreshed and Codex restarted; reconnect any open Codex clients"
             ),
         }
         Ok(())
     }
+}
+
+fn unchanged_authentication_report(
+    provider: &mut DockerFoundationProvider,
+    resources: &DockerResourceSet,
+    snapshot: &AuthenticationSnapshot,
+) -> Result<Option<serde_json::Value>, CommandError> {
+    Ok(provider
+        .codex_authentication_matches(resources, snapshot)
+        .map_err(provider_failure)?
+        .then(|| {
+            json!({
+                "schema": "spacesuit.auth-refresh/v1",
+                "projectId": resources.owner_id,
+                "environmentId": resources.environment_id,
+                "unchanged": true,
+                "codexRestarted": false,
+            })
+        }))
 }
 
 pub(crate) fn capture_refresh_authentication(

@@ -458,6 +458,42 @@ test "$(stat -c %a -- "$staging")" = "$mode"
 mv --force --no-target-directory -- "$staging" "$target"
 trap - EXIT HUP INT TERM
 "#;
+const AUTHENTICATION_COMPARE_SCRIPT: &str = r#"set -eu
+target=$1
+shift
+for ancestor do
+    test ! -L "$ancestor"
+    if ! test -e "$ancestor"; then
+        cat > /dev/null
+        printf 'different\n'
+        exit 0
+    fi
+    test -d "$ancestor"
+done
+test ! -L "$target"
+if ! test -e "$target"; then
+    cat > /dev/null
+    printf 'different\n'
+    exit 0
+fi
+test -f "$target"
+test "$(stat -c %u:%a -- "$target")" = "$(id -u):600"
+before=$(stat -c '%d:%i:%s:%y:%z:%f:%u:%g' -- "$target")
+result=0
+cmp -s -- "$target" - || result=$?
+cat > /dev/null
+test "$result" -le 1
+test "$before" = "$(stat -c '%d:%i:%s:%y:%z:%f:%u:%g' -- "$target")"
+for ancestor do
+    test ! -L "$ancestor"
+    test -d "$ancestor"
+done
+if test "$result" -eq 0; then
+    printf 'same\n'
+else
+    printf 'different\n'
+fi
+"#;
 const AUTHENTICATION_PUBLISH_SCRIPT: &str = r#"set -eu
 target=$1
 staging=$2
@@ -2405,6 +2441,56 @@ impl DockerFoundationProvider {
         CapturedExecRequest::new(resources.clone(), argv.clone())
             .map_err(|_| provider_contract())?;
         self.spawn_container_process(&resources, &argv)
+    }
+
+    /// Compare against the current owned target without exporting credentials,
+    /// creating staging files, or relying on the last projected source version.
+    pub fn codex_authentication_matches(
+        &mut self,
+        recorded: &DockerResourceSet,
+        snapshot: &AuthenticationSnapshot,
+    ) -> Result<bool, ProviderFailure> {
+        let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
+        let parent = format!("/home/{}/.codex", resources.runtime_user.as_str());
+        let target = format!("{parent}/auth.json");
+        if snapshot.target_path() != target {
+            return Err(provider_contract());
+        }
+        let mut arguments = strings([
+            "--context",
+            self.execution_context.as_str(),
+            "container",
+            "exec",
+            "--interactive",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "/bin/sh",
+            "-c",
+            AUTHENTICATION_COMPARE_SCRIPT,
+            "spacesuit-authentication-compare",
+            target.as_str(),
+        ]);
+        arguments.extend(absolute_path_ancestors(&parent).ok_or_else(provider_contract)?);
+        let secret = snapshot
+            .try_clone_content()
+            .map_err(|_| provider_contract())?;
+        let outcome = self
+            .runner
+            .run_with_secret(&arguments, secret)
+            .map_err(|()| provider_contract())?;
+        match (
+            outcome.exit_code,
+            outcome.stdout.as_slice(),
+            outcome.stderr.is_empty(),
+        ) {
+            (Some(0), b"same\n", true) => Ok(true),
+            (Some(0), b"different\n", true) => Ok(false),
+            _ => Err(provider_contract()),
+        }
     }
 
     /// Seed on launch unless the same source already seeded a retained owned home.
@@ -13920,6 +14006,7 @@ mod tests {
         network_output: Vec<u8>,
         expected_secret: Vec<u8>,
         expected_digest: String,
+        comparison_stdout: Vec<u8>,
         fail_command: Option<&'static str>,
     }
 
@@ -14127,7 +14214,14 @@ mod tests {
             }
             Ok(CommandOutput {
                 exit_code: Some(0),
-                stdout: Vec::new(),
+                stdout: if arguments
+                    .iter()
+                    .any(|argument| argument == "spacesuit-authentication-compare")
+                {
+                    self.comparison_stdout.clone()
+                } else {
+                    Vec::new()
+                },
                 stderr: Vec::new(),
             })
         }
@@ -15464,6 +15558,7 @@ mod tests {
             network_output,
             expected_secret: canary.to_vec(),
             expected_digest: Digest::of_bytes(canary).as_str()[7..].to_owned(),
+            comparison_stdout: Vec::new(),
             fail_command: None,
         }
     }
@@ -16987,6 +17082,113 @@ mod tests {
         assert!(same_engine_platform("linux", "arm64", "linux", "aarch64"));
         assert!(!same_engine_platform("linux", "amd64", "windows", "x86_64"));
         assert!(!same_engine_platform("linux", "amd64", "linux", "mips64"));
+    }
+
+    #[test]
+    // TC-ACC-HOST-CONTROL-001: only an exact, closed comparison result may
+    // suppress activation; credentials and their hashes never enter argv.
+    fn authentication_comparison_is_read_only_and_accepts_only_closed_results() {
+        for (output, fail, expected) in [
+            (b"same\n".as_slice(), false, Some(true)),
+            (b"different\n".as_slice(), false, Some(false)),
+            (b"".as_slice(), false, None),
+            (b"same\nextra\n".as_slice(), false, None),
+            (b"same\n".as_slice(), true, None),
+        ] {
+            let (resources, volume, session_volume, container, network) = recorded_resources();
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let secret_seen = Arc::new(Mutex::new(false));
+            let canary = b"private-comparison-sentinel";
+            let mut runner = authentication_runner(
+                canary,
+                Arc::clone(&calls),
+                Arc::clone(&secret_seen),
+                volume,
+                session_volume,
+                container,
+                network,
+            );
+            runner.comparison_stdout = output.to_vec();
+            if fail {
+                runner.fail_command = Some("spacesuit-authentication-compare");
+            }
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            let result =
+                provider.codex_authentication_matches(&resources, &authentication_snapshot(canary));
+            match expected {
+                Some(expected) => assert_eq!(result.unwrap(), expected),
+                None => assert!(!result.unwrap_err().may_have_mutated),
+            }
+            assert!(*secret_seen.lock().unwrap());
+            let calls = calls.lock().unwrap();
+            let comparison = calls
+                .iter()
+                .find(|call| {
+                    call.iter()
+                        .any(|arg| arg == "spacesuit-authentication-compare")
+                })
+                .unwrap();
+            assert!(
+                comparison
+                    .windows(2)
+                    .any(|pair| pair == ["--user", "developer"])
+            );
+            assert!(
+                comparison
+                    .iter()
+                    .any(|arg| arg == "/home/developer/.codex/auth.json")
+            );
+            let digest = Digest::of_bytes(canary);
+            for argument in calls.iter().flatten() {
+                assert!(!argument.contains(std::str::from_utf8(canary).unwrap()));
+                assert!(!argument.contains(&digest.as_str()[7..]));
+                assert_ne!(argument, "spacesuit-authentication-publisher");
+            }
+        }
+    }
+
+    #[test]
+    // TC-ACC-HOST-CONTROL-001: no credential comparison crosses target or
+    // immutable compute ownership even when a file path looks familiar.
+    fn authentication_comparison_rejects_crossed_target_and_container_before_secret_delivery() {
+        for crossed_container in [false, true] {
+            let (mut resources, volume, session_volume, container, network) = recorded_resources();
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let secret_seen = Arc::new(Mutex::new(false));
+            let canary = b"private-comparison-sentinel";
+            let runner = authentication_runner(
+                canary,
+                calls,
+                Arc::clone(&secret_seen),
+                volume,
+                session_volume,
+                container,
+                network,
+            );
+            let target_path = if crossed_container {
+                resources.container_ownership.resource_id = Id::new("another-container").unwrap();
+                "/home/developer/.codex/auth.json"
+            } else {
+                "/home/another/.codex/auth.json"
+            };
+            let snapshot = AuthenticationSnapshot::new(
+                "codex-owner",
+                Digest::of_text("accepted-plan"),
+                Digest::of_text("authentication-target-claim"),
+                target_path,
+                None,
+                SecretBytes::new(canary.to_vec()).unwrap(),
+            )
+            .unwrap();
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            assert!(
+                !provider
+                    .codex_authentication_matches(&resources, &snapshot)
+                    .unwrap_err()
+                    .may_have_mutated
+            );
+            assert!(!*secret_seen.lock().unwrap());
+        }
     }
 
     #[test]
