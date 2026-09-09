@@ -944,6 +944,15 @@ impl AuthenticationSnapshot {
         &self.source_version
     }
 
+    #[must_use]
+    pub fn target_path(&self) -> &str {
+        &self.target_path
+    }
+
+    pub fn try_clone_content(&self) -> Result<SecretBytes, ProjectionError> {
+        self.secret.try_clone()
+    }
+
     /// Read only the routing-relevant authentication discriminator. Secret
     /// values are skipped by the deserializer and never returned or logged.
     pub fn codex_authentication_mode(&self) -> Result<CodexAuthenticationMode, ProjectionError> {
