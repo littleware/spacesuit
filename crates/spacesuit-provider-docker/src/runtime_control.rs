@@ -12,11 +12,13 @@ use spacesuit_core::{
     host_control::{HostControlError, Id, require_exact_ownership, require_same_ownership_lineage},
     network_control::PrivateControlIngress,
     runtime_control::{
-        RUNTIME_CONTROLLER_CONTRACT_VERSION, RegisteredEnvironmentProfile, RuntimeBackend,
-        RuntimeBackendFailure, RuntimeController, RuntimeControllerCapabilitySnapshot,
-        RuntimeControllerControlFailure, RuntimeControllerOperation, RuntimeControllerQuota,
-        RuntimeControllerReceipt, RuntimeControllerRequest, RuntimeEnvironmentObservation,
-        RuntimeEnvironmentRecord,
+        DeleteClaim, DeleteClaimFence, DeleteHostResult, FreshClaim, FreshClaimFence,
+        FreshHostRegistration, FreshReceipt, RUNTIME_CONTROLLER_CONTRACT_VERSION,
+        RegisteredEnvironmentProfile, RuntimeBackend, RuntimeBackendFailure, RuntimeController,
+        RuntimeControllerCapabilitySnapshot, RuntimeControllerControlFailure,
+        RuntimeControllerErrorCode, RuntimeControllerOperation, RuntimeControllerQuota,
+        RuntimeControllerReceipt, RuntimeControllerRemoteReceipt, RuntimeControllerRemoteRequest,
+        RuntimeControllerRequest, RuntimeEnvironmentObservation, RuntimeEnvironmentRecord,
     },
 };
 
@@ -368,7 +370,8 @@ impl DockerRuntimeBackendState {
                     })
                 }
                 RuntimeControllerOperation::ObserveEnvironment
-                | RuntimeControllerOperation::StopEnvironment => false,
+                | RuntimeControllerOperation::StopEnvironment
+                | RuntimeControllerOperation::DeleteEnvironment => false,
             };
             let resources_are_valid = |resources: &DockerResourceSet| {
                 realization.is_some_and(|realization| {
@@ -513,6 +516,21 @@ impl DockerBackendStore {
 }
 
 trait DockerLifecycle: Send {
+    fn observe_cleanup_resources(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure>;
+
+    fn fresh_resources_absent(
+        &mut self,
+        _project: &Id,
+        _environment: &Id,
+    ) -> Result<bool, ProviderFailure> {
+        Err(ProviderFailure {
+            retryable: false,
+            may_have_mutated: true,
+        })
+    }
     fn invoke(
         &mut self,
         request: ProviderRequest<DockerFoundationRequest>,
@@ -528,6 +546,20 @@ trait DockerLifecycle: Send {
 }
 
 impl DockerLifecycle for DockerFoundationProvider {
+    fn observe_cleanup_resources(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
+        DockerFoundationProvider::observe_cleanup_resources(self, resources)
+    }
+
+    fn fresh_resources_absent(
+        &mut self,
+        project: &Id,
+        environment: &Id,
+    ) -> Result<bool, ProviderFailure> {
+        DockerFoundationProvider::fresh_resources_absent(self, project, environment)
+    }
     fn invoke(
         &mut self,
         request: ProviderRequest<DockerFoundationRequest>,
@@ -592,6 +624,28 @@ impl DockerRuntimeBackend {
         })
     }
 
+    fn validate_import(
+        &self,
+        profile: &RegisteredEnvironmentProfile,
+        realization: &DockerRuntimeRealization,
+        environment_generation: u64,
+        readiness: &DockerEnvironmentReadinessRegistration,
+        resources: &DockerResourceSet,
+    ) -> Result<(), HostControlError> {
+        realization.validate_for(profile, &self.state.target)?;
+        readiness.validate_for_resources(resources)?;
+        if environment_generation == 0
+            || resources.owner_id != profile.project_id
+            || resources.target_fingerprint != *self.state.target.fingerprint()
+            || !realization.accepts_resources(resources)
+        {
+            return Err(HostControlError::invalid(
+                "imported Docker environment is invalid or outside its profile",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn import_environment(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
@@ -600,19 +654,19 @@ impl DockerRuntimeBackend {
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<RuntimeEnvironmentRecord, HostControlError> {
-        realization.validate_for(profile, &self.state.target)?;
-        readiness.validate_for_resources(&resources)?;
-        let digest = realization.digest()?;
-        if self.state.pending.is_some()
-            || environment_generation == 0
-            || resources.owner_id != profile.project_id
-            || resources.target_fingerprint != *self.state.target.fingerprint()
-            || !realization.accepts_resources(&resources)
-        {
+        self.validate_import(
+            profile,
+            &realization,
+            environment_generation,
+            &readiness,
+            &resources,
+        )?;
+        if self.state.pending.is_some() {
             return Err(HostControlError::invalid(
-                "imported Docker environment is invalid or outside its profile",
+                "Docker import cannot race pending mutation",
             ));
         }
+        let digest = realization.digest()?;
         let request = observation_request(profile, &resources.environment_id)
             .map_err(|failure| HostControlError::backend_failure(failure.retryable))?;
         let observed = self
@@ -949,7 +1003,8 @@ impl DockerRuntimeBackend {
         let environment_generation = match pending.request.operation {
             RuntimeControllerOperation::RestartEnvironment => pending.environment_generation,
             RuntimeControllerOperation::ObserveEnvironment
-            | RuntimeControllerOperation::StopEnvironment => return Err(definitive_failure()),
+            | RuntimeControllerOperation::StopEnvironment
+            | RuntimeControllerOperation::DeleteEnvironment => return Err(definitive_failure()),
         };
         if readiness.app_server_process_generation != pending.target_app_server_process_generation {
             return Err(definitive_failure());
@@ -1165,6 +1220,26 @@ impl DockerRuntimeBackend {
 }
 
 impl RuntimeBackend for DockerRuntimeBackend {
+    fn registered_resource_set_fingerprint(
+        &self,
+        profile: &RegisteredEnvironmentProfile,
+        recorded: &RuntimeEnvironmentRecord,
+    ) -> Result<Digest, RuntimeBackendFailure> {
+        let realization = self.realization(profile)?;
+        let environment = self
+            .state
+            .environments
+            .get(&recorded.environment_id)
+            .ok_or_else(definitive_failure)?;
+        if environment.environment_generation != recorded.environment_generation
+            || environment.realization_digest != profile.realization_digest
+            || !realization.accepts_resources(&environment.resources)
+        {
+            return Err(definitive_failure());
+        }
+        Ok(realization.resource_set_fingerprint)
+    }
+
     fn observe(
         &mut self,
         profile: &RegisteredEnvironmentProfile,
@@ -1195,7 +1270,31 @@ impl RuntimeBackend for DockerRuntimeBackend {
             };
         };
         let request = observation_request(profile, environment_id)?;
-        let resources = self.inspect(&request, environment.resources)?;
+        let resources = match self.inspect(&request, environment.resources.clone()) {
+            Ok(resources) => resources,
+            Err(failure) if !failure.may_have_mutated => {
+                // An incomplete retained realization cannot promise retained
+                // state. Fresh exact removal observations may still prove no
+                // running owned compute for v3 Delete; v1/v2 stay closed.
+                let remaining = self
+                    .provider
+                    .observe_cleanup_resources(&environment.resources)
+                    .map_err(|failure| RuntimeBackendFailure {
+                        retryable: failure.retryable,
+                        may_have_mutated: failure.may_have_mutated,
+                    })?;
+                if !remaining.running
+                    && remaining
+                        .private_engine
+                        .as_ref()
+                        .is_none_or(|engine| !engine.running)
+                {
+                    return Ok(RuntimeEnvironmentObservation::Absent);
+                }
+                return Err(failure);
+            }
+            Err(failure) => return Err(failure),
+        };
         if resources.running {
             let _ = self.inspect_registered_app_server(
                 &request,
@@ -1333,27 +1432,23 @@ impl DockerRuntimeControllerService {
 
     pub fn import_environment(
         &mut self,
-        profile: RegisteredEnvironmentProfile,
+        mut profile: RegisteredEnvironmentProfile,
         realization: DockerRuntimeRealization,
         environment_generation: u64,
         readiness: DockerEnvironmentReadinessRegistration,
         resources: DockerResourceSet,
     ) -> Result<(), HostControlError> {
-        let restart_supported = resources.network_access != crate::DockerNetworkAccess::Isolated;
-        let registration = RuntimeEnvironmentRecord {
-            runtime_id: profile.runtime_id.clone(),
-            project_id: profile.project_id.clone(),
-            environment_id: resources.environment_id.clone(),
-            profile_id: profile.profile_id.clone(),
-            profile_generation: profile.generation,
-            environment_generation,
-            app_server_process_generation: readiness.app_server_process_generation,
-            running: resources.running,
-            restart_supported,
-            retained_workspace: true,
-            retained_codex_home: true,
-            ownership: resources.container_ownership.clone(),
-        };
+        if let Some(current) = self.controller.profile(&profile.profile_id)
+            && current.generation == profile.generation
+        {
+            let mut comparable = profile.clone();
+            comparable.contract_version = current.contract_version.clone();
+            if comparable == *current {
+                profile = comparable;
+            }
+        }
+        let registration =
+            imported_environment_record(&profile, environment_generation, &readiness, &resources);
         self.controller
             .validate_imported_environment_registration(&profile, &registration)?;
         let environment = self.backend.import_environment(
@@ -1424,6 +1519,20 @@ impl DockerRuntimeControllerService {
             backend_fence.profile_generation,
             backend_fence.environment_generation,
         )?;
+        if self
+            .controller
+            .claimed_delete_for_environment(environment_id)
+            .is_some()
+            && !self
+                .backend
+                .provider
+                .fresh_resources_absent(project_id, environment_id)
+                .map_err(|failure| HostControlError::backend_failure(failure.retryable))?
+        {
+            return Err(HostControlError::invalid(
+                "Delete resources remain registered in Docker",
+            ));
+        }
         let backend_removed = self.backend.unregister_environment(
             runtime_id,
             project_id,
@@ -1460,12 +1569,297 @@ impl DockerRuntimeControllerService {
     ) -> Result<RuntimeControllerReceipt, HostControlError> {
         self.controller.handle(request, &mut self.backend)
     }
+
+    pub fn handle_remote(
+        &mut self,
+        request: RuntimeControllerRemoteRequest,
+    ) -> Result<RuntimeControllerRemoteReceipt, HostControlError> {
+        self.controller.handle_remote(request, &mut self.backend)
+    }
+
+    pub fn register_fresh_host(
+        &mut self,
+        registration: FreshHostRegistration,
+    ) -> Result<(), HostControlError> {
+        if registration.target_fingerprint != *self.backend.state.target.fingerprint() {
+            return Err(HostControlError::invalid(
+                "Fresh host target differs from the controller target",
+            ));
+        }
+        self.controller.register_fresh_host(registration)
+    }
+
+    pub fn revoke_fresh_host(
+        &mut self,
+        runtime: &Id,
+        host: &Id,
+        generation: u64,
+    ) -> Result<(), HostControlError> {
+        self.controller.revoke_fresh_host(runtime, host, generation)
+    }
+
+    pub fn begin_fresh_wait(
+        &mut self,
+        runtime: &Id,
+        host: &Id,
+        generation: u64,
+    ) -> Result<spacesuit_core::runtime_control::FreshWaitLease, HostControlError> {
+        self.controller.begin_fresh_wait(runtime, host, generation)
+    }
+
+    pub fn begin_host_wait(
+        &mut self,
+        runtime: &Id,
+        host: &Id,
+        generation: u64,
+    ) -> Result<spacesuit_core::runtime_control::FreshWaitLease, HostControlError> {
+        self.controller.begin_host_wait(runtime, host, generation)
+    }
+
+    pub fn claim_delete(
+        &mut self,
+        runtime: &Id,
+        host: &Id,
+        generation: u64,
+    ) -> Result<Option<DeleteClaim>, HostControlError> {
+        self.controller.claim_delete(runtime, host, generation)
+    }
+
+    pub fn complete_delete(
+        &mut self,
+        fence: &DeleteClaimFence,
+        result: DeleteHostResult,
+    ) -> Result<RuntimeControllerReceipt, HostControlError> {
+        if result == DeleteHostResult::Deleted
+            && let Some(claim) = self.controller.pending_delete_claim(fence)
+            && (self
+                .backend
+                .state
+                .environments
+                .contains_key(&claim.request.environment_id)
+                || self
+                    .backend
+                    .state
+                    .realizations
+                    .values()
+                    .any(|realization| realization.profile_id == claim.profile_id)
+                || !self
+                    .backend
+                    .provider
+                    .fresh_resources_absent(
+                        claim
+                            .request
+                            .project_id
+                            .as_ref()
+                            .expect("validated Delete project"),
+                        &claim.request.environment_id,
+                    )
+                    .map_err(|failure| HostControlError::backend_failure(failure.retryable))?)
+        {
+            return Err(HostControlError::invalid(
+                "Delete completion still has a Docker registration",
+            ));
+        }
+        self.controller.complete_delete(fence, result)
+    }
+
+    pub fn end_fresh_wait(&mut self) {
+        self.controller.end_fresh_wait();
+    }
+
+    pub fn claim_fresh_launch(
+        &mut self,
+        runtime: &Id,
+        host: &Id,
+        generation: u64,
+    ) -> Result<Option<FreshClaim>, HostControlError> {
+        self.controller
+            .claim_fresh_launch(runtime, host, generation)
+    }
+
+    pub fn complete_fresh_launch(
+        &mut self,
+        fence: FreshClaimFence,
+        result: DockerFreshHostResult,
+    ) -> Result<FreshReceipt, HostControlError> {
+        let claim = self.controller.fresh_claim_for_completion(&fence)?;
+        match result {
+            DockerFreshHostResult::Created { import } => {
+                let DockerFreshEnvironmentImport {
+                    profile,
+                    realization,
+                    environment_generation,
+                    readiness,
+                    resources,
+                } = *import;
+                if resources.environment_instance_id != claim.environment_instance_id {
+                    return Err(HostControlError::invalid(
+                        "Fresh import instance differs from its claim",
+                    ));
+                }
+                self.backend.validate_import(
+                    &profile,
+                    &realization,
+                    environment_generation,
+                    &readiness,
+                    &resources,
+                )?;
+                let registration = imported_environment_record(
+                    &profile,
+                    environment_generation,
+                    &readiness,
+                    &resources,
+                );
+                if let Some(receipt) =
+                    self.controller
+                        .validate_fresh_import(&fence, &profile, &registration)?
+                {
+                    return Ok(receipt);
+                }
+                let environment = self.backend.import_environment(
+                    &profile,
+                    realization,
+                    environment_generation,
+                    readiness,
+                    *resources,
+                )?;
+                if environment != registration {
+                    return Err(HostControlError::invalid(
+                        "Fresh Docker registration changed during import",
+                    ));
+                }
+                self.controller
+                    .finish_fresh_created(&fence, profile, environment)
+            }
+            DockerFreshHostResult::NoEffect { error_code } => {
+                if error_code == RuntimeControllerErrorCode::Uncertain {
+                    return Err(HostControlError::invalid(
+                        "Fresh no-effect cannot assert uncertainty",
+                    ));
+                }
+                if let Some(receipt) = self.controller.prepare_fresh_completion(&fence)? {
+                    return Ok(receipt);
+                }
+                // Host failures alone cannot release a reservation. Check the selected
+                // engine independently, including partial volumes and networks.
+                let absent = !self
+                    .backend
+                    .state
+                    .environments
+                    .contains_key(&claim.environment_id)
+                    && self
+                        .backend
+                        .provider
+                        .fresh_resources_absent(&claim.project_id, &claim.environment_id)
+                        .unwrap_or(false);
+                if absent {
+                    self.controller.finish_fresh_no_effect(&fence, error_code)
+                } else {
+                    self.controller.finish_fresh_uncertain(&fence)
+                }
+            }
+            DockerFreshHostResult::Uncertain => self.controller.finish_fresh_uncertain(&fence),
+        }
+    }
+}
+
+fn imported_environment_record(
+    profile: &RegisteredEnvironmentProfile,
+    environment_generation: u64,
+    readiness: &DockerEnvironmentReadinessRegistration,
+    resources: &DockerResourceSet,
+) -> RuntimeEnvironmentRecord {
+    RuntimeEnvironmentRecord {
+        runtime_id: profile.runtime_id.clone(),
+        project_id: profile.project_id.clone(),
+        environment_id: resources.environment_id.clone(),
+        profile_id: profile.profile_id.clone(),
+        profile_generation: profile.generation,
+        environment_generation,
+        app_server_process_generation: readiness.app_server_process_generation,
+        running: resources.running,
+        restart_supported: resources.network_access != crate::DockerNetworkAccess::Isolated,
+        retained_workspace: true,
+        retained_codex_home: true,
+        ownership: resources.container_ownership.clone(),
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerFreshEnvironmentImport {
+    pub profile: RegisteredEnvironmentProfile,
+    pub realization: DockerRuntimeRealization,
+    pub environment_generation: u64,
+    pub readiness: DockerEnvironmentReadinessRegistration,
+    pub resources: Box<DockerResourceSet>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum DockerFreshHostResult {
+    Created {
+        import: Box<DockerFreshEnvironmentImport>,
+    },
+    NoEffect {
+        #[serde(
+            rename = "errorCode",
+            deserialize_with = "deserialize_fresh_no_effect_code"
+        )]
+        error_code: RuntimeControllerErrorCode,
+    },
+    Uncertain,
+}
+
+fn deserialize_fresh_no_effect_code<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<RuntimeControllerErrorCode, D::Error> {
+    let code = RuntimeControllerErrorCode::deserialize(deserializer)?;
+    if code == RuntimeControllerErrorCode::Uncertain {
+        return Err(serde::de::Error::custom("no-effect excludes uncertainty"));
+    }
+    Ok(code)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(clippy::large_enum_variant)] // One bounded admin frame; preserve the existing import API.
 pub enum DockerControllerAdminRequest {
+    RegisterFreshHost {
+        registration: FreshHostRegistration,
+    },
+    RevokeFreshHost {
+        #[serde(rename = "runtimeId")]
+        runtime_id: Id,
+        #[serde(rename = "hostId")]
+        host_id: Id,
+        #[serde(rename = "hostGeneration")]
+        host_generation: u64,
+    },
+    WaitAndClaimFreshLaunch {
+        #[serde(rename = "runtimeId")]
+        runtime_id: Id,
+        #[serde(rename = "hostId")]
+        host_id: Id,
+        #[serde(rename = "hostGeneration")]
+        host_generation: u64,
+    },
+    WaitAndClaimHostOperation {
+        #[serde(rename = "runtimeId")]
+        runtime_id: Id,
+        #[serde(rename = "hostId")]
+        host_id: Id,
+        #[serde(rename = "hostGeneration")]
+        host_generation: u64,
+    },
+    CompleteDeleteEnvironment {
+        fence: DeleteClaimFence,
+        result: DeleteHostResult,
+    },
+    CompleteFreshLaunch {
+        fence: FreshClaimFence,
+        result: DockerFreshHostResult,
+    },
     QueryInstallationQuota,
     ImportEnvironment {
         profile: RegisteredEnvironmentProfile,
@@ -1547,6 +1941,35 @@ impl DockerControllerUnregistrationFences {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum DockerControllerAdminResponse {
+    FreshHostRegistered {
+        #[serde(rename = "runtimeId")]
+        runtime_id: Id,
+        #[serde(rename = "hostId")]
+        host_id: Id,
+        #[serde(rename = "hostGeneration")]
+        host_generation: u64,
+    },
+    FreshHostRevoked {
+        #[serde(rename = "runtimeId")]
+        runtime_id: Id,
+        #[serde(rename = "hostId")]
+        host_id: Id,
+        #[serde(rename = "hostGeneration")]
+        host_generation: u64,
+    },
+    FreshClaim {
+        claim: Box<FreshClaim>,
+    },
+    DeleteClaim {
+        claim: Box<DeleteClaim>,
+    },
+    DeleteCompleted {
+        receipt: RuntimeControllerReceipt,
+    },
+    FreshEmpty,
+    FreshCompleted {
+        receipt: FreshReceipt,
+    },
     InstallationQuota {
         quota: RuntimeControllerQuota,
     },
@@ -2051,6 +2474,9 @@ mod tests {
         fail_next_ssh: bool,
         uncertain_before_next_start: bool,
         uncertain_after_next_start: bool,
+        fresh_absence_error: bool,
+        fresh_partial_resources: BTreeSet<&'static str>,
+        fresh_absence_requests: Vec<(Id, Id)>,
     }
 
     struct FakeDockerLifecycle {
@@ -2058,6 +2484,57 @@ mod tests {
     }
 
     impl DockerLifecycle for FakeDockerLifecycle {
+        fn observe_cleanup_resources(
+            &mut self,
+            resources: &DockerResourceSet,
+        ) -> Result<DockerResourceSet, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("cleanup-observe");
+            if state.fresh_absence_error {
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: false,
+                });
+            }
+            match state.environments.get(&resources.environment_id) {
+                Some(observed)
+                    if DockerRuntimeRealization::fingerprint_imported_resources(observed)
+                        .unwrap()
+                        == DockerRuntimeRealization::fingerprint_imported_resources(resources)
+                            .unwrap() =>
+                {
+                    Ok(observed.clone())
+                }
+                Some(_) => Err(ProviderFailure {
+                    retryable: false,
+                    may_have_mutated: false,
+                }),
+                None => {
+                    let mut absent = resources.clone();
+                    absent.running = false;
+                    Ok(absent)
+                }
+            }
+        }
+        fn fresh_resources_absent(
+            &mut self,
+            project: &Id,
+            environment: &Id,
+        ) -> Result<bool, ProviderFailure> {
+            let mut state = self.state.lock().unwrap();
+            state.calls.push("fresh-absence");
+            state
+                .fresh_absence_requests
+                .push((project.clone(), environment.clone()));
+            if state.fresh_absence_error {
+                return Err(ProviderFailure {
+                    retryable: true,
+                    may_have_mutated: false,
+                });
+            }
+            Ok(!state.environments.contains_key(environment)
+                && state.fresh_partial_resources.is_empty())
+        }
         fn invoke(
             &mut self,
             request: ProviderRequest<DockerFoundationRequest>,
@@ -2077,7 +2554,10 @@ mod tests {
                         .environments
                         .get(&recorded.environment_id)
                         .cloned()
-                        .unwrap();
+                        .unwrap_or_else(|| {
+                            status = ProviderStatus::Failed;
+                            recorded.clone()
+                        });
                     let mut normalized_recorded = recorded;
                     normalized_recorded.compute_instance_id = observed.compute_instance_id.clone();
                     normalized_recorded.running = observed.running;
@@ -2194,6 +2674,527 @@ mod tests {
                 host_public_key: readiness.ssh_host_public_key.clone(),
             })
         }
+    }
+
+    struct FreshFixture {
+        root: PathBuf,
+        service: DockerRuntimeControllerService,
+        fake: Arc<Mutex<FakeDockerState>>,
+        claim: FreshClaim,
+        _wait: spacesuit_core::runtime_control::FreshWaitLease,
+    }
+
+    impl FreshFixture {
+        fn new() -> Self {
+            use spacesuit_core::runtime_control::{
+                CreateFreshOperation, CreateFreshRequest, FreshTemplateCapability,
+            };
+            let root = std::env::temp_dir().join(format!(
+                "spacesuit-docker-fresh-{}-{}",
+                std::process::id(),
+                jiff::Timestamp::now().as_nanosecond()
+            ));
+            fs::create_dir_all(&root).unwrap();
+            let fake = Arc::new(Mutex::new(FakeDockerState::default()));
+            let quota = RuntimeControllerQuota {
+                max_environments: 2,
+                max_running_environments: 2,
+            };
+            let runtime = Id::new("runtime-1").unwrap();
+            let host = Id::new("host-1").unwrap();
+            let mut service = DockerRuntimeControllerService {
+                controller: RuntimeController::open(
+                    root.join("controller"),
+                    runtime.clone(),
+                    quota,
+                )
+                .unwrap(),
+                backend: DockerRuntimeBackend::open_with_provider(
+                    root.join("docker"),
+                    target(),
+                    Box::new(FakeDockerLifecycle {
+                        state: Arc::clone(&fake),
+                    }),
+                )
+                .unwrap(),
+            };
+            service
+                .register_fresh_host(FreshHostRegistration {
+                    contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                    runtime_id: runtime.clone(),
+                    host_id: host.clone(),
+                    host_generation: 1,
+                    target_fingerprint: target().fingerprint().clone(),
+                    templates: vec![FreshTemplateCapability {
+                        project_id: Id::new("project-1").unwrap(),
+                        template_id: Id::new("template-1").unwrap(),
+                        template_revision: Digest::of_text("fresh-template"),
+                        project_quota: quota,
+                        configured_ref: None,
+                    }],
+                })
+                .unwrap();
+            let wait = service.begin_fresh_wait(&runtime, &host, 1).unwrap();
+            service
+                .handle_remote(RuntimeControllerRemoteRequest::CreateFresh(
+                    CreateFreshRequest {
+                        contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+                        operation: CreateFreshOperation::CreateFreshEnvironment,
+                        runtime_id: runtime.clone(),
+                        host_id: host.clone(),
+                        host_generation: 1,
+                        project_id: Id::new("project-1").unwrap(),
+                        template_id: Id::new("template-1").unwrap(),
+                        template_revision: Digest::of_text("fresh-template"),
+                        idempotency_key: Id::new("fresh-create").unwrap(),
+                        source_ref: None,
+                    },
+                ))
+                .unwrap();
+            let claim = service
+                .claim_fresh_launch(&runtime, &host, 1)
+                .unwrap()
+                .unwrap();
+            Self {
+                root,
+                service,
+                fake,
+                claim,
+                _wait: wait,
+            }
+        }
+
+        fn imported_resources(&self) -> DockerFreshEnvironmentImport {
+            let mut resources = fake_resources_for(
+                &target(),
+                self.claim.environment_id.as_str(),
+                "fresh-nonce",
+                true,
+            );
+            resources.environment_instance_id = self.claim.environment_instance_id.clone();
+            let readiness = readiness(&resources, 1);
+            let process = fake_app_server(
+                &readiness.app_server_request(resources.clone(), 1).unwrap(),
+                true,
+            );
+            let mut fake = self.fake.lock().unwrap();
+            fake.environments
+                .insert(resources.environment_id.clone(), resources.clone());
+            fake.app_servers
+                .insert(resources.environment_id.clone(), process);
+            DockerFreshEnvironmentImport {
+                profile: profile(&target(), &resources),
+                realization: realization(&target(), &resources),
+                environment_generation: 1,
+                readiness,
+                resources: Box::new(resources),
+            }
+        }
+
+        fn finish(
+            &mut self,
+            import: DockerFreshEnvironmentImport,
+        ) -> Result<FreshReceipt, HostControlError> {
+            self.service.complete_fresh_launch(
+                self.claim.fence(),
+                DockerFreshHostResult::Created {
+                    import: Box::new(import),
+                },
+            )
+        }
+    }
+
+    impl Drop for FreshFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn fresh_crossed_imports_fail_before_backend_writes() {
+        let mut fixture = FreshFixture::new();
+        let original = fixture.imported_resources();
+        let before = fs::read(fixture.root.join("docker/docker-runtime-state.json")).ok();
+        for crossing in [
+            "instance",
+            "target",
+            "ownership",
+            "realization",
+            "readiness",
+        ] {
+            let mut import = original.clone();
+            match crossing {
+                "instance" => {
+                    import.resources.environment_instance_id =
+                        spacesuit_core::environment::EnvironmentInstanceId::new("other-instance")
+                            .unwrap()
+                }
+                "target" => import.resources.target_fingerprint = Digest::of_text("other-target"),
+                "ownership" => {
+                    import.resources.container_ownership.owner_id =
+                        Id::new("foreign-project").unwrap()
+                }
+                "realization" => {
+                    import.realization.plan_fingerprint = Digest::of_text("other-plan")
+                }
+                "readiness" => import.readiness.ssh_host_public_key = "invalid".to_owned(),
+                _ => unreachable!(),
+            }
+            assert!(fixture.finish(import).is_err(), "{crossing}");
+            assert!(fixture.service.backend.state.environments.is_empty());
+            assert_eq!(
+                fs::read(fixture.root.join("docker/docker-runtime-state.json")).ok(),
+                before
+            );
+            assert!(fixture.fake.lock().unwrap().calls.is_empty());
+        }
+        let receipt = fixture.finish(original).unwrap();
+        assert_eq!(
+            receipt.outcome,
+            spacesuit_core::runtime_control::FreshOutcome::Created
+        );
+    }
+
+    #[test]
+    fn fresh_no_effect_wire_excludes_uncertainty() {
+        for code in [
+            "RTC_AUTH",
+            "RTC_REGISTRATION",
+            "RTC_FORBIDDEN",
+            "RTC_QUOTA",
+            "RTC_OWNERSHIP",
+            "RTC_CONFLICT",
+            "RTC_RUNTIME",
+        ] {
+            assert!(
+                serde_json::from_value::<DockerFreshHostResult>(
+                    serde_json::json!({"kind":"no-effect", "errorCode":code})
+                )
+                .is_ok()
+            );
+        }
+        assert!(
+            serde_json::from_value::<DockerFreshHostResult>(
+                serde_json::json!({"kind":"no-effect", "errorCode":"RTC_UNCERTAIN"})
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<DockerFreshHostResult>(
+                serde_json::json!({"kind":"uncertain"})
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn fresh_host_acknowledgements_require_exact_camel_case_identity_fields() {
+        for kind in ["fresh-host-registered", "fresh-host-revoked"] {
+            let value = serde_json::json!({"kind":kind, "runtimeId":"runtime-1", "hostId":"host-1", "hostGeneration":2});
+            let response: DockerControllerAdminResponse =
+                serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(response).unwrap(), value);
+            for field in ["runtimeId", "hostId", "hostGeneration"] {
+                let mut incomplete = value.clone();
+                incomplete.as_object_mut().unwrap().remove(field);
+                assert!(
+                    serde_json::from_value::<DockerControllerAdminResponse>(incomplete).is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_created_repetition_still_validates_provider_import_identity() {
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        let created = fixture.finish(import.clone()).unwrap();
+        let calls = fixture.fake.lock().unwrap().calls.clone();
+        let before = fs::read(fixture.root.join("docker/docker-runtime-state.json")).unwrap();
+        let mut crossed = import.clone();
+        crossed.resources.target_fingerprint = Digest::of_text("other-target");
+        assert!(fixture.finish(crossed).is_err());
+        let mut crossed = import.clone();
+        crossed.realization.plan_fingerprint = Digest::of_text("other-realization");
+        assert!(fixture.finish(crossed).is_err());
+        let mut crossed = import.clone();
+        crossed.readiness.ssh_host_public_key = "invalid".to_owned();
+        assert!(fixture.finish(crossed).is_err());
+        assert_eq!(fixture.finish(import).unwrap(), created);
+        assert_eq!(fixture.fake.lock().unwrap().calls, calls);
+        assert_eq!(
+            fs::read(fixture.root.join("docker/docker-runtime-state.json")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn fresh_no_effect_needs_independent_absence_and_keeps_partial_or_error_reserved() {
+        use spacesuit_core::runtime_control::FreshOutcome;
+        for resource in ["container", "volume", "network", "provider-error", "absent"] {
+            let mut fixture = FreshFixture::new();
+            {
+                let mut fake = fixture.fake.lock().unwrap();
+                if resource == "provider-error" {
+                    fake.fresh_absence_error = true;
+                } else if resource != "absent" {
+                    fake.fresh_partial_resources.insert(resource);
+                }
+            }
+            let receipt = fixture
+                .service
+                .complete_fresh_launch(
+                    fixture.claim.fence(),
+                    DockerFreshHostResult::NoEffect {
+                        error_code: RuntimeControllerErrorCode::Runtime,
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                receipt.outcome,
+                if resource == "absent" {
+                    FreshOutcome::Failed
+                } else {
+                    FreshOutcome::Uncertain
+                },
+                "{resource}"
+            );
+            let fake = fixture.fake.lock().unwrap();
+            assert_eq!(fake.calls, vec!["fresh-absence"]);
+            assert_eq!(
+                fake.fresh_absence_requests,
+                vec![(
+                    fixture.claim.project_id.clone(),
+                    fixture.claim.environment_id.clone()
+                )]
+            );
+            let state: serde_json::Value = serde_json::from_slice(
+                &fs::read(fixture.root.join("controller/controller-state.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(state.get("freshPending").is_some(), resource != "absent");
+        }
+    }
+
+    #[test]
+    fn delete_compute_observation_requires_fresh_owned_absence_and_preserves_old_contracts() {
+        use spacesuit_core::runtime_control::RuntimeControllerOutcome;
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        let profile = import.profile.clone();
+        fixture.finish(import).unwrap();
+        let mut request = observation_request(&profile, &fixture.claim.environment_id).unwrap();
+        {
+            let mut fake = fixture.fake.lock().unwrap();
+            fake.calls.clear();
+            fake.fail_next_inspect = true;
+        }
+        // Failed inspection cannot turn a still-running owned realization into
+        // an inactive proof, even when the cached Controller state is intact.
+        assert_eq!(
+            fixture.service.handle(request.clone()).unwrap().outcome,
+            RuntimeControllerOutcome::Failed
+        );
+        fixture
+            .fake
+            .lock()
+            .unwrap()
+            .environments
+            .remove(&request.environment_id);
+        let observed = fixture.service.handle(request.clone()).unwrap();
+        assert_eq!(observed.outcome, RuntimeControllerOutcome::Observed);
+        assert_eq!(observed.running, Some(false));
+        assert_eq!(observed.project_id, None);
+        assert_eq!(observed.retained_workspace, None);
+        assert_eq!(observed.retained_codex_home, None);
+        assert!(observed.validate_for_request(&request).is_ok());
+        for version in ["1.0.0", "2.0.0"] {
+            request.contract_version = version.to_owned();
+            assert_eq!(
+                fixture.service.handle(request.clone()).unwrap().outcome,
+                RuntimeControllerOutcome::Failed
+            );
+        }
+        request.contract_version = RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned();
+        fixture.fake.lock().unwrap().fresh_absence_error = true;
+        assert_eq!(
+            fixture.service.handle(request).unwrap().outcome,
+            RuntimeControllerOutcome::Failed
+        );
+        let fake = fixture.fake.lock().unwrap();
+        assert!(
+            fake.calls
+                .iter()
+                .all(|call| matches!(*call, "inspect" | "cleanup-observe"))
+        );
+    }
+
+    #[test]
+    fn delete_requires_independent_resource_absence_before_deregistration_and_completion() {
+        use spacesuit_core::runtime_control::RuntimeControllerOutcome;
+        let mut fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        let profile = import.profile.clone();
+        fixture.finish(import).unwrap();
+        fixture.service.end_fresh_wait();
+        let _wait = fixture
+            .service
+            .begin_host_wait(&fixture.claim.runtime_id, &fixture.claim.host_id, 1)
+            .unwrap();
+        let request = RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation: RuntimeControllerOperation::DeleteEnvironment,
+            runtime_id: profile.runtime_id.clone(),
+            project_id: Some(profile.project_id.clone()),
+            environment_id: fixture.claim.environment_id.clone(),
+            profile_generation: Some(profile.generation),
+            expected_environment_generation: Some(1),
+            idempotency_key: Id::new("delete-fresh").unwrap(),
+            retain_state: Some(false),
+        };
+        assert_eq!(
+            fixture.service.handle(request.clone()).unwrap().outcome,
+            RuntimeControllerOutcome::Pending
+        );
+        let claim = fixture
+            .service
+            .claim_delete(&fixture.claim.runtime_id, &fixture.claim.host_id, 1)
+            .unwrap()
+            .unwrap();
+        let fences = unregistration_fences(profile.profile_id.as_str(), profile.generation, 1);
+        assert!(
+            fixture
+                .service
+                .unregister_environment(
+                    &profile.runtime_id,
+                    &profile.project_id,
+                    &request.environment_id,
+                    &fences
+                )
+                .is_err()
+        );
+        assert!(
+            fixture
+                .service
+                .complete_delete(&claim.fence(), DeleteHostResult::Deleted)
+                .is_err()
+        );
+        {
+            let mut fake = fixture.fake.lock().unwrap();
+            fake.environments.remove(&request.environment_id);
+            fake.fresh_partial_resources.insert("volume");
+        }
+        assert!(
+            fixture
+                .service
+                .unregister_environment(
+                    &profile.runtime_id,
+                    &profile.project_id,
+                    &request.environment_id,
+                    &fences
+                )
+                .is_err()
+        );
+        fixture.fake.lock().unwrap().fresh_partial_resources.clear();
+        assert!(
+            fixture
+                .service
+                .unregister_environment(
+                    &profile.runtime_id,
+                    &profile.project_id,
+                    &request.environment_id,
+                    &fences
+                )
+                .unwrap()
+        );
+        fixture.fake.lock().unwrap().fresh_absence_error = true;
+        assert!(
+            fixture
+                .service
+                .complete_delete(&claim.fence(), DeleteHostResult::Deleted)
+                .is_err()
+        );
+        fixture.fake.lock().unwrap().fresh_absence_error = false;
+        let deleted = fixture
+            .service
+            .complete_delete(&claim.fence(), DeleteHostResult::Deleted)
+            .unwrap();
+        assert_eq!(deleted.outcome, RuntimeControllerOutcome::Deleted);
+        assert_eq!(
+            fixture
+                .service
+                .complete_delete(&claim.fence(), DeleteHostResult::Deleted)
+                .unwrap(),
+            deleted
+        );
+        assert_eq!(fixture.service.handle(request).unwrap(), deleted);
+        assert!(
+            fixture
+                .service
+                .capability_snapshot()
+                .unwrap()
+                .environments
+                .is_empty()
+        );
+        assert!(
+            !fixture
+                .fake
+                .lock()
+                .unwrap()
+                .calls
+                .iter()
+                .any(|call| ["stop", "start"].contains(call))
+        );
+    }
+
+    #[test]
+    fn exact_same_generation_import_preserves_a_stored_v1_profile() {
+        let fixture = FreshFixture::new();
+        let import = fixture.imported_resources();
+        // Use a separate ordinary controller with the same fake provider and resources.
+        let ordinary = fixture.root.join("ordinary");
+        let mut service = DockerRuntimeControllerService {
+            controller: RuntimeController::open(
+                ordinary.join("controller"),
+                Id::new("runtime-1").unwrap(),
+                import.profile.project_quota,
+            )
+            .unwrap(),
+            backend: DockerRuntimeBackend::open_with_provider(
+                ordinary.join("docker"),
+                target(),
+                Box::new(FakeDockerLifecycle {
+                    state: Arc::clone(&fixture.fake),
+                }),
+            )
+            .unwrap(),
+        };
+        let mut legacy = import.profile.clone();
+        legacy.contract_version = "1.0.0".to_owned();
+        service
+            .import_environment(
+                legacy.clone(),
+                import.realization.clone(),
+                1,
+                import.readiness.clone(),
+                *import.resources.clone(),
+            )
+            .unwrap();
+        let before =
+            serde_json::to_vec(service.controller.profile(&legacy.profile_id).unwrap()).unwrap();
+        service
+            .import_environment(
+                import.profile,
+                import.realization,
+                1,
+                import.readiness,
+                *import.resources,
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::to_vec(service.controller.profile(&legacy.profile_id).unwrap()).unwrap(),
+            before
+        );
     }
 
     fn fake_app_server(request: &AppServerRequest, running: bool) -> AppServerProcess {
@@ -2330,7 +3331,7 @@ mod tests {
     }
 
     #[test]
-    fn local_unregistration_is_exact_idempotent_and_preserves_other_environments() {
+    fn local_unregistration_resumes_after_backend_commit_and_preserves_other_environments() {
         let target = target();
         let root = std::env::temp_dir().join(format!(
             "spacesuit-docker-runtime-unregister-{}-{}",
@@ -2347,15 +3348,7 @@ mod tests {
             ]),
             ..FakeDockerState::default()
         }));
-        let backend = DockerRuntimeBackend::open_with_provider(
-            root.join("docker"),
-            target.clone(),
-            Box::new(FakeDockerLifecycle {
-                state: Arc::clone(&fake),
-            }),
-        )
-        .unwrap();
-        let mut service = DockerRuntimeControllerService {
+        let reopen = || DockerRuntimeControllerService {
             controller: RuntimeController::open(
                 root.join("controller"),
                 Id::new("runtime-1").unwrap(),
@@ -2365,13 +3358,27 @@ mod tests {
                 },
             )
             .unwrap(),
-            backend,
+            backend: DockerRuntimeBackend::open_with_provider(
+                root.join("docker"),
+                target.clone(),
+                Box::new(FakeDockerLifecycle {
+                    state: Arc::clone(&fake),
+                }),
+            )
+            .unwrap(),
         };
+        let mut service = reopen();
+        let mut first_realization = realization(&target, &first);
+        first_realization.profile_generation = 2;
+        let mut first_profile = profile(&target, &first);
+        first_profile.generation = 2;
+        first_profile.realization_digest = first_realization.digest().unwrap();
+        let first_fences = unregistration_fences("profile-1", 2, 2);
         service
             .import_environment(
-                profile(&target, &first),
-                realization(&target, &first),
-                1,
+                first_profile,
+                first_realization,
+                2,
                 readiness(&first, 1),
                 first.clone(),
             )
@@ -2393,13 +3400,116 @@ mod tests {
             )
             .unwrap();
 
+        // TC-CON-HOST-CONTROL-002: retained receipts belong to the same exact
+        // registration and must survive the cut until its retry completes.
+        for (resources, generation) in [(&first, 2), (&second, 1)] {
+            let mut stop = request(
+                RuntimeControllerOperation::StopEnvironment,
+                resources.environment_id.as_str(),
+                Some(generation),
+            );
+            stop.environment_id = resources.environment_id.clone();
+            stop.profile_generation = Some(generation);
+            assert_eq!(
+                service.handle(stop).unwrap().outcome,
+                RuntimeControllerOutcome::StoppedRetained
+            );
+        }
+        let read_controller = || {
+            serde_json::from_slice::<serde_json::Value>(
+                &fs::read(root.join("controller/controller-state.json")).unwrap(),
+            )
+            .unwrap()
+        };
+        let before = read_controller();
+        let compute_calls = fake.lock().unwrap().calls.clone();
+        assert_eq!(before["receipts"].as_object().unwrap().len(), 2);
+        assert!(
+            before["receipts"]
+                .get(first.environment_id.as_str())
+                .is_some()
+        );
+
+        // Simulate losing the process after the real backend store commit but
+        // before the Controller store retirement. Do not synthesize state files.
+        assert!(
+            service
+                .backend
+                .unregister_environment(
+                    &Id::new("runtime-1").unwrap(),
+                    &first.owner_id,
+                    &first.environment_id,
+                    &Id::new("profile-1").unwrap(),
+                    2,
+                    2,
+                )
+                .unwrap()
+        );
+        drop(service);
+        let mut service = reopen();
+        assert!(
+            !service
+                .backend
+                .state
+                .environments
+                .contains_key(&first.environment_id)
+        );
+        assert!(
+            service
+                .controller
+                .environment(&first.environment_id)
+                .is_some()
+        );
+        assert_eq!(read_controller(), before);
+
+        let state_paths = [
+            root.join("docker/docker-runtime-state.json"),
+            root.join("controller/controller-state.json"),
+            root.join("controller/controller-journal.jsonl"),
+        ];
+        let snapshots = state_paths.each_ref().map(|path| fs::read(path).unwrap());
+        for (runtime, project, fences) in [
+            (
+                "runtime-1",
+                "project-1",
+                unregistration_fences("profile-1", 1, 2),
+            ),
+            (
+                "runtime-1",
+                "project-1",
+                unregistration_fences("profile-1", 2, 1),
+            ),
+            (
+                "runtime-1",
+                "project-1",
+                unregistration_fences("profile-2", 2, 2),
+            ),
+            ("foreign-runtime", "project-1", first_fences.clone()),
+            ("runtime-1", "foreign-project", first_fences.clone()),
+        ] {
+            assert!(
+                service
+                    .unregister_environment(
+                        &Id::new(runtime).unwrap(),
+                        &Id::new(project).unwrap(),
+                        &first.environment_id,
+                        &fences,
+                    )
+                    .is_err()
+            );
+            assert_eq!(
+                state_paths.each_ref().map(|path| fs::read(path).unwrap()),
+                snapshots
+            );
+        }
+
         assert!(
             service
                 .unregister_environment(
                     &Id::new("runtime-1").unwrap(),
                     &Id::new("project-1").unwrap(),
                     &first.environment_id,
-                    &unregistration_fences("profile-1", 1, 1),
+                    &first_fences,
                 )
                 .unwrap()
         );
@@ -2411,16 +3521,55 @@ mod tests {
         assert_eq!(service.backend.state.environments.len(), 1);
         assert_eq!(service.backend.state.realizations.len(), 1);
 
+        drop(service);
+        let mut service = reopen();
+        let after = read_controller();
+        assert!(
+            service
+                .controller
+                .environment(&first.environment_id)
+                .is_none()
+        );
+        assert!(
+            service
+                .controller
+                .profile(&Id::new("profile-1").unwrap())
+                .is_none()
+        );
+        assert!(
+            after["receipts"]
+                .get(first.environment_id.as_str())
+                .is_none()
+        );
+        for field in ["environments", "receipts"] {
+            assert_eq!(
+                after[field][second.environment_id.as_str()],
+                before[field][second.environment_id.as_str()]
+            );
+        }
+        assert_eq!(
+            after["profiles"]["profile-2"],
+            before["profiles"]["profile-2"]
+        );
+        assert_eq!(fs::read(&state_paths[0]).unwrap(), snapshots[0]);
+        let finalized = state_paths.each_ref().map(|path| fs::read(path).unwrap());
+
         assert!(
             !service
                 .unregister_environment(
                     &Id::new("runtime-1").unwrap(),
                     &Id::new("project-1").unwrap(),
                     &first.environment_id,
-                    &unregistration_fences("profile-1", 1, 1),
+                    &first_fences,
                 )
                 .unwrap()
         );
+        assert_eq!(
+            state_paths.each_ref().map(|path| fs::read(path).unwrap()),
+            finalized
+        );
+        assert_eq!(fake.lock().unwrap().calls, compute_calls);
+        assert_eq!(fake.lock().unwrap().environments.len(), 2);
         assert!(
             service
                 .unregister_environment(
@@ -2432,6 +3581,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(service.capability_snapshot().unwrap().environments.len(), 1);
+        drop(service);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -37,7 +37,8 @@ pub use runtime_control::{
     DOCKER_RUNTIME_BACKEND_KIND, DOCKER_RUNTIME_REALIZATION_VERSION, DockerControllerAdminRequest,
     DockerControllerAdminResponse, DockerControllerEnvironmentFence,
     DockerControllerUnregistrationFences, DockerEnvironmentReadinessRegistration,
-    DockerRuntimeControllerService, DockerRuntimeRealization,
+    DockerFreshEnvironmentImport, DockerFreshHostResult, DockerRuntimeControllerService,
+    DockerRuntimeRealization,
 };
 pub use tunnel::{
     REMOTE_AUTH_TOKEN_ENV, RemoteClientExit, RemoteTunnel, app_server_requests,

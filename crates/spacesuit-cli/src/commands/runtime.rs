@@ -59,9 +59,10 @@ use spacesuit_core::{
         projection_target_claims, resolve_declared_forward_secret, resolve_declared_ssh_material,
     },
     runtime_control::{
-        RuntimeControllerEnvironmentCapability, RuntimeControllerOutcome, RuntimeControllerReceipt,
+        DeleteClaim, RuntimeControllerEnvironmentCapability, RuntimeControllerOutcome,
+        RuntimeControllerReceipt,
     },
-    workspace::{GitRemoteKind, prepare_workspace},
+    workspace::{GitRemoteKind, PreparedWorkspace, RemoteWorkspaceIntent, prepare_workspace},
 };
 use spacesuit_provider_docker::{
     AppServerProcess, AppServerRequest, CodexRuntimeIdentity, CodexUpdateRequest, ContainerImage,
@@ -74,8 +75,8 @@ use spacesuit_provider_docker::{
     DockerHostEngineRequest, DockerHostNamespace, DockerImageResolver, DockerPrivateEnginePlan,
     DockerPrivateEngineRequest, DockerProduct, DockerResourceSet, DockerRuntimeSecurityIntent,
     DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, NetworkAdmissionEvidence, RemoveWorkspaceRequest,
-    local_interface_inventory_digest,
+    EnsureWorkspaceRequest, FoundationRejectionCode, NetworkAdmissionEvidence,
+    RemoveWorkspaceRequest, local_interface_inventory_digest,
 };
 use zeroize::Zeroizing;
 
@@ -440,6 +441,10 @@ pub(crate) struct DockerOperationRecord {
     radio_credential: DockerRadioCredentialRegistration,
     runtime_controller: DockerRuntimeControllerRegistration,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    fresh_claim: Option<spacesuit_core::runtime_control::FreshClaim>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fresh_registration: Option<super::fresh::FreshRegistration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     codex_runtime: Option<CodexRuntimeIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     authentication_source_version: Option<String>,
@@ -468,6 +473,8 @@ impl DockerOperationRecord {
             resources,
             radio_credential: DockerRadioCredentialRegistration::Unregistered,
             runtime_controller: DockerRuntimeControllerRegistration::Unregistered,
+            fresh_claim: None,
+            fresh_registration: None,
             codex_runtime: None,
             authentication_source_version,
             remote_pairing_offered: false,
@@ -477,6 +484,27 @@ impl DockerOperationRecord {
     }
 
     fn validate(&self) -> Result<(), HostControlError> {
+        if let Some(pending) = &self.fresh_registration
+            && (self.fresh_claim.is_none()
+                || self.codex_runtime.as_ref() != Some(&pending.runtime)
+                || self.app_server_process_generation != Some(pending.process.process_generation)
+                || self.resources.container_ownership.resource_id
+                    != pending.process.primary_container_id
+                || pending.runtime.primary_container_id != pending.process.primary_container_id
+                || pending.runtime.runtime_digest != pending.process.runtime_digest
+                || !pending.process.running
+                || self.radio_credential_ref().map(Id::as_str)
+                    != Some(pending.credential.credential_ref.as_str()))
+        {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
+        if self.fresh_claim.as_ref().is_some_and(|claim| {
+            claim.environment_id != self.resources.environment_id
+                || claim.project_id != self.resources.owner_id
+                || claim.environment_instance_id != self.environment_instance_id
+        }) {
+            return Err(HostControlError::provider_contract_mismatch());
+        }
         if self.contract_version != "1.0.0"
             || self.environment_generation == 0
             || self.app_server_process_generation == Some(0)
@@ -639,6 +667,7 @@ impl DockerOperationRecord {
         }
         self.radio_credential = previous.radio_credential.clone();
         self.runtime_controller = previous.runtime_controller.clone();
+        self.fresh_claim = previous.fresh_claim.clone();
         self.remote_pairing_offered = previous.remote_pairing_offered
             && self.resources.codex_session_volume_ownership
                 == previous.resources.codex_session_volume_ownership;
@@ -781,6 +810,72 @@ pub(crate) fn reconcile_docker_operation_controller_state(
         };
         persist_docker_operation_state(store, state, &next, lifecycle)?;
         *record = next;
+    }
+    Ok(())
+}
+
+pub(crate) fn reconcile_docker_delete_claim(
+    store: &OperationsStore,
+    state: &mut EnvironmentStateRecord,
+    claim: &DeleteClaim,
+    target: &Digest,
+    capability: Option<&RuntimeControllerEnvironmentCapability>,
+) -> Result<(), CommandError> {
+    let mut record = load_docker_operation_record(store, state)?;
+    validate_docker_delete_claim(&record, claim, target)?;
+    if let Some(capability) = capability {
+        if capability.runtime_id != claim.runtime_id
+            || Some(&capability.project_id) != claim.request.project_id.as_ref()
+            || capability.environment_id != claim.request.environment_id
+            || capability.profile_id != claim.profile_id
+            || Some(capability.profile_generation) != claim.request.profile_generation
+            || Some(capability.environment_generation)
+                != claim.request.expected_environment_generation
+        {
+            return Err(HostControlError::destructive_refused().into());
+        }
+        if state.lifecycle != LifecycleState::Absent {
+            record.set_runtime_generations(
+                capability.environment_generation,
+                capability.app_server_process_generation,
+            )?;
+            record.resolve_runtime_controller_registration(Some(capability), false)?;
+            persist_docker_operation_state(store, state, &record, state.lifecycle)?;
+        }
+    } else if state.lifecycle != LifecycleState::Absent {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    if Some(record.environment_generation) != claim.request.expected_environment_generation {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    Ok(())
+}
+
+fn validate_docker_delete_claim(
+    record: &DockerOperationRecord,
+    claim: &DeleteClaim,
+    target: &Digest,
+) -> Result<(), CommandError> {
+    claim.validate()?;
+    let fences = record
+        .runtime_controller
+        .cleanup_fences()
+        .ok_or_else(HostControlError::destructive_refused)?;
+    let matches = |fence: &DockerControllerEnvironmentFence| {
+        fence.profile_id == claim.profile_id
+            && Some(fence.profile_generation) == claim.request.profile_generation
+            && Some(fence.environment_generation) <= claim.request.expected_environment_generation
+    };
+    if record.target.fingerprint() != target
+        || Some(&record.resources.owner_id) != claim.request.project_id.as_ref()
+        || record.resources.environment_id != claim.request.environment_id
+        || Some(record.environment_generation) > claim.request.expected_environment_generation
+        || (!matches(&fences.current) && !fences.previous.as_ref().is_some_and(matches))
+        || spacesuit_provider_docker::DockerRuntimeRealization::fingerprint_imported_resources(
+            &record.resources,
+        )? != claim.resource_set_fingerprint
+    {
+        return Err(HostControlError::destructive_refused().into());
     }
     Ok(())
 }
@@ -1510,6 +1605,127 @@ impl ActiveDockerEnvironment {
         self.operation_record.environment_generation()
     }
 
+    pub(crate) fn fresh_claim(&self) -> Option<&spacesuit_core::runtime_control::FreshClaim> {
+        self.operation_record.fresh_claim.as_ref()
+    }
+
+    pub(crate) fn fresh_registration(&self) -> Option<&super::fresh::FreshRegistration> {
+        self.operation_record.fresh_registration.as_ref()
+    }
+
+    pub(crate) fn record_fresh_registration(
+        &mut self,
+        pending: super::fresh::FreshRegistration,
+    ) -> Result<(), CommandError> {
+        let mut next = self.operation_record.clone();
+        next.fresh_registration = Some(pending);
+        persist_docker_operation_state(&self.store, &mut self.state, &next, LifecycleState::Ready)?;
+        self.operation_record = next;
+        Ok(())
+    }
+
+    // A restarted worker and the existing network controller may both retry.
+    // Accept only progress in these registration fields under the shared lock;
+    // all environment, process, resource and credential identities must agree.
+    pub(crate) fn lock_fresh_registration(&mut self) -> Result<EnvironmentSetGuard, CommandError> {
+        self.lock_fresh_registration_with(|claim| {
+            let operation = super::fresh::FreshOperation::load(
+                claim.project_id.as_str(),
+                &claim.environment_instance_id,
+                &claim.operation_id,
+            )?;
+            if operation.claim != *claim {
+                return Err(HostControlError::destructive_refused().into());
+            }
+            Ok(())
+        })
+    }
+
+    fn lock_fresh_registration_with(
+        &mut self,
+        validate_recorded_successor: impl FnOnce(
+            &spacesuit_core::runtime_control::FreshClaim,
+        ) -> Result<(), CommandError>,
+    ) -> Result<EnvironmentSetGuard, CommandError> {
+        let state = self
+            .store
+            .read_environment(&self.state.project_id, &self.state.environment_id)?
+            .ok_or_else(HostControlError::destructive_refused)?;
+        let record = load_docker_operation_record(&self.store, &state)?;
+        let mut expected_record = self.operation_record.clone();
+        if let (Some(previous), Some(current)) = (&expected_record.fresh_claim, &record.fresh_claim)
+            && previous != current
+        {
+            if !fresh_registration_successor(previous, current) {
+                return Err(HostControlError::destructive_refused().into());
+            }
+            // The worker authorized this native successor before persisting
+            // it. It may now be Uncertain or Created and no longer claimable;
+            // the exact completion fence still governs registration effects.
+            validate_recorded_successor(current)?;
+            expected_record.fresh_claim = Some(current.clone());
+        }
+        if record.fresh_claim.is_some()
+            && (record.fresh_claim != expected_record.fresh_claim
+                || record.fresh_registration != expected_record.fresh_registration)
+        {
+            return Err(HostControlError::destructive_refused().into());
+        }
+        expected_record.fresh_claim.clone_from(&record.fresh_claim);
+        expected_record
+            .fresh_registration
+            .clone_from(&record.fresh_registration);
+        expected_record
+            .runtime_controller
+            .clone_from(&record.runtime_controller);
+        let mut expected_state = self.state.clone();
+        if let (Some(expected), Some(current)) = (&mut expected_state.image, &state.image) {
+            expected.evidence.clone_from(&current.evidence);
+        }
+        expected_state.updated_at.clone_from(&state.updated_at);
+        if expected_record != record || expected_state != state {
+            return Err(HostControlError::destructive_refused().into());
+        }
+        let guard = self.store.lock_environment_set()?;
+        let current = self
+            .store
+            .read_environment(&state.project_id, &state.environment_id)?
+            .ok_or_else(HostControlError::destructive_refused)?;
+        if current != state || load_docker_operation_record(&self.store, &current)? != record {
+            return Err(HostControlError::destructive_refused().into());
+        }
+        self.journal = self
+            .store
+            .open_or_create_journal(&state.project_id, &state.environment_id)?;
+        self.state = state;
+        self.operation_record = record;
+        Ok(guard)
+    }
+
+    pub(crate) fn complete_fresh_hub_registration(&mut self) -> Result<(), CommandError> {
+        if let Some(claim) = self.operation_record.fresh_claim.clone() {
+            let mut next = self.operation_record.clone();
+            next.fresh_claim = None;
+            next.fresh_registration = None;
+            if !self.journal.records().iter().any(|record| matches!(&record.event, JournalEvent::Terminal { operation_id, disposition: TerminalDisposition::Succeeded } if operation_id == &claim.operation_id)) {
+                self.journal.append(current_timestamp(), JournalEvent::Terminal { operation_id: claim.operation_id.clone(), disposition: TerminalDisposition::Succeeded })?;
+            }
+            persist_docker_operation_state(
+                &self.store,
+                &mut self.state,
+                &next,
+                LifecycleState::Ready,
+            )?;
+            self.operation_record = next;
+            super::fresh::FreshOperation::remove_completed(
+                &self.store,
+                &self.journal,
+                &claim.operation_id,
+            )?;
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub const fn app_server_process_generation(&self) -> Option<u64> {
         self.operation_record.app_server_process_generation()
@@ -1863,85 +2079,84 @@ impl ActiveDockerEnvironment {
         &mut self,
         runtime_digest: Digest,
         reconciled_generation: Option<u64>,
+        before_start: impl FnOnce(&mut Self) -> Result<(), CommandError>,
     ) -> Result<AppServerProcess, CommandError> {
         let instance_id = Id::new(format!("app-server-{}", self.resources.environment_id))?;
         if reconciled_generation == Some(0) {
             return Err(HostControlError::provider_contract_mismatch().into());
         }
-        let known_generation = [
-            successful_app_server_generation(&self.journal),
+        let recorded_generation = [
             self.operation_record.app_server_process_generation(),
             reconciled_generation,
         ]
         .into_iter()
         .flatten()
         .max();
-        let inspected_generation = known_generation.unwrap_or(1);
-        let inspection = AppServerRequest::new(
-            self.resources.clone(),
-            instance_id.clone(),
-            inspected_generation,
-            runtime_digest.clone(),
+        let mut generations = app_server_generation_candidates(
+            &self.journal,
+            &self.resources.environment_id,
+            &runtime_digest,
+            recorded_generation,
         )?;
-        let inspection_intent = Digest::of_json(&json!({
-            "kind": "inspect-app-server",
-            "environment": self.resources.environment_id,
-            "instance": inspection.instance_id,
-            "generation": inspection.process_generation,
-            "runtime": inspection.runtime_digest,
-        }))?;
-        let response = invoke_foundation(
-            &mut self.provider,
-            &mut self.journal,
-            "inspect-app-server",
-            inspection_intent,
-            DockerFoundationRequest::InspectAppServer(inspection),
-        )?;
-        let inspected = match response.payload {
-            DockerFoundationResponse::AppServer(process) => process,
-            _ => return Err(HostControlError::provider_contract_mismatch().into()),
-        };
-        if inspected.running {
-            self.record_app_server_process(&inspected)?;
-            return Ok(inspected);
+        let known_generation = generations.last().copied();
+        if generations.is_empty() {
+            generations.insert(1);
         }
-        if reconciled_generation.is_some() {
-            return Err(HostControlError::provider_contract_mismatch().into());
-        }
-
-        let generation = match known_generation {
-            Some(generation) => generation.checked_add(1).ok_or_else(|| {
-                HostControlError::invalid("app-server process generation is exhausted")
-            })?,
-            None => 1,
-        };
-        let request = AppServerRequest::new(
-            self.resources.clone(),
-            instance_id,
-            generation,
-            runtime_digest,
+        let inspected = inspect_app_server_generations(&generations, |generation| {
+            let inspection = AppServerRequest::new(
+                self.resources.clone(),
+                instance_id.clone(),
+                generation,
+                runtime_digest.clone(),
+            )?;
+            let inspection_intent = Digest::of_json(&json!({
+                "kind": "inspect-app-server",
+                "environment": self.resources.environment_id,
+                "instance": inspection.instance_id,
+                "generation": inspection.process_generation,
+                "runtime": inspection.runtime_digest,
+            }))?;
+            invoke_foundation_response(
+                &mut self.provider,
+                &mut self.journal,
+                "inspect-app-server",
+                inspection_intent,
+                DockerFoundationRequest::InspectAppServer(inspection),
+            )
+        })?;
+        let process = reuse_or_start_app_server(
+            self,
+            inspected,
+            known_generation,
+            before_start,
+            |active, generation| {
+                let request = AppServerRequest::new(
+                    active.resources.clone(),
+                    instance_id,
+                    generation,
+                    runtime_digest,
+                )?;
+                let intent = app_server_start_intent(
+                    &active.resources.environment_id,
+                    &request.instance_id,
+                    request.process_generation,
+                    &request.runtime_digest,
+                )?;
+                let response = invoke_foundation(
+                    &mut active.provider,
+                    &mut active.journal,
+                    &format!("start-app-server-generation-{generation}"),
+                    intent,
+                    DockerFoundationRequest::StartAppServer(request),
+                )?;
+                match response.payload {
+                    DockerFoundationResponse::AppServer(process) => Ok(process),
+                    _ => Err(HostControlError::provider_contract_mismatch().into()),
+                }
+            },
         )?;
-        let intent = Digest::of_json(&json!({
-            "kind": "start-app-server",
-            "environment": self.resources.environment_id,
-            "instance": request.instance_id,
-            "generation": request.process_generation,
-            "runtime": request.runtime_digest,
-        }))?;
-        let response = invoke_foundation(
-            &mut self.provider,
-            &mut self.journal,
-            &format!("start-app-server-generation-{generation}"),
-            intent,
-            DockerFoundationRequest::StartAppServer(request),
-        )?;
-        match response.payload {
-            DockerFoundationResponse::AppServer(process) => {
-                self.record_app_server_process(&process)?;
-                Ok(process)
-            }
-            _ => Err(HostControlError::provider_contract_mismatch().into()),
-        }
+        self.record_app_server_process(&process)?;
+        Ok(process)
     }
 
     fn record_app_server_process(
@@ -2001,10 +2216,123 @@ impl ActiveDockerEnvironment {
     }
 }
 
-fn successful_app_server_generation(journal: &Journal) -> Option<u64> {
-    successful_app_server_generation_from_events(
+/// Preserve a live exact process. Replacing an absent one requires local
+/// lifecycle preparation before any start dispatch, even when a Controller
+/// observation supplied its last generation.
+fn reuse_or_start_app_server<T>(
+    context: &mut T,
+    inspected: AppServerProcess,
+    known_generation: Option<u64>,
+    before_start: impl FnOnce(&mut T) -> Result<(), CommandError>,
+    start: impl FnOnce(&mut T, u64) -> Result<AppServerProcess, CommandError>,
+) -> Result<AppServerProcess, CommandError> {
+    if inspected.running {
+        return Ok(inspected);
+    }
+    let generation = match known_generation {
+        Some(generation) => generation.checked_add(1).ok_or_else(|| {
+            HostControlError::invalid("app-server process generation is exhausted")
+        })?,
+        None => 1,
+    };
+    before_start(context)?;
+    start(context, generation)
+}
+
+fn app_server_start_intent(
+    environment_id: &Id,
+    instance_id: &Id,
+    generation: u64,
+    runtime_digest: &Digest,
+) -> Result<Digest, CommandError> {
+    Digest::of_json(&json!({
+        "kind": "start-app-server",
+        "environment": environment_id,
+        "instance": instance_id,
+        "generation": generation,
+        "runtime": runtime_digest,
+    }))
+    .map_err(Into::into)
+}
+
+fn app_server_generation_candidates(
+    journal: &Journal,
+    environment_id: &Id,
+    runtime_digest: &Digest,
+    recorded_generation: Option<u64>,
+) -> Result<BTreeSet<u64>, CommandError> {
+    let confirmed = successful_app_server_generation_from_events(
         journal.records().iter().map(|record| &record.event),
     )
+    .into_iter()
+    .chain(recorded_generation)
+    .max();
+    let mut generations: BTreeSet<_> = confirmed.into_iter().collect();
+    let rejected: BTreeSet<_> = journal
+        .records()
+        .iter()
+        .filter_map(|record| match &record.event {
+            JournalEvent::ProviderObserved {
+                operation_id,
+                disposition: ProviderDisposition::Failed | ProviderDisposition::Unsupported,
+                receipt_digest: None,
+            } => Some(operation_id),
+            _ => None,
+        })
+        .collect();
+    let instance_id = Id::new(format!("app-server-{environment_id}"))?;
+    for record in journal.records() {
+        let JournalEvent::Intent {
+            operation_id,
+            intent_digest,
+            ..
+        } = &record.event
+        else {
+            continue;
+        };
+        let Some(intended) = app_server_generation_from_operation_id(operation_id) else {
+            continue;
+        };
+        if rejected.contains(operation_id) || confirmed.is_some_and(|current| intended < current) {
+            continue;
+        }
+        if *intent_digest
+            == app_server_start_intent(environment_id, &instance_id, intended, runtime_digest)?
+        {
+            // Intent is durable before provider dispatch. A crash or uncertain
+            // response may leave this exact generation running without a
+            // success receipt. Reserve it for inspection, never infer liveness
+            // or replay a start from the journal alone.
+            generations.insert(intended);
+        }
+    }
+    Ok(generations)
+}
+
+fn inspect_app_server_generations(
+    generations: &BTreeSet<u64>,
+    mut inspect: impl FnMut(u64) -> Result<ProviderResponse<DockerFoundationResponse>, CommandError>,
+) -> Result<AppServerProcess, CommandError> {
+    let mut remaining = generations.iter().rev().peekable();
+    while let Some(generation) = remaining.next() {
+        let response = inspect(*generation)?;
+        if remaining.peek().is_some()
+            && response.status == ProviderStatus::Failed
+            && response.receipt_digest.is_none()
+            && matches!(&response.payload, DockerFoundationResponse::Rejected(rejection)
+                if rejection.code == FoundationRejectionCode::DkrProcessConflict)
+        {
+            // An uncertain later start can coexist with an earlier pending
+            // intent. Inspect each exact candidate instead of assuming the
+            // highest journaled generation is the running process.
+            continue;
+        }
+        return match accept_foundation_response(response)?.payload {
+            DockerFoundationResponse::AppServer(process) => Ok(process),
+            _ => Err(HostControlError::provider_contract_mismatch().into()),
+        };
+    }
+    Err(HostControlError::provider_contract_mismatch().into())
 }
 
 fn successful_app_server_generation_from_events<'a>(
@@ -2064,12 +2392,33 @@ pub(crate) fn activate_persistent_for_project_instance_with_configuration_locked
     rebuild: bool,
     private_control_ingress: Option<PrivateControlIngress>,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
+    activate_fresh_or_retained_locked(
+        _environment_set,
+        project_root,
+        configuration,
+        environment_instance,
+        rebuild,
+        private_control_ingress,
+        None,
+    )
+}
+
+pub(crate) fn activate_fresh_or_retained_locked(
+    _environment_set: &EnvironmentSetGuard,
+    project_root: &Path,
+    configuration: ConfigurationDocument,
+    environment_instance: &EnvironmentInstanceId,
+    rebuild: bool,
+    private_control_ingress: Option<PrivateControlIngress>,
+    fresh: Option<super::fresh::FreshOperation>,
+) -> Result<ActiveDockerEnvironment, CommandError> {
     activate_for_project_with_configuration(
         project_root,
         configuration,
         environment_instance,
         rebuild,
         private_control_ingress,
+        fresh,
     )
 }
 
@@ -2135,6 +2484,7 @@ fn activate_for_project_with_configuration(
     environment_instance: &EnvironmentInstanceId,
     rebuild: bool,
     private_control_ingress: Option<PrivateControlIngress>,
+    mut fresh: Option<super::fresh::FreshOperation>,
 ) -> Result<ActiveDockerEnvironment, CommandError> {
     validate_activation_configuration(&configuration, rebuild)?;
     let strong_network_control = configuration.network_control_enabled();
@@ -2202,7 +2552,26 @@ fn activate_for_project_with_configuration(
         },
         None => None,
     };
-    let workspace = prepare_workspace(&configuration, &plan)?;
+    let mut workspace = prepare_workspace(&configuration, &plan)?;
+    if let Some(reference) = fresh
+        .as_ref()
+        .and_then(|operation| operation.claim.source_ref.as_ref())
+    {
+        let PreparedWorkspace::Remote(intent) = &workspace else {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        };
+        workspace = PreparedWorkspace::Remote(
+            RemoteWorkspaceIntent::new(
+                intent.workspace_id(),
+                intent.repository().canonical_remote().clone(),
+                intent.repository().credential_handle().map(str::to_owned),
+                Some(reference.clone()),
+                intent.submodules(),
+                intent.lfs(),
+            )?
+            .with_clone_depth(intent.shallow(), intent.depth())?,
+        );
+    }
     if let Some(intent) = workspace.remote_intent() {
         match intent.repository().canonical_remote().kind() {
             GitRemoteKind::Https => {
@@ -2370,6 +2739,65 @@ fn activate_for_project_with_configuration(
     ensure = ensure.with_gpus(configured_gpus(&configuration)?)?;
     ensure = configure_engine_authority(ensure, &configuration, &target, private_engine_plan)?;
     let mut journal = store.open_or_create_journal(&owner_id, &environment_id)?;
+    if let Some(operation) = &mut fresh {
+        operation.check_current_claim()?;
+        if operation.claim.environment_id != environment_id
+            || operation.claim.environment_instance_id != *environment_instance
+            || operation.claim.project_id != owner_id
+        {
+            return Err(HostControlError::provider_contract_mismatch().into());
+        }
+        let source_prefix = format!("{}-source-", operation.claim.operation_id);
+        let source_operation = Id::new(format!("{source_prefix}{}", operation.claim.attempt))?;
+        if operation.workspace.is_none() {
+            for record in journal.records() {
+                if let JournalEvent::Intent { operation_id, .. } = &record.event
+                    && operation_id.as_str().starts_with(&source_prefix)
+                {
+                    let settled_resolution = journal.records().iter().any(|terminal| matches!(&terminal.event, JournalEvent::Terminal { operation_id: completed, disposition: TerminalDisposition::Failed | TerminalDisposition::Succeeded } if completed == operation_id));
+                    if !settled_resolution || operation_id == &source_operation {
+                        return Err(HostControlError::backend_failure(true).into());
+                    }
+                }
+            }
+            journal.append(
+                current_timestamp(),
+                JournalEvent::Intent {
+                    operation_id: source_operation.clone(),
+                    idempotency_key: operation.claim.creation_idempotency_key.clone(),
+                    intent_digest: operation.claim.request_digest.clone(),
+                },
+            )?;
+        }
+        let pinned = match provider.resolve_workspace_checkpoint(
+            &ProviderRequest {
+                operation_id: operation.claim.operation_id.clone(),
+                idempotency_key: operation.claim.creation_idempotency_key.clone(),
+                intent_digest: operation.claim.request_digest.clone(),
+                payload: ensure.clone(),
+            },
+            strong_network_control,
+        ) {
+            Ok(pinned) => pinned,
+            Err(failure) => {
+                if !failure.may_have_mutated && operation.workspace.is_none() {
+                    journal.append(
+                        current_timestamp(),
+                        JournalEvent::Terminal {
+                            operation_id: source_operation,
+                            disposition: TerminalDisposition::Failed,
+                        },
+                    )?;
+                }
+                return Err(provider_failure(failure));
+            }
+        };
+        operation.workspace = Some(pinned);
+        operation.persist(&store, &mut journal)?;
+        if !journal.records().iter().any(|record| matches!(&record.event, JournalEvent::Terminal { operation_id, .. } if operation_id == &source_operation)) {
+            journal.append(current_timestamp(), JournalEvent::Terminal { operation_id: source_operation, disposition: TerminalDisposition::Succeeded })?;
+        }
+    }
     let ensure_intent = Digest::of_json(&json!({
         "kind": "ensure-workspace",
         "configuration": configuration.configuration_digest(),
@@ -2516,6 +2944,9 @@ fn activate_for_project_with_configuration(
     )?;
     if let Some(previous) = &prior_operation_record {
         operation_record.carry_remote_registration_state(previous)?;
+    }
+    if let Some(fresh) = fresh {
+        operation_record.fresh_claim = Some(fresh.claim);
     }
     if !prior_state.as_ref().is_some_and(|state| {
         state
@@ -2669,6 +3100,89 @@ pub(crate) fn load_docker_operation_record(
         return Err(HostControlError::provider_contract_mismatch());
     }
     Ok(record)
+}
+
+/// Reopen only the registration context of an already provisioned Fresh launch.
+/// This does not activate Docker, authentication, networking, or an app-server.
+pub(crate) fn recover_fresh_registration(
+    store: OperationsStore,
+    state: EnvironmentStateRecord,
+) -> Result<Option<ActiveDockerEnvironment>, CommandError> {
+    let Some(record) = prior_docker_operation_record(&store, Some(&state))? else {
+        return Ok(None);
+    };
+    if record.fresh_registration.is_none() {
+        return Ok(None);
+    }
+    let journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+    Ok(Some(ActiveDockerEnvironment {
+        provider: DockerFoundationProvider::new(record.target.clone()),
+        resources: record.resources.clone(),
+        journal,
+        store,
+        state,
+        codex_auto_update: false,
+        codex_update_checked: true,
+        codex_update_result: None,
+        authentication: None,
+        _network_services: None,
+        _network_admission: None,
+        operation_record: record,
+    }))
+}
+
+fn fresh_registration_successor(
+    previous: &spacesuit_core::runtime_control::FreshClaim,
+    current: &spacesuit_core::runtime_control::FreshClaim,
+) -> bool {
+    let cancellation = previous.attempt == current.attempt
+        && previous.attempt_idempotency_key == current.attempt_idempotency_key
+        && !previous.cancellation_requested
+        && current.cancellation_requested;
+    let retry = !previous.cancellation_requested
+        && previous.attempt.checked_add(1) == Some(current.attempt)
+        && previous.attempt_idempotency_key != current.attempt_idempotency_key;
+    if !cancellation && !retry {
+        return false;
+    }
+    let mut expected = previous.clone();
+    expected.attempt = current.attempt;
+    expected
+        .attempt_idempotency_key
+        .clone_from(&current.attempt_idempotency_key);
+    expected.cancellation_requested = current.cancellation_requested;
+    expected == *current
+}
+
+// The caller verifies the current Controller claim before acquiring the native
+// environment-set lock. A retry may reuse this exact pending registration;
+// it cannot adopt another source, configuration, target, or environment.
+pub(crate) fn advance_fresh_registration_attempt(
+    store: &OperationsStore,
+    claim: &spacesuit_core::runtime_control::FreshClaim,
+    target: &Digest,
+) -> Result<Option<EnvironmentStateRecord>, CommandError> {
+    let Some(mut state) = store.read_environment(&claim.project_id, &claim.environment_id)? else {
+        return Ok(None);
+    };
+    let Some(mut record) = prior_docker_operation_record(store, Some(&state))? else {
+        return Ok(None);
+    };
+    if record.fresh_registration.is_none() {
+        return Ok(None);
+    }
+    if record.target.fingerprint() != target
+        || !record.fresh_claim.as_ref().is_some_and(|previous| {
+            previous == claim || fresh_registration_successor(previous, claim)
+        })
+    {
+        return Err(HostControlError::destructive_refused().into());
+    }
+    if record.fresh_claim.as_ref() != Some(claim) {
+        record.fresh_claim = Some(claim.clone());
+        persist_docker_operation_state(store, &mut state, &record, LifecycleState::Ready)?;
+    }
+    Ok(Some(state))
 }
 
 fn prior_docker_operation_record(
@@ -3681,6 +4195,22 @@ pub(crate) fn invoke_foundation(
     intent_digest: Digest,
     payload: DockerFoundationRequest,
 ) -> Result<ProviderResponse<DockerFoundationResponse>, CommandError> {
+    accept_foundation_response(invoke_foundation_response(
+        provider,
+        journal,
+        kind,
+        intent_digest,
+        payload,
+    )?)
+}
+
+fn invoke_foundation_response(
+    provider: &mut DockerFoundationProvider,
+    journal: &mut Journal,
+    kind: &str,
+    intent_digest: Digest,
+    payload: DockerFoundationRequest,
+) -> Result<ProviderResponse<DockerFoundationResponse>, CommandError> {
     let sequence = journal.records().len();
     let operation_id = Id::new(format!("{kind}-{sequence}"))?;
     let timestamp = Timestamp::now().to_string();
@@ -3725,6 +4255,12 @@ pub(crate) fn invoke_foundation(
             disposition: terminal,
         },
     )?;
+    Ok(response)
+}
+
+fn accept_foundation_response(
+    response: ProviderResponse<DockerFoundationResponse>,
+) -> Result<ProviderResponse<DockerFoundationResponse>, CommandError> {
     if let DockerFoundationResponse::Rejected(rejection) = &response.payload {
         return Err(HostControlError::backend_rejected(rejection.message.clone()).into());
     }
@@ -3770,6 +4306,7 @@ pub(crate) fn provider_failure(failure: ProviderFailure) -> CommandError {
 #[cfg(test)]
 mod tests {
     use std::{
+        collections::BTreeSet,
         fs,
         time::{SystemTime, UNIX_EPOCH},
     };
@@ -3778,24 +4315,27 @@ mod tests {
         DockerOperationRecord, DockerRadioCredentialRegistration, DockerRuntimeControllerFence,
         DockerRuntimeControllerRegistration, HostGitAuthentication, JournalEvent,
         ProviderDisposition, TerminalDisposition, absent_docker_cleanup_is_staged,
-        app_server_generation_from_operation_id, backend_observations,
+        app_server_generation_candidates, app_server_generation_from_operation_id,
+        app_server_start_intent, backend_observations,
         complete_docker_operation_controller_unregistration,
         completed_radio_credential_replacement, completed_runtime_controller_registration,
         compose_project_image_reference, creation_nonce, docker_cleanup_scopes, fetch_git_context,
-        finalize_absent_docker_cleanup, load_docker_operation_record,
-        lock_unchanged_docker_environment, next_local_environment_generation,
-        next_radio_credential_registration, pending_runtime_controller_registration,
-        prepare_git_context_checkout, reconcile_docker_operation_controller_state,
-        resolve_git_context_commit, resolved_runtime_controller_registration,
-        resource_observations, ssh_remote_authority_text, stage_absent_docker_cleanup_finalization,
+        finalize_absent_docker_cleanup, inspect_app_server_generations,
+        load_docker_operation_record, lock_unchanged_docker_environment,
+        next_local_environment_generation, next_radio_credential_registration,
+        pending_runtime_controller_registration, prepare_git_context_checkout,
+        reconcile_docker_operation_controller_state, resolve_git_context_commit,
+        resolved_runtime_controller_registration, resource_observations, reuse_or_start_app_server,
+        ssh_remote_authority_text, stage_absent_docker_cleanup_finalization,
         store_docker_operation_record, successful_app_server_generation_from_events,
         validate_radio_relaunch_state,
     };
     use serde_json::json;
+    use spacesuit_core::backend::{ProviderResponse, ProviderStatus};
     use spacesuit_core::configuration::{
         ConfigurationDocument, Digest, ErrorCode, ObservationSupport,
     };
-    use spacesuit_core::host_control::{Id, OwnershipProof};
+    use spacesuit_core::host_control::{HostControlError, Id, Journal, OwnershipProof};
     use spacesuit_core::operations::{
         BackendCompatibility, CompatibilityVerdict, ContractRecordReference, DestructiveOperation,
         DestructivePreview, DurabilityDecision, DurabilityDisposition, DurabilityScope,
@@ -3809,12 +4349,344 @@ mod tests {
         RuntimeControllerOutcome, RuntimeControllerReceipt,
     };
     use spacesuit_provider_docker::{
-        ContainerImage, DockerCleanupScope, DockerControllerEnvironmentFence,
+        AppServerProcess, ContainerImage, DockerCleanupScope, DockerControllerEnvironmentFence,
         DockerControllerUnregistrationFences, DockerDaemonMode, DockerDiscovery,
-        DockerEndpointKind, DockerEngineAuthorityRequest, DockerHostArchitecture,
-        DockerHostOperatingSystem, DockerNetworkAccess, DockerProduct, DockerResourceSet,
-        DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerTarget,
+        DockerEndpointKind, DockerEngineAuthorityRequest, DockerFoundationResponse,
+        DockerHostArchitecture, DockerHostOperatingSystem, DockerNetworkAccess, DockerProduct,
+        DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerTarget,
+        FoundationRejection, FoundationRejectionCode,
     };
+
+    fn inspected_app_server(running: bool) -> AppServerProcess {
+        AppServerProcess {
+            app_server_instance_id: Id::new("app-server-environment-1").unwrap(),
+            process_generation: 4,
+            primary_container_id: Id::new("container-1").unwrap(),
+            socket_path: "/run/spacesuit/app-server-4.sock".to_owned(),
+            pid: running.then_some(100),
+            running,
+            runtime_digest: Digest::of_text("runtime"),
+        }
+    }
+
+    fn app_server_inspection_response(
+        generation: u64,
+        process: &AppServerProcess,
+    ) -> ProviderResponse<DockerFoundationResponse> {
+        let exact = generation == process.process_generation;
+        ProviderResponse {
+            operation_id: Id::new(format!("inspect-app-server-{generation}")).unwrap(),
+            idempotency_key: Id::new(format!("inspect-app-server-{generation}-key")).unwrap(),
+            status: if exact {
+                ProviderStatus::Succeeded
+            } else {
+                ProviderStatus::Failed
+            },
+            receipt_digest: exact.then(|| Digest::of_text("inspection")),
+            payload: if exact {
+                DockerFoundationResponse::AppServer(process.clone())
+            } else {
+                DockerFoundationResponse::Rejected(FoundationRejection {
+                    code: FoundationRejectionCode::DkrProcessConflict,
+                    message: "app-server inspection found a different or additional process"
+                        .to_owned(),
+                })
+            },
+        }
+    }
+
+    // TC-CON-HOST-CONTROL-001: a retained local launch preserves an exact live
+    // app-server and restores a missing process only after lifecycle fencing.
+    #[test]
+    fn retained_launch_reuses_a_live_app_server_without_retiring_remote_authority() {
+        let inspected = inspected_app_server(true);
+        let process = reuse_or_start_app_server(
+            &mut (),
+            inspected.clone(),
+            Some(4),
+            |_| panic!("a live app-server must not be quiesced for replacement"),
+            |_, _| panic!("a live app-server must not be started again"),
+        )
+        .unwrap();
+        assert_eq!(process, inspected);
+    }
+
+    #[test]
+    fn retained_launch_fences_remote_authority_before_replacing_a_missing_app_server() {
+        let mut prepared = false;
+        let process = reuse_or_start_app_server(
+            &mut prepared,
+            inspected_app_server(false),
+            Some(7),
+            |prepared| {
+                *prepared = true;
+                Ok(())
+            },
+            |prepared, generation| {
+                assert!(*prepared);
+                assert_eq!(generation, 8);
+                let mut process = inspected_app_server(true);
+                process.process_generation = generation;
+                Ok(process)
+            },
+        )
+        .unwrap();
+        assert!(process.running);
+        assert_eq!(process.process_generation, 8);
+    }
+
+    #[test]
+    fn failed_lifecycle_preparation_prevents_app_server_start() {
+        let error = reuse_or_start_app_server(
+            &mut (),
+            inspected_app_server(false),
+            Some(4),
+            |_| Err(HostControlError::partial_state().into()),
+            |_, _| panic!("failed lifecycle preparation must prevent start dispatch"),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            super::CommandError::HostControl(error)
+                if error.code.as_str() == "OPS_PARTIAL_STATE"
+        ));
+    }
+
+    #[test]
+    fn exhausted_app_server_generation_prevents_lifecycle_mutation() {
+        assert!(
+            reuse_or_start_app_server(
+                &mut (),
+                inspected_app_server(false),
+                Some(u64::MAX),
+                |_| panic!("generation exhaustion must be rejected before mutation"),
+                |_, _| panic!("generation exhaustion must prevent start dispatch"),
+            )
+            .is_err()
+        );
+    }
+
+    // TC-CON-HOST-CONTROL-001: the durable start intent survives loss of the
+    // provider receipt and guides exact inspection rather than a blind replay.
+    #[test]
+    fn retained_launch_reopens_and_reuses_a_started_but_unrecorded_app_server() {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-unrecorded-app-server-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let environment_id = Id::new("environment-1").unwrap();
+        let process = inspected_app_server(true);
+        for (index, (disposition, rejected_higher)) in [
+            (None, true),
+            (Some(ProviderDisposition::Partial), true),
+            (Some(ProviderDisposition::ContractMismatch), true),
+            (None, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = root.join(format!("journal-{index}.jsonl"));
+            let operation_id = Id::new("start-app-server-generation-4-0").unwrap();
+            let mut journal = Journal::open(&path).unwrap();
+            journal
+                .append(
+                    "2026-09-04T00:00:00Z",
+                    JournalEvent::Intent {
+                        operation_id: operation_id.clone(),
+                        idempotency_key: Id::new(format!("{operation_id}-key")).unwrap(),
+                        intent_digest: app_server_start_intent(
+                            &environment_id,
+                            &process.app_server_instance_id,
+                            process.process_generation,
+                            &process.runtime_digest,
+                        )
+                        .unwrap(),
+                    },
+                )
+                .unwrap();
+            if let Some(disposition) = disposition {
+                journal
+                    .append(
+                        "2026-09-04T00:00:01Z",
+                        JournalEvent::ProviderObserved {
+                            operation_id,
+                            disposition,
+                            receipt_digest: None,
+                        },
+                    )
+                    .unwrap();
+            }
+            // A later attempted generation was rejected before mutation, for
+            // example because the prior delayed process appeared meanwhile.
+            let rejected_id = Id::new("start-app-server-generation-5-2").unwrap();
+            journal
+                .append(
+                    "2026-09-04T00:00:02Z",
+                    JournalEvent::Intent {
+                        operation_id: rejected_id.clone(),
+                        idempotency_key: Id::new(format!("{rejected_id}-key")).unwrap(),
+                        intent_digest: app_server_start_intent(
+                            &environment_id,
+                            &process.app_server_instance_id,
+                            5,
+                            &process.runtime_digest,
+                        )
+                        .unwrap(),
+                    },
+                )
+                .unwrap();
+            if rejected_higher {
+                journal
+                    .append(
+                        "2026-09-04T00:00:03Z",
+                        JournalEvent::ProviderObserved {
+                            operation_id: rejected_id,
+                            disposition: ProviderDisposition::Failed,
+                            receipt_digest: None,
+                        },
+                    )
+                    .unwrap();
+            }
+            // The provider started generation 4, but local state still says 3
+            // and the launcher exits before recording a successful observation.
+            drop(journal);
+            let reopened = Journal::open(&path).unwrap();
+            let generations = app_server_generation_candidates(
+                &reopened,
+                &environment_id,
+                &process.runtime_digest,
+                Some(3),
+            )
+            .unwrap();
+            assert!(generations.contains(&process.process_generation));
+            assert_eq!(generations.contains(&5), !rejected_higher);
+            let mut inspected = Vec::new();
+            let observed = inspect_app_server_generations(&generations, |generation| {
+                inspected.push(generation);
+                Ok(app_server_inspection_response(generation, &process))
+            })
+            .unwrap();
+            assert_eq!(
+                inspected,
+                if rejected_higher { vec![4] } else { vec![5, 4] }
+            );
+            let recovered = reuse_or_start_app_server(
+                &mut (),
+                observed,
+                generations.last().copied(),
+                |_| panic!("the exact recovered process must retain remote authority"),
+                |_, _| panic!("the uncertain start must never be replayed"),
+            )
+            .unwrap();
+            assert_eq!(recovered, process);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn app_server_recovery_ignores_intent_for_a_different_runtime_or_identity() {
+        let root = std::env::temp_dir().join(format!(
+            "spacesuit-app-server-intent-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let mut journal = Journal::open(root.join("journal.jsonl")).unwrap();
+        let environment_id = Id::new("environment-1").unwrap();
+        let process = inspected_app_server(true);
+        for (index, environment, instance, runtime) in [
+            (
+                0,
+                Id::new("another-environment").unwrap(),
+                process.app_server_instance_id.clone(),
+                process.runtime_digest.clone(),
+            ),
+            (
+                1,
+                environment_id.clone(),
+                Id::new("another-instance").unwrap(),
+                process.runtime_digest.clone(),
+            ),
+            (
+                2,
+                environment_id.clone(),
+                process.app_server_instance_id.clone(),
+                Digest::of_text("another-runtime"),
+            ),
+        ] {
+            let operation_id = Id::new(format!("start-app-server-generation-9-{index}")).unwrap();
+            journal
+                .append(
+                    "2026-09-04T00:00:00Z",
+                    JournalEvent::Intent {
+                        operation_id: operation_id.clone(),
+                        idempotency_key: Id::new(format!("{operation_id}-key")).unwrap(),
+                        intent_digest: app_server_start_intent(
+                            &environment,
+                            &instance,
+                            9,
+                            &runtime,
+                        )
+                        .unwrap(),
+                    },
+                )
+                .unwrap();
+        }
+        assert!(
+            app_server_generation_candidates(
+                &journal,
+                &environment_id,
+                &process.runtime_digest,
+                None
+            )
+            .unwrap()
+            .is_empty()
+        );
+        drop(journal);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recorded_candidates_do_not_accept_an_unknown_process_or_hide_other_failures() {
+        let generations = BTreeSet::from([3, 4, 5]);
+        let mut unknown = inspected_app_server(true);
+        unknown.process_generation = 9;
+        assert!(
+            inspect_app_server_generations(&generations, |generation| {
+                Ok(app_server_inspection_response(generation, &unknown))
+            })
+            .is_err()
+        );
+        for code in [
+            FoundationRejectionCode::DkrOwnershipMismatch,
+            FoundationRejectionCode::DkrArtifactIntegrity,
+            FoundationRejectionCode::DkrContractMismatch,
+        ] {
+            let mut calls = 0;
+            assert!(
+                inspect_app_server_generations(&generations, |generation| {
+                    calls += 1;
+                    let mut response = app_server_inspection_response(generation, &unknown);
+                    let DockerFoundationResponse::Rejected(rejection) = &mut response.payload
+                    else {
+                        unreachable!()
+                    };
+                    rejection.code = code;
+                    Ok(response)
+                })
+                .is_err()
+            );
+            assert_eq!(calls, 1);
+        }
+    }
 
     #[test]
     fn radio_cannot_be_disabled_while_remote_state_is_retained() {
@@ -3873,6 +4745,7 @@ mod tests {
             app_server_process_generation: environment_generation,
             running: true,
             restart_supported: true,
+            delete_supported: false,
         }
     }
 
@@ -4145,8 +5018,12 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn remote_generation_and_confirmed_controller_retirement_are_durable_before_local_stop() {
+    fn registered_native_environment_fixture() -> (
+        std::path::PathBuf,
+        OperationsStore,
+        EnvironmentStateRecord,
+        DockerOperationRecord,
+    ) {
         let root = std::env::temp_dir().join(format!(
             "spacesuit-remote-restart-remove-{}-{}",
             std::process::id(),
@@ -4227,7 +5104,7 @@ mod tests {
             persisted_before_hub_ensure.radio_credential_ref(),
             Some(&credential_ref)
         );
-        let mut state = EnvironmentStateRecord::new(
+        let state = EnvironmentStateRecord::new(
             owner_id.clone(),
             environment_id.clone(),
             LifecycleState::Ready,
@@ -4261,6 +5138,112 @@ mod tests {
         )
         .unwrap();
         store.write_environment(&state).unwrap();
+        (root, store, state, record)
+    }
+
+    #[test]
+    fn native_delete_matches_frozen_ownership_and_preserves_its_controller_fence() {
+        use super::{DeleteClaim, reconcile_docker_delete_claim};
+        let (root, store, mut state, record) = registered_native_environment_fixture();
+        let capability = controller_capability("profile-1", 1, 2);
+        let request = spacesuit_core::runtime_control::RuntimeControllerRequest {
+            contract_version: RUNTIME_CONTROLLER_CONTRACT_VERSION.to_owned(),
+            operation:
+                spacesuit_core::runtime_control::RuntimeControllerOperation::DeleteEnvironment,
+            runtime_id: capability.runtime_id.clone(),
+            project_id: Some(state.project_id.clone()),
+            environment_id: state.environment_id.clone(),
+            profile_generation: Some(1),
+            expected_environment_generation: Some(2),
+            idempotency_key: Id::new("native-delete").unwrap(),
+            retain_state: Some(false),
+        };
+        let claim = DeleteClaim {
+            operation_id: Id::new("delete-operation").unwrap(),
+            request_digest: request.digest().unwrap(),
+            runtime_id: request.runtime_id.clone(),
+            host_id: Id::new("host-1").unwrap(),
+            host_generation: 1,
+            request,
+            profile_id: capability.profile_id.clone(),
+            resource_set_fingerprint:
+                spacesuit_provider_docker::DockerRuntimeRealization::fingerprint_imported_resources(
+                    record.resources(),
+                )
+                .unwrap(),
+        };
+        let before = state.clone();
+        for dimension in [
+            "project",
+            "environment",
+            "profile",
+            "generation",
+            "resources",
+            "target",
+        ] {
+            let mut crossed = claim.clone();
+            let mut target = record.target.fingerprint().clone();
+            match dimension {
+                "project" => crossed.request.project_id = Some(Id::new("project-2").unwrap()),
+                "environment" => crossed.request.environment_id = Id::new("environment-2").unwrap(),
+                "profile" => crossed.profile_id = Id::new("profile-2").unwrap(),
+                "generation" => crossed.request.profile_generation = Some(2),
+                "resources" => {
+                    crossed.resource_set_fingerprint = Digest::of_text("different-resources")
+                }
+                "target" => target = Digest::of_text("different-target"),
+                _ => unreachable!(),
+            }
+            crossed.request_digest = crossed.request.digest().unwrap();
+            assert!(
+                reconcile_docker_delete_claim(
+                    &store,
+                    &mut state,
+                    &crossed,
+                    &target,
+                    Some(&capability)
+                )
+                .is_err(),
+                "{dimension}"
+            );
+            assert_eq!(state, before);
+            assert_eq!(
+                load_docker_operation_record(&store, &state).unwrap(),
+                record
+            );
+        }
+        reconcile_docker_delete_claim(
+            &store,
+            &mut state,
+            &claim,
+            record.target.fingerprint(),
+            Some(&capability),
+        )
+        .unwrap();
+        let recovered = load_docker_operation_record(&store, &state).unwrap();
+        assert_eq!(recovered.environment_generation(), 2);
+        assert_eq!(
+            recovered
+                .runtime_controller
+                .cleanup_fences()
+                .unwrap()
+                .current
+                .environment_generation,
+            2
+        );
+        assert_eq!(recovered.resources(), record.resources());
+        assert!(recovered.runtime_controller.requires_reconciliation());
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn remote_generation_and_confirmed_controller_retirement_are_durable_before_local_stop() {
+        let (root, store, mut state, mut record) = registered_native_environment_fixture();
+        let resources = record.resources.clone();
+        let owner_id = resources.owner_id.clone();
+        let environment_id = resources.environment_id.clone();
+        let credential_ref = record.radio_credential_ref().unwrap().clone();
         let ownership_fingerprint =
             Digest::of_json(&serde_json::to_value(&resources.container_ownership).unwrap())
                 .unwrap();
@@ -4376,6 +5359,207 @@ mod tests {
         drifted.updated_at = "2099-01-01T00:00:00Z".to_owned();
         store.write_environment(&drifted).unwrap();
         assert!(lock_unchanged_docker_environment(&store, &expected_state, &record).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // TC-CON-HOST-CONTROL-002: process loss after Created must retain enough
+    // native context for registration without activating another environment.
+    #[test]
+    fn fresh_registration_survives_restart_and_converges_with_an_existing_retry() {
+        use crate::commands::{fresh::FreshRegistration, radio::RadioEnvironmentCredential};
+        use spacesuit_core::runtime_control::FreshClaim;
+        use spacesuit_provider_docker::{
+            CodexRuntimeIdentity, DockerDesktopSshEndpoint, DockerDesktopSshReady,
+        };
+
+        let (root, store, mut state, mut record) = registered_native_environment_fixture();
+        let claim = FreshClaim {
+            operation_id: Id::new("fresh-registration").unwrap(),
+            request_digest: Digest::of_text("request"),
+            runtime_id: Id::new("local-runtime").unwrap(),
+            host_id: Id::new("local-host").unwrap(),
+            host_generation: 1,
+            creation_idempotency_key: Id::new("fresh-registration-key").unwrap(),
+            project_id: state.project_id.clone(),
+            template_id: Id::new("standard").unwrap(),
+            template_revision: Digest::of_text("registered-template-mapping"),
+            environment_id: state.environment_id.clone(),
+            environment_instance_id: record.environment_instance_id.clone(),
+            cancellation_requested: false,
+            attempt: 1,
+            attempt_idempotency_key: Id::new("fresh-registration-key").unwrap(),
+            source_ref: None,
+        };
+        let mut journal = store
+            .open_or_create_journal(&state.project_id, &state.environment_id)
+            .unwrap();
+        journal
+            .append(
+                "2026-09-06T00:00:00Z",
+                JournalEvent::Intent {
+                    operation_id: claim.operation_id.clone(),
+                    idempotency_key: claim.creation_idempotency_key.clone(),
+                    intent_digest: claim.request_digest.clone(),
+                },
+            )
+            .unwrap();
+        let runtime = CodexRuntimeIdentity {
+            primary_container_id: record.resources.container_ownership.resource_id.clone(),
+            installed_path: "/opt/spacesuit/codex-package/bin/codex".to_owned(),
+            release: "0.110.0".to_owned(),
+            architecture: DockerHostArchitecture::Amd64,
+            runtime_digest: Digest::of_text("runtime"),
+        };
+        let pending = FreshRegistration {
+            credential: RadioEnvironmentCredential {
+                credential_ref: spacesuit_radio::RadioId::new(
+                    record.radio_credential_ref().unwrap().as_str(),
+                )
+                .unwrap(),
+                public_key: b"radio public key".to_vec(),
+            },
+            desktop_public_key: b"desktop public key".to_vec(),
+            ssh: DockerDesktopSshReady {
+                endpoint: DockerDesktopSshEndpoint {
+                    host_address: "127.0.0.1".to_owned(),
+                    host_port: 2222,
+                    runtime_user: record.resources.runtime_user.clone(),
+                },
+                radio_endpoint: None,
+                host_public_key: "host public key".to_owned(),
+            },
+            process: AppServerProcess {
+                primary_container_id: runtime.primary_container_id.clone(),
+                process_generation: 1,
+                ..inspected_app_server(true)
+            },
+            runtime: runtime.clone(),
+        };
+        record.codex_runtime = Some(runtime);
+        record.fresh_claim = Some(claim);
+        record.fresh_registration = Some(pending.clone());
+        super::persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)
+            .unwrap();
+        let mut original =
+            super::recover_fresh_registration(OperationsStore::open(&root).unwrap(), state.clone())
+                .unwrap()
+                .unwrap();
+        let mut recovered =
+            super::recover_fresh_registration(OperationsStore::open(&root).unwrap(), state.clone())
+                .unwrap()
+                .unwrap();
+        assert_eq!(recovered.fresh_registration(), Some(&pending));
+        assert_eq!(recovered.resources, original.resources);
+        assert_eq!(recovered.app_server_process_generation(), Some(1));
+        assert!(recovered.authentication.is_none());
+        assert!(recovered._network_services.is_none());
+
+        let mut drifted = record.clone();
+        drifted
+            .fresh_registration
+            .as_mut()
+            .unwrap()
+            .process
+            .process_generation += 1;
+        assert!(store_docker_operation_record(&store, &drifted).is_err());
+        drifted = record.clone();
+        drifted.environment_generation += 1;
+        super::persist_docker_operation_state(&store, &mut state, &drifted, LifecycleState::Ready)
+            .unwrap();
+        assert!(original.lock_fresh_registration().is_err());
+        super::persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)
+            .unwrap();
+
+        // The Controller admitted attempt 2 after attempt 1 became Uncertain.
+        // Advance only the native claim; the existing controller keeps the
+        // exact registration, resources, process and configuration it launched.
+        let mut next_claim = record.fresh_claim.clone().unwrap();
+        next_claim.attempt += 1;
+        next_claim.attempt_idempotency_key = Id::new("fresh-registration-retry").unwrap();
+        let native_lock = store.lock_environment_set().unwrap();
+        assert!(
+            super::advance_fresh_registration_attempt(
+                &store,
+                &next_claim,
+                &Digest::of_text("another target"),
+            )
+            .is_err()
+        );
+        let mut crossed_claim = next_claim.clone();
+        crossed_claim.source_ref = Some(
+            spacesuit_core::workspace::WorkspaceRef::new(
+                spacesuit_core::workspace::WorkspaceRefKind::Branch,
+                "different-source",
+            )
+            .unwrap(),
+        );
+        assert!(
+            super::advance_fresh_registration_attempt(
+                &store,
+                &crossed_claim,
+                record.target.fingerprint(),
+            )
+            .is_err()
+        );
+        crossed_claim = next_claim.clone();
+        crossed_claim.attempt += 1;
+        assert!(
+            super::advance_fresh_registration_attempt(
+                &store,
+                &crossed_claim,
+                record.target.fingerprint(),
+            )
+            .is_err()
+        );
+        super::advance_fresh_registration_attempt(&store, &next_claim, record.target.fingerprint())
+            .unwrap();
+        drop(native_lock);
+        assert!(
+            original
+                .lock_fresh_registration_with(|_| {
+                    Err(HostControlError::destructive_refused().into())
+                })
+                .is_err()
+        );
+        let original_lock = original
+            .lock_fresh_registration_with(|claim| {
+                assert_eq!(claim, &next_claim);
+                // Reading the corresponding operation precedes the locked reread.
+                drop(store.lock_environment_set().unwrap());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(original.fresh_claim(), Some(&next_claim));
+        assert_eq!(original.fresh_registration(), Some(&pending));
+        assert_eq!(original.resources, record.resources);
+        assert_eq!(
+            original.operation_record.configuration_digest,
+            record.configuration_digest
+        );
+        drop(original_lock);
+        let recovery_lock = recovered
+            .lock_fresh_registration_with(|claim| {
+                assert_eq!(claim, &next_claim);
+                Ok(())
+            })
+            .unwrap();
+        recovered.complete_fresh_hub_registration().unwrap();
+        drop(recovery_lock);
+        let original_lock = original.lock_fresh_registration().unwrap();
+        assert!(original.fresh_claim().is_none());
+        assert!(original.fresh_registration().is_none());
+        drop(original_lock);
+        let completed = store
+            .read_environment(&state.project_id, &state.environment_id)
+            .unwrap()
+            .unwrap();
+        assert!(
+            super::recover_fresh_registration(OperationsStore::open(&root).unwrap(), completed)
+                .unwrap()
+                .is_none()
+        );
+        drop(original);
+        drop(recovered);
         fs::remove_dir_all(root).unwrap();
     }
 

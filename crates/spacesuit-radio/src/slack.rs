@@ -8,6 +8,8 @@ use crate::{
 
 pub const APP_TOKEN_SCOPES: [&str; 1] = ["connections:write"];
 pub(crate) const MISSION_CONTROL_STEER_ACTION_ID: &str = "spacesuit_radio_mission_control_steer";
+pub(crate) const MISSION_CONTROL_ANSWER_ACTION_ID: &str = "spacesuit_radio_mission_control_answer";
+pub(crate) const MISSION_CONTROL_REVIEW_ACTION_ID: &str = "spacesuit_radio_mission_control_review";
 pub(crate) const MISSION_CONTROL_INTERRUPT_ACTION_ID: &str =
     "spacesuit_radio_mission_control_interrupt";
 pub(crate) const MISSION_CONTROL_STATUS_ACTION_ID: &str = "spacesuit_radio_mission_control_status";
@@ -18,6 +20,8 @@ pub(crate) const MISSION_CONTROL_LIFECYCLE_ACTION_ID: &str =
     "spacesuit_radio_mission_control_lifecycle";
 pub(crate) const MISSION_CONTROL_NAVIGATION_ACTION_ID: &str =
     "spacesuit_radio_mission_control_navigation";
+pub(crate) const MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID: &str =
+    "spacesuit_radio_mission_control_notification_policy";
 pub(crate) const MISSION_CONTROL_MORE_FORK: &str = "fork";
 pub(crate) const MISSION_CONTROL_MORE_MODELS: &str = "models";
 pub(crate) const MISSION_CONTROL_MORE_ARCHIVE: &str = "archive";

@@ -2,6 +2,10 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -30,6 +34,98 @@ const MAX_STATUSLINE_ITEMS: usize = 32;
 const MAX_STATUS_VALUE_CHARACTERS: usize = 128;
 const MAX_MISSION_CONTROL_PLAN_STEPS: usize = 64;
 const MAX_MISSION_CONTROL_SUMMARY_CHARACTERS: usize = 320;
+const MAX_PENDING_DISPLAYS: usize = 8;
+const MAX_PENDING_DISPLAY_BYTES: usize = 262_144;
+const MAX_HUB_PENDING_DISPLAY_BYTES: usize = 16_777_216;
+const PENDING_DISPLAY_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Inert normalized content; eligibility always comes from current request authority.
+pub(crate) enum PendingRequestDisplay {
+    Approval(BoundedText),
+    Questions(Vec<InteractiveQuestion>),
+}
+
+pub(crate) struct PendingDisplayBudget {
+    bytes: AtomicUsize,
+}
+
+impl PendingDisplayBudget {
+    #[cfg(any(unix, test))]
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            bytes: AtomicUsize::new(0),
+        })
+    }
+}
+
+#[derive(Default)]
+struct PendingDisplayUsage {
+    entries: usize,
+    bytes: usize,
+}
+
+struct PendingDisplayLease {
+    hub: Arc<PendingDisplayBudget>,
+    driver: Arc<Mutex<PendingDisplayUsage>>,
+    bytes: usize,
+}
+
+impl Drop for PendingDisplayLease {
+    fn drop(&mut self) {
+        let mut usage = self
+            .driver
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        usage.entries -= 1;
+        usage.bytes -= self.bytes;
+        self.hub.bytes.fetch_sub(self.bytes, Ordering::Relaxed);
+    }
+}
+
+pub(crate) struct RetainedPendingRequestDisplay {
+    payload: PendingRequestDisplay,
+    expires_at: Instant,
+    _lease: PendingDisplayLease,
+}
+
+impl RetainedPendingRequestDisplay {
+    #[cfg(any(unix, test))]
+    pub(crate) fn payload(&self) -> &PendingRequestDisplay {
+        &self.payload
+    }
+
+    fn allocation_bytes(&self) -> Option<usize> {
+        match &self.payload {
+            PendingRequestDisplay::Approval(text) => Some(text.as_str().len()),
+            PendingRequestDisplay::Questions(questions) => {
+                question_display_allocation(questions, questions.capacity())
+            }
+        }
+    }
+}
+
+fn question_display_allocation(
+    questions: &[InteractiveQuestion],
+    capacity: usize,
+) -> Option<usize> {
+    questions.iter().try_fold(
+        capacity.checked_mul(size_of::<InteractiveQuestion>())?,
+        |bytes, question| {
+            bytes
+                .checked_add(question.question_id.as_str().len())?
+                .checked_add(question.text.as_str().len())?
+                .checked_add(
+                    question
+                        .options
+                        .capacity()
+                        .checked_mul(size_of::<BoundedText>())?,
+                )?
+                .checked_add(question.options.iter().try_fold(0_usize, |bytes, option| {
+                    bytes.checked_add(option.as_str().len())
+                })?)
+        },
+    )
+}
 
 #[cfg(unix)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,6 +134,7 @@ pub(crate) enum DriverMissionControlState {
     Idle,
     Waiting,
     Failed,
+    ReplyReady,
     Completed,
 }
 
@@ -47,6 +144,8 @@ pub(crate) struct DriverMissionControlSnapshot {
     pub title: Option<String>,
     pub objective: Option<String>,
     pub state: DriverMissionControlState,
+    pub awaiting_input: bool,
+    pub awaiting_approval: bool,
     pub current_step: Option<String>,
     pub blocker: Option<String>,
     pub latest: Option<String>,
@@ -677,6 +776,7 @@ struct PendingRequest {
     kind: PendingRequestKind,
     target: TurnTarget,
     content_digest: Digest,
+    display: Option<Arc<RetainedPendingRequestDisplay>>,
 }
 
 #[derive(Clone)]
@@ -709,7 +809,7 @@ struct PendingSelectionUpdate {
     observed: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum ObservedThreadStatus {
     NotLoaded,
     Idle,
@@ -807,6 +907,7 @@ struct ThreadRuntimeSnapshot {
     plan: Vec<ObservedPlanStep>,
     latest: Option<String>,
     terminal_failed: bool,
+    terminal_completed: bool,
     updated_at: Option<RadioTimestamp>,
 }
 
@@ -824,6 +925,8 @@ pub struct NativeCodexDriver {
     remote_pairing_result: Option<Result<RemotePairing, RadioError>>,
     active: Option<ActiveDriverTurn>,
     pending: BTreeMap<OpaqueRef, PendingRequest>,
+    pending_display_budget: Option<Arc<PendingDisplayBudget>>,
+    pending_display_usage: Arc<Mutex<PendingDisplayUsage>>,
     buffered_events: VecDeque<DriverEventEnvelope>,
     seen_commands: BTreeMap<RadioId, SeenCommand>,
     status_handshake: Option<DriverStatusHandshake>,
@@ -844,6 +947,108 @@ struct PendingRemotePairing {
 }
 
 impl NativeCodexDriver {
+    #[cfg(any(unix, test))]
+    pub(crate) fn set_pending_display_budget(
+        &mut self,
+        budget: Arc<PendingDisplayBudget>,
+    ) -> Result<(), RadioError> {
+        if self.active.is_some()
+            || !self.pending.is_empty()
+            || self
+                .pending_display_usage
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .entries
+                != 0
+        {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "pending display budget must be attached before driver recovery",
+            ));
+        }
+        self.pending_display_budget = Some(budget);
+        Ok(())
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn pending_request_display(
+        &self,
+        request_ref: &OpaqueRef,
+        target: &TurnTarget,
+    ) -> Option<Arc<RetainedPendingRequestDisplay>> {
+        let active = self.active.as_ref()?;
+        if &active.target != target
+            || self
+                .attached_thread
+                .as_ref()
+                .is_none_or(|(thread, generation)| {
+                    thread != &active.thread_ref || *generation != active.thread_generation
+                })
+        {
+            return None;
+        }
+        let pending = self.pending.get(request_ref)?;
+        let display = pending.display.as_ref()?;
+        (pending.target == *target && Instant::now() < display.expires_at)
+            .then(|| Arc::clone(display))
+    }
+
+    fn expire_pending_request_displays(&mut self, now: Instant) {
+        for pending in self.pending.values_mut() {
+            if pending.display.as_ref().is_some_and(|display| {
+                now >= display.expires_at
+                    || self
+                        .active
+                        .as_ref()
+                        .is_none_or(|active| active.target != pending.target)
+            }) {
+                pending.display = None;
+            }
+        }
+    }
+
+    fn retain_pending_display(
+        &self,
+        bytes: Option<usize>,
+        payload: impl FnOnce() -> PendingRequestDisplay,
+    ) -> Option<Arc<RetainedPendingRequestDisplay>> {
+        let bytes = bytes?;
+        let hub = self.pending_display_budget.as_ref()?;
+        let mut usage = self.pending_display_usage.lock().ok()?;
+        let driver_bytes = usage.bytes.checked_add(bytes)?;
+        if usage.entries >= MAX_PENDING_DISPLAYS || driver_bytes > MAX_PENDING_DISPLAY_BYTES {
+            return None;
+        }
+        hub.bytes
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current
+                    .checked_add(bytes)
+                    .filter(|sum| *sum <= MAX_HUB_PENDING_DISPLAY_BYTES)
+            })
+            .ok()?;
+        usage.entries += 1;
+        usage.bytes = driver_bytes;
+        drop(usage);
+        let lease = PendingDisplayLease {
+            hub: Arc::clone(hub),
+            driver: Arc::clone(&self.pending_display_usage),
+            bytes,
+        };
+        let retained = RetainedPendingRequestDisplay {
+            payload: payload(),
+            expires_at: Instant::now() + PENDING_DISPLAY_TTL,
+            _lease: lease,
+        };
+        // Vec cloning retains at most the source capacities charged above.
+        debug_assert!(
+            retained
+                .allocation_bytes()
+                .is_some_and(|actual| actual <= bytes)
+        );
+        Some(Arc::new(retained))
+    }
+
     #[cfg(any(unix, test))]
     pub(crate) fn start_remote_pairing(&mut self) -> Result<(), RadioError> {
         if self.remote_pairing.is_some() || self.remote_pairing_result.is_some() {
@@ -971,6 +1176,111 @@ impl NativeCodexDriver {
         &self.route
     }
 
+    /// Prove current upstream settlement without consuming the controller's
+    /// events or replacing pending work with a local idle observation.
+    #[cfg(any(unix, test))]
+    pub(crate) fn confirm_quiescent_thread(
+        &mut self,
+        thread_ref: &OpaqueRef,
+        thread_generation: u64,
+    ) -> Result<bool, RadioError> {
+        let attachment_matches = |driver: &Self| {
+            driver
+                .attached_thread
+                .as_ref()
+                .is_some_and(|(attached, generation)| {
+                    attached == thread_ref && *generation == thread_generation
+                })
+        };
+        if thread_generation == 0 || !attachment_matches(self) {
+            return Err(driver_error(
+                RadioErrorCode::DriverConflict,
+                false,
+                "quiescence requested a different attached thread or generation",
+            ));
+        }
+        let response = self.request(
+            "thread/read",
+            json!({"threadId": thread_ref.as_str(), "includeTurns": true}),
+        )?;
+        self.validate_thread_identity(&response, thread_ref, "thread/read")?;
+        // An unsolicited turn can advance the attachment while the read is
+        // pending. Its normalized event must reach the controller first.
+        if !attachment_matches(self) {
+            return Ok(false);
+        }
+        let status =
+            ObservedThreadStatus::parse(response.pointer("/thread/status").ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "quiescence read omitted the thread runtime status",
+                )
+            })?)?;
+        let turns = response
+            .pointer("/thread/turns")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "quiescence read omitted its turn list",
+                )
+            })?;
+        for turn in turns {
+            opaque_at(turn, "/id", "quiescence read omitted a turn identity")?;
+            if !matches!(
+                turn.get("status").and_then(Value::as_str),
+                Some("completed" | "interrupted" | "failed" | "inProgress")
+            ) {
+                return Err(driver_error(
+                    RadioErrorCode::DriverSession,
+                    false,
+                    "quiescence read contains an unknown turn status",
+                ));
+            }
+        }
+        if self
+            .observed_active_turn(&response, thread_generation)?
+            .is_some()
+        {
+            if self.active.is_none() {
+                let generation = thread_generation.checked_add(1).ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "thread generation overflowed while proving quiescence",
+                    )
+                })?;
+                // Invoke only the positive recovery branch. Its no-active
+                // branch may discard state, which cannot establish this proof.
+                self.recover_active_turn(&response, thread_ref, generation)?;
+                self.thread_generations
+                    .insert(thread_ref.clone(), generation);
+                self.attached_thread = Some((thread_ref.clone(), generation));
+            }
+            return Ok(false);
+        }
+        Ok(matches!(status, ObservedThreadStatus::Idle)
+            && attachment_matches(self)
+            && self.active.is_none()
+            && self.pending.is_empty()
+            && self.buffered_events.is_empty())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn mission_control_snapshot_for(
+        &self,
+        thread_ref: &OpaqueRef,
+        thread_generation: u64,
+    ) -> Option<DriverMissionControlSnapshot> {
+        let (attached, generation) = self.attached_thread.as_ref()?;
+        if thread_generation == 0 || attached != thread_ref || *generation != thread_generation {
+            return None;
+        }
+        self.mission_control_snapshot()
+    }
+
     #[cfg(unix)]
     pub(crate) fn mission_control_snapshot(&self) -> Option<DriverMissionControlSnapshot> {
         let (thread_ref, _) = self.attached_thread.as_ref()?;
@@ -994,7 +1304,13 @@ impl NativeCodexDriver {
                     | ObservedGoalStatus::BudgetLimited
             )
         );
-        let state = if runtime.status.is_active() {
+        let awaiting_input = matches!(&runtime.status, ObservedThreadStatus::Active(flags)
+            if flags.iter().any(|flag| flag == "waitingOnUserInput"));
+        let awaiting_approval = matches!(&runtime.status, ObservedThreadStatus::Active(flags)
+            if flags.iter().any(|flag| flag == "waitingOnApproval"));
+        let state = if awaiting_input || awaiting_approval {
+            DriverMissionControlState::Waiting
+        } else if runtime.status.is_active() {
             DriverMissionControlState::Working
         } else if runtime.terminal_failed
             || matches!(runtime.status, ObservedThreadStatus::SystemError)
@@ -1004,6 +1320,8 @@ impl NativeCodexDriver {
             DriverMissionControlState::Completed
         } else if waiting {
             DriverMissionControlState::Waiting
+        } else if runtime.terminal_completed {
+            DriverMissionControlState::ReplyReady
         } else {
             DriverMissionControlState::Idle
         };
@@ -1018,6 +1336,8 @@ impl NativeCodexDriver {
             title: runtime.title.clone(),
             objective: runtime.objective.clone(),
             state,
+            awaiting_input,
+            awaiting_approval,
             current_step,
             blocker,
             latest: runtime.latest.clone(),
@@ -1055,14 +1375,16 @@ impl NativeCodexDriver {
         self.attached_thread = None;
 
         let Some(thread_ref) = thread_ref else {
-            if thread_generation != 0 || recovery_command_id.is_some() || retained_active.is_some()
-            {
+            if thread_generation != 0 || retained_active.is_some() {
                 return Err(driver_error(
                     RadioErrorCode::DriverConflict,
                     false,
                     "unattached restart recovery carried Codex thread state",
                 ));
             }
+            // A first command can be durable before thread/start or turn/start
+            // returns. Without a saved thread identity there is nothing to
+            // reconcile; the controller must settle it as uncertain.
             return Ok(false);
         };
         if thread_generation == 0 {
@@ -1130,41 +1452,41 @@ impl NativeCodexDriver {
                 self.buffered_events.clear();
                 return Ok(false);
             }
-            return Ok(true);
-        }
-        if observed
-            .as_ref()
-            .is_some_and(|target| retained_active.is_some_and(|retained| retained != target))
-        {
-            self.buffered_events.clear();
-            return Err(driver_error(
-                RadioErrorCode::DriverConflict,
-                false,
-                "active Codex turn changed before restart recovery",
-            ));
-        }
-        if observed.is_some() && self.active.is_none() {
-            let observed_generation = thread_generation.checked_add(1).ok_or_else(|| {
-                driver_error(
-                    RadioErrorCode::DriverConflict,
-                    false,
-                    "thread generation overflowed during restart recovery",
-                )
-            })?;
-            self.recover_active_turn(&read, thread_ref, observed_generation)?;
-            observed = self.active.as_ref().map(|active| active.target.clone());
-        }
-        if observed.is_none() {
-            if !self.buffered_events.is_empty() {
+        } else {
+            if observed
+                .as_ref()
+                .is_some_and(|target| retained_active.is_some_and(|retained| retained != target))
+            {
                 self.buffered_events.clear();
                 return Err(driver_error(
                     RadioErrorCode::DriverConflict,
                     false,
-                    "restart recovery observed events for a thread reported idle",
+                    "active Codex turn changed before restart recovery",
                 ));
             }
-            self.active = None;
-            self.pending.clear();
+            if observed.is_some() && self.active.is_none() {
+                let observed_generation = thread_generation.checked_add(1).ok_or_else(|| {
+                    driver_error(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "thread generation overflowed during restart recovery",
+                    )
+                })?;
+                self.recover_active_turn(&read, thread_ref, observed_generation)?;
+                observed = self.active.as_ref().map(|active| active.target.clone());
+            }
+            if observed.is_none() {
+                if !self.buffered_events.is_empty() {
+                    self.buffered_events.clear();
+                    return Err(driver_error(
+                        RadioErrorCode::DriverConflict,
+                        false,
+                        "restart recovery observed events for a thread reported idle",
+                    ));
+                }
+                self.active = None;
+                self.pending.clear();
+            }
         }
         let attached_generation = self
             .active
@@ -1174,13 +1496,17 @@ impl NativeCodexDriver {
             .insert(thread_ref.clone(), attached_generation);
         self.attached_thread = Some((thread_ref.clone(), attached_generation));
 
-        let active_before_resume = self.active.as_ref().map(|active| {
-            (
-                active.command_id.clone(),
-                active.target.clone(),
-                active.radio_owned,
-            )
-        });
+        let active_before_resume = if terminal_buffered {
+            retained_event_stream
+        } else {
+            self.active.as_ref().map(|active| {
+                (
+                    active.command_id.clone(),
+                    active.target.clone(),
+                    active.radio_owned,
+                )
+            })
+        };
         let resumed = self.resume_thread(thread_ref)?;
         self.update_runtime_from_thread_response(thread_ref, resumed)?;
         let resumed_active = self
@@ -1445,6 +1771,8 @@ impl NativeCodexDriver {
             remote_pairing_result: None,
             active: None,
             pending: BTreeMap::new(),
+            pending_display_budget: None,
+            pending_display_usage: Arc::new(Mutex::new(PendingDisplayUsage::default())),
             buffered_events: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
@@ -1920,7 +2248,7 @@ impl NativeCodexDriver {
             model: Some(model),
             effort,
         };
-        let status =
+        let mut status =
             ObservedThreadStatus::parse(response.pointer("/thread/status").ok_or_else(|| {
                 driver_error(
                     RadioErrorCode::DriverSession,
@@ -1933,12 +2261,92 @@ impl NativeCodexDriver {
             bounded_status_string(response.get("approvalPolicy"), "thread approval policy")?;
         let sandbox_policy = bounded_status_json(response.get("sandbox"), "thread sandbox")?;
         let previous = self.thread_runtime.get(thread_ref).cloned();
+        // The native preview concatenates input parts, including controller
+        // context. Prefer the first user text part when full history is present.
+        let first_user_text = response
+            .pointer("/thread/turns/0/items")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find(|item| item.get("type").and_then(Value::as_str) == Some("userMessage"))
+            })
+            .and_then(|item| item.pointer("/content/0"))
+            .filter(|input| input.get("type").and_then(Value::as_str) == Some("text"))
+            .and_then(|input| input.get("text").and_then(Value::as_str));
         let title = response
             .pointer("/thread/name")
             .and_then(Value::as_str)
-            .or_else(|| response.pointer("/thread/preview").and_then(Value::as_str))
             .and_then(concise_mission_control_text)
+            .or_else(|| first_user_text.and_then(concise_mission_control_text))
+            .or_else(|| {
+                response
+                    .pointer("/thread/preview")
+                    .and_then(Value::as_str)
+                    .and_then(concise_mission_control_text)
+            })
             .or_else(|| previous.as_ref().and_then(|runtime| runtime.title.clone()));
+        let returned_turns = response.pointer("/thread/turns").and_then(Value::as_array);
+        let latest_turn = returned_turns.and_then(|turns| turns.last());
+        let latest_turn_status = latest_turn
+            .and_then(|turn| turn.get("status"))
+            .and_then(Value::as_str);
+        let mut terminal_failed = !status.is_active()
+            && latest_turn_status.map_or_else(
+                || {
+                    returned_turns.is_none()
+                        && previous
+                            .as_ref()
+                            .is_some_and(|runtime| runtime.terminal_failed)
+                },
+                |status| status == "failed",
+            );
+        let mut terminal_completed = !status.is_active()
+            && latest_turn_status.map_or_else(
+                || {
+                    returned_turns.is_none()
+                        && previous
+                            .as_ref()
+                            .is_some_and(|runtime| runtime.terminal_completed)
+                },
+                |status| status == "completed",
+            );
+        let mut updated_at = response
+            .pointer("/thread/updatedAt")
+            .and_then(Value::as_i64)
+            .and_then(|seconds| Timestamp::from_second(seconds).ok())
+            .and_then(|timestamp| RadioTimestamp::new(timestamp.to_string()).ok())
+            .or_else(|| {
+                previous
+                    .as_ref()
+                    .and_then(|runtime| runtime.updated_at.clone())
+            });
+        let mut latest = previous.as_ref().and_then(|runtime| runtime.latest.clone());
+        // A terminal accepted while awaiting this response can be newer than its
+        // history snapshot. Keep it queued for delivery and project only the exact
+        // attached turn, never a different or subsequently observed active turn.
+        if self.active.is_none()
+            && let Some(event) = self.buffered_events.iter().rev().find(|event| {
+                event.thread_ref.as_ref() == Some(thread_ref)
+                    && self
+                        .attached_thread
+                        .as_ref()
+                        .is_some_and(|(attached, generation)| {
+                            attached == thread_ref && event.thread_generation == Some(*generation)
+                        })
+                    && matches!(&event.event, DriverEvent::Terminal { target, .. }
+                    if latest_turn.is_some_and(|turn| {
+                        turn.get("id").and_then(Value::as_str) == Some(target.turn_ref.as_str())
+                    }))
+            })
+            && let DriverEvent::Terminal { outcome, text, .. } = &event.event
+        {
+            status = ObservedThreadStatus::Idle;
+            terminal_failed = *outcome == DriverTerminalOutcome::Failed;
+            terminal_completed = *outcome == DriverTerminalOutcome::Succeeded;
+            latest = concise_mission_control_text(text.as_str());
+            updated_at = Some(event.observed_at.clone());
+        }
         self.thread_runtime.insert(
             thread_ref.clone(),
             ThreadRuntimeSnapshot {
@@ -1958,14 +2366,10 @@ impl NativeCodexDriver {
                 plan: previous
                     .as_ref()
                     .map_or_else(Vec::new, |runtime| runtime.plan.clone()),
-                latest: previous.as_ref().and_then(|runtime| runtime.latest.clone()),
-                terminal_failed: previous
-                    .as_ref()
-                    .is_some_and(|runtime| runtime.terminal_failed),
-                updated_at: previous
-                    .as_ref()
-                    .and_then(|runtime| runtime.updated_at.clone())
-                    .or_else(|| Some(now())),
+                latest,
+                terminal_failed,
+                terminal_completed,
+                updated_at,
             },
         );
         if let Some(handshake) = self.status_handshake.as_mut() {
@@ -2074,6 +2478,7 @@ impl NativeCodexDriver {
             runtime.plan.clear();
             runtime.latest = None;
             runtime.terminal_failed = false;
+            runtime.terminal_completed = false;
             runtime.updated_at = Some(now());
         }
         self.active = Some(ActiveDriverTurn {
@@ -2514,7 +2919,7 @@ impl NativeCodexDriver {
         )
     }
 
-    fn refresh_model_catalog(&mut self) -> Result<Vec<DriverModelOption>, RadioError> {
+    pub(crate) fn refresh_model_catalog(&mut self) -> Result<Vec<DriverModelOption>, RadioError> {
         let mut cursor: Option<String> = None;
         let mut models = Vec::new();
         loop {
@@ -2800,8 +3205,10 @@ impl NativeCodexDriver {
                 "thread settings confirmation targeted an unattached thread",
             )
         })?;
-        runtime.selection = selection.clone();
-        runtime.updated_at = Some(now());
+        if runtime.selection != selection {
+            runtime.selection = selection.clone();
+            runtime.updated_at = Some(now());
+        }
         if let Some(handshake) = self.status_handshake.as_mut() {
             handshake.model = selection.model.map(|value| value.as_str().to_owned());
             handshake.reasoning_effort = selection.effort.map(|value| value.as_str().to_owned());
@@ -3100,6 +3507,7 @@ impl NativeCodexDriver {
 
     /// Return one normalized event without blocking. Raw frames never escape.
     pub fn poll_event(&mut self) -> Result<Option<DriverEventEnvelope>, RadioError> {
+        self.expire_pending_request_displays(Instant::now());
         if let Some(event) = self.buffered_events.pop_front() {
             return Ok(Some(event));
         }
@@ -3175,6 +3583,12 @@ impl NativeCodexDriver {
                 self.thread_generations
                     .insert(thread_ref.clone(), turn_generation);
                 self.attached_thread = Some((thread_ref.clone(), turn_generation));
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                    runtime.status = ObservedThreadStatus::Active(Vec::new());
+                    runtime.terminal_failed = false;
+                    runtime.terminal_completed = false;
+                    runtime.updated_at = Some(now());
+                }
                 DriverEventEnvelope::new_thread(
                     command_id,
                     0,
@@ -3198,7 +3612,9 @@ impl NativeCodexDriver {
                             "thread status notification omitted its status",
                         )
                     })?)?;
-                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref)
+                    && runtime.status != status
+                {
                     runtime.status = status;
                     runtime.updated_at = Some(now());
                 }
@@ -3219,7 +3635,9 @@ impl NativeCodexDriver {
                         ));
                     }
                 };
-                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref)
+                    && runtime.title != title
+                {
                     runtime.title = title;
                     runtime.updated_at = Some(now());
                 }
@@ -3305,7 +3723,11 @@ impl NativeCodexDriver {
                 let Some(thread_ref) = self.attached_notification_thread(&params)? else {
                     return Ok(None);
                 };
-                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref) {
+                // Resume also reports the absence of a goal. Reobserving that
+                // absence does not establish new task activity.
+                if let Some(runtime) = self.thread_runtime.get_mut(&thread_ref)
+                    && (runtime.objective.is_some() || runtime.goal_status.is_some())
+                {
                     runtime.objective = None;
                     runtime.goal_status = None;
                     runtime.updated_at = Some(now());
@@ -3471,6 +3893,7 @@ impl NativeCodexDriver {
                     runtime.status = ObservedThreadStatus::SystemError;
                     runtime.latest = concise_mission_control_text(text);
                     runtime.terminal_failed = true;
+                    runtime.terminal_completed = false;
                     runtime.updated_at = Some(now());
                 }
                 Ok(Some(event))
@@ -3488,6 +3911,12 @@ impl NativeCodexDriver {
             "/threadId",
             "thread settings notification omitted its thread identity",
         )?;
+        // Startup may emit settings before either creation response. Until a
+        // thread is attached, the correlated response supplies its settings;
+        // an unsolicited notification cannot select or attach a thread.
+        if self.attached_thread.is_none() && self.pending_selection_update.is_none() {
+            return Ok(None);
+        }
         let settings = params
             .get("threadSettings")
             .and_then(Value::as_object)
@@ -3617,16 +4046,23 @@ impl NativeCodexDriver {
             }
         };
         let text = final_text
+            .filter(|text| !text.is_empty())
             .or_else(|| {
                 params
                     .pointer("/turn/error/message")
                     .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
             })
             .unwrap_or(fallback);
+        let text = bounded_or_static(
+            text,
+            "Radio could not deliver the original response because it exceeds the 65,536-character text limit. Open the task in Codex to read it.",
+        );
+        let latest = concise_mission_control_text(text.as_str());
         let event = self.event_for_active(DriverEvent::Terminal {
             target,
             outcome,
-            text: bounded_or_static(text, fallback),
+            text,
             error_code,
         })?;
         self.active = None;
@@ -3635,8 +4071,9 @@ impl NativeCodexDriver {
             && let Some(runtime) = self.thread_runtime.get_mut(thread_ref)
         {
             runtime.status = ObservedThreadStatus::Idle;
-            runtime.latest = concise_mission_control_text(text);
+            runtime.latest = latest;
             runtime.terminal_failed = outcome == DriverTerminalOutcome::Failed;
+            runtime.terminal_completed = outcome == DriverTerminalOutcome::Succeeded;
             runtime.updated_at = Some(now());
         }
         Ok(event)
@@ -3730,6 +4167,9 @@ impl NativeCodexDriver {
                     })
                 } else {
                     let text = approval_text(&params);
+                    let display = self.retain_pending_display(Some(text.as_str().len()), || {
+                        PendingRequestDisplay::Approval(text.clone())
+                    });
                     self.pending.insert(
                         request_ref.clone(),
                         PendingRequest {
@@ -3737,6 +4177,7 @@ impl NativeCodexDriver {
                             kind: PendingRequestKind::CommandApproval,
                             target: target.clone(),
                             content_digest,
+                            display,
                         },
                     );
                     self.event_for_active(DriverEvent::InnerApprovalRequest {
@@ -3758,6 +4199,10 @@ impl NativeCodexDriver {
                         state: DriverServerRequestState::Denied,
                     })
                 } else {
+                    let text = approval_text(&params);
+                    let display = self.retain_pending_display(Some(text.as_str().len()), || {
+                        PendingRequestDisplay::Approval(text.clone())
+                    });
                     self.pending.insert(
                         request_ref.clone(),
                         PendingRequest {
@@ -3765,12 +4210,13 @@ impl NativeCodexDriver {
                             kind: PendingRequestKind::FileApproval,
                             target: target.clone(),
                             content_digest,
+                            display,
                         },
                     );
                     self.event_for_active(DriverEvent::InnerApprovalRequest {
                         target,
                         request_ref,
-                        text: approval_text(&params),
+                        text,
                     })
                 }
             }
@@ -3925,6 +4371,10 @@ impl NativeCodexDriver {
                 options,
             });
         }
+        let display = self.retain_pending_display(
+            question_display_allocation(&normalized, normalized.capacity()),
+            || PendingRequestDisplay::Questions(normalized.clone()),
+        );
         self.pending.insert(
             request_ref.clone(),
             PendingRequest {
@@ -3932,6 +4382,7 @@ impl NativeCodexDriver {
                 kind: PendingRequestKind::RequestUserInput { question_ids },
                 target: target.clone(),
                 content_digest,
+                display,
             },
         );
         self.event_for_active(DriverEvent::RequestUserInput {
@@ -4177,6 +4628,8 @@ impl NativeCodexDriver {
             remote_pairing_result: None,
             active: None,
             pending: BTreeMap::new(),
+            pending_display_budget: Some(PendingDisplayBudget::new()),
+            pending_display_usage: Arc::new(Mutex::new(PendingDisplayUsage::default())),
             buffered_events: VecDeque::new(),
             seen_commands: BTreeMap::new(),
             status_handshake: None,
@@ -4993,42 +5446,83 @@ mod tests {
         assert_eq!(error.code, crate::RadioErrorCode::DriverIncompatible);
     }
 
-    // TC-ACC-CODEX-002: direct start, progress, and terminal correlation.
+    // TC-ACC-CODEX-002 / TC-ACC-RADIO-001 / TC-ACC-RADIO-003: direct final
+    // content, Unicode bounds, and an explicit failure when it cannot be relayed.
     #[test]
     fn starts_turn_and_normalizes_progress_and_terminal() {
-        let inbound = vec![
-            json!({"id":"spacesuit-radio-1","result":{
-                "thread":{"id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
-                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
-                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
-            }}),
-            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
-            json!({"method":"item/agentMessage/delta","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turnId":"019c1234-1234-7000-8000-abcdefabcdef","itemId":"item-1","delta":"working"}}),
-            json!({"method":"turn/completed","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef","status":"completed","items":[{"type":"agentMessage","id":"item-2","text":"done"}]}}}),
-        ];
-        let (mut driver, state, binding) = driver(inbound);
-        let envelope = DriverCommandEnvelope::new(
-            id("command-1"),
-            id("idempotency-1"),
-            0,
-            DriverBinding::New(binding),
-            DriverCommand::start(Some(BoundedText::new("hello").unwrap()), vec![]).unwrap(),
-        )
-        .unwrap();
-        let accepted = driver.dispatch(envelope).unwrap();
-        assert!(matches!(accepted[0].event, DriverEvent::Accepted { .. }));
-        assert!(matches!(
-            driver.poll_event().unwrap().unwrap().event,
-            DriverEvent::Progress { .. }
-        ));
-        assert!(matches!(
-            driver.poll_event().unwrap().unwrap().event,
-            DriverEvent::Terminal { .. }
-        ));
-        let sent = &state.lock().unwrap().outbound;
-        assert_eq!(sent[0]["method"], "thread/start");
-        assert_eq!(sent[0]["params"]["approvalPolicy"], "never");
-        assert_eq!(sent[1]["method"], "turn/start");
+        for final_answer in [
+            "The exact final answer.".to_owned(),
+            "🛰".repeat(65_536),
+            "🛰".repeat(65_537),
+            String::new(),
+        ] {
+            let inbound = vec![
+                settings_updated(
+                    "019c1234-1234-7000-8000-123456789abc",
+                    "gpt-test",
+                    Some("high"),
+                ),
+                json!({"id":"spacesuit-radio-1","result":{
+                    "thread":{"id":"019c1234-1234-7000-8000-123456789abc","status":{"type":"idle"}},
+                    "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                    "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+                }}),
+                settings_updated(
+                    "019c1234-1234-7000-8000-123456789abc",
+                    "gpt-test",
+                    Some("high"),
+                ),
+                json!({"id":"spacesuit-radio-2","result":{"turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef"}}}),
+                json!({"method":"item/agentMessage/delta","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turnId":"019c1234-1234-7000-8000-abcdefabcdef","itemId":"item-1","delta":"working"}}),
+                json!({"method":"turn/completed","params":{"threadId":"019c1234-1234-7000-8000-123456789abc","turn":{"id":"019c1234-1234-7000-8000-abcdefabcdef","status":"completed","itemsView":"summary","items":[{"type":"agentMessage","id":"item-2","phase":"final_answer","text":final_answer}]}}}),
+            ];
+            let (mut driver, state, binding) = driver(inbound);
+            let envelope = DriverCommandEnvelope::new(
+                id("command-1"),
+                id("idempotency-1"),
+                0,
+                DriverBinding::New(binding),
+                DriverCommand::start(Some(BoundedText::new("hello").unwrap()), vec![]).unwrap(),
+            )
+            .unwrap();
+            let accepted = driver.dispatch(envelope).unwrap();
+            assert!(matches!(accepted[0].event, DriverEvent::Accepted { .. }));
+            assert!(matches!(
+                driver.poll_event().unwrap().unwrap().event,
+                DriverEvent::Progress { .. }
+            ));
+            let DriverEvent::Terminal {
+                outcome,
+                text,
+                error_code,
+                ..
+            } = driver.poll_event().unwrap().unwrap().event
+            else {
+                panic!("expected the independent terminal response");
+            };
+            assert_eq!(outcome, crate::DriverTerminalOutcome::Succeeded);
+            assert!(error_code.is_none());
+            if final_answer.is_empty() {
+                assert_eq!(
+                    text.as_str(),
+                    "The official Codex turn completed without a text response."
+                );
+            } else if final_answer.chars().count() <= 65_536 {
+                assert_eq!(text.as_str(), final_answer);
+            } else {
+                assert!(
+                    text.as_str()
+                        .starts_with("Radio could not deliver the original response")
+                );
+                assert!(text.as_str().contains("65,536-character text limit"));
+                let snapshot = driver.thread_runtime.values().next().unwrap();
+                assert_eq!(snapshot.latest.as_deref(), Some(text.as_str()));
+            }
+            let sent = &state.lock().unwrap().outbound;
+            assert_eq!(sent[0]["method"], "thread/start");
+            assert_eq!(sent[0]["params"]["approvalPolicy"], "never");
+            assert_eq!(sent[1]["method"], "turn/start");
+        }
     }
 
     #[test]
@@ -5312,6 +5806,43 @@ mod tests {
         );
     }
 
+    // TC-ACC-RADIO-003: native task labels preserve the owner's first input
+    // separately from extra controller context and honor explicit thread names.
+    #[test]
+    fn mission_control_title_uses_the_first_native_input_part() {
+        let thread = OpaqueRef::new("019c1234-1234-7000-8000-123456789abc").unwrap();
+        for name in [None, Some("Named task")] {
+            for prompt in [
+                "Reply with the requested marker.",
+                "Explain the Spacesuit controller result drop: behavior.",
+            ] {
+                let (mut driver, state, _) = driver(vec![]);
+                driver
+                    .update_runtime_from_thread_response(
+                        &thread,
+                        json!({
+                            "thread":{
+                                "id":thread.as_str(),"name":name,"status":{"type":"idle"},
+                                "preview":format!("{prompt}Controller context for file artifacts."),
+                                "turns":[{"items":[{"type":"userMessage","content":[
+                                    {"type":"text","text":prompt},
+                                    {"type":"text","text":"Controller context for file artifacts."}
+                                ]}]}]
+                            },
+                            "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                            "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+                        }),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    driver.thread_runtime[&thread].title.as_deref(),
+                    Some(name.unwrap_or(prompt))
+                );
+                assert!(state.lock().unwrap().outbound.is_empty());
+            }
+        }
+    }
+
     #[test]
     fn mission_control_facts_follow_bounded_app_server_goal_plan_and_progress_events() {
         let thread = "019c1234-1234-7000-8000-123456789abc";
@@ -5369,6 +5900,505 @@ mod tests {
         assert_eq!(runtime.plan[0].step, "Qualify Windows");
         assert_eq!(runtime.plan[0].status, ObservedPlanStepStatus::InProgress);
         assert_eq!(runtime.latest.as_deref(), Some("Controller is healthy"));
+    }
+
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: descriptive labels
+    // belong only to the exact attached task and generation, without I/O.
+    #[cfg(unix)]
+    #[test]
+    fn mission_control_snapshot_requires_the_exact_attached_thread_and_generation() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let other = OpaqueRef::new("019c1234-1234-7000-8000-999999999999").unwrap();
+        let (mut driver, state, _) = driver(vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{
+                "id":thread,"name":"Current task","status":{"type":"idle"},"turns":[]
+            }}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"name":"Current task","status":{"type":"idle"},"turns":[]},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+        ]);
+        let thread_ref = OpaqueRef::new(thread).unwrap();
+        driver
+            .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, true)
+            .unwrap();
+        let expected = driver.mission_control_snapshot().unwrap();
+        assert_eq!(expected.title.as_deref(), Some("Current task"));
+        let sent = state.lock().unwrap().outbound.clone();
+        assert_eq!(
+            driver.mission_control_snapshot_for(&thread_ref, 1),
+            Some(expected.clone()),
+        );
+        assert!(driver.mission_control_snapshot_for(&other, 1).is_none());
+        assert!(
+            driver
+                .mission_control_snapshot_for(&thread_ref, 2)
+                .is_none()
+        );
+        assert!(
+            driver
+                .mission_control_snapshot_for(&thread_ref, 0)
+                .is_none()
+        );
+
+        let runtime = driver.thread_runtime[&thread_ref].clone();
+        driver.thread_runtime.insert(other.clone(), runtime);
+        for attached in [Some((other, 1)), Some((thread_ref.clone(), 2))] {
+            driver.attached_thread = attached;
+            assert_eq!(driver.mission_control_snapshot(), Some(expected.clone()));
+            assert!(
+                driver
+                    .mission_control_snapshot_for(&thread_ref, 1)
+                    .is_none()
+            );
+        }
+        driver.attached_thread = None;
+        assert!(
+            driver
+                .mission_control_snapshot_for(&thread_ref, 1)
+                .is_none()
+        );
+        assert_eq!(state.lock().unwrap().outbound, sent);
+    }
+
+    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: pending requests override Working.
+    #[cfg(unix)]
+    #[test]
+    fn mission_control_classifies_observed_input_and_approval_waits() {
+        use super::DriverMissionControlState;
+
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let (mut driver, state, binding) = driver(vec![
+            json!({"id":"spacesuit-radio-1","result":{
+                "thread":{"id":thread,"status":{"type":"idle"}},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
+        ]);
+        driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-waiting-projection"),
+                    id("idempotency-waiting-projection"),
+                    0,
+                    DriverBinding::New(binding),
+                    DriverCommand::start(Some(BoundedText::new("work").unwrap()), vec![]).unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        for (flags, awaiting_input, awaiting_approval) in [
+            (vec!["waitingOnUserInput"], true, false),
+            (vec!["waitingOnApproval"], false, true),
+            (vec!["waitingOnUserInput", "waitingOnApproval"], true, true),
+            (vec![], false, false),
+        ] {
+            state.lock().unwrap().inbound.push_back(json!({
+                "method":"thread/status/changed",
+                "params":{"threadId":thread,"status":{"type":"active","activeFlags":flags}}
+            }));
+            assert!(driver.poll_event().unwrap().is_none());
+            let snapshot = driver.mission_control_snapshot().unwrap();
+            assert_eq!(snapshot.awaiting_input, awaiting_input);
+            assert_eq!(snapshot.awaiting_approval, awaiting_approval);
+            assert_eq!(
+                snapshot.state,
+                if awaiting_input || awaiting_approval {
+                    DriverMissionControlState::Waiting
+                } else {
+                    DriverMissionControlState::Working
+                }
+            );
+        }
+    }
+
+    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: replies and goal completion differ.
+    #[cfg(unix)]
+    #[test]
+    fn mission_control_uses_terminal_and_goal_events_instead_of_prose() {
+        use super::DriverMissionControlState;
+
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let later_turn = "019c1234-1234-7000-8000-bbbbbbbbbbbb";
+        let prose = "Waiting for your approval. The goal is complete.";
+        let (mut driver, _, binding) = driver(vec![
+            json!({"id":"spacesuit-radio-1","result":{
+                "thread":{"id":thread,"status":{"type":"idle"}},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
+            json!({"id":"spacesuit-radio-2","result":{"turn":{"id":turn}}}),
+            json!({"method":"item/agentMessage/delta","params":{
+                "threadId":thread,"turnId":turn,"itemId":"item-1","delta":prose
+            }}),
+            json!({"method":"turn/completed","params":{
+                "threadId":thread,"turn":{"id":turn,"status":"completed","items":[
+                    {"type":"agentMessage","id":"item-1","text":prose}
+                ]}
+            }}),
+            json!({"method":"thread/goal/updated","params":{
+                "threadId":thread,"goal":{
+                    "threadId":thread,"objective":"Complete the requested work",
+                    "status":"complete","createdAt":1788000000,"updatedAt":1788000001,
+                    "timeUsedSeconds":1,"tokensUsed":10,"tokenBudget":null
+                }
+            }}),
+            json!({"method":"turn/started","params":{
+                "threadId":thread,"turn":{"id":later_turn,"status":"inProgress","items":[]}
+            }}),
+        ]);
+        driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-completion-projection"),
+                    id("idempotency-completion-projection"),
+                    0,
+                    DriverBinding::New(binding),
+                    DriverCommand::start(Some(BoundedText::new("work").unwrap()), vec![]).unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        assert!(matches!(
+            driver.poll_event().unwrap().unwrap().event,
+            DriverEvent::Progress { .. }
+        ));
+        let snapshot = driver.mission_control_snapshot().unwrap();
+        assert_eq!(snapshot.latest.as_deref(), Some(prose));
+        assert_eq!(snapshot.state, DriverMissionControlState::Working);
+        assert!(!snapshot.awaiting_input);
+        assert!(!snapshot.awaiting_approval);
+
+        assert!(matches!(
+            driver.poll_event().unwrap().unwrap().event,
+            DriverEvent::Terminal {
+                outcome: crate::DriverTerminalOutcome::Succeeded,
+                ..
+            }
+        ));
+        let snapshot = driver.mission_control_snapshot().unwrap();
+        assert_eq!(snapshot.latest.as_deref(), Some(prose));
+        assert_eq!(snapshot.state, DriverMissionControlState::ReplyReady);
+        assert!(!snapshot.awaiting_input);
+        assert!(!snapshot.awaiting_approval);
+
+        assert!(driver.poll_event().unwrap().is_none());
+        assert_eq!(
+            driver.mission_control_snapshot().unwrap().state,
+            DriverMissionControlState::Completed
+        );
+        assert!(matches!(
+            driver.poll_event().unwrap().unwrap().event,
+            DriverEvent::ActiveTurnObserved { turn } if turn.turn_ref.as_str() == later_turn
+        ));
+        assert_eq!(
+            driver.mission_control_snapshot().unwrap().state,
+            DriverMissionControlState::Working
+        );
+    }
+
+    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: retained history restores Home state.
+    #[cfg(unix)]
+    #[test]
+    fn mission_control_restores_the_latest_authoritative_turn_without_replay() {
+        use super::DriverMissionControlState;
+
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let older_turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let latest_turn = "019c1234-1234-7000-8000-bbbbbbbbbbbb";
+        for (latest_status, thread_status, expected_state) in [
+            (
+                "completed",
+                json!({"type":"idle"}),
+                DriverMissionControlState::ReplyReady,
+            ),
+            (
+                "failed",
+                json!({"type":"idle"}),
+                DriverMissionControlState::Failed,
+            ),
+            (
+                "interrupted",
+                json!({"type":"idle"}),
+                DriverMissionControlState::Idle,
+            ),
+            (
+                "inProgress",
+                json!({"type":"active","activeFlags":[]}),
+                DriverMissionControlState::Working,
+            ),
+        ] {
+            let observed_thread = json!({
+                "id":thread,"status":thread_status,"updatedAt":1788000001,
+                "turns":[
+                    {"id":older_turn,"status":"completed","items":[]},
+                    {"id":latest_turn,"status":latest_status,"items":[]}
+                ]
+            });
+            let mut inbound = vec![
+                json!({"id":"spacesuit-radio-1","result":{"thread":observed_thread}}),
+                json!({"id":"spacesuit-radio-2","result":{
+                    "thread":observed_thread,
+                    "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                    "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+                }}),
+            ];
+            if latest_status == "inProgress" {
+                inbound.push(json!({"id":"spacesuit-radio-3","result":{
+                    "thread":observed_thread
+                }}));
+            }
+            let (mut driver, state, _) = driver(inbound);
+            let thread_ref = OpaqueRef::new(thread).unwrap();
+            assert_eq!(
+                driver
+                    .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, true)
+                    .unwrap(),
+                latest_status == "inProgress"
+            );
+            let snapshot = driver.mission_control_snapshot().unwrap();
+            assert_eq!(snapshot.state, expected_state);
+            assert!(!snapshot.awaiting_input);
+            assert!(!snapshot.awaiting_approval);
+            if latest_status == "inProgress" {
+                assert!(matches!(
+                    driver.poll_event().unwrap().unwrap().event,
+                    DriverEvent::ActiveTurnObserved { turn }
+                        if turn.turn_ref.as_str() == latest_turn
+                ));
+            }
+            assert!(driver.poll_event().unwrap().is_none());
+            let expected_methods = if latest_status == "inProgress" {
+                vec!["thread/read", "thread/resume", "thread/read"]
+            } else {
+                vec!["thread/read", "thread/resume"]
+            };
+            assert_eq!(
+                state
+                    .lock()
+                    .unwrap()
+                    .outbound
+                    .iter()
+                    .map(|value| value["method"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                expected_methods
+            );
+            if latest_status == "completed" {
+                let empty_thread = json!({
+                    "id":thread,"status":{"type":"idle"},"turns":[]
+                });
+                state.lock().unwrap().inbound.extend([
+                    json!({"id":"spacesuit-radio-3","result":{"thread":empty_thread}}),
+                    json!({"id":"spacesuit-radio-4","result":{
+                        "thread":empty_thread,
+                        "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                        "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+                    }}),
+                ]);
+                assert!(
+                    !driver
+                        .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, true)
+                        .unwrap()
+                );
+                assert_eq!(
+                    driver.mission_control_snapshot().unwrap().state,
+                    DriverMissionControlState::Idle
+                );
+                assert!(driver.poll_event().unwrap().is_none());
+            }
+        }
+    }
+
+    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: exact terminal facts survive resume.
+    #[cfg(unix)]
+    #[test]
+    fn mission_control_preserves_a_terminal_during_resume_without_overwriting_a_successor() {
+        use super::DriverMissionControlState;
+
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let turn = "019c1234-1234-7000-8000-abcdefabcdef";
+        let successor = "019c1234-1234-7000-8000-bbbbbbbbbbbb";
+        for (terminal_status, resumed_turn, expected_state) in [
+            (
+                "completed",
+                Some(turn),
+                DriverMissionControlState::ReplyReady,
+            ),
+            ("failed", Some(turn), DriverMissionControlState::Failed),
+            (
+                "completed",
+                Some(successor),
+                DriverMissionControlState::Working,
+            ),
+            ("completed", None, DriverMissionControlState::Idle),
+        ] {
+            let resumed_thread = resumed_turn.map_or_else(
+                || json!({"id":thread,"status":{"type":"idle"},"turns":[]}),
+                |resumed_turn| {
+                    json!({
+                        "id":thread,"status":{"type":"active","activeFlags":[]},
+                        "turns":[{"id":resumed_turn,"status":"inProgress"}]
+                    })
+                },
+            );
+            let (mut driver, state, _) = driver(vec![
+                json!({"id":"spacesuit-radio-1","result":{"thread":{
+                    "id":thread,"status":{"type":"active","activeFlags":[]},
+                    "turns":[{"id":turn,"status":"inProgress"}]
+                }}}),
+                json!({"method":"turn/completed","params":{
+                    "threadId":thread,
+                    "turn":{"id":turn,"status":terminal_status,"items":[
+                        {"type":"agentMessage","id":"item-1","text":"Finished response"}
+                    ]}
+                }}),
+                json!({"id":"spacesuit-radio-2","result":{
+                    "thread":resumed_thread,
+                    "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                    "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+                }}),
+            ]);
+            let thread_ref = OpaqueRef::new(thread).unwrap();
+            let target = TurnTarget::new(OpaqueRef::new(turn).unwrap(), 1).unwrap();
+            assert!(
+                driver
+                    .restore_after_app_server_restart(
+                        Some(&thread_ref),
+                        1,
+                        Some(&id("command-recovery")),
+                        Some(&target),
+                        true,
+                    )
+                    .unwrap()
+            );
+            let snapshot = driver.mission_control_snapshot().unwrap();
+            assert_eq!(snapshot.state, expected_state);
+            let recovered = driver.poll_event().unwrap().unwrap();
+            if resumed_turn == Some(turn) {
+                assert_eq!(snapshot.latest.as_deref(), Some("Finished response"));
+                assert_eq!(snapshot.updated_at, Some(recovered.observed_at.clone()));
+            } else {
+                assert!(snapshot.latest.is_none());
+            }
+            assert!(matches!(recovered.event,
+                DriverEvent::Terminal { target: recovered, .. } if recovered == target));
+            assert!(driver.poll_event().unwrap().is_none());
+            assert_eq!(
+                state
+                    .lock()
+                    .unwrap()
+                    .outbound
+                    .iter()
+                    .map(|value| value["method"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                vec!["thread/read", "thread/resume"]
+            );
+        }
+    }
+
+    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: reattach preserves activity time.
+    #[test]
+    fn mission_control_resume_preserves_the_authoritative_activity_timestamp() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        for updated_at in [Some(1788000001_i64), None] {
+            let mut resumed = json!({
+                "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            });
+            if let Some(updated_at) = updated_at {
+                resumed["thread"]["updatedAt"] = json!(updated_at);
+            }
+            let (mut driver, state, _) = driver(vec![
+                json!({"id":"spacesuit-radio-1","result":{"thread":{
+                    "id":thread,"status":{"type":"idle"},"turns":[]
+                }}}),
+                json!({"id":"spacesuit-radio-2","result":resumed}),
+            ]);
+            let thread_ref = OpaqueRef::new(thread).unwrap();
+            assert!(
+                !driver
+                    .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, true)
+                    .unwrap()
+            );
+            assert_eq!(
+                driver.thread_runtime.get(&thread_ref).unwrap().updated_at,
+                updated_at
+                    .map(|seconds| radio_timestamp_from_epoch(seconds, "test timestamp").unwrap())
+            );
+            assert_eq!(
+                state
+                    .lock()
+                    .unwrap()
+                    .outbound
+                    .iter()
+                    .map(|value| value["method"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                vec!["thread/read", "thread/resume"]
+            );
+            for (index, newer_updated_at) in [Some(1788000061_i64), None].into_iter().enumerate() {
+                let mut resumed = json!({
+                    "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                    "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                    "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+                });
+                if let Some(newer_updated_at) = newer_updated_at {
+                    resumed["thread"]["updatedAt"] = json!(newer_updated_at);
+                }
+                state.lock().unwrap().inbound.extend([
+                    json!({"id":format!("spacesuit-radio-{}", 3 + index * 2),"result":{
+                        "thread":{"id":thread,"status":{"type":"idle"},"turns":[]}
+                    }}),
+                    json!({"id":format!("spacesuit-radio-{}", 4 + index * 2),"result":resumed}),
+                ]);
+                assert!(
+                    !driver
+                        .restore_after_app_server_restart(Some(&thread_ref), 1, None, None, true)
+                        .unwrap()
+                );
+                assert_eq!(
+                    driver.thread_runtime.get(&thread_ref).unwrap().updated_at,
+                    Some(radio_timestamp_from_epoch(1788000061, "test timestamp").unwrap())
+                );
+            }
+            // A resume can repeat current settings/status notifications. They
+            // are observations, not fresh task activity.
+            for notification in [
+                settings_updated(thread, "gpt-test", Some("high")),
+                json!({"method":"thread/status/changed","params":{
+                    "threadId":thread,"status":{"type":"idle"}
+                }}),
+                json!({"method":"thread/goal/cleared","params":{"threadId":thread}}),
+            ] {
+                assert!(driver.process_unsolicited(notification).unwrap().is_none());
+                assert_eq!(
+                    driver.thread_runtime[&thread_ref].updated_at,
+                    Some(radio_timestamp_from_epoch(1788000061, "test timestamp").unwrap())
+                );
+            }
+            assert!(
+                driver
+                    .process_unsolicited(settings_updated(thread, "gpt-test", Some("medium")))
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                driver.thread_runtime[&thread_ref]
+                    .updated_at
+                    .as_ref()
+                    .unwrap()
+                    .instant()
+                    > radio_timestamp_from_epoch(1788000061, "test timestamp")
+                        .unwrap()
+                        .instant()
+            );
+        }
     }
 
     #[test]
@@ -5451,6 +6481,23 @@ mod tests {
                 .unwrap()
                 .goal_status,
             Some(ObservedGoalStatus::Blocked)
+        );
+        assert!(
+            driver
+                .process_unsolicited(json!({
+                    "method":"thread/goal/cleared","params":{"threadId":thread}
+                }))
+                .unwrap()
+                .is_none()
+        );
+        let snapshot = &driver.thread_runtime[&OpaqueRef::new(thread).unwrap()];
+        assert!(snapshot.objective.is_none());
+        assert!(snapshot.goal_status.is_none());
+        assert!(
+            snapshot.updated_at.as_ref().unwrap().instant()
+                > radio_timestamp_from_epoch(1788000004, "test timestamp")
+                    .unwrap()
+                    .instant()
         );
     }
 
@@ -6070,6 +7117,7 @@ mod tests {
                 kind: PendingRequestKind::CommandApproval,
                 target,
                 content_digest: Digest::of_text("pending request"),
+                display: None,
             },
         );
 
@@ -6284,11 +7332,23 @@ mod tests {
         else {
             panic!("expected replayed approval request");
         };
+        let display = driver
+            .pending_request_display(&request_ref, &target)
+            .unwrap();
+        assert!(
+            matches!(display.payload(), super::PendingRequestDisplay::Approval(text)
+            if text.as_str() == "approve?")
+        );
         let resolved = driver.poll_event().unwrap().unwrap();
         assert!(matches!(
             resolved.event,
             DriverEvent::ServerRequestResolved { .. }
         ));
+        assert!(
+            driver
+                .pending_request_display(&request_ref, &target)
+                .is_none()
+        );
         let existing = crate::ExistingDriverThreadBinding::from_new(
             binding(&compatibility),
             OpaqueRef::new(thread).unwrap(),
@@ -6319,6 +7379,822 @@ mod tests {
             }
         ));
         assert_eq!(state.lock().unwrap().outbound.len(), 3);
+    }
+
+    fn home_pending_driver() -> (NativeCodexDriver, Arc<Mutex<FakeState>>, TurnTarget) {
+        let (mut driver, state, _) = driver(vec![]);
+        driver.compatibility = AcceptedDriverCompatibility::new(
+            "0.150.0",
+            digest("runtime"),
+            crate::DriverArchitecture::LinuxAmd64,
+            RequestUserInputCapability::G1rAccepted,
+        )
+        .unwrap();
+        let thread_ref = OpaqueRef::new("home-display-thread").unwrap();
+        let target = TurnTarget::new(OpaqueRef::new("home-display-turn").unwrap(), 1).unwrap();
+        driver.attached_thread = Some((thread_ref.clone(), 1));
+        driver.active = Some(ActiveDriverTurn {
+            command_id: id("observation:home-display"),
+            radio_owned: false,
+            thread_ref,
+            thread_generation: 1,
+            target: target.clone(),
+            next_event_sequence: 0,
+        });
+        (driver, state, target)
+    }
+
+    fn home_approval_request(request_id: usize, text: &str) -> Value {
+        json!({"id":request_id,"method":"item/commandExecution/requestApproval","params":{
+            "threadId":"home-display-thread","turnId":"home-display-turn","reason":text
+        }})
+    }
+
+    fn home_approval_ref(
+        driver: &mut NativeCodexDriver,
+        request_id: usize,
+        text: &str,
+    ) -> OpaqueRef {
+        let event = driver
+            .process_server_request(home_approval_request(request_id, text))
+            .unwrap()
+            .unwrap();
+        let DriverEvent::InnerApprovalRequest {
+            request_ref,
+            text: emitted,
+            ..
+        } = event.event
+        else {
+            panic!("expected an approval request");
+        };
+        assert_eq!(emitted.as_str(), text);
+        request_ref
+    }
+
+    fn quiescence_reply(request: u64, status: Value, turns: Value) -> Value {
+        json!({
+            "id": format!("spacesuit-radio-{request}"),
+            "result": {"thread": {
+                "id": "home-display-thread", "status": status, "turns": turns,
+            }},
+        })
+    }
+
+    // FR-RADIO-007-LIFECYCLE / TC-ACC-RADIO-003: only a fresh exact native
+    // idle read with explicit settled history can establish the Stop proof.
+    #[test]
+    fn quiescence_requires_a_fresh_exact_idle_read_with_terminal_history() {
+        for turns in [
+            json!([]),
+            json!([
+                {"id":"retained-completed-turn","status":"completed"},
+                {"id":"retained-interrupted-turn","status":"interrupted"},
+                {"id":"retained-failed-turn","status":"failed"},
+            ]),
+        ] {
+            let (mut driver, state, _) = home_pending_driver();
+            driver.active = None;
+            let thread_ref = OpaqueRef::new("home-display-thread").unwrap();
+            state.lock().unwrap().inbound.push_back(quiescence_reply(
+                1,
+                json!({"type":"idle"}),
+                turns,
+            ));
+            assert!(driver.confirm_quiescent_thread(&thread_ref, 1).unwrap());
+            assert_eq!(
+                state.lock().unwrap().outbound,
+                vec![json!({
+                    "id":"spacesuit-radio-1", "method":"thread/read",
+                    "params":{"threadId":"home-display-thread","includeTurns":true},
+                })]
+            );
+        }
+    }
+
+    #[test]
+    fn quiescence_rejects_unloaded_unknown_and_inconsistent_upstream_state() {
+        let thread_ref = OpaqueRef::new("home-display-thread").unwrap();
+        for status in ["notLoaded", "systemError"] {
+            let (mut driver, state, _) = home_pending_driver();
+            driver.active = None;
+            state.lock().unwrap().inbound.push_back(quiescence_reply(
+                1,
+                json!({"type":status}),
+                json!([]),
+            ));
+            assert!(!driver.confirm_quiescent_thread(&thread_ref, 1).unwrap());
+        }
+        let original = quiescence_reply(1, json!({"type":"idle"}), json!([]));
+        for (pointer, invalid) in [
+            ("/result/thread/id", json!("another-exact-thread")),
+            ("/result/thread/id", Value::Null),
+            ("/result/thread/status", Value::Null),
+            ("/result/thread/status", json!({"type":"unknown"})),
+            (
+                "/result/thread/status",
+                json!({"type":"active","activeFlags":[]}),
+            ),
+            ("/result/thread/turns", Value::Null),
+            (
+                "/result/thread/turns",
+                json!([{"id":"retained-unknown-turn"}]),
+            ),
+            (
+                "/result/thread/turns",
+                json!([{"id":"retained-unknown-turn","status":"unknown"}]),
+            ),
+            ("/result/thread/turns", json!([{"status":"completed"}])),
+            (
+                "/result/thread/turns",
+                json!([{"id":"retained-active-turn","status":"inProgress"}]),
+            ),
+        ] {
+            let (mut driver, state, _) = home_pending_driver();
+            driver.active = None;
+            let mut reply = original.clone();
+            *reply.pointer_mut(pointer).unwrap() = invalid;
+            state.lock().unwrap().inbound.push_back(reply);
+            assert!(
+                driver.confirm_quiescent_thread(&thread_ref, 1).is_err(),
+                "{pointer}"
+            );
+            assert!(driver.active.is_none());
+            assert!(driver.pending.is_empty());
+            assert!(driver.buffered_events.is_empty());
+        }
+        let (mut driver, state, _) = home_pending_driver();
+        driver.active = None;
+        state.lock().unwrap().closed = true;
+        assert_eq!(
+            driver
+                .confirm_quiescent_thread(&thread_ref, 1)
+                .unwrap_err()
+                .code,
+            RadioErrorCode::DriverSession,
+        );
+    }
+
+    #[test]
+    fn quiescence_rejects_missing_or_crossed_attachment_before_wire_io() {
+        for mismatch in 0..4 {
+            let (mut driver, state, _) = home_pending_driver();
+            driver.active = None;
+            let mut thread_ref = OpaqueRef::new("home-display-thread").unwrap();
+            let mut generation = 1;
+            match mismatch {
+                0 => driver.attached_thread = None,
+                1 => thread_ref = OpaqueRef::new("another-exact-thread").unwrap(),
+                2 => generation = 0,
+                _ => generation = 2,
+            }
+            let attachment = driver.attached_thread.clone();
+            assert_eq!(
+                driver
+                    .confirm_quiescent_thread(&thread_ref, generation)
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::DriverConflict,
+            );
+            assert_eq!(driver.attached_thread, attachment);
+            assert!(state.lock().unwrap().outbound.is_empty());
+        }
+    }
+
+    #[test]
+    fn quiescence_never_clears_existing_active_or_pending_request_state() {
+        let (mut driver, state, target) = home_pending_driver();
+        let thread_ref = OpaqueRef::new("home-display-thread").unwrap();
+        let request_ref = home_approval_ref(&mut driver, 41, "Retained approval");
+        for request in 1..=2 {
+            if request == 2 {
+                // Isolate pending-request authority from active-turn state.
+                driver.active = None;
+            }
+            state.lock().unwrap().inbound.push_back(quiescence_reply(
+                request,
+                json!({"type":"idle"}),
+                json!([]),
+            ));
+            assert!(!driver.confirm_quiescent_thread(&thread_ref, 1).unwrap());
+            assert!(driver.pending.contains_key(&request_ref));
+            if request == 1 {
+                assert_eq!(driver.active.as_ref().unwrap().target, target);
+            }
+        }
+    }
+
+    #[test]
+    fn quiescence_preserves_terminal_events_until_the_controller_drains_them() {
+        let (mut driver, state, target) = home_pending_driver();
+        let thread_ref = OpaqueRef::new("home-display-thread").unwrap();
+        let request_ref = home_approval_ref(&mut driver, 42, "Pending at Stop");
+        state.lock().unwrap().inbound.extend([
+            json!({"method":"turn/completed","params":{
+                "threadId":"home-display-thread",
+                "turn":{"id":"home-display-turn","status":"interrupted","items":[]},
+            }}),
+            quiescence_reply(
+                1,
+                json!({"type":"idle"}),
+                json!([
+                    {"id":"home-display-turn","status":"interrupted"},
+                ]),
+            ),
+        ]);
+        assert!(!driver.confirm_quiescent_thread(&thread_ref, 1).unwrap());
+        assert!(driver.active.is_none());
+        assert!(!driver.pending.contains_key(&request_ref));
+        assert_eq!(driver.buffered_events.len(), 1);
+        assert!(matches!(
+            driver.poll_event().unwrap().unwrap().event,
+            DriverEvent::Terminal {
+                target: observed,
+                outcome: crate::DriverTerminalOutcome::Interrupted,
+                ..
+            } if observed == target
+        ));
+        state.lock().unwrap().inbound.push_back(quiescence_reply(
+            2,
+            json!({"type":"idle"}),
+            json!([]),
+        ));
+        assert!(driver.confirm_quiescent_thread(&thread_ref, 1).unwrap());
+        assert_eq!(state.lock().unwrap().outbound.len(), 2);
+    }
+
+    #[test]
+    fn quiescence_observes_new_active_work_and_never_replaces_an_existing_target() {
+        for notified_during_read in [false, true] {
+            let (mut driver, state, _) = home_pending_driver();
+            driver.active = None;
+            let thread_ref = OpaqueRef::new("home-display-thread").unwrap();
+            if notified_during_read {
+                state.lock().unwrap().inbound.push_back(json!({
+                    "method":"turn/started", "params":{
+                        "threadId":"home-display-thread",
+                        "turn":{"id":"new-official-turn"},
+                    },
+                }));
+            }
+            state
+                .lock()
+                .unwrap()
+                .inbound
+                .push_back(if notified_during_read {
+                    quiescence_reply(1, json!({"type":"idle"}), json!([]))
+                } else {
+                    quiescence_reply(
+                        1,
+                        json!({"type":"active","activeFlags":[]}),
+                        json!([
+                            {"id":"new-official-turn","status":"inProgress"},
+                        ]),
+                    )
+                });
+            assert!(!driver.confirm_quiescent_thread(&thread_ref, 1).unwrap());
+            let active = driver.active.as_ref().unwrap();
+            let target = active.target.clone();
+            assert!(!active.radio_owned);
+            assert_eq!(target.turn_ref.as_str(), "new-official-turn");
+            assert_eq!(target.turn_generation, 2);
+            assert_eq!(driver.attached_thread, Some((thread_ref.clone(), 2)));
+            assert_eq!(driver.thread_generations.get(&thread_ref), Some(&2));
+            assert_eq!(driver.buffered_events.len(), 1);
+            assert!(driver.confirm_quiescent_thread(&thread_ref, 1).is_err());
+            assert_eq!(state.lock().unwrap().outbound.len(), 1);
+            assert!(matches!(
+                driver.poll_event().unwrap().unwrap().event,
+                DriverEvent::ActiveTurnObserved { turn } if turn == target
+            ));
+            state.lock().unwrap().inbound.push_back(quiescence_reply(
+                2,
+                json!({"type":"active","activeFlags":[]}),
+                json!([
+                    {"id":"later-official-turn","status":"inProgress"},
+                ]),
+            ));
+            assert!(!driver.confirm_quiescent_thread(&thread_ref, 2).unwrap());
+            assert_eq!(driver.active.as_ref().unwrap().target, target);
+            assert!(driver.buffered_events.is_empty());
+        }
+    }
+
+    #[test]
+    fn quiescence_does_not_trust_a_synthesized_failed_terminal() {
+        for upstream_settled in [false, true] {
+            let (mut driver, state, target) = home_pending_driver();
+            let thread_ref = OpaqueRef::new("home-display-thread").unwrap();
+            let local = driver.fail_request_user_input(json!(51), target).unwrap();
+            assert!(matches!(
+                local.event,
+                DriverEvent::Terminal {
+                    outcome: crate::DriverTerminalOutcome::Failed,
+                    ..
+                }
+            ));
+            assert!(driver.active.is_none());
+            assert!(driver.pending.is_empty());
+            state
+                .lock()
+                .unwrap()
+                .inbound
+                .push_back(if upstream_settled {
+                    quiescence_reply(
+                        2,
+                        json!({"type":"idle"}),
+                        json!([
+                            {"id":"home-display-turn","status":"interrupted"},
+                        ]),
+                    )
+                } else {
+                    quiescence_reply(
+                        2,
+                        json!({"type":"active","activeFlags":[]}),
+                        json!([
+                            {"id":"home-display-turn","status":"inProgress"},
+                        ]),
+                    )
+                });
+            assert_eq!(
+                driver.confirm_quiescent_thread(&thread_ref, 1).unwrap(),
+                upstream_settled,
+            );
+            let sent = &state.lock().unwrap().outbound;
+            assert_eq!(sent.len(), 3);
+            assert_eq!(sent[1]["method"], "turn/interrupt");
+            assert_eq!(sent[2]["method"], "thread/read");
+        }
+    }
+
+    /// TC-ACC-RADIO-003: real normalized bodies remain inert and exact-target bound.
+    #[test]
+    fn home_pending_display_preserves_question_options_and_approval_text_without_answering() {
+        let (mut driver, state, target) = home_pending_driver();
+        let approval = home_approval_ref(
+            &mut driver,
+            1,
+            "Supplied reason: inspect <item> & continue?",
+        );
+        let event = driver
+            .process_server_request(json!({
+                "id":2,"method":"item/tool/requestUserInput","params":{
+                    "threadId":"home-display-thread","turnId":"home-display-turn",
+                    "questions":[{"id":"choice-1","question":"Choose the next step?",
+                        "options":[{"label":"Inspect"},{"label":"Pause"}]}]
+                }
+            }))
+            .unwrap()
+            .unwrap();
+        let DriverEvent::RequestUserInput {
+            request_ref,
+            questions,
+            ..
+        } = event.event
+        else {
+            panic!("expected a question request");
+        };
+        let display = driver
+            .pending_request_display(&request_ref, &target)
+            .unwrap();
+        let super::PendingRequestDisplay::Questions(retained) = display.payload() else {
+            panic!("expected retained questions");
+        };
+        assert_eq!(retained, &questions);
+        let approval_display = driver.pending_request_display(&approval, &target).unwrap();
+        assert!(
+            matches!(approval_display.payload(), super::PendingRequestDisplay::Approval(text)
+            if text.as_str() == "Supplied reason: inspect <item> & continue?")
+        );
+        let again = driver.pending_request_display(&approval, &target).unwrap();
+        assert!(Arc::ptr_eq(&approval_display, &again));
+        let stale = TurnTarget::new(target.turn_ref.clone(), 2).unwrap();
+        assert!(driver.pending_request_display(&approval, &stale).is_none());
+        driver.attached_thread.as_mut().unwrap().1 = 2;
+        assert!(driver.pending_request_display(&approval, &target).is_none());
+        assert_eq!(driver.pending.len(), 2);
+        assert!(state.lock().unwrap().outbound.is_empty());
+    }
+
+    /// TC-ACC-RADIO-003: delivered outbox cleanup cannot become Home's content source.
+    #[cfg(unix)]
+    #[test]
+    fn home_pending_display_survives_controller_delivery_and_outbox_removal() {
+        use crate::{
+            ActiveTurn, ContentKeyStore, DeliveryState, EncryptedSpool, LocalBindingTarget,
+            OutboundPresentation, ProviderDeliveryReceipt, ProviderIdentity, RadioBinding,
+            RadioController, RadioCore, RadioStateStore, RadioTimestamp, SpoolScope,
+        };
+        struct MemoryKeyStore;
+        impl ContentKeyStore for MemoryKeyStore {
+            fn load(&self) -> Result<Option<Vec<u8>>, RadioError> {
+                Ok(Some(vec![7_u8; 32]))
+            }
+            fn store(&self, _key: &[u8]) -> Result<(), RadioError> {
+                panic!("this fixture already supplies its in-memory content key")
+            }
+            fn delete(&self) -> Result<(), RadioError> {
+                panic!("delivery does not delete the content key")
+            }
+        }
+        const TEXT: &str = "Synthetic pending approval survives delivered output removal";
+        let (driver, wire, target) = home_pending_driver();
+        let route = driver.route_binding();
+        let binding = RadioBinding::new(
+            id("home-delivery-binding"),
+            ProviderIdentity::slack(id("installation-1"), id("team-1"), id("app-1")),
+            id("owner-1"),
+            id("channel-1"),
+            id("root-1"),
+            LocalBindingTarget {
+                project_id: route.project_id.clone(),
+                environment_id: route.environment_id.clone(),
+                environment_generation: route.environment_generation,
+                stable_app_server_id: route.app_server_instance_id.clone(),
+                app_server_process_generation: route.app_server_process_generation,
+                plan_fingerprint: route.plan_fingerprint.clone(),
+                driver_compatibility_key: route.driver_compatibility_digest.clone(),
+            },
+            None,
+            RadioFence::new(1).unwrap(),
+        )
+        .unwrap();
+        let mut core = RadioCore::new(binding);
+        core.register_observed_turn(
+            OpaqueRef::new("home-display-thread").unwrap(),
+            ActiveTurn {
+                radio_job_id: None,
+                turn_ref: target.turn_ref.clone(),
+                turn_generation: target.turn_generation,
+                app_server_process_generation: route.app_server_process_generation,
+                radio_fence: RadioFence::new(1).unwrap(),
+            },
+        )
+        .unwrap();
+        let root = driver.test_result_root.as_ref().unwrap();
+        let state_path = root.join("controller-state");
+        let spool_path = root.join("controller-spool");
+        let staging_path = root.join("controller-staging");
+        let observed_at = RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap();
+        wire.lock()
+            .unwrap()
+            .inbound
+            .push_back(home_approval_request(1, TEXT));
+        let mut controller = RadioController::create(
+            core,
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &MemoryKeyStore, true).unwrap(),
+            staging_path,
+            driver,
+        )
+        .unwrap();
+        let outbound = controller.pump(observed_at.clone()).unwrap();
+        assert_eq!(outbound.len(), 1);
+        let approval = &outbound[0];
+        let OutboundPresentation::InnerApproval {
+            interaction_correlation_ref,
+            text,
+        } = &approval.presentation
+        else {
+            panic!("the native request must reach the existing approval presentation");
+        };
+        assert_eq!(text.as_str(), TEXT);
+        let correlation = interaction_correlation_ref.clone();
+        controller
+            .record_delivery(
+                &ProviderDeliveryReceipt::new(
+                    approval.presentation_id.clone(),
+                    approval.job_id.clone(),
+                    approval.command_id.clone(),
+                    DeliveryState::Delivered,
+                    Some(id("delivered-home-approval")),
+                    observed_at.clone(),
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        drop(outbound);
+        assert_eq!(controller.core().pending_outbound().count(), 0);
+        assert!(
+            EncryptedSpool::open(&spool_path, &MemoryKeyStore, false)
+                .unwrap()
+                .identities(SpoolScope::Outbox)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            controller
+                .recover_pending_outbound(&observed_at)
+                .unwrap()
+                .is_empty()
+        );
+        let request = controller
+            .core()
+            .authorized_pending_owner_interaction(
+                &correlation,
+                crate::state::PendingOwnerRequestKind::Approval,
+                &observed_at,
+            )
+            .unwrap();
+        let display = controller
+            .driver()
+            .pending_request_display(&request.request_ref, &target)
+            .unwrap();
+        assert!(
+            matches!(display.payload(), super::PendingRequestDisplay::Approval(text)
+            if text.as_str() == TEXT)
+        );
+        let persisted = RadioStateStore::open(&state_path)
+            .unwrap()
+            .read()
+            .unwrap()
+            .unwrap();
+        assert!(
+            !String::from_utf8(persisted.snapshot_bytes().unwrap())
+                .unwrap()
+                .contains(TEXT)
+        );
+        assert!(wire.lock().unwrap().outbound.is_empty());
+    }
+
+    /// TC-ACC-RADIO-003: all retained bodies, including detached clones, count toward limits.
+    #[test]
+    fn home_pending_display_slots_and_last_clone_release_preserve_overflow_requests() {
+        let (mut driver, state, target) = home_pending_driver();
+        let mut displays = Vec::new();
+        for request_id in 0..super::MAX_PENDING_DISPLAYS {
+            let request_ref = home_approval_ref(&mut driver, request_id, "Approve?");
+            displays.push(
+                driver
+                    .pending_request_display(&request_ref, &target)
+                    .unwrap(),
+            );
+        }
+        let overflow = home_approval_ref(&mut driver, 8, "Keep this request pending");
+        assert!(driver.pending_request_display(&overflow, &target).is_none());
+        assert_eq!(driver.pending.len(), 9);
+        assert_eq!(
+            driver
+                .pending
+                .values()
+                .filter(|pending| pending.display.is_some())
+                .count(),
+            8
+        );
+        driver.pending.clear();
+        let detached_overflow = home_approval_ref(&mut driver, 9, "Still full");
+        assert!(
+            driver
+                .pending_request_display(&detached_overflow, &target)
+                .is_none()
+        );
+        displays.pop();
+        assert!(
+            driver
+                .process_server_request(home_approval_request(9, "Still full"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            driver
+                .pending_request_display(&detached_overflow, &target)
+                .is_none()
+        );
+        let admitted = home_approval_ref(&mut driver, 10, "One slot released");
+        assert!(driver.pending_request_display(&admitted, &target).is_some());
+        let response = driver
+            .resolve_approval(
+                &id("answer-display-overflow"),
+                &target,
+                &detached_overflow,
+                crate::ApprovalDecision::Deny,
+            )
+            .unwrap();
+        assert!(matches!(
+            response.event,
+            DriverEvent::ServerRequestResult {
+                state: crate::DriverServerRequestState::Denied,
+                ..
+            }
+        ));
+        assert_eq!(
+            state.lock().unwrap().outbound,
+            vec![json!({"id":9,"result":{"decision":"decline"}})]
+        );
+        let budget = Arc::clone(driver.pending_display_budget.as_ref().unwrap());
+        drop(driver);
+        assert!(budget.bytes.load(super::Ordering::Relaxed) > 0);
+        drop(displays);
+        assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 0);
+    }
+
+    /// TC-ACC-RADIO-003: UTF-8 bytes and vector storage participate in admission.
+    #[test]
+    fn home_pending_display_byte_limit_includes_utf8_and_collection_allocation() {
+        let (mut driver, _, target) = home_pending_driver();
+        let text = "🪐".repeat(65_536);
+        let maximum = home_approval_ref(&mut driver, 1, &text);
+        let display = driver.pending_request_display(&maximum, &target).unwrap();
+        assert_eq!(display._lease.bytes, super::MAX_PENDING_DISPLAY_BYTES);
+        let overflow = home_approval_ref(&mut driver, 2, "a");
+        assert!(driver.pending_request_display(&overflow, &target).is_none());
+        assert!(driver.pending_request_display(&maximum, &target).is_some());
+        let options = vec![
+            BoundedText::new("é").unwrap(),
+            BoundedText::new("🪐").unwrap(),
+        ];
+        let questions = vec![crate::InteractiveQuestion {
+            question_id: id("q1"),
+            text: BoundedText::new("選択").unwrap(),
+            response_mode: crate::QuestionResponseMode::SingleChoice,
+            options,
+        }];
+        let expected = questions.capacity() * size_of::<crate::InteractiveQuestion>()
+            + questions[0].options.capacity() * size_of::<BoundedText>()
+            + 2
+            + 6
+            + 2
+            + 4;
+        assert_eq!(
+            super::question_display_allocation(&questions, questions.capacity()),
+            Some(expected)
+        );
+        let mut cloned = false;
+        assert!(
+            driver
+                .retain_pending_display(Some(expected), || {
+                    cloned = true;
+                    super::PendingRequestDisplay::Questions(questions)
+                })
+                .is_none()
+        );
+        assert!(!cloned);
+        assert_eq!(driver.pending.len(), 2);
+    }
+
+    /// TC-ACC-RADIO-003: the shared Hub ceiling spans independent drivers and final clones.
+    #[test]
+    fn home_pending_display_hub_budget_caps_all_drivers_at_sixteen_mib() {
+        let budget = super::PendingDisplayBudget::new();
+        let payload = BoundedText::new("🪐".repeat(65_536)).unwrap();
+        let mut displays = Vec::new();
+        for _ in 0..64 {
+            let (mut driver, _, _) = driver(vec![]);
+            driver
+                .set_pending_display_budget(Arc::clone(&budget))
+                .unwrap();
+            displays.push(
+                driver
+                    .retain_pending_display(Some(payload.as_str().len()), || {
+                        super::PendingRequestDisplay::Approval(payload.clone())
+                    })
+                    .unwrap(),
+            );
+        }
+        assert_eq!(
+            budget.bytes.load(super::Ordering::Relaxed),
+            super::MAX_HUB_PENDING_DISPLAY_BYTES
+        );
+        let (mut extra, _, _) = driver(vec![]);
+        extra
+            .set_pending_display_budget(Arc::clone(&budget))
+            .unwrap();
+        let mut cloned = false;
+        assert!(
+            extra
+                .retain_pending_display(Some(1), || {
+                    cloned = true;
+                    super::PendingRequestDisplay::Approval(BoundedText::new("a").unwrap())
+                })
+                .is_none()
+        );
+        assert!(!cloned);
+        displays.pop();
+        let admitted = extra
+            .retain_pending_display(Some(1), || {
+                super::PendingRequestDisplay::Approval(BoundedText::new("a").unwrap())
+            })
+            .unwrap();
+        drop(displays);
+        assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 1);
+        drop(admitted);
+        assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 0);
+    }
+
+    /// TC-ACC-RADIO-003: display expiry does not renew or remove native request authority.
+    #[test]
+    fn home_pending_display_expiry_keeps_metadata_and_duplicates_do_not_refill() {
+        let (mut driver, state, target) = home_pending_driver();
+        let request_ref = home_approval_ref(&mut driver, 1, "Keep pending after display expiry");
+        let first = driver
+            .pending_request_display(&request_ref, &target)
+            .unwrap();
+        let deadline = first.expires_at;
+        assert!(deadline <= std::time::Instant::now() + super::PENDING_DISPLAY_TTL);
+        assert!(
+            driver
+                .process_server_request(home_approval_request(
+                    1,
+                    "Keep pending after display expiry"
+                ))
+                .unwrap()
+                .is_none()
+        );
+        let again = driver
+            .pending_request_display(&request_ref, &target)
+            .unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+        assert_eq!(again.expires_at, deadline);
+        drop(first);
+        drop(again);
+        let retained = driver
+            .pending
+            .get_mut(&request_ref)
+            .unwrap()
+            .display
+            .as_mut()
+            .unwrap();
+        Arc::get_mut(retained).unwrap().expires_at = std::time::Instant::now();
+        assert!(
+            driver
+                .pending_request_display(&request_ref, &target)
+                .is_none()
+        );
+        assert!(driver.poll_event().unwrap().is_none());
+        let metadata = driver.pending.get(&request_ref).unwrap();
+        assert!(metadata.display.is_none());
+        assert_eq!(metadata.target, target);
+        assert!(
+            driver
+                .process_server_request(home_approval_request(
+                    1,
+                    "Keep pending after display expiry"
+                ))
+                .unwrap()
+                .is_none()
+        );
+        assert!(driver.pending.get(&request_ref).unwrap().display.is_none());
+        let response = driver
+            .resolve_approval(
+                &id("answer-expired-display"),
+                &target,
+                &request_ref,
+                crate::ApprovalDecision::ApproveWithinFrozenPlan,
+            )
+            .unwrap();
+        assert!(matches!(
+            response.event,
+            DriverEvent::ServerRequestResult {
+                state: crate::DriverServerRequestState::Applied,
+                ..
+            }
+        ));
+        assert_eq!(
+            state.lock().unwrap().outbound,
+            vec![json!({"id":1,"result":{"decision":"accept"}})]
+        );
+    }
+
+    /// TC-ACC-RADIO-003: authoritative resolution and turn settlement remove display eligibility.
+    #[test]
+    fn home_pending_display_resolution_and_turn_cleanup_release_content() {
+        let (mut driver, _, target) = home_pending_driver();
+        let budget = Arc::clone(driver.pending_display_budget.as_ref().unwrap());
+        let request_ref = home_approval_ref(&mut driver, 1, "Approve once");
+        let display = driver
+            .pending_request_display(&request_ref, &target)
+            .unwrap();
+        let resolved = driver
+            .process_unsolicited(json!({"method":"serverRequest/resolved",
+            "params":{"threadId":"home-display-thread","requestId":1}}))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            resolved.event,
+            DriverEvent::ServerRequestResolved { .. }
+        ));
+        assert!(
+            driver
+                .pending_request_display(&request_ref, &target)
+                .is_none()
+        );
+        assert!(budget.bytes.load(super::Ordering::Relaxed) > 0);
+        drop(display);
+        assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 0);
+        let pending = home_approval_ref(&mut driver, 2, "Turn settles");
+        driver
+            .process_unsolicited(json!({"method":"turn/completed","params":{
+            "threadId":"home-display-thread","turn":{"id":"home-display-turn",
+                "status":"completed","items":[]}}}))
+            .unwrap();
+        assert!(driver.pending_request_display(&pending, &target).is_none());
+        assert!(driver.pending.is_empty());
+        assert_eq!(budget.bytes.load(super::Ordering::Relaxed), 0);
+        assert!(
+            driver
+                .set_pending_display_budget(super::PendingDisplayBudget::new())
+                .is_ok()
+        );
     }
 
     #[test]
@@ -6439,6 +8315,7 @@ mod tests {
                 kind: PendingRequestKind::CommandApproval,
                 target: target.clone(),
                 content_digest: Digest::of_text("pending request"),
+                display: None,
             },
         );
 
@@ -6459,6 +8336,25 @@ mod tests {
     #[test]
     fn different_async_turn_cannot_replace_an_observed_active_turn() {
         assert_different_async_turn_is_rejected(false);
+    }
+
+    #[test]
+    fn unattached_restart_recovery_does_not_replay_an_uncertain_first_command() {
+        let (mut driver, state, _) = driver(Vec::new());
+        assert!(
+            !driver
+                .restore_after_app_server_restart(
+                    None,
+                    0,
+                    Some(&id("command-first-message")),
+                    None,
+                    true,
+                )
+                .unwrap()
+        );
+        assert!(driver.attached_thread.is_none());
+        assert!(driver.active.is_none());
+        assert!(state.lock().unwrap().outbound.is_empty());
     }
 
     #[test]
@@ -6521,6 +8417,12 @@ mod tests {
                 "id":thread,"status":{"type":"active","activeFlags":[]},
                 "turns":[{"id":turn,"status":"inProgress"}]
             }}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"active","activeFlags":[]},
+                    "turns":[{"id":turn,"status":"inProgress"}]},
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
+                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+            }}),
         ];
         let (mut driver, state, _) = driver(inbound);
         let thread_ref = OpaqueRef::new(thread).unwrap();
@@ -6538,6 +8440,13 @@ mod tests {
         );
         let recovered = driver.poll_event().unwrap().unwrap();
         assert_eq!(recovered.command_id, id("command-recovery"));
+        #[cfg(unix)]
+        {
+            let snapshot = driver.mission_control_snapshot().unwrap();
+            assert_eq!(snapshot.state, super::DriverMissionControlState::ReplyReady);
+            assert_eq!(snapshot.latest.as_deref(), Some("done during recovery"));
+            assert_eq!(snapshot.updated_at, Some(recovered.observed_at.clone()));
+        }
         assert!(matches!(
             recovered.event,
             DriverEvent::Terminal {
@@ -6555,7 +8464,7 @@ mod tests {
                 .iter()
                 .map(|value| value["method"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            vec!["thread/read"]
+            vec!["thread/read", "thread/resume"]
         );
     }
 

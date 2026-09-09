@@ -6,7 +6,8 @@ use spacesuit_core::configuration::Digest;
 
 use crate::attachment::{AttachmentStaging, PendingAttachmentRecord};
 use crate::contract::MAX_TEXT_CHARACTERS;
-use crate::state::{AttachmentIntentDisposition, AttachmentIntentStatus};
+use crate::mission_control_correlation::mission_control_correlation_expiry;
+use crate::state::{AttachmentIntentDisposition, AttachmentIntentStatus, PendingNativeSettings};
 use crate::{
     AcknowledgementDisposition, AcquiredAttachment, ActiveTurn, AttachmentAcquisition, BoundedText,
     DeliveryState, DriverAttachmentInput, DriverBinding, DriverCommand, DriverCommandEnvelope,
@@ -14,16 +15,43 @@ use crate::{
     DriverPreflightRejection, DriverQuestionAnswer, DriverRouteBinding, DriverSelectionKind,
     DriverServerRequestState, DriverTerminalOutcome, DriverThreadOperation,
     ExistingDriverThreadBinding, InboundAction, InboundAttachment, IngestDisposition,
-    JOB_ADMISSION_TTL_SECONDS, JobState, MAX_INGRESS_RETENTION_SECONDS,
+    InteractiveQuestion, JOB_ADMISSION_TTL_SECONDS, JobState, MAX_INGRESS_RETENTION_SECONDS,
     MAX_PENDING_OUTBOUND_RETENTION_SECONDS, MAX_STAGING_RETENTION_SECONDS, NativeCodexDriver,
     NewDriverThreadBinding, NotificationHint, OutboundAttachment, OutboundPresentation,
-    PROGRESS_POST_MINIMUM_INTERVAL_SECONDS, ProviderAcknowledgement, ProviderAttachmentIntent,
-    ProviderDeliveryReceipt, ProviderInboundEnvelope, ProviderInteractiveQuestion,
-    ProviderModelOption, ProviderModelServiceTier, ProviderOutboundEnvelope,
-    ProviderQuestionResponseMode, ProviderWatermark, QuestionResponseMode, RadioBinding, RadioCore,
-    RadioError, RadioErrorCode, RadioId, RadioStateStore, RadioTimestamp, ResultArtifactSource,
-    SpoolRecordIdentity, SpoolScope, ThreadLifecycle, TurnTarget,
+    ProviderAcknowledgement, ProviderAttachmentIntent, ProviderDeliveryReceipt,
+    ProviderInboundEnvelope, ProviderInteractiveQuestion, ProviderModelOption,
+    ProviderModelServiceTier, ProviderOutboundEnvelope, ProviderQuestionResponseMode,
+    ProviderWatermark, QuestionResponseMode, RadioBinding, RadioCore, RadioError, RadioErrorCode,
+    RadioId, RadioStateStore, RadioTimestamp, ResultArtifactSource, SpoolRecordIdentity,
+    SpoolScope, ThreadLifecycle, TurnTarget,
 };
+
+pub(crate) fn provider_questions(
+    questions: &[InteractiveQuestion],
+) -> Result<Vec<ProviderInteractiveQuestion>, RadioError> {
+    questions
+        .iter()
+        .map(|question| {
+            let (mode, options) = match question.response_mode {
+                QuestionResponseMode::SingleChoice => (
+                    ProviderQuestionResponseMode::SingleChoice,
+                    Some(question.options.clone()),
+                ),
+                QuestionResponseMode::MultipleChoice => (
+                    ProviderQuestionResponseMode::MultipleChoice,
+                    Some(question.options.clone()),
+                ),
+                QuestionResponseMode::FreeText => (ProviderQuestionResponseMode::FreeText, None),
+            };
+            ProviderInteractiveQuestion::new(
+                question.question_id.clone(),
+                question.text.clone(),
+                mode,
+                options,
+            )
+        })
+        .collect()
+}
 
 pub trait CodexDriverPort {
     fn request_user_input_qualified(&self) -> bool;
@@ -233,15 +261,6 @@ impl CodexDriverPort for NativeCodexDriver {
     }
 }
 
-#[derive(Clone)]
-struct PendingProgress {
-    job_id: RadioId,
-    text: String,
-    character_count: usize,
-    first_buffered_at: RadioTimestamp,
-    latest_digest: Digest,
-}
-
 pub struct RadioController<D> {
     core: RadioCore,
     state_store: RadioStateStore,
@@ -249,8 +268,6 @@ pub struct RadioController<D> {
     attachment_staging: AttachmentStaging,
     driver: D,
     statusline: Option<BoundedText>,
-    pending_progress: Option<PendingProgress>,
-    last_progress_posted_at: Option<RadioTimestamp>,
 }
 
 impl<D: CodexDriverPort> RadioController<D> {
@@ -270,8 +287,6 @@ impl<D: CodexDriverPort> RadioController<D> {
             attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
             driver,
             statusline: None,
-            pending_progress: None,
-            last_progress_posted_at: None,
         })
     }
 
@@ -306,8 +321,6 @@ impl<D: CodexDriverPort> RadioController<D> {
             attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
             driver,
             statusline: None,
-            pending_progress: None,
-            last_progress_posted_at: None,
         })
     }
 
@@ -376,6 +389,9 @@ impl<D: CodexDriverPort> RadioController<D> {
             .as_ref()
             .filter(|turn| turn.radio_job_id.is_some());
         let uncertain_before = core.uncertain_driver_job_ids().cloned().collect::<Vec<_>>();
+        let native_settings_job_id = core
+            .pending_native_settings()
+            .map(|stamp| stamp.job_id.clone());
         let recovery_command_id = if let Some(active) = owned_active {
             active
                 .radio_job_id
@@ -419,8 +435,6 @@ impl<D: CodexDriverPort> RadioController<D> {
                 attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
                 driver,
                 statusline: None,
-                pending_progress: None,
-                last_progress_posted_at: None,
             };
             controller.state_store.write(&controller.core)?;
             return Ok((controller, Vec::new()));
@@ -448,13 +462,12 @@ impl<D: CodexDriverPort> RadioController<D> {
             attachment_staging: AttachmentStaging::open(attachment_staging_root)?,
             driver,
             statusline: None,
-            pending_progress: None,
-            last_progress_posted_at: None,
         };
         let mut attention = Vec::with_capacity(interrupted.len());
-        while let Some(event) = controller.driver.poll_event()? {
-            attention.extend(controller.process_event(event, observed_at)?);
-        }
+        // Publishing any recovery output writes the entire core. Publish the
+        // native selection's required failure before another job can persist
+        // its cleared admission stamp.
+        interrupted.sort_by_key(|job_id| Some(job_id) != native_settings_job_id.as_ref());
         for job_id in interrupted {
             let job = controller
                 .core
@@ -469,14 +482,38 @@ impl<D: CodexDriverPort> RadioController<D> {
                 &job,
                 Some(command_id),
                 OutboundPresentation::Failure {
-                    text: bounded(
-                        "The app-server restarted while this Codex turn may have been running. Its outcome is uncertain, so Spacesuit marked it interrupted and did not replay it.",
-                    )?,
+                    text: bounded(if matches!(job.action_kind, crate::ActionKind::SetModel | crate::ActionKind::SetEffort) {
+                        "The Settings change outcome is uncertain after reconnect. It was not replayed. Reopen Settings to inspect the current values."
+                    } else {
+                        "Radio reconnected before it could confirm this Codex turn. Its outcome is uncertain, so Spacesuit marked the work interrupted and did not replay it."
+                    })?,
                 },
                 NotificationHint::Attention,
                 observed_at,
                 "app-server-restart-outcome-uncertain-v1",
             )?);
+        }
+        while let Some(event) = controller.driver.poll_event()? {
+            attention.extend(controller.process_event(event, observed_at)?);
+        }
+        if let Some(job) = controller
+            .core
+            .pending_native_settings()
+            .and_then(|stamp| controller.core.job(&stamp.job_id))
+            .filter(|job| job.state == JobState::Dispatched)
+            .cloned()
+        {
+            // A retained active turn does not prove another command's outcome.
+            // Preserve that turn and settle only this unconfirmed selection.
+            controller
+                .core
+                .complete_driver_command(&job.job_id, false)?;
+            attention.push(controller.stage_job_presentation(
+                &job, job.command_id.clone(), OutboundPresentation::Failure {
+                    text: bounded("The Settings change outcome is uncertain after reconnect. It was not replayed. Reopen Settings to inspect the current values.")?,
+                }, NotificationHint::Attention, observed_at, "settings-outcome-uncertain",
+            )?);
+            controller.release_ingress(&job.job_id)?;
         }
         if attention.is_empty() {
             controller.state_store.write(&controller.core)?;
@@ -642,8 +679,6 @@ impl<D: CodexDriverPort> RadioController<D> {
         };
         self.state_store.write(&self.core)?;
         if applied {
-            self.pending_progress = None;
-            self.last_progress_posted_at = None;
             self.cleanup_attachment_refs(&attachment_refs)?;
             if let Some(job_id) = active_job_id {
                 self.release_ingress(job_id)?;
@@ -658,10 +693,137 @@ impl<D: CodexDriverPort> RadioController<D> {
         envelope: ProviderInboundEnvelope,
         acknowledged_at: RadioTimestamp,
     ) -> Result<(ProviderAcknowledgement, Vec<ProviderOutboundEnvelope>), RadioError> {
+        self.ingest_with_settings(envelope, None, acknowledged_at)
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn native_settings_revision(&self) -> u64 {
+        self.core.native_settings_revision()
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn has_unsettled_settings(&self) -> bool {
+        self.core.has_unsettled_settings()
+    }
+
+    pub(crate) fn settings_authority_digest(
+        &self,
+        action: &InboundAction,
+        consumed_revision: u64,
+    ) -> Result<Digest, RadioError> {
+        validate_controller_route(&self.core, self.driver.route_binding())?;
+        if !self.core.workload_admission_open()
+            || self.core.binding().codex_thread_ref.is_none()
+            || self.core.thread_lifecycle().is_terminal()
+            || !matches!(
+                action,
+                InboundAction::SetModel { .. } | InboundAction::SetEffort { .. }
+            )
+        {
+            return Err(settings_authority_error());
+        }
+        let bytes = serde_json::to_vec(&(
+            "spacesuit.native-settings/v1",
+            self.core.binding(),
+            self.driver.route_binding(),
+            self.core.thread_generation(),
+            crate::AcceptedProviderCapabilities::slack(self.core.binding().provider.clone()),
+            consumed_revision,
+            action,
+        ))
+        .map_err(|_| integrity("Settings authority could not be serialized"))?;
+        Ok(Digest::of_bytes(&bytes))
+    }
+
+    #[cfg(any(unix, test))]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn native_settings_duplicate_ack(
+        &self,
+        provider: &crate::ProviderIdentity,
+        owner_user_id: &RadioId,
+        job_id: &RadioId,
+        delivery_id: &RadioId,
+        message_id: &RadioId,
+        content_digest: &Digest,
+        acknowledged_at: RadioTimestamp,
+    ) -> Result<Option<ProviderAcknowledgement>, RadioError> {
+        if !self.core.native_settings_duplicate(
+            provider,
+            owner_user_id,
+            job_id,
+            message_id,
+            content_digest,
+        )? {
+            return Ok(None);
+        }
+        Ok(Some(ProviderAcknowledgement::new(
+            job_id.clone(),
+            delivery_id.clone(),
+            message_id.clone(),
+            content_digest.clone(),
+            stable_id("ingress", &[job_id.as_str(), message_id.as_str()])?,
+            acknowledged_at,
+            AcknowledgementDisposition::Duplicate,
+        )))
+    }
+
+    /// The shared Hub has authenticated this exact native choice and owner.
+    /// A persistence error requires the Hub to discard this service and reload
+    /// durable state before any later operation, including the generic pump.
+    #[cfg(any(unix, test))]
+    pub(crate) fn ingest_native_settings(
+        &mut self,
+        envelope: ProviderInboundEnvelope,
+        native_token: RadioId,
+        authority_digest: Digest,
+        consumed_revision: u64,
+        acknowledged_at: RadioTimestamp,
+    ) -> Result<(ProviderAcknowledgement, Vec<ProviderOutboundEnvelope>), RadioError> {
+        if let Some(ack) = self.native_settings_duplicate_ack(
+            &envelope.principal.provider,
+            &envelope.principal.user_id,
+            &envelope.job_id,
+            &envelope.delivery_id,
+            &envelope.message_id,
+            &envelope.content_digest,
+            acknowledged_at.clone(),
+        )? {
+            return Ok((ack, Vec::new()));
+        }
+        if self.settings_authority_digest(&envelope.action, consumed_revision)? != authority_digest
+            || !settings_token_current(&native_token, &acknowledged_at)?
+        {
+            return Err(settings_authority_error());
+        }
+        let stamp = PendingNativeSettings {
+            job_id: envelope.job_id.clone(),
+            consumed_revision,
+            native_token,
+            authority_digest,
+        };
+        self.ingest_with_settings(envelope, Some(stamp), acknowledged_at)
+    }
+
+    fn ingest_with_settings(
+        &mut self,
+        envelope: ProviderInboundEnvelope,
+        settings: Option<PendingNativeSettings>,
+        acknowledged_at: RadioTimestamp,
+    ) -> Result<(ProviderAcknowledgement, Vec<ProviderOutboundEnvelope>), RadioError> {
         self.core.validate_inbound_identity(&envelope)?;
-        let durable_ingress_id = self.persist_ingress(&envelope, &acknowledged_at)?;
-        let disposition = self.core.ingest(envelope.clone())?;
-        self.state_store.write(&self.core)?;
+        let mut candidate = self.core.clone();
+        let (durable_ingress_id, disposition) = if let Some(stamp) = settings {
+            let disposition = candidate.ingest_with_settings(envelope.clone(), Some(stamp))?;
+            (
+                self.persist_ingress(&envelope, &acknowledged_at)?,
+                disposition,
+            )
+        } else {
+            let durable_ingress_id = self.persist_ingress(&envelope, &acknowledged_at)?;
+            (durable_ingress_id, candidate.ingest(envelope.clone())?)
+        };
+        self.state_store.write(&candidate)?;
+        self.core = candidate;
 
         let acknowledgement = ProviderAcknowledgement::new(
             envelope.job_id.clone(),
@@ -1076,7 +1238,7 @@ impl<D: CodexDriverPort> RadioController<D> {
             &intent.correlation_id,
             &intent.conversation,
             None,
-            OutboundPresentation::Failure {
+            OutboundPresentation::Rejection {
                 text: BoundedText::new(error.to_string())?,
             },
             NotificationHint::Attention,
@@ -1127,8 +1289,177 @@ impl<D: CodexDriverPort> RadioController<D> {
         while let Some(event) = self.driver.poll_event()? {
             outbound.extend(self.process_event(event, &observed_at)?);
         }
-        outbound.extend(self.flush_progress(&observed_at)?);
         Ok(outbound)
+    }
+
+    /// Drain an unavailable environment without admitting or dispatching work.
+    #[cfg(any(unix, test))]
+    pub(crate) fn pump_for_environment_drain(
+        &mut self,
+        observed_at: RadioTimestamp,
+    ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        let mut outbound = Vec::new();
+        while let Some(event) = self.driver.poll_event()? {
+            outbound.extend(self.process_event(event, &observed_at)?);
+        }
+        Ok(outbound)
+    }
+
+    /// The Hub supplies an already-authorized, exact pending remote Stop.
+    /// Its first durable target is never replaced, and uncertain dispatch is
+    /// never replayed through a replacement driver connection.
+    #[cfg(any(unix, test))]
+    pub(crate) fn pump_for_environment_stop(
+        &mut self,
+        lifecycle_job_id: &RadioId,
+        observed_at: RadioTimestamp,
+    ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        let mut outbound = self.pump_for_environment_drain(observed_at.clone())?;
+        let job_id = stable_id(
+            "environment-stop",
+            &[
+                lifecycle_job_id.as_str(),
+                self.core.binding().binding_id.as_str(),
+            ],
+        )?;
+        if self.core.job(&job_id).is_none()
+            && let Some(ingress) =
+                self.environment_stop_ingress(&job_id, lifecycle_job_id, &observed_at)?
+        {
+            let (_, immediate) = self.ingest(ingress, observed_at.clone())?;
+            outbound.extend(immediate);
+        }
+        let Some(mut job) = self.core.job(&job_id).cloned() else {
+            return Ok(outbound);
+        };
+        if job.action_kind != crate::ActionKind::Interrupt
+            || job.correlation_id.as_ref() != Some(lifecycle_job_id)
+        {
+            return Err(integrity("remote Stop control identity was reused"));
+        }
+        if job.state == JobState::Authorized && self.core.active_turn().is_some() {
+            outbound.extend(self.dispatch_job(job_id.clone(), &observed_at)?);
+            outbound.extend(self.pump_for_environment_drain(observed_at.clone())?);
+            job = self
+                .core
+                .job(&job_id)
+                .cloned()
+                .ok_or_else(|| unknown_job("remote Stop control disappeared"))?;
+        }
+        if job.state == JobState::Dispatched {
+            // The stored command identity is durable, but its original full
+            // connection envelope is not. A fresh binding cannot justify replay.
+            self.core.complete_driver_command(&job_id, false)?;
+            outbound.push(self.stage_job_presentation(
+                &job,
+                job.command_id.clone(),
+                OutboundPresentation::Failure {
+                    text: bounded(
+                        "The remote Stop interrupt outcome is uncertain. It was not replayed; inspect the task and retry Stop if it is still active.",
+                    )?,
+                },
+                NotificationHint::Attention,
+                &observed_at,
+                "environment-stop-outcome-uncertain",
+            )?);
+            self.release_ingress(&job_id)?;
+            job.state = JobState::Failed;
+        }
+        if self.core.is_quiescent_for_environment_restart() {
+            return Ok(outbound);
+        }
+        let target_changed =
+            self.core.active_turn().is_some() && self.ensure_dispatch_control_target(&job).is_err();
+        if terminal_job_state(job.state) && job.state != JobState::Succeeded || target_changed {
+            if !self
+                .core
+                .pending_outbound()
+                .any(|pending| pending.job_id == job_id)
+            {
+                // Also repairs a crash after a refusal reached core but before
+                // its normal failure presentation was persisted.
+                outbound.push(self.stage_job_presentation(
+                    &job,
+                    job.command_id.clone(),
+                    OutboundPresentation::Failure {
+                        text: bounded(
+                            "Remote Stop could not settle its exact active task. Refresh the task and retry Stop; no later turn was interrupted.",
+                        )?,
+                    },
+                    NotificationHint::Attention,
+                    &observed_at,
+                    "environment-stop-failed",
+                )?);
+            }
+            return Err(RadioError::new(
+                if target_changed {
+                    RadioErrorCode::StaleTurn
+                } else {
+                    RadioErrorCode::DriverConflict
+                },
+                false,
+                "remote Stop interrupt did not settle its exact active task",
+            ));
+        }
+        Ok(outbound)
+    }
+
+    #[cfg(any(unix, test))]
+    fn environment_stop_ingress(
+        &self,
+        job_id: &RadioId,
+        lifecycle_job_id: &RadioId,
+        observed_at: &RadioTimestamp,
+    ) -> Result<Option<ProviderInboundEnvelope>, RadioError> {
+        let existing = self
+            .spool
+            .identities(SpoolScope::Ingress)?
+            .contains(&self.ingress_identity(job_id))
+            .then(|| self.read_ingress(job_id, observed_at))
+            .transpose()?;
+        let Some(active) = self.core.active_turn() else {
+            return Ok(None);
+        };
+        validate_controller_route(&self.core, self.driver.route_binding())?;
+        let binding = self.core.binding();
+        let content_digest = Digest::of_json(&serde_json::json!({
+            "lifecycleJobId": lifecycle_job_id,
+            "bindingId": &binding.binding_id,
+            "target": crate::TargetedControl::from(active),
+        }))
+        .map_err(|_| integrity("remote Stop target could not be canonicalized"))?;
+        let provider_timestamp = existing.as_ref().map_or_else(
+            || observed_at.clone(),
+            |ingress| ingress.provider_timestamp.clone(),
+        );
+        let ingress = ProviderInboundEnvelope::new(
+            job_id.clone(),
+            stable_id("environment-stop-delivery", &[job_id.as_str()])?,
+            stable_id("environment-stop-message", &[job_id.as_str()])?,
+            lifecycle_job_id.clone(),
+            observed_at.clone(),
+            provider_timestamp,
+            crate::RemotePrincipal::owner(binding.provider.clone(), binding.owner_user_id.clone()),
+            crate::ProviderConversation::private(
+                binding.provider.clone(),
+                binding.conversation_id.clone(),
+                binding.provider_thread_id.clone(),
+            ),
+            crate::ActionSource::ControllerAuthoredInteraction,
+            InboundAction::interrupt(),
+            content_digest,
+        )?;
+        if existing
+            .as_ref()
+            .is_some_and(|existing| !same_logical_ingress(existing, &ingress))
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "remote Stop cannot replace its first durable target",
+            ));
+        }
+        Ok(Some(ingress))
     }
 
     /// Return durable, undelivered presentations after a provider reconnect.
@@ -1261,6 +1592,28 @@ impl<D: CodexDriverPort> RadioController<D> {
         job_id: RadioId,
         observed_at: &RadioTimestamp,
     ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
+        if let Some(stamp) = self.core.pending_native_settings()
+            && stamp.job_id == job_id
+            && !settings_token_current(&stamp.native_token, observed_at)?
+        {
+            let command_id = stable_id("command", &[job_id.as_str()])?;
+            self.core
+                .assign_driver_command(&job_id, command_id.clone())?;
+            self.state_store.write(&self.core)?;
+            self.core.complete_driver_command(&job_id, false)?;
+            let job = self
+                .core
+                .job(&job_id)
+                .cloned()
+                .ok_or_else(|| unknown_job("Settings job disappeared"))?;
+            let presentation = self.stage_job_presentation(
+                &job, Some(command_id), OutboundPresentation::Failure {
+                    text: bounded("Settings authorization expired before the change could be applied. Reopen Settings and try again.")?,
+                }, NotificationHint::Attention, observed_at, "settings-expired",
+            )?;
+            self.release_ingress(&job_id)?;
+            return Ok(vec![presentation]);
+        }
         let envelope = self.read_ingress(&job_id, observed_at)?;
         self.ensure_attachments(&envelope.action)?;
         let job = self
@@ -1331,7 +1684,19 @@ impl<D: CodexDriverPort> RadioController<D> {
             return Err(error);
         }
 
-        match self.driver.dispatch(driver_envelope) {
+        let dispatched = match self
+            .ensure_dispatch_control_target(&job)
+            .and_then(|()| self.ensure_dispatch_settings(&job, &envelope, observed_at))
+        {
+            Ok(()) => self.driver.dispatch(driver_envelope),
+            Err(error) => Err(DriverPreflightRejection::new(
+                command_id.clone(),
+                crate::DriverPreflightErrorCode::StaleTurn,
+                bounded(error.message())?,
+                observed_at.clone(),
+            )?),
+        };
+        match dispatched {
             Ok(events) => {
                 let mut outbound = Vec::new();
                 for event in events {
@@ -1343,8 +1708,14 @@ impl<D: CodexDriverPort> RadioController<D> {
                 if has_result_drop {
                     self.driver.discard_result_drop(&command_id)?;
                 }
+                let native_settings = self
+                    .core
+                    .pending_native_settings()
+                    .is_some_and(|stamp| stamp.job_id == job_id);
                 self.core.complete_driver_command(&job_id, false)?;
-                self.state_store.write(&self.core)?;
+                if !native_settings {
+                    self.state_store.write(&self.core)?;
+                }
                 let outbound = vec![self.stage_presentation(
                     &envelope,
                     Some(command_id),
@@ -1457,17 +1828,11 @@ impl<D: CodexDriverPort> RadioController<D> {
                     NotificationHint::None,
                     "active-turn",
                 ));
-                self.pending_progress = None;
-                self.last_progress_posted_at = None;
             }
-            DriverEvent::Progress { target, text } => {
+            DriverEvent::Progress { target, .. } => {
+                // The driver projects bounded progress into Mission Control.
+                // Repeated conversation replies can notify thread subscribers.
                 self.ensure_active_target(target)?;
-                self.buffer_progress(
-                    &command_job.job_id,
-                    text,
-                    event.content_digest.clone(),
-                    observed_at,
-                )?;
             }
             DriverEvent::GoalBlocked {
                 target,
@@ -1517,30 +1882,7 @@ impl<D: CodexDriverPort> RadioController<D> {
                     self.driver.request_user_input_qualified(),
                     expires_at(observed_at, JOB_ADMISSION_TTL_SECONDS)?,
                 )?;
-                let questions = questions
-                    .iter()
-                    .map(|question| {
-                        let (mode, options) = match question.response_mode {
-                            QuestionResponseMode::SingleChoice => (
-                                ProviderQuestionResponseMode::SingleChoice,
-                                Some(question.options.clone()),
-                            ),
-                            QuestionResponseMode::MultipleChoice => (
-                                ProviderQuestionResponseMode::MultipleChoice,
-                                Some(question.options.clone()),
-                            ),
-                            QuestionResponseMode::FreeText => {
-                                (ProviderQuestionResponseMode::FreeText, None)
-                            }
-                        };
-                        ProviderInteractiveQuestion::new(
-                            question.question_id.clone(),
-                            question.text.clone(),
-                            mode,
-                            options,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let questions = provider_questions(questions)?;
                 output = Some((
                     OutboundPresentation::RequestUserInput {
                         interaction_correlation_ref: correlation,
@@ -1749,29 +2091,36 @@ impl<D: CodexDriverPort> RadioController<D> {
             } => {
                 command_complete = true;
                 let applied = *state == DriverOperationState::Applied;
+                let native_settings = self
+                    .core
+                    .pending_native_settings()
+                    .is_some_and(|stamp| stamp.job_id == command_job.job_id);
                 self.core
                     .complete_driver_command(&command_job.job_id, applied)?;
-                output = Some((
-                    if applied {
-                        OutboundPresentation::Status {
-                            text: BoundedText::new(format!(
-                                "Codex {} is now {}.",
-                                selection_label(*selection),
-                                selected_value
-                            ))?,
-                        }
-                    } else {
-                        OutboundPresentation::Failure {
-                            text: bounded("Codex refused the selection change.")?,
-                        }
-                    },
-                    if applied {
-                        NotificationHint::None
-                    } else {
-                        NotificationHint::Attention
-                    },
-                    "selection-result",
-                ));
+                if !native_settings || !applied {
+                    output = Some((
+                        if applied {
+                            OutboundPresentation::Status {
+                                text: BoundedText::new(format!(
+                                    "Codex {} is now {}.",
+                                    selection_label(*selection),
+                                    selected_value
+                                ))?,
+                            }
+                        } else {
+                            OutboundPresentation::Failure {
+                                text: bounded("Codex refused the selection change.")?,
+                            }
+                        },
+                        if applied {
+                            NotificationHint::None
+                        } else {
+                            NotificationHint::Attention
+                        },
+                        "selection-result",
+                    ));
+                }
+                terminal = native_settings && !applied;
             }
             DriverEvent::ControlResult { target, state } => {
                 command_complete = true;
@@ -1822,14 +2171,6 @@ impl<D: CodexDriverPort> RadioController<D> {
                 ..
             } => {
                 terminal = true;
-                if self
-                    .pending_progress
-                    .as_ref()
-                    .is_some_and(|pending| pending.job_id == command_job.job_id)
-                {
-                    self.pending_progress = None;
-                    self.last_progress_posted_at = None;
-                }
                 self.ensure_active_target(target)?;
                 let attachments = if *outcome == DriverTerminalOutcome::Succeeded {
                     match self
@@ -1876,7 +2217,11 @@ impl<D: CodexDriverPort> RadioController<D> {
                 ));
             }
         }
-        self.state_store.write(&self.core)?;
+        // A terminal core must not become durable before its required output.
+        // stage_job_presentation writes the outbox and then the updated core.
+        if !terminal {
+            self.state_store.write(&self.core)?;
+        }
         if accepted {
             self.cleanup_host_attachment_refs(&command_job.attachment_refs)?;
             self.release_ingress(&command_job.job_id)?;
@@ -2079,7 +2424,10 @@ impl<D: CodexDriverPort> RadioController<D> {
                 ));
             }
         }
-        self.state_store.write(&self.core)?;
+        // Observed turns have the same terminal outbox boundary as owned turns.
+        if !matches!(&event.event, DriverEvent::Terminal { .. }) {
+            self.state_store.write(&self.core)?;
+        }
         output.map_or_else(
             || Ok(Vec::new()),
             |(presentation, notification, kind)| {
@@ -2104,88 +2452,6 @@ impl<D: CodexDriverPort> RadioController<D> {
                 Ok(vec![envelope])
             },
         )
-    }
-
-    fn buffer_progress(
-        &mut self,
-        job_id: &RadioId,
-        delta: &BoundedText,
-        content_digest: Digest,
-        observed_at: &RadioTimestamp,
-    ) -> Result<(), RadioError> {
-        if self
-            .pending_progress
-            .as_ref()
-            .is_some_and(|pending| pending.job_id != *job_id)
-        {
-            return Err(integrity(
-                "progress arrived for another Radio job while one was buffered",
-            ));
-        }
-        let pending = self
-            .pending_progress
-            .get_or_insert_with(|| PendingProgress {
-                job_id: job_id.clone(),
-                text: String::new(),
-                character_count: 0,
-                first_buffered_at: observed_at.clone(),
-                latest_digest: content_digest.clone(),
-            });
-        let remaining = MAX_TEXT_CHARACTERS.saturating_sub(pending.character_count);
-        let bounded_delta = delta.as_str().chars().take(remaining).collect::<String>();
-        pending.character_count += bounded_delta.chars().count();
-        pending.text.push_str(&bounded_delta);
-        pending.latest_digest = content_digest;
-        Ok(())
-    }
-
-    fn flush_progress(
-        &mut self,
-        observed_at: &RadioTimestamp,
-    ) -> Result<Vec<ProviderOutboundEnvelope>, RadioError> {
-        let Some(pending) = self.pending_progress.clone() else {
-            return Ok(Vec::new());
-        };
-        let interval_start = self
-            .last_progress_posted_at
-            .as_ref()
-            .unwrap_or(&pending.first_buffered_at);
-        if observed_at.instant()
-            < interval_start.instant()
-                + SignedDuration::from_secs(
-                    i64::try_from(PROGRESS_POST_MINIMUM_INTERVAL_SECONDS)
-                        .expect("the frozen progress interval fits i64"),
-                )
-        {
-            return Ok(Vec::new());
-        }
-        if pending.text.is_empty() {
-            self.pending_progress = None;
-            return Ok(Vec::new());
-        }
-        let job = self
-            .core
-            .job(&pending.job_id)
-            .filter(|job| matches!(job.state, JobState::Running | JobState::CancelRequested))
-            .cloned()
-            .ok_or_else(|| unknown_job("buffered progress has no active Radio job"))?;
-        let command_id = job
-            .command_id
-            .clone()
-            .ok_or_else(|| integrity("buffered progress has no driver command"))?;
-        let outbound = self.stage_job_presentation(
-            &job,
-            Some(command_id),
-            OutboundPresentation::Progress {
-                text: BoundedText::new(pending.text)?,
-            },
-            NotificationHint::None,
-            observed_at,
-            &format!("progress:{}", pending.latest_digest.as_str()),
-        )?;
-        self.pending_progress = None;
-        self.last_progress_posted_at = Some(observed_at.clone());
-        Ok(vec![outbound])
     }
 
     fn build_command(
@@ -2617,6 +2883,60 @@ impl<D: CodexDriverPort> RadioController<D> {
         Ok(())
     }
 
+    fn ensure_dispatch_control_target(&self, job: &crate::RadioJob) -> Result<(), RadioError> {
+        let Some(expected) = job.control_target.as_ref() else {
+            return Ok(());
+        };
+        validate_controller_route(&self.core, self.driver.route_binding())?;
+        if self
+            .core
+            .active_turn()
+            .map(crate::TargetedControl::from)
+            .as_ref()
+            != Some(expected)
+            || expected.app_server_process_generation
+                != self.core.binding().target.app_server_process_generation
+            || expected.radio_fence != self.core.binding().radio_fence
+            || expected.turn_generation != self.core.thread_generation()
+            || self.core.binding().codex_thread_ref.is_none()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::StaleTurn,
+                false,
+                "held Radio control no longer matches the exact active target",
+            ));
+        }
+        Ok(())
+    }
+
+    fn ensure_dispatch_settings(
+        &self,
+        job: &crate::RadioJob,
+        envelope: &ProviderInboundEnvelope,
+        observed_at: &RadioTimestamp,
+    ) -> Result<(), RadioError> {
+        if !matches!(
+            job.action_kind,
+            crate::ActionKind::SetModel | crate::ActionKind::SetEffort
+        ) || envelope.action_source != crate::ActionSource::ControllerAuthoredInteraction
+        {
+            return Ok(());
+        }
+        let stamp = self
+            .core
+            .pending_native_settings()
+            .ok_or_else(settings_authority_error)?;
+        if stamp.job_id != job.job_id
+            || stamp.consumed_revision.checked_add(1) != Some(self.core.native_settings_revision())
+            || self.settings_authority_digest(&envelope.action, stamp.consumed_revision)?
+                != stamp.authority_digest
+            || !settings_token_current(&stamp.native_token, observed_at)?
+        {
+            return Err(settings_authority_error());
+        }
+        Ok(())
+    }
+
     fn validate_outbound_binding(
         &self,
         envelope: &ProviderOutboundEnvelope,
@@ -2730,13 +3050,14 @@ fn bounded(value: &'static str) -> Result<BoundedText, RadioError> {
     BoundedText::new(value)
 }
 
-fn validate_controller_route(
+pub(crate) fn validate_controller_route(
     core: &RadioCore,
     route: &DriverRouteBinding,
 ) -> Result<(), RadioError> {
     let target = &core.binding().target;
     if route.project_id != target.project_id
         || route.environment_id != target.environment_id
+        || route.environment_generation != target.environment_generation
         || route.app_server_instance_id != target.stable_app_server_id
         || route.app_server_process_generation != target.app_server_process_generation
         || route.plan_fingerprint != target.plan_fingerprint
@@ -2829,6 +3150,23 @@ fn model_catalog_text(models: &[DriverModelOption]) -> Result<BoundedText, Radio
 
 fn storage(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::Storage, true, message)
+}
+
+fn settings_authority_error() -> RadioError {
+    RadioError::new(
+        RadioErrorCode::Authority,
+        false,
+        "Settings interaction is stale unauthorized or another selection is pending",
+    )
+}
+
+fn settings_token_current(
+    token: &RadioId,
+    observed_at: &RadioTimestamp,
+) -> Result<bool, RadioError> {
+    let observed =
+        u64::try_from(observed_at.instant().as_second()).map_err(|_| settings_authority_error())?;
+    Ok(observed <= mission_control_correlation_expiry(token)?)
 }
 
 fn integrity(message: &'static str) -> RadioError {
@@ -2937,6 +3275,7 @@ mod tests {
     struct FakeDriver {
         route: DriverRouteBinding,
         pending: VecDeque<DriverEventEnvelope>,
+        dispatched: Vec<DriverCommandEnvelope>,
         complete_immediately: bool,
         thread_operation_state: DriverOperationState,
     }
@@ -2946,6 +3285,7 @@ mod tests {
             Self {
                 route: driver_route(),
                 pending: VecDeque::new(),
+                dispatched: Vec::new(),
                 complete_immediately: true,
                 thread_operation_state: DriverOperationState::Applied,
             }
@@ -2955,6 +3295,7 @@ mod tests {
             Self {
                 route: driver_route(),
                 pending: VecDeque::new(),
+                dispatched: Vec::new(),
                 complete_immediately: false,
                 thread_operation_state: DriverOperationState::Applied,
             }
@@ -2964,6 +3305,7 @@ mod tests {
             Self {
                 route: driver_route(),
                 pending: VecDeque::new(),
+                dispatched: Vec::new(),
                 complete_immediately: true,
                 thread_operation_state: state,
             }
@@ -2973,6 +3315,7 @@ mod tests {
             Self {
                 route: driver_route(),
                 pending: VecDeque::new(),
+                dispatched: Vec::new(),
                 complete_immediately: false,
                 thread_operation_state: state,
             }
@@ -2992,6 +3335,7 @@ mod tests {
             &mut self,
             envelope: DriverCommandEnvelope,
         ) -> Result<Vec<DriverEventEnvelope>, DriverPreflightRejection> {
+            self.dispatched.push(envelope.clone());
             if matches!(envelope.command, DriverCommand::Status) {
                 let thread_ref = envelope
                     .binding
@@ -3026,6 +3370,36 @@ mod tests {
                 DriverCommand::DeleteThread => Some(DriverThreadOperation::Delete),
                 _ => None,
             };
+            let selection = match &envelope.command {
+                DriverCommand::SetModel { model_id } => {
+                    Some((crate::DriverSelectionKind::Model, model_id.clone()))
+                }
+                DriverCommand::SetEffort { effort } => {
+                    Some((crate::DriverSelectionKind::Effort, effort.clone()))
+                }
+                _ => None,
+            };
+            if let Some((selection, selected_value)) = selection {
+                let event = DriverEventEnvelope::new_thread(
+                    envelope.command_id,
+                    0,
+                    &self.route,
+                    envelope.binding.thread_ref().unwrap().clone(),
+                    envelope.expected_thread_generation,
+                    DriverEvent::SelectionResult {
+                        selection,
+                        selected_value,
+                        state: self.thread_operation_state,
+                    },
+                    timestamp(),
+                )
+                .unwrap();
+                if self.complete_immediately {
+                    return Ok(vec![event]);
+                }
+                self.pending.push_back(event);
+                return Ok(Vec::new());
+            }
             if let Some(operation) = operation {
                 let source_thread_ref = envelope
                     .binding
@@ -3058,22 +3432,21 @@ mod tests {
                 self.pending.push_back(event);
                 return Ok(Vec::new());
             }
-            if matches!(envelope.command, DriverCommand::InterruptTurn { .. }) {
+            if let DriverCommand::InterruptTurn { target } = &envelope.command {
                 let thread_ref = envelope
                     .binding
                     .thread_ref()
                     .expect("interrupt is thread bound")
                     .clone();
-                let turn = TurnTarget::new(opaque("codex-turn-reference-00001"), 1).unwrap();
                 return Ok(vec![
                     DriverEventEnvelope::new_thread(
                         envelope.command_id,
                         0,
                         &self.route,
                         thread_ref,
-                        1,
+                        target.turn_generation,
                         DriverEvent::ControlResult {
-                            target: turn,
+                            target: target.clone(),
                             state: DriverControlState::Applied,
                         },
                         timestamp(),
@@ -3643,6 +4016,387 @@ mod tests {
             control_target: None,
             interaction_request_ref: None,
             attachment_refs: Vec::new(),
+        }
+    }
+
+    fn native_settings_controller(
+        root: &TestRoot,
+        keys: &MemoryKeyStore,
+        driver: FakeDriver,
+    ) -> RadioController<FakeDriver> {
+        let mut attached = binding();
+        attached.codex_thread_ref = Some(opaque("codex-thread-reference-0001"));
+        RadioController::create(
+            crate::RadioCore::new(attached),
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), keys, true).unwrap(),
+            root.path().join("staging"),
+            driver,
+        )
+        .unwrap()
+    }
+
+    fn native_settings_selection(
+        controller: &RadioController<FakeDriver>,
+        suffix: &str,
+    ) -> (ProviderInboundEnvelope, RadioId, Digest, u64) {
+        let mut input = action_ingress(
+            controller.core.binding(),
+            suffix,
+            InboundAction::SetModel {
+                model_id: id("model-1"),
+            },
+        );
+        input.action_source = ActionSource::ControllerAuthoredInteraction;
+        let revision = controller.native_settings_revision();
+        let digest = controller
+            .settings_authority_digest(&input.action, revision)
+            .unwrap();
+        let key =
+            crate::mission_control_correlation::MissionControlCorrelationKey::from_bytes([19; 32]);
+        let token = key
+            .issue(
+                crate::mission_control_correlation::MissionControlCorrelationPurpose::Settings,
+                crate::mission_control_correlation::MissionControlStaticAction::SetModel,
+                digest.as_str().as_bytes(),
+                &timestamp(),
+            )
+            .unwrap();
+        (input, token, digest, revision)
+    }
+
+    // TC-ACC-RADIO-003 / TC-SEC-RADIO-004: a lost ACK never replays or reallocates expired ingress.
+    #[test]
+    fn native_settings_success_is_modal_only_and_duplicate_ack_survives_expiry_and_restart() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = native_settings_controller(&root, &keys, FakeDriver::new());
+        let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+        let (first_ack, immediate) = controller
+            .ingest_native_settings(
+                input.clone(),
+                token.clone(),
+                digest.clone(),
+                revision,
+                timestamp(),
+            )
+            .unwrap();
+        assert_eq!(first_ack.disposition, AcknowledgementDisposition::Persisted);
+        assert!(immediate.is_empty());
+        assert!(controller.has_unsettled_settings());
+        assert!(controller.pump(timestamp()).unwrap().is_empty());
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Succeeded
+        );
+        assert_eq!(controller.driver.dispatched.len(), 1);
+        assert!(controller.core.pending_outbound().next().is_none());
+        assert!(
+            controller
+                .spool
+                .identities(SpoolScope::Ingress)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            controller
+                .spool
+                .identities(SpoolScope::Outbox)
+                .unwrap()
+                .is_empty()
+        );
+        drop(controller);
+        let mut controller = RadioController::restore(
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::new(),
+        )
+        .unwrap();
+        let expired = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        let (duplicate, output) = controller
+            .ingest_native_settings(input.clone(), token, digest, revision, expired.clone())
+            .unwrap();
+        assert_eq!(duplicate.disposition, AcknowledgementDisposition::Duplicate);
+        assert_eq!(duplicate.durable_ingress_id, first_ack.durable_ingress_id);
+        assert!(output.is_empty());
+        assert_eq!(controller.native_settings_revision(), 1);
+        assert!(controller.pump(expired).unwrap().is_empty());
+        assert!(controller.driver.dispatched.is_empty());
+        assert!(
+            controller
+                .spool
+                .identities(SpoolScope::Ingress)
+                .unwrap()
+                .is_empty()
+        );
+        let mut crossed = input;
+        crossed.content_digest = Digest::of_text("different-native-selection");
+        assert!(
+            controller
+                .native_settings_duplicate_ack(
+                    &crossed.principal.provider,
+                    &crossed.principal.user_id,
+                    &crossed.job_id,
+                    &crossed.delivery_id,
+                    &crossed.message_id,
+                    &crossed.content_digest,
+                    timestamp()
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn native_settings_dispatch_rechecks_expiry_and_exact_driver_authority() {
+        for expire in [false, true] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut controller = native_settings_controller(&root, &keys, FakeDriver::new());
+            let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+            controller
+                .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+                .unwrap();
+            let observed = if expire {
+                // Also exceeds ingress retention: rejection must not need its removed/expired content.
+                RadioTimestamp::new("2026-09-01T18:00:00Z").unwrap()
+            } else {
+                controller.driver.route.agent_session_connection_generation += 1;
+                timestamp()
+            };
+            let output = controller.pump(observed).unwrap();
+            assert_eq!(output.len(), 1);
+            assert!(matches!(
+                output[0].presentation,
+                OutboundPresentation::Failure { .. }
+            ));
+            assert_eq!(output[0].notification_hint, NotificationHint::Attention);
+            assert!(controller.driver.dispatched.is_empty());
+            assert_eq!(
+                controller.core.job(&input.job_id).unwrap().state,
+                JobState::Failed
+            );
+            let durable = controller.state_store.read().unwrap().unwrap();
+            assert!(durable.pending_native_settings().is_none());
+            assert_eq!(durable.native_settings_revision(), 1);
+            assert_eq!(durable.pending_outbound().count(), 1);
+        }
+    }
+
+    #[test]
+    fn native_settings_failed_commit_does_not_publish_memory_or_acknowledge() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = native_settings_controller(&root, &keys, FakeDriver::new());
+        let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(root.path().join("state/radio-state.lock"))
+            .unwrap();
+        lock.try_lock().unwrap();
+        assert!(
+            controller
+                .ingest_native_settings(
+                    input.clone(),
+                    token.clone(),
+                    digest.clone(),
+                    revision,
+                    timestamp()
+                )
+                .is_err()
+        );
+        assert_eq!(controller.native_settings_revision(), 0);
+        assert!(controller.core.job(&input.job_id).is_none());
+        assert!(controller.driver.dispatched.is_empty());
+        lock.unlock().unwrap();
+        assert_eq!(
+            controller
+                .state_store
+                .read()
+                .unwrap()
+                .unwrap()
+                .native_settings_revision(),
+            0
+        );
+        controller
+            .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+            .unwrap();
+        assert_eq!(controller.native_settings_revision(), 1);
+        assert!(controller.pump(timestamp()).unwrap().is_empty());
+        assert_eq!(controller.driver.dispatched.len(), 1);
+    }
+
+    #[test]
+    fn native_settings_refusal_retains_attention_and_consumed_revision() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = native_settings_controller(
+            &root,
+            &keys,
+            FakeDriver::thread_operation(DriverOperationState::Refused),
+        );
+        let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+        controller
+            .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+            .unwrap();
+        let output = controller.pump(timestamp()).unwrap();
+        assert_eq!(output.len(), 1);
+        assert!(matches!(
+            output[0].presentation,
+            OutboundPresentation::Failure { .. }
+        ));
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Failed
+        );
+        let durable = controller.state_store.read().unwrap().unwrap();
+        assert_eq!(durable.native_settings_revision(), 1);
+        assert!(durable.pending_native_settings().is_none());
+        assert_eq!(durable.pending_outbound().count(), 1);
+    }
+
+    #[test]
+    fn native_settings_uncertain_reconnect_preserves_retained_active_turn() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = native_settings_controller(&root, &keys, FakeDriver::active());
+        let work = ingress(controller.core.binding());
+        controller.ingest(work.clone(), timestamp()).unwrap();
+        controller.pump(timestamp()).unwrap();
+        let active = controller.core.active_turn().cloned().unwrap();
+        let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+        controller
+            .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+            .unwrap();
+        assert!(
+            controller
+                .dispatch_job(input.job_id.clone(), &timestamp())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Dispatched
+        );
+        let expected_binding = controller.core.binding().clone();
+        drop(controller);
+        let (driver, _) = RestartDriver::new(replacement_driver_route(1, 1, 2), true);
+        let (controller, attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            driver,
+            &expected_binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert_eq!(attention.len(), 1);
+        assert!(matches!(
+            attention[0].presentation,
+            OutboundPresentation::Failure { .. }
+        ));
+        assert_eq!(controller.core.active_turn(), Some(&active));
+        assert_eq!(
+            controller.core.job(&work.job_id).unwrap().state,
+            JobState::Running
+        );
+        assert_eq!(
+            controller.core.job(&input.job_id).unwrap().state,
+            JobState::Failed
+        );
+        assert_eq!(controller.native_settings_revision(), 1);
+        assert!(!controller.has_unsettled_settings());
+        assert!(controller.core.pending_native_settings().is_none());
+        assert_eq!(
+            controller
+                .state_store
+                .read()
+                .unwrap()
+                .unwrap()
+                .pending_outbound()
+                .filter(|pending| pending.job_id == input.job_id)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn native_settings_failure_requires_durable_outbox_before_terminal_state() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let mut controller = native_settings_controller(
+            &root,
+            &keys,
+            FakeDriver::thread_operation(DriverOperationState::Refused),
+        );
+        let (input, token, digest, revision) = native_settings_selection(&controller, "native");
+        controller
+            .ingest_native_settings(input.clone(), token, digest, revision, timestamp())
+            .unwrap();
+        let expected_binding = controller.core.binding().clone();
+        let outbox = root.path().join("spool/outbox");
+        let retained_outbox = root.path().join("retained-outbox");
+        fs::rename(&outbox, &retained_outbox).unwrap();
+        fs::write(&outbox, b"simulate unavailable outbox storage").unwrap();
+        assert!(controller.pump(timestamp()).is_err());
+        let durable = controller.state_store.read().unwrap().unwrap();
+        assert_eq!(
+            durable.job(&input.job_id).unwrap().state,
+            JobState::Dispatched
+        );
+        assert!(durable.pending_native_settings().is_some());
+        assert_eq!(durable.native_settings_revision(), 1);
+        assert_eq!(controller.driver.dispatched.len(), 1);
+        drop(controller);
+        fs::remove_file(&outbox).unwrap();
+        fs::rename(&retained_outbox, &outbox).unwrap();
+        let (driver, _) = RestartDriver::new(replacement_driver_route(1, 1, 2), false);
+        let (controller, output) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+            root.path().join("staging"),
+            driver,
+            &expected_binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert_eq!(output.len(), 1);
+        assert!(matches!(
+            output[0].presentation,
+            OutboundPresentation::Failure { .. }
+        ));
+        assert!(controller.core.pending_native_settings().is_none());
+        let durable = controller.state_store.read().unwrap().unwrap();
+        assert_eq!(durable.native_settings_revision(), 1);
+        assert_eq!(
+            durable.job(&input.job_id).unwrap().state,
+            JobState::Interrupted
+        );
+        assert_eq!(durable.pending_outbound().count(), 1);
+    }
+
+    #[test]
+    fn controller_rejects_an_environment_generation_mismatch_before_writing_state() {
+        for (core_generation, driver_generation) in [(1, 2), (2, 1)] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut binding = binding();
+            binding.target.environment_generation = core_generation;
+            let mut driver = FakeDriver::new();
+            driver.route.environment_generation = driver_generation;
+            let state_path = root.path().join("state");
+            let error = RadioController::create(
+                crate::RadioCore::new(binding),
+                RadioStateStore::open(&state_path).unwrap(),
+                EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+                root.path().join("staging"),
+                driver,
+            )
+            .err()
+            .expect("cross-generation controller must be rejected");
+            assert_eq!(error.code, RadioErrorCode::PlanDrift);
+            assert!(!state_path.exists());
         }
     }
 
@@ -4294,6 +5048,399 @@ mod tests {
             OutboundPresentation::Rejection { text }
                 if text.as_str().contains(RadioErrorCode::StaleTurn.as_str())
         ));
+    }
+
+    fn environment_stop_controller(
+        root: &TestRoot,
+        keys: &MemoryKeyStore,
+        observed: bool,
+    ) -> RadioController<FakeDriver> {
+        let mut core = crate::RadioCore::new(binding());
+        if observed {
+            core.register_observed_turn(
+                opaque("codex-thread-reference-0001"),
+                crate::ActiveTurn {
+                    radio_job_id: None,
+                    turn_ref: opaque("codex-turn-reference-00001"),
+                    turn_generation: 1,
+                    app_server_process_generation: 1,
+                    radio_fence: RadioFence::new(1).unwrap(),
+                },
+            )
+            .unwrap();
+        }
+        let mut controller = RadioController::create(
+            core,
+            RadioStateStore::open(root.path().join("state")).unwrap(),
+            EncryptedSpool::open(root.path().join("spool"), keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::active(),
+        )
+        .unwrap();
+        if !observed {
+            controller.ingest(ingress(&binding()), timestamp()).unwrap();
+            controller.pump(timestamp()).unwrap();
+        }
+        controller
+    }
+
+    fn environment_stop_terminal(controller: &RadioController<FakeDriver>) -> DriverEventEnvelope {
+        let active = controller.core.active_turn().unwrap();
+        let command_id = active.radio_job_id.as_ref().map_or_else(
+            || id("observation:environment-stop"),
+            |job_id| {
+                controller
+                    .core
+                    .job(job_id)
+                    .unwrap()
+                    .command_id
+                    .clone()
+                    .unwrap()
+            },
+        );
+        DriverEventEnvelope::new_thread(
+            command_id,
+            20,
+            &controller.driver.route,
+            controller.core.binding().codex_thread_ref.clone().unwrap(),
+            active.turn_generation,
+            DriverEvent::Terminal {
+                target: TurnTarget::new(active.turn_ref.clone(), active.turn_generation).unwrap(),
+                outcome: DriverTerminalOutcome::Interrupted,
+                text: BoundedText::new("The exact task was interrupted.").unwrap(),
+                error_code: None,
+            },
+            timestamp(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn environment_stop_interrupts_owned_and_observed_targets_once_and_holds_work() {
+        for observed in [false, true] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut controller = environment_stop_controller(&root, &keys, observed);
+            let binding = controller.core.binding().clone();
+            let active = controller.core.active_turn().unwrap().clone();
+            controller
+                .core
+                .register_pending_inner_approval(
+                    opaque("stop-approval-correlation"),
+                    opaque("stop-approval-request"),
+                    timestamp(),
+                )
+                .unwrap();
+            for (suffix, action) in [
+                (
+                    "held-message",
+                    InboundAction::message(Some(BoundedText::new("later").unwrap()), Vec::new())
+                        .unwrap(),
+                ),
+                ("held-status", InboundAction::Status),
+                ("held-interrupt", InboundAction::interrupt()),
+            ] {
+                controller
+                    .ingest(action_ingress(&binding, suffix, action), timestamp())
+                    .unwrap();
+            }
+            let held = ["held-message", "held-status", "held-interrupt"].map(|suffix| {
+                controller
+                    .core
+                    .job(&id(&format!("job-{suffix}")))
+                    .unwrap()
+                    .clone()
+            });
+            let prior_dispatches = controller.driver.dispatched.len();
+            let lifecycle_id = id("lifecycle-stop-1");
+            controller
+                .pump_for_environment_stop(&lifecycle_id, timestamp())
+                .unwrap();
+            controller
+                .pump_for_environment_stop(&lifecycle_id, timestamp())
+                .unwrap();
+            assert_eq!(controller.driver.dispatched.len(), prior_dispatches + 1);
+            assert!(
+                matches!(&controller.driver.dispatched.last().unwrap().command,
+                DriverCommand::InterruptTurn { target }
+                    if target.turn_ref == active.turn_ref && target.turn_generation == active.turn_generation)
+            );
+            assert_eq!(controller.core.active_turn(), Some(&active));
+            assert_eq!(controller.core.pending_owner_requests().approvals, 1);
+            assert!(!controller.core.is_quiescent_for_environment_restart());
+            let terminal = environment_stop_terminal(&controller);
+            controller.driver.pending.push_back(terminal);
+            let output = controller
+                .pump_for_environment_stop(&lifecycle_id, timestamp())
+                .unwrap();
+            assert!(output.iter().any(|envelope| matches!(&envelope.presentation,
+                OutboundPresentation::Failure { text } if text.as_str() == "The exact task was interrupted.")));
+            assert!(controller.core.is_quiescent_for_environment_restart());
+            assert_eq!(controller.core.pending_owner_requests().approvals, 0);
+            for job in held {
+                assert_eq!(controller.core.job(&job.job_id), Some(&job));
+                assert!(controller.read_ingress(&job.job_id, &timestamp()).is_ok());
+            }
+            assert_eq!(controller.driver.dispatched.len(), prior_dispatches + 1);
+            controller
+                .core
+                .register_observed_turn(
+                    opaque("codex-thread-reference-0001"),
+                    crate::ActiveTurn {
+                        radio_job_id: None,
+                        turn_ref: opaque("codex-turn-after-stop"),
+                        turn_generation: 2,
+                        app_server_process_generation: 1,
+                        radio_fence: binding.radio_fence,
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                controller
+                    .pump_for_environment_stop(&lifecycle_id, timestamp())
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::StaleTurn
+            );
+            assert_eq!(controller.driver.dispatched.len(), prior_dispatches + 1);
+        }
+    }
+
+    #[test]
+    fn environment_stop_recovers_authorized_command_but_never_replays_uncertain_dispatch() {
+        for dispatched in [false, true] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut controller = environment_stop_controller(&root, &keys, true);
+            let lifecycle_id = id("lifecycle-stop-recover");
+            let job_id =
+                super::stable_id("environment-stop", &[lifecycle_id.as_str(), "binding-1"])
+                    .unwrap();
+            let ingress = controller
+                .environment_stop_ingress(&job_id, &lifecycle_id, &timestamp())
+                .unwrap()
+                .unwrap();
+            controller.ingest(ingress, timestamp()).unwrap();
+            let target = controller.core.job(&job_id).unwrap().control_target.clone();
+            if dispatched {
+                let command_id = super::stable_id("command", &[job_id.as_str()]).unwrap();
+                controller
+                    .core
+                    .assign_driver_command(&job_id, command_id)
+                    .unwrap();
+                controller.state_store.write(&controller.core).unwrap();
+            }
+            let original_job = controller.core.job(&job_id).unwrap().clone();
+            drop(controller);
+            let mut driver = FakeDriver::active();
+            driver.route.agent_session_connection_generation = 2;
+            let mut restored = RadioController::restore(
+                RadioStateStore::open(root.path().join("state")).unwrap(),
+                EncryptedSpool::open(root.path().join("spool"), &keys, false).unwrap(),
+                root.path().join("staging"),
+                driver,
+            )
+            .unwrap();
+            let result = restored.pump_for_environment_stop(&lifecycle_id, timestamp());
+            assert_eq!(restored.core.job(&job_id).unwrap().control_target, target);
+            if dispatched {
+                assert_eq!(result.unwrap_err().code, RadioErrorCode::DriverConflict);
+                assert!(restored.driver.dispatched.is_empty());
+                assert_eq!(restored.core.job(&job_id).unwrap().state, JobState::Failed);
+                assert_eq!(
+                    restored.core.job(&job_id).unwrap().command_id,
+                    original_job.command_id
+                );
+                assert_eq!(
+                    restored.core.job(&job_id).unwrap().driver_sequence,
+                    original_job.driver_sequence
+                );
+                assert!(
+                    restored
+                        .core
+                        .pending_outbound()
+                        .any(|pending| pending.job_id == job_id)
+                );
+                let terminal = environment_stop_terminal(&restored);
+                restored.driver.pending.push_back(terminal);
+                restored
+                    .pump_for_environment_stop(&lifecycle_id, timestamp())
+                    .unwrap();
+                assert!(restored.core.is_quiescent_for_environment_restart());
+                assert!(restored.driver.dispatched.is_empty());
+            } else {
+                result.unwrap();
+                assert_eq!(restored.driver.dispatched.len(), 1);
+                assert_eq!(
+                    restored.core.job(&job_id).unwrap().state,
+                    JobState::Succeeded
+                );
+                assert!(restored.core.active_turn().is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn environment_stop_orphan_reuses_timestamp_and_rejects_expiry_or_retargeting() {
+        for mode in ["same", "expired", "changed"] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut controller = environment_stop_controller(&root, &keys, true);
+            let lifecycle_id = id("lifecycle-stop-orphan");
+            let job_id =
+                super::stable_id("environment-stop", &[lifecycle_id.as_str(), "binding-1"])
+                    .unwrap();
+            let original = controller
+                .environment_stop_ingress(&job_id, &lifecycle_id, &timestamp())
+                .unwrap()
+                .unwrap();
+            controller.persist_ingress(&original, &timestamp()).unwrap();
+            if mode == "changed" {
+                let old = controller.core.active_turn().unwrap();
+                let target = TurnTarget::new(old.turn_ref.clone(), old.turn_generation).unwrap();
+                controller.core.clear_observed_turn(&target).unwrap();
+                controller
+                    .core
+                    .register_observed_turn(
+                        opaque("codex-thread-reference-0001"),
+                        crate::ActiveTurn {
+                            radio_job_id: None,
+                            turn_ref: opaque("codex-turn-later"),
+                            turn_generation: 2,
+                            app_server_process_generation: 1,
+                            radio_fence: RadioFence::new(1).unwrap(),
+                        },
+                    )
+                    .unwrap();
+            }
+            let now = RadioTimestamp::new(if mode == "expired" {
+                "2026-09-01T18:00:00Z"
+            } else {
+                "2026-08-23T18:00:01Z"
+            })
+            .unwrap();
+            let result = controller.pump_for_environment_stop(&lifecycle_id, now);
+            if mode == "same" {
+                result.unwrap();
+                assert_eq!(
+                    controller.core.job(&job_id).unwrap().provider_timestamp,
+                    original.provider_timestamp
+                );
+                assert_eq!(controller.driver.dispatched.len(), 1);
+            } else {
+                assert_eq!(
+                    result.unwrap_err().code,
+                    if mode == "expired" {
+                        RadioErrorCode::Expired
+                    } else {
+                        RadioErrorCode::StaleTurn
+                    }
+                );
+                assert!(controller.driver.dispatched.is_empty());
+                assert!(controller.core.job(&job_id).is_none());
+                assert!(
+                    controller
+                        .spool
+                        .identities(SpoolScope::Ingress)
+                        .unwrap()
+                        .contains(&controller.ingress_identity(&job_id))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn environment_stop_held_control_checks_every_persisted_target_field_before_io() {
+        for (field, value) in [
+            ("radioJobId", serde_json::json!("another-job")),
+            ("turnRef", serde_json::json!("another-turn-reference")),
+            ("turnGeneration", serde_json::json!(2)),
+            ("appServerProcessGeneration", serde_json::json!(2)),
+            ("radioFence", serde_json::json!(2)),
+        ] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut controller = environment_stop_controller(&root, &keys, true);
+            let ingress = action_ingress(
+                controller.core.binding(),
+                "held-control",
+                InboundAction::interrupt(),
+            );
+            controller.ingest(ingress, timestamp()).unwrap();
+            let mut snapshot: serde_json::Value =
+                serde_json::from_slice(&controller.core.snapshot_bytes().unwrap()).unwrap();
+            let job = snapshot["jobs"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|job| job["jobId"] == "job-held-control")
+                .unwrap();
+            job["controlTarget"][field] = value;
+            controller.core =
+                crate::RadioCore::restore(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
+            let output = controller.pump(timestamp()).unwrap();
+            assert!(controller.driver.dispatched.is_empty(), "{field}");
+            assert_eq!(
+                controller.core.job(&id("job-held-control")).unwrap().state,
+                JobState::Failed,
+                "{field}"
+            );
+            assert!(matches!(
+                output[0].presentation,
+                OutboundPresentation::Failure { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn environment_stop_terminal_outbox_failure_preserves_durable_active_work() {
+        for observed in [false, true] {
+            let root = TestRoot::new();
+            let keys = MemoryKeyStore::new();
+            let mut controller = environment_stop_controller(&root, &keys, observed);
+            let active = controller.core.active_turn().cloned();
+            let terminal = environment_stop_terminal(&controller);
+            let outbox = root.path().join("spool/outbox");
+            let retained_outbox = root.path().join("retained-outbox");
+            fs::rename(&outbox, &retained_outbox).unwrap();
+            fs::write(&outbox, b"simulate unavailable outbox storage").unwrap();
+            assert_eq!(
+                controller
+                    .process_event(terminal.clone(), &timestamp())
+                    .unwrap_err()
+                    .code,
+                RadioErrorCode::Storage
+            );
+            let persisted = RadioStateStore::open(root.path().join("state"))
+                .unwrap()
+                .read()
+                .unwrap()
+                .unwrap();
+            assert_eq!(persisted.active_turn(), active.as_ref());
+            assert!(!persisted.is_quiescent_for_environment_restart());
+            fs::remove_file(&outbox).unwrap();
+            fs::rename(&retained_outbox, &outbox).unwrap();
+            controller.core = persisted;
+            let output = controller.process_event(terminal, &timestamp()).unwrap();
+            let persisted = RadioStateStore::open(root.path().join("state"))
+                .unwrap()
+                .read()
+                .unwrap()
+                .unwrap();
+            assert!(persisted.is_quiescent_for_environment_restart());
+            assert!(
+                persisted
+                    .pending_outbound_by_id(&output[0].presentation_id)
+                    .is_some()
+            );
+            assert!(
+                controller
+                    .recover_pending_outbound(&timestamp())
+                    .unwrap()
+                    .iter()
+                    .any(|pending| pending.presentation_id == output[0].presentation_id)
+            );
+        }
     }
 
     #[test]
@@ -5148,8 +6295,9 @@ mod tests {
         ));
     }
 
+    // FR-RADIO-011-NOTIFICATIONS / TC-ACC-RADIO-003: routine progress stays in Home.
     #[test]
-    fn progress_is_bounded_coalesced_and_never_retains_accepted_input() {
+    fn routine_progress_preserves_work_without_staging_conversation_replies() {
         let root = TestRoot::new();
         let keys = MemoryKeyStore::new();
         let binding = binding();
@@ -5184,6 +6332,21 @@ mod tests {
         let thread_ref = opaque("codex-thread-reference-0001");
         let target = TurnTarget::new(opaque("codex-turn-reference-00001"), 1).unwrap();
         let route = controller.driver.route.clone();
+        controller
+            .ingest(
+                action_ingress(
+                    &binding,
+                    "progress-queued",
+                    InboundAction::message(
+                        Some(BoundedText::new("continue later").unwrap()),
+                        vec![],
+                    )
+                    .unwrap(),
+                ),
+                timestamp(),
+            )
+            .unwrap();
+        let original_core = controller.core().snapshot_bytes().unwrap();
         for (sequence, text) in [(1, "working "), (2, "carefully")] {
             controller.driver.pending.push_back(
                 DriverEventEnvelope::new_thread(
@@ -5202,18 +6365,12 @@ mod tests {
             );
         }
         assert!(controller.pump(timestamp()).unwrap().is_empty());
-        let four_seconds = RadioTimestamp::new("2026-08-23T18:00:04Z").unwrap();
-        assert!(controller.pump(four_seconds).unwrap().is_empty());
-        let five_seconds = RadioTimestamp::new("2026-08-23T18:00:05Z").unwrap();
-        let first = controller.pump(five_seconds).unwrap();
-        assert!(matches!(
-            &first[..],
-            [ProviderOutboundEnvelope {
-                presentation: OutboundPresentation::Progress { text },
-                notification_hint: NotificationHint::None,
-                ..
-            }] if text.as_str() == "working carefully"
-        ));
+        assert!(
+            controller
+                .pump(RadioTimestamp::new("2026-08-23T18:01:00Z").unwrap())
+                .unwrap()
+                .is_empty()
+        );
 
         controller.driver.pending.push_back(
             DriverEventEnvelope::new_thread(
@@ -5226,31 +6383,74 @@ mod tests {
                     target: target.clone(),
                     text: BoundedText::new("next window").unwrap(),
                 },
-                RadioTimestamp::new("2026-08-23T18:00:06Z").unwrap(),
+                RadioTimestamp::new("2026-08-23T18:01:01Z").unwrap(),
             )
             .unwrap(),
         );
         assert!(
             controller
-                .pump(RadioTimestamp::new("2026-08-23T18:00:09Z").unwrap())
+                .pump_for_environment_drain(RadioTimestamp::new("2026-08-23T18:01:01Z").unwrap())
                 .unwrap()
                 .is_empty()
         );
-        let second = controller
-            .pump(RadioTimestamp::new("2026-08-23T18:00:10Z").unwrap())
-            .unwrap();
-        assert!(matches!(
-            &second[..],
-            [ProviderOutboundEnvelope {
-                presentation: OutboundPresentation::Progress { text },
-                ..
-            }] if text.as_str() == "next window"
-        ));
+        let later = RadioTimestamp::new("2026-08-23T18:02:00Z").unwrap();
+        assert!(
+            controller
+                .pump_for_environment_drain(later.clone())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(controller.core().snapshot_bytes().unwrap(), original_core);
+        assert_eq!(controller.recover_pending_outbound(&later).unwrap(), active);
+
+        controller.driver.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                command_id.clone(),
+                4,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::Progress {
+                    target: TurnTarget::new(opaque("another-active-turn"), 1).unwrap(),
+                    text: BoundedText::new("crossed progress").unwrap(),
+                },
+                later.clone(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            controller.pump(later.clone()).unwrap_err().code,
+            RadioErrorCode::StaleTurn
+        );
+        assert_eq!(controller.core().snapshot_bytes().unwrap(), original_core);
+
+        controller.driver.pending.push_back(
+            DriverEventEnvelope::new_thread(
+                command_id.clone(),
+                5,
+                &route,
+                thread_ref.clone(),
+                1,
+                DriverEvent::InnerApprovalRequest {
+                    target: target.clone(),
+                    request_ref: opaque("progress-approval-request"),
+                    text: BoundedText::new("Review this allowed action.").unwrap(),
+                },
+                later.clone(),
+            )
+            .unwrap(),
+        );
+        let approval = controller.pump(later.clone()).unwrap();
+        assert!(matches!(&approval[..], [ProviderOutboundEnvelope {
+            presentation: OutboundPresentation::InnerApproval { text, .. },
+            notification_hint: NotificationHint::Attention,
+            ..
+        }] if text.as_str() == "Review this allowed action."));
 
         controller.driver.pending.push_back(
             DriverEventEnvelope::new_thread(
                 command_id,
-                4,
+                6,
                 &route,
                 thread_ref,
                 1,
@@ -5260,12 +6460,12 @@ mod tests {
                     text: BoundedText::new("done").unwrap(),
                     error_code: None,
                 },
-                RadioTimestamp::new("2026-08-23T18:00:11Z").unwrap(),
+                later.clone(),
             )
             .unwrap(),
         );
         let terminal = controller
-            .pump(RadioTimestamp::new("2026-08-23T18:00:11Z").unwrap())
+            .pump_for_environment_drain(later.clone())
             .unwrap();
         assert!(matches!(
             &terminal[..],
@@ -5274,6 +6474,112 @@ mod tests {
                 ..
             }] if text.as_str() == "done"
         ));
+        assert_eq!(controller.core().queued_job_ids().count(), 1);
+        let mut expected = active;
+        expected.extend(approval);
+        expected.extend(terminal);
+        let recovered = controller.recover_pending_outbound(&later).unwrap();
+        assert_eq!(recovered.len(), expected.len());
+        for envelope in expected {
+            assert!(recovered.contains(&envelope));
+        }
+    }
+
+    // TC-ACC-RADIO-003: existing durable progress keeps its delivery lifecycle.
+    #[test]
+    fn durable_progress_retains_its_record_until_a_delivery_receipt() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("state");
+        let spool_path = root.path().join("spool");
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::active(),
+        )
+        .unwrap();
+        controller.ingest(ingress(&binding), timestamp()).unwrap();
+        let active = controller.pump(timestamp()).unwrap().remove(0);
+        let receipt = |envelope: &ProviderOutboundEnvelope, state, observed_at| {
+            ProviderDeliveryReceipt::new(
+                envelope.presentation_id.clone(),
+                envelope.job_id.clone(),
+                envelope.command_id.clone(),
+                state,
+                (state == DeliveryState::Delivered).then(|| id("provider-delivered-message")),
+                observed_at,
+                (state == DeliveryState::DeliveryFailed).then_some(60),
+            )
+            .unwrap()
+        };
+        controller
+            .record_delivery(&receipt(&active, DeliveryState::Delivered, timestamp()))
+            .unwrap();
+        let job = controller.core().job(&id("job-1")).unwrap().clone();
+        let progress = controller
+            .stage_job_presentation(
+                &job,
+                job.command_id.clone(),
+                OutboundPresentation::Progress {
+                    text: BoundedText::new("Already queued progress").unwrap(),
+                },
+                NotificationHint::None,
+                &timestamp(),
+                "retained-progress",
+            )
+            .unwrap();
+        let record_path = fs::read_dir(spool_path.join("outbox"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let original_record = fs::read(&record_path).unwrap();
+        controller
+            .record_delivery(&receipt(
+                &progress,
+                DeliveryState::DeliveryFailed,
+                timestamp(),
+            ))
+            .unwrap();
+        drop(controller);
+
+        let mut restored = RadioController::restore(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            root.path().join("staging"),
+            FakeDriver::active(),
+        )
+        .unwrap();
+        let later = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        assert_eq!(
+            restored
+                .recover_pending_outbound(&later)
+                .unwrap()
+                .as_slice(),
+            std::slice::from_ref(&progress)
+        );
+        assert_eq!(
+            fs::read(&record_path).unwrap(),
+            original_record,
+            "recovery preserves encrypted content, identity, digest and expiry"
+        );
+        assert_eq!(
+            restored.core().job(&job.job_id).unwrap().state,
+            JobState::Running
+        );
+        assert_eq!(
+            restored.core().job(&job.job_id).unwrap().command_id,
+            job.command_id
+        );
+        restored
+            .record_delivery(&receipt(&progress, DeliveryState::Delivered, later))
+            .unwrap();
+        assert!(restored.core().pending_outbound().next().is_none());
+        assert!(!record_path.exists());
     }
 
     #[test]
@@ -5637,6 +6943,79 @@ mod tests {
         .unwrap();
         assert!(repeated_attention.is_empty());
         assert_eq!(retried.core().pending_outbound().count(), outbox_count);
+    }
+
+    #[test]
+    fn reconnect_terminalizes_an_uncertain_first_message_once() {
+        let root = TestRoot::new();
+        let keys = MemoryKeyStore::new();
+        let state_path = root.path().join("state");
+        let spool_path = root.path().join("spool");
+        let staging_path = root.path().join("staging");
+        let binding = binding();
+        let mut controller = RadioController::create(
+            crate::RadioCore::new(binding.clone()),
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, true).unwrap(),
+            &staging_path,
+            FakeDriver::new(),
+        )
+        .unwrap();
+        controller.ingest(ingress(&binding), timestamp()).unwrap();
+        let command_id = id("command-first-message");
+        assert_eq!(controller.core.take_next_queued(), Some(id("job-1")));
+        controller
+            .core
+            .assign_driver_command(&id("job-1"), command_id.clone())
+            .unwrap();
+        controller.state_store.write(&controller.core).unwrap();
+        drop(controller);
+
+        let (driver, calls) = RestartDriver::new(driver_route(), false);
+        let (restored, attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            driver,
+            &binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert!(matches!(
+            &attention[..],
+            [ProviderOutboundEnvelope {
+                presentation: OutboundPresentation::Failure { text },
+                notification_hint: NotificationHint::Attention,
+                ..
+            }] if text.as_str().contains("outcome is uncertain")
+                && text.as_str().contains("did not replay")
+        ));
+        assert_eq!(
+            restored.core().job(&id("job-1")).unwrap().state,
+            JobState::Interrupted
+        );
+        assert!(restored.core().binding().codex_thread_ref.is_none());
+        assert_eq!(restored.core().thread_generation(), 0);
+        assert!(restored.core().active_turn().is_none());
+        assert_eq!(restored.core().pending_outbound().count(), 1);
+        assert_eq!(
+            calls.lock().unwrap()[0].recovery_command_id,
+            Some(command_id)
+        );
+        drop(restored);
+
+        let (driver, _) = RestartDriver::new(driver_route(), false);
+        let (retried, repeated_attention) = RadioController::restore_after_app_server_restart(
+            RadioStateStore::open(&state_path).unwrap(),
+            EncryptedSpool::open(&spool_path, &keys, false).unwrap(),
+            &staging_path,
+            driver,
+            &binding,
+            &timestamp(),
+        )
+        .unwrap();
+        assert!(repeated_attention.is_empty());
+        assert_eq!(retried.core().pending_outbound().count(), 1);
     }
 
     #[test]

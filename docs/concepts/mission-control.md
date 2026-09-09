@@ -80,10 +80,27 @@ client, which can later reconnect to the exact thread. Slack remains a provider
 projection rather than conversation storage.
 
 Radio deliberately has less outer authority than the local CLI. It cannot
-change `.devcontainer/spacesuit.yaml`, grant capabilities, approve escalation, select or
-mutate environments, manage secrets, or run arbitrary host commands. Those
+change `.devcontainer/spacesuit.yaml`, grant capabilities, approve escalation,
+manage secrets, or run arbitrary host commands. Registered environment
+selection and explicitly enabled Controller lifecycle controls remain bounded
+by the accepted configuration and exact ownership. Those
 limits keep a compromised Slack account from becoming a remote host-control
 credential.
 
 Mission Control is the umbrella experience. [Radio](radio.md) is one optional
 communication medium within it, and Slack is Radio’s first transport.
+
+## Shared behavior across clients
+
+Radio's shared core owns task state, attention, ordering, pagination, routing,
+authorization, pending questions and approvals, response retrieval, notification
+policy and lifecycle rules. A client adapter handles its connection and
+identity, translates native interactions, renders the shared view and delivers
+content. Provider credentials, raw payloads and markup stay inside that adapter.
+
+Future Discord, Matrix and other clients should expose the same qualified
+workflows through their closest native surfaces. A provider without an App Home
+can present the same task view through its supported messages or controls;
+it does not implement another task registry or a different lifecycle policy.
+Capability differences are explicit. Slack remains the current implementation;
+this boundary does not add other client implementations.

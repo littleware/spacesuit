@@ -134,7 +134,6 @@ impl RadioLaunchStatus {
         }
     }
 
-    #[cfg(test)]
     fn unavailable(error: Option<&CommandError>) -> Self {
         let error_code = error.and_then(stable_radio_error_code).map(str::to_owned);
         Self {
@@ -168,7 +167,7 @@ impl RemoteLifecycleLaunchStatus {
         }
     }
 
-    const fn ready() -> Self {
+    pub(crate) const fn ready() -> Self {
         Self {
             state: RemoteLifecycleLaunchState::Ready,
             error_code: None,
@@ -210,9 +209,45 @@ pub(crate) struct LaunchedProject {
     pub remote_lifecycle: RemoteLifecycleLaunchStatus,
 }
 
+impl LaunchedProject {
+    pub(crate) fn retry_fresh_registration(&mut self) -> Result<bool, CommandError> {
+        let _environment_set = match self.active.lock_fresh_registration() {
+            Ok(guard) => guard,
+            Err(error) => {
+                self.radio = RadioLaunchStatus::unavailable(Some(&error));
+                self.remote_lifecycle = RemoteLifecycleLaunchStatus::unavailable(Some(&error));
+                return Ok(false);
+            }
+        };
+        self.retry_fresh_registration_locked()
+    }
+
+    fn retry_fresh_registration_locked(&mut self) -> Result<bool, CommandError> {
+        let Some(pending) = self.active.fresh_registration().cloned() else {
+            self.radio = RadioLaunchStatus::ready();
+            self.remote_lifecycle = RemoteLifecycleLaunchStatus::ready();
+            return Ok(true);
+        };
+        match pending.register(&mut self.active) {
+            Ok(radio::RemoteLifecycleRegistration::Ready) => {
+                self.radio = RadioLaunchStatus::ready();
+                self.remote_lifecycle = RemoteLifecycleLaunchStatus::ready();
+                Ok(true)
+            }
+            result => {
+                let error = result.err();
+                self.radio = RadioLaunchStatus::unavailable(error.as_ref());
+                self.remote_lifecycle = RemoteLifecycleLaunchStatus::unavailable(error.as_ref());
+                Ok(false)
+            }
+        }
+    }
+}
+
 pub(crate) struct PreparedProject {
     pub canonical_root: PathBuf,
     pub configuration: spacesuit_core::configuration::ConfigurationDocument,
+    pub fresh: Option<crate::commands::fresh::FreshOperation>,
 }
 
 impl LaunchCommand {
@@ -485,6 +520,7 @@ pub(crate) fn prepare_project(
     Ok(PreparedProject {
         canonical_root: canonical_project_root,
         configuration,
+        fresh: None,
     })
 }
 
@@ -543,10 +579,13 @@ pub(crate) fn activate_prepared_project(
 
 pub(crate) fn activate_prepared_project_locked(
     environment_set: &EnvironmentSetGuard,
-    prepared: PreparedProject,
+    mut prepared: PreparedProject,
     environment_instance: &spacesuit_core::environment::EnvironmentInstanceId,
     rebuild: bool,
 ) -> Result<LaunchedProject, CommandError> {
+    if let Some(fresh) = &prepared.fresh {
+        prepared = fresh.prepare()?;
+    }
     let project = prepared.configuration.project_id().to_owned();
     let radio_configuration = prepared
         .configuration
@@ -556,13 +595,14 @@ pub(crate) fn activate_prepared_project_locked(
         radio::private_control_ingress_for_activation(radio_configuration.is_some())?;
     std::env::set_current_dir(&prepared.canonical_root)
         .map_err(|_| HostControlError::invalid("project root cannot be selected"))?;
-    let mut active = runtime::activate_persistent_for_project_instance_with_configuration_locked(
+    let mut active = runtime::activate_fresh_or_retained_locked(
         environment_set,
         &prepared.canonical_root,
         prepared.configuration,
         environment_instance,
         rebuild,
         private_control_ingress,
+        prepared.fresh,
     )?;
     let runtime = active.activate_codex_runtime()?;
     let remote_reconciliation = if radio_configuration.is_some() {
@@ -573,6 +613,12 @@ pub(crate) fn activate_prepared_project_locked(
     let process = active.start_app_server_with_generation(
         runtime.runtime_digest.clone(),
         remote_reconciliation.app_server_process_generation,
+        |active| {
+            if radio_configuration.is_some() {
+                remote_reconciliation.prepare_local_app_server_start(active)?;
+            }
+            Ok(())
+        },
     )?;
     let identity = desktop_ssh::prepare_identity(
         &project,
@@ -613,6 +659,19 @@ pub(crate) fn activate_prepared_project_locked(
             RadioLaunchStatus::disabled(),
             RemoteLifecycleLaunchStatus::disabled(),
         ),
+        RadioPreparation::Ready(credential) if active.fresh_claim().is_some() => {
+            active.record_fresh_registration(crate::commands::fresh::FreshRegistration {
+                credential,
+                desktop_public_key: identity.public_key().to_vec(),
+                ssh: ready.clone(),
+                runtime: runtime.clone(),
+                process: process.clone(),
+            })?;
+            (
+                RadioLaunchStatus::unavailable(None),
+                RemoteLifecycleLaunchStatus::unavailable(None),
+            )
+        }
         RadioPreparation::Ready(credential) => {
             radio::register_environment(
                 &credential,
@@ -632,6 +691,7 @@ pub(crate) fn activate_prepared_project_locked(
                 &process,
                 identity.public_key(),
                 &ready,
+                &runtime,
             );
             if let Some(retired) = active.superseded_radio_credential_ref().cloned() {
                 radio::retire_superseded_environment_credential(
@@ -652,14 +712,18 @@ pub(crate) fn activate_prepared_project_locked(
             )
         }
     };
-    Ok(LaunchedProject {
+    let mut launched = LaunchedProject {
         active,
         runtime,
         process,
         desktop_ssh,
         radio,
         remote_lifecycle,
-    })
+    };
+    if launched.active.fresh_registration().is_some() {
+        let _ = launched.retry_fresh_registration_locked()?;
+    }
+    Ok(launched)
 }
 
 #[cfg(test)]

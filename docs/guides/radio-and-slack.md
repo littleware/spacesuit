@@ -175,11 +175,22 @@ Send an ordinary top-level message in the registered project channel:
 Find the cause of the failing checkout integration test and propose a fix.
 ```
 
-Radio acknowledges accepted work internally, then streams or coalesces bounded
-progress and posts the final response in the same thread. Successful internal
-acceptance, acquisition, and queue stages—and opaque job IDs—do not clutter the
-ordinary transcript. Exact job IDs remain available through explicit status or
-diagnostics when named cancellation needs one. If that final prose
+Radio acknowledges accepted work internally, updates bounded progress in
+Home, and posts the final response in the same thread. Routine progress creates
+no new thread replies. Previously queued replies keep their delivery retries.
+Radio posts every rendered text part before publishing verified image and file
+results in that thread. Delivery completes only after all text and files are
+accepted without a truncation warning. A retry or software update can repeat
+previously posted content under the existing at-least-once delivery guarantee.
+Ordinary replies use Slack's native Markdown for headings, lists, code, tables
+and links. Long replies split at Slack's limits, preserving all original text;
+formatting that spans messages may change. A part containing Slack mention
+control syntax appears as labeled literal text to keep it inert. Images and
+files use the existing verified result-file path. Native Slack Web and iPhone
+rendering are still being qualified.
+Successful internal acceptance, acquisition, and queue stages—and opaque job
+IDs—do not clutter the ordinary transcript. Exact job IDs remain available
+through explicit status or diagnostics when named cancellation needs one. If that final prose
 asks a question, an ordinary reply is the next resumed turn. Native inner
 approval requests are required by G1R. Experimental `requestUserInput`
 questions are available only when the exact pinned method is advertised and
@@ -187,8 +198,8 @@ its G1R fixtures pass. The Hub controller renders inner approvals as signed
 Block Kit actions and accepted `requestUserInput` questions as signed modals.
 Each single-use correlation is bound to the owner, thread, turn, request,
 Radio mutation generation, expiry, and frozen outer plan. Ordinary text remains a
-prompt or follow-up and never approves anything. Model-authored Slack markup
-is inert.
+prompt or follow-up and never approves anything. Model-authored Slack controls
+never authorize actions or mentions.
 
 While a turn is active, ordinary new messages queue in accepted local order.
 They are never injected into a running terminal process. Fixed
@@ -196,6 +207,135 @@ controller-authored Steer and Interrupt controls target only the exact active
 turn and Radio mutation generation. Steer opens a bounded text modal; Interrupt
 accepts no caller-supplied payload. Each control is single-use; a stale,
 expired, or replayed click is rejected visibly and cannot target a later turn.
+
+## Find and open your work
+
+Open the Spacesuit app's Home tab. **Needs you** shows questions, approvals,
+blocked or failed work, and unavailable tasks, including when project alerts
+are off. **All work** includes the other tasks, with attention first, active
+work next, and recent activity within each group. **Projects** opens project
+and environment details.
+
+A task is one Codex thread and its exact Slack conversation. Each compact row
+shows its objective or title, project, environment, state and activity age.
+**Open task** opens that conversation directly. **Details** contains status,
+**Settings** under **More**, and **Stop current turn**. Settings shows the task's
+confirmed model and reasoning effort, with choices from the live catalog.
+Each selection applies independently to subsequent turns and stays pending
+until Codex confirms it. After a model change, Settings refreshes the supported
+effort choices. **Close** dismisses the view; it does not cancel an accepted
+change. If Settings expires or becomes unavailable, reopen it from Home.
+If Slack cannot supply a conversation
+link, open Details and use **Retry conversation link**. A changed or expired
+page returns to the current attention list; select the task again.
+
+In task Details, **More → Model and effort** posts live model and reasoning
+controls in that task's conversation. The model menu initially shows the
+selection returned with the catalog when that option fits in Slack's menu.
+
+For a pending question, **Answer** opens its native form. **Review** shows the
+approval request text supplied by Codex and requires an explicit Approve or
+Deny choice before submission. That text may contain a reason or command;
+it is not a complete change preview. Opening or closing a form leaves the
+request pending. When several requests need you, **Review requests** opens
+Details so you can choose the exact request.
+
+Request text is kept temporarily while pending. If it is unavailable or cannot
+fit a native form, Home keeps the attention state and offers **Open task** for
+recovery. A response in another Codex client or an expired control invalidates
+the old form; return to the current task before continuing.
+
+**Reply ready** means a Codex turn finished successfully. **Goal complete**
+requires Codex to report a completed goal. Descriptive agent text does not
+determine either state. Tasks in one environment share its writable workspace;
+opening or forking a task does not create a separate environment.
+
+With the Runtime Controller enabled, project details offer **Stop** for a
+registered environment. Stop retains its files and Codex history. It holds
+queued work, interrupts the exact active turns on its attached tasks, and
+waits for verified settlement before stopping compute. **Stop pending** stays
+visible during that wait; another Stop or Restart is unavailable until the
+attempt finishes or fails.
+
+An interrupt acknowledgement is not a completed Stop. If interruption or
+current task state cannot be verified, the environment stays unavailable and
+Spacesuit reports the failure. Refresh Projects and review the affected tasks
+before retrying Stop. Reconnecting does not automatically repeat an uncertain
+interrupt. Queued work remains retained for exact relaunch and recovery.
+
+Archived or deleted Codex tasks can prevent remote Stop when Codex cannot
+provide the required current settlement proof. Spacesuit then reports that
+Stop was not completed; it does not infer settlement from missing task data.
+
+Project details also offer **Delete** for an environment when the Runtime
+Controller and the current native worker support it. Its confirmation names
+the exact environment and explains that its workspace files, Codex history,
+and every contained task will be permanently removed. **Cancel** has no
+effects. The project registration and its other environments remain available.
+
+Running compute requires the same verified interruption and settlement as
+Stop. Already stopped or absent compute requires a fresh ownership check and
+Hub quiescence. **Delete pending** means cleanup is in progress. **Delete
+uncertain** means the original cleanup still needs reconciliation; reconnecting
+continues that same operation. Other lifecycle controls stay unavailable for
+that environment until it settles. Spacesuit reports **Deleted** only after
+the owned runtime, workspace, history, and native, Controller and Hub
+registrations are absent.
+
+## Enable Fresh task creation on this host
+
+Fresh prepares an independent environment from a locally registered project
+configuration. The project must use a remote repository, enable Radio and
+disable the environment-private Docker engine. Enable the optional Runtime
+Controller, then register the project's canonical directory and a local
+template name:
+
+```console
+spacesuit radio remote-lifecycle enable
+spacesuit radio fresh register --project <project-directory> --template-id standard
+spacesuit radio fresh status
+spacesuit radio fresh enable
+```
+
+`fresh enable` runs one foreground native worker. Keep that command running
+while Fresh and environment Delete should be available; it has no automatic
+reboot startup. The host uses the same configuration, credentials and launch path as ordinary local
+launch. `fresh status` reports the local registration generation and template
+count; it does not prove that the worker or Controller is currently available.
+Use matching current native, Hub and Controller artifacts for Delete. An older
+worker that accepts only Fresh claims does not enable Delete.
+
+Registration defaults to at most eight environments and four running
+environments per project. Select smaller limits with `--max-environments` and
+`--max-running-environments`; the Controller's installation limits also apply.
+Each actual launch or relaunch reads the current `spacesuit.yaml`, including
+a Retry that launches again. A running environment keeps its applied settings
+during Refresh, reconnect and registration recovery. Register again after
+changing the project location, template or quota, then restart the foreground
+worker to use that registration generation.
+
+In Slack, **New task** defaults to **Fresh**. Choose the registered project and
+source, or explicitly choose **Reuse** and one ready environment. Reuse shares
+that environment's writable files. Creation takes no prompt and starts no
+model turn. Wait for **Ready**, then send the first message in the new
+conversation. One Ready reply establishes the exact message-time boundary;
+earlier messages are excluded from live delivery and history recovery.
+If Slack's publication cannot be confirmed,
+Home shows the pending publication and input stays closed. A retry keeps the
+same environment identity. Registration recovery preserves the running
+environment; an actual new launch uses current YAML or the explicit source
+selected in the creation form. Cancellation retains any environment already created; it
+does not purge partial resources.
+
+To disable new Fresh and Delete admission from another terminal, run:
+
+```console
+spacesuit radio fresh disable
+```
+
+Disabling the worker leaves existing environments running. A claimed creation
+or deletion may still need exact reconciliation; its pending or uncertain
+state is not proof that its host effects stopped.
 
 ## Control grammar
 
@@ -286,7 +426,9 @@ IDs, and original destination paths never enter the environment.
 
 The agent cannot ask Radio to upload an arbitrary path. Only controller-selected
 result files admitted through the fixed per-job result-drop contract can be
-posted back to the bound thread.
+posted back to the bound thread. Requested images use this same export path
+and Slack's native file preview. An image link in the response alone does not
+upload the image.
 
 ### Fixed v1 bounds
 
@@ -297,16 +439,44 @@ posted back to the bound thread.
 - 24 hours for job admission, ingress, and staging; and
 - seven days for a pending outbound result.
 
+An original response above the normalized text limit cannot currently be
+relayed in full. Radio displays that limitation and directs you to the task
+in Codex; it does not report that the turn produced no text.
+
 Radio enforces these ceilings after downtime before reconnect or dispatch.
-Progress posts are coalesced to at least five seconds apart; final
-results, and failures are not delayed by that interval. The complete retained
+Home updates coalesce under Slack's limits; final results and failures keep
+their normal delivery path. The complete retained
 scope and key lifecycle are listed in [state and files](../reference/state-and-files.md).
 
 ## Notifications, disconnects, and offline work
 
-Slack’s native clients decide when and how to notify you. Spacesuit posts
-progress, result, or failure; it does not claim that an operating
-system displayed a push notification.
+In **Home → Projects**, open a project and choose **Off**, **Needs attention**,
+or **Attention and completion** under Notifications. The last option is the
+default. Changes apply to that project and preserve running tasks and pending
+requests. Questions and approvals still appear in **Needs you** when alerts
+are off.
+
+Question messages and their notification previews show the actual question.
+Multiple questions are labeled with their count; long previews are visibly
+shortened. Open **Answer questions** to read and answer the complete request.
+
+Task attention and reply previews include the current project name, task objective
+or title, and the saved event's reason, such as **Answer needed** or **Reply
+ready**. Names may refresh on retry; the reason still describes the original
+event. Missing names are explicitly unavailable. These labels do not change
+the saved answer or its response controls. When Slack's message or block limit
+leaves no room for context, Spacesuit preserves the existing response delivery;
+full contextual previews of those oversized responses remain unsupported.
+
+The preference works with Radio enabled even when all environments are stopped
+or no task exists. If a choice expires or settings change while the page is
+open, select the project again and review its saved value before choosing.
+An unconfirmed save is never automatically retried. Local
+`spacesuit radio set-project-notifications` remains available.
+
+Slack’s native clients decide when and how to notify you. Spacesuit reports
+provider publication and eligible owner mentions; it does not claim that an
+operating system displayed a push notification. Routine progress updates Home.
 
 If the host or provider disconnects, Radio persists accepted bounded work,
 reconnects, and reconciles unaccepted original provider messages after its

@@ -664,6 +664,13 @@ fn decode_controller_admin_response(
         .map_err(|_| HostControlError::backend_failure(false))?;
     match (&response, success(&outcome)) {
         (DockerControllerAdminResponse::InstallationQuota { .. }, true)
+        | (DockerControllerAdminResponse::FreshHostRegistered { .. }, true)
+        | (DockerControllerAdminResponse::FreshHostRevoked { .. }, true)
+        | (DockerControllerAdminResponse::FreshClaim { .. }, true)
+        | (DockerControllerAdminResponse::DeleteClaim { .. }, true)
+        | (DockerControllerAdminResponse::DeleteCompleted { .. }, true)
+        | (DockerControllerAdminResponse::FreshEmpty, true)
+        | (DockerControllerAdminResponse::FreshCompleted { .. }, true)
         | (DockerControllerAdminResponse::Registered { .. }, true)
         | (DockerControllerAdminResponse::Unregistered { .. }, true)
         | (DockerControllerAdminResponse::Failed { .. }, false) => Ok(response),

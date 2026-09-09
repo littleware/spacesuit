@@ -6,7 +6,7 @@ use std::{
 
 use clap::{Args, Subcommand, ValueEnum};
 use spacesuit_core::{
-    configuration::ConfigurationDocument,
+    configuration::{ConfigurationDocument, Digest},
     environment::{EnvironmentInstanceId, derive_environment_id},
     host_control::{HostControlError, Id},
     operations::{
@@ -17,6 +17,7 @@ use spacesuit_core::{
         RecoveryInspection, ResolvedSchemaVersions, ResourceActivity, ResourceObservation,
         VersionReport, current_timestamp,
     },
+    runtime_control::DeleteClaim,
 };
 use spacesuit_provider_docker::{
     DockerFoundationProvider, DockerFoundationRequest, DockerWorkspaceExporter,
@@ -611,6 +612,7 @@ fn run_destructive(
             PreparedProject {
                 canonical_root: project_root,
                 configuration,
+                fresh: None,
             },
             &environment_instance,
             false,
@@ -827,7 +829,7 @@ fn run_project_remove(
     }
     let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
     state = current;
-    remove_environment(&store, &mut state, &removal_preview, full_removal)?;
+    remove_environment(&store, &mut state, &removal_preview, full_removal, None)?;
     let result = serde_json::json!({
         "schema": "spacesuit.remove/v1",
         "mode": "environment",
@@ -908,7 +910,7 @@ fn run_remove_all(
     require_unchanged_environment_set(&states, &current)?;
     states = current;
     for (state, removal_preview) in states.iter_mut().zip(&environment_previews) {
-        remove_environment(&store, state, removal_preview, true)?;
+        remove_environment(&store, state, removal_preview, true, None)?;
     }
     if !store.all_environment_states()?.is_empty() {
         return Err(HostControlError::invalid(
@@ -976,11 +978,44 @@ fn run_system_remove(
     )
 }
 
+/// The native worker supplies a Controller-authenticated frozen claim. This
+/// uses the ordinary removal lock, preview, cleanup, and finalization path.
+pub(crate) fn remove_claimed_environment(
+    claim: &DeleteClaim,
+    target: &Digest,
+) -> Result<(), CommandError> {
+    claim.validate()?;
+    let project = claim
+        .request
+        .project_id
+        .as_ref()
+        .ok_or_else(HostControlError::destructive_refused)?;
+    let store = OperationsStore::for_current_user()?;
+    let _environment_set = store.lock_environment_set()?;
+    let Some(mut state) = store.read_environment(project, &claim.request.environment_id)? else {
+        return radio::require_deleted_environment_unregistered(claim);
+    };
+    if runtime::absent_docker_cleanup_is_staged(&state) || state.image.is_none() {
+        radio::require_deleted_environment_unregistered(claim)?;
+        reconcile_absent_environment(&store, &mut state)?;
+        store.remove_inert_environment(&state)?;
+        return Ok(());
+    }
+    let capability = radio::claimed_delete_capability(claim)?;
+    runtime::reconcile_docker_delete_claim(&store, &mut state, claim, target, capability.as_ref())?;
+    let (_, components) = remove_component_selection(Vec::new());
+    validate_removal_state(&state, &components)?;
+    let preview = environment_remove_preview(&state, &components)?;
+    remove_environment(&store, &mut state, &preview, true, Some(claim))?;
+    radio::require_deleted_environment_unregistered(claim)
+}
+
 fn remove_environment(
     store: &OperationsStore,
     state: &mut EnvironmentStateRecord,
     preview: &DestructivePreview,
     full_removal: bool,
+    delete_claim: Option<&DeleteClaim>,
 ) -> Result<(), CommandError> {
     if state.lifecycle == LifecycleState::Absent {
         require_current_remove_preview(state, preview)?;
@@ -995,7 +1030,7 @@ fn remove_environment(
         LifecycleState::Ready | LifecycleState::Stopped
     ) {
         if full_removal {
-            project::stop_environment_for_removal(store, state)?;
+            project::stop_environment_for_removal(store, state, delete_claim)?;
         } else {
             project::stop_environment(store, state)?;
         }
@@ -2055,7 +2090,7 @@ mod tests {
         let (_, components) = remove_component_selection(ALL_REMOVE_COMPONENTS.to_vec());
         let preview = environment_remove_preview(&state, &components).unwrap();
 
-        remove_environment(&store, &mut state, &preview, false).unwrap();
+        remove_environment(&store, &mut state, &preview, false, None).unwrap();
 
         assert!(
             store

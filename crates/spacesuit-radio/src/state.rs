@@ -321,6 +321,29 @@ enum PendingInteractionKind {
     RequestUserInput,
 }
 
+#[cfg(any(unix, test))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct PendingOwnerRequests {
+    pub questions: usize,
+    pub approvals: usize,
+}
+
+#[cfg(any(unix, test))]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum PendingOwnerRequestKind {
+    Question,
+    Approval,
+}
+
+#[cfg(any(unix, test))]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PendingOwnerRequest {
+    pub correlation: OpaqueRef,
+    pub request_ref: OpaqueRef,
+    pub target: TargetedControl,
+    pub kind: PendingOwnerRequestKind,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PendingInteraction {
@@ -331,6 +354,32 @@ struct PendingInteraction {
     plan_fingerprint: Digest,
     radio_fence: RadioFence,
     expires_at: RadioTimestamp,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PendingNativeSettings {
+    pub job_id: RadioId,
+    pub consumed_revision: u64,
+    pub native_token: RadioId,
+    pub authority_digest: Digest,
+}
+
+impl PendingNativeSettings {
+    fn validate(&self) -> Result<(), RadioError> {
+        if self.native_token.as_str().len() > 150
+            || serde_json::to_vec(self)
+                .map_err(|_| state_integrity("Settings admission could not be serialized"))?
+                .len()
+                > 1024
+        {
+            return Err(state_integrity(
+                "Settings admission exceeds its fixed bound",
+            ));
+        }
+        crate::mission_control_correlation::mission_control_correlation_expiry(&self.native_token)?;
+        Ok(())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -378,6 +427,10 @@ struct RadioCoreSnapshot {
     next_driver_sequence: u64,
     pending_interactions: Vec<PendingInteractionRecord>,
     pending_outbound: Vec<PendingOutbound>,
+    #[serde(default)]
+    native_settings_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_native_settings: Option<PendingNativeSettings>,
 }
 
 /// The provider-neutral, single-binding Radio authority core.
@@ -385,6 +438,7 @@ struct RadioCoreSnapshot {
 /// Durable storage and provider/app-server adapters sit outside this type. All
 /// remote input must pass through `ingest`; controller-only methods never
 /// accept provider-selected target generations or paths.
+#[derive(Clone)]
 pub struct RadioCore {
     binding: RadioBinding,
     current_plan_fingerprint: Digest,
@@ -403,6 +457,8 @@ pub struct RadioCore {
     next_driver_sequence: u64,
     pending_interactions: BTreeMap<OpaqueRef, PendingInteraction>,
     pending_outbound: BTreeMap<RadioId, PendingOutbound>,
+    native_settings_revision: u64,
+    pending_native_settings: Option<PendingNativeSettings>,
 }
 
 impl RadioCore {
@@ -427,12 +483,22 @@ impl RadioCore {
             next_driver_sequence: 0,
             pending_interactions: BTreeMap::new(),
             pending_outbound: BTreeMap::new(),
+            native_settings_revision: 0,
+            pending_native_settings: None,
         }
     }
 
     pub fn ingest(
         &mut self,
         envelope: ProviderInboundEnvelope,
+    ) -> Result<IngestDisposition, RadioError> {
+        self.ingest_with_settings(envelope, None)
+    }
+
+    pub(crate) fn ingest_with_settings(
+        &mut self,
+        envelope: ProviderInboundEnvelope,
+        settings: Option<PendingNativeSettings>,
     ) -> Result<IngestDisposition, RadioError> {
         self.validate_identity(&envelope)?;
         let key = LogicalMessageKey {
@@ -458,6 +524,26 @@ impl RadioCore {
                 false,
                 "Radio job identity was reused for another logical message",
             ));
+        }
+
+        let is_settings = matches!(
+            envelope.action.kind(),
+            ActionKind::SetModel | ActionKind::SetEffort
+        );
+        let native = envelope.action_source == crate::ActionSource::ControllerAuthoredInteraction;
+        if let Some(stamp) = &settings {
+            stamp.validate()?;
+            if !is_settings
+                || !native
+                || stamp.job_id != envelope.job_id
+                || stamp.consumed_revision != self.native_settings_revision
+                || self.native_settings_revision == u64::MAX
+                || self.has_unsettled_settings()
+            {
+                return Err(settings_authority_error());
+            }
+        } else if is_settings && native {
+            return Err(settings_authority_error());
         }
 
         let mut job = RadioJob {
@@ -563,7 +649,69 @@ impl RadioCore {
         );
         let job_id = job.job_id.clone();
         self.jobs.insert(job_id.clone(), job);
+        if let Some(stamp) = settings {
+            self.native_settings_revision += 1;
+            self.pending_native_settings = Some(stamp);
+        }
         Ok(IngestDisposition::Accepted { job_id, action })
+    }
+
+    pub(crate) const fn native_settings_revision(&self) -> u64 {
+        self.native_settings_revision
+    }
+
+    pub(crate) fn has_unsettled_settings(&self) -> bool {
+        self.jobs.values().any(|job| {
+            matches!(
+                job.action_kind,
+                ActionKind::SetModel | ActionKind::SetEffort
+            ) && !job.state.is_terminal()
+        })
+    }
+
+    pub(crate) fn pending_native_settings(&self) -> Option<&PendingNativeSettings> {
+        self.pending_native_settings.as_ref()
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn native_settings_duplicate(
+        &self,
+        provider: &ProviderIdentity,
+        owner_user_id: &RadioId,
+        job_id: &RadioId,
+        message_id: &RadioId,
+        content_digest: &Digest,
+    ) -> Result<bool, RadioError> {
+        if provider != &self.binding.provider || owner_user_id != &self.binding.owner_user_id {
+            return Err(settings_authority_error());
+        }
+        let key = LogicalMessageKey {
+            installation_id: provider.installation_id.clone(),
+            conversation_id: self.binding.conversation_id.clone(),
+            message_id: message_id.clone(),
+        };
+        let Some(existing) = self.logical_messages.get(&key) else {
+            if self.jobs.contains_key(job_id) {
+                return Err(settings_authority_error());
+            }
+            return Ok(false);
+        };
+        if existing.job_id != *job_id
+            || existing.content_digest != *content_digest
+            || self.jobs.get(job_id).is_none_or(|job| {
+                !matches!(
+                    job.action_kind,
+                    ActionKind::SetModel | ActionKind::SetEffort
+                )
+            })
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::Conflict,
+                false,
+                "logical Settings interaction was reused with different content",
+            ));
+        }
+        Ok(true)
     }
 
     pub(crate) fn classify_attachment_intent(
@@ -816,6 +964,17 @@ impl RadioCore {
         action: &InboundAction,
         observed_at: &RadioTimestamp,
     ) -> Result<AuthorizedAction, RadioError> {
+        if matches!(
+            action,
+            InboundAction::SetModel { .. } | InboundAction::SetEffort { .. }
+        ) && self.pending_native_settings.is_some()
+        {
+            return Err(RadioError::new(
+                RadioErrorCode::InvalidState,
+                false,
+                "Another model or reasoning-effort change is pending. Wait for it to finish, then reopen Settings or retry the command.",
+            ));
+        }
         if !matches!(action, InboundAction::Status) {
             self.authorize_workload_admission()?;
         }
@@ -1106,6 +1265,94 @@ impl RadioCore {
         Ok((pending, target))
     }
 
+    /// Descriptive pending state is independent of an interaction's expiry.
+    /// Expiring a Slack control does not resolve the upstream server request.
+    #[cfg(any(unix, test))]
+    pub(crate) fn pending_owner_requests(&self) -> PendingOwnerRequests {
+        let mut requests = PendingOwnerRequests::default();
+        if !self.enabled || !self.enforcement_healthy || self.reconciliation_gap {
+            return requests;
+        }
+        let Ok(target) = self.exact_active_turn() else {
+            return requests;
+        };
+        let mut seen = BTreeSet::new();
+        for pending in self.pending_interactions.values().filter(|pending| {
+            pending.target == target
+                && pending.plan_fingerprint == self.current_plan_fingerprint
+                && pending.radio_fence == self.binding.radio_fence
+        }) {
+            let Some(request_ref) = pending.driver_request_ref.as_ref() else {
+                continue;
+            };
+            match pending.kind {
+                PendingInteractionKind::RequestUserInput
+                    if seen.insert((PendingOwnerRequestKind::Question, request_ref)) =>
+                {
+                    requests.questions += 1;
+                }
+                PendingInteractionKind::InnerApproval
+                    if seen.insert((PendingOwnerRequestKind::Approval, request_ref)) =>
+                {
+                    requests.approvals += 1;
+                }
+                _ => {}
+            }
+        }
+        requests
+    }
+
+    /// Query current request authority without consuming or renewing a correlation.
+    #[cfg(any(unix, test))]
+    pub(crate) fn pending_owner_interactions<'a>(
+        &'a self,
+        observed_at: &'a RadioTimestamp,
+    ) -> impl Iterator<Item = PendingOwnerRequest> + 'a {
+        let mut seen = BTreeSet::new();
+        self.pending_interactions
+            .iter()
+            .filter_map(move |(correlation, pending)| {
+                let kind = match pending.kind {
+                    PendingInteractionKind::RequestUserInput => PendingOwnerRequestKind::Question,
+                    PendingInteractionKind::InnerApproval => PendingOwnerRequestKind::Approval,
+                    PendingInteractionKind::Steer | PendingInteractionKind::Interrupt => {
+                        return None;
+                    }
+                };
+                let request =
+                    self.authorized_pending_owner_interaction(correlation, kind, observed_at)?;
+                // Supported replay can issue another token for the same request.
+                // Choose an already-current token only after exact validation.
+                seen.insert((kind, pending.driver_request_ref.as_ref()?))
+                    .then_some(request)
+            })
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn authorized_pending_owner_interaction(
+        &self,
+        correlation: &OpaqueRef,
+        kind: PendingOwnerRequestKind,
+        observed_at: &RadioTimestamp,
+    ) -> Option<PendingOwnerRequest> {
+        if !self.workload_admission_open() {
+            return None;
+        }
+        let expected_kind = match kind {
+            PendingOwnerRequestKind::Question => PendingInteractionKind::RequestUserInput,
+            PendingOwnerRequestKind::Approval => PendingInteractionKind::InnerApproval,
+        };
+        let (pending, target) = self
+            .validate_pending_interaction(correlation, expected_kind, observed_at)
+            .ok()?;
+        Some(PendingOwnerRequest {
+            correlation: correlation.clone(),
+            request_ref: pending.driver_request_ref?,
+            target,
+            kind,
+        })
+    }
+
     #[cfg(any(unix, test))]
     fn unique_valid_pending_interaction(
         &self,
@@ -1312,7 +1559,15 @@ impl RadioCore {
             JobState::Succeeded
         } else {
             JobState::Failed
-        })
+        })?;
+        if self
+            .pending_native_settings
+            .as_ref()
+            .is_some_and(|stamp| &stamp.job_id == job_id)
+        {
+            self.pending_native_settings = None;
+        }
+        Ok(())
     }
 
     pub(crate) fn apply_thread_tombstone(
@@ -1981,6 +2236,21 @@ impl RadioCore {
             })
     }
 
+    /// A creation-owned reservation can be retired only before any ordinary
+    /// ingress, upstream thread, driver command or provider output exists.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn is_unused_reservation(&self) -> bool {
+        self.binding.codex_thread_ref.is_none()
+            && self.thread_generation == 0
+            && self.logical_messages.is_empty()
+            && self.jobs.is_empty()
+            && self.queue.is_empty()
+            && self.active_turn.is_none()
+            && self.pending_interactions.is_empty()
+            && self.pending_outbound.is_empty()
+            && self.next_driver_sequence == 0
+    }
+
     /// Rebind durable Radio state to a replacement realization of the same
     /// logical environment. An exact retry is idempotent; a real rebase must
     /// never move generations backward and requires quiescent driver state.
@@ -2054,6 +2324,13 @@ impl RadioCore {
                 .get_mut(job_id)
                 .expect("uncertain Radio job remains in the job map")
                 .transition(JobState::Interrupted)?;
+        }
+        if self
+            .pending_native_settings
+            .as_ref()
+            .is_some_and(|stamp| uncertain.contains(&stamp.job_id))
+        {
+            self.pending_native_settings = None;
         }
         if !uncertain.is_empty() {
             self.active_turn = None;
@@ -2153,6 +2430,8 @@ impl RadioCore {
                 })
                 .collect(),
             pending_outbound: self.pending_outbound.values().cloned().collect(),
+            native_settings_revision: self.native_settings_revision,
+            pending_native_settings: self.pending_native_settings.clone(),
         };
         serde_json::to_vec(&snapshot)
             .map_err(|_| state_integrity("Radio state could not be serialized"))
@@ -2325,6 +2604,22 @@ impl RadioCore {
             }
         }
 
+        if let Some(stamp) = &snapshot.pending_native_settings {
+            stamp.validate()?;
+            if stamp.consumed_revision.checked_add(1) != Some(snapshot.native_settings_revision)
+                || jobs.get(&stamp.job_id).is_none_or(|job| {
+                    !matches!(
+                        job.action_kind,
+                        ActionKind::SetModel | ActionKind::SetEffort
+                    ) || !matches!(job.state, JobState::Authorized | JobState::Dispatched)
+                })
+            {
+                return Err(state_integrity(
+                    "Settings admission is inconsistent with its job",
+                ));
+            }
+        }
+
         Ok(Self {
             binding: snapshot.binding,
             current_plan_fingerprint: snapshot.current_plan_fingerprint,
@@ -2343,6 +2638,8 @@ impl RadioCore {
             next_driver_sequence: snapshot.next_driver_sequence,
             pending_interactions,
             pending_outbound,
+            native_settings_revision: snapshot.native_settings_revision,
+            pending_native_settings: snapshot.pending_native_settings,
         })
     }
 
@@ -2467,6 +2764,14 @@ fn state_integrity(message: &'static str) -> RadioError {
     RadioError::new(RadioErrorCode::Integrity, false, message)
 }
 
+fn settings_authority_error() -> RadioError {
+    RadioError::new(
+        RadioErrorCode::Authority,
+        false,
+        "Settings interaction is stale unauthorized or another selection is pending",
+    )
+}
+
 fn is_observed_outbound_identity(job_id: &RadioId, command_id: &Option<RadioId>) -> bool {
     command_id.as_ref().is_some_and(|command_id| {
         command_id == job_id && job_id.as_str().starts_with("observation:")
@@ -2494,6 +2799,26 @@ mod tests {
 
     fn provider() -> ProviderIdentity {
         ProviderIdentity::slack(id("install-1"), id("team-1"), id("app-1"))
+    }
+
+    #[test]
+    fn unused_reservation_cannot_discard_even_queued_first_input() {
+        let mut core = RadioCore::new(binding());
+        assert!(core.is_unused_reservation());
+        core.ingest(envelope(
+            "first-job",
+            "first-message",
+            "2026-08-23T18:00:00Z",
+            message("first input"),
+        ))
+        .unwrap();
+        assert!(!core.is_unused_reservation());
+        assert!(core.is_quiescent_for_environment_restart());
+        let restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert!(!restored.is_unused_reservation());
+        let mut attached = binding();
+        attached.codex_thread_ref = Some(OpaqueRef::new("existing-thread-0001").unwrap());
+        assert!(!RadioCore::new(attached).is_unused_reservation());
     }
 
     fn binding() -> RadioBinding {
@@ -2558,6 +2883,196 @@ mod tests {
 
     fn message(text: &str) -> InboundAction {
         InboundAction::message(Some(BoundedText::new(text).unwrap()), vec![]).unwrap()
+    }
+
+    fn native_settings_input(
+        suffix: &str,
+        revision: u64,
+    ) -> (ProviderInboundEnvelope, super::PendingNativeSettings) {
+        let mut input = envelope(
+            suffix,
+            suffix,
+            "2026-08-23T18:00:00Z",
+            InboundAction::SetModel {
+                model_id: id("model-1"),
+            },
+        );
+        input.action_source = ActionSource::ControllerAuthoredInteraction;
+        let token =
+            crate::mission_control_correlation::MissionControlCorrelationKey::from_bytes([9; 32])
+                .issue(
+                    crate::mission_control_correlation::MissionControlCorrelationPurpose::Settings,
+                    crate::mission_control_correlation::MissionControlStaticAction::SetModel,
+                    b"test-settings-authority",
+                    &input.received_at,
+                )
+                .unwrap();
+        let stamp = super::PendingNativeSettings {
+            job_id: input.job_id.clone(),
+            consumed_revision: revision,
+            native_token: token,
+            authority_digest: Digest::of_text("test-settings-authority"),
+        };
+        (input, stamp)
+    }
+
+    // TC-ACC-RADIO-003 / TC-SEC-RADIO-004: exact native event consumption survives restart.
+    #[test]
+    fn native_settings_consumption_serializes_mutations_and_preserves_duplicates() {
+        let mut attached = binding();
+        attached.codex_thread_ref = Some(OpaqueRef::new("codex-thread-reference-0001").unwrap());
+        let mut core = RadioCore::new(attached);
+        let (input, stamp) = native_settings_input("settings-one", 0);
+        assert_eq!(
+            core.ingest(input.clone()).unwrap_err().code,
+            RadioErrorCode::Authority
+        );
+        assert!(core.jobs.is_empty());
+        assert!(matches!(
+            core.ingest_with_settings(input.clone(), Some(stamp.clone()))
+                .unwrap(),
+            IngestDisposition::Accepted { .. }
+        ));
+        assert_eq!(core.native_settings_revision(), 1);
+        assert!(core.has_unsettled_settings());
+        let mut restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert!(
+            restored
+                .native_settings_duplicate(
+                    &provider(),
+                    &id("owner-1"),
+                    &input.job_id,
+                    &input.message_id,
+                    &input.content_digest
+                )
+                .unwrap()
+        );
+        assert!(matches!(
+            restored
+                .ingest_with_settings(input.clone(), Some(stamp))
+                .unwrap(),
+            IngestDisposition::Duplicate { .. }
+        ));
+        let (second, second_stamp) = native_settings_input("settings-two", 1);
+        assert!(
+            restored
+                .ingest_with_settings(second.clone(), Some(second_stamp.clone()))
+                .is_err()
+        );
+        let text = envelope(
+            "typed-setting",
+            "typed-setting",
+            "2026-08-23T18:00:01Z",
+            InboundAction::SetEffort { effort: id("high") },
+        );
+        assert!(matches!(
+            restored.ingest(text).unwrap(),
+            IngestDisposition::Rejected { .. }
+        ));
+        restored
+            .assign_driver_command(&input.job_id, id("settings-command"))
+            .unwrap();
+        restored
+            .complete_driver_command(&input.job_id, true)
+            .unwrap();
+        assert!(restored.pending_native_settings().is_none());
+        assert!(!restored.has_unsettled_settings());
+        assert_eq!(restored.native_settings_revision(), 1);
+        assert!(
+            restored
+                .native_settings_duplicate(
+                    &provider(),
+                    &id("owner-1"),
+                    &input.job_id,
+                    &input.message_id,
+                    &input.content_digest
+                )
+                .unwrap()
+        );
+        assert_eq!(
+            restored
+                .native_settings_duplicate(
+                    &provider(),
+                    &id("owner-1"),
+                    &input.job_id,
+                    &input.message_id,
+                    &Digest::of_text("changed")
+                )
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Conflict
+        );
+        assert!(
+            restored
+                .native_settings_duplicate(
+                    &provider(),
+                    &id("other-owner"),
+                    &input.job_id,
+                    &input.message_id,
+                    &input.content_digest
+                )
+                .is_err()
+        );
+        restored
+            .ingest(envelope(
+                "typed-after",
+                "typed-after",
+                "2026-08-23T18:00:02Z",
+                InboundAction::SetEffort { effort: id("high") },
+            ))
+            .unwrap();
+        assert!(
+            restored
+                .ingest_with_settings(second, Some(second_stamp))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn native_settings_state_migrates_strictly_and_never_resets_consumption() {
+        let mut attached = binding();
+        attached.codex_thread_ref = Some(OpaqueRef::new("codex-thread-reference-0001").unwrap());
+        let core = RadioCore::new(attached);
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&core.snapshot_bytes().unwrap()).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("nativeSettingsRevision");
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("pendingNativeSettings");
+        let mut restored = RadioCore::restore(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert_eq!(restored.native_settings_revision(), 0);
+        let (input, stamp) = native_settings_input("settings-one", 0);
+        restored
+            .ingest_with_settings(input.clone(), Some(stamp))
+            .unwrap();
+        let mut inconsistent: serde_json::Value =
+            serde_json::from_slice(&restored.snapshot_bytes().unwrap()).unwrap();
+        inconsistent["nativeSettingsRevision"] = serde_json::json!(9);
+        assert!(RadioCore::restore(&serde_json::to_vec(&inconsistent).unwrap()).is_err());
+        restored
+            .assign_driver_command(&input.job_id, id("settings-command"))
+            .unwrap();
+        assert_eq!(
+            restored
+                .interrupt_uncertain_work_after_app_server_restart()
+                .unwrap(),
+            [input.job_id]
+        );
+        assert!(restored.pending_native_settings().is_none());
+        assert_eq!(
+            RadioCore::restore(&restored.snapshot_bytes().unwrap())
+                .unwrap()
+                .native_settings_revision(),
+            1
+        );
+        restored.native_settings_revision = u64::MAX;
+        let (input, stamp) = native_settings_input("settings-overflow", u64::MAX);
+        assert!(restored.ingest_with_settings(input, Some(stamp)).is_err());
+        assert_eq!(restored.native_settings_revision(), u64::MAX);
     }
 
     fn attachment_intent() -> ProviderAttachmentIntent {
@@ -2986,6 +3501,337 @@ mod tests {
             } if target.radio_job_id == Some(id("job-adopt-pending"))
                 && observed == request_ref
         ));
+    }
+
+    fn home_pending_core() -> (RadioCore, OpaqueRef, OpaqueRef, RadioTimestamp) {
+        let mut core = RadioCore::new(binding());
+        core.register_observed_turn(
+            OpaqueRef::new("home-authority-thread").unwrap(),
+            ActiveTurn {
+                radio_job_id: None,
+                turn_ref: OpaqueRef::new("home-authority-turn").unwrap(),
+                turn_generation: 1,
+                app_server_process_generation: 1,
+                radio_fence: RadioFence::new(1).unwrap(),
+            },
+        )
+        .unwrap();
+        let approval = OpaqueRef::new("home-authority-approval").unwrap();
+        let request = OpaqueRef::new("home-authority-request").unwrap();
+        core.register_pending_inner_approval(
+            approval.clone(),
+            request.clone(),
+            RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
+        )
+        .unwrap();
+        (
+            core,
+            approval,
+            request,
+            RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap(),
+        )
+    }
+
+    /// TC-ACC-RADIO-003: Home queries do not consume, renew, or choose another request.
+    #[test]
+    fn home_pending_authority_queries_preserve_exact_requests_and_existing_consumption() {
+        use super::PendingOwnerRequestKind::{Approval, Question};
+        let (mut core, approval, request, observed_at) = home_pending_core();
+        let question = OpaqueRef::new("home-authority-question").unwrap();
+        let question_request = OpaqueRef::new("home-authority-question-request").unwrap();
+        core.register_pending_request_user_input(
+            question.clone(),
+            question_request.clone(),
+            true,
+            RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
+        )
+        .unwrap();
+        core.register_pending_active_turn_controls(
+            OpaqueRef::new("home-authority-steer").unwrap(),
+            OpaqueRef::new("home-authority-interrupt").unwrap(),
+            RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
+        )
+        .unwrap();
+        let before = core.snapshot_bytes().unwrap();
+        for _ in 0..2 {
+            let requests = core
+                .pending_owner_interactions(&observed_at)
+                .collect::<Vec<_>>();
+            assert_eq!(requests.len(), 2);
+            assert!(
+                requests
+                    .iter()
+                    .any(|pending| pending.correlation == approval
+                        && pending.request_ref == request
+                        && pending.kind == Approval)
+            );
+            assert!(
+                requests
+                    .iter()
+                    .any(|pending| pending.correlation == question
+                        && pending.request_ref == question_request
+                        && pending.kind == Question)
+            );
+            assert!(
+                core.authorized_pending_owner_interaction(&approval, Question, &observed_at)
+                    .is_none()
+            );
+            assert!(
+                core.authorized_pending_owner_interaction(
+                    &OpaqueRef::new("home-unknown-correlation").unwrap(),
+                    Approval,
+                    &observed_at
+                )
+                .is_none()
+            );
+        }
+        assert_eq!(core.snapshot_bytes().unwrap(), before);
+        let action = core
+            .ingest(envelope(
+                "home-answer-job",
+                "home-answer-message",
+                "2026-08-23T18:00:00Z",
+                InboundAction::InnerApprovalResponse {
+                    interaction_correlation_ref: approval.clone(),
+                    decision: ApprovalDecision::Deny,
+                },
+            ))
+            .unwrap();
+        assert!(matches!(action, IngestDisposition::Accepted {
+            action: AuthorizedAction::InnerApprovalResponse { request_ref, .. }, ..
+        } if request_ref == request));
+        assert!(
+            core.authorized_pending_owner_interaction(&approval, Approval, &observed_at)
+                .is_none()
+        );
+        assert!(
+            core.authorized_pending_owner_interaction(&question, Question, &observed_at)
+                .is_some()
+        );
+    }
+
+    /// TC-ACC-RADIO-003: every existing current-authority fence applies at read time.
+    #[test]
+    fn home_pending_authority_rejects_unhealthy_expired_and_cross_target_controls() {
+        use super::PendingOwnerRequestKind::Approval;
+        let (core, approval, _, observed_at) = home_pending_core();
+        let original = core.snapshot_bytes().unwrap();
+        let mutations: &[fn(&mut RadioCore)] = &[
+            |core| core.enabled = false,
+            |core| core.enforcement_healthy = false,
+            |core| core.reconciliation_gap = true,
+            |core| core.current_plan_fingerprint = Digest::of_text("changed-plan"),
+            |core| core.binding.target.plan_fingerprint = Digest::of_text("changed-binding-plan"),
+            |core| core.binding.radio_fence = RadioFence::new(2).unwrap(),
+            |core| core.binding.target.app_server_process_generation = 2,
+            |core| core.active_turn = None,
+            |core| core.active_turn.as_mut().unwrap().turn_generation = 2,
+            |core| {
+                core.active_turn.as_mut().unwrap().turn_ref =
+                    OpaqueRef::new("another-home-turn").unwrap()
+            },
+            |core| {
+                core.pending_interactions
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .driver_request_ref = None
+            },
+            |core| {
+                core.pending_interactions
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .plan_fingerprint = Digest::of_text("stale-plan")
+            },
+            |core| {
+                core.pending_interactions
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .radio_fence = RadioFence::new(2).unwrap()
+            },
+            |core| {
+                core.pending_interactions
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .target
+                    .turn_generation = 2
+            },
+            |core| {
+                core.pending_interactions
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .expires_at = RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap()
+            },
+        ];
+        for (index, mutate) in mutations.iter().enumerate() {
+            let mut changed = RadioCore::restore(&original).unwrap();
+            mutate(&mut changed);
+            assert!(
+                changed
+                    .authorized_pending_owner_interaction(&approval, Approval, &observed_at)
+                    .is_none(),
+                "mutation {index}"
+            );
+            assert_eq!(
+                changed.pending_owner_interactions(&observed_at).count(),
+                0,
+                "mutation {index}"
+            );
+            assert_eq!(changed.pending_interactions.len(), 1);
+        }
+    }
+
+    /// TC-ACC-RADIO-003: correlation expiry and baseline replay retain distinct lifetimes.
+    #[test]
+    fn home_pending_authority_expiry_resolution_and_supported_fresh_correlation_remain_distinct() {
+        use super::PendingOwnerRequestKind::{Approval, Question};
+        let (mut core, expired, request, _) = home_pending_core();
+        let observed_at = RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap();
+        assert!(
+            core.authorized_pending_owner_interaction(&expired, Approval, &observed_at)
+                .is_none()
+        );
+        assert_eq!(core.pending_owner_requests().approvals, 1);
+        let fresh = OpaqueRef::new("home-replayed-current-correlation").unwrap();
+        core.register_pending_inner_approval(
+            fresh.clone(),
+            request.clone(),
+            RadioTimestamp::new("2026-08-25T18:00:00Z").unwrap(),
+        )
+        .unwrap();
+        let both_current = RadioTimestamp::new("2026-08-23T18:00:00Z").unwrap();
+        let before = core.snapshot_bytes().unwrap();
+        for at in [&both_current, &observed_at] {
+            assert_eq!(core.pending_owner_requests().approvals, 1);
+            let projected = core.pending_owner_interactions(at).collect::<Vec<_>>();
+            assert_eq!(projected.len(), 1);
+            assert_eq!(projected[0].request_ref, request);
+            assert!(
+                core.authorized_pending_owner_interaction(&projected[0].correlation, Approval, at)
+                    .is_some()
+            );
+        }
+        assert!(
+            core.authorized_pending_owner_interaction(&expired, Approval, &both_current)
+                .is_some()
+        );
+        assert!(
+            core.authorized_pending_owner_interaction(&fresh, Approval, &both_current)
+                .is_some()
+        );
+        assert_eq!(core.snapshot_bytes().unwrap(), before);
+        let mut restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert!(
+            restored
+                .authorized_pending_owner_interaction(&fresh, Approval, &observed_at)
+                .is_some()
+        );
+        assert!(
+            restored
+                .authorized_pending_owner_interaction(&expired, Approval, &observed_at)
+                .is_none()
+        );
+        assert_eq!(restored.pending_owner_interactions(&observed_at).count(), 1);
+        assert_eq!(restored.pending_owner_requests().approvals, 1);
+        assert_eq!(
+            restored
+                .pending_owner_interactions(&observed_at)
+                .next()
+                .unwrap()
+                .correlation,
+            fresh
+        );
+        assert_eq!(restored.invalidate_resolved_server_request(&request), 2);
+        assert_eq!(restored.pending_owner_interactions(&observed_at).count(), 0);
+        assert_eq!(restored.pending_owner_requests().approvals, 0);
+        let unqualified = OpaqueRef::new("home-unqualified-question").unwrap();
+        assert!(
+            restored
+                .register_pending_request_user_input(
+                    unqualified.clone(),
+                    request,
+                    false,
+                    RadioTimestamp::new("2026-08-25T18:00:00Z").unwrap()
+                )
+                .is_err()
+        );
+        assert!(
+            restored
+                .authorized_pending_owner_interaction(&unqualified, Question, &observed_at)
+                .is_none()
+        );
+    }
+
+    // FR-RADIO-008-MISSION-CONTROL / TC-ACC-RADIO-003: attention follows unresolved requests.
+    #[test]
+    fn pending_attention_survives_control_expiry_but_clears_on_resolution_or_drift() {
+        let mut core = RadioCore::new(binding());
+        core.register_observed_turn(
+            OpaqueRef::new("attention-thread").unwrap(),
+            ActiveTurn {
+                radio_job_id: None,
+                turn_ref: OpaqueRef::new("attention-turn-reference").unwrap(),
+                turn_generation: 1,
+                app_server_process_generation: 1,
+                radio_fence: RadioFence::new(1).unwrap(),
+            },
+        )
+        .unwrap();
+        let expired = RadioTimestamp::new("2026-08-23T17:00:00Z").unwrap();
+        core.register_pending_active_turn_controls(
+            OpaqueRef::new("attention-steer-control").unwrap(),
+            OpaqueRef::new("attention-interrupt").unwrap(),
+            expired.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            core.pending_owner_requests(),
+            super::PendingOwnerRequests::default()
+        );
+        let question = OpaqueRef::new("attention-question-request").unwrap();
+        core.register_pending_request_user_input(
+            OpaqueRef::new("attention-question-control").unwrap(),
+            question.clone(),
+            true,
+            expired.clone(),
+        )
+        .unwrap();
+        core.register_pending_inner_approval(
+            OpaqueRef::new("attention-approval-control").unwrap(),
+            OpaqueRef::new("attention-approval-request").unwrap(),
+            expired,
+        )
+        .unwrap();
+        let mut restored = RadioCore::restore(&core.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(
+            restored.pending_owner_requests(),
+            super::PendingOwnerRequests {
+                questions: 1,
+                approvals: 1,
+            }
+        );
+        assert_eq!(restored.invalidate_resolved_server_request(&question), 1);
+        assert_eq!(
+            restored.pending_owner_requests(),
+            super::PendingOwnerRequests {
+                questions: 0,
+                approvals: 1,
+            }
+        );
+        restored.current_plan_fingerprint = Digest::of_text("changed-plan");
+        assert_eq!(
+            restored.pending_owner_requests(),
+            super::PendingOwnerRequests::default()
+        );
+        core.reconciliation_gap = true;
+        assert_eq!(
+            core.pending_owner_requests(),
+            super::PendingOwnerRequests::default()
+        );
     }
 
     #[test]

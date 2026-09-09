@@ -881,6 +881,7 @@ pub struct DockerFoundationProvider {
     nvidia_gpu_support: Option<bool>,
     workspace_https_credential: Option<WorkspaceHttpsCredential>,
     workspace_ssh_credential: Option<WorkspaceSshCredential>,
+    workspace_checkpoint: Option<WorkspacePlan>,
     pending_network_admissions: BTreeMap<String, PendingNetworkAdmission>,
     active_network_admissions: BTreeMap<String, ActiveNetworkAdmission>,
     borrowed_network_admissions: BTreeMap<String, Digest>,
@@ -1278,6 +1279,7 @@ impl DockerFoundationProvider {
             nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
+            workspace_checkpoint: None,
             pending_network_admissions: BTreeMap::new(),
             active_network_admissions: BTreeMap::new(),
             borrowed_network_admissions: BTreeMap::new(),
@@ -1296,6 +1298,27 @@ impl DockerFoundationProvider {
     #[must_use]
     pub fn target(&self) -> &DockerTarget {
         &self.target
+    }
+
+    /// Resolve once before persistent workspace effects. The native operation
+    /// owner persists the returned existing workspace plan before invoking ensure.
+    pub fn resolve_workspace_checkpoint(
+        &mut self,
+        request: &ProviderRequest<EnsureWorkspaceRequest>,
+        networked: bool,
+    ) -> Result<WorkspacePlan, ProviderFailure> {
+        let metadata = RequestMetadata {
+            operation_id: request.operation_id.clone(),
+            idempotency_key: request.idempotency_key.clone(),
+            intent_digest: request.intent_digest.clone(),
+        };
+        match self.prepare_workspace_for_ensure(&metadata, &request.payload, networked)? {
+            WorkspacePreparation::Ready { plan, .. } if !plan.creation().is_local_only() => {
+                self.workspace_checkpoint = Some(plan.clone());
+                Ok(plan)
+            }
+            _ => Err(provider_contract()),
+        }
     }
 
     /// Bind one opaque HTTPS token to one exact workspace credential handle
@@ -3409,6 +3432,7 @@ impl DockerFoundationProvider {
             nvidia_gpu_support: None,
             workspace_https_credential: None,
             workspace_ssh_credential: None,
+            workspace_checkpoint: None,
             pending_network_admissions: BTreeMap::new(),
             active_network_admissions: BTreeMap::new(),
             borrowed_network_admissions: BTreeMap::new(),
@@ -3833,6 +3857,34 @@ impl DockerFoundationProvider {
                     &request.environment_id,
                     &workspace_id,
                 );
+                let pinned_resolution = self
+                    .workspace_checkpoint
+                    .as_ref()
+                    .map(|plan| {
+                        let ResolvedWorkspaceCreation::Remote {
+                            resolved_ref,
+                            ref_source,
+                            ..
+                        } = plan.creation()
+                        else {
+                            return Err(provider_contract());
+                        };
+                        let resolution = RemoteRefResolution::new(
+                            resolved_ref.selected().clone(),
+                            resolved_ref.commit(),
+                            *ref_source,
+                        )
+                        .map_err(|_| provider_contract())?;
+                        if intent
+                            .resolve(resolution.clone())
+                            .map_err(|_| provider_contract())?
+                            != *plan
+                        {
+                            return Err(provider_contract());
+                        }
+                        Ok(resolution)
+                    })
+                    .transpose()?;
                 let resolution = match self.observe_volume(&volume_name) {
                     Ok(Some(volume)) => {
                         match remote_resolution_from_labels(intent, &volume.labels) {
@@ -3845,6 +3897,9 @@ impl DockerFoundationProvider {
                             }
                         }
                     }
+                    Ok(None) if pinned_resolution.is_some() => pinned_resolution
+                        .clone()
+                        .expect("checked pinned resolution"),
                     Ok(None) => {
                         match self.resolve_remote_ref(metadata, request, intent, &workspace_id)? {
                             RemoteResolutionAttempt::Ready(resolution) => resolution,
@@ -3861,6 +3916,12 @@ impl DockerFoundationProvider {
                     }
                     Err(ObservationIssue::Failure(failure)) => return Err(failure),
                 };
+                if pinned_resolution
+                    .as_ref()
+                    .is_some_and(|pinned| pinned != &resolution)
+                {
+                    return Err(provider_contract());
+                }
                 let plan = match intent.resolve(resolution.clone()) {
                     Ok(plan) => plan,
                     Err(_) => {
@@ -4288,6 +4349,12 @@ impl DockerFoundationProvider {
             }
             match self.observe_expected(&expected, false) {
                 Ok(resources) => {
+                    if self.workspace_checkpoint.is_some()
+                        && let Some(remote) = &remote
+                        && !self.remote_workspace_matches(&expected, remote)?
+                    {
+                        return Err(uncertain());
+                    }
                     return Handled::success(DockerFoundationResponse::Workspace(Box::new(
                         resources,
                     )));
@@ -4347,6 +4414,13 @@ impl DockerFoundationProvider {
             && !reused_durable_volume
         {
             self.initialize_remote_git(&expected, remote)?;
+        }
+        if self.workspace_checkpoint.is_some()
+            && reused_durable_volume
+            && let Some(remote) = &remote
+            && !self.remote_workspace_matches(&expected, remote)?
+        {
+            return Err(uncertain());
         }
 
         let reused_codex_session_volume = if codex_session_volume_exists {
@@ -4778,7 +4852,7 @@ impl DockerFoundationProvider {
         {
             return self.remove_retained_volumes(request);
         }
-        let resources = match self.observe_recorded(&request.resources) {
+        let resources = match self.observe_cleanup_resources_checked(&request.resources) {
             Ok(resources) => resources,
             Err(ObservationIssue::Mismatch) => {
                 return Ok(Handled::rejected(
@@ -5588,9 +5662,22 @@ impl DockerFoundationProvider {
         arguments.push(format!("unix://{socket_path}"));
         self.successful_docker(arguments, true)?;
 
+        self.wait_for_started_app_server(&resources, &request, &socket_path)
+    }
+
+    fn wait_for_started_app_server(
+        &mut self,
+        resources: &DockerResourceSet,
+        request: &AppServerRequest,
+        socket_path: &str,
+    ) -> Result<Handled, ProviderFailure> {
+        // Detached dispatch already succeeded. Even a read-only readiness
+        // failure leaves the process outcome uncertain until exact inspection.
         let deadline = Instant::now() + APP_SERVER_READY_TIMEOUT;
         loop {
-            let processes = self.observe_codex_processes(&resources)?;
+            let processes = self
+                .observe_codex_processes(resources)
+                .map_err(|_| uncertain())?;
             if processes.len() > 1
                 || processes
                     .first()
@@ -5599,9 +5686,13 @@ impl DockerFoundationProvider {
                 return Err(uncertain());
             }
             if let Some(process) = processes.first()
-                && self.container_socket_exists(&resources, &socket_path)?
+                && self
+                    .container_socket_exists(resources, socket_path)
+                    .map_err(|_| uncertain())?
             {
-                return self.app_server_result(&resources, &request, process, true);
+                return self
+                    .app_server_result(resources, request, process, true)
+                    .map_err(|_| uncertain());
             }
             if Instant::now() >= deadline {
                 return Err(uncertain());
@@ -5905,7 +5996,46 @@ impl DockerFoundationProvider {
             ["ps", "--no-headers", "-eo", "pid,args"],
             false,
         )?;
-        parse_app_servers(&outcome.stdout).map_err(|()| provider_contract())
+        let (listeners, proxies) =
+            parse_app_servers(&outcome.stdout).map_err(|()| provider_contract())?;
+        for proxy_pid in proxies {
+            let [listener] = listeners.as_slice() else {
+                return Err(provider_contract());
+            };
+            self.verify_app_server_proxy(resources, proxy_pid, listener)?;
+        }
+        Ok(listeners)
+    }
+
+    fn verify_app_server_proxy(
+        &mut self,
+        resources: &DockerResourceSet,
+        proxy_pid: u32,
+        listener: &ObservedAppServer,
+    ) -> Result<(), ProviderFailure> {
+        // Official clients may invoke `codex app-server proxy` with its default
+        // socket. Its short argv alone proves neither the executable nor peer.
+        let outcome = self.container_exec(
+            resources,
+            resources.runtime_user.as_str(),
+            [
+                "/bin/sh",
+                "-c",
+                APP_SERVER_PROXY_OBSERVATION_SCRIPT,
+                "spacesuit-app-server-proxy-observation",
+                CODEX_INSTALL_PATH,
+                &proxy_pid.to_string(),
+                &listener.pid.to_string(),
+                &listener.socket_path,
+            ],
+            false,
+        )?;
+        if !outcome.stderr.is_empty()
+            || !app_server_proxy_peer_matches(&outcome.stdout, proxy_pid, listener)
+        {
+            return Err(provider_contract());
+        }
+        Ok(())
     }
 
     fn container_socket_exists(
@@ -6067,10 +6197,9 @@ impl DockerFoundationProvider {
         name: &str,
         recorded: &OwnershipProof,
     ) -> Result<(), ProviderFailure> {
-        let observed = self
-            .observe_container(name)
-            .map_err(observation_failure)?
-            .ok_or_else(provider_contract)?;
+        let Some(observed) = self.observe_container(name).map_err(observation_failure)? else {
+            return Ok(());
+        };
         require_fresh_ownership(&self.target, name, &observed.config.labels, recorded)?;
         if observed.state.running {
             return Err(provider_contract());
@@ -6409,10 +6538,12 @@ impl DockerFoundationProvider {
         environment_id: &Id,
         workspace_id: &Id,
     ) -> Result<(), ProviderFailure> {
-        let network = self
+        let Some(network) = self
             .observe_network(network_name)
             .map_err(observation_failure)?
-            .ok_or_else(provider_contract)?;
+        else {
+            return Ok(());
+        };
         let named_hub_members = network
             .containers
             .values()
@@ -6472,10 +6603,9 @@ impl DockerFoundationProvider {
         name: &str,
         recorded: &OwnershipProof,
     ) -> Result<(), ProviderFailure> {
-        let observed = self
-            .observe_network(name)
-            .map_err(observation_failure)?
-            .ok_or_else(provider_contract)?;
+        let Some(observed) = self.observe_network(name).map_err(observation_failure)? else {
+            return Ok(());
+        };
         require_fresh_ownership(&self.target, name, &observed.labels, recorded)?;
         if !observed.containers.is_empty() {
             return Err(provider_contract());
@@ -6492,10 +6622,9 @@ impl DockerFoundationProvider {
         name: &str,
         recorded: &OwnershipProof,
     ) -> Result<(), ProviderFailure> {
-        let observed = self
-            .observe_volume(name)
-            .map_err(observation_failure)?
-            .ok_or_else(provider_contract)?;
+        let Some(observed) = self.observe_volume(name).map_err(observation_failure)? else {
+            return Ok(());
+        };
         require_fresh_ownership(&self.target, name, &observed.labels, recorded)?;
         self.successful_docker(strings(["volume", "rm", name]), true)?;
         if self.volume_exists(name).map_err(cleanup_uncertain)? {
@@ -8441,6 +8570,122 @@ impl DockerFoundationProvider {
             resources.running = container.state.running;
         }
         Ok(refreshed)
+    }
+
+    /// Observe only the frozen removal set, accepting freshly proven absence
+    /// of an already removed component. Every remaining component must retain
+    /// its exact ownership. The returned ledger keeps all original identities.
+    pub fn observe_cleanup_resources(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
+        self.observe_cleanup_resources_checked(recorded)
+            .map_err(observation_failure)
+    }
+
+    fn observe_cleanup_resources_checked(
+        &mut self,
+        recorded: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ObservationIssue> {
+        if !recorded_resource_contract_matches(recorded, &self.target) {
+            return Err(ObservationIssue::Mismatch);
+        }
+        let mut volumes = vec![
+            (&recorded.volume_name, &recorded.volume_ownership),
+            (
+                &recorded.codex_session_volume_name,
+                &recorded.codex_session_volume_ownership,
+            ),
+        ];
+        if let Some(engine) = &recorded.private_engine {
+            volumes.extend([
+                (&engine.state_volume_name, &engine.state_volume_ownership),
+                (&engine.socket_volume_name, &engine.socket_volume_ownership),
+            ]);
+        }
+        for (name, ownership) in volumes {
+            if let Some(observed) = self.observe_volume(name)? {
+                require_fresh_ownership(&self.target, name, &observed.labels, ownership)
+                    .map_err(|_| ObservationIssue::Mismatch)?;
+            }
+        }
+        let mut refreshed = recorded.clone();
+        refreshed.running = false;
+        let mut containers = vec![(&recorded.container_name, &recorded.container_ownership)];
+        if let Some(engine) = &recorded.private_engine {
+            containers.push((&engine.container_name, &engine.container_ownership));
+        }
+        for (name, ownership) in &containers {
+            let observed = self.observe_container(name)?;
+            if let Some(observed) = &observed {
+                require_fresh_ownership(&self.target, name, &observed.config.labels, ownership)
+                    .map_err(|_| ObservationIssue::Mismatch)?;
+            }
+            let running = observed.is_some_and(|container| container.state.running);
+            if *name == &recorded.container_name {
+                refreshed.running = running;
+            } else if let Some(engine) = &mut refreshed.private_engine {
+                engine.running = running;
+            }
+        }
+        if let (Some(name), Some(ownership)) = (&recorded.network_name, &recorded.network_ownership)
+            && let Some(network) = self.observe_network(name)?
+        {
+            require_fresh_ownership(&self.target, name, &network.labels, ownership)
+                .map_err(|_| ObservationIssue::Mismatch)?;
+            if network.containers.values().any(|member| {
+                member.name != RADIO_HUB_CONTAINER
+                    && !containers.iter().any(|(name, _)| **name == member.name)
+            }) {
+                return Err(ObservationIssue::Mismatch);
+            }
+            if network
+                .containers
+                .values()
+                .any(|member| member.name == RADIO_HUB_CONTAINER)
+            {
+                let hub = self
+                    .observe_container(RADIO_HUB_CONTAINER)?
+                    .ok_or(ObservationIssue::Mismatch)?;
+                let attachment = Self::radio_hub_attachment(
+                    &network,
+                    &recorded.owner_id,
+                    &recorded.environment_id,
+                    &recorded.workspace_id,
+                    &hub,
+                )
+                .map_err(ObservationIssue::Failure)?;
+                if !radio_hub_container_is_verified(&hub, false)
+                    || !Self::radio_hub_attachment_matches(&network, &hub, &attachment)
+                {
+                    return Err(ObservationIssue::Mismatch);
+                }
+            }
+        }
+        Ok(refreshed)
+    }
+
+    pub(crate) fn fresh_resources_absent(
+        &mut self,
+        _project: &Id,
+        environment: &Id,
+    ) -> Result<bool, ProviderFailure> {
+        let environment = format!("label={LABEL_ENVIRONMENT}={environment}");
+        for resource in ["container", "volume", "network"] {
+            let mut args = strings([resource, "ls", "--quiet", "--filter", &environment]);
+            if resource == "container" {
+                args.push("--all".to_owned());
+            }
+            if !self
+                .successful_docker(args, false)?
+                .stdout
+                .iter()
+                .all(u8::is_ascii_whitespace)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn observe_volume(
@@ -12237,9 +12482,81 @@ fn app_server_socket(request: &AppServerRequest) -> String {
     )
 }
 
-fn parse_app_servers(output: &[u8]) -> Result<Vec<ObservedAppServer>, ()> {
+// Read kernel metadata without opening a session, inspecting credentials, or
+// changing the process. Recheck PID lifetimes and identities after the socket
+// snapshot so process exit/reuse cannot turn a mixed observation into proof.
+const APP_SERVER_PROXY_OBSERVATION_SCRIPT: &str = r#"set -eu
+runtime=$(/usr/bin/readlink -f -- "$1")
+proxy=$2
+listener=$3
+socket=$4
+start_time() {
+    /usr/bin/awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$1/stat"
+}
+check_processes() {
+    test "$runtime" = "$(/usr/bin/readlink -f -- "$1")"
+    test "/proc/$proxy/exe" -ef "$runtime"
+    test "/proc/$listener/exe" -ef "$runtime"
+    test "$(/usr/bin/stat -c %u -- "/proc/$proxy")" = "$(/usr/bin/id -u)"
+    test "$(/usr/bin/stat -c %u -- "/proc/$listener")" = "$(/usr/bin/id -u)"
+    test "$(/usr/bin/readlink -- "/proc/$proxy/exe")" = "$runtime"
+    test "$(/usr/bin/readlink -- "/proc/$listener/exe")" = "$runtime"
+    test "$(/usr/bin/tr '\000' '\n' <"/proc/$proxy/cmdline")" = "$(printf 'codex\napp-server\nproxy')"
+    test "$(/usr/bin/tr '\000' '\n' <"/proc/$listener/cmdline")" = "$(printf '%s\napp-server\n--listen\nunix://%s' "$1" "$socket")"
+}
+proxy_start=$(start_time "$proxy")
+listener_start=$(start_time "$listener")
+case "$proxy_start:$listener_start" in *[!0-9:]*|:*|*:) exit 1;; esac
+check_processes "$1"
+peers=$(/usr/bin/ss -Hxnp)
+check_processes "$1"
+test "$proxy_start" = "$(start_time "$proxy")"
+test "$listener_start" = "$(start_time "$listener")"
+printf '%s\n' "$peers"
+"#;
+
+fn app_server_proxy_peer_matches(
+    output: &[u8],
+    proxy_pid: u32,
+    listener: &ObservedAppServer,
+) -> bool {
+    let Ok(output) = std::str::from_utf8(output) else {
+        return false;
+    };
+    let sockets = output
+        .lines()
+        .filter_map(|line| {
+            let fields = line.split_ascii_whitespace().collect::<Vec<_>>();
+            if fields.len() != 9 || fields[0] != "u_str" || fields[1] != "ESTAB" {
+                return None;
+            }
+            let inode = fields[5].parse::<u64>().ok().filter(|inode| *inode > 0)?;
+            let peer = fields[7].parse::<u64>().ok().filter(|inode| *inode > 0)?;
+            let owner = fields[8]
+                .strip_prefix("users:((\"codex\",pid=")?
+                .strip_suffix("))")?;
+            let (pid, fd) = owner.split_once(",fd=")?;
+            let pid = pid.parse::<u32>().ok().filter(|pid| *pid > 0)?;
+            fd.parse::<u32>().ok()?;
+            Some((fields[4], inode, peer, pid))
+        })
+        .collect::<Vec<_>>();
+    sockets.iter().any(|&(path, inode, peer, pid)| {
+        path == "*"
+            && pid == proxy_pid
+            && sockets.iter().any(|&(path, other_inode, other_peer, pid)| {
+                path == listener.socket_path
+                    && pid == listener.pid
+                    && other_inode == peer
+                    && other_peer == inode
+            })
+    })
+}
+
+fn parse_app_servers(output: &[u8]) -> Result<(Vec<ObservedAppServer>, Vec<u32>), ()> {
     let output = std::str::from_utf8(output).map_err(|_| ())?;
     let mut observed = Vec::new();
+    let mut proxies = Vec::new();
     for line in output.lines() {
         let mut fields = line.trim().splitn(2, char::is_whitespace);
         let Some(pid) = fields.next().and_then(|value| value.parse::<u32>().ok()) else {
@@ -12247,6 +12564,10 @@ fn parse_app_servers(output: &[u8]) -> Result<Vec<ObservedAppServer>, ()> {
         };
         let arguments = fields.next().unwrap_or_default();
         let tokens = arguments.split_ascii_whitespace().collect::<Vec<_>>();
+        if tokens == ["codex", "app-server", "proxy"] {
+            proxies.push(pid);
+            continue;
+        }
         if tokens.first().copied() != Some(CODEX_INSTALL_PATH)
             || tokens.get(1).copied() != Some("app-server")
         {
@@ -12277,7 +12598,7 @@ fn parse_app_servers(output: &[u8]) -> Result<Vec<ObservedAppServer>, ()> {
             socket_path: socket_path.to_owned(),
         });
     }
-    Ok(observed)
+    Ok((observed, proxies))
 }
 
 fn is_managed_app_server_socket(path: &str) -> bool {
@@ -13561,7 +13882,12 @@ mod tests {
                 })
             };
             let stdout = if arguments.windows(2).any(|pair| pair == ["volume", "ls"]) {
-                if self.volume_present {
+                let present = if name().is_some_and(|name| name.contains("codex-session")) {
+                    !self.codex_session_volume_output.is_empty()
+                } else {
+                    !self.volume_output.is_empty()
+                };
+                if self.volume_present && present {
                     format!(
                         "{}\n",
                         serde_json::to_string(name().ok_or(())?).map_err(|_| ())?
@@ -13632,7 +13958,14 @@ mod tests {
                 self.network_present = false;
                 Vec::new()
             } else if arguments.windows(2).any(|pair| pair == ["volume", "rm"]) {
-                self.volume_present = false;
+                if arguments
+                    .last()
+                    .is_some_and(|name| name.contains("codex-session"))
+                {
+                    self.codex_session_volume_output.clear();
+                } else {
+                    self.volume_output.clear();
+                }
                 Vec::new()
             } else {
                 return Err(());
@@ -15211,6 +15544,158 @@ mod tests {
     }
 
     #[test]
+    fn fresh_workspace_resolution_is_cached_within_one_launch_and_new_launch_reads_its_source() {
+        struct Resolver(Arc<Mutex<Vec<Vec<String>>>>);
+        impl CommandRunner for Resolver {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                self.0.lock().unwrap().push(arguments.to_vec());
+                let stdout = if arguments.iter().any(|arg| arg == "ls-remote") {
+                    let reference = arguments.last().unwrap();
+                    if reference == "HEAD" {
+                        b"ref: refs/heads/main\tHEAD\n0123456789abcdef0123456789abcdef01234567\tHEAD\n".to_vec()
+                    } else {
+                        format!("{}\t{reference}\n", "b".repeat(40)).into_bytes()
+                    }
+                } else {
+                    assert!(
+                        arguments
+                            .windows(2)
+                            .any(|pair| pair == ["volume", "ls"] || pair == ["container", "ls"])
+                    );
+                    Vec::new()
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider =
+            DockerFoundationProvider::with_runner(target(), Box::new(Resolver(Arc::clone(&calls))));
+        let intent = RemoteWorkspaceIntent::new(
+            "workspace-1",
+            GitRemote::parse(GitRemoteKind::Https, "https://example.test/owner/repo.git").unwrap(),
+            None,
+            None,
+            false,
+            false,
+        )
+        .unwrap();
+        let request = ProviderRequest {
+            operation_id: Id::new("fresh-operation").unwrap(),
+            idempotency_key: Id::new("fresh-key").unwrap(),
+            intent_digest: Digest::of_bytes(b"fresh"),
+            payload: ensure_request(PreparedWorkspace::Remote(intent)),
+        };
+        let original = remote_plan();
+        assert_eq!(
+            provider
+                .resolve_workspace_checkpoint(&request, false)
+                .unwrap(),
+            original
+        );
+        assert_eq!(
+            provider
+                .resolve_workspace_checkpoint(&request, false)
+                .unwrap(),
+            original
+        );
+        assert_eq!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.iter().any(|arg| arg == "ls-remote"))
+                .count(),
+            1
+        );
+        let changed_intent = RemoteWorkspaceIntent::new(
+            "workspace-1",
+            GitRemote::parse(GitRemoteKind::Https, "https://example.test/owner/repo.git").unwrap(),
+            None,
+            Some(WorkspaceRef::new(WorkspaceRefKind::Branch, "updated-config").unwrap()),
+            false,
+            false,
+        )
+        .unwrap();
+        let changed_request = ProviderRequest {
+            payload: ensure_request(PreparedWorkspace::Remote(changed_intent)),
+            ..request
+        };
+        assert!(
+            provider
+                .resolve_workspace_checkpoint(&changed_request, false)
+                .is_err()
+        );
+        let mut new_launch =
+            DockerFoundationProvider::with_runner(target(), Box::new(Resolver(Arc::clone(&calls))));
+        let updated = new_launch
+            .resolve_workspace_checkpoint(&changed_request, false)
+            .unwrap();
+        let spacesuit_core::workspace::ResolvedWorkspaceCreation::Remote { resolved_ref, .. } =
+            updated.creation()
+        else {
+            panic!("remote workspace required")
+        };
+        assert_eq!(resolved_ref.selected().value(), "updated-config");
+        assert_eq!(resolved_ref.commit(), "b".repeat(40));
+        assert_eq!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.iter().any(|arg| arg == "ls-remote"))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn fresh_absence_checks_partial_resources_even_when_owner_labels_are_missing() {
+        struct PartialResourceRunner(Arc<Mutex<Vec<Vec<String>>>>);
+        impl CommandRunner for PartialResourceRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                self.0.lock().unwrap().push(arguments.to_vec());
+                let partial = arguments.windows(2).any(|pair| pair == ["volume", "ls"])
+                    && !arguments
+                        .iter()
+                        .any(|argument| argument.starts_with("label=dev.spacesuit.owner="));
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout: if partial {
+                        b"partial-volume\n".to_vec()
+                    } else {
+                        Vec::new()
+                    },
+                    stderr: Vec::new(),
+                })
+            }
+        }
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(PartialResourceRunner(Arc::clone(&calls))),
+        );
+        assert!(
+            !provider
+                .fresh_resources_absent(
+                    &Id::new("owner-1").unwrap(),
+                    &Id::new("environment-1").unwrap()
+                )
+                .unwrap()
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|call| {
+            call.iter()
+                .any(|argument| argument == "label=dev.spacesuit.environment=environment-1")
+        }));
+        assert!(calls[0].iter().any(|argument| argument == "--all"));
+    }
+
+    #[test]
     fn cleanup_is_scope_bounded_ownership_verified_and_dependency_ordered() {
         let (
             resources,
@@ -15284,6 +15769,103 @@ mod tests {
                     .iter()
                     .any(|value| value == &resources.codex_session_volume_name)
         }));
+    }
+
+    #[test]
+    fn full_cleanup_reconciles_the_original_set_after_each_removed_subset() {
+        for (volume_present, container_present, network_present) in [
+            (true, true, true),
+            (true, false, true),
+            (true, false, false),
+            (false, false, false),
+        ] {
+            let (
+                resources,
+                volume_output,
+                codex_session_volume_output,
+                container_output,
+                mut network_output,
+            ) = stopped_recorded_resources();
+            if !container_present {
+                let mut network: serde_json::Value =
+                    serde_json::from_slice(&network_output).unwrap();
+                network["Containers"] = json!({});
+                network_output = serde_json::to_vec(&network).unwrap();
+            }
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(CleanupRunner {
+                    calls: Arc::clone(&calls),
+                    volume_output,
+                    codex_session_volume_output,
+                    container_output,
+                    network_output,
+                    volume_present,
+                    container_present,
+                    network_present,
+                }),
+            );
+            let request = || ProviderRequest {
+                operation_id: Id::new("delete-operation").unwrap(),
+                idempotency_key: Id::new("delete-key").unwrap(),
+                intent_digest: Digest::of_text("delete-intent"),
+                payload: DockerFoundationRequest::Remove(
+                    RemoveWorkspaceRequest::new(
+                        resources.clone(),
+                        Id::new("delete-authorization").unwrap(),
+                        [
+                            DockerCleanupScope::Compute,
+                            DockerCleanupScope::Workspace,
+                            DockerCleanupScope::CodexSession,
+                        ],
+                    )
+                    .unwrap(),
+                ),
+            };
+            let first = provider.invoke(request()).unwrap();
+            assert_eq!(first.status, ProviderStatus::Succeeded);
+            let DockerFoundationResponse::Cleanup(first) = first.payload else {
+                panic!("cleanup receipt required")
+            };
+            assert_eq!(first.removed_resources.len(), 4);
+            assert!(
+                first
+                    .removed_resources
+                    .contains(&resources.volume_ownership)
+            );
+            assert!(
+                first
+                    .removed_resources
+                    .contains(&resources.codex_session_volume_ownership)
+            );
+            let first_mutations = calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.iter().any(|arg| arg == "rm"))
+                .count();
+            assert_eq!(
+                first_mutations,
+                usize::from(container_present)
+                    + usize::from(network_present)
+                    + 2 * usize::from(volume_present)
+            );
+            let repeated = provider.invoke(request()).unwrap();
+            let DockerFoundationResponse::Cleanup(repeated) = repeated.payload else {
+                panic!("cleanup receipt required")
+            };
+            assert_eq!(repeated, first);
+            assert_eq!(
+                calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|call| call.iter().any(|arg| arg == "rm"))
+                    .count(),
+                first_mutations
+            );
+        }
     }
 
     #[test]
@@ -16818,7 +17400,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            observed,
+            observed.0,
             vec![ObservedAppServer {
                 pid: 41,
                 socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
@@ -16848,7 +17430,7 @@ mod tests {
             b"  41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n  52 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n  53 /opt/spacesuit/codex-package/bin/codex app-server proxy --sock /tmp/spacesuit-app-server/abc-1.sock\n".as_slice(),
         ] {
             assert_eq!(
-                parse_app_servers(output).unwrap(),
+                parse_app_servers(output).unwrap().0,
                 vec![ObservedAppServer {
                     pid: 41,
                     socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
@@ -16871,7 +17453,7 @@ mod tests {
             parse_app_servers(
                 b"41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n42 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/other-1.sock\n"
             )
-            .unwrap(),
+            .unwrap().0,
             vec![
                 ObservedAppServer {
                     pid: 41,
@@ -16883,6 +17465,160 @@ mod tests {
                 },
             ]
         );
+    }
+
+    // TC-CON-HOST-CONTROL-001 / TC-ACC-RADIO-003: an official client proxy
+    // may coexist with the owned listener without supplying lifecycle authority.
+    #[test]
+    fn short_app_server_proxy_requires_kernel_executable_and_exact_peer_proof() {
+        struct ProxyRunner {
+            processes: Vec<u8>,
+            metadata: Option<Vec<u8>>,
+            calls: Arc<Mutex<Vec<Vec<String>>>>,
+        }
+        impl CommandRunner for ProxyRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                self.calls.lock().unwrap().push(arguments.to_vec());
+                let stdout = if arguments.iter().any(|argument| argument == "pid,args") {
+                    self.processes.clone()
+                } else {
+                    assert!(arguments.iter().any(|argument| {
+                        argument == super::APP_SERVER_PROXY_OBSERVATION_SCRIPT
+                    }));
+                    self.metadata.take().ok_or(())?
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+
+        let listener = "41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/abc-1.sock\n";
+        let peers = "u_str ESTAB 0 0 * 200 * 300 users:((\"codex\",pid=52,fd=10))\nu_str ESTAB 0 0 /tmp/spacesuit-app-server/abc-1.sock 300 * 200 users:((\"codex\",pid=41,fd=22))\n";
+        for (metadata, valid) in [
+            (Some(peers.as_bytes().to_vec()), true),
+            (None, false), // Missing /proc, wrong executable/UID, or PID churn.
+            (Some(Vec::new()), false), // Proxy has not connected or has exited.
+            (
+                Some(peers.replace("300 * 200", "300 * 201").into_bytes()),
+                false,
+            ),
+            (Some(peers.replace("pid=41", "pid=42").into_bytes()), false),
+            (
+                Some(peers.replace("abc-1.sock", "other-1.sock").into_bytes()),
+                false,
+            ),
+            (Some(peers.replace("ESTAB", "LISTEN").into_bytes()), false),
+            (
+                Some(peers.replace("pid=52", "pid=0520").into_bytes()),
+                false,
+            ),
+            (Some(peers.replace("fd=10", "fd=-1").into_bytes()), false),
+        ] {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let runner = ProxyRunner {
+                processes: format!("{listener}52 codex app-server proxy\n").into_bytes(),
+                metadata,
+                calls: calls.clone(),
+            };
+            let (resources, ..) = recorded_resources();
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            let result = provider.observe_codex_processes(&resources);
+            if valid {
+                assert_eq!(
+                    result.unwrap(),
+                    vec![ObservedAppServer {
+                        pid: 41,
+                        socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
+                    }]
+                );
+            } else {
+                assert!(!result.unwrap_err().may_have_mutated);
+            }
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.len(), 2);
+            assert!(calls[1].ends_with(&[
+                super::CODEX_INSTALL_PATH.to_owned(),
+                "52".to_owned(),
+                "41".to_owned(),
+                "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
+            ]));
+        }
+
+        for processes in [
+            "52 codex app-server proxy\n".to_owned(),
+            format!("{listener}52 /tmp/codex app-server proxy\n"),
+            format!("{listener}52 /bin/sh -c codex app-server proxy\n"),
+            format!(
+                "{listener}52 codex app-server proxy\n53 /opt/spacesuit/codex-package/bin/codex app-server --listen unix:///tmp/spacesuit-app-server/other-1.sock\n"
+            ),
+        ] {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let runner = ProxyRunner {
+                processes: processes.into_bytes(),
+                metadata: None,
+                calls: calls.clone(),
+            };
+            let (resources, ..) = recorded_resources();
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            assert!(provider.observe_codex_processes(&resources).is_err());
+            assert_eq!(calls.lock().unwrap().len(), 1);
+        }
+    }
+
+    // TC-CON-HOST-CONTROL-001: a lost readiness observation after detached
+    // dispatch must retain the attempted generation for recovery inspection.
+    #[test]
+    fn app_server_readiness_probe_failures_after_start_are_uncertain() {
+        struct ReadinessFailureRunner(Option<Vec<u8>>);
+
+        impl CommandRunner for ReadinessFailureRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                if arguments.iter().any(|argument| argument == "pid,args") {
+                    return self.0.take().map_or(Err(()), |stdout| {
+                        Ok(CommandOutput {
+                            exit_code: Some(0),
+                            stdout,
+                            stderr: Vec::new(),
+                        })
+                    });
+                }
+                assert!(arguments.windows(2).any(|pair| pair == ["test", "-S"]));
+                Err(())
+            }
+        }
+
+        let (resources, ..) = recorded_resources();
+        let request = super::AppServerRequest::new(
+            resources.clone(),
+            Id::new(format!("app-server-{}", resources.environment_id)).unwrap(),
+            2,
+            Digest::of_text("runtime"),
+        )
+        .unwrap();
+        let socket = super::app_server_socket(&request);
+        let process = format!(
+            "41 /opt/spacesuit/codex-package/bin/codex app-server --listen unix://{socket}\n"
+        );
+        for process_output in [None, Some(process.into_bytes())] {
+            let mut provider = DockerFoundationProvider::with_runner(
+                target(),
+                Box::new(ReadinessFailureRunner(process_output)),
+            );
+            let failure = provider
+                .wait_for_started_app_server(&resources, &request, &socket)
+                .err()
+                .expect("the failed process or socket probe must fail readiness");
+            assert!(failure.may_have_mutated);
+            assert!(!failure.retryable);
+        }
+
+        let mut provider =
+            DockerFoundationProvider::with_runner(target(), Box::new(ReadinessFailureRunner(None)));
+        let failure = provider.observe_codex_processes(&resources).unwrap_err();
+        assert!(!failure.may_have_mutated);
     }
 
     #[test]

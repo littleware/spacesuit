@@ -3,6 +3,7 @@ mod completion;
 mod config;
 mod extensions;
 mod foundation;
+mod fresh;
 mod headless;
 mod native_path;
 mod radio;

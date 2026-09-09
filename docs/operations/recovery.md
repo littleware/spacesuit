@@ -27,9 +27,13 @@ Codex retains Remote enrollment in its own state volume. Use Spacesuit's
 supported retained stop/launch or eligible Runtime Controller restart to
 restore app-server and SSH. Do not treat a bare `docker restart` as equivalent:
 the current normal-mode container does not automatically restart processes
-that setup launched through Docker exec. Autonomous recovery from that
-out-of-band restart is a separate open lifecycle issue. Strong-mode restart
-still requires its existing local admission process.
+that setup launched through Docker exec. If those processes are missing, run
+`spacesuit launch` from the project again, adding `--session` to select a
+non-default environment. Local launch verifies retained ownership, restores
+the missing app-server and SSH, and revalidates the Radio route. It reuses an
+existing healthy app-server and preserves retained workspace and Codex state.
+This repair requires local launch; a bare runtime restart does not trigger it.
+Strong-mode restart still requires its existing local admission process.
 
 Preserve the Codex volume and authentication to retain enrollment. A connected
 relay is not evidence that a particular phone is paired; inspect the phone
