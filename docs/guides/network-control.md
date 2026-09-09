@@ -168,6 +168,14 @@ proven paused or stopped, `stopped` only when all are proven stopped, and
 keeps gates closed until the same plan fingerprint has stabilized enforcement,
 fresh realized-state inspection, and the complete required probe suite.
 
+After a local controller loss, run `spacesuit launch` again from the same
+project. An unchanged restricted environment reuses its exact stopped
+container, network, workspace, and Codex history, including environments
+created by an earlier package. Spacesuit verifies retained ownership and the
+current immutable configuration, then repeats admission with fresh evidence
+before credentials or Codex resume. Changed or unprovable resources remain
+closed and report a failure.
+
 Use `spacesuit policy` to inspect exact requested, effective, realized, and
 verified authority, and `spacesuit status --format json` for recorded
 environment compatibility. A denied connection is not repaired by silently
