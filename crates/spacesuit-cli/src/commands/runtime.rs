@@ -287,6 +287,21 @@ impl DockerRuntimeControllerRegistration {
         !matches!(self, Self::Unregistered)
     }
 
+    /// Native activation advances the environment generation only after
+    /// verifying replacement compute. Keep the older registration's fence for
+    /// exact deregistration; observing it would inspect the removed container.
+    pub(crate) fn superseded_environment_generation(
+        &self,
+        native_environment_generation: u64,
+    ) -> Option<u64> {
+        let recorded = match self {
+            Self::Unregistered => return None,
+            Self::Registered { current } => current.environment_generation,
+            Self::ImportPending { pending, .. } => pending.environment_generation,
+        };
+        (recorded < native_environment_generation).then_some(recorded)
+    }
+
     pub(crate) fn cleanup_fences(&self) -> Option<DockerControllerUnregistrationFences> {
         let convert = |fence: &DockerRuntimeControllerFence| DockerControllerEnvironmentFence {
             profile_id: fence.profile_id.clone(),
@@ -5141,6 +5156,132 @@ mod tests {
         (root, store, state, record)
     }
 
+    // TC-CON-HOST-CONTROL-002 / FR-HOST-CONTROL-009-RUNTIME-CONTROLLER.
+    #[test]
+    fn native_compute_recreation_preserves_storage_and_retirement_fences_across_retry() {
+        for import_pending in [false, true] {
+            let (root, store, mut state, mut previous) = registered_native_environment_fixture();
+            if import_pending {
+                previous
+                    .begin_runtime_controller_import(
+                        DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 2, 1)
+                            .unwrap(),
+                    )
+                    .unwrap();
+            }
+            let original_registration = previous.runtime_controller_registration().clone();
+            let mut resources = previous.resources().clone();
+            resources.compute_instance_id = Some(Id::new("replacement-compute").unwrap());
+            let generation =
+                super::local_environment_generation(Some(&previous), &resources).unwrap();
+            let mut recreated = DockerOperationRecord::new(
+                previous.environment_instance_id.clone(),
+                generation,
+                previous.configuration_digest.clone(),
+                previous.plan_fingerprint.clone(),
+                previous.target.clone(),
+                resources.clone(),
+                previous.authentication_source_version.clone(),
+            )
+            .unwrap();
+            recreated
+                .carry_remote_registration_state(&previous)
+                .unwrap();
+            assert_eq!(generation, 2);
+            assert_eq!(recreated.app_server_process_generation(), None);
+            assert_eq!(
+                recreated
+                    .runtime_controller_registration()
+                    .superseded_environment_generation(generation),
+                Some(1)
+            );
+            assert_eq!(
+                resources.volume_ownership,
+                previous.resources.volume_ownership
+            );
+            assert_eq!(
+                resources.codex_session_volume_ownership,
+                previous.resources.codex_session_volume_ownership
+            );
+            super::persist_docker_operation_state(
+                &store,
+                &mut state,
+                &recreated,
+                LifecycleState::Ready,
+            )
+            .unwrap();
+
+            // Losing the Controller reply or the local acknowledgement must
+            // leave the original exact fence available for an idempotent retry.
+            let mut recovered = load_docker_operation_record(&store, &state).unwrap();
+            assert_eq!(
+                recovered.runtime_controller_registration(),
+                &original_registration
+            );
+            assert_eq!(
+                recovered
+                    .runtime_controller_registration()
+                    .superseded_environment_generation(generation),
+                Some(1)
+            );
+            let before_rejection = state.clone();
+            assert!(
+                reconcile_docker_operation_controller_state(
+                    &store,
+                    &mut state,
+                    &mut recovered,
+                    Some(&controller_capability("other-profile", 3, generation)),
+                    None,
+                )
+                .is_err()
+            );
+            assert_eq!(state, before_rejection);
+            assert_eq!(
+                load_docker_operation_record(&store, &state).unwrap(),
+                recreated
+            );
+
+            // Commit only after the exact Controller deregistration succeeds.
+            // Repeating its acknowledgement must preserve the same resources.
+            for _ in 0..2 {
+                complete_docker_operation_controller_unregistration(
+                    &store,
+                    &mut state,
+                    &mut recovered,
+                )
+                .unwrap();
+                recovered = load_docker_operation_record(&store, &state).unwrap();
+                assert_eq!(recovered.resources(), &resources);
+                assert_eq!(recovered.environment_generation(), generation);
+                assert_eq!(
+                    recovered.radio_credential_ref(),
+                    previous.radio_credential_ref()
+                );
+                assert_eq!(
+                    recovered.runtime_controller_registration(),
+                    &DockerRuntimeControllerRegistration::Unregistered
+                );
+            }
+            let replacement =
+                DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 3, generation)
+                    .unwrap();
+            recovered
+                .begin_runtime_controller_import(replacement.clone())
+                .unwrap();
+            recovered
+                .complete_runtime_controller_import(&replacement)
+                .unwrap();
+            assert_eq!(
+                recovered
+                    .runtime_controller_registration()
+                    .superseded_environment_generation(generation),
+                None
+            );
+            assert_eq!(recovered.resources(), &resources);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     #[test]
     fn native_delete_matches_frozen_ownership_and_preserves_its_controller_fence() {
         use super::{DeleteClaim, reconcile_docker_delete_claim};
@@ -5672,6 +5813,28 @@ mod tests {
             )
             .unwrap(),
             5
+        );
+        let registration = DockerRuntimeControllerRegistration::Registered {
+            current: DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 1, 4)
+                .unwrap(),
+        };
+        for native_generation in [0, 3, 4] {
+            assert_eq!(
+                registration.superseded_environment_generation(native_generation),
+                None
+            );
+        }
+        assert_eq!(registration.superseded_environment_generation(5), Some(4));
+        let pending = pending_runtime_controller_registration(
+            &registration,
+            DockerRuntimeControllerFence::new(Id::new("profile-1").unwrap(), 2, 5).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(pending.superseded_environment_generation(5), None);
+        assert_eq!(pending.superseded_environment_generation(6), Some(5));
+        assert_eq!(
+            DockerRuntimeControllerRegistration::Unregistered.superseded_environment_generation(5),
+            None
         );
     }
 
