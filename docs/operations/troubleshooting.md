@@ -85,6 +85,14 @@ without exposing bytes. A prior complete authentication snapshot is preserved
 when refresh input is missing or unstable; Spacesuit never publishes an empty
 replacement.
 
+`spacesuit auth refresh [--session NAME]` also restarts the selected Codex
+app-server so it reads the new credentials. The container, workspace, and Codex
+history stay in place; reconnect any open Codex clients afterward. Success
+requires the successor process and configured client connections to be ready.
+If refresh reports a restart or reconnection failure, run `spacesuit launch`
+for that same session before retrying. An older restricted-network controller
+also requires local launch once before it can coordinate authentication refresh.
+
 For Git-backed context, check credential-free remote identity, exact ref,
 resolved commit, selected paths, fail-closed drift, and explicit local-overlay
 precedence independently. Imported content cannot fix failure by choosing a

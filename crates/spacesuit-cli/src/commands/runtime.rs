@@ -52,11 +52,12 @@ use spacesuit_core::{
         SupervisionLimits,
     },
     projections::{
-        AuthenticationCapture, AuthenticationSnapshot, ConfiguredSecretManager, PreparedGitContext,
-        PreparedProjectionSet, ProjectionError, SecretBytes, SourceVersion, capture_authentication,
-        compile_projection_manifest, configured_git_context_declarations,
-        prepare_git_context_checkout, prepare_projection_set_with_git_contexts_and_manager,
-        projection_target_claims, resolve_declared_forward_secret, resolve_declared_ssh_material,
+        AuthenticationCapture, AuthenticationMaterialization, AuthenticationSnapshot,
+        ConfiguredSecretManager, PreparedGitContext, PreparedProjectionSet, ProjectionError,
+        SecretBytes, SourceVersion, capture_authentication, compile_projection_manifest,
+        configured_git_context_declarations, prepare_git_context_checkout,
+        prepare_projection_set_with_git_contexts_and_manager, projection_target_claims,
+        resolve_declared_forward_secret, resolve_declared_ssh_material,
     },
     runtime_control::{
         DeleteClaim, RuntimeControllerEnvironmentCapability, RuntimeControllerOutcome,
@@ -1783,6 +1784,60 @@ impl ActiveDockerEnvironment {
         lock_unchanged_docker_environment(&self.store, &self.state, &self.operation_record)
     }
 
+    pub(crate) fn authentication_refresh_source(
+        &self,
+        configuration: &ConfigurationDocument,
+        expected_state: Option<&Digest>,
+    ) -> Result<Option<SourceVersion>, CommandError> {
+        if self.state.lifecycle != LifecycleState::Ready
+            || self.fresh_claim().is_some()
+            || configuration.configuration_digest() != self.operation_record.configuration_digest()
+            || configuration.project_id() != self.state.project_id.as_str()
+            || expected_state.is_some_and(|expected| {
+                Digest::of_json(&json!(self.state)).as_ref() != Ok(expected)
+            })
+        {
+            return Err(HostControlError::invalid(
+                "authentication refresh requires the unchanged ready environment; finish local launch before retrying",
+            ).into());
+        }
+        self.operation_record
+            .authentication_source_version()
+            .map_err(Into::into)
+    }
+
+    pub(crate) fn publish_refreshed_authentication(
+        &mut self,
+        snapshot: AuthenticationSnapshot,
+    ) -> Result<AuthenticationMaterialization, CommandError> {
+        let source_version = snapshot.source_version().clone();
+        let intent = Digest::of_json(&json!({
+            "kind": "refresh-authentication",
+            "projectId": self.state.project_id,
+            "environmentId": self.state.environment_id,
+            "planFingerprint": self.operation_record.plan_fingerprint(),
+            "sourceVersion": source_version,
+        }))?;
+        let materialization = super::extensions::operations::journaled_provider_mutation(
+            &mut self.journal,
+            "refresh-authentication",
+            intent,
+            || {
+                self.provider
+                    .publish_codex_authentication(&self.resources, snapshot)
+            },
+        )?;
+        self.operation_record
+            .set_authentication_source_version(&source_version);
+        persist_docker_operation_state(
+            &self.store,
+            &mut self.state,
+            &self.operation_record,
+            LifecycleState::Ready,
+        )?;
+        Ok(materialization)
+    }
+
     pub(crate) const fn remote_pairing_offered(&self) -> bool {
         self.operation_record.remote_pairing_offered
     }
@@ -1888,7 +1943,7 @@ impl ActiveDockerEnvironment {
         Ok(())
     }
 
-    fn inspect_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
+    pub(crate) fn inspect_codex_runtime(&mut self) -> Result<CodexRuntimeIdentity, CommandError> {
         let intent = Digest::of_json(&json!({
             "kind": "inspect-image-codex",
             "resources": &self.resources,
@@ -2096,6 +2151,49 @@ impl ActiveDockerEnvironment {
         reconciled_generation: Option<u64>,
         before_start: impl FnOnce(&mut Self) -> Result<(), CommandError>,
     ) -> Result<AppServerProcess, CommandError> {
+        let (inspected, known_generation) =
+            self.inspect_app_server_with_generation(runtime_digest.clone(), reconciled_generation)?;
+        let instance_id = Id::new(format!("app-server-{}", self.resources.environment_id))?;
+        let process = reuse_or_start_app_server(
+            self,
+            inspected,
+            known_generation,
+            before_start,
+            |active, generation| {
+                let request = AppServerRequest::new(
+                    active.resources.clone(),
+                    instance_id,
+                    generation,
+                    runtime_digest,
+                )?;
+                let intent = app_server_start_intent(
+                    &active.resources.environment_id,
+                    &request.instance_id,
+                    request.process_generation,
+                    &request.runtime_digest,
+                )?;
+                let response = invoke_foundation(
+                    &mut active.provider,
+                    &mut active.journal,
+                    &format!("start-app-server-generation-{generation}"),
+                    intent,
+                    DockerFoundationRequest::StartAppServer(request),
+                )?;
+                match response.payload {
+                    DockerFoundationResponse::AppServer(process) => Ok(process),
+                    _ => Err(HostControlError::provider_contract_mismatch().into()),
+                }
+            },
+        )?;
+        self.record_app_server_process(&process)?;
+        Ok(process)
+    }
+
+    fn inspect_app_server_with_generation(
+        &mut self,
+        runtime_digest: Digest,
+        reconciled_generation: Option<u64>,
+    ) -> Result<(AppServerProcess, Option<u64>), CommandError> {
         let instance_id = Id::new(format!("app-server-{}", self.resources.environment_id))?;
         if reconciled_generation == Some(0) {
             return Err(HostControlError::provider_contract_mismatch().into());
@@ -2139,39 +2237,49 @@ impl ActiveDockerEnvironment {
                 DockerFoundationRequest::InspectAppServer(inspection),
             )
         })?;
-        let process = reuse_or_start_app_server(
-            self,
-            inspected,
-            known_generation,
-            before_start,
-            |active, generation| {
-                let request = AppServerRequest::new(
-                    active.resources.clone(),
-                    instance_id,
-                    generation,
-                    runtime_digest,
-                )?;
-                let intent = app_server_start_intent(
-                    &active.resources.environment_id,
-                    &request.instance_id,
-                    request.process_generation,
-                    &request.runtime_digest,
-                )?;
-                let response = invoke_foundation(
-                    &mut active.provider,
-                    &mut active.journal,
-                    &format!("start-app-server-generation-{generation}"),
-                    intent,
-                    DockerFoundationRequest::StartAppServer(request),
-                )?;
-                match response.payload {
-                    DockerFoundationResponse::AppServer(process) => Ok(process),
-                    _ => Err(HostControlError::provider_contract_mismatch().into()),
-                }
-            },
+        Ok((inspected, known_generation))
+    }
+
+    pub(crate) fn stop_app_server_for_authentication(
+        &mut self,
+        runtime_digest: Digest,
+        reconciled_generation: Option<u64>,
+    ) -> Result<(), CommandError> {
+        let (process, _) =
+            self.inspect_app_server_with_generation(runtime_digest.clone(), reconciled_generation)?;
+        let request = AppServerRequest::new(
+            self.resources.clone(),
+            process.app_server_instance_id.clone(),
+            process.process_generation,
+            runtime_digest,
         )?;
-        self.record_app_server_process(&process)?;
-        Ok(process)
+        let intent = Digest::of_json(&json!({
+            "kind": "refresh-stop-app-server",
+            "environment": self.resources.environment_id,
+            "container": process.primary_container_id,
+            "instance": request.instance_id,
+            "generation": request.process_generation,
+            "runtime": request.runtime_digest,
+        }))?;
+        let response = invoke_foundation(
+            &mut self.provider,
+            &mut self.journal,
+            "refresh-stop-app-server",
+            intent,
+            DockerFoundationRequest::StopAppServer(request),
+        )?;
+        match response.payload {
+            DockerFoundationResponse::AppServer(stopped)
+                if !stopped.running
+                    && stopped.process_generation == process.process_generation
+                    && stopped.app_server_instance_id == process.app_server_instance_id
+                    && stopped.primary_container_id == process.primary_container_id
+                    && stopped.runtime_digest == process.runtime_digest =>
+            {
+                Ok(())
+            }
+            _ => Err(HostControlError::provider_contract_mismatch().into()),
+        }
     }
 
     fn record_app_server_process(
@@ -3115,6 +3223,36 @@ pub(crate) fn load_docker_operation_record(
         return Err(HostControlError::provider_contract_mismatch());
     }
     Ok(record)
+}
+
+/// Reopen an exact ready environment without activating projections, compute,
+/// networking, or runtime updates. The caller holds the environment-set lock.
+pub(crate) fn reopen_ready_environment(
+    store: OperationsStore,
+    state: EnvironmentStateRecord,
+) -> Result<ActiveDockerEnvironment, CommandError> {
+    let record = load_docker_operation_record(&store, &state)?;
+    if state.lifecycle != LifecycleState::Ready || !record.resources.running {
+        return Err(HostControlError::invalid(
+            "authentication refresh requires a ready environment",
+        )
+        .into());
+    }
+    let journal = store.open_or_create_journal(&state.project_id, &state.environment_id)?;
+    Ok(ActiveDockerEnvironment {
+        provider: DockerFoundationProvider::new(record.target.clone()),
+        resources: record.resources.clone(),
+        journal,
+        store,
+        state,
+        codex_auto_update: false,
+        codex_update_checked: true,
+        codex_update_result: None,
+        authentication: None,
+        _network_services: None,
+        _network_admission: None,
+        operation_record: record,
+    })
 }
 
 /// Reopen only the registration context of an already provisioned Fresh launch.
@@ -5154,6 +5292,62 @@ mod tests {
         .unwrap();
         store.write_environment(&state).unwrap();
         (root, store, state, record)
+    }
+
+    // TC-ACC-HOST-CONTROL-001: a queued refresh cannot cross a lifecycle or
+    // accepted-configuration change while waiting for its controller.
+    #[test]
+    fn authentication_refresh_rejects_changed_state_and_configuration() {
+        let (root, store, mut state, mut record) = registered_native_environment_fixture();
+        let configuration = ConfigurationDocument::from_yaml_bytes(
+            br#"
+schema_version: "1"
+project: {name: project-1}
+workspace: {mode: local-only}
+container: {engine: {host: deny}}
+"#,
+        )
+        .unwrap();
+        record.configuration_digest = configuration.configuration_digest().clone();
+        super::persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)
+            .unwrap();
+        let mut active =
+            super::reopen_ready_environment(OperationsStore::open(&root).unwrap(), state.clone())
+                .unwrap();
+        let expected = Digest::of_json(&serde_json::json!(state)).unwrap();
+        assert!(
+            active
+                .authentication_refresh_source(&configuration, Some(&expected))
+                .is_ok()
+        );
+        assert!(
+            active
+                .authentication_refresh_source(
+                    &configuration,
+                    Some(&Digest::of_text("stale-state"))
+                )
+                .is_err()
+        );
+        active.operation_record.configuration_digest = Digest::of_text("changed-configuration");
+        assert!(
+            active
+                .authentication_refresh_source(&configuration, Some(&expected))
+                .is_err()
+        );
+        active.operation_record = record;
+        active.state.lifecycle = LifecycleState::Stopped;
+        assert!(
+            active
+                .authentication_refresh_source(&configuration, None)
+                .is_err()
+        );
+        active.state = state.clone();
+        state.updated_at = "2026-09-09T00:00:00Z".to_owned();
+        store.write_environment(&state).unwrap();
+        assert!(active.lock_unchanged_environment().is_err());
+        drop(active);
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     // TC-CON-HOST-CONTROL-002 / FR-HOST-CONTROL-009-RUNTIME-CONTROLLER.

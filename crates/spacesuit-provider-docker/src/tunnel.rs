@@ -150,6 +150,9 @@ pub struct RemoteTunnel {
     shutdown: Arc<AtomicBool>,
     failure: Arc<Mutex<Option<CodexError>>>,
     worker: Option<JoinHandle<()>>,
+    provider: Arc<Mutex<DockerFoundationProvider>>,
+    resources: Arc<DockerResourceSet>,
+    process: Arc<Mutex<AppServerProcess>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -197,14 +200,20 @@ impl RemoteTunnel {
         let worker_shutdown = Arc::clone(&shutdown);
         let worker_failure = Arc::clone(&failure);
         let worker_host_workspace = host_workspace.clone();
+        let provider = Arc::new(Mutex::new(provider));
+        let resources = Arc::new(resources);
+        let process = Arc::new(Mutex::new(process));
+        let worker_provider = Arc::clone(&provider);
+        let worker_resources = Arc::clone(&resources);
+        let worker_process = Arc::clone(&process);
         let worker = thread::Builder::new()
             .name("spacesuit-codex-remote".to_owned())
             .spawn(move || {
                 if let Err(error) = accept_loop(
                     listener,
-                    provider,
-                    resources,
-                    process,
+                    worker_provider,
+                    worker_resources,
+                    worker_process,
                     worker_host_workspace,
                     worker_token,
                     worker_shutdown,
@@ -221,6 +230,9 @@ impl RemoteTunnel {
             shutdown,
             failure,
             worker: Some(worker),
+            provider,
+            resources,
+            process,
         })
     }
 
@@ -241,6 +253,24 @@ impl RemoteTunnel {
         }
     }
 
+    /// Keep the listener, client token, and admission owner while replacing
+    /// the exact app-server used by subsequent authenticated connections.
+    pub fn retarget(&self, successor: AppServerProcess) -> Result<(), CodexError> {
+        self.check_health()?;
+        let mut current = self
+            .process
+            .lock()
+            .map_err(|_| transport_error("the Remote target is unavailable"))?;
+        require_process_successor(&current, &successor)?;
+        self.provider
+            .lock()
+            .map_err(|_| transport_error("the Remote provider is unavailable"))?
+            .validate_app_server_proxy_target(&self.resources, &successor)
+            .map_err(|_| transport_error("the successor Remote target is not verified"))?;
+        *current = successor;
+        Ok(())
+    }
+
     pub fn run_native_client(
         &self,
         native_client: &Path,
@@ -257,6 +287,23 @@ impl RemoteTunnel {
         self.check_health()?;
         Ok(exit)
     }
+}
+
+fn require_process_successor(
+    current: &AppServerProcess,
+    successor: &AppServerProcess,
+) -> Result<(), CodexError> {
+    if !successor.running
+        || successor.process_generation <= current.process_generation
+        || successor.primary_container_id != current.primary_container_id
+        || successor.app_server_instance_id != current.app_server_instance_id
+        || successor.runtime_digest != current.runtime_digest
+    {
+        return Err(transport_error(
+            "the Remote target is not the same environment's later app-server process",
+        ));
+    }
+    Ok(())
 }
 
 /// Run the official native Codex client against an already-owned host-loopback
@@ -354,16 +401,13 @@ impl Drop for RemoteTunnel {
 #[allow(clippy::result_large_err)] // Required by tungstenite's server callback signature.
 fn accept_loop(
     listener: TcpListener,
-    provider: DockerFoundationProvider,
-    resources: DockerResourceSet,
-    process: AppServerProcess,
+    provider: Arc<Mutex<DockerFoundationProvider>>,
+    resources: Arc<DockerResourceSet>,
+    process: Arc<Mutex<AppServerProcess>>,
     host_workspace: PathBuf,
     token: Arc<SecretToken>,
     shutdown: Arc<AtomicBool>,
 ) -> Result<(), CodexError> {
-    let provider = Arc::new(Mutex::new(provider));
-    let resources = Arc::new(resources);
-    let process = Arc::new(process);
     let host_workspace = Arc::new(host_workspace);
     serve_accepted_connections(listener, Arc::clone(&shutdown), move |stream| {
         let provider = Arc::clone(&provider);
@@ -402,6 +446,10 @@ fn accept_loop(
                     .get_mut()
                     .set_read_timeout(Some(Duration::from_millis(20)))
                     .map_err(|_| ConnectionWorkerFailure::Local)?;
+                let attached_process = process
+                    .lock()
+                    .map_err(|_| ConnectionWorkerFailure::Local)?
+                    .clone();
                 let connection = provider
                     .lock()
                     .map_err(|_| {
@@ -409,14 +457,14 @@ fn accept_loop(
                             "app-server proxy provider is unavailable",
                         ))
                     })?
-                    .reopen_app_server_proxy(&resources, &process)
+                    .reopen_app_server_proxy(&resources, &attached_process)
                     .map_err(|_| ConnectionWorkerFailure::Local)?;
-                bridge(
-                    websocket,
-                    connection,
-                    &worker_workspace,
-                    worker_shutdown.as_ref(),
-                )
+                bridge(websocket, connection, &worker_workspace, || {
+                    worker_shutdown.load(Ordering::Acquire)
+                        || process.lock().map_or(true, |current| {
+                            current.process_generation != attached_process.process_generation
+                        })
+                })
                 .map_err(|_| ConnectionWorkerFailure::Local)
             })
             .map_err(|_| transport_error("Remote tunnel client worker could not start"))?;
@@ -502,7 +550,7 @@ fn bridge(
     mut websocket: tungstenite::WebSocket<TcpStream>,
     mut connection: DockerProxyConnection,
     host_workspace: &Path,
-    shutdown: &AtomicBool,
+    should_close: impl Fn() -> bool,
 ) -> Result<(), CodexError> {
     let stdin = connection
         .take_stdin()
@@ -530,7 +578,8 @@ fn bridge(
     let outcome = inner.and_then(|mut inner| {
         inner.get_mut().set_nonblocking();
         loop {
-            if shutdown.load(Ordering::Acquire) {
+            if should_close() {
+                let _ = websocket.close(None);
                 break;
             }
             match forward_server_frames(&mut websocket, &mut inner, &mut metadata_normalizer)? {
@@ -1463,6 +1512,54 @@ mod tests {
         time::Duration,
     };
     use tungstenite::{Error as WebSocketError, error::ProtocolError};
+
+    // TC-ACC-HOST-CONTROL-001: refreshing authentication cannot retarget an
+    // existing native listener to a crossed environment, runtime, or generation.
+    #[test]
+    fn remote_retarget_requires_the_same_owned_process_successor() {
+        use spacesuit_core::{configuration::Digest, host_control::Id};
+        let current = super::AppServerProcess {
+            primary_container_id: Id::new("container-1").unwrap(),
+            app_server_instance_id: Id::new("app-server-environment-1").unwrap(),
+            process_generation: 3,
+            socket_path: "/tmp/app-server-3.sock".to_owned(),
+            pid: Some(100),
+            running: true,
+            runtime_digest: Digest::of_text("runtime"),
+        };
+        let next = super::AppServerProcess {
+            process_generation: 4,
+            socket_path: "/tmp/app-server-4.sock".to_owned(),
+            pid: Some(200),
+            ..current.clone()
+        };
+        assert!(super::require_process_successor(&current, &next).is_ok());
+        for invalid in [
+            current.clone(),
+            super::AppServerProcess {
+                process_generation: 2,
+                ..next.clone()
+            },
+            super::AppServerProcess {
+                running: false,
+                ..next.clone()
+            },
+            super::AppServerProcess {
+                primary_container_id: Id::new("container-2").unwrap(),
+                ..next.clone()
+            },
+            super::AppServerProcess {
+                app_server_instance_id: Id::new("app-server-environment-2").unwrap(),
+                ..next.clone()
+            },
+            super::AppServerProcess {
+                runtime_digest: Digest::of_text("different-runtime"),
+                ..next.clone()
+            },
+        ] {
+            assert!(super::require_process_successor(&current, &invalid).is_err());
+        }
+    }
 
     fn windows_linux_normalizer() -> PathMetadataNormalizer {
         let mut normalizer = PathMetadataNormalizer::new(Path::new(r"C:\project"));

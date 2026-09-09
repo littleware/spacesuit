@@ -14,11 +14,12 @@ use spacesuit_core::{
 pub(crate) use controller::existing as existing_network_controller;
 pub(crate) use controller::{NetworkControllerCommand, ensure as ensure_network_controller};
 pub use init::InitCommand;
-pub use launch::{LaunchCommand, LaunchOutputFormat};
 pub(crate) use launch::{
-    LaunchedProject, PreparedProject, RadioLaunchStatus, activate_prepared_project,
-    activate_prepared_project_locked, prepare_project, resolve_project_root,
+    CodexClientConnections, LaunchedProject, PreparedProject, RadioLaunchStatus, activate_clients,
+    activate_prepared_project, activate_prepared_project_locked, prepare_project,
+    resolve_project_root,
 };
+pub use launch::{LaunchCommand, LaunchOutputFormat};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Args)]
 pub(crate) struct ProjectOverrideArguments {
