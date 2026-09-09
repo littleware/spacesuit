@@ -5739,11 +5739,17 @@ impl DockerFoundationProvider {
             Err(rejected) => return Ok(rejected),
         };
         let socket_path = app_server_socket(&request);
-        let processes = self.observe_codex_processes(&resources)?;
+        let (processes, proxies) = self.observe_codex_process_inventory(&resources)?;
         match processes.as_slice() {
             [] => {}
             [process] if process.socket_path == socket_path => {
                 let expected = process.clone();
+                // A stdio proxy may keep waiting for client input after the
+                // listener exits. Close only proxies whose executable and
+                // current socket peer are verified against this exact listener.
+                for proxy_pid in proxies {
+                    self.stop_verified_app_server_proxy(&resources, proxy_pid, &expected)?;
+                }
                 let _signal = self.container_exec(
                     &resources,
                     resources.runtime_user.as_str(),
@@ -5794,7 +5800,8 @@ impl DockerFoundationProvider {
             resources.runtime_user.as_str(),
             ["rm", "--force", socket_path.as_str()],
             true,
-        )?;
+        )
+        .map_err(|_| uncertain())?;
         Handled::success(DockerFoundationResponse::AppServer(AppServerProcess {
             app_server_instance_id: request.instance_id,
             process_generation: request.process_generation,
@@ -5813,7 +5820,17 @@ impl DockerFoundationProvider {
     ) -> Result<Vec<ObservedAppServer>, ProviderFailure> {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let observed = self.observe_codex_processes(resources)?;
+            let observed = match self.observe_codex_processes(resources) {
+                Ok(observed) => observed,
+                // The listener may exit before a verified client proxy has
+                // disconnected. Retry observation without accepting an
+                // unverified process inventory or signaling another process.
+                Err(_) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                Err(_) => return Err(uncertain()),
+            };
             if !matches!(observed.as_slice(), [remaining] if remaining == expected)
                 || Instant::now() >= deadline
             {
@@ -5990,6 +6007,14 @@ impl DockerFoundationProvider {
         &mut self,
         resources: &DockerResourceSet,
     ) -> Result<Vec<ObservedAppServer>, ProviderFailure> {
+        self.observe_codex_process_inventory(resources)
+            .map(|(listeners, _)| listeners)
+    }
+
+    fn observe_codex_process_inventory(
+        &mut self,
+        resources: &DockerResourceSet,
+    ) -> Result<(Vec<ObservedAppServer>, Vec<u32>), ProviderFailure> {
         let outcome = self.container_exec(
             resources,
             resources.runtime_user.as_str(),
@@ -5998,13 +6023,33 @@ impl DockerFoundationProvider {
         )?;
         let (listeners, proxies) =
             parse_app_servers(&outcome.stdout).map_err(|()| provider_contract())?;
-        for proxy_pid in proxies {
+        for &proxy_pid in &proxies {
             let [listener] = listeners.as_slice() else {
                 return Err(provider_contract());
             };
             self.verify_app_server_proxy(resources, proxy_pid, listener)?;
         }
-        Ok(listeners)
+        Ok((listeners, proxies))
+    }
+
+    fn stop_verified_app_server_proxy(
+        &mut self,
+        resources: &DockerResourceSet,
+        proxy_pid: u32,
+        listener: &ObservedAppServer,
+    ) -> Result<(), ProviderFailure> {
+        // Repeat the executable, UID, lifetime, argv, and peer checks at the
+        // mutation boundary; a process-list name is never signal authority.
+        self.verify_app_server_proxy(resources, proxy_pid, listener)
+            .map_err(|_| uncertain())?;
+        self.container_exec(
+            resources,
+            resources.runtime_user.as_str(),
+            ["kill", "-TERM", proxy_pid.to_string().as_str()],
+            true,
+        )
+        .map(|_| ())
+        .map_err(|_| uncertain())
     }
 
     fn verify_app_server_proxy(
@@ -8083,8 +8128,17 @@ impl DockerFoundationProvider {
         &mut self,
         expected: &ExpectedWorkspace,
     ) -> Result<(), ProviderFailure> {
-        if expected.dev_container_attach.is_some() {
-            return self.create_primary_container_with_compose(expected);
+        if let Some(identity) = &expected.dev_container_attach {
+            if !expected.strong_network_control() {
+                return self.create_primary_container_with_compose(expected);
+            }
+            // Compose create leaves StdinOnce=false. Restricted admission
+            // requires Docker to close stdin when its controller disconnects.
+            // Keep the project image and editor selection, and use the existing
+            // provider-owned creation path to express that runtime guarantee.
+            let directory = PathBuf::from(identity.local_folder()).join(".devcontainer");
+            require_regular_host_file(&directory.join(DEVCONTAINER_COMPOSE_FILE))?;
+            publish_compose_environment(&directory.join(DEVCONTAINER_COMPOSE_ENV_FILE), expected)?;
         }
         self.create_primary_container_direct(expected)
     }
@@ -8146,6 +8200,8 @@ impl DockerFoundationProvider {
         let mut arguments = strings([
             "container",
             "create",
+            "--pull",
+            "never",
             "--name",
             expected.container_name.as_str(),
         ]);
@@ -8155,6 +8211,8 @@ impl DockerFoundationProvider {
                 "--network",
                 network.name.as_str(),
                 "--interactive",
+                "--attach",
+                "stdin",
                 "--restart",
                 "no",
                 "--cap-drop",
@@ -8257,10 +8315,16 @@ impl DockerFoundationProvider {
                     "{DEVCONTAINER_CONFIG_FILE_LABEL}={}",
                     identity.config_file()
                 ),
+                "--label",
+                &format!("com.docker.compose.project={}", expected.container_name),
+                "--label",
+                "com.docker.compose.service=spacesuit",
             ]));
         }
         arguments.push(expected.image.as_str().to_owned());
-        if !expected.strong_network_control() {
+        if expected.strong_network_control() {
+            arguments.push(ADMISSION_SUPERVISOR_PATH.to_owned());
+        } else {
             arguments.extend(strings(["sleep", "infinity"]));
         }
         if expected.projection_environment.is_empty() {
@@ -14366,6 +14430,82 @@ mod tests {
         assert!(!recorded_dev_container_attach_matches(&labels));
     }
 
+    // TC-ACC-HOST-CONTROL-001 / TC-ACC-NETWORK-CONTROL-001: restricted
+    // creation must preserve controller-disconnect shutdown and editor reuse.
+    #[test]
+    fn restricted_creation_keeps_stdin_shutdown_and_project_discovery() {
+        let plan: WorkspacePlan = serde_json::from_value(json!({
+            "workspaceId": "workspace-1",
+            "runtimePath": "/workspace",
+            "creation": {"mode": "local-only", "initialBranch": "main"},
+            "durability": "durable",
+            "pushPolicy": "disabled-until-user-configures"
+        }))
+        .unwrap();
+        #[cfg(target_os = "windows")]
+        let project_root = std::path::Path::new(r"D:\Projects\Project One");
+        #[cfg(not(target_os = "windows"))]
+        let project_root = std::path::Path::new("/Users/developer/Project One");
+        let identity = DevContainerAttachIdentity::for_project_root(project_root).unwrap();
+        let request = ensure_request(PreparedWorkspace::Local(plan.clone()))
+            .with_dev_container_attach(identity.clone());
+        let mut expected = ExpectedWorkspace::new(
+            &target(),
+            &metadata(),
+            &request,
+            Id::new(plan.workspace_id()).unwrap(),
+            super::digest_json(&plan).unwrap(),
+        )
+        .unwrap();
+        expected.network.as_mut().unwrap().restricted = Some(super::ExpectedRestrictedNetwork {
+            policy_digest: Digest::of_text("restricted-policy"),
+            supervisor_identity_digest: expected.image.admission_supervisor_identity(),
+            publications: Vec::new(),
+        });
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(RecordingRunner(Arc::clone(&calls))),
+        );
+        assert!(provider.create_primary_container_direct(&expected).is_err());
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        let create = &calls[0];
+        for pair in [
+            ["container", "create"],
+            ["--pull", "never"],
+            ["--attach", "stdin"],
+            ["--restart", "no"],
+            ["--cap-drop", "ALL"],
+            ["--security-opt", "no-new-privileges"],
+            ["--user", "0"],
+        ] {
+            assert!(create.windows(2).any(|observed| observed == pair));
+        }
+        assert!(create.iter().any(|argument| argument == "--interactive"));
+        assert_eq!(create.last().unwrap(), super::ADMISSION_SUPERVISOR_PATH);
+        for label in [
+            format!("com.docker.compose.project={}", expected.container_name),
+            "com.docker.compose.service=spacesuit".to_owned(),
+            format!(
+                "{}={}",
+                super::DEVCONTAINER_LOCAL_FOLDER_LABEL,
+                identity.local_folder()
+            ),
+            format!(
+                "{}={}",
+                super::DEVCONTAINER_CONFIG_FILE_LABEL,
+                identity.config_file()
+            ),
+        ] {
+            assert!(
+                create
+                    .windows(2)
+                    .any(|pair| pair == ["--label", label.as_str()])
+            );
+        }
+    }
+
     fn metadata() -> RequestMetadata {
         RequestMetadata {
             operation_id: Id::new("operation-1").unwrap(),
@@ -17619,6 +17759,152 @@ mod tests {
             DockerFoundationProvider::with_runner(target(), Box::new(ReadinessFailureRunner(None)));
         let failure = provider.observe_codex_processes(&resources).unwrap_err();
         assert!(!failure.may_have_mutated);
+    }
+
+    // TC-ACC-HOST-CONTROL-001: stop may outlive its listener while attached
+    // official proxies disconnect; only a verified inventory allows refresh.
+    #[test]
+    fn app_server_shutdown_waits_for_verified_proxy_disconnection() {
+        struct ShutdownRunner(std::collections::VecDeque<Option<Vec<u8>>>);
+
+        impl CommandRunner for ShutdownRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                assert!(arguments.iter().any(|argument| argument == "pid,args"));
+                self.0.pop_front().flatten().map_or(Err(()), |stdout| {
+                    Ok(CommandOutput {
+                        exit_code: Some(0),
+                        stdout,
+                        stderr: Vec::new(),
+                    })
+                })
+            }
+        }
+
+        let (resources, ..) = recorded_resources();
+        let expected = ObservedAppServer {
+            pid: 41,
+            socket_path: "/tmp/spacesuit-app-server/current-1.sock".to_owned(),
+        };
+        let crossed = ObservedAppServer {
+            pid: 61,
+            socket_path: "/tmp/spacesuit-app-server/other-2.sock".to_owned(),
+        };
+        for (last_observation, expected_result) in [
+            (Vec::new(), Vec::new()),
+            (
+                format!(
+                    "{} {} app-server --listen unix://{}\n",
+                    crossed.pid,
+                    super::CODEX_INSTALL_PATH,
+                    crossed.socket_path
+                )
+                .into_bytes(),
+                vec![crossed],
+            ),
+        ] {
+            let runner = ShutdownRunner(
+                [
+                    Some(b"52 codex app-server proxy\n".to_vec()),
+                    None,
+                    Some(last_observation),
+                ]
+                .into(),
+            );
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            assert_eq!(
+                provider
+                    .wait_for_app_server_exit(&resources, &expected)
+                    .unwrap(),
+                expected_result
+            );
+        }
+
+        let mut provider = DockerFoundationProvider::with_runner(
+            target(),
+            Box::new(ShutdownRunner(Default::default())),
+        );
+        let failure = provider
+            .wait_for_app_server_exit(&resources, &expected)
+            .unwrap_err();
+        assert!(failure.may_have_mutated);
+        assert!(!failure.retryable);
+    }
+
+    // TC-ACC-HOST-CONTROL-001: a proxy may be signaled only after current
+    // executable/lifetime checks and exact listener-peer proof succeed.
+    #[test]
+    fn app_server_proxy_stop_requires_current_exact_peer_proof() {
+        struct ProxyStopRunner {
+            metadata: Option<Vec<u8>>,
+            signal_succeeds: bool,
+            signals: Arc<Mutex<Vec<Vec<String>>>>,
+        }
+        impl CommandRunner for ProxyStopRunner {
+            fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
+                let stdout = if arguments
+                    .iter()
+                    .any(|argument| argument == super::APP_SERVER_PROXY_OBSERVATION_SCRIPT)
+                {
+                    self.metadata.take().ok_or(())?
+                } else {
+                    assert!(arguments.ends_with(&[
+                        "kill".to_owned(),
+                        "-TERM".to_owned(),
+                        "52".to_owned()
+                    ]));
+                    self.signals.lock().unwrap().push(arguments.to_vec());
+                    if !self.signal_succeeds {
+                        return Err(());
+                    }
+                    Vec::new()
+                };
+                Ok(CommandOutput {
+                    exit_code: Some(0),
+                    stdout,
+                    stderr: Vec::new(),
+                })
+            }
+        }
+
+        let (resources, ..) = recorded_resources();
+        let listener = ObservedAppServer {
+            pid: 41,
+            socket_path: "/tmp/spacesuit-app-server/abc-1.sock".to_owned(),
+        };
+        let peers = concat!(
+            "u_str ESTAB 0 0 * 200 * 300 users:((\"codex\",pid=52,fd=10))\n",
+            "u_str ESTAB 0 0 /tmp/spacesuit-app-server/abc-1.sock 300 * 200 users:((\"codex\",pid=41,fd=30))\n",
+        );
+        for (metadata, signal_succeeds, permitted) in [
+            (Some(peers.as_bytes().to_vec()), true, true),
+            (Some(peers.as_bytes().to_vec()), false, true),
+            (None, true, false),
+            (Some(Vec::new()), true, false),
+            (
+                Some(peers.replace("pid=41", "pid=61").into_bytes()),
+                true,
+                false,
+            ),
+            (
+                Some(peers.replace("abc-1.sock", "other-2.sock").into_bytes()),
+                true,
+                false,
+            ),
+        ] {
+            let signals = Arc::new(Mutex::new(Vec::new()));
+            let runner = ProxyStopRunner {
+                metadata,
+                signal_succeeds,
+                signals: signals.clone(),
+            };
+            let mut provider = DockerFoundationProvider::with_runner(target(), Box::new(runner));
+            let result = provider.stop_verified_app_server_proxy(&resources, 52, &listener);
+            assert_eq!(signals.lock().unwrap().len(), usize::from(permitted));
+            assert_eq!(result.is_ok(), permitted && signal_succeeds);
+            if let Err(failure) = result {
+                assert!(failure.may_have_mutated);
+            }
+        }
     }
 
     #[test]

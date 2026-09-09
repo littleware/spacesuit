@@ -13,7 +13,8 @@ use spacesuit_core::{
     },
     operations::{EnvironmentStateRecord, LifecycleState, OperationsStore},
     projections::{
-        AuthenticationCapture, AuthenticationWarning, ProjectionFile, capture_authentication,
+        AuthenticationCapture, AuthenticationMaterialization, AuthenticationSnapshot,
+        AuthenticationWarning, ProjectionFile, SourceVersion, capture_authentication,
         compile_recorded_projection_manifest, configured_authentication_intent,
         inspect_authentication_source, prepare_generated_projection_files,
     },
@@ -22,7 +23,9 @@ use spacesuit_core::{
 use spacesuit_provider_docker::{DockerFoundationProvider, DockerFoundationRequest};
 
 use crate::commands::{
-    CommandError, radio,
+    CommandError,
+    foundation::{self, CodexClientConnections, PreparedProject},
+    radio,
     runtime::{
         DockerOperationRecord, invoke_foundation, load_docker_operation_record,
         persist_docker_operation_state, provider_failure, workspace_response,
@@ -404,7 +407,7 @@ pub struct AuthCommand {
 enum AuthAction {
     /// Inspect configured source availability without reading its bytes.
     Status(AuthStatusCommand),
-    /// Atomically refresh the selected environment's configured auth projection.
+    /// Refresh configured authentication and restart the selected Codex app-server.
     Refresh(AuthRefreshCommand),
 }
 
@@ -532,29 +535,16 @@ struct AuthRefreshCommand {
 
 impl AuthRefreshCommand {
     fn run(self) -> Result<(), CommandError> {
-        let (store, mut state) = selected_environment(&self.selection)?;
-        let (_environment_set, current) = lock_unchanged_environment(&store, &state)?;
-        state = current;
+        let (store, state) = selected_environment(&self.selection)?;
+        let (environment_set, state) = lock_unchanged_environment(&store, &state)?;
         require_ready(&state)?;
-        let mut record = load_docker_operation_record(&store, &state)?;
+        let record = load_docker_operation_record(&store, &state)?;
         let configuration = selected_configuration(&self.selection.config, &state, &record)?;
-        let intent =
-            configured_authentication_intent(&configuration, record.plan_fingerprint().clone())?
-                .ok_or_else(|| {
-                    HostControlError::invalid(
-                        "the accepted configuration has no authentication projection",
-                    )
-                })?;
-        let intent_digest = Digest::of_json(&json!({
-            "kind": "refresh-authentication",
-            "projectId": state.project_id,
-            "environmentId": state.environment_id,
-            "planFingerprint": record.plan_fingerprint(),
-            "projectionId": intent.projection_id(),
-            "targetClaimIdDigest": intent.target_claim_id_digest(),
-        }))?;
-        let prior = record.authentication_source_version()?;
-        match capture_authentication(intent, prior) {
+        let snapshot = match capture_refresh_authentication(
+            &configuration,
+            record.plan_fingerprint().clone(),
+            record.authentication_source_version()?,
+        )? {
             AuthenticationCapture::Unavailable(decision) => {
                 match self.format {
                     OperationFormat::Json => print_json(&json!({
@@ -563,40 +553,121 @@ impl AuthRefreshCommand {
                         "environmentId": state.environment_id,
                         "decision": decision,
                     })),
-                    OperationFormat::Human => {
-                        println!("authentication source unavailable; no target was changed")
-                    }
+                    OperationFormat::Human => println!(
+                        "authentication source unavailable; no target or running Codex process was changed"
+                    ),
                 }
-                Ok(())
+                return Ok(());
             }
-            AuthenticationCapture::Available(snapshot) => {
-                let source_version = snapshot.source_version().clone();
-                let mut provider = DockerFoundationProvider::new(record.target().clone());
-                let mut journal =
-                    store.open_or_create_journal(&state.project_id, &state.environment_id)?;
-                let materialization = journaled_provider_mutation(
-                    &mut journal,
-                    "refresh-authentication",
-                    intent_digest,
-                    || provider.publish_codex_authentication(record.resources(), snapshot),
-                )?;
-                record.set_authentication_source_version(&source_version);
-                persist_docker_operation_state(&store, &mut state, &record, LifecycleState::Ready)?;
-                match self.format {
-                    OperationFormat::Json => print_json(&json!({
-                        "schema": "spacesuit.auth-refresh/v1",
-                        "projectId": state.project_id,
-                        "environmentId": state.environment_id,
-                        "materialization": materialization,
-                    })),
-                    OperationFormat::Human => {
-                        println!("authentication projection refreshed atomically")
-                    }
-                }
-                Ok(())
-            }
+            AuthenticationCapture::Available(snapshot) => snapshot,
+        };
+        let report = if configuration.network_control_enabled() {
+            let config_path = self.selection.config.canonicalize().map_err(|_| {
+                HostControlError::invalid("the selected configuration is unavailable")
+            })?;
+            let project_root = config_path.parent().filter(|directory| directory.file_name().is_some_and(|name| name == ".devcontainer"))
+                .and_then(std::path::Path::parent)
+                .ok_or_else(|| HostControlError::invalid("restricted-network authentication refresh requires the initialized project configuration"))?;
+            let prepared = PreparedProject {
+                canonical_root: project_root.to_path_buf(),
+                configuration,
+                fresh: None,
+            };
+            let controller = foundation::existing_network_controller(
+                &prepared,
+                record.environment_instance_id(),
+            )?;
+            let state_digest = Digest::of_json(&json!(state))?;
+            let source_version = snapshot.source_version().as_str().to_owned();
+            drop(snapshot);
+            drop(environment_set);
+            controller.refresh_authentication(state_digest, source_version)?
+        } else {
+            let mut active = crate::commands::runtime::reopen_ready_environment(store, state)?;
+            active.authentication_refresh_source(&configuration, None)?;
+            let (materialization, clients) =
+                refresh_active_authentication(&mut active, &configuration, snapshot)?;
+            authentication_refresh_report(&active, materialization, &clients)
+        };
+        match self.format {
+            OperationFormat::Json => print_json(&report),
+            OperationFormat::Human => println!(
+                "authentication refreshed and Codex restarted; reconnect any open Codex clients"
+            ),
         }
+        Ok(())
     }
+}
+
+pub(crate) fn capture_refresh_authentication(
+    configuration: &ConfigurationDocument,
+    plan: Digest,
+    prior: Option<SourceVersion>,
+) -> Result<AuthenticationCapture, CommandError> {
+    let intent = configured_authentication_intent(configuration, plan)?.ok_or_else(|| {
+        HostControlError::invalid("the accepted configuration has no authentication projection")
+    })?;
+    Ok(capture_authentication(intent, prior))
+}
+
+// Implements TC-ACC-HOST-CONTROL-001: never publish while the old process can
+// overwrite the snapshot, and never treat publication as successful activation.
+fn replace_cached_authentication<C, M, R>(
+    context: &mut C,
+    stop: impl FnOnce(&mut C) -> Result<(), CommandError>,
+    publish: impl FnOnce(&mut C) -> Result<M, CommandError>,
+    reconnect: impl FnOnce(&mut C) -> Result<R, CommandError>,
+) -> Result<(M, R), CommandError> {
+    stop(context)?;
+    let materialization = publish(context)?;
+    let ready = reconnect(context)?;
+    Ok((materialization, ready))
+}
+
+pub(crate) fn refresh_active_authentication(
+    active: &mut crate::commands::runtime::ActiveDockerEnvironment,
+    configuration: &ConfigurationDocument,
+    snapshot: AuthenticationSnapshot,
+) -> Result<(AuthenticationMaterialization, CodexClientConnections), CommandError> {
+    let runtime = active.inspect_codex_runtime()?;
+    let radio_configuration = configuration.radio_enabled().then_some(configuration);
+    replace_cached_authentication(
+        active,
+        |active| {
+            let reconciled = if radio_configuration.is_some() {
+                let reconciled =
+                    radio::reconcile_remote_lifecycle(configuration.project_id(), active)?;
+                reconciled.prepare_local_app_server_start(active)?;
+                reconciled.app_server_process_generation
+            } else {
+                None
+            };
+            active.stop_app_server_for_authentication(runtime.runtime_digest.clone(), reconciled)
+        },
+        |active| active.publish_refreshed_authentication(snapshot),
+        |active| {
+            let clients = foundation::activate_clients(active, radio_configuration, &runtime)?;
+            clients.require_ready()?;
+            Ok(clients)
+        },
+    )
+}
+
+pub(crate) fn authentication_refresh_report(
+    active: &crate::commands::runtime::ActiveDockerEnvironment,
+    materialization: AuthenticationMaterialization,
+    clients: &CodexClientConnections,
+) -> serde_json::Value {
+    json!({
+        "schema": "spacesuit.auth-refresh/v1",
+        "projectId": active.resources.owner_id,
+        "environmentId": active.resources.environment_id,
+        "materialization": materialization,
+        "codexRestarted": true,
+        "appServerGeneration": clients.process.process_generation,
+        "radio": clients.radio,
+        "remoteLifecycle": clients.remote_lifecycle,
+    })
 }
 
 fn selected_environment(
@@ -653,7 +724,7 @@ fn projection_publish_intent(
     .map_err(Into::into)
 }
 
-fn journaled_provider_mutation<T: Serialize>(
+pub(crate) fn journaled_provider_mutation<T: Serialize>(
     journal: &mut Journal,
     kind: &str,
     intent_digest: Digest,
@@ -735,6 +806,78 @@ mod tests {
     use clap::Parser;
 
     use crate::commands::Cli;
+
+    // TC-ACC-HOST-CONTROL-001: a cached login changes only after stop,
+    // publication and successful client reconnection; every failure stops work.
+    #[test]
+    fn authentication_activation_requires_the_complete_sequence() {
+        struct CachedLogin {
+            file: &'static str,
+            running: Option<&'static str>,
+            calls: Vec<&'static str>,
+        }
+        for failure in [Some("stop"), Some("publish"), Some("reconnect"), None] {
+            let mut login = CachedLogin {
+                file: "account-a",
+                running: Some("account-a"),
+                calls: Vec::new(),
+            };
+            let result = super::replace_cached_authentication(
+                &mut login,
+                |login| {
+                    login.calls.push("stop");
+                    if failure == Some("stop") {
+                        return Err(super::HostControlError::backend_failure(false).into());
+                    }
+                    login.running = None;
+                    Ok(())
+                },
+                |login| {
+                    assert!(
+                        login.running.is_none(),
+                        "the old process could overwrite the new snapshot"
+                    );
+                    login.calls.push("publish");
+                    if failure == Some("publish") {
+                        return Err(super::HostControlError::backend_failure(true).into());
+                    }
+                    login.file = "account-b";
+                    Ok("publication receipt")
+                },
+                |login| {
+                    login.calls.push("reconnect");
+                    if failure == Some("reconnect") {
+                        return Err(super::HostControlError::backend_failure(true).into());
+                    }
+                    login.running = Some(login.file);
+                    Ok("clients ready")
+                },
+            );
+            assert_eq!(result.is_ok(), failure.is_none());
+            match failure {
+                Some("stop") => {
+                    assert_eq!(login.calls, ["stop"]);
+                    assert_eq!(login.running, Some("account-a"));
+                    assert_eq!(login.file, "account-a");
+                }
+                Some("publish") => {
+                    assert_eq!(login.calls, ["stop", "publish"]);
+                    assert_eq!(login.running, None);
+                    assert_eq!(login.file, "account-a");
+                }
+                Some("reconnect") => {
+                    assert_eq!(login.calls, ["stop", "publish", "reconnect"]);
+                    assert_eq!(login.running, None);
+                    assert_eq!(login.file, "account-b");
+                }
+                None => {
+                    assert_eq!(login.calls, ["stop", "publish", "reconnect"]);
+                    assert_eq!(login.running, Some("account-b"));
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
 
     #[test]
     fn ordinary_project_operations_are_registered_without_token_arguments() {

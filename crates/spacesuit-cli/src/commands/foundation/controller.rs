@@ -14,7 +14,7 @@ use clap::Args;
 use getrandom::getrandom;
 use serde::{Deserialize, Serialize};
 use spacesuit_core::{
-    configuration::{Digest, ProjectConfigurationOverrides},
+    configuration::{ConfigurationDocument, Digest, ProjectConfigurationOverrides},
     environment::EnvironmentInstanceId,
     host_control::HostControlError,
 };
@@ -23,7 +23,7 @@ use spacesuit_provider_docker::{
     RemoteTunnel,
 };
 
-use crate::commands::{CommandError, runtime};
+use crate::commands::{CommandError, extensions::operations, runtime};
 
 use super::launch::RemoteLifecycleLaunchStatus;
 use super::{
@@ -31,7 +31,7 @@ use super::{
     activate_prepared_project, desktop_ssh, prepare_project,
 };
 
-const CONTROLLER_CONTRACT_VERSION: &str = "1.2.0";
+const CONTROLLER_CONTRACT_VERSION: &str = "1.3.0";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const MAX_REQUEST_BYTES: usize = 4 * 1024;
 const CONTROLLER_START_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -168,6 +168,22 @@ impl ControllerHandle {
         &self.record.remote_token
     }
 
+    pub(crate) fn refresh_authentication(
+        &self,
+        state_digest: Digest,
+        source_version: String,
+    ) -> Result<serde_json::Value, CommandError> {
+        let response = send_control_response(&self.record, ControlRequest {
+            token: self.record.control_token.clone(),
+            action: ControlAction::RefreshAuthentication { state_digest, source_version },
+        }).map_err(|_| HostControlError::invalid(
+            "authentication refresh did not complete; run spacesuit launch for the selected session and retry",
+        ))?;
+        response
+            .authentication_refresh
+            .ok_or_else(|| HostControlError::provider_contract_mismatch().into())
+    }
+
     pub(crate) fn record_native_client(&self, release: &str) -> Result<(), CommandError> {
         send_control(
             &self.record,
@@ -199,18 +215,31 @@ struct ControlRequest {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 enum ControlAction {
     Health,
     Shutdown,
-    RecordNativeClient { release: String },
+    RecordNativeClient {
+        release: String,
+    },
     RecordRemotePairingOffer,
+    RefreshAuthentication {
+        state_digest: Digest,
+        source_version: String,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ControlResponse {
     ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    authentication_refresh: Option<serde_json::Value>,
 }
 
 struct ControllerPaths {
@@ -228,7 +257,7 @@ pub(crate) fn existing(
         .filter(|record| record_matches(record, prepared, environment_instance))
         .ok_or_else(|| {
             HostControlError::invalid(
-                "the selected strong-network session has no current controller; launch it first",
+                "the selected strong-network session requires a current controller; run spacesuit launch for this session first",
             )
         })?;
     send_control(
@@ -355,6 +384,7 @@ fn run_controller(
         .fresh
         .as_ref()
         .map(|fresh| fresh.claim.operation_id.clone());
+    let configuration = prepared.configuration.clone();
     let mut launched = activate_prepared_project(prepared, environment_instance, rebuild)?;
     let resources = launched.active.resources.clone();
     let network_admission_epoch = launched
@@ -409,6 +439,7 @@ fn run_controller(
         &paths.record,
         &mut launched,
         &tunnel,
+        &configuration,
     );
     remove_owned_record(&paths.record, &record);
     outcome
@@ -420,6 +451,7 @@ fn controller_loop(
     record_path: &Path,
     launched: &mut super::LaunchedProject,
     tunnel: &RemoteTunnel,
+    configuration: &ConfigurationDocument,
 ) -> Result<(), CommandError> {
     let mut next_registration = Instant::now();
     loop {
@@ -443,6 +475,31 @@ fn controller_loop(
                     .map_err(|_| HostControlError::backend_failure(true))?;
                 let request = read_control_request(&mut stream)?;
                 if !constant_time_equal(request.token.as_bytes(), record.control_token.as_bytes()) {
+                    continue;
+                }
+                if let ControlAction::RefreshAuthentication {
+                    state_digest,
+                    source_version,
+                } = &request.action
+                {
+                    let result = refresh_controller_authentication(
+                        record,
+                        record_path,
+                        launched,
+                        tunnel,
+                        configuration,
+                        state_digest,
+                        source_version,
+                    );
+                    // A caller that disconnects during refresh does not own
+                    // the network admission or the other attached clients.
+                    let _ = write_control_result(
+                        &mut stream,
+                        &ControlResponse {
+                            ok: result.is_ok(),
+                            authentication_refresh: result.ok(),
+                        },
+                    );
                     continue;
                 }
                 let shutdown = matches!(request.action, ControlAction::Shutdown);
@@ -470,7 +527,89 @@ fn controller_loop(
     }
 }
 
+fn refresh_controller_authentication(
+    record: &mut ControllerRecord,
+    record_path: &Path,
+    launched: &mut super::LaunchedProject,
+    tunnel: &RemoteTunnel,
+    configuration: &ConfigurationDocument,
+    state_digest: &Digest,
+    source_version: &str,
+) -> Result<serde_json::Value, CommandError> {
+    let _environment_set = launched.active.lock_unchanged_environment()?;
+    let prior = launched
+        .active
+        .authentication_refresh_source(configuration, Some(state_digest))?;
+    let capture = operations::capture_refresh_authentication(
+        configuration,
+        launched.active.plan_fingerprint().clone(),
+        prior,
+    )?;
+    let spacesuit_core::projections::AuthenticationCapture::Available(snapshot) = capture else {
+        return Err(HostControlError::invalid(
+            "the authentication source became unavailable before refresh",
+        )
+        .into());
+    };
+    if snapshot.source_version().as_str() != source_version {
+        return Err(HostControlError::invalid(
+            "the authentication source changed before refresh; retry the selected source",
+        )
+        .into());
+    }
+    launched
+        .active
+        .provider
+        .borrow_network_admission(
+            &launched.active.resources,
+            record.network_admission_epoch.as_ref(),
+        )
+        .map_err(runtime::provider_failure)?;
+    // A partial refresh must not leave a reusable private-controller ready record.
+    record.app_server.running = false;
+    write_record(record_path, record)?;
+    let result = (|| {
+        let (materialization, clients) = operations::refresh_active_authentication(
+            &mut launched.active,
+            configuration,
+            snapshot,
+        )?;
+        tunnel.retarget(clients.process.clone())?;
+        let report =
+            operations::authentication_refresh_report(&launched.active, materialization, &clients);
+        launched.process = clients.process;
+        launched.desktop_ssh = clients.desktop_ssh;
+        launched.radio = clients.radio;
+        launched.remote_lifecycle = clients.remote_lifecycle;
+        record.app_server = launched.process.clone();
+        record.desktop_ssh = launched.desktop_ssh.clone();
+        record.radio = launched.radio.clone();
+        record.remote_lifecycle = launched.remote_lifecycle.clone();
+        write_record(record_path, record)?;
+        Ok(report)
+    })();
+    if result.is_err() {
+        record.app_server.running = false;
+        record.radio = RadioLaunchStatus::unavailable(None);
+        record.remote_lifecycle = RemoteLifecycleLaunchStatus::unavailable(None);
+        let _ = write_record(record_path, record);
+    }
+    result
+}
+
 fn send_control(record: &ControllerRecord, request: ControlRequest) -> Result<(), CommandError> {
+    send_control_response(record, request).map(|_| ())
+}
+
+fn send_control_response(
+    record: &ControllerRecord,
+    request: ControlRequest,
+) -> Result<ControlResponse, CommandError> {
+    let timeout = if matches!(request.action, ControlAction::RefreshAuthentication { .. }) {
+        Duration::from_secs(5 * 60)
+    } else {
+        CONTROL_TIMEOUT
+    };
     let endpoint = record
         .control_endpoint
         .parse::<SocketAddr>()
@@ -480,7 +619,7 @@ fn send_control(record: &ControllerRecord, request: ControlRequest) -> Result<()
     let mut stream = TcpStream::connect_timeout(&endpoint, CONTROL_TIMEOUT)
         .map_err(|_| HostControlError::backend_failure(true))?;
     stream
-        .set_read_timeout(Some(CONTROL_TIMEOUT))
+        .set_read_timeout(Some(timeout))
         .and_then(|()| stream.set_write_timeout(Some(CONTROL_TIMEOUT)))
         .map_err(|_| HostControlError::backend_failure(true))?;
     let bytes = serde_json::to_vec(&request)
@@ -507,7 +646,7 @@ fn send_control(record: &ControllerRecord, request: ControlRequest) -> Result<()
     let response: ControlResponse =
         serde_json::from_slice(&response).map_err(|_| HostControlError::backend_failure(true))?;
     if response.ok {
-        Ok(())
+        Ok(response)
     } else {
         Err(HostControlError::backend_failure(false).into())
     }
@@ -529,8 +668,24 @@ fn read_control_request(stream: &mut TcpStream) -> Result<ControlRequest, Comman
 }
 
 fn write_control_response(stream: &mut TcpStream) -> Result<(), CommandError> {
-    let bytes = serde_json::to_vec(&ControlResponse { ok: true })
-        .expect("the static private controller response always serializes");
+    write_control_result(
+        stream,
+        &ControlResponse {
+            ok: true,
+            authentication_refresh: None,
+        },
+    )
+}
+
+fn write_control_result(
+    stream: &mut TcpStream,
+    response: &ControlResponse,
+) -> Result<(), CommandError> {
+    let bytes = serde_json::to_vec(response)
+        .expect("the typed private controller response always serializes");
+    if bytes.len() > MAX_REQUEST_BYTES {
+        return Err(HostControlError::provider_contract_mismatch().into());
+    }
     stream
         .write_all(&bytes)
         .map_err(|_| HostControlError::backend_failure(true).into())
@@ -801,6 +956,32 @@ fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{constant_time_equal, generate_token};
+
+    // TC-ACC-HOST-CONTROL-001: the private refresh command carries only
+    // selection fences, and cannot become a credential transport.
+    #[test]
+    fn private_authentication_refresh_rejects_credential_fields() {
+        let request = serde_json::json!({
+            "token": "control-token-sentinel",
+            "action": {
+                "kind": "refreshAuthentication",
+                "stateDigest": spacesuit_core::configuration::Digest::of_text("selected-state"),
+                "sourceVersion": "auth-source-0123456789abcdef0123456789abcdef",
+            }
+        });
+        assert!(serde_json::from_value::<super::ControlRequest>(request.clone()).is_ok());
+        for field in ["auth", "credentials", "source_path"] {
+            let mut crossed = request.clone();
+            crossed["action"][field] = serde_json::json!("private-sentinel");
+            assert!(serde_json::from_value::<super::ControlRequest>(crossed).is_err());
+        }
+        let response = serde_json::to_value(super::ControlResponse {
+            ok: false,
+            authentication_refresh: None,
+        })
+        .unwrap();
+        assert_eq!(response, serde_json::json!({"ok": false}));
+    }
 
     #[test]
     fn controller_tokens_are_random_and_url_safe() {

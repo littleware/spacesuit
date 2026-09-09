@@ -2321,3 +2321,7 @@ mod tests {
 mod project;
 
 pub use project::{AuthCommand, ListCommand, StopCommand, SyncCommand};
+pub(crate) use project::{
+    authentication_refresh_report, capture_refresh_authentication, journaled_provider_mutation,
+    refresh_active_authentication,
+};

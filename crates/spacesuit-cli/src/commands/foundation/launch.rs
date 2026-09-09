@@ -134,7 +134,7 @@ impl RadioLaunchStatus {
         }
     }
 
-    fn unavailable(error: Option<&CommandError>) -> Self {
+    pub(crate) fn unavailable(error: Option<&CommandError>) -> Self {
         let error_code = error.and_then(stable_radio_error_code).map(str::to_owned);
         Self {
             state: RadioLaunchState::Unavailable,
@@ -586,7 +586,6 @@ pub(crate) fn activate_prepared_project_locked(
     if let Some(fresh) = &prepared.fresh {
         prepared = fresh.prepare()?;
     }
-    let project = prepared.configuration.project_id().to_owned();
     let radio_configuration = prepared
         .configuration
         .radio_enabled()
@@ -605,8 +604,53 @@ pub(crate) fn activate_prepared_project_locked(
         prepared.fresh,
     )?;
     let runtime = active.activate_codex_runtime()?;
+    let clients = activate_clients(&mut active, radio_configuration.as_ref(), &runtime)?;
+    let mut launched = LaunchedProject {
+        active,
+        runtime,
+        process: clients.process,
+        desktop_ssh: clients.desktop_ssh,
+        radio: clients.radio,
+        remote_lifecycle: clients.remote_lifecycle,
+    };
+    if launched.active.fresh_registration().is_some() {
+        let _ = launched.retry_fresh_registration_locked()?;
+    }
+    Ok(launched)
+}
+
+/// The existing official-client endpoints for one realized app-server.
+pub(crate) struct CodexClientConnections {
+    pub process: AppServerProcess,
+    pub desktop_ssh: desktop_ssh::DesktopSshRegistration,
+    pub radio: RadioLaunchStatus,
+    pub remote_lifecycle: RemoteLifecycleLaunchStatus,
+}
+
+impl CodexClientConnections {
+    pub(crate) fn require_ready(&self) -> Result<(), CommandError> {
+        if !self.process.running
+            || (self.radio != RadioLaunchStatus::ready()
+                && self.radio != RadioLaunchStatus::disabled())
+            || (self.remote_lifecycle != RemoteLifecycleLaunchStatus::ready()
+                && self.remote_lifecycle != RemoteLifecycleLaunchStatus::disabled())
+        {
+            return Err(HostControlError::invalid(
+                "Codex authentication was published but client reconnection is incomplete; run spacesuit launch before retrying",
+            ).into());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn activate_clients(
+    active: &mut runtime::ActiveDockerEnvironment,
+    radio_configuration: Option<&spacesuit_core::configuration::ConfigurationDocument>,
+    runtime: &CodexRuntimeIdentity,
+) -> Result<CodexClientConnections, CommandError> {
+    let project = active.resources.owner_id.as_str().to_owned();
     let remote_reconciliation = if radio_configuration.is_some() {
-        radio::reconcile_remote_lifecycle(&project, &mut active)?
+        radio::reconcile_remote_lifecycle(&project, active)?
     } else {
         radio::RemoteLifecycleReconciliation::default()
     };
@@ -679,7 +723,7 @@ pub(crate) fn activate_prepared_project_locked(
                 &active.resources.environment_id,
                 active.environment_generation(),
                 active.plan_fingerprint(),
-                &runtime,
+                runtime,
                 &process,
                 &ready,
                 active.environment_instance_id().is_default(),
@@ -687,11 +731,11 @@ pub(crate) fn activate_prepared_project_locked(
             let remote_lifecycle = radio::register_remote_lifecycle_profile(
                 &credential,
                 &project,
-                &mut active,
+                active,
                 &process,
                 identity.public_key(),
                 &ready,
-                &runtime,
+                runtime,
             );
             if let Some(retired) = active.superseded_radio_credential_ref().cloned() {
                 radio::retire_superseded_environment_credential(
@@ -712,18 +756,12 @@ pub(crate) fn activate_prepared_project_locked(
             )
         }
     };
-    let mut launched = LaunchedProject {
-        active,
-        runtime,
+    Ok(CodexClientConnections {
         process,
         desktop_ssh,
         radio,
         remote_lifecycle,
-    };
-    if launched.active.fresh_registration().is_some() {
-        let _ = launched.retry_fresh_registration_locked()?;
-    }
-    Ok(launched)
+    })
 }
 
 #[cfg(test)]
