@@ -13,8 +13,8 @@ use crate::configuration::{ConfigurationDocument, Digest};
 use super::{ErrorCategory, HostControlError, HostControlErrorCode, Id, derived_project_id};
 
 pub const INIT_TEMPLATE_ID: &str = "spacesuit-default";
-pub const INIT_TEMPLATE_VERSION: &str = "9";
-pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/9";
+pub const INIT_TEMPLATE_VERSION: &str = "10";
+pub const INIT_TEMPLATE_OPERATION_VALUE: &str = "spacesuit-default/10";
 
 const CONFIGURATION_TEMPLATE: &str = r#"schema_version: "1"
 project:
@@ -61,22 +61,7 @@ const COMPOSE_TEMPLATE: &str = r#"services:
     network_mode: ${SPACESUIT_NETWORK_MODE:-bridge}
     working_dir: /workspace
     user: ${SPACESUIT_CONTAINER_USER:-developer}
-    volumes:
-      - type: volume
-        source: workspace
-        target: /workspace
-      - type: volume
-        source: codex-session
-        target: /home/developer/.codex
     command: ["sleep", "infinity"]
-
-volumes:
-  workspace:
-    external: true
-    name: ${SPACESUIT_WORKSPACE_VOLUME:?run spacesuit launch first}
-  codex-session:
-    external: true
-    name: ${SPACESUIT_CODEX_SESSION_VOLUME:?run spacesuit launch first}
 "#;
 
 const DOCKERFILE_TEMPLATE: &str = r#"# Optional project-image customization. Ordinary launch uses the prebuilt image

@@ -80,6 +80,20 @@ pub struct StatuslineConfiguration {
     pub items: Option<Vec<String>>,
 }
 
+/// Physical storage for one complete environment directory.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StorageMode {
+    Container,
+    Volume,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StorageConfiguration {
+    pub workspace: StorageMode,
+    pub codex_home: StorageMode,
+}
+
 fn parse_statusline(value: &Value) -> Option<StatuslineConfiguration> {
     let object = value.as_object()?;
     let enabled = object.get("enabled").and_then(Value::as_bool)?;
@@ -344,6 +358,20 @@ impl ConfigurationDocument {
         self.resolved_value
             .pointer("/codex/configuration")
             .and_then(Value::as_object)
+    }
+
+    /// Public project files expand both defaults explicitly. An older internal
+    /// plan without these fields retains its original volume storage.
+    #[must_use]
+    pub fn storage(&self) -> StorageConfiguration {
+        let mode = |path| match self.resolved_value.pointer(path).and_then(Value::as_str) {
+            Some("container") => StorageMode::Container,
+            _ => StorageMode::Volume,
+        };
+        StorageConfiguration {
+            workspace: mode("/lifecycle/workspaceStorage"),
+            codex_home: mode("/lifecycle/codexHomeStorage"),
+        }
     }
 
     /// Whether each Spacesuit-managed connection should check for a newer
@@ -1479,6 +1507,53 @@ mod tests {
                 .pointer("/capabilities/hostInputs/liveReadWrite/items/0/required")
                 .and_then(serde_json::Value::as_bool),
             Some(true)
+        );
+    }
+
+    /// TC-ACC-HOST-CONTROL-001: public defaults delete with the container;
+    /// each complete directory can independently retain volume storage.
+    #[test]
+    fn project_storage_defaults_and_independent_scopes_are_closed() {
+        use super::StorageMode::{Container, Volume};
+        let mut value = json!({
+            "schema_version": "1", "project": {"name": "storage-fixture"},
+            "workspace": {"mode": "local-only"}
+        });
+        let parse = |value: &serde_json::Value| {
+            ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(value).unwrap())
+        };
+        assert_eq!(
+            parse(&value).unwrap().storage(),
+            super::StorageConfiguration {
+                workspace: Container,
+                codex_home: Container,
+            }
+        );
+        for (workspace, codex_home, expected_workspace, expected_codex) in [
+            ("container", "container", Container, Container),
+            ("volume", "container", Volume, Container),
+            ("container", "volume", Container, Volume),
+            ("volume", "volume", Volume, Volume),
+        ] {
+            value["storage"] = json!({"workspace": workspace, "codex_home": codex_home});
+            assert_eq!(
+                parse(&value).unwrap().storage(),
+                super::StorageConfiguration {
+                    workspace: expected_workspace,
+                    codex_home: expected_codex,
+                }
+            );
+        }
+        value["storage"] = json!({"workspace": "unexpected"});
+        assert!(parse(&value).is_err());
+        value["storage"] = json!({"unrecognized_scope": "volume"});
+        assert!(parse(&value).is_err());
+        assert_eq!(
+            parse(&minimal_json()).unwrap().storage(),
+            super::StorageConfiguration {
+                workspace: Volume,
+                codex_home: Volume,
+            }
         );
     }
 

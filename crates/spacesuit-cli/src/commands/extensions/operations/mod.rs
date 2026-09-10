@@ -1814,6 +1814,7 @@ mod tests {
             None,
             None,
             vec![ResourceObservation {
+                contained_scopes: Vec::new(),
                 resource_kind: Id::new("primary-container").unwrap(),
                 recorded_ownership: ownership.clone(),
                 observed_ownership: Some(ownership),
@@ -1988,6 +1989,7 @@ mod tests {
             None,
             None,
             vec![ResourceObservation {
+                contained_scopes: Vec::new(),
                 resource_kind: Id::new("docker-container").unwrap(),
                 recorded_ownership: ownership.clone(),
                 observed_ownership: Some(ownership),

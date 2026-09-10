@@ -24,8 +24,9 @@ use spacesuit_core::{
         CapabilityPath, CapabilityRealization, CompilationInputs, ConfigurationDocument, Digest,
         GpuFunctionConfiguration, GpuSelectionConfiguration, GpuVendorConfiguration,
         ObservationConsistency, ObservationSupport, OperationalSelector, PolicyReport,
-        ProviderKind, RealizedState, RuntimeHostNamespace, RuntimeSeccompConfiguration,
-        RuntimeUserNamespaceConfiguration, VerifiedState, compile_resolved_plan,
+        ProviderKind, RealizedState, ResolvedPlan, RuntimeHostNamespace,
+        RuntimeSeccompConfiguration, RuntimeUserNamespaceConfiguration, VerifiedState,
+        compile_resolved_plan,
     },
     environment::{
         EnvironmentInstanceId, Platform, derive_environment_id, prepare_environment_instance,
@@ -74,10 +75,10 @@ use spacesuit_provider_docker::{
     DockerFoundationResponse, DockerGpuFunction, DockerGpuIntent, DockerGpuSelection,
     DockerGpuVendor, DockerHostArchitecture, DockerHostEngineEndpointIdentity,
     DockerHostEngineRequest, DockerHostNamespace, DockerImageResolver, DockerPrivateEnginePlan,
-    DockerPrivateEngineRequest, DockerProduct, DockerResourceSet, DockerRuntimeSecurityIntent,
-    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, FoundationRejectionCode, NetworkAdmissionEvidence,
-    RemoveWorkspaceRequest, local_interface_inventory_digest,
+    DockerPrivateEngineRequest, DockerProduct, DockerProjectionFileRecord, DockerResourceSet,
+    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
+    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejectionCode,
+    NetworkAdmissionEvidence, RemoveWorkspaceRequest, local_interface_inventory_digest,
 };
 use zeroize::Zeroizing;
 
@@ -464,6 +465,10 @@ pub(crate) struct DockerOperationRecord {
     codex_runtime: Option<CodexRuntimeIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     authentication_source_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projection_sources_digest: Option<Digest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    projection_files: Vec<DockerProjectionFileRecord>,
     #[serde(default)]
     remote_pairing_offered: bool,
 }
@@ -493,6 +498,8 @@ impl DockerOperationRecord {
             fresh_registration: None,
             codex_runtime: None,
             authentication_source_version,
+            projection_sources_digest: None,
+            projection_files: Vec::new(),
             remote_pairing_offered: false,
         };
         record.validate()?;
@@ -685,8 +692,7 @@ impl DockerOperationRecord {
         self.runtime_controller = previous.runtime_controller.clone();
         self.fresh_claim = previous.fresh_claim.clone();
         self.remote_pairing_offered = previous.remote_pairing_offered
-            && self.resources.codex_session_volume_ownership
-                == previous.resources.codex_session_volume_ownership;
+            && codex_state_was_reused(&previous.resources, &self.resources);
         self.validate()
     }
 
@@ -2296,6 +2302,29 @@ impl ActiveDockerEnvironment {
         }
     }
 
+    pub(crate) fn projection_sources_are_current(
+        &mut self,
+        configuration: &ConfigurationDocument,
+        project_root: &Path,
+    ) -> Result<bool, CommandError> {
+        if configuration.configuration_digest() != self.operation_record.configuration_digest() {
+            return Ok(false);
+        }
+        let prepared = prepare_runtime_projections(
+            &mut self.provider,
+            &self.operation_record.target,
+            configuration,
+            project_root,
+        )?;
+        let current = projection_sources_digest(configuration, &prepared.projections)?;
+        if self.operation_record.projection_sources_digest.as_ref() != Some(&current) {
+            return Ok(false);
+        }
+        self.provider
+            .projection_files_match(&self.resources, &self.operation_record.projection_files)
+            .map_err(provider_failure)
+    }
+
     fn record_app_server_process(
         &mut self,
         process: &AppServerProcess,
@@ -2615,6 +2644,79 @@ fn validate_radio_relaunch_state(
     Ok(())
 }
 
+struct PreparedRuntimeProjections {
+    plan: ResolvedPlan,
+    projections: PreparedProjectionSet,
+    git_context_credential_ids: BTreeSet<String>,
+    discovery: spacesuit_provider_docker::DockerDiscovery,
+}
+
+fn prepare_runtime_projections(
+    provider: &mut DockerFoundationProvider,
+    target: &DockerTarget,
+    configuration: &ConfigurationDocument,
+    local_project_root: &Path,
+) -> Result<PreparedRuntimeProjections, CommandError> {
+    let mut secret_manager = NativeConfiguredSecretManager::new(configuration);
+    let PreparedConfiguredGitContexts {
+        contexts: prepared_git_contexts,
+        forwarded_credential_ids: git_context_credential_ids,
+    } = prepare_configured_git_contexts(configuration, local_project_root, &mut secret_manager)?;
+    let git_context_resolutions = prepared_git_contexts
+        .iter()
+        .map(PreparedGitContext::resolution)
+        .collect::<Vec<_>>();
+    let (discovery, observed_at) = discover(provider, target)?;
+    let valid_until = (observed_at + SignedDuration::from_mins(5)).to_string();
+    let observed_at = observed_at.to_string();
+    let backend = backend_observations(configuration, &discovery, &observed_at, &valid_until)?;
+    let selector = OperationalSelector::policy_for_project(configuration.project_id())?;
+    let target_claims = projection_target_claims(configuration)?;
+    let plan = compile_resolved_plan(
+        configuration,
+        &CompilationInputs {
+            selector: &selector,
+            backend: &backend,
+            target_claims: &target_claims,
+            reserved_target_claims: &[],
+            observed_now: &observed_at,
+            git_context_resolutions: &git_context_resolutions,
+            owner_command_bindings: &[],
+            owner_command_consents: &[],
+        },
+    )?;
+    let projection_manifest = compile_projection_manifest(configuration, &plan)?;
+    let bound_git_contexts = prepared_git_contexts
+        .into_iter()
+        .map(|context| context.bind(plan.fingerprint().clone()))
+        .collect();
+    let projections = prepare_projection_set_with_git_contexts_and_manager(
+        projection_manifest,
+        local_project_root,
+        bound_git_contexts,
+        &mut secret_manager,
+    )?;
+    Ok(PreparedRuntimeProjections {
+        plan,
+        projections,
+        git_context_credential_ids,
+        discovery,
+    })
+}
+
+fn projection_sources_digest(
+    configuration: &ConfigurationDocument,
+    projections: &PreparedProjectionSet,
+) -> Result<Digest, CommandError> {
+    Ok(Digest::of_json(&json!({
+        "configuration": configuration.configuration_digest(),
+        "files": projections.files.iter().map(DockerProjectionFileRecord::from).collect::<Vec<_>>(),
+        "context": projections.context_injection.iter().map(|file| (file.source_identity(), file.integrity_digest())).collect::<Vec<_>>(),
+        "mounts": projections.mounts.iter().map(spacesuit_provider_docker::DockerProjectionMountRecord::from).collect::<Vec<_>>(),
+        "environment": projections.environment.iter().map(spacesuit_provider_docker::DockerProjectionEnvironmentRecord::from).collect::<Vec<_>>(),
+    }))?)
+}
+
 fn activate_for_project_with_configuration(
     project_root: &Path,
     configuration: ConfigurationDocument,
@@ -2632,40 +2734,14 @@ fn activate_for_project_with_configuration(
     let private_engine_plan = configured_private_engine_plan(&configuration)?;
     let local_project_root = fs::canonicalize(project_root)
         .map_err(|_| HostControlError::invalid("project root cannot be resolved"))?;
-    let mut secret_manager = NativeConfiguredSecretManager::new(&configuration);
-    let PreparedConfiguredGitContexts {
-        contexts: prepared_git_contexts,
-        forwarded_credential_ids: git_context_credential_ids,
-    } = prepare_configured_git_contexts(&configuration, &local_project_root, &mut secret_manager)?;
-    let git_context_resolutions = prepared_git_contexts
-        .iter()
-        .map(PreparedGitContext::resolution)
-        .collect::<Vec<_>>();
     let mut provider = DockerFoundationProvider::new(target.clone());
-    let (discovery, observed_at) = discover(&mut provider, &target)?;
-    let valid_until = (observed_at + SignedDuration::from_mins(5)).to_string();
-    let observed_at = observed_at.to_string();
-    let backend = backend_observations(&configuration, &discovery, &observed_at, &valid_until)?;
-    let selector = OperationalSelector::policy_for_project(configuration.project_id())?;
-    let target_claims = projection_target_claims(&configuration)?;
-    let plan = compile_resolved_plan(
-        &configuration,
-        &CompilationInputs {
-            selector: &selector,
-            backend: &backend,
-            target_claims: &target_claims,
-            reserved_target_claims: &[],
-            observed_now: &observed_at,
-            git_context_resolutions: &git_context_resolutions,
-            owner_command_bindings: &[],
-            owner_command_consents: &[],
-        },
-    )?;
-    let projection_manifest = compile_projection_manifest(&configuration, &plan)?;
-    let bound_git_contexts = prepared_git_contexts
-        .into_iter()
-        .map(|context| context.bind(plan.fingerprint().clone()))
-        .collect();
+    let PreparedRuntimeProjections {
+        plan,
+        projections,
+        git_context_credential_ids,
+        discovery,
+    } = prepare_runtime_projections(&mut provider, &target, &configuration, &local_project_root)?;
+    let projection_sources_digest = projection_sources_digest(&configuration, &projections)?;
     let PreparedProjectionSet {
         mounts: projection_mounts,
         environment: projection_environment,
@@ -2674,12 +2750,7 @@ fn activate_for_project_with_configuration(
         mut forwarded_secrets,
         authentication,
         managed_codex_requirements,
-    } = prepare_projection_set_with_git_contexts_and_manager(
-        projection_manifest,
-        &local_project_root,
-        bound_git_contexts,
-        &mut secret_manager,
-    )?;
+    } = projections;
     let authentication = match authentication {
         Some(intent) => match capture_authentication(intent, None) {
             AuthenticationCapture::Available(snapshot) => Some(snapshot),
@@ -2769,8 +2840,21 @@ fn activate_for_project_with_configuration(
     let owner_id = Id::new(configuration.project_id())?;
     let environment_id = Id::new(environment.environment_id())?;
     let store = OperationsStore::for_current_user()?;
-    let prior_state = store.read_environment(&owner_id, &environment_id)?;
-    let prior_operation_record = prior_docker_operation_record(&store, prior_state.as_ref())?;
+    let mut prior_state = store.read_environment(&owner_id, &environment_id)?;
+    let mut prior_operation_record = prior_docker_operation_record(&store, prior_state.as_ref())?;
+    if let Some(record) = prior_operation_record.as_mut()
+        && record.resources.pending_storage_predecessor.is_some()
+    {
+        let resources = provider
+            .complete_storage_transfer(&record.resources)
+            .map_err(provider_failure)?;
+        record.replace_resources(resources)?;
+        let state = prior_state
+            .as_mut()
+            .ok_or_else(HostControlError::provider_contract_mismatch)?;
+        let lifecycle = state.lifecycle;
+        persist_docker_operation_state(&store, state, record, lifecycle)?;
+    }
     validate_radio_relaunch_transition(
         configuration.radio_enabled(),
         prior_operation_record.as_ref(),
@@ -2861,6 +2945,7 @@ fn activate_for_project_with_configuration(
         workspace,
     )?
     .with_environment_instance(environment.instance_id().clone())
+    .with_storage(configuration.storage())
     .with_dev_container_attach(DevContainerAttachIdentity::for_project_root(project_root)?)
     .with_projections(projection_mounts, projection_environment)?;
     if let Some(resources) = environment.resources() {
@@ -2875,6 +2960,19 @@ fn activate_for_project_with_configuration(
     ensure = ensure.with_runtime_security(runtime_security)?;
     ensure = ensure.with_gpus(configured_gpus(&configuration)?)?;
     ensure = configure_engine_authority(ensure, &configuration, &target, private_engine_plan)?;
+    if let Some(prior) = prior_operation_record.as_ref().filter(|record| {
+        record.target == target
+            && record.resources.environment_instance_id == *environment.instance_id()
+            && record.resources.owner_id == owner_id
+            && record.resources.environment_id == environment_id
+    }) {
+        ensure = ensure.with_prior_resources(prior.resources.clone());
+        if rebuild {
+            ensure = ensure.with_prior_replaceable_compute_ownership(
+                prior.resources.container_ownership.clone(),
+            );
+        }
+    }
     let mut journal = store.open_or_create_journal(&owner_id, &environment_id)?;
     if let Some(operation) = &mut fresh {
         operation.check_current_claim()?;
@@ -2947,7 +3045,7 @@ fn activate_for_project_with_configuration(
                 .expect("the project activation always binds Dev Containers attach identity")
         ))?,
     }))?;
-    let (resources, network_services, network_admission) =
+    let (mut resources, network_services, network_admission) =
         if let Some((plans, services)) = network_setup {
             let observed_at = NetworkTimestamp::new(Timestamp::now().to_string())?;
             let admission_nonce_digest = Digest::of_json(&json!({
@@ -3032,8 +3130,36 @@ fn activate_for_project_with_configuration(
             };
             (resources, None, None)
         };
-    provider
-        .publish_projection_files(&resources, projection_files)
+    if let Some(prior) = &prior_operation_record
+        && compute_instance_was_reused(&prior.resources, &resources)
+        && prior.projection_sources_digest.as_ref() != Some(&projection_sources_digest)
+        && let (Some(runtime), Some(generation)) =
+            (&prior.codex_runtime, prior.app_server_process_generation())
+    {
+        let request = AppServerRequest::new(
+            resources.clone(),
+            Id::new(format!("app-server-{environment_id}"))?,
+            generation,
+            runtime.runtime_digest.clone(),
+        )?;
+        let intent = Digest::of_json(
+            &json!({ "kind": "configuration-stop-app-server", "environment": environment_id,
+            "generation": generation, "runtime": runtime.runtime_digest, "configuration": configuration.configuration_digest() }),
+        )?;
+        invoke_foundation(
+            &mut provider,
+            &mut journal,
+            "configuration-stop-app-server",
+            intent,
+            DockerFoundationRequest::StopAppServer(request),
+        )?;
+    }
+    let prior_projection_files = prior_operation_record
+        .as_ref()
+        .map(|record| record.projection_files.as_slice())
+        .unwrap_or_default();
+    let projection_files = provider
+        .reconcile_projection_files(&resources, prior_projection_files, projection_files)
         .map_err(provider_failure)?;
     provider
         .publish_context_injection(&resources, context_injection)
@@ -3046,11 +3172,10 @@ fn activate_for_project_with_configuration(
         .as_ref()
         .filter(|record| {
             record.target == target
-                && record.resources.codex_session_volume_ownership
-                    == resources.codex_session_volume_ownership
+                && codex_state_was_reused(&record.resources, &resources)
                 && prior_state.as_ref().is_some_and(|state| {
                     state.resources.iter().any(|resource| {
-                        resource.recorded_ownership == resources.codex_session_volume_ownership
+                        &resource.recorded_ownership == resources.codex_home_ownership()
                     })
                 })
         })
@@ -3088,6 +3213,8 @@ fn activate_for_project_with_configuration(
         resources.clone(),
         prior_authentication_source_version,
     )?;
+    operation_record.projection_sources_digest = Some(projection_sources_digest);
+    operation_record.projection_files = projection_files;
     if let Some(previous) = &prior_operation_record {
         operation_record.carry_remote_registration_state(previous)?;
     }
@@ -3098,7 +3225,7 @@ fn activate_for_project_with_configuration(
         state
             .resources
             .iter()
-            .any(|resource| resource.recorded_ownership == resources.codex_session_volume_ownership)
+            .any(|resource| &resource.recorded_ownership == resources.codex_home_ownership())
     }) {
         operation_record.remote_pairing_offered = false;
     }
@@ -3110,7 +3237,7 @@ fn activate_for_project_with_configuration(
     }
     let resource_evidence = store_docker_operation_record(&store, &operation_record)?;
 
-    let state = environment_state(
+    let mut state = environment_state(
         &discovery,
         &resources,
         plan.fingerprint().clone(),
@@ -3119,6 +3246,18 @@ fn activate_for_project_with_configuration(
         current_timestamp(),
     )?;
     store.write_environment(&state)?;
+    if resources.pending_storage_predecessor.is_some() {
+        resources = provider
+            .complete_storage_transfer(&resources)
+            .map_err(provider_failure)?;
+        operation_record.replace_resources(resources.clone())?;
+        persist_docker_operation_state(
+            &store,
+            &mut state,
+            &operation_record,
+            LifecycleState::Ready,
+        )?;
+    }
     remove_replaced_operation_record(&store, prior_state.as_ref(), &state)?;
 
     Ok(ActiveDockerEnvironment {
@@ -3445,29 +3584,39 @@ fn compatibility_matches_runtime(
 fn resource_observations(
     resources: &DockerResourceSet,
 ) -> Result<Vec<ResourceObservation>, CommandError> {
-    let mut observations = vec![
-        resource_observation(
-            "primary-container",
-            &resources.container_ownership,
-            DurabilityScope::Compute,
-            DurabilityDisposition::Replaceable,
-            resources.running,
-        )?,
-        resource_observation(
+    let mut primary = resource_observation(
+        "primary-container",
+        &resources.container_ownership,
+        DurabilityScope::Compute,
+        DurabilityDisposition::Replaceable,
+        resources.running,
+    )?;
+    let mut observations = Vec::new();
+    for (kind, ownership, scope) in [
+        (
             "workspace-volume",
-            &resources.volume_ownership,
+            resources.volume_ownership.as_ref(),
             DurabilityScope::Workspace,
-            DurabilityDisposition::Durable,
-            resources.running,
-        )?,
-        resource_observation(
+        ),
+        (
             "codex-session-volume",
-            &resources.codex_session_volume_ownership,
+            resources.codex_session_volume_ownership.as_ref(),
             DurabilityScope::CodexSession,
-            DurabilityDisposition::Durable,
-            resources.running,
-        )?,
-    ];
+        ),
+    ] {
+        if let Some(ownership) = ownership {
+            observations.push(resource_observation(
+                kind,
+                ownership,
+                scope,
+                DurabilityDisposition::Durable,
+                resources.running,
+            )?);
+        } else {
+            primary.contained_scopes.push(scope);
+        }
+    }
+    observations.insert(0, primary);
     if let Some(ownership) = &resources.network_ownership {
         observations.push(resource_observation(
             "environment-network",
@@ -3770,7 +3919,11 @@ fn docker_cleanup_scopes(
 ) -> Result<BTreeSet<DockerCleanupScope>, HostControlError> {
     preview
         .selected_candidates()
-        .map(|candidate| match candidate.durability.scope {
+        .flat_map(|candidate| {
+            std::iter::once(candidate.durability.scope)
+                .chain(candidate.contained_scopes.iter().copied())
+        })
+        .map(|scope| match scope {
             DurabilityScope::Compute => Ok(DockerCleanupScope::Compute),
             DurabilityScope::Workspace => Ok(DockerCleanupScope::Workspace),
             DurabilityScope::CodexSession => Ok(DockerCleanupScope::CodexSession),
@@ -3807,6 +3960,7 @@ fn resource_observation(
     active: bool,
 ) -> Result<ResourceObservation, CommandError> {
     Ok(ResourceObservation {
+        contained_scopes: Vec::new(),
         resource_kind: Id::new(resource_kind)?,
         recorded_ownership: ownership.clone(),
         observed_ownership: Some(ownership.clone()),
@@ -4007,6 +4161,17 @@ fn private_engine_mechanism(
 
 fn selected_target(_configuration: &ConfigurationDocument) -> Result<DockerTarget, CommandError> {
     selected_docker_target()
+}
+
+fn codex_state_was_reused(previous: &DockerResourceSet, current: &DockerResourceSet) -> bool {
+    match (
+        &previous.codex_session_volume_ownership,
+        &current.codex_session_volume_ownership,
+    ) {
+        (Some(previous), Some(current)) => previous == current,
+        (None, None) => compute_instance_was_reused(previous, current),
+        _ => false,
+    }
 }
 
 fn compute_instance_was_reused(previous: &DockerResourceSet, current: &DockerResourceSet) -> bool {
@@ -4887,6 +5052,7 @@ mod tests {
             receipt_digest: Digest::of_text(kind),
         };
         ResourceObservation {
+            contained_scopes: Vec::new(),
             resource_kind: Id::new(kind).unwrap(),
             recorded_ownership: ownership.clone(),
             observed_ownership: Some(ownership),
@@ -5237,12 +5403,13 @@ mod tests {
             gpus: Vec::new(),
             projection_mounts: Vec::new(),
             projection_environment: Vec::new(),
-            volume_name: "workspace-volume".to_owned(),
-            codex_session_volume_name: "codex-session-volume".to_owned(),
+            pending_storage_predecessor: None,
+            volume_name: Some("workspace-volume".to_owned()),
+            codex_session_volume_name: Some("codex-session-volume".to_owned()),
             container_name: "spacesuit-project-1".to_owned(),
             compute_instance_id: Some(Id::new("compute-instance-1").unwrap()),
-            volume_ownership: ownership("workspace-volume-1"),
-            codex_session_volume_ownership: ownership("codex-session-volume-1"),
+            volume_ownership: Some(ownership("workspace-volume-1")),
+            codex_session_volume_ownership: Some(ownership("codex-session-volume-1")),
             container_ownership: ownership("spacesuit-project-1"),
             network_name: None,
             network_ownership: None,
@@ -5705,6 +5872,8 @@ container: {engine: {host: deny}}
         relaunched
             .resources
             .codex_session_volume_ownership
+            .as_mut()
+            .unwrap()
             .creation_nonce = Id::new("new-session-state").unwrap();
         relaunched
             .carry_remote_registration_state(&recovered)
@@ -5965,12 +6134,13 @@ container: {engine: {host: deny}}
             gpus: Vec::new(),
             projection_mounts: Vec::new(),
             projection_environment: Vec::new(),
-            volume_name: "workspace-volume".to_owned(),
-            codex_session_volume_name: "codex-session-volume".to_owned(),
+            pending_storage_predecessor: None,
+            volume_name: Some("workspace-volume".to_owned()),
+            codex_session_volume_name: Some("codex-session-volume".to_owned()),
             container_name: "spacesuit-project-1-review".to_owned(),
             compute_instance_id: None,
-            volume_ownership: ownership("workspace-volume-1"),
-            codex_session_volume_ownership: ownership("codex-session-volume-1"),
+            volume_ownership: Some(ownership("workspace-volume-1")),
+            codex_session_volume_ownership: Some(ownership("codex-session-volume-1")),
             container_ownership: ownership("container-1"),
             network_name: None,
             network_ownership: None,
@@ -6274,6 +6444,35 @@ network:
         assert_eq!(
             docker_cleanup_scopes(&preview).unwrap(),
             [DockerCleanupScope::Compute].into_iter().collect()
+        );
+    }
+
+    #[test]
+    fn docker_cleanup_carries_authorized_container_data_scopes_to_the_provider() {
+        let mut container = cleanup_observation("compute", DurabilityScope::Compute);
+        container.contained_scopes =
+            vec![DurabilityScope::Workspace, DurabilityScope::CodexSession];
+        let preview = DestructivePreview::new(
+            DestructiveOperation::Remove,
+            OperationScope::Global,
+            None,
+            vec![
+                DurabilityScope::Compute,
+                DurabilityScope::Workspace,
+                DurabilityScope::CodexSession,
+            ],
+            &[container],
+        )
+        .unwrap();
+        assert_eq!(
+            docker_cleanup_scopes(&preview).unwrap(),
+            [
+                DockerCleanupScope::Compute,
+                DockerCleanupScope::Workspace,
+                DockerCleanupScope::CodexSession
+            ]
+            .into_iter()
+            .collect()
         );
     }
 

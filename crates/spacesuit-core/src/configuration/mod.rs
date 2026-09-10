@@ -20,6 +20,7 @@ pub use document::{
     ProjectConfigurationOverrides, RadioSlackCredentialConfiguration,
     RuntimeDebuggingConfiguration, RuntimeHostNamespace, RuntimeSeccompConfiguration,
     RuntimeSecurityConfiguration, RuntimeUserNamespaceConfiguration, StatuslineConfiguration,
+    StorageConfiguration, StorageMode,
 };
 pub use error::{ConfigurationError, ErrorCode};
 pub use plan::{

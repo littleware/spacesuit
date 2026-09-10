@@ -13,7 +13,7 @@ project:
   name: spacesuit
 
 # Required project source. Remote mode clones the selected repository into the
-# durable /workspace volume. Local-only mode uses the current project without a
+# managed /workspace directory. Local-only mode creates a Git workspace without a
 # remote acquisition step and must omit repository.
 workspace:
   mode: remote # remote | local-only
@@ -26,6 +26,12 @@ workspace:
     # depth: 1
     submodules: false
     lfs: false
+
+# Both directories survive stop/start and managed reconfiguration. container
+# deletes the directory with its project container; volume retains it afterward.
+storage:
+  workspace: container # container | volume; all of /workspace
+  codex_home: container # container | volume; the environment's entire ~/.codex
 
 # Optional container runtime settings. The project image is named only by
 # .devcontainer/spacesuit.compose.yaml. With compose_build omitted or false,

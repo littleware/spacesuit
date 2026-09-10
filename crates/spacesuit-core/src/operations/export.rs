@@ -44,14 +44,20 @@ impl ExportPreview {
                 "workspace export requires one explicit environment scope",
             ));
         }
-        let mut workspaces = observations
-            .iter()
-            .filter(|resource| resource.durability.scope == DurabilityScope::Workspace);
+        let mut workspaces = observations.iter().filter(|resource| {
+            resource.durability.scope == DurabilityScope::Workspace
+                || resource
+                    .contained_scopes
+                    .contains(&DurabilityScope::Workspace)
+        });
         let workspace = workspaces.next().ok_or_else(|| {
             HostControlError::invalid("workspace export requires one recorded workspace resource")
         })?;
         if workspaces.next().is_some()
-            || workspace.durability.disposition != DurabilityDisposition::Durable
+            || (workspace.durability.disposition != DurabilityDisposition::Durable
+                && !workspace
+                    .contained_scopes
+                    .contains(&DurabilityScope::Workspace))
             || !workspace.durability.configured
         {
             return Err(HostControlError::invalid(
@@ -258,6 +264,7 @@ mod tests {
             receipt_digest: Digest::of_text("workspace-receipt"),
         };
         ResourceObservation {
+            contained_scopes: Vec::new(),
             resource_kind: Id::new("docker-volume").unwrap(),
             recorded_ownership: ownership.clone(),
             observed_ownership: Some(ownership),

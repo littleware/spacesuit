@@ -37,11 +37,41 @@ Repository URL and ref are ordinary configuration settings and can be replaced
 by typed invocation overrides. Independent launches use independent environment
 and workspace identities, even when they use the same repository.
 
+Configuration changes apply to the same selected project/session. They never
+change its environment identity or container name. Changing the repository or
+ref leaves a surviving checkout intact; those settings apply when acquiring a
+new checkout.
+
 `--session NAME` selects a named independent environment for the project;
 omitting it selects the default. Session selection changes runtime and
 workspace identity, not the project image. Container names include a readable
 project/session prefix plus a short derived identity suffix so different valid
 project/session pairs cannot produce the same name.
+
+## Storage
+
+Both managed directories use the container filesystem by default:
+
+```yaml
+storage:
+  workspace: container
+  codex_home: container
+```
+
+`workspace` covers all of `/workspace`: Git history, commits, edits, untracked
+and ignored files, and worktrees inside that directory. `codex_home` covers
+the environment's complete `~/.codex`, including sessions, history, and
+worktrees stored there. Other paths, including `/tmp`, follow the container.
+
+Either setting can independently select `volume`. A volume survives deletion
+of the project container and reattaches on the next launch. A directory using
+`container` is removed when its container is deleted, so the next launch creates
+a fresh checkout or Codex home. Ordinary stop/start preserves both directories.
+
+Changing storage or a Docker setting that requires replacement transfers the
+existing directories while keeping the same environment identity and name.
+The old container remains recoverable until the replacement record is saved.
+Spacesuit never resets acknowledged files or session history to apply settings.
 
 ## Container and Dev Containers
 
@@ -116,6 +146,14 @@ The public file can select:
 
 Each setting has one typed runtime consumer. Accepting and silently dropping a
 configured option is an error.
+
+Each managed connection reads current configuration and source contents.
+Copied/generated files refresh and formerly declared targets are removed only
+when their recorded ownership and content still match. An unavailable source
+or an edited removal target causes a visible failure. Current model and effort
+settings also apply to the native Codex client; explicit permitted CLI overrides
+take precedence. Changed settings restart Codex when needed, and an unchanged
+connection reuses the running environment.
 
 ## Network, engine, and GPU
 

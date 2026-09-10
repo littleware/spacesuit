@@ -33,12 +33,13 @@ pub(crate) struct PreparedNativeClient {
 }
 
 pub(crate) fn prepare(
+    configuration: Option<&serde_json::Map<String, serde_json::Value>>,
     statusline: Option<StatuslineConfiguration>,
     user_arguments: &[OsString],
 ) -> Result<PreparedNativeClient, CommandError> {
     Ok(PreparedNativeClient {
         installed: discover_native_codex()?,
-        arguments: native_codex_arguments(statusline, user_arguments)?,
+        arguments: native_codex_arguments(configuration, statusline, user_arguments)?,
     })
 }
 
@@ -111,10 +112,34 @@ impl PreparedNativeClient {
 }
 
 fn native_codex_arguments(
+    configuration: Option<&serde_json::Map<String, serde_json::Value>>,
     statusline: Option<StatuslineConfiguration>,
     user_arguments: &[OsString],
 ) -> Result<ArgumentPassthrough, spacesuit_core::codex::CodexError> {
     let mut arguments = Vec::with_capacity(user_arguments.len() + 2);
+    if let Some(configuration) = configuration {
+        // These settings belong to the client/session as well as the remote
+        // runtime. Environment paths, providers and MCP transports stay in
+        // the environment's complete config.toml.
+        for key in [
+            "model",
+            "model_reasoning_effort",
+            "model_reasoning_summary",
+            "model_verbosity",
+            "service_tier",
+            "personality",
+            "web_search",
+            "features",
+            "tui",
+        ] {
+            if let Some(value) = configuration.get(key).and_then(native_toml_value) {
+                arguments.extend([
+                    OsString::from("-c"),
+                    OsString::from(format!("{key}={value}")),
+                ]);
+            }
+        }
+    }
     if let Some(statusline) = statusline {
         let items = if statusline.enabled {
             statusline.items
@@ -131,6 +156,30 @@ fn native_codex_arguments(
     }
     arguments.extend_from_slice(user_arguments);
     protect_remote_arguments(&arguments)
+}
+
+fn native_toml_value(value: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    match value {
+        Value::String(_) | Value::Bool(_) | Value::Number(_) => Some(value.to_string()),
+        Value::Array(items) => items
+            .iter()
+            .map(native_toml_value)
+            .collect::<Option<Vec<_>>>()
+            .map(|items| format!("[{}]", items.join(","))),
+        Value::Object(table) => table
+            .iter()
+            .map(|(key, value)| {
+                Some(format!(
+                    "{}={}",
+                    serde_json::to_string(key).ok()?,
+                    native_toml_value(value)?
+                ))
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|items| format!("{{{}}}", items.join(","))),
+        Value::Null => None,
+    }
 }
 
 fn discover_native_codex() -> Result<InstalledNativeCodex, CommandError> {
@@ -489,6 +538,7 @@ mod tests {
     #[test]
     fn configured_statusline_precedes_user_arguments() {
         let arguments = native_codex_arguments(
+            None,
             Some(StatuslineConfiguration {
                 enabled: true,
                 items: Some(vec!["model-with-reasoning".into(), "current-dir".into()]),
@@ -507,9 +557,53 @@ mod tests {
         );
     }
 
+    /// TC-ACC-HOST-CONTROL-001: current project session settings reach the
+    /// native client, and explicit invocation settings retain precedence.
+    #[test]
+    fn project_session_settings_precede_explicit_native_overrides() {
+        let configuration = serde_json::json!({
+            "model": "gpt-test", "model_reasoning_effort": "max",
+            "model_reasoning_summary": "concise", "service_tier": "fast",
+            "features": {"multi_agent": true},
+            "mcp_servers": {"fixture": {"command": "/opt/fixture/mcp"}},
+            "history": {"persistence": "save-all"}
+        });
+        let arguments = native_codex_arguments(
+            configuration.as_object(),
+            None,
+            &[
+                OsString::from("-c"),
+                OsString::from("model_reasoning_effort=high"),
+                OsString::from("--model"),
+                OsString::from("gpt-explicit"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            arguments.arguments(),
+            [
+                "-c",
+                "model=\"gpt-test\"",
+                "-c",
+                "model_reasoning_effort=\"max\"",
+                "-c",
+                "model_reasoning_summary=\"concise\"",
+                "-c",
+                "service_tier=\"fast\"",
+                "-c",
+                "features={\"multi_agent\"=true}",
+                "-c",
+                "model_reasoning_effort=high",
+                "--model",
+                "gpt-explicit",
+            ]
+        );
+    }
+
     #[test]
     fn disabled_statusline_clears_the_native_cli_footer() {
         let arguments = native_codex_arguments(
+            None,
             Some(StatuslineConfiguration {
                 enabled: false,
                 items: None,
@@ -523,6 +617,7 @@ mod tests {
     #[test]
     fn omitted_items_leave_the_upstream_default_untouched() {
         let arguments = native_codex_arguments(
+            None,
             Some(StatuslineConfiguration {
                 enabled: true,
                 items: None,

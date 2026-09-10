@@ -2049,6 +2049,8 @@
       "additionalProperties": false,
       "required": ["compute", "credentials", "caches", "copiedInputs", "runtimeOverlay"],
       "properties": {
+        "workspaceStorage": { "type": "string", "enum": ["container", "volume"], "default": "volume" },
+        "codexHomeStorage": { "type": "string", "enum": ["container", "volume"], "default": "volume" },
         "compute": { "type": "string", "enum": ["replaceable", "ephemeral"] },
         "workspace": { "const": "durable", "default": "durable" },
         "codexSession": { "const": "durable", "default": "durable" },

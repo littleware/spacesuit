@@ -18,11 +18,11 @@ pub use contract::{
     DockerNetworkedWorkspace, DockerPrivateEngineAccess, DockerPrivateEnginePlan,
     DockerPrivateEngineRequest, DockerPrivateEngineResources,
     DockerPrivateEngineRuntimeRequirements, DockerProduct, DockerProjectionEnvironmentRecord,
-    DockerProjectionMountRecord, DockerRadioSshEndpoint, DockerResourceSet, DockerRuntimeIdentity,
-    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
-    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejection,
-    FoundationRejectionCode, NetworkAdmissionEvidence, RemoveWorkspaceRequest,
-    UncredentialedNetworkProbe,
+    DockerProjectionFileRecord, DockerProjectionMountRecord, DockerRadioSshEndpoint,
+    DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent, DockerSeccompIntent,
+    DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
+    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, NetworkAdmissionEvidence,
+    RemoveWorkspaceRequest, UncredentialedNetworkProbe,
 };
 pub use environment_build::{DockerComposeProjectImageBuilder, DockerImageResolver};
 pub use provider::{
