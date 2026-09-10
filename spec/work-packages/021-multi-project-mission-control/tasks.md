@@ -5,31 +5,11 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-08'
+updated: '2026-09-10'
 plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 ---
 
 # Tasks: Radio control plane and multi-project Mission Control
-
-### T008 - Direct Codex Remote pairing and retained phone access
-- Depends on: [T007]
-- Impacts:
-  - Requirements: [FR-RADIO-009-CONCURRENT-AGENTS]
-  - Specs: [SPEC-RADIO-003-MISSION-CONTROL]
-  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-RADIO-PROVIDER-001]
-  - Tests: [TC-ACC-RADIO-003]
-- Steps:
-  1. Prove the shipped app-server's direct enrollment and code issuance;
-     retain actual phone pairing as owner-deferred acceptance (2026-09-04).
-  2. Add launch-time and later CLI pairing plus authorized private Slack code delivery.
-  3. Prove retained restart, later phone reconnect, exact-thread client switching,
-     required strong-network egress, code privacy, and replay/authorization rejection.
-  4. Complete available validation and open and merge the bounded PR with the
-     owner-deferred phone acceptance cells explicitly marked unproved.
-- Definition of done:
-  - The owner can pair at launch or later through Slack and control the same
-    environment from the phone without Desktop running; concise evidence covers
-    successful return after restart with retained Codex state.
 
 ### T001 - Ratify boundaries contracts and eligible package
 - Depends on: []
@@ -395,6 +375,60 @@ Fresh has its own bounded preparation and settlement below.
   tests, run the package acceptance commands, and record live Slack Stop
   separately without claiming an unobserved journey passed.
 
+### T006 - Prove recovery and strong-network separation
+- Depends on: [T005]
+- Impacts:
+  - Requirements: [FR-RADIO-007-LIFECYCLE, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+  - Specs: [SPEC-RADIO-001-CORE, SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-RUNTIME-002]
+  - Tests: [TC-INT-RADIO-001, TC-SEC-RADIO-004]
+- Steps:
+  1. Reconcile exact retained threads and uncertain turns without replay.
+  2. Restore Hub routes and Controller journal across independent failures.
+  3. Prove strong mode rejects raw host-engine access before mutation and prove
+     provider, unconfigured engine, controller, and cross-project denial from
+     hostile agents.
+- Definition of done:
+  - Failure and strong-network journeys preserve their declared capability and blast-radius invariants.
+
+### T007 - Qualify the complete control plane and submit gates
+- Depends on: [T006]
+- Impacts:
+  - Requirements: [HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
+  - Specs: [SPEC-ENVIRONMENT-005-RADIO-SESSION, SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK, SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001]
+  - Tests: [TC-ACC-HOST-CONTROL-001, TC-ACC-RADIO-003, TC-CON-ENVIRONMENT-002, TC-CON-HOST-CONTROL-001, TC-CON-HOST-CONTROL-002, TC-CON-RADIO-003, TC-INT-RADIO-001, TC-SEC-RADIO-004]
+- Steps:
+  1. Run every qualification journey from the approved architecture plan on
+     its required venue, including uncoordinated cross-client connection,
+     reconnect, app-server-authoritative arbitration, isolated Hub admin under
+     blocked external I/O, push-driven idle behavior, stop/quiesce/relaunch,
+     and both route-present and route-absent full-removal retries.
+  2. Run workspace tests, lint, formatting, specification tooling, security, secret, packaging, and image checks.
+  3. Record one concise WP-021 result and submit corrected G8R and G10 contributions.
+- Definition of done:
+  - Every required journey is directly evidenced and no claim exceeds its proof.
+
+### T008 - Direct Codex Remote pairing and retained phone access
+- Depends on: [T007]
+- Impacts:
+  - Requirements: [FR-RADIO-009-CONCURRENT-AGENTS]
+  - Specs: [SPEC-RADIO-003-MISSION-CONTROL]
+  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-RADIO-PROVIDER-001]
+  - Tests: [TC-ACC-RADIO-003]
+- Steps:
+  1. Prove the shipped app-server's direct enrollment and code issuance;
+     retain actual phone pairing as owner-deferred acceptance (2026-09-04).
+  2. Add launch-time and later CLI pairing plus authorized private Slack code delivery.
+  3. Prove retained restart, later phone reconnect, exact-thread client switching,
+     required strong-network egress, code privacy, and replay/authorization rejection.
+  4. Complete available validation and open and merge the bounded PR with the
+     owner-deferred phone acceptance cells explicitly marked unproved.
+- Definition of done:
+  - The owner can pair at launch or later through Slack and control the same
+    environment from the phone without Desktop running; concise evidence covers
+    successful return after restart with retained Codex state.
+
 ### T009 - Registered Fresh creation and blank New task destinations
 - Depends on: [T005]
 - Impacts:
@@ -442,40 +476,6 @@ Fresh has its own bounded preparation and settlement below.
     Codex state through ordinary launch; Reuse uses only its selected ready
     environment without Controller authority. Every required acceptance cell
     has direct evidence, with no hidden prompt buffer or unproved fallback.
-
-### T006 - Prove recovery and strong-network separation
-- Depends on: [T005]
-- Impacts:
-  - Requirements: [FR-RADIO-007-LIFECYCLE, FR-RADIO-009-CONCURRENT-AGENTS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
-  - Specs: [SPEC-RADIO-001-CORE, SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER]
-  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-RUNTIME-002]
-  - Tests: [TC-INT-RADIO-001, TC-SEC-RADIO-004]
-- Steps:
-  1. Reconcile exact retained threads and uncertain turns without replay.
-  2. Restore Hub routes and Controller journal across independent failures.
-  3. Prove strong mode rejects raw host-engine access before mutation and prove
-     provider, unconfigured engine, controller, and cross-project denial from
-     hostile agents.
-- Definition of done:
-  - Failure and strong-network journeys preserve their declared capability and blast-radius invariants.
-
-### T007 - Qualify the complete control plane and submit gates
-- Depends on: [T006]
-- Impacts:
-  - Requirements: [HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
-  - Specs: [SPEC-ENVIRONMENT-005-RADIO-SESSION, SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-HOST-CONTROL-009-RUNTIME-CONTROLLER, SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK, SPEC-RADIO-003-MISSION-CONTROL]
-  - Interfaces: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001]
-  - Tests: [TC-ACC-HOST-CONTROL-001, TC-ACC-RADIO-003, TC-CON-ENVIRONMENT-002, TC-CON-HOST-CONTROL-001, TC-CON-HOST-CONTROL-002, TC-CON-RADIO-003, TC-INT-RADIO-001, TC-SEC-RADIO-004]
-- Steps:
-  1. Run every qualification journey from the approved architecture plan on
-     its required venue, including uncoordinated cross-client connection,
-     reconnect, app-server-authoritative arbitration, isolated Hub admin under
-     blocked external I/O, push-driven idle behavior, stop/quiesce/relaunch,
-     and both route-present and route-absent full-removal retries.
-  2. Run workspace tests, lint, formatting, specification tooling, security, secret, packaging, and image checks.
-  3. Record one concise WP-021 result and submit corrected G8R and G10 contributions.
-- Definition of done:
-  - Every required journey is directly evidenced and no claim exceeds its proof.
 
 ### T010 - Separately confirmed selected-environment Delete
 - Depends on: [T005]

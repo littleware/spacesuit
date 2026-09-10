@@ -163,6 +163,10 @@ The archive and primary documents cover the complete nongenerated canonical
 context and pinned tool inputs; member paths are relative regular files and
 contain no links. The targeted credential-pattern scan found no matches.
 
+The first full check exposed two task sections stored out of order in the
+previously local WP-021 list. This handoff orders T001 through T010 and
+preserves each task's text, identifier, and dependencies.
+
 This handoff has no runtime code changes. Run the trusted validation command
 above after restoration and again for the implementation; native provider and
 physical-platform qualification remain open as recorded in the package reports.
