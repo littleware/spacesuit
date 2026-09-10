@@ -1,0 +1,514 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:spacesuit:interface:radio-provider:4.0.0",
+  "title": "Spacesuit Radio messaging-provider contract",
+  "oneOf": [
+    { "$ref": "#/$defs/AcceptedProviderCapabilities" },
+    { "$ref": "#/$defs/ProviderHealth" },
+    { "$ref": "#/$defs/ProviderInboundEnvelope" },
+    { "$ref": "#/$defs/ProviderOutboundEnvelope" },
+    { "$ref": "#/$defs/ProviderAcknowledgement" },
+    { "$ref": "#/$defs/ProviderDeliveryReceipt" }
+  ],
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "OpaqueRef": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 1024
+    },
+    "BoundedText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 65536
+    },
+    "ProviderIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["providerKind", "installationId", "tenantId", "applicationId"],
+      "properties": {
+        "providerKind": { "$ref": "#/$defs/Id" },
+        "installationId": { "$ref": "#/$defs/Id" },
+        "tenantId": { "$ref": "#/$defs/Id" },
+        "applicationId": { "$ref": "#/$defs/Id" }
+      }
+    },
+    "RemotePrincipal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "userId", "role"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/ProviderIdentity" },
+        "userId": { "$ref": "#/$defs/Id" },
+        "role": { "const": "owner" }
+      }
+    },
+    "ProviderConversation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "conversationId", "threadId", "externalShared"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/ProviderIdentity" },
+        "conversationId": { "$ref": "#/$defs/Id" },
+        "threadId": { "$ref": "#/$defs/Id" },
+        "externalShared": { "const": false }
+      }
+    },
+    "RadioLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxTextCharacters",
+        "maxAttachmentsPerMessage",
+        "maxBytesPerAttachment",
+        "maxAggregateAttachmentBytes",
+        "maxResultFiles",
+        "maxBytesPerResultFile",
+        "maxAggregateResultBytes",
+        "maxQueuedJobs",
+        "maxSpoolBytesPerAttachment",
+        "jobAdmissionTtlSeconds",
+        "maxIngressRetentionSeconds",
+        "maxStagingRetentionSeconds",
+        "maxPendingOutboundRetentionSeconds",
+        "progressPostMinimumIntervalSeconds"
+      ],
+      "properties": {
+        "maxTextCharacters": { "const": 65536 },
+        "maxAttachmentsPerMessage": { "const": 10 },
+        "maxBytesPerAttachment": { "const": 104857600 },
+        "maxAggregateAttachmentBytes": { "const": 262144000 },
+        "maxResultFiles": { "const": 10 },
+        "maxBytesPerResultFile": { "const": 104857600 },
+        "maxAggregateResultBytes": { "const": 262144000 },
+        "maxQueuedJobs": { "const": 100 },
+        "maxSpoolBytesPerAttachment": { "const": 536870912 },
+        "jobAdmissionTtlSeconds": { "const": 86400 },
+        "maxIngressRetentionSeconds": { "const": 86400 },
+        "maxStagingRetentionSeconds": { "const": 86400 },
+        "maxPendingOutboundRetentionSeconds": { "const": 604800 },
+        "progressPostMinimumIntervalSeconds": { "const": 5 }
+      }
+    },
+    "AcceptedProviderCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contractVersion", "provider", "ingressTransport", "actions", "interactiveComponents", "historyReconciliation", "attachments", "notifications", "limits"],
+      "properties": {
+        "contractVersion": { "const": "4.0.0" },
+        "provider": { "$ref": "#/$defs/ProviderIdentity" },
+        "ingressTransport": { "enum": ["outbound-session", "inbound-https"] },
+        "actions": {
+          "type": "array",
+          "minItems": 16,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "enum": ["message", "status", "new-thread", "fork-thread", "resume-thread", "archive-thread", "delete-thread", "set-model", "set-effort", "steer", "interrupt", "cancel", "inner-approval-response", "request-user-input-response", "stop-environment", "restart-environment"] }
+        },
+        "interactiveComponents": { "const": "hub-authored-signed-correlation" },
+        "historyReconciliation": { "const": true },
+        "attachments": { "const": true },
+        "notifications": { "const": "provider-best-effort" },
+        "limits": { "$ref": "#/$defs/RadioLimits" }
+      }
+    },
+    "ProviderHealth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contractVersion", "provider", "state", "observedAt"],
+      "properties": {
+        "contractVersion": { "const": "4.0.0" },
+        "provider": { "$ref": "#/$defs/ProviderIdentity" },
+        "state": { "enum": ["disabled", "connecting", "online", "rate-limited", "reconciling", "degraded-gap", "unauthorized", "offline"] },
+        "observedAt": { "$ref": "#/$defs/Timestamp" },
+        "retryAfterSeconds": { "type": "integer", "minimum": 1 },
+        "watermarkDigest": { "$ref": "#/$defs/Digest" }
+      }
+    },
+    "InboundAttachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attachmentId", "ownedRef", "contentDigest", "byteLength", "mediaClass", "displayName", "displayNameUntrusted"],
+      "properties": {
+        "attachmentId": { "$ref": "#/$defs/Id" },
+        "ownedRef": { "$ref": "#/$defs/OpaqueRef" },
+        "contentDigest": { "$ref": "#/$defs/Digest" },
+        "byteLength": { "type": "integer", "minimum": 0, "maximum": 104857600 },
+        "mediaClass": { "enum": ["text", "image", "document", "archive-opaque", "other"] },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "displayNameUntrusted": { "const": true }
+      }
+    },
+    "OutboundAttachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attachmentId", "resultRef", "contentDigest", "byteLength", "displayName"],
+      "properties": {
+        "attachmentId": { "$ref": "#/$defs/Id" },
+        "resultRef": { "$ref": "#/$defs/OpaqueRef" },
+        "contentDigest": { "$ref": "#/$defs/Digest" },
+        "byteLength": { "type": "integer", "minimum": 0, "maximum": 104857600 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 255 }
+      }
+    },
+    "QuestionAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["questionId", "values"],
+      "properties": {
+        "questionId": { "$ref": "#/$defs/Id" },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/BoundedText" }
+        }
+      }
+    },
+    "InteractiveQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["questionId", "text", "responseMode"],
+      "properties": {
+        "questionId": { "$ref": "#/$defs/Id" },
+        "text": { "$ref": "#/$defs/BoundedText" },
+        "responseMode": { "enum": ["single-choice", "multiple-choice", "free-text"] },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/BoundedText" }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "responseMode": { "enum": ["single-choice", "multiple-choice"] } }, "required": ["responseMode"] },
+          "then": { "required": ["options"] },
+          "else": { "not": { "required": ["options"] } }
+        }
+      ]
+    },
+    "InteractiveOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "interactionCorrelationRef"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+      }
+    },
+    "InboundAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "message" },
+            "text": { "$ref": "#/$defs/BoundedText" },
+            "attachments": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": { "$ref": "#/$defs/InboundAttachment" }
+            }
+          },
+          "anyOf": [
+            { "required": ["text"] },
+            { "required": ["attachments"] }
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "text"],
+          "properties": {
+            "kind": { "const": "steer" },
+            "text": { "$ref": "#/$defs/BoundedText" },
+            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "status" },
+            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "enum": ["new-thread", "fork-thread", "resume-thread", "archive-thread", "delete-thread", "set-model", "set-effort", "stop-environment", "restart-environment"] },
+            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "interrupt" },
+            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "jobId"],
+          "properties": {
+            "kind": { "const": "cancel" },
+            "jobId": { "$ref": "#/$defs/Id" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "interactionCorrelationRef", "decision"],
+          "properties": {
+            "kind": { "const": "inner-approval-response" },
+            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" },
+            "decision": { "enum": ["approve-within-frozen-plan", "deny"] }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "interactionCorrelationRef", "answers"],
+          "properties": {
+            "kind": { "const": "request-user-input-response" },
+            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" },
+            "answers": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": { "$ref": "#/$defs/QuestionAnswer" }
+            }
+          }
+        }
+      ]
+    },
+    "ProviderInboundEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contractVersion", "jobId", "deliveryId", "messageId", "correlationId", "receivedAt", "providerTimestamp", "principal", "conversation", "actionSource", "action", "contentDigest"],
+      "properties": {
+        "contractVersion": { "const": "4.0.0" },
+        "jobId": { "$ref": "#/$defs/Id" },
+        "deliveryId": { "$ref": "#/$defs/Id" },
+        "messageId": { "$ref": "#/$defs/Id" },
+        "correlationId": { "$ref": "#/$defs/Id" },
+        "receivedAt": { "$ref": "#/$defs/Timestamp" },
+        "providerTimestamp": { "$ref": "#/$defs/Timestamp" },
+        "principal": { "$ref": "#/$defs/RemotePrincipal" },
+        "conversation": { "$ref": "#/$defs/ProviderConversation" },
+        "actionSource": { "enum": ["ordinary-message", "text-command", "hub-authored-interaction"] },
+        "action": { "$ref": "#/$defs/InboundAction" },
+        "contentDigest": { "$ref": "#/$defs/Digest" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "properties": { "kind": { "const": "message" } },
+                "required": ["kind"]
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "properties": { "actionSource": { "const": "ordinary-message" } }
+          },
+          "else": {
+            "if": {
+              "properties": {
+                "action": {
+                  "anyOf": [
+                    {
+                      "properties": { "kind": { "enum": ["inner-approval-response", "request-user-input-response"] } },
+                      "required": ["kind"]
+                    },
+                    {
+                      "properties": { "kind": { "enum": ["status", "steer", "interrupt"] } },
+                      "required": ["kind", "interactionCorrelationRef"]
+                    },
+                    {
+                      "properties": { "kind": { "enum": ["new-thread", "fork-thread", "resume-thread", "archive-thread", "delete-thread", "set-model", "set-effort", "stop-environment", "restart-environment"] } },
+                      "required": ["kind", "interactionCorrelationRef"]
+                    }
+                  ]
+                }
+              },
+              "required": ["action"]
+            },
+            "then": {
+              "properties": { "actionSource": { "const": "hub-authored-interaction" } }
+            },
+            "else": {
+              "properties": { "actionSource": { "const": "text-command" } }
+            }
+          }
+        }
+      ]
+    },
+    "ProviderAcknowledgement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contractVersion", "jobId", "deliveryId", "messageId", "ingressDigest", "durableIngressId", "acknowledgedAt", "disposition"],
+      "properties": {
+        "contractVersion": { "const": "4.0.0" },
+        "jobId": { "$ref": "#/$defs/Id" },
+        "deliveryId": { "$ref": "#/$defs/Id" },
+        "messageId": { "$ref": "#/$defs/Id" },
+        "ingressDigest": {
+          "$ref": "#/$defs/Digest",
+          "description": "Digest of the immutable provider message body and attachment-intent metadata persisted before acknowledgement; it is not an attachment-byte digest."
+        },
+        "durableIngressId": { "$ref": "#/$defs/Id" },
+        "acknowledgedAt": { "$ref": "#/$defs/Timestamp" },
+        "disposition": { "enum": ["persisted", "duplicate", "permanently-rejected"] }
+      }
+    },
+    "OutboundPresentation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "text"],
+          "properties": {
+            "kind": { "enum": ["receipt", "progress", "failure", "status"] },
+            "text": { "$ref": "#/$defs/BoundedText" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "text"],
+          "properties": {
+            "kind": { "const": "final" },
+            "text": { "$ref": "#/$defs/BoundedText" },
+            "attachments": {
+              "type": "array",
+              "maxItems": 10,
+              "items": { "$ref": "#/$defs/OutboundAttachment" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "text", "steerInteractionCorrelationRef", "interruptInteractionCorrelationRef"],
+          "properties": {
+            "kind": { "const": "active-turn" },
+            "text": { "$ref": "#/$defs/BoundedText" },
+            "steerInteractionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" },
+            "interruptInteractionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "interactionCorrelationRef", "text"],
+          "properties": {
+            "kind": { "const": "inner-approval" },
+            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" },
+            "text": { "$ref": "#/$defs/BoundedText" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "interactionCorrelationRef", "questions"],
+          "properties": {
+            "kind": { "const": "request-user-input" },
+            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" },
+            "questions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": { "$ref": "#/$defs/InteractiveQuestion" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "text"],
+          "properties": {
+            "kind": { "enum": ["mission-control", "selection", "lifecycle-result"] },
+            "text": { "$ref": "#/$defs/BoundedText" },
+            "options": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": { "$ref": "#/$defs/InteractiveOption" }
+            }
+          }
+        }
+      ]
+    },
+    "ProviderOutboundEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contractVersion", "presentationId", "jobId", "correlationId", "conversation", "presentation", "notificationHint", "contentDigest"],
+      "properties": {
+        "contractVersion": { "const": "4.0.0" },
+        "presentationId": { "$ref": "#/$defs/Id" },
+        "jobId": { "$ref": "#/$defs/Id" },
+        "commandId": { "$ref": "#/$defs/Id" },
+        "correlationId": { "$ref": "#/$defs/Id" },
+        "conversation": { "$ref": "#/$defs/ProviderConversation" },
+        "presentation": { "$ref": "#/$defs/OutboundPresentation" },
+        "notificationHint": { "enum": ["none", "normal", "attention"] },
+        "contentDigest": { "$ref": "#/$defs/Digest" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "presentation": {
+                "properties": { "kind": { "enum": ["progress", "final", "active-turn", "inner-approval", "request-user-input"] } },
+                "required": ["kind"]
+              }
+            },
+            "required": ["presentation"]
+          },
+          "then": { "required": ["commandId"] }
+        }
+      ]
+    },
+    "ProviderDeliveryReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contractVersion", "presentationId", "jobId", "state", "observedAt"],
+      "properties": {
+        "contractVersion": { "const": "4.0.0" },
+        "presentationId": { "$ref": "#/$defs/Id" },
+        "jobId": { "$ref": "#/$defs/Id" },
+        "commandId": { "$ref": "#/$defs/Id" },
+        "state": { "enum": ["delivery-pending", "delivered", "delivery-failed"] },
+        "providerMessageId": { "$ref": "#/$defs/Id" },
+        "observedAt": { "$ref": "#/$defs/Timestamp" },
+        "retryAfterSeconds": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

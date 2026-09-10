@@ -1,0 +1,341 @@
+version: "1.0.0"
+status: "active"
+owner: "@emyhrer"
+updated: "2026-08-30"
+
+verdicts:
+  accepted: >-
+    Every prerequisite, criterion, and required real cell passes and the owner
+    accepts the immutable evidence report. Only this verdict unlocks dependents.
+  blocked: >-
+    A prerequisite or required evidence item is unavailable. Nothing is
+    unlocked and no scope is waived.
+  rejected: >-
+    A required criterion or cell failed, was skipped, or produced unverifiable
+    evidence. Dependents remain blocked until corrected or an owner-ratified
+    architecture and scope change is complete.
+
+rules:
+  - "There is no conditional acceptance, waiver, reduced capability tree, or skipped required cell."
+  - "A gate report records immutable artifact revisions, exact platform and backend versions, plan fingerprints, commands, test IDs, failures, redaction results, and owner verdict."
+  - "A later gate cannot retroactively satisfy an earlier gate."
+  - "Optional evaluation evidence cannot satisfy, reopen, weaken, or block any required release gate."
+  - >-
+    A work package may start only after all of its hard work-package
+    dependencies and every declared entry gate are accepted. A gate listed as
+    an output contribution is not an entry condition unless the package also
+    declares it as one.
+  - >-
+    direct_contributors names packages whose declared output contributes
+    directly to that gate. required_work_packages names all immutable package
+    reports that report_owner_work_package aggregates, including direct
+    contributions and any frozen predecessor reports reused as inputs.
+  - >-
+    Reusing an immutable predecessor report at a later gate preserves its
+    original contribution label; aggregation reuse does not relabel an earlier
+    package output as a direct contribution to the consuming gate.
+  - >-
+    unlocks names candidate work packages. A candidate becomes runnable only
+    when its other entry gates and hard dependencies are also complete, so one
+    gate cannot partially unlock a multi-gate package.
+  - >-
+    Contributing packages publish immutable evidence under
+    spec/reports/work-packages/WP-NNN/; only the designated gate
+    owner publishes the aggregate verdict under spec/reports/gates/GN/.
+  - >-
+    Evidence applicability is gate-scoped. A feasibility gate proves only
+    the behavior and cells that its acceptance list names; a later security
+    or release gate cannot be pulled forward through a shared testcase or a
+    matrix-wide evidence field.
+  - >-
+    A gate may remain a mandatory dependency of the final release gate without
+    being an entry gate for bounded release prequalification. Work completed
+    before that gate is accepted cannot claim, publish, or imply the final
+    release verdict, and every deferred cell remains mandatory for that
+    verdict.
+
+gates:
+  - id: "G0"
+    title: "Formal product contract"
+    depends_on: []
+    required_work_packages: ["WP-000"]
+    direct_contributors: ["WP-000"]
+    report_owner_work_package: "WP-000"
+    acceptance:
+      - "Owner-ratified charter, scope, platform, gate, architecture, interface, requirement, test-intent, and work-package registries."
+      - "Complete child-to-parent traceability and focused plus full authoring validation."
+      - "Repository, license, provenance, secret, documentation, link, accessibility, generated-content, and prohibited-content audits pass."
+      - "No implementation-blocking ambiguity or unresolved clarification marker exists in an activated artifact."
+    unlocks: ["WP-001"]
+
+  - id: "G1"
+    title: "Containerized Codex communication feasibility"
+    depends_on: ["G0"]
+    required_work_packages: ["WP-001"]
+    direct_contributors: ["WP-001"]
+    report_owner_work_package: "WP-001"
+    acceptance:
+      - "One frozen manifest identifies the exact tagged OpenAI source, official Codex CLI/app-server binaries, Codex Desktop build, container image, host, and runtime used by all five ordered checks in TC-ACC-CODEX-001."
+      - "The official native Windows Codex CLI starts and reconnects/resumes a real container-side tool operation through codex --remote and a temporary authenticated host-loopback path to the Linux app-server; any path translation is selected by local/negotiated platforms and source/schema-qualified content rather than a version allowlist."
+      - "Codex Desktop completes and reconnects one real container-side tool operation through its built-in noninteractive SSH and official remote app-server proxy flow; that ordinary path is tried first and the same bounded path shim participates only if the handshake/content rule selects it, never through sshd command interception."
+      - "One bounded disposable native Rust Radio probe proves start/resume and correlated progress/final against the in-container app-server; the official Remote CLI proves native steer and native turn interrupt against the same tagged app-server, with source/schema inspection confirming those operations are available to the direct Rust client. Slack transport and provider qualification are deferred to WP-020/G8R."
+      - "The native CLI and Radio probe each read and resume one exact thread on one already-running app-server process without a second server or transcript replay; the feasibility sequence does not impose a production client-disconnect requirement."
+      - "Only after the first four checks pass, Codex Desktop uses the source-qualified boot-suppression behavior and official SSH proxy to resume that exact thread on that same running app-server process; sshd performs no Codex command or protocol interception."
+      - "Every result is independently verified through the container engine; path loss fails visibly; mapped path metadata translates bidirectionally; compatible and non-path content remains unchanged; unsafe required paths fail closed; no frame is retained; and no tested operation falls back to host-side Codex or tool execution."
+      - "WP-001 adds no production code or reusable test/evidence framework, retains only one concise secret-free report, and removes every temporary process, endpoint, credential, file, and container resource."
+    unlocks: ["WP-002", "WP-003", "WP-004", "WP-005", "WP-006", "WP-007", "WP-008", "WP-014", "WP-015", "WP-016"]
+    optional_effect: >-
+      WP-018 becomes eligible for a separate owner activation; it does not start
+      automatically and remains outside the required graph.
+
+  - id: "G1R"
+    title: "Bounded direct Radio app-server feasibility"
+    depends_on: ["G1"]
+    required_work_packages: ["WP-019"]
+    direct_contributors: ["WP-019"]
+    report_owner_work_package: "WP-019"
+    acceptance:
+      - "One exact tagged official Codex source, app-server binary, and matching stable schema prove direct start, resume, correlated progress, and final result; the official native CLI proves live steer and active-turn interrupt against that same app-server, and source/schema inspection proves those exact methods are available to the native Rust direct client."
+      - "The bounded feasibility path reaches the one existing app-server over a transient non-public byte stream; every model-generated tool remains in the primary environment with no SDK, host-side Codex execution, second server, PTY/TUI driving, private-protocol fallback, or transcript replay. This proof does not select the production Hub transport."
+      - "The native CLI, direct Radio path, and source-qualified Codex Desktop build each read and resume one exact persisted thread on one already-running app-server process; production client-neutral connection admission is qualified separately by G8R."
+      - "Required Windows/Linux path metadata is normalized only on enumerated source-qualified fields when platform and path content require it; prompts and non-path content remain unchanged, compatible messages remain opaque, and unknown required path surfaces fail closed."
+      - "Slack/provider connectivity, retries, attachments, notifications, approvals, and request-user-input qualification are deferred; no G1R claim depends on them. Any missing or unverifiable direct app-server capability rejects G1R rather than authorizing a broader shim or fallback."
+    unlocks: ["WP-020"]
+
+  - id: "G2"
+    title: "macOS daily-driver core"
+    depends_on: ["G1"]
+    required_work_packages: ["WP-002", "WP-003", "WP-004", "WP-005", "WP-006", "WP-007", "WP-014"]
+    direct_contributors: ["WP-002", "WP-003", "WP-004", "WP-005", "WP-006", "WP-007", "WP-014"]
+    report_owner_work_package: "WP-014"
+    acceptance:
+      - "Apple Silicon and Intel pass through both required OrbStack and Docker Desktop cells."
+      - "Configuration, managed workspace, customized environment, lifecycle, exact Codex pair, interactive use, headless use, detach, and reconnect pass."
+      - "A project-local Dev Containers descriptor starts or reuses the exact managed primary environment and VS Code attaches to the same /workspace, user, plan, and state without a second container."
+      - "Native path, terminal, signal, packaging, restart, and no-host-fallback evidence passes."
+    unlocks: []
+
+  - id: "G3"
+    title: "Native Windows parity"
+    depends_on: ["G1", "G4", "G5", "G6", "G7", "G8"]
+    required_work_packages: ["WP-002", "WP-003", "WP-004", "WP-005", "WP-006", "WP-007", "WP-008", "WP-009", "WP-010", "WP-011", "WP-012", "WP-013", "WP-015", "WP-016"]
+    direct_contributors: ["WP-002", "WP-003", "WP-004", "WP-005", "WP-006", "WP-007", "WP-008", "WP-009", "WP-010", "WP-011", "WP-012", "WP-013", "WP-015", "WP-016"]
+    report_owner_work_package: "WP-015"
+    acceptance:
+      - "Native Windows 10 x64 with Docker Desktop Linux containers passes the G2 outcome corpus."
+      - "Spacesuit and Codex are invoked natively rather than from WSL."
+      - "Drive, case, Unicode, long-path, declared UNC, ACL, junction, terminal, signal, packaging, and restart behavior passes."
+      - "The Spacesuit repository passes the complete self-host journey through the actual VS Code Dev Containers workflow using its project Dockerfile, remote workspace behavior, declared projections/auth/context/skills, and in-container development toolchain."
+    unlocks: ["WP-017"]
+
+  - id: "G4"
+    title: "Development-state completeness"
+    depends_on: ["G1"]
+    required_work_packages: ["WP-005", "WP-008", "WP-016"]
+    direct_contributors: ["WP-005", "WP-008", "WP-016"]
+    report_owner_work_package: "WP-016"
+    acceptance:
+      - "Persistent-by-default durability scopes and zero acknowledged managed-workspace loss pass."
+      - "Copied, live-read-only, explicitly granted live-read-write, generated, environment, context, secret, Git/SSH/GitHub, instruction, skill, Codex-configuration, and one-way Codex-auth projections pass with exact collision, authority, precedence, and refresh behavior."
+      - "Journal, ownership, reconcile, export, reset, remove, doctor, update, recovery, and owned-only cleanup pass."
+      - >-
+        Provider-neutral lifecycle handling of an injected or frozen
+        enforcement-health loss preserves durable state while blocking new
+        work, attachments, and credentials; live enforcement-source proof is
+        supplied by G5 through G7 and replayed globally at G9.
+    unlocks: ["WP-009", "WP-010"]
+
+  - id: "G5"
+    title: "Capability and network enforcement"
+    depends_on: ["G4"]
+    required_work_packages: ["WP-009", "WP-010"]
+    direct_contributors: ["WP-009", "WP-010"]
+    report_owner_work_package: "WP-010"
+    acceptance:
+      - "One hierarchical configuration-only grant tree compiles deterministically with no presets or named security modes."
+      - >-
+        Requested, effective, and realized authority agree for the
+        provider-neutral reference evaluator and the native-Windows Docker
+        Desktop reference cell. The strict verifier accepts a complete typed
+        external-observer fixture, rejects incomplete evidence, and no live
+        reference-cell result is labeled verified beyond what was observed.
+      - >-
+        Every applicable provider-neutral denial passes against the reference
+        evaluator. The G5 reference cell actively checks the bounded critical
+        paths declared by WP-010 without credentials; provider-specific origins
+        are replayed at G6 and G7.
+      - >-
+        Egress, DNS, routes, ingress, ports, enforcement observation, health
+        transitions, loss quiescence, and unchanged-plan recovery pass for the
+        G5 reference and local cells without requiring a later backend.
+      - >-
+        The native-Windows Docker Desktop reference cell proves the
+        single-persistent-primary topology for an explicit strict plan: zero
+        persistent Spacesuit policy sidecars, closed admission, externally
+        installed namespace-scoped kernel enforcement, host-native policy DNS
+        and gateway, helper destruction, and namespace-recreation re-gating.
+        This is a first-cut implementation gate, not a release containment
+        verdict. The complete live external matrix and equivalent required
+        macOS and OrbStack cells remain mandatory at G9 but do not block
+        subsequent implementation packages.
+      - >-
+        Host-engine deny and raw access remain distinct. Deny can be verified
+        only after every equivalent path fails; raw is always expanded
+        authority and never a verified containment result. Mediated host-engine
+        access is unsupported and deferred, so it cannot satisfy this gate.
+    unlocks: ["WP-011", "WP-012", "WP-020"]
+
+  - id: "G6"
+    title: "Docker authority private engine runtime security and cleanup"
+    depends_on: ["G5"]
+    required_work_packages: ["WP-011"]
+    direct_contributors: ["WP-011"]
+    report_owner_work_package: "WP-011"
+    acceptance:
+      - >-
+        Explicit host deny/raw crossed with private deny/allow passes all four
+        combinations on the native-Windows Docker Desktop reference cell.
+      - "Mediated host-engine access remains an unclaimed deferred path. Explicit NVIDIA GPU grants on Windows Docker Desktop are rendered and inspected exactly; unsupported vendors, runtimes, and platforms fail before project mutation or credential delivery. Managed registries are outside the base product."
+      - "Exact runtime discovery, supported runtime-security realization, private-engine lifecycle, persistence, restart, and bounded ownership-proven cleanup pass."
+      - "Broad engine or privilege grants are reported as authority expansions and never as contained behavior."
+      - "Every applicable G5 denial needed by the first-cut implementation is replayed from the Windows reference primary and private-engine workload origins."
+      - >-
+        The Windows reference provider replays the bounded single-primary-
+        container admission, helper-destruction, restart, engine-authority,
+        runtime-security, cleanup, and network checks owned by WP-011. The complete provider-
+        drift, proxy/VPN, hostile-root, macOS Docker Desktop, and OrbStack
+        matrices remain mandatory at G9. Radio-only stdio and Remote's
+        authenticated host-loopback byte tunnel use exec/attach without
+        publishing the app-server container port.
+    unlocks: ["WP-013"]
+
+  - id: "G7"
+    title: "Agent-driven Kubernetes development"
+    depends_on: ["G5"]
+    required_work_packages: ["WP-012"]
+    direct_contributors: ["WP-012"]
+    report_owner_work_package: "WP-012"
+    acceptance:
+      - "On native Windows 10 x64 with Docker Desktop, an agent in one ordinary Spacesuit environment obtains its tools, creates a disposable k3d cluster, and performs a workload operation."
+      - "A fresh Spacesuit environment receives the exported kubeconfig through the production seed/context/loopback-rewrite path, authenticates, observes prior state, and performs create, update, read, and delete operations."
+      - "The agent deletes the exact test cluster and verifies it is absent; Spacesuit uses no Kubernetes-specific controller, provider, command family, or lifecycle state."
+      - "Focused tests prove file and directory seeding, mode 0600, existing-context selection, literal-loopback-only rewriting, remote-endpoint preservation, and fail-closed malformed or missing inputs."
+      - "Physical macOS and live cloud-cluster conformance remain deferred."
+    unlocks: ["WP-013"]
+
+  - id: "G8"
+    title: "Headless automation and independent environments"
+    depends_on: ["G6"]
+    required_work_packages: ["WP-007", "WP-013"]
+    direct_contributors: ["WP-007", "WP-013"]
+    report_owner_work_package: "WP-013"
+    acceptance:
+      - "Versioned JSON and JSONL, cancellation, timeout, exit, follow, truncation, and backpressure contracts pass."
+      - "Two independently owned Spacesuit environments run together without crossing containers, workspaces, networks, engine state, ownership receipts, controller operations, or credentials."
+      - "Stopping and ownership-authorized cleanup of either environment leaves the other running and unchanged; final cleanup leaves no resources owned by either test identity."
+    unlocks: ["WP-017"]
+
+  - id: "G8R"
+    title: "Production Radio and Slack conformance"
+    depends_on: ["G1R", "G5", "G6", "G8"]
+    required_work_packages: ["WP-020", "WP-021"]
+    direct_contributors: ["WP-020", "WP-021"]
+    report_owner_work_package: "WP-020"
+    acceptance:
+      - "One installation-scoped unprivileged Radio Hub owns provider connectivity, routing, notifications, and bounded delivery state; each agent environment exposes only a private authenticated generation-fenced session; native spacesuit remains ephemeral; and optional runtime-engine authority is isolated in a separately enabled Runtime Controller with no provider credentials."
+      - "Opt-in Radio setup, provider credential registration, project-channel registration, exact owner/project/environment/thread/provider-attachment routing, Hub lifecycle, status, panic, and disabled no-effects pass on native Windows 10 x64 without an ordinary Slack pairing or binding ceremony. Full macOS Apple Silicon/Intel Docker Desktop/OrbStack qualification remains required before final G8R acceptance and is deferred to the owner's physical MacBook Pro."
+      - "Slack Socket Mode/Web API conversation, provider-deadline persist-before-ack with asynchronous complete attachment staging, native notifications, ordered resume, native steer/interrupt, Radio job cancellation, question-in-final/reply-as-resume behavior, bounded result files, reconnect, restart, offline catch-up, expiry, rate limits, and retention-gap behavior pass. Ordinary turns read like a direct agent conversation: opaque job IDs and internal acquisition/queue lifecycle are hidden from the normal transcript, while Hub-authored visual steer and interrupt controls target only the exact active turn."
+      - "Identity, authority-smuggling, stale generation, duplicate/reordered event, crash-boundary, malicious attachment, output injection, token projection, arbitrary export, and provider outage negative suites pass with one Radio-local fenced writer lease."
+      - "Slack privacy, retention, availability, no-E2EE, user-owned app, no-Spacesuit-cloud, and host-online prerequisites are documented accurately; the README and public documentation contain no project-maturity note, capability-status badge, or maturity legend."
+      - "Radio-only session transport and Remote host-loopback WebSocket allow CLI, Desktop, Remote, or Radio to connect to the same app-server and exact thread without a prior-client disconnect or Spacesuit presence gate. A new connection attempted while another is connected succeeds; upstream may retain both or cleanly displace the earlier connection, and a displaced client reconnects to the exact thread. Active-turn arbitration, pending-request first-response resolution, stale controls, transport restart, and same-thread recovery pass without a second app-server or agent container."
+      - "All required limits are frozen, every required live/fake cell passes without skip, and the immutable report contains no provider credential, user content, bearer URL, or opaque session value."
+    unlocks: []
+
+  - id: "G9"
+    title: "v1 release qualification"
+    depends_on: ["G2", "G3", "G4", "G5", "G6", "G7", "G8", "G8R", "G10"]
+    required_work_packages:
+      - "WP-002"
+      - "WP-003"
+      - "WP-004"
+      - "WP-005"
+      - "WP-006"
+      - "WP-007"
+      - "WP-008"
+      - "WP-009"
+      - "WP-010"
+      - "WP-011"
+      - "WP-012"
+      - "WP-013"
+      - "WP-014"
+      - "WP-015"
+      - "WP-016"
+      - "WP-017"
+      - "WP-019"
+      - "WP-020"
+      - "WP-021"
+    direct_contributors: ["WP-017"]
+    report_owner_work_package: "WP-017"
+    acceptance:
+      - "The full required platform, backend, security, failure-injection, performance, and sustained dogfood matrices pass, including two substantive projects: one large repository and one large multi-service Kubernetes project, plus concurrent revisions of the same project."
+      - >-
+        The complete allow-and-deny corpus is replayed from every governed
+        workload origin, with live enforcement-health loss and verified
+        unchanged-plan recovery, before any release verdict is accepted.
+      - "Packaging, update, compatibility, documentation, accessibility, links, examples, SBOM, signatures, provenance, licenses, notices, vulnerability, secret, and prohibited-content audits pass."
+      - "Every retained first-party runtime component traces to a current requirement, is implemented in Rust, and requires no interpreted runtime or test/evidence system for product operation."
+      - "Zero unresolved critical or high security findings and zero release-blocking functional defects remain."
+      - "Every public claim maps to accepted evidence and every Spacesuit-owned required behavior remains in the Apache-2.0 local core."
+      - "Radio G1R and G8R evidence remains accepted, Slack setup/privacy/availability documentation is current, and the release includes no Spacesuit-operated messaging endpoint or required Spacesuit client."
+    unlocks: ["v1-release"]
+
+  - id: "G10"
+    title: "Single-owner multi-project Mission Control"
+    depends_on: ["G8R"]
+    required_work_packages: ["WP-021"]
+    direct_contributors: ["WP-021"]
+    report_owner_work_package: "WP-021"
+    acceptance:
+      - "Slack App Home accurately aggregates every locally registered project and its agents, remains concise and usable on iPhone, and reconstructs from Hub routes plus documented app-server state without treating Slack history as authoritative."
+      - "One project channel per registered project and one Slack thread per Codex agent support several simultaneous agents on independently owned writable targets with zero crossed workspace, environment, credential, controller, output, notification, or cleanup behavior."
+      - "Model and effort controls come only from each exact app-server model/list response in advertised order, and every command in the pinned Codex client source has one reviewed exact-operation, Slack-presentation, or upstream-client-only disposition."
+      - "Ordinary text, visual controls, textual commands, literal slash-looking prompts, start-agent, steer, interrupt, default-allow restart, default-deny restart rejection before mutation, reconnect, and stale-action behavior pass without unknown command forwarding, silent shared writable state, or broader fallback."
+      - "Per-project off, needs-attention, and needs-attention-and-completion policies produce only their selected notification-eligible Slack messages; actual Slack or OS push delivery remains upstream-owned and is not claimed."
+      - "Task reports are bounded, mobile-readable, exclude raw diffs, logs, secrets, opaque identifiers, and hidden reasoning, and keep untrusted agent semantics separate from authoritative controller/app-server facts."
+      - "Codex Remote selects several Desktop-registered Spacesuit projects through unchanged upstream behavior and one authenticated loopback SSH endpoint per environment, with no Spacesuit Remote UI, public port, SSH router, or per-agent port."
+      - "Separately confirmed Delete removes exactly one selected registered environment through authoritative Hub quiescence and common native full cleanup; workspace and Codex history plus native/Controller/Hub registrations are absent before Deleted, duplicate/crash recovery preserves one deletion, and other environments and project registration remain."
+      - "The implementation adds only the declared Rust Hub, environment-session endpoint, optional Runtime Controller and the explicitly enabled native worker in the existing executable for registered Fresh and exact Delete; it adds no other installation-scoped resident native Radio process, cloud endpoint, public inbound listener, model gateway, app-server patch, general protocol proxy, interpreted product runtime, multi-owner role, or cross-agent orchestration path. Existing per-environment default-deny policy controllers retain their WP-010 authority."
+    unlocks: ["multi-project-mission-control-release", "WP-022"]
+
+  - id: "G11"
+    title: "Radio Hub logical-room communication"
+    depends_on: ["G10"]
+    required_work_packages: ["WP-022"]
+    direct_contributors: ["WP-022"]
+    report_owner_work_package: "WP-022"
+    acceptance:
+      - "Exact registered agents in one project exchange bounded source-attributed messages through Hub-owned two-member direct rooms and explicit bounded group rooms; the Hub derives recipients only from current room membership and delivers each logical input once to each authorized recipient."
+      - "Every logical room has one Hub-authored root thread in the project's private owner-visible Slack communication channel; the owner can inspect it and may optionally post ordinary clearly human-attributed text without becoming an agent member or gaining control authority."
+      - "The Hub authenticates an agent source from its exact current environment route or a human source from the exact route-owner provider identity attached to the mirror; provider identifiers and message content never define room identity, membership, recipients, or authority, and cross-project communication remains default-deny."
+      - "Wrong-project, unknown, stale, forged, non-member, changed-membership, changed-duplicate, oversized, expired, provider-failed, and destination-failed messages produce one typed bounded outcome with no broader recipient or authority fallback."
+      - "Slack credentials remain Hub-only; message content grants no control, configuration, lifecycle, credential, workspace, or security authority and does not enter logs, diagnostics, or evidence."
+      - "Only existing bounded room metadata, encrypted TTL delivery state, and provider cursors are reused for retry, restart, deduplication, and expiry; terminal and expired content is removed and no permanent Spacesuit transcript, collaboration database, or provider-owned routing identity exists."
+      - "The implementation adds no mission/task graph, assignment, scheduler, role model, voting engine, review/QA/rework workflow, artifact handoff, integration manager, workspace manager, agent/thread/workspace/environment migration, executable, daemon, cloud service, listener, direct agent network, app-server patch, protocol proxy, or interpreted runtime."
+    unlocks: ["single-project-agent-communication-release"]
+
+optional_evaluations:
+  - id: "WP-018"
+    prerequisites: ["G0", "G1", "separate-owner-activation"]
+    release_dependency: false
+    required_gate_consumer: false
+    verdicts:
+      go: >-
+        Every bounded mandatory real-host cell, preregistered resource budget,
+        and invariant passes. This permits only a later adoption proposal.
+      conditional_unproven: >-
+        A real-host cell, inspection surface, preregistered budget, or required
+        proof is missing. Production adoption remains unauthorized.
+      no_go: >-
+        A contract, isolation, enforcement, durability, secret, ownership, or
+        cleanup invariant fails or must be weakened. Production adoption
+        remains unauthorized.
