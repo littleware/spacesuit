@@ -453,6 +453,9 @@ pub struct ResourceObservation {
     pub recorded_ownership: OwnershipProof,
     pub observed_ownership: Option<OwnershipProof>,
     pub durability: DurabilityDecision,
+    /// Other logical scopes stored in this same physical resource.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contained_scopes: Vec<DurabilityScope>,
     pub activity: ResourceActivity,
     pub retained_dependency: bool,
     pub estimated_bytes: Option<u64>,
@@ -460,6 +463,21 @@ pub struct ResourceObservation {
 
 impl ResourceObservation {
     pub fn validate(&self) -> Result<(), HostControlError> {
+        if !self.contained_scopes.is_empty()
+            && (self.durability.scope != DurabilityScope::Compute
+                || self.contained_scopes.iter().any(|scope| {
+                    !matches!(
+                        scope,
+                        DurabilityScope::Workspace | DurabilityScope::CodexSession
+                    )
+                })
+                || self.contained_scopes.iter().collect::<BTreeSet<_>>().len()
+                    != self.contained_scopes.len())
+        {
+            return Err(HostControlError::invalid(
+                "contained data scopes must be unique workspace or Codex scopes in compute",
+            ));
+        }
         self.durability.validate()
     }
 }

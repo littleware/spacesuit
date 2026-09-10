@@ -61,6 +61,8 @@ pub(crate) fn expand_project_configuration(value: &Value) -> Result<Value, Confi
             "compute": "replaceable",
             "workspace": "durable",
             "codexSession": "durable",
+            "workspaceStorage": optional_text(value, "/storage/workspace").unwrap_or("container"),
+            "codexHomeStorage": optional_text(value, "/storage/codex_home").unwrap_or("container"),
             "credentials": "refreshable",
             "caches": "replaceable",
             "copiedInputs": "replaceable",

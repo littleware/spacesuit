@@ -16,7 +16,7 @@ use spacesuit_agent_session::{
 };
 use spacesuit_core::{
     backend::{ProviderRequest, ProviderStatus, invoke},
-    configuration::Digest,
+    configuration::{Digest, StorageConfiguration, StorageMode},
     environment::ResourceLimits,
     host_control::{AdmissionSupervisor, Id, Journal, WorkloadGate},
     network_control::{
@@ -57,6 +57,626 @@ use tungstenite::{
 use zeroize::Zeroizing;
 
 const TIMESTAMP: &str = "2026-08-22T12:00:00Z";
+
+#[test]
+#[ignore = "requires SPACESUIT_WP005_DOCKER_IMAGE and an explicitly selected local Docker context"]
+fn native_storage_scopes_preserve_reconfiguration_and_control_deletion() {
+    let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT").unwrap();
+    let image =
+        ContainerImage::new(std::env::var("SPACESUIT_WP005_DOCKER_IMAGE").unwrap()).unwrap();
+    for (index, storage) in [
+        StorageConfiguration {
+            workspace: StorageMode::Container,
+            codex_home: StorageMode::Container,
+        },
+        StorageConfiguration {
+            workspace: StorageMode::Container,
+            codex_home: StorageMode::Volume,
+        },
+        StorageConfiguration {
+            workspace: StorageMode::Volume,
+            codex_home: StorageMode::Container,
+        },
+        StorageConfiguration {
+            workspace: StorageMode::Volume,
+            codex_home: StorageMode::Volume,
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let serial = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let owner = Id::new(format!("wp016-storage-{serial}-{index}")).unwrap();
+        let nonce = Id::new("storage-1").unwrap();
+        let mut cleanup = OwnedCleanup::new(context.clone(), owner.clone(), nonce.clone());
+        let temporary = temporary_directory(serial).with_extension(format!("storage-{index}"));
+        fs::create_dir(&temporary).unwrap();
+        let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+        let mut provider = DockerFoundationProvider::new(
+            DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap(),
+        );
+        let opposite = |mode| {
+            if mode == StorageMode::Container {
+                StorageMode::Volume
+            } else {
+                StorageMode::Container
+            }
+        };
+        let base = EnsureWorkspaceRequest::new(
+            owner,
+            Id::new("environment-1").unwrap(),
+            nonce,
+            image.clone(),
+            "developer",
+            PreparedWorkspace::Local(local_plan()),
+        )
+        .unwrap()
+        .with_unrestricted_network();
+        let initial = workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            "initial",
+            "initial",
+            DockerFoundationRequest::EnsureWorkspace(base.clone().with_storage(
+                StorageConfiguration {
+                    workspace: opposite(storage.workspace),
+                    codex_home: opposite(storage.codex_home),
+                },
+            )),
+        ));
+        cleanup.track(&initial);
+        let mut current = workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            "start-initial",
+            "start-initial",
+            DockerFoundationRequest::Start(initial),
+        ));
+        let contents = exec(
+            &mut provider,
+            &mut journal,
+            "seed",
+            current.clone(),
+            [
+                "sh",
+                "-c",
+                "set -eu; printf 'tracked\\n' > tracked; printf 'ignored\\nworktrees/\\n' > .gitignore; git add tracked .gitignore; git -c user.name=Test -c user.email=test@example.invalid commit -m test >/dev/null; git worktree add -b worktree-test /workspace/worktrees/secondary >/dev/null; printf 'pending\\n' > worktrees/secondary/worktree-untracked; printf 'dirty\\n' >> tracked; printf 'untracked\\n' > untracked; printf 'ignored\\n' > ignored; mkdir -p /home/developer/.codex/sessions; printf 'history\\n' > /home/developer/.codex/sessions/storage-test",
+            ],
+        );
+        assert_eq!(contents.exit_code, Some(0));
+        let original = trim_exec(exec(
+            &mut provider,
+            &mut journal,
+            "original-head",
+            current.clone(),
+            ["git", "rev-parse", "HEAD"],
+        ));
+        let name = current.container_name.clone();
+        for iteration in 0..2 {
+            let inject_copy_failure = index == 0 && iteration == 1;
+            if inject_copy_failure {
+                assert_eq!(
+                    exec(
+                        &mut provider,
+                        &mut journal,
+                        "hide-copy-source",
+                        current.clone(),
+                        [
+                            "mv",
+                            "/home/developer/.codex",
+                            "/home/developer/.codex-test-recovery"
+                        ]
+                    )
+                    .exit_code,
+                    Some(0)
+                );
+            }
+            current = workspace_response(invoke_operation(
+                &mut provider,
+                &mut journal,
+                &format!("stop-{iteration}"),
+                "stop",
+                DockerFoundationRequest::Stop(current),
+            ));
+            let prior_id = current.compute_instance_id.clone();
+            let mut request = base
+                .clone()
+                .with_storage(storage)
+                .with_prior_resources(current.clone());
+            if iteration == 1 {
+                request = request
+                    .with_prior_replaceable_compute_ownership(current.container_ownership.clone());
+            }
+            if inject_copy_failure {
+                let failed = invoke(
+                    &mut provider,
+                    &mut journal,
+                    TIMESTAMP,
+                    TIMESTAMP,
+                    ProviderRequest {
+                        operation_id: Id::new("interrupted-transfer").unwrap(),
+                        idempotency_key: Id::new("interrupted-transfer-key").unwrap(),
+                        intent_digest: Digest::of_text("interrupted-transfer"),
+                        payload: DockerFoundationRequest::EnsureWorkspace(request.clone()),
+                    },
+                )
+                .err()
+                .expect("an incomplete copy must not be ready");
+                assert_eq!(
+                    failed.code,
+                    spacesuit_core::host_control::HostControlErrorCode::PartialState
+                );
+                let source = prior_id.as_ref().unwrap().as_str();
+                let labels = inspect_labels(&context, ResourceKind::Container, source).unwrap();
+                assert_eq!(
+                    labels.get("dev.spacesuit.owner"),
+                    Some(&current.owner_id.to_string())
+                );
+                assert_eq!(
+                    labels.get("dev.spacesuit.creation-nonce"),
+                    Some(&current.creation_nonce.to_string())
+                );
+                // Repair only the injected missing directory in the exact
+                // retained test source, then retry through the normal provider.
+                for arguments in [
+                    vec!["container", "start", source],
+                    vec![
+                        "exec",
+                        "--user",
+                        "developer",
+                        source,
+                        "sh",
+                        "-c",
+                        "test -f /workspace/untracked && test -f /home/developer/.codex-test-recovery/sessions/storage-test && mv /home/developer/.codex-test-recovery /home/developer/.codex",
+                    ],
+                    vec!["container", "stop", "--time", "10", source],
+                ] {
+                    assert!(
+                        Command::new("docker")
+                            .args(["--context", &context])
+                            .args(arguments)
+                            .output()
+                            .unwrap()
+                            .status
+                            .success()
+                    );
+                }
+            }
+            let replacement = workspace_response(invoke_operation(
+                &mut provider,
+                &mut journal,
+                &format!("replace-{iteration}"),
+                &format!("configuration-{iteration}"),
+                DockerFoundationRequest::EnsureWorkspace(request),
+            ));
+            assert_eq!(replacement.container_name, name);
+            assert_ne!(replacement.compute_instance_id, prior_id);
+            assert_eq!(
+                replacement.volume_name.is_some(),
+                storage.workspace == StorageMode::Volume
+            );
+            assert_eq!(
+                replacement.codex_session_volume_name.is_some(),
+                storage.codex_home == StorageMode::Volume
+            );
+            // The predecessor is retained until the replacement record is durable.
+            assert!(
+                inspect_labels(
+                    &context,
+                    ResourceKind::Container,
+                    prior_id.as_ref().unwrap().as_str()
+                )
+                .is_some()
+            );
+            let checkpoint = temporary.join("resources.json");
+            let mut file = fs::File::create(&checkpoint).unwrap();
+            file.write_all(&serde_json::to_vec(&replacement).unwrap())
+                .unwrap();
+            file.sync_all().unwrap();
+            current = provider.complete_storage_transfer(&replacement).unwrap();
+            // A crash after retirement but before saving its acknowledgement
+            // retries safely from the same durable pending-transfer record.
+            assert_eq!(
+                provider.complete_storage_transfer(&replacement).unwrap(),
+                current
+            );
+            current = workspace_response(invoke_operation(
+                &mut provider,
+                &mut journal,
+                &format!("start-{iteration}"),
+                "start",
+                DockerFoundationRequest::Start(current),
+            ));
+            assert_eq!(
+                trim_exec(exec(
+                    &mut provider,
+                    &mut journal,
+                    &format!("head-{iteration}"),
+                    current.clone(),
+                    ["git", "rev-parse", "HEAD"]
+                )),
+                original
+            );
+            let verified = exec(
+                &mut provider,
+                &mut journal,
+                &format!("data-{iteration}"),
+                current.clone(),
+                [
+                    "sh",
+                    "-c",
+                    "test \"$(cat tracked)\" = \"$(printf 'tracked\\ndirty')\" && test -f untracked && test -f ignored && test \"$(cat /home/developer/.codex/sessions/storage-test)\" = history && test \"$(git -C worktrees/secondary rev-parse HEAD)\" = \"$(git rev-parse HEAD)\" && test \"$(cat worktrees/secondary/worktree-untracked)\" = pending",
+                ],
+            );
+            assert_eq!(verified.exit_code, Some(0), "storage mode {storage:?}");
+        }
+        current = workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            "stop-reuse",
+            "stop",
+            DockerFoundationRequest::Stop(current),
+        ));
+        let reused = workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            "reuse",
+            "settings-only",
+            DockerFoundationRequest::EnsureWorkspace(
+                base.clone()
+                    .with_storage(storage)
+                    .with_prior_resources(current.clone()),
+            ),
+        ));
+        assert_eq!(reused.compute_instance_id, current.compute_instance_id);
+        // An external delete removes only this exact disposable compute object.
+        assert_eq!(
+            inspect_labels(&context, ResourceKind::Container, &current.container_name)
+                .unwrap()
+                .get("dev.spacesuit.owner"),
+            Some(&current.owner_id.to_string())
+        );
+        assert!(
+            Command::new("docker")
+                .args([
+                    "--context",
+                    &context,
+                    "container",
+                    "rm",
+                    current.compute_instance_id.as_ref().unwrap().as_str()
+                ])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let recreated = workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            "after-delete",
+            "current-configuration",
+            DockerFoundationRequest::EnsureWorkspace(
+                base.clone()
+                    .with_storage(storage)
+                    .with_prior_resources(current.clone()),
+            ),
+        ));
+        assert_eq!(recreated.container_name, name);
+        assert_ne!(recreated.compute_instance_id, current.compute_instance_id);
+        let recreated = workspace_response(invoke_operation(
+            &mut provider,
+            &mut journal,
+            "start-deleted",
+            "start",
+            DockerFoundationRequest::Start(recreated),
+        ));
+        for (scope, mode, path) in [
+            ("workspace", storage.workspace, "/workspace/untracked"),
+            (
+                "codex",
+                storage.codex_home,
+                "/home/developer/.codex/sessions/storage-test",
+            ),
+        ] {
+            let result = exec(
+                &mut provider,
+                &mut journal,
+                &format!("deleted-{scope}"),
+                recreated.clone(),
+                ["test", "-f", path],
+            );
+            assert_eq!(
+                result.exit_code,
+                Some(if mode == StorageMode::Volume { 0 } else { 1 }),
+                "{storage:?} {scope}"
+            );
+        }
+        if index == 3 {
+            let stopped = workspace_response(invoke_operation(
+                &mut provider,
+                &mut journal,
+                "stop-before-scope-reset",
+                "stop",
+                DockerFoundationRequest::Stop(recreated),
+            ));
+            let old_id = stopped.compute_instance_id.as_ref().unwrap().as_str();
+            assert_eq!(
+                inspect_labels(&context, ResourceKind::Container, old_id)
+                    .unwrap()
+                    .get("dev.spacesuit.owner"),
+                Some(&stopped.owner_id.to_string())
+            );
+            assert!(
+                Command::new("docker")
+                    .args(["--context", &context, "container", "rm", old_id])
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+            let fresh = workspace_response(invoke_operation(
+                &mut provider,
+                &mut journal,
+                "fresh-container-scopes",
+                "container-storage-after-delete",
+                DockerFoundationRequest::EnsureWorkspace(
+                    base.with_storage(StorageConfiguration {
+                        workspace: StorageMode::Container,
+                        codex_home: StorageMode::Container,
+                    })
+                    .with_prior_resources(stopped.clone()),
+                ),
+            ));
+            assert!(fresh.pending_storage_predecessor.is_some());
+            let mut checkpoint = fs::File::create(temporary.join("resources.json")).unwrap();
+            checkpoint
+                .write_all(&serde_json::to_vec(&fresh).unwrap())
+                .unwrap();
+            checkpoint.sync_all().unwrap();
+            let fresh = provider.complete_storage_transfer(&fresh).unwrap();
+            for name in [
+                stopped.volume_name.as_ref().unwrap(),
+                stopped.codex_session_volume_name.as_ref().unwrap(),
+            ] {
+                assert!(inspect_labels(&context, ResourceKind::Volume, name).is_none());
+            }
+            let fresh = workspace_response(invoke_operation(
+                &mut provider,
+                &mut journal,
+                "start-fresh-container-scopes",
+                "start",
+                DockerFoundationRequest::Start(fresh),
+            ));
+            assert_eq!(exec(&mut provider, &mut journal, "fresh-scope-data", fresh,
+                ["sh", "-c", "test ! -e /workspace/untracked && test ! -e /home/developer/.codex/sessions/storage-test"])
+                .exit_code, Some(0));
+        }
+        drop(provider);
+        drop(journal);
+        cleanup.finish();
+        fs::remove_dir_all(temporary).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "requires the network-capable project image and an explicitly selected Docker Desktop context"]
+fn native_storage_replacement_requires_fresh_network_admission() {
+    let context = std::env::var("SPACESUIT_WP005_DOCKER_CONTEXT").unwrap();
+    let image =
+        ContainerImage::new(std::env::var("SPACESUIT_WP005_DOCKER_IMAGE").unwrap()).unwrap();
+    let serial = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let owner = Id::new(format!("wp016-admission-{serial}")).unwrap();
+    let nonce = Id::new("creation-1").unwrap();
+    let target = DockerTarget::new(DockerProduct::DockerDesktop, context.clone()).unwrap();
+    let mut cleanup = OwnedCleanup::new(context, owner.clone(), nonce.clone());
+    let temporary = temporary_directory(serial).with_extension("storage-admission");
+    fs::create_dir(&temporary).unwrap();
+    let mut journal = Journal::open(temporary.join("operations.jsonl")).unwrap();
+    let mut provider = DockerFoundationProvider::new(target);
+    let plans = wp010_network_plans(image.digest(), false);
+    let services = HostPolicyServices::start(&plans.policy).unwrap();
+    let base = EnsureWorkspaceRequest::new(
+        owner,
+        Id::new("environment-1").unwrap(),
+        nonce,
+        image.clone(),
+        "developer",
+        PreparedWorkspace::Local(local_plan()),
+    )
+    .unwrap()
+    .with_storage(StorageConfiguration {
+        workspace: StorageMode::Container,
+        codex_home: StorageMode::Container,
+    });
+    let request = |workspace, sequence| {
+        EnsureNetworkedWorkspaceRequest::new(
+            workspace,
+            plans.clone(),
+            services.binding().clone(),
+            NetworkAdmissionEvidence {
+                admission_nonce_digest: Digest::of_text(&format!("storage-admission-{sequence}")),
+                supervisor_identity_digest: image.admission_supervisor_identity(),
+                tls_evidence_id: Id::new(format!("storage-tls-{sequence}")).unwrap(),
+                observed_at: Timestamp::new(jiff::Timestamp::now().to_string()).unwrap(),
+            },
+        )
+        .unwrap()
+    };
+    let first = networked_workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "first",
+        "first",
+        DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(request(base.clone(), 1))),
+    ));
+    cleanup.track(&first.resources);
+    let mut admission = AdmissionSupervisor::from_journal(journal.records());
+    provider
+        .open_operational_network_admission(
+            Id::new("open-first").unwrap(),
+            &first,
+            services.health_handle(),
+            &mut admission,
+            &mut journal,
+        )
+        .unwrap();
+    let sentinels = exec(
+        &mut provider,
+        &mut journal,
+        "sentinels",
+        first.resources.clone(),
+        [
+            "sh",
+            "-c",
+            "touch /workspace/retained; mkdir -p /home/developer/.codex/sessions; touch /home/developer/.codex/sessions/retained",
+        ],
+    );
+    assert_eq!(
+        sentinels.exit_code,
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&sentinels.stderr)
+    );
+    let stopped = workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "stop-first",
+        "stop",
+        DockerFoundationRequest::Stop(first.resources.clone()),
+    ));
+    let changed = base
+        .with_prior_resources(stopped.clone())
+        .with_runtime_resources(ResourceLimits {
+            cpu_milli: 1_250,
+            memory_bytes: 805_306_368,
+            process_limit: 321,
+            storage_bytes: 2_147_483_648,
+        })
+        .unwrap();
+    let mut next_request = request(changed.clone(), 2);
+    next_request.retained_resources = Some(stopped.clone());
+    let interrupted = networked_workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "replacement",
+        "changed-container-resources",
+        DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(next_request)),
+    ));
+    // Lose the controller after transfer and namespace creation, before the
+    // successful replacement is acknowledged or admitted. The old source
+    // record must recover this partial graph and require another fresh epoch.
+    drop(provider);
+    let mut provider = DockerFoundationProvider::new(
+        DockerTarget::new(DockerProduct::DockerDesktop, cleanup.context.clone()).unwrap(),
+    );
+    let mut retry_request = request(changed, 3);
+    retry_request.retained_resources = Some(stopped);
+    let replacement = networked_workspace_response(invoke_operation(
+        &mut provider,
+        &mut journal,
+        "replacement-retry",
+        "replacement-after-controller-loss",
+        DockerFoundationRequest::EnsureNetworkedWorkspace(Box::new(retry_request)),
+    ));
+    assert_ne!(
+        replacement.resources.compute_instance_id,
+        interrupted.resources.compute_instance_id
+    );
+    assert_ne!(
+        replacement.receipt.admission_binding,
+        interrupted.receipt.admission_binding
+    );
+    assert_eq!(
+        replacement.resources.container_name,
+        first.resources.container_name
+    );
+    assert_ne!(
+        replacement.resources.compute_instance_id,
+        first.resources.compute_instance_id
+    );
+    assert_ne!(
+        replacement.receipt.admission_binding,
+        first.receipt.admission_binding
+    );
+    let denied = invoke(
+        &mut provider,
+        &mut journal,
+        TIMESTAMP,
+        TIMESTAMP,
+        ProviderRequest {
+            operation_id: Id::new("before-admission").unwrap(),
+            idempotency_key: Id::new("before-admission-key").unwrap(),
+            intent_digest: Digest::of_text("before-admission"),
+            payload: DockerFoundationRequest::Exec(
+                CapturedExecRequest::new(replacement.resources.clone(), vec!["true".to_owned()])
+                    .unwrap(),
+            ),
+        },
+    )
+    .unwrap();
+    assert_eq!(denied.status, ProviderStatus::Failed);
+    let mut admission = AdmissionSupervisor::from_journal(journal.records());
+    assert!(
+        provider
+            .open_operational_network_admission(
+                Id::new("reject-interrupted-admission").unwrap(),
+                &interrupted,
+                services.health_handle(),
+                &mut admission,
+                &mut journal,
+            )
+            .is_err()
+    );
+    provider
+        .open_operational_network_admission(
+            Id::new("open-replacement").unwrap(),
+            &replacement,
+            services.health_handle(),
+            &mut admission,
+            &mut journal,
+        )
+        .unwrap();
+    assert_eq!(
+        exec(
+            &mut provider,
+            &mut journal,
+            "retained",
+            replacement.resources.clone(),
+            [
+                "sh",
+                "-c",
+                "test -f /workspace/retained && test -f /home/developer/.codex/sessions/retained"
+            ]
+        )
+        .exit_code,
+        Some(0)
+    );
+    let checkpoint = temporary.join("resources.json");
+    let mut file = fs::File::create(checkpoint).unwrap();
+    file.write_all(&serde_json::to_vec(&replacement.resources).unwrap())
+        .unwrap();
+    file.sync_all().unwrap();
+    let resources = provider
+        .complete_storage_transfer(&replacement.resources)
+        .unwrap();
+    invoke_operation(
+        &mut provider,
+        &mut journal,
+        "stop-final",
+        "stop-final",
+        DockerFoundationRequest::Stop(resources),
+    );
+    drop(provider);
+    drop(journal);
+    cleanup.finish();
+    fs::remove_dir_all(temporary).unwrap();
+}
 
 #[test]
 #[ignore = "requires SPACESUIT_WP005_DOCKER_IMAGE and an explicitly selected local Docker context"]
@@ -350,7 +970,7 @@ fn native_docker_foundation_preserves_the_local_workspace() {
             stopped
                 .network_ownership
                 .expect("the owned environment network is removed"),
-            stopped.volume_ownership,
+            stopped.volume_ownership.unwrap(),
         ]
     );
 
@@ -508,8 +1128,8 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
         "stop-public-remote",
         DockerFoundationRequest::Stop(started),
     ));
-    let preserved_workspace = stopped.volume_ownership.clone();
-    let preserved_session = stopped.codex_session_volume_ownership.clone();
+    let preserved_workspace = stopped.volume_ownership.clone().unwrap();
+    let preserved_session = stopped.codex_session_volume_ownership.clone().unwrap();
     let receipt = cleanup_response(invoke_operation(
         &mut provider,
         &mut journal,
@@ -540,8 +1160,14 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
         "ensure-public-remote",
         DockerFoundationRequest::EnsureWorkspace(request.clone()),
     ));
-    assert_eq!(reused.volume_ownership, preserved_workspace);
-    assert_eq!(reused.codex_session_volume_ownership, preserved_session);
+    assert_eq!(
+        reused.volume_ownership.as_ref().unwrap(),
+        &preserved_workspace
+    );
+    assert_eq!(
+        reused.codex_session_volume_ownership.as_ref().unwrap(),
+        &preserved_session
+    );
     let restarted = workspace_response(invoke_operation(
         &mut provider,
         &mut journal,
@@ -605,7 +1231,10 @@ fn native_docker_acquires_and_preserves_a_public_remote_workspace() {
         "recreate-public-remote-workspace",
         DockerFoundationRequest::EnsureWorkspace(request),
     ));
-    assert_eq!(recreated.codex_session_volume_ownership, preserved_session);
+    assert_eq!(
+        recreated.codex_session_volume_ownership.as_ref().unwrap(),
+        &preserved_session
+    );
     let recreated = workspace_response(invoke_operation(
         &mut provider,
         &mut journal,
@@ -1193,7 +1822,7 @@ fn native_docker_runs_one_exact_environment_private_engine() {
         stopped.container_ownership.clone(),
         engine.socket_volume_ownership.clone(),
         engine.state_volume_ownership.clone(),
-        stopped.volume_ownership.clone(),
+        stopped.volume_ownership.clone().unwrap(),
     ];
     let receipt = cleanup_response(invoke_operation(
         &mut provider,
@@ -3737,10 +4366,10 @@ impl OwnedCleanup {
     }
 
     fn track(&mut self, resources: &DockerResourceSet) {
-        self.names = vec![
-            (ResourceKind::Container, resources.container_name.clone()),
-            (ResourceKind::Volume, resources.volume_name.clone()),
-        ];
+        self.names = vec![(ResourceKind::Container, resources.container_name.clone())];
+        if let Some(volume) = &resources.volume_name {
+            self.names.push((ResourceKind::Volume, volume.clone()));
+        }
         if let Some(network) = &resources.network_name {
             self.names.push((ResourceKind::Network, network.clone()));
         }

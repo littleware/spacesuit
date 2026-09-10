@@ -283,7 +283,13 @@ impl LaunchCommand {
         let statusline = prepared.configuration.codex_statusline();
         let native_client = request
             .connect
-            .then(|| native_client::prepare(statusline, &request.codex_arguments))
+            .then(|| {
+                native_client::prepare(
+                    prepared.configuration.codex_configuration(),
+                    statusline,
+                    &request.codex_arguments,
+                )
+            })
             .transpose()?;
         if prepared.configuration.network_control_enabled() {
             let controller = controller::ensure(

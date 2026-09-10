@@ -769,13 +769,13 @@ impl DockerRuntimeBackend {
                             == observed.private_control_ingress
                         && current.resources.private_engine == observed.private_engine
                         && require_exact_ownership(
-                            &current.resources.volume_ownership,
-                            &observed.volume_ownership,
+                            current.resources.workspace_ownership(),
+                            observed.workspace_ownership(),
                         )
                         .is_ok()
                         && require_exact_ownership(
-                            &current.resources.codex_session_volume_ownership,
-                            &observed.codex_session_volume_ownership,
+                            current.resources.codex_home_ownership(),
+                            observed.codex_home_ownership(),
                         )
                         .is_ok()
                         && match (
@@ -3257,14 +3257,15 @@ mod tests {
             gpus: Vec::new(),
             projection_mounts: Vec::new(),
             projection_environment: Vec::new(),
-            volume_name: format!("workspace-{environment_id}"),
-            codex_session_volume_name: format!("codex-{environment_id}"),
+            pending_storage_predecessor: None,
+            volume_name: Some(format!("workspace-{environment_id}")),
+            codex_session_volume_name: Some(format!("codex-{environment_id}")),
             container_name: format!("environment-{environment_id}"),
             compute_instance_id: Some(
                 Id::new(format!("compute-instance-{creation_nonce}")).unwrap(),
             ),
-            volume_ownership: proof("workspace"),
-            codex_session_volume_ownership: proof("codex"),
+            volume_ownership: Some(proof("workspace")),
+            codex_session_volume_ownership: Some(proof("codex")),
             container_ownership: proof("environment"),
             network_name: Some(format!("network-{environment_id}")),
             network_ownership: Some(proof("network")),
@@ -3891,7 +3892,8 @@ mod tests {
         };
 
         let mut drifted = replacement.clone();
-        drifted.volume_ownership.receipt_digest = Digest::of_text("crossed-workspace");
+        drifted.volume_ownership.as_mut().unwrap().receipt_digest =
+            Digest::of_text("crossed-workspace");
         fake.lock()
             .unwrap()
             .environments

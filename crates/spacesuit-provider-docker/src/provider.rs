@@ -20,7 +20,7 @@ use serde_json::{Map as JsonMap, Value as JsonValue, json};
 use sha2::{Digest as _, Sha256};
 use spacesuit_core::{
     backend::{Provider, ProviderFailure, ProviderRequest, ProviderResponse, ProviderStatus},
-    configuration::Digest,
+    configuration::{Digest, StorageConfiguration, StorageMode},
     environment::{EnvironmentInstanceId, ResourceLimits},
     host_control::{
         AdmissionDisposition, AdmissionEvidence, AdmissionGateState, AdmissionPermit,
@@ -65,11 +65,11 @@ use crate::{
     DockerGpuIntent, DockerHostArchitecture, DockerHostEngineAccess, DockerHostNamespace,
     DockerHostOperatingSystem, DockerNetworkAccess, DockerNetworkedWorkspace,
     DockerPrivateEngineAccess, DockerPrivateEnginePlan, DockerPrivateEngineResources,
-    DockerProduct, DockerProjectionEnvironmentRecord, DockerProjectionMountRecord,
-    DockerRadioSshEndpoint, DockerResourceSet, DockerRuntimeIdentity, DockerRuntimeSecurityIntent,
-    DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent, EnsureNetworkedWorkspaceRequest,
-    EnsureWorkspaceRequest, FoundationRejection, FoundationRejectionCode, RemoveWorkspaceRequest,
-    UncredentialedNetworkProbe,
+    DockerProduct, DockerProjectionEnvironmentRecord, DockerProjectionFileRecord,
+    DockerProjectionMountRecord, DockerRadioSshEndpoint, DockerResourceSet, DockerRuntimeIdentity,
+    DockerRuntimeSecurityIntent, DockerSeccompIntent, DockerTarget, DockerUserNamespaceIntent,
+    EnsureNetworkedWorkspaceRequest, EnsureWorkspaceRequest, FoundationRejection,
+    FoundationRejectionCode, RemoveWorkspaceRequest, UncredentialedNetworkProbe,
     codex_image::{
         CODEX_RUNTIME_CONTRACT_PATH, CodexPackageManifest, CodexRuntimeContract,
         IMAGE_CONTRACT_PATH, ImageContract,
@@ -657,6 +657,10 @@ struct DockerResultFileStat {
 trait CommandRunner: Send {
     fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()>;
 
+    fn transfer_archive(&mut self, _source: &[String], _destination: &[String]) -> Result<(), ()> {
+        Err(())
+    }
+
     fn run_with_input(
         &mut self,
         _arguments: &[String],
@@ -736,6 +740,62 @@ impl Drop for DockerProxyConnection {
 }
 
 impl CommandRunner for NativeDockerRunner {
+    fn transfer_archive(&mut self, source: &[String], destination: &[String]) -> Result<(), ()> {
+        let mut source = DockerProxyConnection {
+            child: native_docker_command(source)?
+                .spawn_piped()
+                .map_err(|_| ())?,
+        };
+        let mut destination = DockerProxyConnection {
+            child: native_docker_command(destination)?
+                .spawn_piped()
+                .map_err(|_| ())?,
+        };
+        drop(source.take_stdin());
+        let mut input = source.take_stdout().ok_or(())?;
+        let mut output = destination.take_stdin().ok_or(())?;
+        let source_errors = drain_admission_output(source.take_stderr().ok_or(())?);
+        let destination_errors = drain_admission_output(destination.take_stderr().ok_or(())?);
+        let destination_output = drain_admission_output(destination.take_stdout().ok_or(())?);
+        let copied = thread::spawn(move || {
+            let mut buffer = Zeroizing::new([0_u8; 64 * 1024]);
+            loop {
+                let count = input.read(&mut buffer[..])?;
+                if count == 0 {
+                    return Ok::<_, io::Error>(());
+                }
+                output.write_all(&buffer[..count])?;
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(30 * 60);
+        let succeeded = loop {
+            match (source.try_wait(), destination.try_wait()) {
+                (Ok(Some(left)), Ok(Some(right))) => break left.success() && right.success(),
+                (Err(_), _) | (_, Err(_)) => break false,
+                (Ok(Some(status)), _) | (_, Ok(Some(status))) if !status.success() => break false,
+                _ if Instant::now() >= deadline => break false,
+                _ => thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        if !succeeded {
+            source.terminate();
+            destination.terminate();
+        }
+        let copied = copied.join().is_ok_and(|result| result.is_ok());
+        let drained = [
+            source_errors.join(),
+            destination_errors.join(),
+            destination_output.join(),
+        ]
+        .into_iter()
+        .all(|result| result.is_ok());
+        if succeeded && copied && drained {
+            Ok(())
+        } else {
+            Err(())
+        }
+    }
+
     fn run(&mut self, arguments: &[String]) -> Result<CommandOutput, ()> {
         let outcome = native_docker_command(arguments)?.run().map_err(|_| ())?;
         if outcome.stdout_truncated || outcome.stderr_truncated {
@@ -1061,9 +1121,58 @@ impl DockerWorkspaceExporter {
     }
 
     fn git_output(&mut self, arguments: &[&str]) -> Option<String> {
+        if self.resources.volume_name.is_none() {
+            let read = |provider: &mut DockerFoundationProvider, path: &str, limit| {
+                provider
+                    .read_container_file(&self.resources, path, limit)
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+            };
+            let head = read(&mut self.provider, "/workspace/.git/HEAD", 4096)?;
+            let head = head.trim();
+            let reference = head.strip_prefix("ref: ");
+            if arguments == ["symbolic-ref", "--quiet", "--short", "HEAD"] {
+                return reference
+                    .and_then(|name| name.strip_prefix("refs/heads/"))
+                    .map(str::to_owned);
+            }
+            if arguments != ["rev-parse", "--verify", "HEAD"] {
+                return None;
+            }
+            let Some(reference) = reference else {
+                return Some(head.to_owned());
+            };
+            if !reference.starts_with("refs/")
+                || reference
+                    .split('/')
+                    .any(|part| part.is_empty() || part == "." || part == "..")
+                || reference.chars().any(char::is_control)
+                || reference.contains('\\')
+            {
+                return None;
+            }
+            if let Some(commit) = read(
+                &mut self.provider,
+                &format!("/workspace/.git/{reference}"),
+                4096,
+            ) {
+                return Some(commit.trim().to_owned());
+            }
+            return read(
+                &mut self.provider,
+                "/workspace/.git/packed-refs",
+                1024 * 1024,
+            )?
+            .lines()
+            .find_map(|line| {
+                line.split_once(' ')
+                    .filter(|(_, name)| *name == reference)
+                    .map(|(commit, _)| commit.to_owned())
+            });
+        }
         let mount = format!(
             "type=volume,src={},dst=/workspace,readonly",
-            self.resources.volume_name
+            self.resources.volume_name.as_deref()?
         );
         let mut command = vec![
             "--context".to_owned(),
@@ -1101,14 +1210,14 @@ impl ExportExecutor for DockerWorkspaceExporter {
         preview: &ExportPreview,
     ) -> Result<ExportReceipt, HostControlError> {
         require_exact_ownership(
-            &self.resources.volume_ownership,
+            self.resources.workspace_ownership(),
             &preview.workspace_ownership,
         )?;
         let observed = self
             .provider
             .observe_recorded(&self.resources)
             .map_err(|_| HostControlError::provider_contract_mismatch())?;
-        require_exact_ownership(&preview.workspace_ownership, &observed.volume_ownership)?;
+        require_exact_ownership(&preview.workspace_ownership, observed.workspace_ownership())?;
         let head_ref = self
             .git_output(&["symbolic-ref", "--quiet", "--short", "HEAD"])
             .unwrap_or_else(|| "HEAD".to_owned());
@@ -1633,12 +1742,20 @@ impl DockerFoundationProvider {
         pending: &PendingNetworkAdmission,
         networked: &DockerNetworkedWorkspace,
     ) -> Result<DockerResourceSet, ProviderFailure> {
-        let observed =
-            self.observe_expected(&pending.expected, false)
-                .map_err(|issue| match issue {
-                    ObservationIssue::Mismatch => provider_contract(),
-                    ObservationIssue::Failure(failure) => failure,
-                })?;
+        let mut observed = self
+            .observe_expected(&pending.expected, false)
+            .map_err(|issue| match issue {
+                ObservationIssue::Mismatch => provider_contract(),
+                ObservationIssue::Failure(failure) => failure,
+            })?;
+        // The stopped transfer source is controller bookkeeping, outside the
+        // admitted primary's observed resource graph. Its own immutable
+        // ownership is checked again before transfer completion removes it.
+        observed.pending_storage_predecessor = pending
+            .workspace
+            .resources
+            .pending_storage_predecessor
+            .clone();
         if !observed.running || observed != networked.resources {
             return Err(provider_contract());
         }
@@ -1767,12 +1884,17 @@ impl DockerFoundationProvider {
         {
             return Err(provider_contract());
         }
-        let observed =
-            self.observe_expected(&pending.expected, false)
-                .map_err(|issue| match issue {
-                    ObservationIssue::Mismatch => provider_contract(),
-                    ObservationIssue::Failure(failure) => failure,
-                })?;
+        let mut observed = self
+            .observe_expected(&pending.expected, false)
+            .map_err(|issue| match issue {
+                ObservationIssue::Mismatch => provider_contract(),
+                ObservationIssue::Failure(failure) => failure,
+            })?;
+        observed.pending_storage_predecessor = pending
+            .workspace
+            .resources
+            .pending_storage_predecessor
+            .clone();
         if !observed.running || observed != networked.resources {
             return Err(provider_contract());
         }
@@ -2688,6 +2810,116 @@ impl DockerFoundationProvider {
             receipts.extend(self.publish_projection_batch_owned(&resources, batch)?);
         }
         Ok(receipts)
+    }
+
+    pub fn reconcile_projection_files(
+        &mut self,
+        recorded: &DockerResourceSet,
+        prior: &[DockerProjectionFileRecord],
+        files: Vec<ProjectionFile>,
+    ) -> Result<Vec<DockerProjectionFileRecord>, ProviderFailure> {
+        let current: Vec<_> = files.iter().map(DockerProjectionFileRecord::from).collect();
+        let removed: Vec<_> = prior
+            .iter()
+            .filter(|prior| {
+                !current
+                    .iter()
+                    .any(|file| file.target_path == prior.target_path)
+            })
+            .cloned()
+            .collect();
+        if !removed.is_empty() {
+            self.check_projection_targets(recorded, &removed, true, false)?;
+        }
+        self.publish_projection_files(recorded, files)?;
+        if !removed.is_empty() {
+            self.check_projection_targets(recorded, &removed, true, true)?;
+        }
+        Ok(current)
+    }
+
+    pub fn projection_files_match(
+        &mut self,
+        recorded: &DockerResourceSet,
+        files: &[DockerProjectionFileRecord],
+    ) -> Result<bool, ProviderFailure> {
+        self.check_projection_targets(recorded, files, false, false)
+    }
+
+    fn check_projection_targets(
+        &mut self,
+        recorded: &DockerResourceSet,
+        files: &[DockerProjectionFileRecord],
+        allow_missing: bool,
+        remove: bool,
+    ) -> Result<bool, ProviderFailure> {
+        if files.is_empty() {
+            return Ok(true);
+        }
+        let resources = self.running_owned_resources(recorded)?;
+        if !self.require_network_admission(&resources)? {
+            return Err(provider_contract());
+        }
+        let script = r#"set -eu
+allow_missing=$1
+remove=$2
+shift 2
+while test "$#" -gt 0; do
+    target=$1
+    expected=$2
+    mode=$3
+    shift 3
+    parent=${target%/*}
+    while test -n "$parent"; do
+        test ! -L "$parent" || exit 2
+        parent=${parent%/*}
+    done
+    if test ! -e "$target" && test ! -L "$target"; then
+        test "$allow_missing" = yes && continue
+        exit 1
+    fi
+    test -f "$target" && test ! -L "$target" || exit 2
+    test "$(stat -c %u -- "$target")" = "$(id -u)" || exit 2
+    actual=$(sha256sum -- "$target")
+    actual=${actual%% *}
+    test "$actual" = "$expected" || exit 1
+    test "$(stat -c %a -- "$target")" = "$mode" || exit 1
+    if test "$remove" = yes; then rm -- "$target"; fi
+done
+"#;
+        let mut arguments = strings([
+            "container",
+            "exec",
+            "--user",
+            resources.runtime_user.as_str(),
+            resources.container_name.as_str(),
+            "/bin/sh",
+            "-c",
+            script,
+            "spacesuit-projection-reconcile",
+            if allow_missing { "yes" } else { "no" },
+            if remove { "yes" } else { "no" },
+        ]);
+        for file in files {
+            if !safe_absolute_container_path(&file.target_path) || file.permissions > 0o777 {
+                return Err(provider_contract());
+            }
+            arguments.extend([
+                file.target_path.clone(),
+                file.integrity_digest.as_str()[7..].to_owned(),
+                format!("{:o}", file.permissions),
+            ]);
+        }
+        let result = self.docker(arguments)?;
+        match result.exit_code {
+            Some(0) => Ok(true),
+            Some(1) if !allow_missing => Ok(false),
+            _ => Err(if remove {
+                uncertain()
+            } else {
+                provider_contract()
+            }),
+        }
     }
 
     /// Publish one projection. Kept as the narrow public adapter for callers
@@ -3894,6 +4126,73 @@ impl DockerFoundationProvider {
         request: &EnsureWorkspaceRequest,
         networked: bool,
     ) -> Result<WorkspacePreparation, ProviderFailure> {
+        // Acquisition settings describe the next checkout. A surviving exact
+        // workspace keeps its original acquisition binding and contents.
+        if self.workspace_checkpoint.is_none()
+            && let Some(prior) = &request.prior_resources
+        {
+            if prior.owner_id != request.owner_id
+                || prior.environment_id != request.environment_id
+                || prior.environment_instance_id != request.environment_instance_id
+                || !recorded_resource_contract_matches(prior, &self.target)
+            {
+                return Err(provider_contract());
+            }
+            let primary = match &prior.compute_instance_id {
+                Some(id) => self
+                    .observe_container(id.as_str())
+                    .map_err(observation_failure)?,
+                None => None,
+            };
+            let labels = if let Some(primary) = primary {
+                require_fresh_ownership(
+                    &self.target,
+                    &prior.container_name,
+                    &primary.config.labels,
+                    &prior.container_ownership,
+                )?;
+                Some(primary.config.labels)
+            } else if request.storage.workspace == StorageMode::Volume
+                && let Some(name) = &prior.volume_name
+            {
+                match self.observe_volume(name).map_err(observation_failure)? {
+                    Some(volume) if recorded_matches_volume(prior, &volume, &self.target) => {
+                        Some(volume.labels)
+                    }
+                    Some(_) => return Err(provider_contract()),
+                    None => None,
+                }
+            } else {
+                None
+            };
+            if let Some(labels) = labels {
+                let plan_digest = labels
+                    .get(LABEL_PLAN)
+                    .cloned()
+                    .and_then(|value| Digest::try_from(value).ok())
+                    .ok_or_else(provider_contract)?;
+                let resolution = match (
+                    labels.get(LABEL_REMOTE_REF),
+                    labels.get(LABEL_REMOTE_COMMIT),
+                ) {
+                    (Some(reference), Some(commit)) => Some(
+                        RemoteRefResolution::new(
+                            serde_json::from_str(reference).map_err(|_| provider_contract())?,
+                            commit.clone(),
+                            RefSource::Authored,
+                        )
+                        .map_err(|_| provider_contract())?,
+                    ),
+                    (None, None) => None,
+                    _ => return Err(provider_contract()),
+                };
+                return Ok(WorkspacePreparation::Retained {
+                    workspace_id: prior.workspace_id.clone(),
+                    plan_digest,
+                    resolution,
+                });
+            }
+        }
         match &request.workspace {
             PreparedWorkspace::Local(plan) => {
                 if !matches!(
@@ -3971,36 +4270,88 @@ impl DockerFoundationProvider {
                         Ok(resolution)
                     })
                     .transpose()?;
-                let resolution = match self.observe_volume(&volume_name) {
-                    Ok(Some(volume)) => {
-                        match remote_resolution_from_labels(intent, &volume.labels) {
-                            Some(resolution) => resolution,
-                            None => {
-                                return Ok(WorkspacePreparation::Rejected(Handled::rejected(
-                                    FoundationRejectionCode::DkrOwnershipMismatch,
-                                    "the existing workspace volume has no valid acquisition resolution",
-                                )));
+                let current_name = request
+                    .prior_resources
+                    .as_ref()
+                    .map(|prior| prior.container_name.clone())
+                    .unwrap_or_else(|| {
+                        environment_container_name(
+                            &request.owner_id,
+                            &request.environment_instance_id,
+                        )
+                    });
+                let mut current = self
+                    .observe_container(&current_name)
+                    .map_err(observation_failure)?;
+                if current.is_none()
+                    && let Some(id) = request
+                        .prior_resources
+                        .as_ref()
+                        .and_then(|prior| prior.compute_instance_id.as_ref())
+                {
+                    current = self
+                        .observe_container(id.as_str())
+                        .map_err(observation_failure)?;
+                }
+                let retained_resolution = current.as_ref().and_then(|container| {
+                    let labels = &container.config.labels;
+                    let owned = [
+                        (LABEL_OWNER, request.owner_id.as_str()),
+                        (LABEL_ENVIRONMENT, request.environment_id.as_str()),
+                        (LABEL_WORKSPACE, workspace_id.as_str()),
+                        (LABEL_TARGET, self.target.fingerprint().as_str()),
+                        (LABEL_RESOURCE_KIND, "primary-container"),
+                    ]
+                    .iter()
+                    .all(|(key, value)| labels.get(*key).is_some_and(|actual| actual == value));
+                    owned
+                        .then(|| remote_resolution_from_labels(intent, labels))
+                        .flatten()
+                });
+                let retained_volume = if request.storage.workspace == StorageMode::Volume {
+                    self.observe_volume(&volume_name)
+                } else {
+                    Ok(None)
+                };
+                let resolution = if let Some(resolution) = retained_resolution {
+                    resolution
+                } else {
+                    match retained_volume {
+                        Ok(Some(volume)) => {
+                            match remote_resolution_from_labels(intent, &volume.labels) {
+                                Some(resolution) => resolution,
+                                None => {
+                                    return Ok(WorkspacePreparation::Rejected(Handled::rejected(
+                                        FoundationRejectionCode::DkrOwnershipMismatch,
+                                        "the existing workspace volume has no valid acquisition resolution",
+                                    )));
+                                }
                             }
                         }
-                    }
-                    Ok(None) if pinned_resolution.is_some() => pinned_resolution
-                        .clone()
-                        .expect("checked pinned resolution"),
-                    Ok(None) => {
-                        match self.resolve_remote_ref(metadata, request, intent, &workspace_id)? {
-                            RemoteResolutionAttempt::Ready(resolution) => resolution,
-                            RemoteResolutionAttempt::Rejected(rejection) => {
-                                return Ok(WorkspacePreparation::Rejected(*rejection));
+                        Ok(None) if pinned_resolution.is_some() => pinned_resolution
+                            .clone()
+                            .expect("checked pinned resolution"),
+                        Ok(None) => {
+                            match self.resolve_remote_ref(
+                                metadata,
+                                request,
+                                intent,
+                                &workspace_id,
+                            )? {
+                                RemoteResolutionAttempt::Ready(resolution) => resolution,
+                                RemoteResolutionAttempt::Rejected(rejection) => {
+                                    return Ok(WorkspacePreparation::Rejected(*rejection));
+                                }
                             }
                         }
+                        Err(ObservationIssue::Mismatch) => {
+                            return Ok(WorkspacePreparation::Rejected(Handled::rejected(
+                                FoundationRejectionCode::DkrOwnershipMismatch,
+                                "the existing workspace volume cannot be inspected exactly",
+                            )));
+                        }
+                        Err(ObservationIssue::Failure(failure)) => return Err(failure),
                     }
-                    Err(ObservationIssue::Mismatch) => {
-                        return Ok(WorkspacePreparation::Rejected(Handled::rejected(
-                            FoundationRejectionCode::DkrOwnershipMismatch,
-                            "the existing workspace volume cannot be inspected exactly",
-                        )));
-                    }
-                    Err(ObservationIssue::Failure(failure)) => return Err(failure),
                 };
                 if pinned_resolution
                     .as_ref()
@@ -4186,9 +4537,9 @@ impl DockerFoundationProvider {
     fn ensure_workspace_mode(
         &mut self,
         metadata: &RequestMetadata,
-        request: EnsureWorkspaceRequest,
+        mut request: EnsureWorkspaceRequest,
         networked: Option<&EnsureNetworkedWorkspaceRequest>,
-        prepared: Option<(WorkspacePlan, Option<RemoteAcquisition>)>,
+        prepared: Option<WorkspacePreparation>,
     ) -> Result<Handled, ProviderFailure> {
         if request.engine_authority.validate_for(&self.target).is_err() {
             return Ok(Handled::rejected(
@@ -4257,43 +4608,24 @@ impl DockerFoundationProvider {
                 "a verified restricted network plan requires the exact restrictive runtime-security baseline",
             ));
         }
-        let (plan, remote) = match prepared {
+        let prepared = match prepared {
             Some(prepared) => prepared,
-            None => {
-                match self.prepare_workspace_for_ensure(metadata, &request, networked.is_some())? {
-                    WorkspacePreparation::Ready { plan, remote } => (plan, remote),
-                    WorkspacePreparation::Rejected(rejection) => return Ok(rejection),
-                }
-            }
+            None => self.prepare_workspace_for_ensure(metadata, &request, networked.is_some())?,
         };
-        let valid_contract = serde_json::to_value(&plan)
-            .ok()
-            .and_then(|value| WorkspaceContract::from_json(value).ok())
-            .is_some_and(
-                |contract| matches!(contract, WorkspaceContract::Plan(validated) if validated == plan),
-            );
-        if !valid_contract {
-            return Ok(Handled::rejected(
-                FoundationRejectionCode::DkrContractMismatch,
-                "workspace plan does not match the frozen workspace contract",
-            ));
+        if let WorkspacePreparation::Rejected(rejection) = prepared {
+            return Ok(rejection);
         }
-        if plan.runtime_path() != WORKSPACE_PATH {
-            return Ok(Handled::rejected(
-                FoundationRejectionCode::DkrContractMismatch,
-                "the workspace plan does not use the frozen runtime path",
-            ));
+        if let Some(prior) = &request.prior_resources {
+            request.creation_nonce = prior.creation_nonce.clone();
         }
-        let workspace_id = match Id::new(plan.workspace_id()) {
-            Ok(value) => value,
-            Err(_) => {
-                return Ok(Handled::rejected(
-                    FoundationRejectionCode::DkrContractMismatch,
-                    "workspace identity cannot be represented by the foundational provider",
-                ));
-            }
+        let (mut workspace_id, plan_digest, resolution) = prepared.binding()?;
+        if let Some(prior) = &request.prior_resources {
+            workspace_id = prior.workspace_id.clone();
+        }
+        let remote = match prepared {
+            WorkspacePreparation::Ready { remote, .. } => remote,
+            _ => None,
         };
-        let plan_digest = digest_json(&plan)?;
         let mut expected = if let Some(networked) = networked {
             ExpectedWorkspace::new_networked(
                 &self.target,
@@ -4301,21 +4633,22 @@ impl DockerFoundationProvider {
                 networked,
                 workspace_id,
                 plan_digest,
-                remote.as_ref().map(|remote| remote.resolution.clone()),
+                resolution.clone(),
             )?
-        } else if let Some(remote) = &remote {
+        } else if let Some(resolution) = resolution {
             ExpectedWorkspace::new_remote(
                 &self.target,
                 metadata,
                 &request,
                 workspace_id,
                 plan_digest,
-                remote.resolution.clone(),
+                resolution,
             )?
         } else {
             ExpectedWorkspace::new(&self.target, metadata, &request, workspace_id, plan_digest)?
         };
 
+        self.bind_retained_storage(&mut expected, request.prior_resources.as_deref())?;
         if let Some(private_engine) = &expected.private_engine
             && !self.image_exists(private_engine.plan.image.as_str())?
         {
@@ -4330,7 +4663,11 @@ impl DockerFoundationProvider {
             networked
                 .and_then(|request| request.retained_resources.as_ref())
                 .map(|resources| &resources.container_ownership)
-                .or(request.prior_replaceable_compute_ownership.as_ref()),
+                .or(request.prior_replaceable_compute_ownership.as_ref())
+                .or(request
+                    .prior_resources
+                    .as_ref()
+                    .map(|resources| &resources.container_ownership)),
         )?
         else {
             return Ok(Handled::rejected(
@@ -4339,8 +4676,11 @@ impl DockerFoundationProvider {
             ));
         };
         if let Some(recorded) = networked.and_then(|request| request.retained_resources.as_ref()) {
-            match self.bind_retained_network(&mut expected, recorded) {
-                Ok(()) => {}
+            let mut retained = expected.clone();
+            match self.bind_retained_network(&mut retained, recorded) {
+                Ok(()) => expected = retained,
+                Err(ObservationIssue::Mismatch)
+                    if request.prior_resources.as_deref() == Some(recorded) => {}
                 Err(ObservationIssue::Mismatch) => {
                     return Ok(Handled::rejected(
                         FoundationRejectionCode::DkrOwnershipMismatch,
@@ -4350,9 +4690,23 @@ impl DockerFoundationProvider {
                 Err(ObservationIssue::Failure(failure)) => return Err(failure),
             }
         }
-        let volume_exists = self.volume_exists(&expected.volume_name)?;
-        let codex_session_volume_exists =
-            self.volume_exists(&expected.codex_session_volume_name)?;
+        if self.recover_initial_storage_staging(&expected, request.prior_resources.as_deref())? {
+            container_exists = false;
+        }
+        let predecessor = self.prepare_storage_replacement(&expected, &request)?;
+        if predecessor.is_some() {
+            container_exists = self.container_exists(&expected.container_name)?;
+        }
+        let volume_exists = if expected.storage.workspace == StorageMode::Container {
+            container_exists
+        } else {
+            self.volume_exists(&expected.volume_name)?
+        };
+        let codex_session_volume_exists = if expected.storage.codex_home == StorageMode::Container {
+            container_exists
+        } else {
+            self.volume_exists(&expected.codex_session_volume_name)?
+        };
         let network_exists = match &expected.network {
             Some(network) => self.network_exists(&network.name)?,
             None => false,
@@ -4366,7 +4720,9 @@ impl DockerFoundationProvider {
             None => None,
         };
         if private_presence.is_some_and(|(state, socket, engine)| {
-            state != socket || socket != engine || engine != container_exists
+            state != socket
+                || (predecessor.is_none() && socket != engine)
+                || engine != container_exists
         }) {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrOwnershipMismatch,
@@ -4449,13 +4805,15 @@ impl DockerFoundationProvider {
                 }
             }
             match self.observe_expected(&expected, false) {
-                Ok(resources) => {
+                Ok(mut resources) => {
                     if self.workspace_checkpoint.is_some()
                         && let Some(remote) = &remote
                         && !self.remote_workspace_matches(&expected, remote)?
                     {
                         return Err(uncertain());
                     }
+                    resources.pending_storage_predecessor =
+                        storage_retirement_source(request.prior_resources.as_deref(), &resources);
                     return Handled::success(DockerFoundationResponse::Workspace(Box::new(
                         resources,
                     )));
@@ -4479,25 +4837,35 @@ impl DockerFoundationProvider {
 
         debug_assert!(!container_exists);
 
-        let reused_durable_volume = if volume_exists {
-            match self.observe_volume(&expected.volume_name) {
-                Ok(Some(volume)) if expected.volume_matches(&volume, false) => true,
-                Ok(_) | Err(ObservationIssue::Mismatch) => {
-                    return Ok(Handled::rejected(
-                        FoundationRejectionCode::DkrOwnershipMismatch,
-                        "partial workspace volume does not match this owned workspace intent",
-                    ));
+        let reused_durable_volume =
+            if predecessor.is_some() && expected.storage.workspace == StorageMode::Container {
+                true
+            } else if volume_exists {
+                match self.observe_volume(&expected.volume_name) {
+                    Ok(Some(volume)) if expected.volume_matches(&volume, false) => true,
+                    Ok(_) | Err(ObservationIssue::Mismatch) => {
+                        return Ok(Handled::rejected(
+                            FoundationRejectionCode::DkrOwnershipMismatch,
+                            "partial workspace volume does not match this owned workspace intent",
+                        ));
+                    }
+                    Err(ObservationIssue::Failure(failure)) => return Err(failure),
                 }
-                Err(ObservationIssue::Failure(failure)) => return Err(failure),
-            }
-        } else {
-            self.create_volume(&expected)?;
-            match self.observe_volume(&expected.volume_name) {
-                Ok(Some(volume)) if expected.volume_matches(&volume, true) => false,
-                Ok(_) | Err(ObservationIssue::Mismatch) => return Err(uncertain()),
-                Err(ObservationIssue::Failure(_)) => return Err(uncertain()),
-            }
-        };
+            } else {
+                if expected.storage.workspace == StorageMode::Container {
+                    self.clear_storage_staging_volume(
+                        &expected,
+                        &expected.volume_name,
+                        "workspace-staging-volume",
+                    )?;
+                }
+                self.create_volume(&expected)?;
+                match self.observe_volume(&expected.volume_name) {
+                    Ok(Some(volume)) if expected.volume_matches(&volume, true) => false,
+                    Ok(_) | Err(ObservationIssue::Mismatch) => return Err(uncertain()),
+                    Err(ObservationIssue::Failure(_)) => return Err(uncertain()),
+                }
+            };
 
         if self.container_exists(&expected.helper_name)? {
             return Ok(Handled::rejected(
@@ -4513,6 +4881,7 @@ impl DockerFoundationProvider {
         }
         if let Some(remote) = &remote
             && !reused_durable_volume
+            && predecessor.is_none()
         {
             self.initialize_remote_git(&expected, remote)?;
         }
@@ -4524,7 +4893,11 @@ impl DockerFoundationProvider {
             return Err(uncertain());
         }
 
-        let reused_codex_session_volume = if codex_session_volume_exists {
+        let reused_codex_session_volume = if predecessor.is_some()
+            && expected.storage.codex_home == StorageMode::Container
+        {
+            true
+        } else if codex_session_volume_exists {
             match self.observe_volume(&expected.codex_session_volume_name) {
                 Ok(Some(volume)) if expected.codex_session_volume_matches(&volume, false) => true,
                 Ok(_) | Err(ObservationIssue::Mismatch) => {
@@ -4536,6 +4909,13 @@ impl DockerFoundationProvider {
                 Err(ObservationIssue::Failure(failure)) => return Err(failure),
             }
         } else {
+            if expected.storage.codex_home == StorageMode::Container {
+                self.clear_storage_staging_volume(
+                    &expected,
+                    &expected.codex_session_volume_name,
+                    "codex-session-staging-volume",
+                )?;
+            }
             self.create_codex_session_volume(&expected)?;
             match self.observe_volume(&expected.codex_session_volume_name) {
                 Ok(Some(volume)) if expected.codex_session_volume_matches(&volume, true) => false,
@@ -4603,16 +4983,19 @@ impl DockerFoundationProvider {
             }
         }
 
-        if remote.is_none() {
+        if remote.is_none() && predecessor.is_none() {
             self.initialize_local_git(&expected)?;
         }
-        self.initialize_codex_session(&expected)?;
-        self.create_primary_container(&expected)?;
+        if predecessor.is_none() || expected.storage.codex_home == StorageMode::Volume {
+            self.initialize_codex_session(&expected)?;
+        }
+        self.create_primary_container(&expected, predecessor.is_some())?;
+        self.publish_container_storage(&expected, predecessor.as_ref())?;
         self.ensure_radio_hub_attachment(&expected)?;
         if let Some(private_engine) = &expected.private_engine {
             self.create_private_engine_container(&expected, private_engine)?;
         }
-        let resources = match self.observe_expected(
+        let mut resources = match self.observe_expected(
             &expected,
             !(reused_durable_volume
                 || reused_codex_session_volume
@@ -4622,13 +5005,16 @@ impl DockerFoundationProvider {
             Ok(resources) => resources,
             Err(_) => return Err(uncertain()),
         };
+        resources.pending_storage_predecessor = predecessor
+            .map(Box::new)
+            .or_else(|| storage_retirement_source(request.prior_resources.as_deref(), &resources));
         Handled::success(DockerFoundationResponse::Workspace(Box::new(resources)))
     }
 
     fn ensure_networked_workspace(
         &mut self,
         metadata: &RequestMetadata,
-        request: EnsureNetworkedWorkspaceRequest,
+        mut request: EnsureNetworkedWorkspaceRequest,
     ) -> Result<Handled, ProviderFailure> {
         if request.plans.policy.validate().is_err()
             || request.plans.gateway.validate().is_err()
@@ -4646,25 +5032,32 @@ impl DockerFoundationProvider {
         // Remote acquisition is a bounded controller setup operation completed
         // before the agent container starts. The resulting primary runtime is
         // still created only inside the compiled default-deny network.
-        let (workspace_plan, remote) =
-            match self.prepare_workspace_for_ensure(metadata, &request.workspace, true)? {
-                WorkspacePreparation::Ready { plan, remote } => (plan, remote),
-                WorkspacePreparation::Rejected(rejection) => return Ok(rejection),
-            };
-        let workspace_id =
-            Id::new(workspace_plan.workspace_id()).map_err(|_| provider_contract())?;
+        let prepared = self.prepare_workspace_for_ensure(metadata, &request.workspace, true)?;
+        if let WorkspacePreparation::Rejected(rejection) = prepared {
+            return Ok(rejection);
+        }
+        let (mut workspace_id, plan_digest, resolution) = prepared.binding()?;
+        if let Some(prior) = &request.workspace.prior_resources {
+            workspace_id = prior.workspace_id.clone();
+            request.workspace.creation_nonce = prior.creation_nonce.clone();
+        }
         let mut expected = ExpectedWorkspace::new_networked(
             &self.target,
             metadata,
             &request,
             workspace_id,
-            digest_json(&workspace_plan)?,
-            remote.as_ref().map(|remote| remote.resolution.clone()),
+            plan_digest,
+            resolution,
         )?;
         if let Some(prior) = request
             .workspace
             .prior_replaceable_compute_ownership
             .as_ref()
+            .or(request
+                .workspace
+                .prior_resources
+                .as_ref()
+                .map(|prior| &prior.container_ownership))
         {
             if !environment_container_name_matches(
                 &expected.owner_id,
@@ -4678,9 +5071,13 @@ impl DockerFoundationProvider {
             }
             expected.container_name = prior.resource_id.to_string();
         }
+        self.bind_retained_storage(&mut expected, request.workspace.prior_resources.as_deref())?;
         if let Some(recorded) = &request.retained_resources {
-            match self.bind_retained_network(&mut expected, recorded) {
-                Ok(()) => {}
+            let mut retained = expected.clone();
+            match self.bind_retained_network(&mut retained, recorded) {
+                Ok(()) => expected = retained,
+                Err(ObservationIssue::Mismatch)
+                    if request.workspace.prior_resources.as_deref() == Some(recorded) => {}
                 Err(ObservationIssue::Mismatch) => {
                     return Ok(Handled::rejected(
                         FoundationRejectionCode::DkrOwnershipMismatch,
@@ -4695,7 +5092,7 @@ impl DockerFoundationProvider {
             metadata,
             request.workspace.clone(),
             Some(&request),
-            Some((workspace_plan, remote)),
+            Some(prepared),
         )?;
         let mut resources = match ensured.payload {
             DockerFoundationResponse::Workspace(resources) => *resources,
@@ -4956,6 +5353,12 @@ impl DockerFoundationProvider {
         &mut self,
         request: RemoveWorkspaceRequest,
     ) -> Result<Handled, ProviderFailure> {
+        if request.resources.pending_storage_predecessor.is_some() {
+            return Ok(Handled::rejected(
+                FoundationRejectionCode::DkrProcessConflict,
+                "complete the recorded storage transfer before cleanup",
+            ));
+        }
         if request.validate().is_err() {
             return Ok(Handled::rejected(
                 FoundationRejectionCode::DkrContractMismatch,
@@ -5021,22 +5424,25 @@ impl DockerFoundationProvider {
         if request
             .authorized_scopes
             .contains(&DockerCleanupScope::CodexSession)
-        {
-            self.remove_owned_volume(
+            && let (Some(name), Some(ownership)) = (
                 &resources.codex_session_volume_name,
                 &resources.codex_session_volume_ownership,
             )
-            .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
-            removed.push(resources.codex_session_volume_ownership.clone());
+        {
+            self.remove_owned_volume(name, ownership)
+                .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
+            removed.push(ownership.clone());
         }
 
         if request
             .authorized_scopes
             .contains(&DockerCleanupScope::Workspace)
+            && let (Some(name), Some(ownership)) =
+                (&resources.volume_name, &resources.volume_ownership)
         {
-            self.remove_owned_volume(&resources.volume_name, &resources.volume_ownership)
+            self.remove_owned_volume(name, ownership)
                 .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
-            removed.push(resources.volume_ownership.clone());
+            removed.push(ownership.clone());
         }
 
         Handled::success(DockerFoundationResponse::Cleanup(DockerCleanupReceipt {
@@ -5066,8 +5472,9 @@ impl DockerFoundationProvider {
         if request
             .authorized_scopes
             .contains(&DockerCleanupScope::CodexSession)
+            && let Some(name) = &resources.codex_session_volume_name
         {
-            match self.observe_volume(&resources.codex_session_volume_name) {
+            match self.observe_volume(name) {
                 Ok(Some(observed))
                     if recorded_matches_codex_session_volume(
                         resources,
@@ -5086,8 +5493,9 @@ impl DockerFoundationProvider {
         if request
             .authorized_scopes
             .contains(&DockerCleanupScope::Workspace)
+            && let Some(name) = &resources.volume_name
         {
-            match self.observe_volume(&resources.volume_name) {
+            match self.observe_volume(name) {
                 Ok(Some(observed))
                     if recorded_matches_volume(resources, &observed, &self.target) => {}
                 Ok(_) | Err(ObservationIssue::Mismatch) => {
@@ -5134,21 +5542,24 @@ impl DockerFoundationProvider {
         if request
             .authorized_scopes
             .contains(&DockerCleanupScope::CodexSession)
-        {
-            self.remove_owned_volume(
+            && let (Some(name), Some(ownership)) = (
                 &resources.codex_session_volume_name,
                 &resources.codex_session_volume_ownership,
             )
-            .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
-            removed.push(resources.codex_session_volume_ownership.clone());
+        {
+            self.remove_owned_volume(name, ownership)
+                .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
+            removed.push(ownership.clone());
         }
         if request
             .authorized_scopes
             .contains(&DockerCleanupScope::Workspace)
+            && let (Some(name), Some(ownership)) =
+                (&resources.volume_name, &resources.volume_ownership)
         {
-            self.remove_owned_volume(&resources.volume_name, &resources.volume_ownership)
+            self.remove_owned_volume(name, ownership)
                 .map_err(|failure| cleanup_failure(failure, !removed.is_empty()))?;
-            removed.push(resources.volume_ownership.clone());
+            removed.push(ownership.clone());
         }
 
         Handled::success(DockerFoundationResponse::Cleanup(DockerCleanupReceipt {
@@ -6250,6 +6661,21 @@ impl DockerFoundationProvider {
     }
 
     fn container_exists(&mut self, name: &str) -> Result<bool, ProviderFailure> {
+        if valid_lower_hex(name, 64) {
+            return self.named_resource_exists(
+                strings([
+                    "container",
+                    "ls",
+                    "--all",
+                    "--no-trunc",
+                    "--filter",
+                    &format!("id={name}"),
+                    "--format",
+                    "{{json .ID}}",
+                ]),
+                name,
+            );
+        }
         self.named_resource_exists(
             strings([
                 "container",
@@ -6436,6 +6862,490 @@ impl DockerFoundationProvider {
         self.remove_owned_container(&expected.container_name, recorded)
             .map_err(|failure| cleanup_failure(failure, stopped_here))?;
         Ok(true)
+    }
+
+    fn recover_initial_storage_staging(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        prior: Option<&DockerResourceSet>,
+    ) -> Result<bool, ProviderFailure> {
+        let mut staged = false;
+        for (mode, name, labels) in [
+            (
+                expected.storage.workspace,
+                &expected.volume_name,
+                &expected.volume_labels,
+            ),
+            (
+                expected.storage.codex_home,
+                &expected.codex_session_volume_name,
+                &expected.codex_session_volume_labels,
+            ),
+        ] {
+            if mode == StorageMode::Container
+                && let Some(volume) = self.observe_volume(name).map_err(observation_failure)?
+            {
+                if !durable_volume_labels_match(&volume.labels, labels, false) {
+                    return Err(provider_contract());
+                }
+                staged = true;
+            }
+        }
+        if !staged {
+            return Ok(false);
+        }
+        let primary = self
+            .observe_container(&expected.container_name)
+            .map_err(observation_failure)?;
+        if let Some(primary) = &primary
+            && (primary.state.running
+                || !expected.container_matches(primary, false)
+                || prior
+                    .and_then(|prior| prior.compute_instance_id.as_ref())
+                    .is_some_and(|id| id.as_str() == primary.id))
+        {
+            return Err(provider_contract());
+        }
+        if let Some(helper) = self
+            .observe_container(&expected.codex_session_helper_name)
+            .map_err(observation_failure)?
+        {
+            if helper.state.running
+                || !labels_match(
+                    &helper.config.labels,
+                    &expected.codex_session_helper_labels,
+                    false,
+                )
+            {
+                return Err(provider_contract());
+            }
+            let proof = ownership_proof(
+                &expected.provider_id,
+                &expected.codex_session_helper_name,
+                &helper.config.labels,
+            );
+            self.remove_owned_container(&expected.codex_session_helper_name, &proof)?;
+        }
+        if let Some(primary) = primary {
+            let proof = ownership_proof(
+                &expected.provider_id,
+                &expected.container_name,
+                &primary.config.labels,
+            );
+            self.remove_owned_container(&expected.container_name, &proof)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn clear_storage_staging_volume(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        name: &str,
+        kind: &str,
+    ) -> Result<(), ProviderFailure> {
+        let Some(volume) = self.observe_volume(name).map_err(observation_failure)? else {
+            return Ok(());
+        };
+        if ![
+            (LABEL_OWNER, expected.owner_id.as_str()),
+            (LABEL_ENVIRONMENT, expected.environment_id.as_str()),
+            (LABEL_WORKSPACE, expected.workspace_id.as_str()),
+            (LABEL_TARGET, expected.target_fingerprint.as_str()),
+            (LABEL_NONCE, expected.creation_nonce.as_str()),
+            (LABEL_RESOURCE_KIND, kind),
+        ]
+        .iter()
+        .all(|(key, value)| {
+            volume
+                .labels
+                .get(*key)
+                .is_some_and(|actual| actual == value)
+        }) {
+            return Err(provider_contract());
+        }
+        self.remove_owned_volume(
+            name,
+            &ownership_proof(&expected.provider_id, name, &volume.labels),
+        )
+    }
+
+    fn bind_retained_storage(
+        &mut self,
+        expected: &mut ExpectedWorkspace,
+        prior: Option<&DockerResourceSet>,
+    ) -> Result<(), ProviderFailure> {
+        let Some(prior) = prior else {
+            return Ok(());
+        };
+        if !recorded_resource_contract_matches(prior, &self.target)
+            || prior.pending_storage_predecessor.is_some()
+            || prior.owner_id != expected.owner_id
+            || prior.environment_id != expected.environment_id
+            || prior.environment_instance_id != expected.environment_instance_id
+            || prior.workspace_id != expected.workspace_id
+        {
+            return Err(provider_contract());
+        }
+        // Disabling a private engine must not orphan its recorded storage.
+        // Engine-storage transitions require their own declared disposition.
+        if prior.private_engine.is_some() && expected.private_engine.is_none() {
+            return Err(provider_contract());
+        }
+        // A storage receipt identifies the surviving directory independently
+        // of the settings with which its next compute object will be created.
+        for (name, codex) in [
+            (prior.volume_name.as_deref(), false),
+            (prior.codex_session_volume_name.as_deref(), true),
+        ] {
+            if let Some(name) = name
+                && let Some(volume) = self.observe_volume(name).map_err(observation_failure)?
+            {
+                let valid = if codex {
+                    recorded_matches_codex_session_volume(prior, &volume, &self.target)
+                } else {
+                    recorded_matches_volume(prior, &volume, &self.target)
+                };
+                if !valid {
+                    return Err(provider_contract());
+                }
+                if codex && expected.storage.codex_home == StorageMode::Volume {
+                    expected.codex_session_volume_name = volume.name;
+                    expected.codex_session_volume_labels = spacesuit_labels(&volume.labels);
+                } else if !codex && expected.storage.workspace == StorageMode::Volume {
+                    expected.volume_name = volume.name;
+                    expected.volume_labels = spacesuit_labels(&volume.labels);
+                }
+            }
+        }
+        if let (Some(prior_engine), Some(engine)) =
+            (&prior.private_engine, &mut expected.private_engine)
+        {
+            let mut retained_plan = prior_engine.plan.clone();
+            retained_plan.runtime_resources = engine.plan.runtime_resources.clone();
+            if retained_plan != engine.plan {
+                return Err(provider_contract());
+            }
+            for (name, proof, labels) in [
+                (
+                    &prior_engine.state_volume_name,
+                    &prior_engine.state_volume_ownership,
+                    &mut engine.state_volume_labels,
+                ),
+                (
+                    &prior_engine.socket_volume_name,
+                    &prior_engine.socket_volume_ownership,
+                    &mut engine.socket_volume_labels,
+                ),
+            ] {
+                if let Some(volume) = self.observe_volume(name).map_err(observation_failure)? {
+                    require_fresh_ownership(&self.target, name, &volume.labels, proof)?;
+                    *labels = spacesuit_labels(&volume.labels);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare_storage_replacement(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        request: &EnsureWorkspaceRequest,
+    ) -> Result<Option<DockerResourceSet>, ProviderFailure> {
+        let Some(prior) = request.prior_resources.as_deref() else {
+            return Ok(None);
+        };
+        if !recorded_resource_contract_matches(prior, &self.target)
+            || prior.owner_id != expected.owner_id
+            || prior.environment_id != expected.environment_id
+            || prior.environment_instance_id != expected.environment_instance_id
+            || prior.workspace_id != expected.workspace_id
+            || prior.container_name != expected.container_name
+        {
+            return Err(provider_contract());
+        }
+        let Some(id) = &prior.compute_instance_id else {
+            return Err(provider_contract());
+        };
+        let Some(observed) = self
+            .observe_container(id.as_str())
+            .map_err(observation_failure)?
+        else {
+            return Ok(None);
+        };
+        require_fresh_ownership(
+            &self.target,
+            &prior.container_name,
+            &observed.config.labels,
+            &prior.container_ownership,
+        )?;
+        if request.prior_replaceable_compute_ownership.is_none()
+            && expected.container_matches(&observed, false)
+        {
+            return Ok(None);
+        }
+        if observed.id != id.as_str()
+            || observed.config.image != prior.image.as_str()
+            || !recorded_container_mounts_match(
+                &observed.mounts,
+                prior.volume_name.as_deref(),
+                prior.codex_session_volume_name.as_deref(),
+                &codex_home_path(&prior.runtime_user),
+                &prior.engine_authority,
+                prior
+                    .private_engine
+                    .as_ref()
+                    .map(|engine| engine.socket_volume_name.as_str()),
+                &prior.projection_mounts,
+            )
+        {
+            return Err(provider_contract());
+        }
+        for (name, proof) in [
+            (
+                prior.volume_name.as_deref(),
+                prior.volume_ownership.as_ref(),
+            ),
+            (
+                prior.codex_session_volume_name.as_deref(),
+                prior.codex_session_volume_ownership.as_ref(),
+            ),
+        ] {
+            if let (Some(name), Some(proof)) = (name, proof) {
+                let volume = self
+                    .observe_volume(name)
+                    .map_err(observation_failure)?
+                    .ok_or_else(provider_contract)?;
+                require_fresh_ownership(&self.target, name, &volume.labels, proof)?;
+            }
+        }
+        let retained_name = format!("{}-previous-{}", prior.container_name, &id.as_str()[..12]);
+        let name = observed.name.trim_start_matches('/');
+        if name != prior.container_name && name != retained_name {
+            return Err(provider_contract());
+        }
+        if name == retained_name && observed.state.running {
+            return Err(provider_contract());
+        }
+        let partial = if name == retained_name {
+            self.observe_container(&expected.container_name)
+                .map_err(observation_failure)?
+        } else {
+            None
+        };
+        if partial
+            .as_ref()
+            .is_some_and(|partial| !expected.container_matches(partial, false))
+        {
+            return Err(uncertain());
+        }
+        self.close_network_admission(&prior.container_name);
+        if let Some(engine) = &prior.private_engine
+            && let Some(current) = self
+                .observe_container(&engine.container_name)
+                .map_err(observation_failure)?
+        {
+            let ownership = if require_fresh_ownership(
+                &self.target,
+                &engine.container_name,
+                &current.config.labels,
+                &engine.container_ownership,
+            )
+            .is_ok()
+            {
+                engine.container_ownership.clone()
+            } else if let (Some(partial), Some(engine)) = (&partial, &expected.private_engine) {
+                let mut engine = engine.clone();
+                let intent = current
+                    .config
+                    .labels
+                    .get(LABEL_INTENT)
+                    .ok_or_else(provider_contract)?;
+                if Digest::try_from(intent.clone()).is_err() {
+                    return Err(provider_contract());
+                }
+                engine
+                    .container_labels
+                    .insert(LABEL_INTENT.to_owned(), intent.clone());
+                if !engine.container_matches(&current, &partial.id, false) {
+                    return Err(provider_contract());
+                }
+                ownership_proof(
+                    &expected.provider_id,
+                    &engine.container_name,
+                    &current.config.labels,
+                )
+            } else {
+                return Err(provider_contract());
+            };
+            if current.state.running {
+                self.successful_docker(
+                    strings(["container", "stop", "--time", "10", &current.id]),
+                    true,
+                )?;
+            }
+            self.remove_owned_container(&engine.container_name, &ownership)?;
+        }
+        if observed.state.running {
+            self.successful_docker(
+                strings(["container", "stop", "--time", "10", id.as_str()]),
+                true,
+            )?;
+        }
+        if name == prior.container_name {
+            self.successful_docker(
+                strings(["container", "rename", id.as_str(), &retained_name]),
+                true,
+            )?;
+        } else if let Some(partial) = partial {
+            if partial.state.running {
+                self.successful_docker(
+                    strings(["container", "stop", "--time", "10", &partial.id]),
+                    true,
+                )?;
+            }
+            let proof = ownership_proof(
+                &expected.provider_id,
+                &expected.container_name,
+                &partial.config.labels,
+            );
+            self.remove_owned_container(&expected.container_name, &proof)?;
+        }
+        if let Some(network_name) = &prior.network_name
+            && let Some(network) = self
+                .observe_network(network_name)
+                .map_err(observation_failure)?
+        {
+            let recorded_ownership = prior
+                .network_ownership
+                .as_ref()
+                .ok_or_else(provider_contract)?;
+            let ownership = if require_fresh_ownership(
+                &self.target,
+                network_name,
+                &network.labels,
+                recorded_ownership,
+            )
+            .is_ok()
+            {
+                recorded_ownership.clone()
+            } else if name == retained_name {
+                // An interrupted replacement may already have created the
+                // new, still-closed network. Prove its complete current
+                // contract against the retained source's owner and nonce.
+                let mut replacement = expected.network.clone().ok_or_else(provider_contract)?;
+                let intent = network
+                    .labels
+                    .get(LABEL_INTENT)
+                    .ok_or_else(provider_contract)?;
+                if Digest::try_from(intent.clone()).is_err() {
+                    return Err(provider_contract());
+                }
+                replacement
+                    .labels
+                    .insert(LABEL_INTENT.to_owned(), intent.clone());
+                if !labels_match(&network.labels, &replacement.labels, false)
+                    || !replacement.structure_matches(&network, false)
+                {
+                    return Err(provider_contract());
+                }
+                ownership_proof(&expected.provider_id, network_name, &network.labels)
+            } else {
+                return Err(provider_contract());
+            };
+            if observed
+                .network_settings
+                .networks
+                .contains_key(network_name)
+            {
+                self.successful_docker(
+                    strings([
+                        "network",
+                        "disconnect",
+                        "--force",
+                        network_name,
+                        id.as_str(),
+                    ]),
+                    true,
+                )?;
+            }
+            if prior.network_access == DockerNetworkAccess::Isolated
+                || expected.strong_network_control()
+            {
+                self.disconnect_radio_hub_attachment_from_network(
+                    network_name,
+                    &prior.owner_id,
+                    &prior.environment_id,
+                    &prior.workspace_id,
+                )?;
+                self.remove_owned_network(network_name, &ownership)?;
+            }
+        }
+        Ok(Some(prior.clone()))
+    }
+
+    /// Call only after persisting this exact successful transfer result in the
+    /// existing operation record. Retries retain that record until completion.
+    pub fn complete_storage_transfer(
+        &mut self,
+        current: &DockerResourceSet,
+    ) -> Result<DockerResourceSet, ProviderFailure> {
+        let mut current = self
+            .observe_recorded(current)
+            .map_err(observation_failure)?;
+        let Some(prior) = current.pending_storage_predecessor.as_deref() else {
+            return Ok(current);
+        };
+        if prior.pending_storage_predecessor.is_some()
+            || prior.target_fingerprint != current.target_fingerprint
+            || prior.owner_id != current.owner_id
+            || prior.environment_id != current.environment_id
+            || prior.environment_instance_id != current.environment_instance_id
+        {
+            return Err(provider_contract());
+        }
+        let id = prior
+            .compute_instance_id
+            .as_ref()
+            .ok_or_else(provider_contract)?;
+        if current.compute_instance_id.as_ref() == Some(id) {
+            return Err(provider_contract());
+        }
+        if let Some(source) = self
+            .observe_container(id.as_str())
+            .map_err(observation_failure)?
+        {
+            require_fresh_ownership(
+                &self.target,
+                &prior.container_name,
+                &source.config.labels,
+                &prior.container_ownership,
+            )?;
+            if source.state.running || source.id != id.as_str() {
+                return Err(uncertain());
+            }
+            self.successful_docker(strings(["container", "rm", id.as_str()]), true)?;
+        }
+        for (selected, name, ownership) in [
+            (
+                current.volume_name.as_deref(),
+                prior.volume_name.as_deref(),
+                prior.volume_ownership.as_ref(),
+            ),
+            (
+                current.codex_session_volume_name.as_deref(),
+                prior.codex_session_volume_name.as_deref(),
+                prior.codex_session_volume_ownership.as_ref(),
+            ),
+        ] {
+            if let (Some(name), Some(ownership)) = (name, ownership)
+                && selected != Some(name)
+            {
+                self.remove_owned_volume(name, ownership)?;
+            }
+        }
+        current.pending_storage_predecessor = None;
+        Ok(current)
     }
 
     fn radio_hub_attachment(
@@ -8240,29 +9150,243 @@ impl DockerFoundationProvider {
         self.successful_docker(arguments, true).map(|_| ())
     }
 
+    fn copy_container_directory(
+        &mut self,
+        source: &str,
+        path: &str,
+        destination: &str,
+        parent: &str,
+    ) -> Result<(), ProviderFailure> {
+        let mut read = strings([
+            "--context",
+            self.execution_context.as_str(),
+            "container",
+            "cp",
+            "--archive",
+        ]);
+        read.extend([format!("{source}:{path}"), "-".to_owned()]);
+        // The incoming tar already contains numeric ownership. Docker's -a
+        // extraction instead rewrites it to Config.User, which is root for
+        // the admission supervisor and would make developer data unwritable.
+        let mut write = strings([
+            "--context",
+            self.execution_context.as_str(),
+            "container",
+            "cp",
+            "-",
+        ]);
+        write.push(format!("{destination}:{parent}"));
+        self.runner
+            .transfer_archive(&read, &write)
+            .map_err(|_| uncertain())
+    }
+
+    /// The existing initializer volumes are bounded acquisition staging when
+    /// a scope belongs to the primary filesystem. They never enter readiness
+    /// records or remain after successful publication.
+    fn publish_container_storage(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        predecessor: Option<&DockerResourceSet>,
+    ) -> Result<(), ProviderFailure> {
+        let staging_workspace =
+            predecessor.is_none() && expected.storage.workspace == StorageMode::Container;
+        let staging_codex =
+            predecessor.is_none() && expected.storage.codex_home == StorageMode::Container;
+        let destination = self
+            .observe_container(&expected.container_name)
+            .map_err(observation_failure)?
+            .ok_or_else(uncertain)?;
+        if destination.state.running || !expected.container_matches(&destination, false) {
+            return Err(uncertain());
+        }
+        let mut helper = None;
+        if staging_workspace || staging_codex {
+            let mut create = strings([
+                "container",
+                "create",
+                "--pull",
+                "never",
+                "--name",
+                &expected.codex_session_helper_name,
+                "--network",
+                "none",
+                "--entrypoint",
+                "/bin/true",
+            ]);
+            if staging_workspace {
+                create.extend(strings(["--mount", &volume_mount(&expected.volume_name)]));
+            }
+            if staging_codex {
+                create.extend(strings([
+                    "--mount",
+                    &codex_session_volume_mount(
+                        &expected.codex_session_volume_name,
+                        &codex_home_path(&expected.runtime_user),
+                    ),
+                ]));
+            }
+            append_labels(&mut create, &expected.codex_session_helper_labels);
+            create.extend([
+                "--label".to_owned(),
+                format!("com.docker.compose.project={}", expected.container_name),
+                "--label".to_owned(),
+                "com.docker.compose.service=storage-transfer".to_owned(),
+                expected.image.as_str().to_owned(),
+            ]);
+            self.successful_docker(create, true)?;
+            let observed = self
+                .observe_container(&expected.codex_session_helper_name)
+                .map_err(observation_failure)?
+                .ok_or_else(uncertain)?;
+            if observed.state.running
+                || observed.config.image != expected.image.as_str()
+                || !labels_match(
+                    &observed.config.labels,
+                    &expected.codex_session_helper_labels,
+                    true,
+                )
+            {
+                return Err(uncertain());
+            }
+            helper = Some(observed);
+        }
+        let source = predecessor
+            .and_then(|prior| prior.compute_instance_id.as_ref())
+            .map(Id::as_str)
+            .or(helper.as_ref().map(|helper| helper.id.as_str()));
+        let workspace_copy = match predecessor {
+            Some(prior) => {
+                prior.volume_name.as_deref() != expected.workspace_volume()
+                    || expected.storage.workspace == StorageMode::Container
+            }
+            None => staging_workspace,
+        };
+        if workspace_copy {
+            self.copy_container_directory(
+                source.ok_or_else(provider_contract)?,
+                WORKSPACE_PATH,
+                &destination.id,
+                "/",
+            )?;
+        }
+        let codex_copy = match predecessor {
+            Some(prior) => {
+                prior.codex_session_volume_name.as_deref() != expected.codex_home_volume()
+                    || expected.storage.codex_home == StorageMode::Container
+            }
+            None => staging_codex,
+        };
+        if codex_copy {
+            let user = predecessor.map_or(&expected.runtime_user, |prior| &prior.runtime_user);
+            let path = codex_home_path(user);
+            let parent = codex_home_path(&expected.runtime_user)
+                .rsplit_once('/')
+                .ok_or_else(provider_contract)?
+                .0
+                .to_owned();
+            self.copy_container_directory(
+                source.ok_or_else(provider_contract)?,
+                &path,
+                &destination.id,
+                &parent,
+            )?;
+        }
+        if staging_workspace || staging_codex {
+            let helper = helper.ok_or_else(provider_contract)?;
+            let observed = self
+                .observe_container(&helper.id)
+                .map_err(observation_failure)?
+                .ok_or_else(uncertain)?;
+            if observed.id != helper.id
+                || observed.state.running
+                || observed.config.labels != helper.config.labels
+            {
+                return Err(uncertain());
+            }
+            self.successful_docker(strings(["container", "rm", &helper.id]), true)?;
+            for (needed, name, labels) in [
+                (
+                    staging_workspace,
+                    &expected.volume_name,
+                    &expected.volume_labels,
+                ),
+                (
+                    staging_codex,
+                    &expected.codex_session_volume_name,
+                    &expected.codex_session_volume_labels,
+                ),
+            ] {
+                if needed {
+                    let owned = self
+                        .observe_volume(name)
+                        .map_err(observation_failure)?
+                        .ok_or_else(uncertain)?;
+                    if !durable_volume_labels_match(&owned.labels, labels, false) {
+                        return Err(uncertain());
+                    }
+                    self.remove_owned_volume(
+                        name,
+                        &ownership_proof(&expected.provider_id, name, &owned.labels),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn create_primary_container(
         &mut self,
         expected: &ExpectedWorkspace,
+        preserve_predecessor: bool,
     ) -> Result<(), ProviderFailure> {
-        if let Some(identity) = &expected.dev_container_attach {
-            if !expected.strong_network_control() {
+        let compose_hash = if expected.dev_container_attach.is_some() {
+            if !expected.strong_network_control() && !preserve_predecessor {
                 return self.create_primary_container_with_compose(expected);
             }
+            // Compose reconciles by service labels even after a container is
+            // renamed, so it would delete the source before storage transfer.
             // Compose create leaves StdinOnce=false. Restricted admission
             // requires Docker to close stdin when its controller disconnects.
             // Keep the project image and editor selection, and use the existing
             // provider-owned creation path to express that runtime guarantee.
-            let directory = PathBuf::from(identity.local_folder()).join(".devcontainer");
-            require_regular_host_file(&directory.join(DEVCONTAINER_COMPOSE_FILE))?;
-            publish_compose_environment(&directory.join(DEVCONTAINER_COMPOSE_ENV_FILE), expected)?;
-        }
-        self.create_primary_container_direct(expected)
+            let output = self.run_primary_compose(
+                expected,
+                &["config", "--hash", DEVCONTAINER_COMPOSE_SERVICE],
+                false,
+            )?;
+            Some(parse_compose_service_hash(&output.stdout)?)
+        } else {
+            None
+        };
+        self.create_primary_container_direct(expected, compose_hash.as_deref())
     }
 
     fn create_primary_container_with_compose(
         &mut self,
         expected: &ExpectedWorkspace,
     ) -> Result<(), ProviderFailure> {
+        self.run_primary_compose(
+            expected,
+            &[
+                "create",
+                "--no-build",
+                "--pull",
+                "never",
+                "--yes",
+                DEVCONTAINER_COMPOSE_SERVICE,
+            ],
+            true,
+        )
+        .map(|_| ())
+    }
+
+    fn run_primary_compose(
+        &mut self,
+        expected: &ExpectedWorkspace,
+        command: &[&str],
+        may_have_mutated: bool,
+    ) -> Result<CommandOutput, ProviderFailure> {
         let identity = expected
             .dev_container_attach
             .as_ref()
@@ -8280,7 +9404,7 @@ impl DockerFoundationProvider {
             docker_host_path_argument(&compose_file).ok_or_else(provider_contract)?;
         let environment_file =
             docker_host_path_argument(&environment_file).ok_or_else(provider_contract)?;
-        let arguments = strings([
+        let mut arguments = strings([
             "compose",
             "--project-directory",
             &project_directory,
@@ -8292,26 +9416,21 @@ impl DockerFoundationProvider {
             &compose_file,
             "-f",
             "-",
-            "create",
-            "--no-build",
-            "--pull",
-            "never",
-            "--yes",
-            DEVCONTAINER_COMPOSE_SERVICE,
         ]);
+        arguments.extend(command.iter().map(|argument| (*argument).to_owned()));
         let overlay = primary_compose_overlay(expected)?;
         self.successful_docker_with_input_and_environment(
             arguments,
             overlay,
             &expected.projection_environment,
-            true,
+            may_have_mutated,
         )
-        .map(|_| ())
     }
 
     fn create_primary_container_direct(
         &mut self,
         expected: &ExpectedWorkspace,
+        compose_hash: Option<&str>,
     ) -> Result<(), ProviderFailure> {
         let mut arguments = strings([
             "container",
@@ -8321,6 +9440,15 @@ impl DockerFoundationProvider {
             "--name",
             expected.container_name.as_str(),
         ]);
+        if let Some(hash) = compose_hash {
+            if !valid_compose_service_hash(hash) {
+                return Err(provider_contract());
+            }
+            arguments.extend(strings([
+                "--label",
+                &format!("com.docker.compose.config-hash={hash}"),
+            ]));
+        }
         if expected.strong_network_control() {
             let network = expected.network.as_ref().ok_or_else(provider_contract)?;
             arguments.extend(strings([
@@ -8407,19 +9535,24 @@ impl DockerFoundationProvider {
                 projection_mount_argument(mount).ok_or_else(provider_contract)?,
             ]);
         }
-        arguments.extend(strings([
-            "--workdir",
-            WORKSPACE_PATH,
-            "--mount",
-            &volume_mount(&expected.volume_name),
-            "--mount",
-            &codex_session_volume_mount(
-                &expected.codex_session_volume_name,
-                &codex_home_path(&expected.runtime_user),
-            ),
-        ]));
+        arguments.extend(strings(["--workdir", WORKSPACE_PATH]));
+        if let Some(name) = expected.workspace_volume() {
+            arguments.extend(strings(["--mount", &volume_mount(name)]));
+        }
+        if let Some(name) = expected.codex_home_volume() {
+            arguments.extend(strings([
+                "--mount",
+                &codex_session_volume_mount(name, &codex_home_path(&expected.runtime_user)),
+            ]));
+        }
         append_labels(&mut arguments, &expected.container_labels);
         if let Some(identity) = &expected.dev_container_attach {
+            let directory = PathBuf::from(identity.local_folder()).join(".devcontainer");
+            let working_directory =
+                docker_host_path_argument(&directory).ok_or_else(provider_contract)?;
+            let compose_file =
+                docker_host_path_argument(&directory.join(DEVCONTAINER_COMPOSE_FILE))
+                    .ok_or_else(provider_contract)?;
             arguments.extend(strings([
                 "--label",
                 &format!(
@@ -8435,6 +9568,14 @@ impl DockerFoundationProvider {
                 &format!("com.docker.compose.project={}", expected.container_name),
                 "--label",
                 "com.docker.compose.service=spacesuit",
+                "--label",
+                &format!("com.docker.compose.project.working_dir={working_directory}"),
+                "--label",
+                &format!("com.docker.compose.project.config_files={compose_file}"),
+                "--label",
+                "com.docker.compose.container-number=1",
+                "--label",
+                "com.docker.compose.oneoff=False",
             ]));
         }
         arguments.push(expected.image.as_str().to_owned());
@@ -8575,12 +9716,14 @@ impl DockerFoundationProvider {
         expected: &ExpectedWorkspace,
         exact_creation: bool,
     ) -> Result<DockerResourceSet, ObservationIssue> {
-        let volume = self
-            .observe_volume(&expected.volume_name)?
-            .ok_or(ObservationIssue::Mismatch)?;
-        let codex_session_volume = self
-            .observe_volume(&expected.codex_session_volume_name)?
-            .ok_or(ObservationIssue::Mismatch)?;
+        let volume = expected
+            .workspace_volume()
+            .map(|name| self.observe_volume(name)?.ok_or(ObservationIssue::Mismatch))
+            .transpose()?;
+        let codex_session_volume = expected
+            .codex_home_volume()
+            .map(|name| self.observe_volume(name)?.ok_or(ObservationIssue::Mismatch))
+            .transpose()?;
         let primary_container = self
             .observe_container(&expected.container_name)?
             .ok_or(ObservationIssue::Mismatch)?;
@@ -8637,16 +9780,19 @@ impl DockerFoundationProvider {
             }
             None => None,
         };
-        let volume_matches = expected.volume_matches(&volume, exact_creation);
-        let codex_session_volume_matches =
-            expected.codex_session_volume_matches(&codex_session_volume, exact_creation);
+        let volume_matches = volume
+            .as_ref()
+            .is_none_or(|volume| expected.volume_matches(volume, exact_creation));
+        let codex_session_volume_matches = codex_session_volume
+            .as_ref()
+            .is_none_or(|volume| expected.codex_session_volume_matches(volume, exact_creation));
         let container_matches = expected.container_matches(&primary_container, exact_creation);
         if !volume_matches || !codex_session_volume_matches || !container_matches {
             return Err(ObservationIssue::Mismatch);
         }
         Ok(expected.resource_set(
-            &volume,
-            &codex_session_volume,
+            volume.as_ref(),
+            codex_session_volume.as_ref(),
             &primary_container,
             network.as_ref(),
             private_engine.as_ref(),
@@ -8680,12 +9826,16 @@ impl DockerFoundationProvider {
         if !recorded_resource_contract_matches(recorded, &self.target) {
             return Err(ObservationIssue::Mismatch);
         }
-        let volume = self
-            .observe_volume(&recorded.volume_name)?
-            .ok_or(ObservationIssue::Mismatch)?;
-        let codex_session_volume = self
-            .observe_volume(&recorded.codex_session_volume_name)?
-            .ok_or(ObservationIssue::Mismatch)?;
+        let volume = recorded
+            .volume_name
+            .as_deref()
+            .map(|name| self.observe_volume(name)?.ok_or(ObservationIssue::Mismatch))
+            .transpose()?;
+        let codex_session_volume = recorded
+            .codex_session_volume_name
+            .as_deref()
+            .map(|name| self.observe_volume(name)?.ok_or(ObservationIssue::Mismatch))
+            .transpose()?;
         let primary_container = self
             .observe_container(&recorded.container_name)?
             .ok_or(ObservationIssue::Mismatch)?;
@@ -8778,9 +9928,12 @@ impl DockerFoundationProvider {
             }
             None => false,
         };
-        let volume_matches = recorded_matches_volume(recorded, &volume, &self.target);
-        let codex_session_matches =
-            recorded_matches_codex_session_volume(recorded, &codex_session_volume, &self.target);
+        let volume_matches = volume
+            .as_ref()
+            .is_none_or(|volume| recorded_matches_volume(recorded, volume, &self.target));
+        let codex_session_matches = codex_session_volume.as_ref().is_none_or(|volume| {
+            recorded_matches_codex_session_volume(recorded, volume, &self.target)
+        });
         let container_matches =
             recorded_matches_container(recorded, &primary_container, &self.target);
         let network_matches = network
@@ -8838,13 +9991,19 @@ impl DockerFoundationProvider {
         if !recorded_resource_contract_matches(recorded, &self.target) {
             return Err(ObservationIssue::Mismatch);
         }
-        let mut volumes = vec![
-            (&recorded.volume_name, &recorded.volume_ownership),
-            (
-                &recorded.codex_session_volume_name,
-                &recorded.codex_session_volume_ownership,
-            ),
-        ];
+        let mut volumes: Vec<_> = [
+            recorded
+                .volume_name
+                .as_ref()
+                .zip(recorded.volume_ownership.as_ref()),
+            recorded
+                .codex_session_volume_name
+                .as_ref()
+                .zip(recorded.codex_session_volume_ownership.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         if let Some(engine) = &recorded.private_engine {
             volumes.extend([
                 (&engine.state_volume_name, &engine.state_volume_ownership),
@@ -9676,7 +10835,41 @@ enum WorkspacePreparation {
         plan: WorkspacePlan,
         remote: Option<RemoteAcquisition>,
     },
+    Retained {
+        workspace_id: Id,
+        plan_digest: Digest,
+        resolution: Option<RemoteRefResolution>,
+    },
     Rejected(Handled),
+}
+
+impl WorkspacePreparation {
+    fn binding(&self) -> Result<(Id, Digest, Option<RemoteRefResolution>), ProviderFailure> {
+        match self {
+            Self::Ready { plan, remote } => {
+                let valid = serde_json::to_value(plan).ok().and_then(|value| WorkspaceContract::from_json(value).ok())
+                    .is_some_and(|contract| matches!(contract, WorkspaceContract::Plan(validated) if &validated == plan));
+                if !valid || plan.runtime_path() != WORKSPACE_PATH {
+                    return Err(provider_contract());
+                }
+                Ok((
+                    Id::new(plan.workspace_id()).map_err(|_| provider_contract())?,
+                    digest_json(plan)?,
+                    remote.as_ref().map(|remote| remote.resolution.clone()),
+                ))
+            }
+            Self::Retained {
+                workspace_id,
+                plan_digest,
+                resolution,
+            } => Ok((
+                workspace_id.clone(),
+                plan_digest.clone(),
+                resolution.clone(),
+            )),
+            Self::Rejected(_) => Err(provider_contract()),
+        }
+    }
 }
 
 enum RemoteResolutionAttempt {
@@ -9703,6 +10896,7 @@ struct ExpectedWorkspace {
     creation_nonce: Id,
     image: crate::ContainerImage,
     runtime_user: Id,
+    storage: StorageConfiguration,
     engine_authority: crate::DockerEngineAuthorityRequest,
     network_access: DockerNetworkAccess,
     private_control_ingress: Option<PrivateControlIngress>,
@@ -9762,6 +10956,14 @@ struct ExpectedPrivateEngine {
 }
 
 impl ExpectedWorkspace {
+    fn workspace_volume(&self) -> Option<&str> {
+        (self.storage.workspace == StorageMode::Volume).then_some(self.volume_name.as_str())
+    }
+
+    fn codex_home_volume(&self) -> Option<&str> {
+        (self.storage.codex_home == StorageMode::Volume)
+            .then_some(self.codex_session_volume_name.as_str())
+    }
     fn strong_network_control(&self) -> bool {
         self.network
             .as_ref()
@@ -9875,13 +11077,21 @@ impl ExpectedWorkspace {
             return Err(provider_contract());
         }
         let volume_name = resource_name(
-            "workspace",
+            if request.storage.workspace == StorageMode::Volume {
+                "workspace"
+            } else {
+                "workspace-staging"
+            },
             &request.owner_id,
             &request.environment_id,
             &workspace_id,
         );
         let codex_session_volume_name = resource_name(
-            "codex-session",
+            if request.storage.codex_home == StorageMode::Volume {
+                "codex-session"
+            } else {
+                "codex-session-staging"
+            },
             &request.owner_id,
             &request.environment_id,
             &workspace_id,
@@ -9993,6 +11203,7 @@ impl ExpectedWorkspace {
             creation_nonce: request.creation_nonce.clone(),
             image: request.image.clone(),
             runtime_user: request.runtime_user.clone(),
+            storage: request.storage,
             engine_authority: request.engine_authority.clone(),
             network_access: request.network_access,
             private_control_ingress: request.private_control_ingress.clone(),
@@ -10012,8 +11223,22 @@ impl ExpectedWorkspace {
             desktop_ssh_publication,
             network,
             private_engine,
-            volume_labels: labels_for(&common, "workspace-volume"),
-            codex_session_volume_labels: labels_for(&common, "codex-session-volume"),
+            volume_labels: labels_for(
+                &common,
+                if request.storage.workspace == StorageMode::Volume {
+                    "workspace-volume"
+                } else {
+                    "workspace-staging-volume"
+                },
+            ),
+            codex_session_volume_labels: labels_for(
+                &common,
+                if request.storage.codex_home == StorageMode::Volume {
+                    "codex-session-volume"
+                } else {
+                    "codex-session-staging-volume"
+                },
+            ),
             container_labels,
             helper_labels: labels_for(&common, "workspace-initializer"),
             codex_session_helper_labels: labels_for(&common, "codex-session-initializer"),
@@ -10089,8 +11314,8 @@ impl ExpectedWorkspace {
             .runtime_resources_match(self.runtime_resources.as_ref());
         let mounts_match = container_mounts_match(
             &observed.mounts,
-            &self.volume_name,
-            &self.codex_session_volume_name,
+            self.workspace_volume(),
+            self.codex_home_volume(),
             &codex_home_path(&self.runtime_user),
             &self.engine_authority,
             self.private_engine
@@ -10102,15 +11327,24 @@ impl ExpectedWorkspace {
             projection_environment_matches(&observed.config.env, &self.projection_environment);
         let engine_authority_matches =
             container_engine_authority_matches(observed, &self.engine_authority);
-        let labels_match = labels_match(
-            &observed.config.labels,
-            &self.container_labels,
-            exact_creation,
-        );
+        let mut current_labels = self.container_labels.clone();
+        if !exact_creation
+            && let Some(intent) = observed.config.labels.get(LABEL_INTENT)
+            && Digest::try_from(intent.clone()).is_ok()
+        {
+            current_labels.insert(LABEL_INTENT.to_owned(), intent.clone());
+        }
+        let labels_match = labels_match(&observed.config.labels, &current_labels, exact_creation);
         let dev_container_attach_matches = dev_container_attach_matches(
             &observed.config.labels,
             self.dev_container_attach.as_ref(),
         );
+        let compose_discovery_matches = self.dev_container_attach.is_none()
+            || observed
+                .config
+                .labels
+                .get("com.docker.compose.config-hash")
+                .is_some_and(|hash| valid_compose_service_hash(hash));
         id_matches
             && name_matches
             && image_matches
@@ -10121,12 +11355,13 @@ impl ExpectedWorkspace {
             && engine_authority_matches
             && labels_match
             && dev_container_attach_matches
+            && compose_discovery_matches
     }
 
     fn resource_set(
         &self,
-        volume: &VolumeObservation,
-        codex_session_volume: &VolumeObservation,
+        volume: Option<&VolumeObservation>,
+        codex_session_volume: Option<&VolumeObservation>,
         container: &ContainerObservation,
         network: Option<&NetworkObservation>,
         private_engine: Option<&(VolumeObservation, VolumeObservation, ContainerObservation)>,
@@ -10183,19 +11418,18 @@ impl ExpectedWorkspace {
                 .iter()
                 .map(DockerProjectionEnvironmentRecord::from)
                 .collect(),
-            volume_name: self.volume_name.clone(),
-            codex_session_volume_name: self.codex_session_volume_name.clone(),
+            volume_name: volume.map(|volume| volume.name.clone()),
+            codex_session_volume_name: codex_session_volume.map(|volume| volume.name.clone()),
             container_name: self.container_name.clone(),
             compute_instance_id: Some(
                 Id::new(container.id.clone())
                     .expect("an accepted Docker container has a valid immutable ID"),
             ),
-            volume_ownership: ownership_proof(&self.provider_id, &self.volume_name, &volume.labels),
-            codex_session_volume_ownership: ownership_proof(
-                &self.provider_id,
-                &self.codex_session_volume_name,
-                &codex_session_volume.labels,
-            ),
+            pending_storage_predecessor: None,
+            volume_ownership: volume
+                .map(|volume| ownership_proof(&self.provider_id, &volume.name, &volume.labels)),
+            codex_session_volume_ownership: codex_session_volume
+                .map(|volume| ownership_proof(&self.provider_id, &volume.name, &volume.labels)),
             container_ownership: ownership_proof(
                 &self.provider_id,
                 &self.container_name,
@@ -10643,6 +11877,24 @@ fn require_regular_host_file(path: &Path) -> Result<(), ProviderFailure> {
     }
 }
 
+fn valid_compose_service_hash(hash: &str) -> bool {
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn parse_compose_service_hash(output: &[u8]) -> Result<String, ProviderFailure> {
+    let output = std::str::from_utf8(output).map_err(|_| provider_contract())?;
+    let fields: Vec<_> = output.split_whitespace().collect();
+    match fields.as_slice() {
+        [DEVCONTAINER_COMPOSE_SERVICE, hash] if valid_compose_service_hash(hash) => {
+            Ok((*hash).to_owned())
+        }
+        _ => Err(provider_contract()),
+    }
+}
+
 fn publish_compose_environment(
     path: &Path,
     expected: &ExpectedWorkspace,
@@ -10794,6 +12046,23 @@ fn primary_compose_overlay(expected: &ExpectedWorkspace) -> Result<Vec<u8>, Prov
     let mut environment = Vec::new();
     let mut volumes = Vec::new();
     let mut external_volumes = JsonMap::new();
+    for (key, name, target) in [
+        (
+            "workspace",
+            expected.workspace_volume(),
+            WORKSPACE_PATH.to_owned(),
+        ),
+        (
+            "codex-session",
+            expected.codex_home_volume(),
+            codex_home_path(&expected.runtime_user),
+        ),
+    ] {
+        if let Some(name) = name {
+            volumes.push(json!({"type": "volume", "source": key, "target": target}));
+            external_volumes.insert(key.to_owned(), json!({"external": true, "name": name}));
+        }
+    }
     if expected.engine_authority.host().access() == DockerHostEngineAccess::Raw {
         if expected.private_engine.is_none() {
             environment.push(HOST_ENGINE_ENVIRONMENT.to_owned());
@@ -10841,9 +12110,7 @@ fn primary_compose_overlay(expected: &ExpectedWorkspace) -> Result<Vec<u8>, Prov
     if !environment.is_empty() {
         service.insert("environment".to_owned(), json!(environment));
     }
-    if !volumes.is_empty() {
-        service.insert("volumes".to_owned(), JsonValue::Array(volumes));
-    }
+    service.insert("volumes".to_owned(), JsonValue::Array(volumes));
 
     if expected.strong_network_control() {
         service.insert("stdin_open".to_owned(), json!(true));
@@ -10906,17 +12173,19 @@ fn primary_compose_overlay(expected: &ExpectedWorkspace) -> Result<Vec<u8>, Prov
         }
     }
 
-    let mut services = JsonMap::new();
-    services.insert(
-        DEVCONTAINER_COMPOSE_SERVICE.to_owned(),
-        JsonValue::Object(service),
-    );
-    let mut document = JsonMap::new();
-    document.insert("services".to_owned(), JsonValue::Object(services));
-    if !external_volumes.is_empty() {
-        document.insert("volumes".to_owned(), JsonValue::Object(external_volumes));
+    // Replace the base template's mount list, including templates created
+    // before container storage was available. JSON values are valid YAML;
+    // only Compose's standard override tag needs YAML syntax.
+    let mut document = format!("services:\n  {DEVCONTAINER_COMPOSE_SERVICE}:\n");
+    for (key, value) in service {
+        let tag = if key == "volumes" { "!override " } else { "" };
+        writeln!(document, "    {key}: {tag}{value}").map_err(|_| provider_contract())?;
     }
-    serde_json::to_vec(&JsonValue::Object(document)).map_err(|_| provider_contract())
+    if !external_volumes.is_empty() {
+        writeln!(document, "volumes: {}", JsonValue::Object(external_volumes))
+            .map_err(|_| provider_contract())?;
+    }
+    Ok(document.into_bytes())
 }
 
 fn runtime_security_is_supported(intent: &DockerRuntimeSecurityIntent) -> bool {
@@ -11154,6 +12423,28 @@ fn recorded_dev_container_attach_matches(labels: &BTreeMap<String, String>) -> b
     }
 }
 
+fn storage_retirement_source(
+    prior: Option<&DockerResourceSet>,
+    current: &DockerResourceSet,
+) -> Option<Box<DockerResourceSet>> {
+    prior
+        .filter(|prior| {
+            prior.compute_instance_id.is_some()
+                && prior.compute_instance_id != current.compute_instance_id
+                && [
+                    (&prior.volume_name, &current.volume_name),
+                    (
+                        &prior.codex_session_volume_name,
+                        &current.codex_session_volume_name,
+                    ),
+                ]
+                .iter()
+                .any(|(previous, selected)| previous.is_some() && previous != selected)
+        })
+        .cloned()
+        .map(Box::new)
+}
+
 fn recorded_resource_contract_matches(recorded: &DockerResourceSet, target: &DockerTarget) -> bool {
     recorded.target_fingerprint == *target.fingerprint()
         && recorded.engine_authority.validate_for(target).is_ok()
@@ -11170,20 +12461,30 @@ fn recorded_resource_contract_matches(recorded: &DockerResourceSet, target: &Doc
             .is_none_or(|route| {
                 PrivateControlIngress::radio_hub_ssh().is_ok_and(|expected| route == &expected)
             })
-        && recorded.volume_name
-            == resource_name(
-                "workspace",
-                &recorded.owner_id,
-                &recorded.environment_id,
-                &recorded.workspace_id,
-            )
-        && recorded.codex_session_volume_name
-            == resource_name(
-                "codex-session",
-                &recorded.owner_id,
-                &recorded.environment_id,
-                &recorded.workspace_id,
-            )
+        && recorded.volume_name.as_ref().is_none_or(|name| {
+            *name
+                == resource_name(
+                    "workspace",
+                    &recorded.owner_id,
+                    &recorded.environment_id,
+                    &recorded.workspace_id,
+                )
+        })
+        && recorded.volume_name.is_some() == recorded.volume_ownership.is_some()
+        && recorded.codex_session_volume_name.is_some()
+            == recorded.codex_session_volume_ownership.is_some()
+        && recorded
+            .codex_session_volume_name
+            .as_ref()
+            .is_none_or(|name| {
+                *name
+                    == resource_name(
+                        "codex-session",
+                        &recorded.owner_id,
+                        &recorded.environment_id,
+                        &recorded.workspace_id,
+                    )
+            })
         && recorded_environment_container_name_matches(recorded)
 }
 
@@ -11236,6 +12537,46 @@ fn recorded_labels_match_inner(
     let attach_len = usize::from(resource_kind == "primary-container" && attach_label.is_some());
     let projection_len = usize::from(resource_kind == "primary-container") * 2;
     let expected_len = base_len + remote_len + attach_len + projection_len;
+    if durable_volume {
+        // Callers additionally compare the complete freshly observed ownership
+        // receipt. Creation-time runtime settings do not describe stored data.
+        return labels.len() == expected_len
+            && remote_resolution_is_valid
+            && [
+                (LABEL_OWNER, recorded.owner_id.as_str()),
+                (LABEL_ENVIRONMENT, recorded.environment_id.as_str()),
+                (LABEL_WORKSPACE, recorded.workspace_id.as_str()),
+                (LABEL_TARGET, target.fingerprint().as_str()),
+                (LABEL_RESOURCE_KIND, resource_kind),
+            ]
+            .iter()
+            .all(|(key, value)| labels.get(*key).is_some_and(|actual| actual == value))
+            && [
+                LABEL_NONCE,
+                LABEL_RUNTIME_USER,
+                LABEL_OPERATION,
+                LABEL_IDEMPOTENCY,
+            ]
+            .iter()
+            .all(|key| labels.get(*key).is_some_and(|value| Id::new(value).is_ok()))
+            && [
+                LABEL_PLAN,
+                LABEL_INTENT,
+                LABEL_ENGINE_AUTHORITY,
+                LABEL_PRIVATE_ENGINE_PLAN,
+                LABEL_RUNTIME_SECURITY,
+                LABEL_GPUS,
+            ]
+            .iter()
+            .all(|key| {
+                labels
+                    .get(*key)
+                    .is_some_and(|value| Digest::try_from(value.clone()).is_ok())
+            })
+            && labels
+                .get(LABEL_IMAGE)
+                .is_some_and(|value| ContainerImage::new(value).is_ok());
+    }
     let fixed = [
         (LABEL_OWNER, recorded.owner_id.as_str()),
         (LABEL_ENVIRONMENT, recorded.environment_id.as_str()),
@@ -11247,15 +12588,9 @@ fn recorded_labels_match_inner(
     ];
     labels.len() == expected_len
         && remote_resolution_is_valid
-        && if durable_volume {
-            labels
-                .get(LABEL_IMAGE)
-                .is_some_and(|value| ContainerImage::new(value).is_ok())
-        } else {
-            labels
-                .get(LABEL_IMAGE)
-                .is_some_and(|value| value == recorded.image.as_str())
-        }
+        && labels
+            .get(LABEL_IMAGE)
+            .is_some_and(|value| value == recorded.image.as_str())
         && if resource_kind == "primary-container" {
             attach_label.is_none_or(|value| Digest::try_from(value.clone()).is_ok())
                 && labels.get(LABEL_PROJECTION_MOUNTS).is_some_and(|value| {
@@ -11308,7 +12643,7 @@ fn recorded_matches_volume(
     observed: &VolumeObservation,
     target: &DockerTarget,
 ) -> bool {
-    if observed.name != recorded.volume_name
+    if Some(&observed.name) != recorded.volume_name.as_ref()
         || observed.driver != "local"
         || !recorded_durable_volume_labels_match(
             recorded,
@@ -11324,7 +12659,10 @@ fn recorded_matches_volume(
         &observed.name,
         &observed.labels,
     );
-    require_exact_ownership(&recorded.volume_ownership, &proof).is_ok()
+    recorded
+        .volume_ownership
+        .as_ref()
+        .is_some_and(|owned| require_exact_ownership(owned, &proof).is_ok())
 }
 
 fn recorded_matches_codex_session_volume(
@@ -11332,7 +12670,7 @@ fn recorded_matches_codex_session_volume(
     observed: &VolumeObservation,
     target: &DockerTarget,
 ) -> bool {
-    if observed.name != recorded.codex_session_volume_name
+    if Some(&observed.name) != recorded.codex_session_volume_name.as_ref()
         || observed.driver != "local"
         || !recorded_durable_volume_labels_match(
             recorded,
@@ -11348,7 +12686,10 @@ fn recorded_matches_codex_session_volume(
         &observed.name,
         &observed.labels,
     );
-    require_exact_ownership(&recorded.codex_session_volume_ownership, &proof).is_ok()
+    recorded
+        .codex_session_volume_ownership
+        .as_ref()
+        .is_some_and(|owned| require_exact_ownership(owned, &proof).is_ok())
 }
 
 fn container_network_assignment_matches(
@@ -11429,8 +12770,8 @@ fn recorded_matches_container(
             .runtime_resources_match(recorded.runtime_resources.as_ref())
         || !recorded_container_mounts_match(
             &observed.mounts,
-            &recorded.volume_name,
-            &recorded.codex_session_volume_name,
+            recorded.volume_name.as_deref(),
+            recorded.codex_session_volume_name.as_deref(),
             &codex_home_path(&recorded.runtime_user),
             &recorded.engine_authority,
             recorded
@@ -11480,13 +12821,13 @@ fn recorded_matches_private_engine(
         || state_volume.driver != "local"
         || socket_volume.name != engine.socket_volume_name
         || socket_volume.driver != "local"
-        || !recorded_labels_match(
+        || !recorded_durable_volume_labels_match(
             recorded,
             &state_volume.labels,
             target,
             "private-engine-state-volume",
         )
-        || !recorded_labels_match(
+        || !recorded_durable_volume_labels_match(
             recorded,
             &socket_volume.labels,
             target,
@@ -11956,32 +13297,15 @@ fn is_engine_environment(value: &str) -> bool {
 
 fn container_mounts_match(
     mounts: &[ContainerMount],
-    volume_name: &str,
-    codex_session_volume_name: &str,
+    volume_name: Option<&str>,
+    codex_session_volume_name: Option<&str>,
     codex_home: &str,
     authority: &crate::DockerEngineAuthorityRequest,
     private_socket_volume: Option<&str>,
     projection_mounts: &[ProjectionMount],
 ) -> bool {
-    let workspace = mounts.iter().filter(|mount| {
-        mount.kind == "volume"
-            && mount.name == volume_name
-            && mount.destination == WORKSPACE_PATH
-            && mount.read_write
-    });
-    if workspace.count() != 1 {
-        return false;
-    }
-    if mounts
-        .iter()
-        .filter(|mount| {
-            mount.kind == "volume"
-                && mount.name == codex_session_volume_name
-                && mount.destination == codex_home
-                && mount.read_write
-        })
-        .count()
-        != 1
+    if !storage_mount_matches(mounts, volume_name, WORKSPACE_PATH)
+        || !storage_mount_matches(mounts, codex_session_volume_name, codex_home)
     {
         return false;
     }
@@ -12029,38 +13353,38 @@ fn container_mounts_match(
             .count()
             == 1
     });
-    projections_match && mounts.len() == 2 + host_count + private_count + projection_mounts.len()
+    projections_match
+        && mounts.len()
+            == usize::from(volume_name.is_some())
+                + usize::from(codex_session_volume_name.is_some())
+                + host_count
+                + private_count
+                + projection_mounts.len()
+}
+
+fn storage_mount_matches(mounts: &[ContainerMount], volume: Option<&str>, path: &str) -> bool {
+    let at_path: Vec<_> = mounts
+        .iter()
+        .filter(|mount| mount.destination == path)
+        .collect();
+    match (volume, at_path.as_slice()) {
+        (None, []) => true,
+        (Some(name), [mount]) => mount.kind == "volume" && mount.name == name && mount.read_write,
+        _ => false,
+    }
 }
 
 fn recorded_container_mounts_match(
     mounts: &[ContainerMount],
-    volume_name: &str,
-    codex_session_volume_name: &str,
+    volume_name: Option<&str>,
+    codex_session_volume_name: Option<&str>,
     codex_home: &str,
     authority: &crate::DockerEngineAuthorityRequest,
     private_socket_volume: Option<&str>,
     projection_mounts: &[DockerProjectionMountRecord],
 ) -> bool {
-    if mounts
-        .iter()
-        .filter(|mount| {
-            mount.kind == "volume"
-                && mount.name == volume_name
-                && mount.destination == WORKSPACE_PATH
-                && mount.read_write
-        })
-        .count()
-        != 1
-        || mounts
-            .iter()
-            .filter(|mount| {
-                mount.kind == "volume"
-                    && mount.name == codex_session_volume_name
-                    && mount.destination == codex_home
-                    && mount.read_write
-            })
-            .count()
-            != 1
+    if !storage_mount_matches(mounts, volume_name, WORKSPACE_PATH)
+        || !storage_mount_matches(mounts, codex_session_volume_name, codex_home)
     {
         return false;
     }
@@ -12113,7 +13437,13 @@ fn recorded_container_mounts_match(
             .count()
             == 1
     });
-    projections_match && mounts.len() == 2 + host_count + private_count + projection_mounts.len()
+    projections_match
+        && mounts.len()
+            == usize::from(volume_name.is_some())
+                + usize::from(codex_session_volume_name.is_some())
+                + host_count
+                + private_count
+                + projection_mounts.len()
 }
 
 fn host_mount_source_matches(observed: &str, expected: &Path) -> bool {
@@ -14723,7 +16053,12 @@ mod tests {
             target(),
             Box::new(RecordingRunner(Arc::clone(&calls))),
         );
-        assert!(provider.create_primary_container_direct(&expected).is_err());
+        let compose_hash = "a".repeat(64);
+        assert!(
+            provider
+                .create_primary_container_direct(&expected, Some(&compose_hash))
+                .is_err()
+        );
         let calls = calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
         let create = &calls[0];
@@ -14741,6 +16076,7 @@ mod tests {
         assert!(create.iter().any(|argument| argument == "--interactive"));
         assert_eq!(create.last().unwrap(), super::ADMISSION_SUPERVISOR_PATH);
         for label in [
+            format!("com.docker.compose.config-hash={compose_hash}"),
             format!("com.docker.compose.project={}", expected.container_name),
             "com.docker.compose.service=spacesuit".to_owned(),
             format!(
@@ -14768,6 +16104,25 @@ mod tests {
             idempotency_key: Id::new("idempotency-1").unwrap(),
             intent_digest: Digest::of_text("intent"),
         }
+    }
+
+    #[test]
+    fn compose_discovery_accepts_only_one_exact_service_hash() {
+        let hash = "a".repeat(64);
+        assert_eq!(
+            super::parse_compose_service_hash(format!("spacesuit {hash}\n").as_bytes()).unwrap(),
+            hash
+        );
+        for output in [
+            String::new(),
+            format!("other-service {hash}\n"),
+            format!("spacesuit {hash}\nspacesuit {hash}\n"),
+            "spacesuit not-a-service-hash".to_owned(),
+            format!("spacesuit {}", "a".repeat(63)),
+        ] {
+            assert!(super::parse_compose_service_hash(output.as_bytes()).is_err());
+        }
+        assert!(super::parse_compose_service_hash(&[255]).is_err());
     }
 
     fn recorded_resources() -> (super::DockerResourceSet, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
@@ -14880,8 +16235,8 @@ mod tests {
             )]),
         };
         let resources = expected.resource_set(
-            &volume,
-            &codex_session_volume,
+            Some(&volume),
+            Some(&codex_session_volume),
             &container,
             Some(&network),
             None,
@@ -15218,7 +16573,11 @@ mod tests {
                 }),
             );
             let result = provider.bind_retained_network(&mut expected, &recorded);
-            assert_eq!(result.is_ok(), case == "exact", "retained case {case}");
+            assert_eq!(
+                result.is_ok(),
+                matches!(case, "exact" | "intent"),
+                "retained case {case}"
+            );
             assert!(calls.lock().unwrap().iter().all(|call| {
                 call.iter()
                     .any(|argument| matches!(argument.as_str(), "inspect" | "ls"))
@@ -16587,7 +17946,7 @@ mod tests {
             vec![
                 resources.container_ownership.clone(),
                 resources.network_ownership.clone().unwrap(),
-                resources.volume_ownership.clone(),
+                resources.volume_ownership.clone().unwrap(),
             ]
         );
 
@@ -16610,7 +17969,7 @@ mod tests {
             !call.windows(2).any(|pair| pair == ["volume", "rm"])
                 || !call
                     .iter()
-                    .any(|value| value == &resources.codex_session_volume_name)
+                    .any(|value| value == resources.codex_session_volume_name.as_ref().unwrap())
         }));
     }
 
@@ -16675,12 +18034,12 @@ mod tests {
             assert!(
                 first
                     .removed_resources
-                    .contains(&resources.volume_ownership)
+                    .contains(resources.volume_ownership.as_ref().unwrap())
             );
             assert!(
                 first
                     .removed_resources
-                    .contains(&resources.codex_session_volume_ownership)
+                    .contains(resources.codex_session_volume_ownership.as_ref().unwrap())
             );
             let first_mutations = calls
                 .lock()
@@ -16725,14 +18084,16 @@ mod tests {
                 network_output,
             ) = stopped_recorded_resources();
             let expected_name = match scope {
-                DockerCleanupScope::Workspace => resources.volume_name.clone(),
-                DockerCleanupScope::CodexSession => resources.codex_session_volume_name.clone(),
+                DockerCleanupScope::Workspace => resources.volume_name.clone().unwrap(),
+                DockerCleanupScope::CodexSession => {
+                    resources.codex_session_volume_name.clone().unwrap()
+                }
                 _ => unreachable!("test covers retained volume scopes"),
             };
             let expected_ownership = match scope {
-                DockerCleanupScope::Workspace => resources.volume_ownership.clone(),
+                DockerCleanupScope::Workspace => resources.volume_ownership.clone().unwrap(),
                 DockerCleanupScope::CodexSession => {
-                    resources.codex_session_volume_ownership.clone()
+                    resources.codex_session_volume_ownership.clone().unwrap()
                 }
                 _ => unreachable!("test covers retained volume scopes"),
             };
@@ -16809,7 +18170,7 @@ mod tests {
                 network_output,
             ) = stopped_recorded_resources();
             if forge_ownership {
-                resources.volume_ownership.creation_nonce =
+                resources.volume_ownership.as_mut().unwrap().creation_nonce =
                     Id::new("forged-retained-volume-nonce").unwrap();
             }
             let calls = Arc::new(Mutex::new(Vec::new()));
@@ -16893,7 +18254,8 @@ mod tests {
         );
 
         let mut forged = resources;
-        forged.volume_ownership.creation_nonce = Id::new("forged-cleanup-nonce").unwrap();
+        forged.volume_ownership.as_mut().unwrap().creation_nonce =
+            Id::new("forged-cleanup-nonce").unwrap();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mut provider = DockerFoundationProvider::with_runner(
             target(),
@@ -17018,7 +18380,7 @@ mod tests {
             Box::new(RecordingRunner(Arc::clone(&calls))),
         );
         assert!(provider.initialize_codex_session(&expected).is_err());
-        assert!(provider.create_primary_container(&expected).is_err());
+        assert!(provider.create_primary_container(&expected, false).is_err());
         let calls = calls.lock().unwrap();
         let session_initializer = &calls[0];
         assert!(
@@ -17106,7 +18468,7 @@ mod tests {
             target(),
             Box::new(RecordingRunner(Arc::clone(&calls))),
         );
-        assert!(provider.create_primary_container(&expected).is_err());
+        assert!(provider.create_primary_container(&expected, false).is_err());
         let calls = calls.lock().unwrap();
         let create = &calls[0];
         assert!(create.windows(2).any(|pair| pair
@@ -17168,7 +18530,7 @@ mod tests {
             target(),
             Box::new(RecordingRunner(Arc::clone(&calls))),
         );
-        assert!(provider.create_primary_container(&expected).is_err());
+        assert!(provider.create_primary_container(&expected, false).is_err());
         let calls = calls.lock().unwrap();
         let create = &calls[0];
         for pair in [
@@ -17259,7 +18621,7 @@ mod tests {
             target(),
             Box::new(RecordingRunner(Arc::clone(&calls))),
         );
-        assert!(provider.create_primary_container(&expected).is_err());
+        assert!(provider.create_primary_container(&expected, false).is_err());
         let calls = calls.lock().unwrap();
         let create = &calls[0];
         for pair in [
@@ -17338,7 +18700,7 @@ mod tests {
             target(),
             Box::new(RecordingRunner(Arc::clone(&calls))),
         );
-        assert!(provider.create_primary_container(&expected).is_err());
+        assert!(provider.create_primary_container(&expected, false).is_err());
         let calls = calls.lock().unwrap();
         let create = &calls[0];
         assert!(create.windows(2).any(|pair| {
@@ -17473,7 +18835,7 @@ mod tests {
             target,
             Box::new(RecordingRunner(Arc::clone(&calls))),
         );
-        assert!(provider.create_primary_container(&expected).is_err());
+        assert!(provider.create_primary_container(&expected, false).is_err());
         let calls = calls.lock().unwrap();
         let create = &calls[0];
         assert!(create.windows(2).any(|pair| pair
@@ -17547,7 +18909,7 @@ mod tests {
         );
         assert!(
             primary_provider
-                .create_primary_container(&expected)
+                .create_primary_container(&expected, false)
                 .is_err()
         );
         let primary_calls = primary_calls.lock().unwrap();

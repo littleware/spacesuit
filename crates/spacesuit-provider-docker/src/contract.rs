@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, path::Path};
 use serde::{Deserialize, Serialize};
 
 use spacesuit_core::{
-    configuration::Digest,
+    configuration::{Digest, StorageConfiguration, StorageMode},
     environment::{EnvironmentInstanceId, ResourceLimits},
     host_control::{HostControlError, Id, OwnershipProof},
     network_control::{
@@ -907,6 +907,9 @@ pub struct EnsureWorkspaceRequest {
     pub projection_mounts: Vec<ProjectionMount>,
     pub projection_environment: Vec<ProjectionEnvironment>,
     pub prior_replaceable_compute_ownership: Option<OwnershipProof>,
+    pub storage: StorageConfiguration,
+    /// Last recorded physical resources for recoverable reconfiguration.
+    pub prior_resources: Option<Box<DockerResourceSet>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1005,6 +1008,11 @@ impl EnsureWorkspaceRequest {
             projection_mounts: Vec::new(),
             projection_environment: Vec::new(),
             prior_replaceable_compute_ownership: None,
+            storage: StorageConfiguration {
+                workspace: StorageMode::Volume,
+                codex_home: StorageMode::Volume,
+            },
+            prior_resources: None,
         })
     }
 
@@ -1069,6 +1077,18 @@ impl EnsureWorkspaceRequest {
     #[must_use]
     pub fn with_prior_replaceable_compute_ownership(mut self, ownership: OwnershipProof) -> Self {
         self.prior_replaceable_compute_ownership = Some(ownership);
+        self
+    }
+
+    #[must_use]
+    pub fn with_storage(mut self, storage: StorageConfiguration) -> Self {
+        self.storage = storage;
+        self
+    }
+
+    #[must_use]
+    pub fn with_prior_resources(mut self, resources: DockerResourceSet) -> Self {
+        self.prior_resources = Some(Box::new(resources));
         self
     }
 
@@ -1297,7 +1317,22 @@ impl RemoveWorkspaceRequest {
             .contains(&DockerCleanupScope::Compute);
         let engine = self.authorized_scopes.contains(&DockerCleanupScope::Engine);
         let private_engine = self.resources.private_engine.is_some();
+        let coupled_scopes_match = [
+            (
+                DockerCleanupScope::Workspace,
+                self.resources.volume_name.is_none(),
+            ),
+            (
+                DockerCleanupScope::CodexSession,
+                self.resources.codex_session_volume_name.is_none(),
+            ),
+        ]
+        .into_iter()
+        .all(|(scope, in_container)| {
+            !in_container || self.authorized_scopes.contains(&scope) == compute
+        });
         let valid = !self.authorized_scopes.is_empty()
+            && coupled_scopes_match
             && if compute {
                 engine == private_engine
             } else {
@@ -1305,7 +1340,7 @@ impl RemoveWorkspaceRequest {
             };
         if !valid {
             return Err(HostControlError::invalid(
-                "Docker cleanup must authorize at least one scope, must include engine with compute exactly when private-engine resources exist, and cannot remove engine without compute",
+                "Docker cleanup must select every scope physically stored in selected compute, include engine with compute exactly when private-engine resources exist, and select at least one scope",
             ));
         }
         Ok(())
@@ -1421,16 +1456,24 @@ pub struct DockerResourceSet {
     pub projection_mounts: Vec<DockerProjectionMountRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projection_environment: Vec<DockerProjectionEnvironmentRecord>,
-    pub volume_name: String,
-    pub codex_session_volume_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_session_volume_name: Option<String>,
     pub container_name: String,
     /// The provider-observed immutable compute object. This is an observation,
     /// not Spacesuit identity; local control uses changes here only to advance
     /// the stable environment generation after actual compute replacement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compute_instance_id: Option<Id>,
-    pub volume_ownership: OwnershipProof,
-    pub codex_session_volume_ownership: OwnershipProof,
+    /// One stopped predecessor, retained until the controller durably records
+    /// successful transfer. Nested pending transfers are rejected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_storage_predecessor: Option<Box<DockerResourceSet>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_ownership: Option<OwnershipProof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_session_volume_ownership: Option<OwnershipProof>,
     pub container_ownership: OwnershipProof,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_name: Option<String>,
@@ -1439,6 +1482,23 @@ pub struct DockerResourceSet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_engine: Option<DockerPrivateEngineResources>,
     pub running: bool,
+}
+
+impl DockerResourceSet {
+    /// Physical owner of /workspace, including when it is in the primary.
+    #[must_use]
+    pub fn workspace_ownership(&self) -> &OwnershipProof {
+        self.volume_ownership
+            .as_ref()
+            .unwrap_or(&self.container_ownership)
+    }
+
+    #[must_use]
+    pub fn codex_home_ownership(&self) -> &OwnershipProof {
+        self.codex_session_volume_ownership
+            .as_ref()
+            .unwrap_or(&self.container_ownership)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1480,6 +1540,26 @@ pub struct DockerPrivateEngineResources {
     pub state_volume_ownership: OwnershipProof,
     pub socket_volume_ownership: OwnershipProof,
     pub running: bool,
+}
+
+/// The safe descriptor retained in the existing environment operation record
+/// so reconnect can remove only a formerly managed, unchanged target.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DockerProjectionFileRecord {
+    pub target_path: String,
+    pub permissions: u32,
+    pub integrity_digest: Digest,
+}
+
+impl From<&spacesuit_core::projections::ProjectionFile> for DockerProjectionFileRecord {
+    fn from(file: &spacesuit_core::projections::ProjectionFile) -> Self {
+        Self {
+            target_path: file.target_path().to_owned(),
+            permissions: file.permissions(),
+            integrity_digest: file.integrity_digest().clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

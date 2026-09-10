@@ -31,7 +31,7 @@ use super::{
     activate_prepared_project, desktop_ssh, prepare_project,
 };
 
-const CONTROLLER_CONTRACT_VERSION: &str = "1.3.0";
+const CONTROLLER_CONTRACT_VERSION: &str = "1.4.0";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 const MAX_REQUEST_BYTES: usize = 4 * 1024;
 const CONTROLLER_START_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -222,6 +222,7 @@ struct ControlRequest {
     deny_unknown_fields
 )]
 enum ControlAction {
+    CheckProjectionSources,
     Health,
     Shutdown,
     RecordNativeClient {
@@ -238,6 +239,8 @@ enum ControlAction {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ControlResponse {
     ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projection_sources_match: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     authentication_refresh: Option<serde_json::Value>,
 }
@@ -320,7 +323,16 @@ pub(crate) fn ensure(
             )
             .is_ok()
         {
-            return Ok(ControllerHandle { record });
+            let response = send_control_response(
+                &record,
+                ControlRequest {
+                    token: record.control_token.clone(),
+                    action: ControlAction::CheckProjectionSources,
+                },
+            )?;
+            if response.projection_sources_match == Some(true) {
+                return Ok(ControllerHandle { record });
+            }
         }
         let _ = send_control(
             &record,
@@ -497,7 +509,33 @@ fn controller_loop(
                         &mut stream,
                         &ControlResponse {
                             ok: result.is_ok(),
+                            projection_sources_match: None,
                             authentication_refresh: result.ok(),
+                        },
+                    );
+                    continue;
+                }
+                if matches!(request.action, ControlAction::CheckProjectionSources) {
+                    let result = (|| {
+                        let _environment_set = launched.active.lock_unchanged_environment()?;
+                        launched
+                            .active
+                            .provider
+                            .borrow_network_admission(
+                                &launched.active.resources,
+                                record.network_admission_epoch.as_ref(),
+                            )
+                            .map_err(runtime::provider_failure)?;
+                        launched
+                            .active
+                            .projection_sources_are_current(configuration, &record.project_root)
+                    })();
+                    let _ = write_control_result(
+                        &mut stream,
+                        &ControlResponse {
+                            ok: result.is_ok(),
+                            projection_sources_match: result.ok(),
+                            authentication_refresh: None,
                         },
                     );
                     continue;
@@ -605,7 +643,10 @@ fn send_control_response(
     record: &ControllerRecord,
     request: ControlRequest,
 ) -> Result<ControlResponse, CommandError> {
-    let timeout = if matches!(request.action, ControlAction::RefreshAuthentication { .. }) {
+    let timeout = if matches!(
+        request.action,
+        ControlAction::RefreshAuthentication { .. } | ControlAction::CheckProjectionSources
+    ) {
         Duration::from_secs(5 * 60)
     } else {
         CONTROL_TIMEOUT
@@ -672,6 +713,7 @@ fn write_control_response(stream: &mut TcpStream) -> Result<(), CommandError> {
         stream,
         &ControlResponse {
             ok: true,
+            projection_sources_match: None,
             authentication_refresh: None,
         },
     )
@@ -977,6 +1019,7 @@ mod tests {
         }
         let response = serde_json::to_value(super::ControlResponse {
             ok: false,
+            projection_sources_match: None,
             authentication_refresh: None,
         })
         .unwrap();

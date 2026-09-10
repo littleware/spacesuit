@@ -10,6 +10,7 @@
     "schema_version": { "const": "1" },
     "project": { "$ref": "#/$defs/project" },
     "workspace": { "$ref": "#/$defs/workspace" },
+    "storage": { "$ref": "#/$defs/storage" },
     "container": { "$ref": "#/$defs/container" },
     "agents": { "$ref": "#/$defs/agents" },
     "spacesuit_context": { "$ref": "#/$defs/spacesuit_context" },
@@ -24,6 +25,25 @@
     "radio": { "$ref": "#/$defs/radio" }
   },
   "$defs": {
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Storage for the managed workspace and environment Codex home. Container storage is deleted with the container; volumes survive its deletion. Both survive stop/start.",
+      "properties": {
+        "workspace": {
+          "type": "string",
+          "enum": ["container", "volume"],
+          "default": "container",
+          "description": "All of /workspace, including the Git clone, edits, and worktrees stored there."
+        },
+        "codex_home": {
+          "type": "string",
+          "enum": ["container", "volume"],
+          "default": "container",
+          "description": "The environment's complete ~/.codex directory, including sessions, history, and worktrees stored there."
+        }
+      }
+    },
     "non_empty": { "type": "string", "minLength": 1 },
     "environment_name": {
       "type": "string",

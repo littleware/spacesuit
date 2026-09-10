@@ -56,7 +56,7 @@ The optional `-c` or `--component` list accepts only:
 
 - `compute`: the project container, environment network, and transient process
   state;
-- `workspace`: the managed workspace volume;
+- `workspace`: the complete managed workspace directory;
 - `codex-session`: complete official Codex session storage; and
 - `engine`: the environment-private engine and its state.
 
@@ -64,6 +64,14 @@ Omitting the list selects all four. The inert host lifecycle record is removed
 only after all four are absent. Selecting fewer components leaves the omitted
 components and lifecycle record intact. Environment removal never removes the
 shared Radio Hub or Runtime Controller.
+
+With the default `storage.workspace: container` and
+`storage.codex_home: container`, these directories belong to the project
+container. Removing compute therefore requires selecting both data components.
+A scope configured as `volume` can be retained independently. Preview shows
+this relationship, and garbage collection never selects a container holding
+workspace or Codex data. Docker Desktop group deletion removes the default
+container-local directories directly; configured volumes remain.
 
 Shared workloads use explicit commands:
 

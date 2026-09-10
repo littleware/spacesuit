@@ -61,6 +61,8 @@ pub struct DestructiveCandidate {
     pub resource_kind: Id,
     pub ownership: OwnershipProof,
     pub durability: DurabilityDecision,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contained_scopes: Vec<DurabilityScope>,
     pub activity: ResourceActivity,
     pub retained_dependency: bool,
     pub estimated_bytes: Option<u64>,
@@ -170,7 +172,12 @@ fn classify(
     observation: &ResourceObservation,
 ) -> Result<DestructiveCandidate, HostControlError> {
     observation.validate()?;
-    let reason = if !selected_scopes.contains(&observation.durability.scope) {
+    let reason = if !selected_scopes.contains(&observation.durability.scope)
+        || observation
+            .contained_scopes
+            .iter()
+            .any(|scope| !selected_scopes.contains(scope))
+    {
         DestructiveReason::ScopeNotSelected
     } else if observation.durability.scope == DurabilityScope::ControllerJournal {
         DestructiveReason::ControllerJournalIsHostOwned
@@ -191,7 +198,8 @@ fn classify(
     } else if observation.retained_dependency {
         DestructiveReason::RetainedDependency
     } else if operation == DestructiveOperation::GarbageCollection
-        && observation.durability.disposition == DurabilityDisposition::Durable
+        && (observation.durability.disposition == DurabilityDisposition::Durable
+            || !observation.contained_scopes.is_empty())
     {
         DestructiveReason::DurableGarbage
     } else {
@@ -201,6 +209,7 @@ fn classify(
         resource_kind: observation.resource_kind.clone(),
         ownership: observation.recorded_ownership.clone(),
         durability: observation.durability.clone(),
+        contained_scopes: observation.contained_scopes.clone(),
         activity: observation.activity,
         retained_dependency: observation.retained_dependency,
         estimated_bytes: observation.estimated_bytes,
@@ -398,6 +407,7 @@ mod tests {
     ) -> ResourceObservation {
         let ownership = proof(resource, "nonce-1");
         ResourceObservation {
+            contained_scopes: Vec::new(),
             resource_kind: Id::new("docker-volume").unwrap(),
             recorded_ownership: ownership.clone(),
             observed_ownership: Some(ownership),
@@ -471,6 +481,58 @@ mod tests {
         )
         .unwrap();
         assert_eq!(preview.selected_candidates().count(), 1);
+    }
+
+    #[test]
+    fn container_cleanup_requires_every_contained_data_scope() {
+        let mut container = observation(
+            "primary",
+            DurabilityScope::Compute,
+            DurabilityDisposition::Replaceable,
+        );
+        container.resource_kind = Id::new("docker-container").unwrap();
+        container.contained_scopes =
+            vec![DurabilityScope::Workspace, DurabilityScope::CodexSession];
+        for (operation, scopes, selected) in [
+            (
+                DestructiveOperation::Remove,
+                vec![DurabilityScope::Compute],
+                false,
+            ),
+            (
+                DestructiveOperation::Remove,
+                vec![DurabilityScope::Compute, DurabilityScope::Workspace],
+                false,
+            ),
+            (
+                DestructiveOperation::Remove,
+                vec![
+                    DurabilityScope::Compute,
+                    DurabilityScope::Workspace,
+                    DurabilityScope::CodexSession,
+                ],
+                true,
+            ),
+            (
+                DestructiveOperation::GarbageCollection,
+                vec![
+                    DurabilityScope::Compute,
+                    DurabilityScope::Workspace,
+                    DurabilityScope::CodexSession,
+                ],
+                false,
+            ),
+        ] {
+            let preview = DestructivePreview::new(
+                operation,
+                OperationScope::Global,
+                None,
+                scopes,
+                &[container.clone()],
+            )
+            .unwrap();
+            assert_eq!(preview.selected_candidates().count() == 1, selected);
+        }
     }
 
     #[test]
