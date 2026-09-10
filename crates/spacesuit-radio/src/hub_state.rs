@@ -6,7 +6,6 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use spacesuit_agent_session::decode_strict_json;
 use spacesuit_core::{
     configuration::{Digest, canonical_json_bytes},
     host_control::Id as HostControlId,
@@ -24,7 +23,7 @@ use crate::{
     RadioTimestamp, RuntimeControllerClientErrorCode, ThreadLifecycle,
 };
 
-pub const HUB_STATE_VERSION: &str = "1.0.0";
+pub const HUB_STATE_VERSION: &str = "2.0.0";
 pub const MAX_HUB_EVENT_DEDUP: usize = 4_096;
 pub const MAX_HUB_OUTBOX_METADATA: usize = 1_024;
 pub const MAX_HUB_LIFECYCLE_JOBS: usize = 256;
@@ -98,6 +97,18 @@ pub struct HubProviderRegistration {
     pub application_id: RadioId,
     pub owner_user_id: RadioId,
     pub credential_ref: RadioId,
+}
+
+impl HubProviderRegistration {
+    #[must_use]
+    pub fn identity(&self) -> ProviderIdentity {
+        ProviderIdentity::new(
+            self.provider_kind.clone(),
+            self.installation_id.clone(),
+            self.tenant_id.clone(),
+            self.application_id.clone(),
+        )
+    }
 }
 
 /// One locally registered project channel. Provider coordinates are opaque route data.
@@ -2827,7 +2838,9 @@ impl HubState {
     }
 
     fn restore(bytes: &[u8]) -> Result<Self, RadioError> {
-        let state: Self = decode_strict_json(bytes)
+        let value =
+            crate::storage_compat::metadata(bytes, crate::storage_compat::MetadataKind::Hub)?;
+        let state: Self = serde_json::from_value(value)
             .map_err(|_| error(RadioErrorCode::Integrity, "Hub state JSON is not strict"))?;
         state.validate()?;
         Ok(state)
@@ -8275,5 +8288,32 @@ mod tests {
                 .environment_route_generation,
             2
         );
+    }
+    #[test]
+    fn historical_creation_metadata_preserves_admission_and_controller_version() {
+        let original: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/hub-v1.json")).unwrap();
+        let restored = HubState::restore(&serde_json::to_vec(&original).unwrap()).unwrap();
+        let current: serde_json::Value =
+            serde_json::from_slice(&restored.bytes().unwrap()).unwrap();
+        assert_eq!(current["version"], "2.0.0");
+        let mut expected = original.clone();
+        expected["version"] = serde_json::json!("2.0.0");
+        for job in expected["creationJobs"].as_array_mut().unwrap() {
+            let kind = job["provider"]
+                .as_object_mut()
+                .unwrap()
+                .remove("provider")
+                .unwrap();
+            job["provider"]["providerKind"] = kind;
+        }
+        assert_eq!(current, expected);
+        assert_eq!(
+            HubState::restore(&serde_json::to_vec(&current).unwrap()).unwrap(),
+            restored
+        );
+        let mut mixed = original;
+        mixed["creationJobs"][0]["provider"]["providerKind"] = serde_json::json!("slack");
+        assert!(HubState::restore(&serde_json::to_vec(&mixed).unwrap()).is_err());
     }
 }

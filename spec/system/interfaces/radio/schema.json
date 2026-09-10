@@ -3,12 +3,27 @@
   "$id": "urn:spacesuit:interface:radio-provider:4.0.0",
   "title": "Spacesuit Radio messaging-provider contract",
   "oneOf": [
-    { "$ref": "#/$defs/AcceptedProviderCapabilities" },
-    { "$ref": "#/$defs/ProviderHealth" },
-    { "$ref": "#/$defs/ProviderInboundEnvelope" },
-    { "$ref": "#/$defs/ProviderOutboundEnvelope" },
-    { "$ref": "#/$defs/ProviderAcknowledgement" },
-    { "$ref": "#/$defs/ProviderDeliveryReceipt" }
+    {
+      "$ref": "#/$defs/AcceptedProviderCapabilities"
+    },
+    {
+      "$ref": "#/$defs/ProviderHealth"
+    },
+    {
+      "$ref": "#/$defs/ProviderInboundEnvelope"
+    },
+    {
+      "$ref": "#/$defs/ProviderOutboundEnvelope"
+    },
+    {
+      "$ref": "#/$defs/ProviderAcknowledgement"
+    },
+    {
+      "$ref": "#/$defs/ProviderDeliveryReceipt"
+    },
+    {
+      "$ref": "#/$defs/ProviderInteractionRequest"
+    }
   ],
   "$defs": {
     "Id": {
@@ -38,33 +53,69 @@
     "ProviderIdentity": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["providerKind", "installationId", "tenantId", "applicationId"],
+      "required": [
+        "providerKind",
+        "installationId",
+        "tenantId",
+        "applicationId"
+      ],
       "properties": {
-        "providerKind": { "$ref": "#/$defs/Id" },
-        "installationId": { "$ref": "#/$defs/Id" },
-        "tenantId": { "$ref": "#/$defs/Id" },
-        "applicationId": { "$ref": "#/$defs/Id" }
+        "providerKind": {
+          "$ref": "#/$defs/Id"
+        },
+        "installationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "tenantId": {
+          "$ref": "#/$defs/Id"
+        },
+        "applicationId": {
+          "$ref": "#/$defs/Id"
+        }
       }
     },
     "RemotePrincipal": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["provider", "userId", "role"],
+      "required": [
+        "provider",
+        "userId",
+        "role"
+      ],
       "properties": {
-        "provider": { "$ref": "#/$defs/ProviderIdentity" },
-        "userId": { "$ref": "#/$defs/Id" },
-        "role": { "const": "owner" }
+        "provider": {
+          "$ref": "#/$defs/ProviderIdentity"
+        },
+        "userId": {
+          "$ref": "#/$defs/Id"
+        },
+        "role": {
+          "const": "owner"
+        }
       }
     },
     "ProviderConversation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["provider", "conversationId", "threadId", "externalShared"],
+      "required": [
+        "provider",
+        "conversationId",
+        "threadId",
+        "externalShared"
+      ],
       "properties": {
-        "provider": { "$ref": "#/$defs/ProviderIdentity" },
-        "conversationId": { "$ref": "#/$defs/Id" },
-        "threadId": { "$ref": "#/$defs/Id" },
-        "externalShared": { "const": false }
+        "provider": {
+          "$ref": "#/$defs/ProviderIdentity"
+        },
+        "conversationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "threadId": {
+          "$ref": "#/$defs/Id"
+        },
+        "externalShared": {
+          "const": false
+        }
       }
     },
     "RadioLimits": {
@@ -87,128 +138,350 @@
         "progressPostMinimumIntervalSeconds"
       ],
       "properties": {
-        "maxTextCharacters": { "const": 65536 },
-        "maxAttachmentsPerMessage": { "const": 10 },
-        "maxBytesPerAttachment": { "const": 104857600 },
-        "maxAggregateAttachmentBytes": { "const": 262144000 },
-        "maxResultFiles": { "const": 10 },
-        "maxBytesPerResultFile": { "const": 104857600 },
-        "maxAggregateResultBytes": { "const": 262144000 },
-        "maxQueuedJobs": { "const": 100 },
-        "maxSpoolBytesPerAttachment": { "const": 536870912 },
-        "jobAdmissionTtlSeconds": { "const": 86400 },
-        "maxIngressRetentionSeconds": { "const": 86400 },
-        "maxStagingRetentionSeconds": { "const": 86400 },
-        "maxPendingOutboundRetentionSeconds": { "const": 604800 },
-        "progressPostMinimumIntervalSeconds": { "const": 5 }
+        "maxTextCharacters": {
+          "const": 65536
+        },
+        "maxAttachmentsPerMessage": {
+          "const": 10
+        },
+        "maxBytesPerAttachment": {
+          "const": 104857600
+        },
+        "maxAggregateAttachmentBytes": {
+          "const": 262144000
+        },
+        "maxResultFiles": {
+          "const": 10
+        },
+        "maxBytesPerResultFile": {
+          "const": 104857600
+        },
+        "maxAggregateResultBytes": {
+          "const": 262144000
+        },
+        "maxQueuedJobs": {
+          "const": 100
+        },
+        "maxSpoolBytesPerAttachment": {
+          "const": 536870912
+        },
+        "jobAdmissionTtlSeconds": {
+          "const": 86400
+        },
+        "maxIngressRetentionSeconds": {
+          "const": 86400
+        },
+        "maxStagingRetentionSeconds": {
+          "const": 86400
+        },
+        "maxPendingOutboundRetentionSeconds": {
+          "const": 604800
+        },
+        "progressPostMinimumIntervalSeconds": {
+          "const": 5
+        }
       }
     },
     "AcceptedProviderCapabilities": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["contractVersion", "provider", "ingressTransport", "actions", "interactiveComponents", "historyReconciliation", "attachments", "notifications", "limits"],
+      "required": [
+        "contractVersion",
+        "provider",
+        "ingressTransport",
+        "actions",
+        "interactiveComponents",
+        "historyReconciliation",
+        "attachments",
+        "notifications",
+        "limits"
+      ],
       "properties": {
-        "contractVersion": { "const": "4.0.0" },
-        "provider": { "$ref": "#/$defs/ProviderIdentity" },
-        "ingressTransport": { "enum": ["outbound-session", "inbound-https"] },
+        "contractVersion": {
+          "const": "4.0.0"
+        },
+        "provider": {
+          "$ref": "#/$defs/ProviderIdentity"
+        },
+        "ingressTransport": {
+          "enum": [
+            "outbound-session",
+            "inbound-https"
+          ]
+        },
         "actions": {
           "type": "array",
-          "minItems": 16,
-          "maxItems": 16,
+          "minItems": 25,
+          "maxItems": 25,
           "uniqueItems": true,
-          "items": { "enum": ["message", "status", "new-thread", "fork-thread", "resume-thread", "archive-thread", "delete-thread", "set-model", "set-effort", "steer", "interrupt", "cancel", "inner-approval-response", "request-user-input-response", "stop-environment", "restart-environment"] }
+          "items": {
+            "enum": [
+              "message",
+              "new-thread",
+              "fork-thread",
+              "status",
+              "archive-thread",
+              "delete-thread",
+              "list-models",
+              "set-model",
+              "set-effort",
+              "steer",
+              "interrupt",
+              "cancel",
+              "inner-approval-response",
+              "request-user-input-response",
+              "home",
+              "navigation",
+              "settings",
+              "new-task",
+              "creation-progress",
+              "notification-policy",
+              "resume-thread",
+              "stop-environment",
+              "restart-environment",
+              "delete-environment",
+              "remote-pair"
+            ]
+          }
         },
-        "interactiveComponents": { "const": "hub-authored-signed-correlation" },
-        "historyReconciliation": { "const": true },
-        "attachments": { "const": true },
-        "notifications": { "const": "provider-best-effort" },
-        "limits": { "$ref": "#/$defs/RadioLimits" }
+        "interactiveComponents": {
+          "const": "hub-authored-signed-correlation"
+        },
+        "historyReconciliation": {
+          "const": true
+        },
+        "attachments": {
+          "const": true
+        },
+        "notifications": {
+          "const": "provider-best-effort"
+        },
+        "limits": {
+          "$ref": "#/$defs/RadioLimits"
+        }
       }
     },
     "ProviderHealth": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["contractVersion", "provider", "state", "observedAt"],
+      "required": [
+        "contractVersion",
+        "provider",
+        "state",
+        "observedAt"
+      ],
       "properties": {
-        "contractVersion": { "const": "4.0.0" },
-        "provider": { "$ref": "#/$defs/ProviderIdentity" },
-        "state": { "enum": ["disabled", "connecting", "online", "rate-limited", "reconciling", "degraded-gap", "unauthorized", "offline"] },
-        "observedAt": { "$ref": "#/$defs/Timestamp" },
-        "retryAfterSeconds": { "type": "integer", "minimum": 1 },
-        "watermarkDigest": { "$ref": "#/$defs/Digest" }
+        "contractVersion": {
+          "const": "4.0.0"
+        },
+        "provider": {
+          "$ref": "#/$defs/ProviderIdentity"
+        },
+        "state": {
+          "enum": [
+            "disabled",
+            "connecting",
+            "online",
+            "rate-limited",
+            "reconciling",
+            "degraded-gap",
+            "unauthorized",
+            "offline"
+          ]
+        },
+        "observedAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "retryAfterSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "watermarkDigest": {
+          "$ref": "#/$defs/Digest"
+        }
       }
     },
     "InboundAttachment": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["attachmentId", "ownedRef", "contentDigest", "byteLength", "mediaClass", "displayName", "displayNameUntrusted"],
+      "required": [
+        "attachmentId",
+        "ownedRef",
+        "contentDigest",
+        "byteLength",
+        "mediaClass",
+        "displayName",
+        "displayNameUntrusted"
+      ],
       "properties": {
-        "attachmentId": { "$ref": "#/$defs/Id" },
-        "ownedRef": { "$ref": "#/$defs/OpaqueRef" },
-        "contentDigest": { "$ref": "#/$defs/Digest" },
-        "byteLength": { "type": "integer", "minimum": 0, "maximum": 104857600 },
-        "mediaClass": { "enum": ["text", "image", "document", "archive-opaque", "other"] },
-        "displayName": { "type": "string", "minLength": 1, "maxLength": 255 },
-        "displayNameUntrusted": { "const": true }
+        "attachmentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "ownedRef": {
+          "$ref": "#/$defs/OpaqueRef"
+        },
+        "contentDigest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 104857600
+        },
+        "mediaClass": {
+          "enum": [
+            "text",
+            "image",
+            "document",
+            "archive-opaque",
+            "other"
+          ]
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "displayNameUntrusted": {
+          "const": true
+        }
       }
     },
     "OutboundAttachment": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["attachmentId", "resultRef", "contentDigest", "byteLength", "displayName"],
+      "required": [
+        "attachmentId",
+        "resultRef",
+        "contentDigest",
+        "byteLength",
+        "displayName"
+      ],
       "properties": {
-        "attachmentId": { "$ref": "#/$defs/Id" },
-        "resultRef": { "$ref": "#/$defs/OpaqueRef" },
-        "contentDigest": { "$ref": "#/$defs/Digest" },
-        "byteLength": { "type": "integer", "minimum": 0, "maximum": 104857600 },
-        "displayName": { "type": "string", "minLength": 1, "maxLength": 255 }
+        "attachmentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "resultRef": {
+          "$ref": "#/$defs/OpaqueRef"
+        },
+        "contentDigest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 104857600
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
       }
     },
     "QuestionAnswer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["questionId", "values"],
+      "required": [
+        "questionId",
+        "values"
+      ],
       "properties": {
-        "questionId": { "$ref": "#/$defs/Id" },
+        "questionId": {
+          "$ref": "#/$defs/Id"
+        },
         "values": {
           "type": "array",
           "minItems": 1,
           "maxItems": 10,
-          "items": { "$ref": "#/$defs/BoundedText" }
+          "items": {
+            "$ref": "#/$defs/BoundedText"
+          }
         }
       }
     },
     "InteractiveQuestion": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["questionId", "text", "responseMode"],
+      "required": [
+        "questionId",
+        "text",
+        "responseMode"
+      ],
       "properties": {
-        "questionId": { "$ref": "#/$defs/Id" },
-        "text": { "$ref": "#/$defs/BoundedText" },
-        "responseMode": { "enum": ["single-choice", "multiple-choice", "free-text"] },
+        "questionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "text": {
+          "$ref": "#/$defs/BoundedText"
+        },
+        "responseMode": {
+          "enum": [
+            "single-choice",
+            "multiple-choice",
+            "free-text"
+          ]
+        },
         "options": {
           "type": "array",
           "minItems": 1,
           "maxItems": 20,
-          "items": { "$ref": "#/$defs/BoundedText" }
+          "items": {
+            "$ref": "#/$defs/BoundedText"
+          }
         }
       },
       "allOf": [
         {
-          "if": { "properties": { "responseMode": { "enum": ["single-choice", "multiple-choice"] } }, "required": ["responseMode"] },
-          "then": { "required": ["options"] },
-          "else": { "not": { "required": ["options"] } }
+          "if": {
+            "properties": {
+              "responseMode": {
+                "enum": [
+                  "single-choice",
+                  "multiple-choice"
+                ]
+              }
+            },
+            "required": [
+              "responseMode"
+            ]
+          },
+          "then": {
+            "required": [
+              "options"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "options"
+              ]
+            }
+          }
         }
       ]
     },
     "InteractiveOption": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["label", "interactionCorrelationRef"],
+      "required": [
+        "label",
+        "interactionCorrelationRef"
+      ],
       "properties": {
-        "label": { "type": "string", "minLength": 1, "maxLength": 150 },
-        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
-        "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "interactionCorrelationRef": {
+          "$ref": "#/$defs/OpaqueRef"
+        }
       }
     },
     "InboundAction": {
@@ -216,90 +489,241 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind"],
+          "required": [
+            "kind"
+          ],
           "properties": {
-            "kind": { "const": "message" },
-            "text": { "$ref": "#/$defs/BoundedText" },
+            "kind": {
+              "const": "message"
+            },
+            "text": {
+              "$ref": "#/$defs/BoundedText"
+            },
             "attachments": {
               "type": "array",
               "minItems": 1,
               "maxItems": 10,
-              "items": { "$ref": "#/$defs/InboundAttachment" }
+              "items": {
+                "$ref": "#/$defs/InboundAttachment"
+              }
             }
           },
           "anyOf": [
-            { "required": ["text"] },
-            { "required": ["attachments"] }
+            {
+              "required": [
+                "text"
+              ]
+            },
+            {
+              "required": [
+                "attachments"
+              ]
+            }
           ]
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "text"],
+          "required": [
+            "kind",
+            "text"
+          ],
           "properties": {
-            "kind": { "const": "steer" },
-            "text": { "$ref": "#/$defs/BoundedText" },
-            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+            "kind": {
+              "const": "new-thread"
+            },
+            "text": {
+              "$ref": "#/$defs/BoundedText"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind"],
+          "required": [
+            "kind"
+          ],
           "properties": {
-            "kind": { "const": "status" },
-            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+            "kind": {
+              "const": "fork-thread"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind"],
+          "required": [
+            "kind"
+          ],
           "properties": {
-            "kind": { "enum": ["new-thread", "fork-thread", "resume-thread", "archive-thread", "delete-thread", "set-model", "set-effort", "stop-environment", "restart-environment"] },
-            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+            "kind": {
+              "const": "status"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind"],
+          "required": [
+            "kind"
+          ],
           "properties": {
-            "kind": { "const": "interrupt" },
-            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+            "kind": {
+              "const": "archive-thread"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "jobId"],
+          "required": [
+            "kind"
+          ],
           "properties": {
-            "kind": { "const": "cancel" },
-            "jobId": { "$ref": "#/$defs/Id" }
+            "kind": {
+              "const": "delete-thread"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "interactionCorrelationRef", "decision"],
+          "required": [
+            "kind"
+          ],
           "properties": {
-            "kind": { "const": "inner-approval-response" },
-            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" },
-            "decision": { "enum": ["approve-within-frozen-plan", "deny"] }
+            "kind": {
+              "const": "list-models"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "interactionCorrelationRef", "answers"],
+          "required": [
+            "kind",
+            "modelId"
+          ],
           "properties": {
-            "kind": { "const": "request-user-input-response" },
-            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" },
+            "kind": {
+              "const": "set-model"
+            },
+            "modelId": {
+              "$ref": "#/$defs/Id"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "effort"
+          ],
+          "properties": {
+            "kind": {
+              "const": "set-effort"
+            },
+            "effort": {
+              "$ref": "#/$defs/Id"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ],
+          "properties": {
+            "kind": {
+              "const": "steer"
+            },
+            "text": {
+              "$ref": "#/$defs/BoundedText"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "interrupt"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "jobId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cancel"
+            },
+            "jobId": {
+              "$ref": "#/$defs/Id"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "interactionCorrelationRef",
+            "decision"
+          ],
+          "properties": {
+            "kind": {
+              "const": "inner-approval-response"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            },
+            "decision": {
+              "enum": [
+                "approve-within-frozen-plan",
+                "deny"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "interactionCorrelationRef",
+            "answers"
+          ],
+          "properties": {
+            "kind": {
+              "const": "request-user-input-response"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            },
             "answers": {
               "type": "array",
               "minItems": 1,
               "maxItems": 32,
-              "items": { "$ref": "#/$defs/QuestionAnswer" }
+              "items": {
+                "$ref": "#/$defs/QuestionAnswer"
+              }
             }
           }
         }
@@ -308,62 +732,152 @@
     "ProviderInboundEnvelope": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["contractVersion", "jobId", "deliveryId", "messageId", "correlationId", "receivedAt", "providerTimestamp", "principal", "conversation", "actionSource", "action", "contentDigest"],
+      "required": [
+        "contractVersion",
+        "jobId",
+        "deliveryId",
+        "messageId",
+        "correlationId",
+        "receivedAt",
+        "providerTimestamp",
+        "principal",
+        "conversation",
+        "actionSource",
+        "action",
+        "contentDigest"
+      ],
       "properties": {
-        "contractVersion": { "const": "4.0.0" },
-        "jobId": { "$ref": "#/$defs/Id" },
-        "deliveryId": { "$ref": "#/$defs/Id" },
-        "messageId": { "$ref": "#/$defs/Id" },
-        "correlationId": { "$ref": "#/$defs/Id" },
-        "receivedAt": { "$ref": "#/$defs/Timestamp" },
-        "providerTimestamp": { "$ref": "#/$defs/Timestamp" },
-        "principal": { "$ref": "#/$defs/RemotePrincipal" },
-        "conversation": { "$ref": "#/$defs/ProviderConversation" },
-        "actionSource": { "enum": ["ordinary-message", "text-command", "hub-authored-interaction"] },
-        "action": { "$ref": "#/$defs/InboundAction" },
-        "contentDigest": { "$ref": "#/$defs/Digest" }
+        "contractVersion": {
+          "const": "4.0.0"
+        },
+        "jobId": {
+          "$ref": "#/$defs/Id"
+        },
+        "deliveryId": {
+          "$ref": "#/$defs/Id"
+        },
+        "messageId": {
+          "$ref": "#/$defs/Id"
+        },
+        "correlationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "receivedAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "providerTimestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "principal": {
+          "$ref": "#/$defs/RemotePrincipal"
+        },
+        "conversation": {
+          "$ref": "#/$defs/ProviderConversation"
+        },
+        "actionSource": {
+          "enum": [
+            "ordinary-message",
+            "text-command",
+            "hub-authored-interaction"
+          ]
+        },
+        "action": {
+          "$ref": "#/$defs/InboundAction"
+        },
+        "contentDigest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "interactionCorrelationRef": {
+          "$ref": "#/$defs/OpaqueRef"
+        }
       },
       "allOf": [
         {
           "if": {
             "properties": {
               "action": {
-                "properties": { "kind": { "const": "message" } },
-                "required": ["kind"]
+                "properties": {
+                  "kind": {
+                    "const": "message"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
               }
             },
-            "required": ["action"]
+            "required": [
+              "action"
+            ]
           },
           "then": {
-            "properties": { "actionSource": { "const": "ordinary-message" } }
+            "properties": {
+              "actionSource": {
+                "const": "ordinary-message"
+              }
+            },
+            "not": {
+              "required": [
+                "interactionCorrelationRef"
+              ]
+            }
           },
           "else": {
             "if": {
-              "properties": {
-                "action": {
-                  "anyOf": [
-                    {
-                      "properties": { "kind": { "enum": ["inner-approval-response", "request-user-input-response"] } },
-                      "required": ["kind"]
-                    },
-                    {
-                      "properties": { "kind": { "enum": ["status", "steer", "interrupt"] } },
-                      "required": ["kind", "interactionCorrelationRef"]
-                    },
-                    {
-                      "properties": { "kind": { "enum": ["new-thread", "fork-thread", "resume-thread", "archive-thread", "delete-thread", "set-model", "set-effort", "stop-environment", "restart-environment"] } },
-                      "required": ["kind", "interactionCorrelationRef"]
+              "anyOf": [
+                {
+                  "properties": {
+                    "action": {
+                      "required": [
+                        "interactionCorrelationRef"
+                      ]
                     }
+                  },
+                  "required": [
+                    "action"
+                  ]
+                },
+                {
+                  "required": [
+                    "interactionCorrelationRef"
                   ]
                 }
-              },
-              "required": ["action"]
+              ]
             },
             "then": {
-              "properties": { "actionSource": { "const": "hub-authored-interaction" } }
+              "properties": {
+                "actionSource": {
+                  "const": "hub-authored-interaction"
+                }
+              },
+              "not": {
+                "allOf": [
+                  {
+                    "properties": {
+                      "action": {
+                        "required": [
+                          "interactionCorrelationRef"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "interactionCorrelationRef"
+                    ]
+                  }
+                ]
+              }
             },
             "else": {
-              "properties": { "actionSource": { "const": "text-command" } }
+              "properties": {
+                "actionSource": {
+                  "const": "text-command"
+                }
+              }
             }
           }
         }
@@ -372,19 +886,46 @@
     "ProviderAcknowledgement": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["contractVersion", "jobId", "deliveryId", "messageId", "ingressDigest", "durableIngressId", "acknowledgedAt", "disposition"],
+      "required": [
+        "contractVersion",
+        "jobId",
+        "deliveryId",
+        "messageId",
+        "ingressDigest",
+        "durableIngressId",
+        "acknowledgedAt",
+        "disposition"
+      ],
       "properties": {
-        "contractVersion": { "const": "4.0.0" },
-        "jobId": { "$ref": "#/$defs/Id" },
-        "deliveryId": { "$ref": "#/$defs/Id" },
-        "messageId": { "$ref": "#/$defs/Id" },
+        "contractVersion": {
+          "const": "4.0.0"
+        },
+        "jobId": {
+          "$ref": "#/$defs/Id"
+        },
+        "deliveryId": {
+          "$ref": "#/$defs/Id"
+        },
+        "messageId": {
+          "$ref": "#/$defs/Id"
+        },
         "ingressDigest": {
           "$ref": "#/$defs/Digest",
           "description": "Digest of the immutable provider message body and attachment-intent metadata persisted before acknowledgement; it is not an attachment-byte digest."
         },
-        "durableIngressId": { "$ref": "#/$defs/Id" },
-        "acknowledgedAt": { "$ref": "#/$defs/Timestamp" },
-        "disposition": { "enum": ["persisted", "duplicate", "permanently-rejected"] }
+        "durableIngressId": {
+          "$ref": "#/$defs/Id"
+        },
+        "acknowledgedAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "disposition": {
+          "enum": [
+            "persisted",
+            "duplicate",
+            "permanently-rejected"
+          ]
+        }
       }
     },
     "OutboundPresentation": {
@@ -392,74 +933,142 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "text"],
+          "required": [
+            "kind",
+            "text"
+          ],
           "properties": {
-            "kind": { "enum": ["receipt", "progress", "failure", "status"] },
-            "text": { "$ref": "#/$defs/BoundedText" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["kind", "text"],
-          "properties": {
-            "kind": { "const": "final" },
-            "text": { "$ref": "#/$defs/BoundedText" },
-            "attachments": {
-              "type": "array",
-              "maxItems": 10,
-              "items": { "$ref": "#/$defs/OutboundAttachment" }
+            "kind": {
+              "enum": [
+                "receipt",
+                "progress",
+                "failure",
+                "status",
+                "rejection"
+              ]
+            },
+            "text": {
+              "$ref": "#/$defs/BoundedText"
             }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "text", "steerInteractionCorrelationRef", "interruptInteractionCorrelationRef"],
+          "required": [
+            "kind",
+            "text"
+          ],
           "properties": {
-            "kind": { "const": "active-turn" },
-            "text": { "$ref": "#/$defs/BoundedText" },
-            "steerInteractionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" },
-            "interruptInteractionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" }
+            "kind": {
+              "const": "final"
+            },
+            "text": {
+              "$ref": "#/$defs/BoundedText"
+            },
+            "attachments": {
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "$ref": "#/$defs/OutboundAttachment"
+              }
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "interactionCorrelationRef", "text"],
+          "required": [
+            "kind",
+            "text",
+            "steerInteractionCorrelationRef",
+            "interruptInteractionCorrelationRef"
+          ],
           "properties": {
-            "kind": { "const": "inner-approval" },
-            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" },
-            "text": { "$ref": "#/$defs/BoundedText" }
+            "kind": {
+              "const": "active-turn"
+            },
+            "text": {
+              "$ref": "#/$defs/BoundedText"
+            },
+            "steerInteractionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            },
+            "interruptInteractionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "interactionCorrelationRef", "questions"],
+          "required": [
+            "kind",
+            "interactionCorrelationRef",
+            "text"
+          ],
           "properties": {
-            "kind": { "const": "request-user-input" },
-            "interactionCorrelationRef": { "$ref": "#/$defs/OpaqueRef" },
+            "kind": {
+              "const": "inner-approval"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            },
+            "text": {
+              "$ref": "#/$defs/BoundedText"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "interactionCorrelationRef",
+            "questions"
+          ],
+          "properties": {
+            "kind": {
+              "const": "request-user-input"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            },
             "questions": {
               "type": "array",
               "minItems": 1,
               "maxItems": 32,
-              "items": { "$ref": "#/$defs/InteractiveQuestion" }
+              "items": {
+                "$ref": "#/$defs/InteractiveQuestion"
+              }
             }
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "text"],
+          "required": [
+            "kind",
+            "text",
+            "models"
+          ],
           "properties": {
-            "kind": { "enum": ["mission-control", "selection", "lifecycle-result"] },
-            "text": { "$ref": "#/$defs/BoundedText" },
-            "options": {
+            "kind": {
+              "const": "model-catalog"
+            },
+            "text": {
+              "$ref": "#/$defs/BoundedText"
+            },
+            "models": {
               "type": "array",
               "minItems": 1,
-              "maxItems": 100,
-              "items": { "$ref": "#/$defs/InteractiveOption" }
+              "maxItems": 1000,
+              "items": {
+                "$ref": "#/$defs/ProviderModelOption"
+              }
+            },
+            "selectedModelId": {
+              "$ref": "#/$defs/Id"
             }
           }
         }
@@ -468,47 +1077,680 @@
     "ProviderOutboundEnvelope": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["contractVersion", "presentationId", "jobId", "correlationId", "conversation", "presentation", "notificationHint", "contentDigest"],
+      "required": [
+        "contractVersion",
+        "presentationId",
+        "jobId",
+        "correlationId",
+        "conversation",
+        "presentation",
+        "notificationHint",
+        "contentDigest"
+      ],
       "properties": {
-        "contractVersion": { "const": "4.0.0" },
-        "presentationId": { "$ref": "#/$defs/Id" },
-        "jobId": { "$ref": "#/$defs/Id" },
-        "commandId": { "$ref": "#/$defs/Id" },
-        "correlationId": { "$ref": "#/$defs/Id" },
-        "conversation": { "$ref": "#/$defs/ProviderConversation" },
-        "presentation": { "$ref": "#/$defs/OutboundPresentation" },
-        "notificationHint": { "enum": ["none", "normal", "attention"] },
-        "contentDigest": { "$ref": "#/$defs/Digest" }
+        "contractVersion": {
+          "const": "4.0.0"
+        },
+        "presentationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "jobId": {
+          "$ref": "#/$defs/Id"
+        },
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "correlationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "conversation": {
+          "$ref": "#/$defs/ProviderConversation"
+        },
+        "presentation": {
+          "$ref": "#/$defs/OutboundPresentation"
+        },
+        "notificationHint": {
+          "enum": [
+            "none",
+            "normal",
+            "attention"
+          ]
+        },
+        "contentDigest": {
+          "$ref": "#/$defs/Digest"
+        }
       },
       "allOf": [
         {
           "if": {
             "properties": {
               "presentation": {
-                "properties": { "kind": { "enum": ["progress", "final", "active-turn", "inner-approval", "request-user-input"] } },
-                "required": ["kind"]
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "progress",
+                      "final",
+                      "failure",
+                      "status",
+                      "model-catalog",
+                      "active-turn",
+                      "inner-approval",
+                      "request-user-input"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
               }
             },
-            "required": ["presentation"]
+            "required": [
+              "presentation"
+            ]
           },
-          "then": { "required": ["commandId"] }
+          "then": {
+            "required": [
+              "commandId"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "commandId"
+              ]
+            }
+          }
         }
       ]
     },
     "ProviderDeliveryReceipt": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["contractVersion", "presentationId", "jobId", "state", "observedAt"],
+      "required": [
+        "contractVersion",
+        "presentationId",
+        "jobId",
+        "state",
+        "observedAt"
+      ],
       "properties": {
-        "contractVersion": { "const": "4.0.0" },
-        "presentationId": { "$ref": "#/$defs/Id" },
-        "jobId": { "$ref": "#/$defs/Id" },
-        "commandId": { "$ref": "#/$defs/Id" },
-        "state": { "enum": ["delivery-pending", "delivered", "delivery-failed"] },
-        "providerMessageId": { "$ref": "#/$defs/Id" },
-        "observedAt": { "$ref": "#/$defs/Timestamp" },
-        "retryAfterSeconds": { "type": "integer", "minimum": 1 }
+        "contractVersion": {
+          "const": "4.0.0"
+        },
+        "presentationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "jobId": {
+          "$ref": "#/$defs/Id"
+        },
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "state": {
+          "enum": [
+            "delivery-pending",
+            "delivered",
+            "delivery-failed"
+          ]
+        },
+        "providerMessageId": {
+          "$ref": "#/$defs/Id"
+        },
+        "observedAt": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "retryAfterSeconds": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
+    },
+    "ProviderModelServiceTier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tierId",
+        "name",
+        "description"
+      ],
+      "properties": {
+        "tierId": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "$ref": "#/$defs/BoundedText"
+        },
+        "description": {
+          "$ref": "#/$defs/BoundedText"
+        }
+      }
+    },
+    "ProviderModelOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "modelId",
+        "displayName",
+        "efforts",
+        "serviceTiers",
+        "isDefault"
+      ],
+      "properties": {
+        "modelId": {
+          "$ref": "#/$defs/Id"
+        },
+        "displayName": {
+          "$ref": "#/$defs/BoundedText"
+        },
+        "efforts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "defaultEffort": {
+          "$ref": "#/$defs/Id"
+        },
+        "serviceTiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProviderModelServiceTier"
+          }
+        },
+        "defaultServiceTier": {
+          "$ref": "#/$defs/Id"
+        },
+        "isDefault": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ProviderInteractionIntent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "home"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "remote-pair"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "requestedThreadId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "resume-thread"
+            },
+            "requestedThreadId": {
+              "$ref": "#/$defs/Id"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "interactionCorrelationRef"
+          ],
+          "properties": {
+            "kind": {
+              "const": "navigation"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "interactionCorrelationRef"
+          ],
+          "properties": {
+            "kind": {
+              "const": "notification-policy"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "interactionCorrelationRef"
+          ],
+          "properties": {
+            "kind": {
+              "const": "stop-environment"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "interactionCorrelationRef"
+          ],
+          "properties": {
+            "kind": {
+              "const": "restart-environment"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "interactionCorrelationRef"
+          ],
+          "properties": {
+            "kind": {
+              "const": "delete-environment"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "interactionCorrelationRef",
+            "operation"
+          ],
+          "properties": {
+            "kind": {
+              "const": "settings"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            },
+            "operation": {
+              "$ref": "#/$defs/ProviderSettingsOperation"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "interactionCorrelationRef",
+            "operation"
+          ],
+          "properties": {
+            "kind": {
+              "const": "new-task"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            },
+            "operation": {
+              "$ref": "#/$defs/ProviderCreationOperation"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "interactionCorrelationRef",
+            "operation"
+          ],
+          "properties": {
+            "kind": {
+              "const": "creation-progress"
+            },
+            "interactionCorrelationRef": {
+              "$ref": "#/$defs/OpaqueRef"
+            },
+            "operation": {
+              "enum": [
+                "retry",
+                "cancel"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "ProviderInteractionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractVersion",
+        "requestId",
+        "principal",
+        "intent"
+      ],
+      "properties": {
+        "contractVersion": {
+          "const": "4.0.0"
+        },
+        "requestId": {
+          "$ref": "#/$defs/Id"
+        },
+        "principal": {
+          "$ref": "#/$defs/RemotePrincipal"
+        },
+        "intent": {
+          "$ref": "#/$defs/ProviderInteractionIntent"
+        }
+      }
+    },
+    "ProviderCreationSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "mode",
+        "target",
+        "source"
+      ],
+      "properties": {
+        "project": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpaqueRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "enum": [
+            "fresh",
+            "reuse"
+          ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpaqueRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "configured"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "value"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "branch"
+                },
+                "value": {
+                  "type": "string",
+                  "maxLength": 65536
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "value"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "pull-request"
+                },
+                "value": {
+                  "type": "string",
+                  "maxLength": 65536
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "ProviderSettingsOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "open"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "setting",
+            "choice"
+          ],
+          "properties": {
+            "kind": {
+              "const": "select"
+            },
+            "setting": {
+              "enum": [
+                "model",
+                "effort"
+              ]
+            },
+            "choice": {
+              "$ref": "#/$defs/OpaqueRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "page"
+          ],
+          "properties": {
+            "kind": {
+              "const": "page"
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "refresh"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "close"
+            }
+          }
+        }
+      ]
+    },
+    "ProviderCreationOperation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "context"
+          ],
+          "properties": {
+            "kind": {
+              "const": "open"
+            },
+            "context": {
+              "enum": [
+                "global",
+                "project",
+                "environment"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "selection"
+          ],
+          "properties": {
+            "kind": {
+              "const": "change"
+            },
+            "selection": {
+              "$ref": "#/$defs/ProviderCreationSelection"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "selection"
+          ],
+          "properties": {
+            "kind": {
+              "const": "refresh"
+            },
+            "selection": {
+              "$ref": "#/$defs/ProviderCreationSelection"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "selection"
+          ],
+          "properties": {
+            "kind": {
+              "const": "submit"
+            },
+            "selection": {
+              "$ref": "#/$defs/ProviderCreationSelection"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "selection",
+            "pageCorrelation"
+          ],
+          "properties": {
+            "kind": {
+              "const": "page"
+            },
+            "selection": {
+              "$ref": "#/$defs/ProviderCreationSelection"
+            },
+            "pageCorrelation": {
+              "$ref": "#/$defs/OpaqueRef"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "close"
+            }
+          }
+        }
+      ]
     }
   }
 }

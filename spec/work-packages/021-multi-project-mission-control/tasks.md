@@ -84,6 +84,24 @@ plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 - Definition of done:
   - One Slack connection controls two projects and several exact threads without crossing.
 
+#### T004 provider v4 continuation (2026-09-10)
+
+- Correct IFC-RADIO-PROVIDER-001/schema and the directly affected Radio design
+  and test intent; validate before implementation under the existing gates.
+- Preserve all current work and owner-view operations, strict generic identity
+  and transport capabilities, signed control provenance and native UI parity.
+- Implement explicit legacy storage decoding/current writes and preserve every
+  durable identity, uncertain outcome, deduplication entry and watermark.
+- Prove TC-CON-RADIO-001/003 and TC-SEC-RADIO-004 conformance, migration,
+  cross-target/replay rejection and lifecycle interruption with focused tests.
+- Complete T006/T007's available automated and packaging checks; record native
+  and physical-platform qualification as separate outstanding acceptance.
+
+Implementation and the available automated/packaging checks are complete. The
+[implementation validation](handoff.md#implementation-validation-2026-09-10)
+records changed files, exact commands, retained-state evidence and remaining
+native qualification. This does not accept the broader T006/T007 gate cells.
+
 #### T004 current Home and task-navigation amendment (2026-09-05)
 
 - Validate the bounded FR-RADIO-008/SPEC-RADIO-003/TC-ACC-RADIO-003 amendment
@@ -261,7 +279,8 @@ plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 - Implement the existing requested Settings behavior within this package after
   focused amendment of WP-021 spec/plan/tasks, SPEC-RADIO-002/003 and
   TC-ACC-RADIO-003/TC-SEC-RADIO-004, focused schema/trace checks and full
-  canonical validation. Keep provider-v4 conformance explicitly unfinished;
+  canonical validation. At this earlier Settings increment, keep provider-v4
+  conformance unfinished;
   do not make global identity conversion or retained-payload migration a
   prerequisite, and do not weaken the accepted interfaces.
 - Use the existing shared live catalog/current-thread projection and native

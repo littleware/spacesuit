@@ -169,13 +169,75 @@ closing the view never cancels accepted work. Use the existing event loop and
 compare semantic render inputs before minting random choice tokens, so idle
 operation neither repeatedly updates the modal nor polls the catalog.
 
-This is staged implementation of already accepted Settings behavior, not a
-provider-interface exception. IFC-RADIO-PROVIDER-001 v4 remains the target;
-existing v3 envelopes and unfinished identity/action/presentation normalization
-cannot pass aggregate provider conformance. Complete global normalization and
-any required retained-state transition remain separate from this increment.
-Draining output or re-registering does not authorize deleting terminal
-deduplication, job identities or history watermarks.
+### Provider v4 completion (2026-09-10)
+
+The owner authorized implementation of the PR 86 review plan. This continuation
+resolves the reviewed contract conflicts inside the existing provider seam:
+retain every accepted command and Hub workflow; require signed lifecycle
+selection; distinguish conversation work from owner views without inventing a
+conversation or job. Textual Stop/Restart opens the existing exact signed
+selection surface and does not directly admit a lifecycle mutation. Delete
+keeps its separate confirmation. Provider kind is an opaque bounded identity;
+ingress transport is an independent capability.
+
+Implement strict v4 wire records, camelCase variant fields and exact unique
+capability sets. Static Hub controls retain their original signed correlation
+on the work envelope; active-turn and pending-request controls retain it on
+their typed action. Internal lifecycle interruption uses a private admission
+record, never a tokenless provider request. Provider ports receive provider
+coordinates only, and shared Hub projections/requests own workflow semantics;
+native rendering and native response context remain adapter-owned.
+
+Use a small private storage codec, strict historical reads and current writes
+with the existing execution state machine. Advance Radio metadata to
+`spacesuit.radio-state/v2`, Hub metadata to `2.0.0`, and attachment intent and
+pending records to v2. Decode only the exact supported v1/v3 representation;
+reject mixed old/new fields and unknown versions. Preserve all job/message/
+delivery IDs, terminal deduplication, history watermarks, reservations,
+generations, consumed revisions, pending requests, and uncertain operations.
+Keep nested driver, session and Controller protocol versions independent.
+
+Validate old outbound digests in their original encoding before translating
+in memory; retain original encrypted records until normal settlement. Preserve
+spool version, key, scope, record IDs, expiry and authenticated-data/filename
+derivation. Do not rewrite raw attachment payloads or change Slack logical
+message, job or multipart identity domains. Validate pending Settings with the
+original authority encoding and current semantic authority; fail expired or
+changed undispatched work under its original job, never replay uncertain work.
+Legacy tokenless internal work is accepted only from owned storage under its
+existing exact admitted authority; unsupported provenance fails visibly.
+
+Readers support old/current metadata and payload combinations across atomic
+replacement and restart. Before installation, stage a tested candidate and
+take a protected consistent snapshot during deliberate writer quiescence.
+Older binaries reject new metadata. Once new work or effects exist, preserve
+them and repair forward; never restore a stale snapshot or re-register away
+retained work. These rules supersede earlier topology-migration and downgrade
+re-registration advice below. Keep the installed phone-session services alive
+during development; native and disruptive qualification remain deferred.
+
+Expected footprint: 10–14 existing Radio source files, up to three internal
+files for requests, Slack rendering and storage decoding, focused tests and
+direct canonical amendments. There are no new production dependencies,
+processes, listeners, containers or stores. Retain the current 4 MiB metadata,
+512 MiB spool and all content/retention bounds. Reuse the workspace JSON Schema
+library only as a test dependency and the existing Cargo build cache.
+
+Validate the canonical amendment before source edits. Implement conformance
+and historical recovery tests, then wire/storage types, shared ingress,
+workflow projection and Slack integration. Run focused tests per increment,
+then formatting, workspace/all-feature tests, Clippy, trusted specification tooling and
+available packaging checks on the final candidate. Report physical-platform
+and native journeys independently; source tests do not accept G8R/G10/G9.
+
+The continuation completes the earlier staged Settings boundary: new admission
+uses v4 and a v2 authority stamp; historical admitted selections retain the v1
+stamp encoding with current authority checks. New task submission IDs and
+signed progress claims keep their original identity-domain bytes. The transient
+view boundary uses the existing borrowed Rust models through one closed enum;
+it does not introduce a serialized UI language or duplicate render state.
+Draining output or re-registering never deletes terminal deduplication, job
+identities or history watermarks.
 
 The 2026-09-06 ordinary formatted-reply increment changes existing
 slack_transport.rs, its colocated tests and the Slack guide. driver.rs may

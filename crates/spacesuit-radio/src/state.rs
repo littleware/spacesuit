@@ -9,7 +9,7 @@ use crate::{
     RadioFence, RadioId, RadioTimestamp, TurnTarget,
 };
 
-const STATE_VERSION: &str = "spacesuit.radio-state/v1";
+const STATE_VERSION: &str = "spacesuit.radio-state/v2";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -96,6 +96,17 @@ impl RadioBinding {
         };
         binding.validate()?;
         Ok(binding)
+    }
+
+    #[must_use]
+    pub fn provider_route(&self) -> crate::ProviderRoute {
+        crate::ProviderRoute {
+            binding_id: self.binding_id.clone(),
+            provider: self.provider.clone(),
+            owner_user_id: self.owner_user_id.clone(),
+            conversation_id: self.conversation_id.clone(),
+            provider_thread_id: self.provider_thread_id.clone(),
+        }
     }
 
     fn validate(&self) -> Result<(), RadioError> {
@@ -356,9 +367,20 @@ struct PendingInteraction {
     expires_at: RadioTimestamp,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub(crate) enum SettingsAuthorityVersion {
+    #[default]
+    #[serde(rename = "v1")]
+    Legacy,
+    #[serde(rename = "v2")]
+    Current,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PendingNativeSettings {
+    #[serde(default)]
+    pub authority_version: SettingsAuthorityVersion,
     pub job_id: RadioId,
     pub consumed_revision: u64,
     pub native_token: RadioId,
@@ -530,7 +552,7 @@ impl RadioCore {
             envelope.action.kind(),
             ActionKind::SetModel | ActionKind::SetEffort
         );
-        let native = envelope.action_source == crate::ActionSource::ControllerAuthoredInteraction;
+        let native = envelope.action_source == crate::ActionSource::HubAuthoredInteraction;
         if let Some(stamp) = &settings {
             stamp.validate()?;
             if !is_settings
@@ -921,6 +943,7 @@ impl RadioCore {
     }
 
     fn validate_identity(&self, envelope: &ProviderInboundEnvelope) -> Result<(), RadioError> {
+        envelope.validate()?;
         self.validate_identity_parts(&envelope.principal, &envelope.conversation)
     }
 
@@ -2438,7 +2461,9 @@ impl RadioCore {
     }
 
     pub(crate) fn restore(bytes: &[u8]) -> Result<Self, RadioError> {
-        let snapshot: RadioCoreSnapshot = serde_json::from_slice(bytes)
+        let value =
+            crate::storage_compat::metadata(bytes, crate::storage_compat::MetadataKind::Radio)?;
+        let snapshot: RadioCoreSnapshot = serde_json::from_value(value)
             .map_err(|_| state_integrity("Radio state is corrupt or unsupported"))?;
         if snapshot.version != STATE_VERSION {
             return Err(state_integrity("Radio state version is unsupported"));
@@ -2861,9 +2886,9 @@ mod tests {
             }
             | InboundAction::InnerApprovalResponse { .. }
             | InboundAction::RequestUserInputResponse { .. } => {
-                ActionSource::ControllerAuthoredInteraction
+                ActionSource::HubAuthoredInteraction
             }
-            _ => ActionSource::LeadingAppMention,
+            _ => ActionSource::TextCommand,
         };
         ProviderInboundEnvelope::new(
             id(job),
@@ -2897,7 +2922,7 @@ mod tests {
                 model_id: id("model-1"),
             },
         );
-        input.action_source = ActionSource::ControllerAuthoredInteraction;
+        input.action_source = ActionSource::HubAuthoredInteraction;
         let token =
             crate::mission_control_correlation::MissionControlCorrelationKey::from_bytes([9; 32])
                 .issue(
@@ -2908,11 +2933,14 @@ mod tests {
                 )
                 .unwrap();
         let stamp = super::PendingNativeSettings {
+            authority_version: super::SettingsAuthorityVersion::Current,
             job_id: input.job_id.clone(),
             consumed_revision: revision,
             native_token: token,
             authority_digest: Digest::of_text("test-settings-authority"),
         };
+        input.interaction_correlation_ref =
+            Some(OpaqueRef::new(stamp.native_token.as_str()).unwrap());
         (input, stamp)
     }
 

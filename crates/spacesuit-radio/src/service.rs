@@ -1,8 +1,8 @@
 use crate::{
     AcquiredAttachment, ActionSource, AttachmentAcquisition, CodexDriverPort,
     ProviderAttachmentIntent, ProviderDeliveryReceipt, ProviderInboundEnvelope,
-    ProviderOutboundEnvelope, ProviderWatermark, RadioBinding, RadioController, RadioError,
-    RadioErrorCode, RadioId, RadioTimestamp, ResultArtifactSource,
+    ProviderOutboundEnvelope, ProviderWatermark, RadioController, RadioError, RadioErrorCode,
+    RadioId, RadioTimestamp, ResultArtifactSource,
 };
 
 pub enum ProviderPoll {
@@ -28,9 +28,13 @@ pub enum ProviderReconciliation {
 
 /// The narrow provider boundary used by the production Radio loop.
 pub trait RadioProviderPort {
+    fn capabilities(
+        &mut self,
+        provider: &crate::ProviderIdentity,
+    ) -> Result<crate::AcceptedProviderCapabilities, RadioError>;
     fn reconcile(
         &mut self,
-        _binding: &RadioBinding,
+        _binding: &crate::ProviderRoute,
         watermark: Option<&ProviderWatermark>,
         _observed_at: RadioTimestamp,
     ) -> Result<ProviderReconciliation, RadioError> {
@@ -42,7 +46,7 @@ pub trait RadioProviderPort {
 
     fn poll(
         &mut self,
-        binding: &RadioBinding,
+        binding: &crate::ProviderRoute,
         observed_at: RadioTimestamp,
     ) -> Result<ProviderPoll, RadioError>;
 
@@ -82,12 +86,13 @@ pub struct RadioService<D, P> {
 }
 
 impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
-    #[must_use]
-    pub const fn new(controller: RadioController<D>, provider: P) -> Self {
-        Self {
+    pub fn new(mut controller: RadioController<D>, mut provider: P) -> Result<Self, RadioError> {
+        let capabilities = provider.capabilities(&controller.core().binding().provider)?;
+        controller.accept_provider_capabilities(capabilities)?;
+        Ok(Self {
             controller,
             provider,
-        }
+        })
     }
 
     /// Re-post only the durable undelivered outbox after connecting.
@@ -121,7 +126,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
         if self.controller.core().reconciliation_gap() {
             return Ok(presentations);
         }
-        let binding = self.controller.core().binding().clone();
+        let binding = self.controller.core().binding().provider_route();
         let watermark = self.controller.core().history_watermark().cloned();
         match self
             .provider
@@ -283,13 +288,12 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
             &[ProviderOutboundEnvelope],
         ) -> Result<(), RadioError>,
     {
-        let binding = self.controller.core().binding().clone();
+        let binding = self.controller.core().binding().provider_route();
         let mut presentations = 0;
         match self.provider.poll(&binding, observed_at.clone())? {
             ProviderPoll::Delivery(envelope) => {
                 let job_id = envelope.job_id.clone();
-                let watermark = (envelope.action_source
-                    != ActionSource::ControllerAuthoredInteraction)
+                let watermark = (envelope.action_source != ActionSource::HubAuthoredInteraction)
                     .then(|| {
                         ProviderWatermark::new(
                             envelope.message_id.clone(),
@@ -464,6 +468,7 @@ impl<D: CodexDriverPort, P: RadioProviderPort> RadioService<D, P> {
 
 #[cfg(test)]
 mod tests {
+    use crate::RadioBinding;
     use std::{
         collections::VecDeque,
         fs,
@@ -484,9 +489,9 @@ mod tests {
         DriverRouteBinding, EncryptedSpool, InboundAction, JobState, LocalBindingTarget,
         MediaClass, OpaqueRef, ProviderAttachmentIntent, ProviderAttachmentMetadata,
         ProviderConversation, ProviderDeliveryReceipt, ProviderIdentity, ProviderInboundEnvelope,
-        ProviderOutboundEnvelope, ProviderWatermark, RadioBinding, RadioController, RadioCore,
-        RadioError, RadioErrorCode, RadioFence, RadioId, RadioStateStore, RadioTimestamp,
-        RemotePrincipal, TurnTarget,
+        ProviderOutboundEnvelope, ProviderWatermark, RadioController, RadioCore, RadioError,
+        RadioErrorCode, RadioFence, RadioId, RadioStateStore, RadioTimestamp, RemotePrincipal,
+        TurnTarget,
     };
 
     struct NoopDriver;
@@ -565,9 +570,19 @@ mod tests {
     }
 
     impl RadioProviderPort for FakeProvider {
+        fn capabilities(
+            &mut self,
+            provider: &crate::ProviderIdentity,
+        ) -> Result<crate::AcceptedProviderCapabilities, RadioError> {
+            Ok(crate::AcceptedProviderCapabilities::new(
+                provider.clone(),
+                crate::IngressTransport::OutboundSession,
+            ))
+        }
+
         fn reconcile(
             &mut self,
-            _binding: &RadioBinding,
+            _binding: &crate::ProviderRoute,
             watermark: Option<&ProviderWatermark>,
             _observed_at: RadioTimestamp,
         ) -> Result<ProviderReconciliation, RadioError> {
@@ -581,7 +596,7 @@ mod tests {
 
         fn poll(
             &mut self,
-            _binding: &RadioBinding,
+            _binding: &crate::ProviderRoute,
             _observed_at: RadioTimestamp,
         ) -> Result<ProviderPoll, RadioError> {
             Ok(self.polls.pop_front().unwrap_or(ProviderPoll::Idle))
@@ -839,7 +854,7 @@ mod tests {
                 binding.conversation_id.clone(),
                 binding.provider_thread_id.clone(),
             ),
-            ActionSource::LeadingAppMention,
+            ActionSource::TextCommand,
             InboundAction::Status,
             Digest::of_text("status"),
         )
@@ -929,7 +944,7 @@ mod tests {
         provider
             .polls
             .push_back(ProviderPoll::Delivery(Box::new(status(&binding))));
-        let mut service = RadioService::new(controller, provider);
+        let mut service = RadioService::new(controller, provider).unwrap();
 
         assert_eq!(
             service.step(timestamp()).unwrap(),
@@ -1003,7 +1018,7 @@ mod tests {
             )),
             ..FakeProvider::default()
         };
-        let mut service = RadioService::new(controller, provider);
+        let mut service = RadioService::new(controller, provider).unwrap();
         assert_eq!(
             service
                 .recover_for_environment_stop(timestamp(), prepare_presentations)
@@ -1095,7 +1110,7 @@ mod tests {
         provider
             .polls
             .push_back(ProviderPoll::Delivery(Box::new(status(&binding))));
-        let mut service = RadioService::new(controller, provider);
+        let mut service = RadioService::new(controller, provider).unwrap();
 
         let error = service
             .step_with_pre_delivery(timestamp(), |_controller, _provider, output| {
@@ -1169,7 +1184,7 @@ mod tests {
                 ]),
                 _ => unreachable!(),
             }
-            let mut service = RadioService::new(controller, provider);
+            let mut service = RadioService::new(controller, provider).unwrap();
             if source == "live" {
                 for _ in 0..2 {
                     assert_eq!(
@@ -1247,7 +1262,7 @@ mod tests {
                     .polls
                     .push_back(ProviderPoll::AttachmentIntent(Box::new(intent)));
             }
-            let mut service = RadioService::new(controller, provider);
+            let mut service = RadioService::new(controller, provider).unwrap();
             let mut saw_rejection = false;
             let mut before_delivery =
                 |controller: &RadioController<AttachmentDriver>,
@@ -1314,7 +1329,7 @@ mod tests {
         provider
             .polls
             .push_back(ProviderPoll::PermanentlyRejected(id("delivery-malformed")));
-        let mut service = RadioService::new(controller, provider);
+        let mut service = RadioService::new(controller, provider).unwrap();
 
         assert_eq!(service.step(timestamp()).unwrap(), RadioServiceStep::Idle);
         assert_eq!(service.step(timestamp()).unwrap(), RadioServiceStep::Idle);
@@ -1352,7 +1367,7 @@ mod tests {
             .push_back(ProviderPoll::AttachmentIntent(Box::new(attachment_intent(
                 &binding, &bytes,
             ))));
-        let mut service = RadioService::new(controller, provider);
+        let mut service = RadioService::new(controller, provider).unwrap();
 
         assert_eq!(
             service
@@ -1421,7 +1436,7 @@ mod tests {
         // The provider acknowledgement happened before the simulated process
         // loss, so recovery must not require a redelivery to acquire bytes.
         provider.events.push("acknowledge");
-        let mut service = RadioService::new(controller, provider);
+        let mut service = RadioService::new(controller, provider).unwrap();
 
         assert_eq!(
             service
@@ -1494,7 +1509,7 @@ mod tests {
                 ],
                 watermark: Some(final_watermark.clone()),
             });
-        let mut service = RadioService::new(controller, provider);
+        let mut service = RadioService::new(controller, provider).unwrap();
 
         assert_eq!(service.recover(timestamp()).unwrap(), 0);
         let (controller, provider) = service.into_parts();
@@ -1544,7 +1559,7 @@ mod tests {
                 "after-gap",
                 "2026-08-23T18:00:03Z",
             ))));
-        let mut service = RadioService::new(controller, provider);
+        let mut service = RadioService::new(controller, provider).unwrap();
 
         assert_eq!(service.recover(timestamp()).unwrap(), 0);
         assert!(!service.controller.core().workload_admission_open());

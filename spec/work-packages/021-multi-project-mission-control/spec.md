@@ -72,6 +72,14 @@ This reuses existing projection versioning and adds no credential store.
 
 ### Goals
 
+- Complete the owner-authorized 2026-09-10 provider v4 continuation reviewed
+  in PR 86. Preserve existing commands and owner workflows through strict
+  provider-neutral records, signed lifecycle selection and adapter-owned
+  native rendering. Upgrade retained state without losing identities,
+  deduplication, pending delivery, history or uncertain outcomes. Follow the
+  explicit version/migration/rollback policy in this package's plan and keep
+  the installed services carrying the owner's phone session running.
+
 - Apply the owner's 2026-09-05 interface amendment to the existing Radio
   projection: attention-first Home, Needs you/All work/Projects navigation,
   compact objective-based Task rows, truthful pending-request and Reply ready
@@ -596,6 +604,12 @@ single WP-021 result.
 
 ## ADDED
 
+- The provider v4 continuation adds the first tracked copies of existing
+  `SPEC-RADIO-001-CORE`, `SPEC-RADIO-002-SLACK`,
+  `SPEC-RADIO-003-MISSION-CONTROL`, `TC-CON-RADIO-001`, and
+  `TC-SEC-RADIO-004`, with their directly affected amendments. These canonical
+  artifacts were already present in the initial context archive; tracking
+  them preserves subsequent edits and adds no new product seam or gate.
 - The owner-directed 2026-09-10 portable handoff publishes the existing
   `IFC-RADIO-PROVIDER-001` v4 contract as a first tracked copy, with its schema,
   this package, and supporting local context. This is document distribution,
@@ -606,6 +620,10 @@ single WP-021 result.
   `IFC-HOST-CONTROL-RUNTIME-002`.
 
 ## MODIFIED
+
+- `IFC-RADIO-PROVIDER-001`: correct the unreleased v4 work/view action,
+  presentation, signed-provenance and retained-state transition contract in
+  the owner-authorized PR 86 implementation continuation.
 
 - `FR-RADIO-007-LIFECYCLE`, `SPEC-RADIO-001-CORE`,
   `SPEC-RADIO-003-MISSION-CONTROL`, `TC-ACC-RADIO-003` and this package's

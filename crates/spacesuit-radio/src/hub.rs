@@ -1,3 +1,7 @@
+#[cfg(unix)]
+use crate::provider_requests::*;
+#[cfg(unix)]
+use crate::slack_render::render_slack_app_home;
 use std::{
     fmt,
     path::{Path, PathBuf},
@@ -58,16 +62,15 @@ use crate::mission_control::{
     MissionControlAgent, MissionControlAgentState, MissionControlAttention,
     MissionControlBlankTask, MissionControlBlankTaskLink, MissionControlBlankTaskState,
     MissionControlCreationChoice, MissionControlCreationExistingTask, MissionControlCreationField,
-    MissionControlCreationMode, MissionControlCreationPage, MissionControlCreationProgressAction,
-    MissionControlCreationSelection, MissionControlCreationSourceInput,
-    MissionControlCreationTaskPage, MissionControlCreationView, MissionControlEnvironment,
-    MissionControlEnvironmentState, MissionControlNavigation, MissionControlNavigationIntent,
-    MissionControlNotificationChoice, MissionControlPendingRequest,
+    MissionControlCreationPage, MissionControlCreationTaskPage, MissionControlCreationView,
+    MissionControlEnvironment, MissionControlEnvironmentState, MissionControlNavigation,
+    MissionControlNavigationIntent, MissionControlNotificationChoice, MissionControlPendingRequest,
     MissionControlPendingRequestKind, MissionControlProject, MissionControlSnapshot,
     MissionControlTaskCursor, MissionControlTaskLink, MissionControlThreadCounts,
-    MissionControlThreadState, MissionControlView, mission_control_navigation_intents,
-    mission_control_revision, render_slack_app_home, task_state_label,
-    visible_mission_control_blank_tasks, visible_mission_control_tasks,
+    MissionControlThreadState, MissionControlView, ProviderCreationMode, ProviderCreationProgress,
+    ProviderCreationSelection, ProviderCreationSource, mission_control_navigation_intents,
+    mission_control_revision, task_state_label, visible_mission_control_blank_tasks,
+    visible_mission_control_tasks,
 };
 #[cfg(unix)]
 use crate::mission_control_correlation::{
@@ -77,12 +80,9 @@ use crate::mission_control_correlation::{
 };
 #[cfg(unix)]
 use crate::slack_transport::{
-    SLACK_CREATION_READY_TEXT, SettingsChoice, SettingsView, SettingsViewState,
-    SlackCreationReadyUpdate, SlackMissionControlLifecycleControl, SlackMissionControlNavigation,
-    SlackMissionControlNotificationPolicy, SlackNewTaskAction, SlackNewTaskOpenContext,
-    SlackNewTaskRequest, SlackRemotePairDelivery, SlackSettingsAction, SlackSettingsMetadata,
-    SlackSettingsRequest, SlackSettingsViewRef, validate_home_approval_modal,
-    validate_home_question_modal,
+    SLACK_CREATION_READY_TEXT, SlackCreationReadyUpdate, SlackNewTaskAction, SlackNewTaskRequest,
+    SlackRemotePairDelivery, SlackSettingsAction, SlackSettingsMetadata, SlackSettingsRequest,
+    SlackSettingsViewRef, validate_home_approval_modal, validate_home_question_modal,
 };
 #[cfg(unix)]
 use crate::state::PendingOwnerRequestKind;
@@ -101,9 +101,9 @@ use crate::{
     RadioController, RadioCore, RadioErrorCode, RadioFence, RadioProviderPort, RadioService,
     RadioServiceStep, RadioStateStore, RadioTimestamp, ResultArtifactSource,
     RuntimeControllerClient, RuntimeControllerClientError, RuntimeControllerClientErrorCode,
-    SlackAppHomeOpened, SlackConnection, SlackCredentials, SlackHubLifecycleDelivery,
-    SlackHubResumeDelivery, SlackMissionControlAgentAction, SlackMissionControlAgentControl,
-    SlackReceive, SlackRouteReceive, SlackTransport, ThreadLifecycle,
+    SlackConnection, SlackCredentials, SlackHubLifecycleDelivery, SlackHubResumeDelivery,
+    SlackMissionControlAgentAction, SlackMissionControlAgentControl, SlackReceive,
+    SlackRouteReceive, SlackTransport, ThreadLifecycle,
 };
 use crate::{HubEnvironmentRoute, HubLifecycleProfile, RadioError, RadioId};
 
@@ -524,13 +524,13 @@ pub enum HubSlackPumpStep {
     Idle,
     Disconnected,
     AppHomeOpened {
-        request: SlackAppHomeOpened,
+        request: ProviderHomeOpened,
     },
     Navigation {
-        request: SlackMissionControlNavigation,
+        request: ProviderNavigationRequest,
     },
     NotificationPolicy {
-        request: SlackMissionControlNotificationPolicy,
+        request: ProviderNotificationRequest,
     },
     Settings {
         request: SlackSettingsRequest,
@@ -540,6 +540,11 @@ pub enum HubSlackPumpStep {
     },
     LifecycleCapabilityRequired {
         profile: HubLifecycleProfile,
+    },
+    LifecycleSelection {
+        project: HubProjectRoute,
+        delivery_id: RadioId,
+        provider_thread_id: RadioId,
     },
     Lifecycle {
         project: HubProjectRoute,
@@ -666,6 +671,18 @@ impl HubSlackRouter {
         runtime_controller_capability: Option<&RuntimeControllerCapabilitySnapshot>,
     ) -> Result<HubSlackPumpStep, RadioError> {
         let received = self.shared.borrow_mut().connection.receive_routable()?;
+        if let Some(delivery_id) = received.owner_delivery_id() {
+            let authorization = received.owner_request().and_then(|request| {
+                let request = request.expect("owner delivery has a normalized request");
+                authorize_provider_owner_request(state, &request)
+            });
+            if authorization.is_err() {
+                self.acknowledge(delivery_id)?;
+                return Ok(HubSlackPumpStep::PermanentlyRejected {
+                    delivery_id: delivery_id.clone(),
+                });
+            }
+        }
         let routed = match received {
             SlackRouteReceive::Idle => return Ok(HubSlackPumpStep::Idle),
             SlackRouteReceive::Disconnect => return Ok(HubSlackPumpStep::Disconnected),
@@ -808,7 +825,10 @@ impl HubSlackRouter {
                         self.shared
                             .borrow_mut()
                             .connection
-                            .open_mission_control_pending_unavailable(&request, &binding)?;
+                            .open_mission_control_pending_unavailable(
+                                &request,
+                                &binding.provider_route(),
+                            )?;
                         return Ok(HubSlackPumpStep::ControllerInteraction { binding });
                     };
                     let mut shared = self.shared.borrow_mut();
@@ -818,16 +838,18 @@ impl HubSlackRouter {
                         {
                             shared.connection.open_mission_control_question(
                                 &request,
-                                &binding,
+                                &binding.provider_route(),
                                 &provider_questions(questions)?,
                             )?;
                         }
                         PendingRequestDisplay::Approval(text)
                             if kind == PendingOwnerRequestKind::Approval =>
                         {
-                            shared
-                                .connection
-                                .open_mission_control_approval(&request, &binding, text)?;
+                            shared.connection.open_mission_control_approval(
+                                &request,
+                                &binding.provider_route(),
+                                text,
+                            )?;
                         }
                         _ => {
                             shared.connection.acknowledge(&delivery_id)?;
@@ -844,7 +866,7 @@ impl HubSlackRouter {
                         "Hub Slack ingress queue is full",
                     ));
                 }
-                let envelope = request.normalize(&binding, observed_at.clone())?;
+                let envelope = request.normalize(&binding.provider_route(), observed_at.clone())?;
                 shared
                     .queues
                     .entry(binding.binding_id.clone())
@@ -862,7 +884,7 @@ impl HubSlackRouter {
             SlackRouteReceive::Delivery(routed) => routed,
         };
         let delivery_id = routed.delivery_id().clone();
-        let project = match authorize_hub_slack_project(state, routed.candidate()) {
+        let project = match authorize_provider_project(state, routed.candidate()) {
             Ok(project) => project,
             Err(error) if !error.retryable => {
                 self.shared
@@ -940,7 +962,11 @@ impl HubSlackRouter {
             .classify_hub_lifecycle(&routed);
         match lifecycle {
             Ok(Some(delivery)) => {
-                return Ok(HubSlackPumpStep::Lifecycle { project, delivery });
+                return Ok(HubSlackPumpStep::LifecycleSelection {
+                    project,
+                    delivery_id: delivery.delivery_id,
+                    provider_thread_id: delivery.provider_thread_id,
+                });
             }
             Err(error) if !error.retryable => {
                 self.shared
@@ -967,7 +993,7 @@ impl HubSlackRouter {
             Err(error) => return Err(error),
             Ok(None) => {}
         }
-        let binding = match select_hub_slack_binding_with_store(state, store, routed.candidate()) {
+        let binding = match select_provider_binding_with_store(state, store, routed.candidate()) {
             Ok(binding) => binding,
             Err(error) if !error.retryable => {
                 self.shared
@@ -987,9 +1013,10 @@ impl HubSlackRouter {
                 "Hub Slack ingress queue is full",
             ));
         }
-        let normalized = shared
-            .connection
-            .normalize_routable(routed, &binding, observed_at)?;
+        let normalized =
+            shared
+                .connection
+                .normalize_routable(routed, &binding.provider_route(), observed_at)?;
         let Some(normalized) = normalized else {
             return Ok(HubSlackPumpStep::ControllerInteraction { binding });
         };
@@ -1023,7 +1050,7 @@ impl HubSlackRouter {
             .shared
             .borrow()
             .connection
-            .post_remote_pair_notice(binding, text)
+            .post_remote_pair_notice(&binding.provider_route(), text)
             .is_err()
         {
             self.post_thread_notice(
@@ -1053,7 +1080,7 @@ impl HubSlackRouter {
 
     pub fn publish_app_home(
         &self,
-        request: &SlackAppHomeOpened,
+        request: &ProviderHomeOpened,
         view: &serde_json::Value,
     ) -> Result<(), RadioError> {
         self.shared
@@ -1062,7 +1089,7 @@ impl HubSlackRouter {
             .publish_app_home(request, view)
     }
 
-    pub fn reject_app_home(&self, request: &SlackAppHomeOpened) -> Result<(), RadioError> {
+    pub fn reject_app_home(&self, request: &ProviderHomeOpened) -> Result<(), RadioError> {
         self.shared.borrow_mut().connection.reject_app_home(request)
     }
 
@@ -1149,7 +1176,7 @@ struct HubNotificationContext {
 
 #[cfg(unix)]
 impl HubSlackRoutePort {
-    fn validate_binding(&self, binding: &RadioBinding) -> Result<(), RadioError> {
+    fn validate_binding(&self, binding: &crate::ProviderRoute) -> Result<(), RadioError> {
         if binding.binding_id == self.provider_attachment_id {
             Ok(())
         } else {
@@ -1173,9 +1200,19 @@ impl Drop for HubSlackRoutePort {
 
 #[cfg(unix)]
 impl RadioProviderPort for HubSlackRoutePort {
+    fn capabilities(
+        &mut self,
+        provider: &crate::ProviderIdentity,
+    ) -> Result<crate::AcceptedProviderCapabilities, RadioError> {
+        self.shared
+            .borrow_mut()
+            .connection
+            .accepted_capabilities(provider)
+    }
+
     fn reconcile(
         &mut self,
-        binding: &RadioBinding,
+        binding: &crate::ProviderRoute,
         watermark: Option<&ProviderWatermark>,
         observed_at: RadioTimestamp,
     ) -> Result<ProviderReconciliation, RadioError> {
@@ -1188,7 +1225,7 @@ impl RadioProviderPort for HubSlackRoutePort {
 
     fn poll(
         &mut self,
-        binding: &RadioBinding,
+        binding: &crate::ProviderRoute,
         _observed_at: RadioTimestamp,
     ) -> Result<ProviderPoll, RadioError> {
         self.validate_binding(binding)?;
@@ -1325,7 +1362,7 @@ pub fn connect_hub_slack_router(
 /// data is normalized. A new root reservation is durably published before the
 /// caller can enqueue its first delivery.
 #[cfg(unix)]
-fn authorize_hub_slack_project(
+fn authorize_provider_project(
     state: &HubState,
     candidate: &ProviderRouteCandidate,
 ) -> Result<HubProjectRoute, RadioError> {
@@ -1339,7 +1376,7 @@ fn authorize_hub_slack_project(
     let registration = state
         .provider_registrations()
         .find(|registration| {
-            registration.provider_kind.as_str() == "slack"
+            registration.provider_kind == candidate.provider.provider_kind
                 && registration.installation_id == candidate.provider.installation_id
                 && registration.tenant_id == candidate.provider.tenant_id
                 && registration.application_id == candidate.provider.application_id
@@ -1391,22 +1428,22 @@ fn remote_pair_binding_is_current(state: &HubState, binding: &RadioBinding) -> b
         provider_thread_id: binding.provider_thread_id.clone(),
         is_new_root: false,
     };
-    authorize_hub_slack_project(state, &candidate)
+    authorize_provider_project(state, &candidate)
         .and_then(|project| remote_pair_binding(state, &project, &candidate))
         .is_ok_and(|current| current == *binding)
 }
 
 #[cfg(unix)]
-pub fn select_hub_slack_binding(
+pub fn select_provider_binding(
     state: &mut HubState,
     store: &HubStateStore,
     candidate: &ProviderRouteCandidate,
 ) -> Result<RadioBinding, RadioError> {
-    select_hub_slack_binding_with_store(state, store, candidate)
+    select_provider_binding_with_store(state, store, candidate)
 }
 
 #[cfg(unix)]
-fn select_hub_slack_binding_with_store(
+fn select_provider_binding_with_store(
     state: &mut HubState,
     store: &dyn HubStateAccess,
     candidate: &ProviderRouteCandidate,
@@ -1421,7 +1458,7 @@ fn select_hub_slack_binding_with_store(
     let registration = state
         .provider_registrations()
         .find(|registration| {
-            registration.provider_kind.as_str() == "slack"
+            registration.provider_kind == candidate.provider.provider_kind
                 && registration.installation_id == candidate.provider.installation_id
                 && registration.tenant_id == candidate.provider.tenant_id
                 && registration.application_id == candidate.provider.application_id
@@ -1694,7 +1731,6 @@ fn hub_resume_context(
     }
     let registration = state
         .provider(&current_project.provider_registration_id)
-        .filter(|registration| registration.provider_kind.as_str() == "slack")
         .ok_or_else(|| {
             radio_error(
                 RadioErrorCode::Binding,
@@ -1703,11 +1739,7 @@ fn hub_resume_context(
             )
         })?;
     let candidate = ProviderRouteCandidate {
-        provider: ProviderIdentity::slack(
-            registration.installation_id.clone(),
-            registration.tenant_id.clone(),
-            registration.application_id.clone(),
-        ),
+        provider: registration.identity(),
         owner_user_id: delivery.principal_id.clone(),
         conversation_id: current_project.conversation_id.clone(),
         provider_thread_id: delivery.provider_thread_id.clone(),
@@ -3159,7 +3191,7 @@ fn open_hub_radio_service_with_recovery(
     Ok(HubRadioService {
         provider_attachment_id: binding.binding_id,
         environment_route_generation: environment.route_generation,
-        service: RadioService::new(controller, provider),
+        service: RadioService::new(controller, provider)?,
         settings_view: None,
     })
 }
@@ -3620,6 +3652,25 @@ impl HubLiveSlack {
                     }
                     Err(error) => return Err(error),
                 }
+            }
+            HubSlackPumpStep::LifecycleSelection {
+                project,
+                delivery_id,
+                provider_thread_id,
+            } => {
+                self.mission_control_view = MissionControlViewState::Project {
+                    project_id: project.project_id,
+                    environment_after: None,
+                    task_after: None,
+                };
+                self.schedule_demanded_lifecycle_capability_probe(&runtime.state);
+                self.last_app_home_revision = None;
+                self.next_app_home_refresh_check = Instant::now();
+                self.router.acknowledge(&delivery_id)?;
+                self.router.post_thread_notice(
+                    &project.conversation_id, &provider_thread_id, &delivery_id,
+                    "Open Mission Control, choose the environment, and select Stop or Restart to confirm the current target.",
+                )?;
             }
             HubSlackPumpStep::Navigation { request } => {
                 let snapshot = mission_control_snapshot(
@@ -4372,7 +4423,8 @@ impl HubLiveSlack {
             }
         }
         let (action, digest) = resolved.ok_or_else(settings_unavailable)?;
-        let envelope = request.selection_envelope(binding, action, observed_at.clone())?;
+        let envelope =
+            request.selection_envelope(&binding.provider_route(), action, observed_at.clone())?;
         let (acknowledgement, _) = match controller.ingest_native_settings(
             envelope,
             choice.clone(),
@@ -4615,9 +4667,8 @@ impl HubLiveSlack {
             return self.router.acknowledge(&request.delivery_id);
         }
         if let SlackNewTaskAction::Submit { view, selection } = &request.action {
-            let job_id =
-                creation_job_identity(&request.provider, &request.owner_user_id, &view.view_id)?;
-            let digest = creation_selection_digest(request, selection)?;
+            let job_id = request.owner_request()?.request_id;
+            let digest = creation_selection_digest(&request.launcher_correlation, selection)?;
             match runtime
                 .state
                 .creation_seen(&self.provider_registration_id, &job_id, &digest)
@@ -4676,7 +4727,8 @@ impl HubLiveSlack {
                     || !creation_launcher_authenticates(
                         &runtime.mission_control_correlations,
                         &self.provider_registration_id,
-                        request,
+                        &request.owner_user_id,
+                        &request.launcher_correlation,
                         None,
                         observed_at,
                     )?
@@ -4811,24 +4863,26 @@ impl HubLiveSlack {
                     .state
                     .provider(&self.provider_registration_id)
                     .expect("authorized creation provider");
-                let mut selection = MissionControlCreationSelection::default();
+                let mut selection = ProviderCreationSelection::default();
                 let mut environment = None;
                 let project = match context {
-                    SlackNewTaskOpenContext::Environment => {
+                    ProviderCreationContext::Environment => {
                         let choice = match authorize_creation_reuse_launcher(
                             &runtime.state,
                             &runtime.mission_control_correlations,
-                            request,
+                            &request.provider,
+                            &request.owner_user_id,
+                            &request.launcher_correlation,
                             observed_at,
                         ) {
                             Ok(choice) => choice,
                             Err(_) => return self.router.acknowledge(&request.delivery_id),
                         };
-                        selection.mode = MissionControlCreationMode::Reuse;
+                        selection.mode = ProviderCreationMode::Reuse;
                         environment = Some(choice.environment);
                         Some(choice.project)
                     }
-                    SlackNewTaskOpenContext::Project => runtime
+                    ProviderCreationContext::Project => runtime
                         .state
                         .project_routes()
                         .filter(|project| {
@@ -4841,18 +4895,20 @@ impl HubLiveSlack {
                             creation_launcher_authenticates(
                                 &runtime.mission_control_correlations,
                                 &self.provider_registration_id,
-                                request,
+                                &request.owner_user_id,
+                                &request.launcher_correlation,
                                 Some(&project.project_id),
                                 observed_at,
                             )
                             .unwrap_or(false)
                         })
                         .cloned(),
-                    SlackNewTaskOpenContext::Global => {
+                    ProviderCreationContext::Global => {
                         if !creation_launcher_authenticates(
                             &runtime.mission_control_correlations,
                             &self.provider_registration_id,
-                            request,
+                            &request.owner_user_id,
+                            &request.launcher_correlation,
                             None,
                             observed_at,
                         )? {
@@ -4871,7 +4927,7 @@ impl HubLiveSlack {
                         (projects.len() == 1).then(|| projects[0].clone())
                     }
                 };
-                if *context == SlackNewTaskOpenContext::Project && project.is_none() {
+                if *context == ProviderCreationContext::Project && project.is_none() {
                     return self.router.acknowledge(&request.delivery_id);
                 }
                 let issued_at =
@@ -4939,7 +4995,8 @@ impl HubLiveSlack {
                 if !creation_launcher_authenticates(
                     &runtime.mission_control_correlations,
                     &self.provider_registration_id,
-                    request,
+                    &request.owner_user_id,
+                    &request.launcher_correlation,
                     None,
                     observed_at,
                 )? {
@@ -5050,12 +5107,8 @@ impl HubLiveSlack {
             return self.router.acknowledge(&request.delivery_id);
         };
         let static_action = match action {
-            MissionControlCreationProgressAction::Retry => {
-                MissionControlStaticAction::RetryCreation
-            }
-            MissionControlCreationProgressAction::Cancel => {
-                MissionControlStaticAction::CancelCreation
-            }
+            ProviderCreationProgress::Retry => MissionControlStaticAction::RetryCreation,
+            ProviderCreationProgress::Cancel => MissionControlStaticAction::CancelCreation,
         };
         let claims = creation_progress_claims(&job)?;
         let authenticates = |claims: &[u8]| {
@@ -5070,7 +5123,7 @@ impl HubLiveSlack {
                 )
                 .unwrap_or(false)
         };
-        let pending_cancel = matches!(action, MissionControlCreationProgressAction::Cancel)
+        let pending_cancel = matches!(action, ProviderCreationProgress::Cancel)
             && job.ready_publication_pending()
             && job.presented_revision.as_ref().is_some_and(|revision| {
                 creation_progress_claims_at_revision(&job, revision)
@@ -5090,12 +5143,8 @@ impl HubLiveSlack {
         })?;
         let mut next = runtime.state.clone();
         let result = match action {
-            MissionControlCreationProgressAction::Retry => {
-                next.request_creation_retry(&job.job_id, key)
-            }
-            MissionControlCreationProgressAction::Cancel => {
-                next.request_creation_cancel(&job.job_id, key)
-            }
+            ProviderCreationProgress::Retry => next.request_creation_retry(&job.job_id, key),
+            ProviderCreationProgress::Cancel => next.request_creation_cancel(&job.job_id, key),
         };
         if result.is_ok() {
             next.remember_event(
@@ -5615,7 +5664,7 @@ impl HubLiveSlack {
     fn change_notification_policy(
         &mut self,
         runtime: &mut HubRuntime,
-        request: &SlackMissionControlNotificationPolicy,
+        request: &ProviderNotificationRequest,
         observed_at: &RadioTimestamp,
     ) -> Result<(), RadioError> {
         // This acknowledges delivery only. The state owner must confirm its
@@ -5705,7 +5754,7 @@ impl HubLiveSlack {
                 }),
             );
         }
-        crate::mission_control::validate_slack_app_home(&view)?;
+        crate::slack_render::validate_slack_app_home(&view)?;
         self.next_app_home_refresh_check = Instant::now() + APP_HOME_REFRESH_INTERVAL;
         match self.router.refresh_app_home(&request.owner_user_id, &view) {
             Ok(()) => {
@@ -7808,11 +7857,7 @@ fn lifecycle_presentation(
             text: BoundedText::new(text)?,
         }
     };
-    let provider = ProviderIdentity::slack(
-        registration.installation_id.clone(),
-        registration.tenant_id.clone(),
-        registration.application_id.clone(),
-    );
+    let provider = registration.identity();
     ProviderOutboundEnvelope::new(
         job.derived_id("presentation")?,
         job.job_id.clone(),
@@ -7869,11 +7914,7 @@ fn lifecycle_rejection_presentation(
         None,
         derived_id("rejection-correlation")?,
         ProviderConversation::private(
-            ProviderIdentity::slack(
-                registration.installation_id.clone(),
-                registration.tenant_id.clone(),
-                registration.application_id.clone(),
-            ),
+            registration.identity(),
             project.conversation_id.clone(),
             delivery.provider_thread_id.clone(),
         ),
@@ -7884,27 +7925,42 @@ fn lifecycle_rejection_presentation(
     )
 }
 
+/// Shared identity/shape admission for every owner surface. Target resolution,
+/// expiry and single-use checks remain in the existing workflow authorities.
+#[cfg(unix)]
+fn authorize_provider_owner_request(
+    state: &HubState,
+    request: &ProviderInteractionRequest,
+) -> Result<(), RadioError> {
+    request.validate()?;
+    let mut registrations = state.provider_registrations().filter(|registration| {
+        registration.identity() == request.principal.provider
+            && registration.owner_user_id == request.principal.user_id
+    });
+    if registrations.next().is_none() || registrations.next().is_some() {
+        return Err(radio_error(
+            RadioErrorCode::Authority,
+            false,
+            "Provider owner request does not match one registered owner",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn authorize_slack_app_home(
     state: &HubState,
     provider_registration_id: &RadioId,
-    request: &SlackAppHomeOpened,
+    request: &ProviderHomeOpened,
 ) -> Result<(), RadioError> {
-    let registration = state
-        .provider(provider_registration_id)
-        .filter(|registration| registration.provider_kind.as_str() == "slack")
-        .ok_or_else(|| {
-            radio_error(
-                RadioErrorCode::Binding,
-                false,
-                "Slack App Home provider is not registered",
-            )
-        })?;
-    let provider = crate::ProviderIdentity::slack(
-        registration.installation_id.clone(),
-        registration.tenant_id.clone(),
-        registration.application_id.clone(),
-    );
+    let registration = state.provider(provider_registration_id).ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::Binding,
+            false,
+            "Slack App Home provider is not registered",
+        )
+    })?;
+    let provider = registration.identity();
     if request.provider != provider || request.owner_user_id != registration.owner_user_id {
         return Err(radio_error(
             RadioErrorCode::Authority,
@@ -7919,7 +7975,7 @@ fn authorize_slack_app_home(
 fn mission_control_navigation_principal_matches(
     state: &HubState,
     provider_registration_id: &RadioId,
-    request: &SlackMissionControlNavigation,
+    request: &ProviderNavigationRequest,
 ) -> bool {
     mission_control_principal_matches(
         state,
@@ -7939,14 +7995,9 @@ fn mission_control_principal_matches(
     state
         .provider(provider_registration_id)
         .is_some_and(|registration| {
-            registration.provider_kind.as_str() == "slack"
+            registration.provider_kind == provider.provider_kind
                 && owner_user_id == &registration.owner_user_id
-                && provider
-                    == &crate::ProviderIdentity::slack(
-                        registration.installation_id.clone(),
-                        registration.tenant_id.clone(),
-                        registration.application_id.clone(),
-                    )
+                && provider == &registration.identity()
         })
 }
 
@@ -8058,7 +8109,7 @@ fn creation_progress_claims_at_revision(
     job: &HubCreationJob,
     revision: &Digest,
 ) -> Result<Vec<u8>, RadioError> {
-    serde_json::to_vec(&json!({"kind":"spacesuit-creation-progress-v1", "job":job.job_id, "provider":job.provider,
+    serde_json::to_vec(&json!({"kind":"spacesuit-creation-progress-v1", "job":job.job_id, "provider":crate::storage_compat::creation_provider_identity(&job.provider)?,
         "providerRegistration":job.provider_registration_id, "owner":job.principal_id, "project":job.project_id,
         "projectRegistration":job.project_channel_registration_id, "channel":job.conversation_id,
         "root":job.provider_thread_id, "revision":revision}))
@@ -8086,45 +8137,36 @@ fn creation_launcher_claims(
 fn creation_launcher_authenticates(
     key: &MissionControlCorrelationKey,
     provider: &RadioId,
-    request: &SlackNewTaskRequest,
+    owner_user_id: &RadioId,
+    launcher_correlation: &RadioId,
     project: Option<&RadioId>,
     observed_at: &RadioTimestamp,
 ) -> Result<bool, RadioError> {
     Ok(key
         .authenticates(
-            &request.launcher_correlation,
+            launcher_correlation,
             MissionControlCorrelationPurpose::Creation,
             MissionControlStaticAction::OpenCreation,
-            &creation_launcher_claims(provider, &request.owner_user_id, project)?,
+            &creation_launcher_claims(provider, owner_user_id, project)?,
             observed_at,
         )
         .unwrap_or(false))
 }
 
 #[cfg(unix)]
-fn creation_job_identity(
-    provider: &ProviderIdentity,
-    owner: &RadioId,
-    native_view_id: &RadioId,
-) -> Result<RadioId, RadioError> {
-    let digest = Digest::of_json(&json!({"kind": "spacesuit-new-task/v1", "provider": provider, "owner": owner, "nativeSubmission": native_view_id}))
-        .map_err(|_| radio_error(RadioErrorCode::Integrity, false, "creation identity cannot be canonicalized"))?;
-    RadioId::new(format!("creation-{}", &digest.as_str()[7..]))
-}
-
-#[cfg(unix)]
 fn creation_selection_digest(
-    request: &SlackNewTaskRequest,
-    selection: &MissionControlCreationSelection,
+    launcher_correlation: &RadioId,
+    selection: &ProviderCreationSelection,
 ) -> Result<Digest, RadioError> {
-    Digest::of_json(&json!({"launcher": request.launcher_correlation, "selection": selection}))
-        .map_err(|_| {
+    Digest::of_json(&json!({"launcher": launcher_correlation, "selection": selection})).map_err(
+        |_| {
             radio_error(
                 RadioErrorCode::Integrity,
                 false,
                 "creation selection cannot be canonicalized",
             )
-        })
+        },
+    )
 }
 
 #[cfg(unix)]
@@ -8174,7 +8216,7 @@ impl SelectedCreationTarget {
     fn admit(
         &self,
         key: HostControlId,
-        source: &MissionControlCreationSourceInput,
+        source: &ProviderCreationSource,
     ) -> Result<HubCreationTarget, RadioError> {
         Ok(match self {
             Self::Reuse(environment) => HubCreationTarget::Reuse {
@@ -8206,14 +8248,12 @@ impl SelectedCreationTarget {
 
 #[cfg(unix)]
 fn creation_source_ref(
-    source: &MissionControlCreationSourceInput,
+    source: &ProviderCreationSource,
 ) -> Result<Option<WorkspaceRef>, RadioError> {
     let (kind, value) = match source {
-        MissionControlCreationSourceInput::Configured => return Ok(None),
-        MissionControlCreationSourceInput::Branch(value) => (WorkspaceRefKind::Branch, value),
-        MissionControlCreationSourceInput::PullRequest(value) => {
-            (WorkspaceRefKind::PullRequest, value)
-        }
+        ProviderCreationSource::Configured => return Ok(None),
+        ProviderCreationSource::Branch(value) => (WorkspaceRefKind::Branch, value),
+        ProviderCreationSource::PullRequest(value) => (WorkspaceRefKind::PullRequest, value),
     };
     WorkspaceRef::new(kind, value.clone())
         .map(Some)
@@ -8228,7 +8268,7 @@ fn creation_source_ref(
 
 #[cfg(unix)]
 struct CreationProjection {
-    selection: MissionControlCreationSelection,
+    selection: ProviderCreationSelection,
     project: Option<HubProjectRoute>,
     target: Option<SelectedCreationTarget>,
     projects: Vec<MissionControlCreationChoice>,
@@ -8280,11 +8320,11 @@ impl CreationProjection {
 fn creation_targets(
     state: &HubState,
     project: &HubProjectRoute,
-    mode: MissionControlCreationMode,
+    mode: ProviderCreationMode,
     capability: Option<&RuntimeControllerCapabilitySnapshot>,
 ) -> Vec<SelectedCreationTarget> {
     match mode {
-        MissionControlCreationMode::Reuse => state
+        ProviderCreationMode::Reuse => state
             .environment_routes()
             .filter(|environment| {
                 environment.project_id == project.project_id
@@ -8293,7 +8333,7 @@ fn creation_targets(
             .cloned()
             .map(SelectedCreationTarget::Reuse)
             .collect(),
-        MissionControlCreationMode::Fresh => capability
+        ProviderCreationMode::Fresh => capability
             .and_then(|capability| {
                 capability
                     .fresh_host
@@ -8324,7 +8364,7 @@ fn creation_projection(
     state: &HubState,
     key: &MissionControlCorrelationKey,
     provider_id: &RadioId,
-    selection: &MissionControlCreationSelection,
+    selection: &ProviderCreationSelection,
     launcher: &RadioId,
     page_token: Option<&RadioId>,
     observed_at: &RadioTimestamp,
@@ -8384,8 +8424,8 @@ fn creation_projection(
         .find(|choice| choice.selected)
         .map(|choice| choice.value.clone());
     normalized.target = None;
-    if normalized.mode == MissionControlCreationMode::Reuse {
-        normalized.source = MissionControlCreationSourceInput::Configured;
+    if normalized.mode == ProviderCreationMode::Reuse {
+        normalized.source = ProviderCreationSource::Configured;
     }
     let mut projection = CreationProjection {
         selection: normalized,
@@ -8541,10 +8581,10 @@ fn creation_projection(
     }
     if targets.is_empty() {
         projection.notice = Some(match selection.mode {
-            MissionControlCreationMode::Fresh => {
+            ProviderCreationMode::Fresh => {
                 "Fresh is unavailable. Check the host's Fresh registration and worker, then refresh this form. You can also explicitly choose Reuse."
             }
-            MissionControlCreationMode::Reuse => "This project has no ready environment to reuse.",
+            ProviderCreationMode::Reuse => "This project has no ready environment to reuse.",
         });
     } else {
         projection.page_label = format!(
@@ -8564,7 +8604,7 @@ fn creation_view_projection(
     services: &BTreeMap<RadioId, HubRadioService>,
     key: &MissionControlCorrelationKey,
     provider_id: &RadioId,
-    selection: &MissionControlCreationSelection,
+    selection: &ProviderCreationSelection,
     launcher: &RadioId,
     page_token: Option<&RadioId>,
     observed_at: &RadioTimestamp,
@@ -8779,7 +8819,6 @@ fn notification_policy_choices(
 ) -> Result<Option<[MissionControlNotificationChoice; 3]>, RadioError> {
     if !state.mode().enabled()
         || state.mode().panic_locked()
-        || registration.provider_kind.as_str() != "slack"
         || owner_user_id != &registration.owner_user_id
         || project.provider_registration_id != registration.provider_registration_id
         || !project.authorized_principals.contains(owner_user_id)
@@ -8806,7 +8845,7 @@ fn authorize_mission_control_notification_policy(
     state: &HubState,
     key: &MissionControlCorrelationKey,
     provider_registration_id: &RadioId,
-    request: &SlackMissionControlNotificationPolicy,
+    request: &ProviderNotificationRequest,
     observed_at: &RadioTimestamp,
 ) -> Result<(RadioId, ProjectNotificationPolicy), RadioError> {
     if !state.mode().enabled()
@@ -8877,7 +8916,7 @@ fn mark_stale_mission_control_view(view: &mut serde_json::Value) -> Result<(), R
                 "Work changed or this page expired. Showing the current Needs you list; select a task again."}],
         }));
     }
-    crate::mission_control::validate_slack_app_home(view)
+    crate::slack_render::validate_slack_app_home(view)
 }
 
 #[cfg(unix)]
@@ -8887,24 +8926,17 @@ fn authorize_mission_control_navigation(
     key: &MissionControlCorrelationKey,
     provider_registration_id: &RadioId,
     current_view: &MissionControlViewState,
-    request: &SlackMissionControlNavigation,
+    request: &ProviderNavigationRequest,
     observed_at: &RadioTimestamp,
 ) -> Result<MissionControlViewState, RadioError> {
-    let registration = state
-        .provider(provider_registration_id)
-        .filter(|registration| registration.provider_kind.as_str() == "slack")
-        .ok_or_else(|| {
-            radio_error(
-                RadioErrorCode::Binding,
-                false,
-                "Slack Mission Control provider is not registered",
-            )
-        })?;
-    let provider = crate::ProviderIdentity::slack(
-        registration.installation_id.clone(),
-        registration.tenant_id.clone(),
-        registration.application_id.clone(),
-    );
+    let registration = state.provider(provider_registration_id).ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::Binding,
+            false,
+            "Slack Mission Control provider is not registered",
+        )
+    })?;
+    let provider = registration.identity();
     if request.provider != provider || request.owner_user_id != registration.owner_user_id {
         return Err(radio_error(
             RadioErrorCode::Authority,
@@ -9184,16 +9216,18 @@ fn environment_lifecycle_correlation(
 fn authorize_creation_reuse_launcher(
     state: &HubState,
     key: &MissionControlCorrelationKey,
-    request: &SlackNewTaskRequest,
+    provider: &ProviderIdentity,
+    owner_user_id: &RadioId,
+    launcher_correlation: &RadioId,
     observed_at: &RadioTimestamp,
 ) -> Result<AuthorizedEnvironmentChoice, RadioError> {
     authorize_mission_control_environment_target(
         state,
         key,
         None,
-        &request.provider,
-        &request.owner_user_id,
-        &request.launcher_correlation,
+        provider,
+        owner_user_id,
+        launcher_correlation,
         MissionControlStaticAction::SelectEnvironment,
         true,
         observed_at,
@@ -9205,7 +9239,7 @@ fn authorize_mission_control_lifecycle_control(
     state: &HubState,
     key: &MissionControlCorrelationKey,
     runtime_controller_capability: Option<&RuntimeControllerCapabilitySnapshot>,
-    request: &SlackMissionControlLifecycleControl,
+    request: &ProviderLifecycleControl,
     observed_at: &RadioTimestamp,
 ) -> Result<AuthorizedEnvironmentChoice, RadioError> {
     let action = match request.action {
@@ -9242,7 +9276,7 @@ fn authorize_mission_control_environment_target(
     let registration = state
         .provider_registrations()
         .find(|registration| {
-            registration.provider_kind.as_str() == "slack"
+            registration.provider_kind == provider.provider_kind
                 && registration.installation_id == provider.installation_id
                 && registration.tenant_id == provider.tenant_id
                 && registration.application_id == provider.application_id
@@ -9362,19 +9396,19 @@ fn authorize_mission_control_environment_target(
 
 #[cfg(unix)]
 fn mission_control_static_action(
-    action: &SlackMissionControlAgentAction,
+    action: &ProviderAgentAction,
 ) -> Result<MissionControlStaticAction, RadioError> {
     match action {
-        SlackMissionControlAgentAction::Dispatch(InboundAction::Status) => {
+        ProviderAgentAction::Dispatch(InboundAction::Status) => {
             Ok(MissionControlStaticAction::Status)
         }
-        SlackMissionControlAgentAction::Dispatch(InboundAction::ForkThread) => {
+        ProviderAgentAction::Dispatch(InboundAction::ForkThread) => {
             Ok(MissionControlStaticAction::Fork)
         }
-        SlackMissionControlAgentAction::Dispatch(InboundAction::ListModels) => {
+        ProviderAgentAction::Dispatch(InboundAction::ListModels) => {
             Ok(MissionControlStaticAction::Models)
         }
-        SlackMissionControlAgentAction::Dispatch(InboundAction::ArchiveThread) => {
+        ProviderAgentAction::Dispatch(InboundAction::ArchiveThread) => {
             Ok(MissionControlStaticAction::Archive)
         }
         _ => Err(radio_error(
@@ -9477,7 +9511,7 @@ fn authorize_mission_control_agent_control(
     state: &HubState,
     services: &BTreeMap<RadioId, HubRadioService>,
     key: &MissionControlCorrelationKey,
-    request: &SlackMissionControlAgentControl,
+    request: &impl ProviderAgentControlSource,
     observed_at: &RadioTimestamp,
 ) -> Result<RadioBinding, RadioError> {
     let cores = services
@@ -9498,9 +9532,10 @@ fn authorize_mission_control_agent_control_with_key(
     state: &HubState,
     cores: &[(&RadioId, &RadioCore)],
     key: &MissionControlCorrelationKey,
-    request: &SlackMissionControlAgentControl,
+    request: &impl ProviderAgentControlSource,
     observed_at: &RadioTimestamp,
 ) -> Result<RadioBinding, RadioError> {
+    let request = request.provider_control();
     let provider_attachment_id =
         if let Some(correlation) = request.action.steer_interaction_correlation_ref() {
             if request.route_correlation.is_some() {
@@ -9596,7 +9631,6 @@ fn authorize_mission_control_agent_control_with_key(
         })?;
     let registration = state
         .provider(&attachment.provider_registration_id)
-        .filter(|registration| registration.provider_kind.as_str() == "slack")
         .ok_or_else(|| {
             radio_error(
                 RadioErrorCode::Binding,
@@ -9604,11 +9638,7 @@ fn authorize_mission_control_agent_control_with_key(
                 "Slack Mission Control agent provider is not registered",
             )
         })?;
-    let provider = crate::ProviderIdentity::slack(
-        registration.installation_id.clone(),
-        registration.tenant_id.clone(),
-        registration.application_id.clone(),
-    );
+    let provider = registration.identity();
     let project = state
         .project(&attachment.project_id)
         .filter(|project| {
@@ -9690,7 +9720,7 @@ fn authorize_mission_control_agent_control_with_key(
 fn authorize_mission_control_agent_control_with_cores(
     state: &HubState,
     cores: &[(&RadioId, &RadioCore)],
-    request: &SlackMissionControlAgentControl,
+    request: &impl ProviderAgentControlSource,
     observed_at: &RadioTimestamp,
 ) -> Result<RadioBinding, RadioError> {
     authorize_mission_control_agent_control_with_key(
@@ -10155,7 +10185,6 @@ fn persisted_attachment_binding_with_readiness(
 ) -> Result<RadioBinding, RadioError> {
     let registration = state
         .provider(&attachment.provider_registration_id)
-        .filter(|registration| registration.provider_kind.as_str() == "slack")
         .ok_or_else(|| {
             radio_error(
                 RadioErrorCode::Binding,
@@ -10164,11 +10193,7 @@ fn persisted_attachment_binding_with_readiness(
             )
         })?;
     let candidate = ProviderRouteCandidate {
-        provider: crate::ProviderIdentity::slack(
-            registration.installation_id.clone(),
-            registration.tenant_id.clone(),
-            registration.application_id.clone(),
-        ),
+        provider: registration.identity(),
         owner_user_id: attachment.principal_id.clone(),
         conversation_id: attachment.conversation_id.clone(),
         provider_thread_id: attachment.provider_thread_id.clone(),
@@ -10361,8 +10386,7 @@ fn mission_control_conversation_attachment<'a>(
     let attachment = state
         .provider_attachment(&thread.driver_route_id)
         .filter(|attachment| {
-            provider.provider_kind.as_str() == "slack"
-                && attachment.provider_registration_id == *provider_registration_id
+            attachment.provider_registration_id == *provider_registration_id
                 && attachment.principal_id == provider.owner_user_id
         })?;
     // Validate the current generation and full attachment route, not a label.
@@ -10730,7 +10754,7 @@ impl HubRuntime {
     fn change_notification_policy(
         &mut self,
         provider_registration_id: &RadioId,
-        request: &SlackMissionControlNotificationPolicy,
+        request: &ProviderNotificationRequest,
         observed_at: &RadioTimestamp,
     ) -> Result<RadioId, RadioError> {
         let (project_id, policy) = authorize_mission_control_notification_policy(
@@ -12734,7 +12758,7 @@ mod tests {
         next.set_default_environment(&environment.project_id, &environment.environment_id)
             .unwrap();
         runtime.commit(next).unwrap();
-        let mut binding = select_hub_slack_binding_with_store(
+        let mut binding = select_provider_binding_with_store(
             &mut runtime.state,
             &runtime.store,
             &candidate("owner-1", "worker-restart-thread", true),
@@ -13195,7 +13219,7 @@ mod tests {
         runtime.commit(next).unwrap();
 
         let route_candidate = candidate("owner-1", "restart-provider-thread", true);
-        let binding = select_hub_slack_binding_with_store(
+        let binding = select_provider_binding_with_store(
             &mut runtime.state,
             &runtime.store,
             &route_candidate,
@@ -13452,7 +13476,10 @@ mod tests {
         HubProviderRegistration {
             provider_registration_id: RadioId::new("provider-1").unwrap(),
             provider_kind: RadioId::new("slack").unwrap(),
-            installation_id: RadioId::new("installation-1").unwrap(),
+            installation_id: test_slack_installation_id(
+                &RadioId::new("tenant-1").unwrap(),
+                &RadioId::new("application-1").unwrap(),
+            ),
             tenant_id: RadioId::new("tenant-1").unwrap(),
             application_id: RadioId::new("application-1").unwrap(),
             owner_user_id: RadioId::new("owner-1").unwrap(),
@@ -13537,14 +13564,17 @@ mod tests {
         SlackNewTaskRequest {
             delivery_id: RadioId::new(delivery).unwrap(),
             provider: crate::ProviderIdentity::slack(
-                RadioId::new("installation-1").unwrap(),
+                test_slack_installation_id(
+                    &RadioId::new("tenant-1").unwrap(),
+                    &RadioId::new("application-1").unwrap(),
+                ),
                 RadioId::new("tenant-1").unwrap(),
                 RadioId::new("application-1").unwrap(),
             ),
             owner_user_id: RadioId::new(owner).unwrap(),
             launcher_correlation: correlation,
             action: SlackNewTaskAction::Open {
-                context: SlackNewTaskOpenContext::Environment,
+                context: ProviderCreationContext::Environment,
                 trigger_id: Zeroizing::new("trigger".to_owned()),
             },
         }
@@ -14133,7 +14163,7 @@ mod tests {
             &fork_frame,
             &slack_identity(),
             &RadioId::new("application-1").unwrap(),
-            &source_binding,
+            &source_binding.provider_route(),
             RadioTimestamp::new("2026-08-30T20:00:00Z").unwrap(),
         )
         .unwrap();
@@ -14247,7 +14277,7 @@ mod tests {
             &continuation_frame,
             &slack_identity(),
             &RadioId::new("application-1").unwrap(),
-            &fork_binding,
+            &fork_binding.provider_route(),
             RadioTimestamp::new("2026-08-30T20:01:00Z").unwrap(),
         )
         .unwrap();
@@ -14532,7 +14562,7 @@ mod tests {
             &continuation_frame,
             &slack_identity(),
             &RadioId::new("application-1").unwrap(),
-            &binding,
+            &binding.provider_route(),
             RadioTimestamp::new("2026-08-30T21:00:00Z").unwrap(),
         )
         .unwrap();
@@ -14665,10 +14695,13 @@ mod tests {
             .unwrap()
             .remove("environment-stopped");
         let mut state: HubState = serde_json::from_value(stopped_state).unwrap();
-        let request = SlackAppHomeOpened {
+        let request = ProviderHomeOpened {
             delivery_id: RadioId::new("delivery-home").unwrap(),
             provider: crate::ProviderIdentity::slack(
-                RadioId::new("installation-1").unwrap(),
+                test_slack_installation_id(
+                    &RadioId::new("tenant-1").unwrap(),
+                    &RadioId::new("application-1").unwrap(),
+                ),
                 RadioId::new("tenant-1").unwrap(),
                 RadioId::new("application-1").unwrap(),
             ),
@@ -14826,20 +14859,18 @@ mod tests {
         assert!(stop_only_environment.stop_correlation.is_some());
         assert!(stop_only_environment.restart_correlation.is_none());
         assert!(stop_only_environment.delete_correlation.is_none());
-        let request = |action, route_correlation: RadioId, suffix: &str| {
-            SlackMissionControlLifecycleControl {
-                delivery_id: RadioId::new(format!("delivery-lifecycle-{suffix}")).unwrap(),
-                job_id: RadioId::new(format!("job-lifecycle-{suffix}")).unwrap(),
-                provider: crate::ProviderIdentity::slack(
-                    provider.installation_id.clone(),
-                    provider.tenant_id.clone(),
-                    provider.application_id.clone(),
-                ),
-                owner_user_id: owner.clone(),
-                route_correlation,
-                action,
-                content_digest: Digest::of_text(suffix),
-            }
+        let request = |action, route_correlation: RadioId, suffix: &str| ProviderLifecycleControl {
+            delivery_id: RadioId::new(format!("delivery-lifecycle-{suffix}")).unwrap(),
+            job_id: RadioId::new(format!("job-lifecycle-{suffix}")).unwrap(),
+            provider: crate::ProviderIdentity::slack(
+                provider.installation_id.clone(),
+                provider.tenant_id.clone(),
+                provider.application_id.clone(),
+            ),
+            owner_user_id: owner.clone(),
+            route_correlation,
+            action,
+            content_digest: Digest::of_text(suffix),
         };
         for exact in [
             request(HubLifecycleAction::Stop, stop.clone(), "stop"),
@@ -15166,7 +15197,7 @@ mod tests {
                 &observed_at,
             )
             .unwrap();
-        let request = SlackMissionControlNavigation {
+        let request = ProviderNavigationRequest {
             delivery_id: RadioId::new("delivery-navigation").unwrap(),
             request_id: RadioId::new("request-navigation").unwrap(),
             provider: crate::ProviderIdentity::slack(
@@ -15542,9 +15573,15 @@ mod tests {
             "owner-1",
             "delivery-environment-choice",
         );
-        let selected =
-            authorize_creation_reuse_launcher(&state, &correlation_key, &request, &observed_at)
-                .unwrap();
+        let selected = authorize_creation_reuse_launcher(
+            &state,
+            &correlation_key,
+            &request.provider,
+            &request.owner_user_id,
+            &request.launcher_correlation,
+            &observed_at,
+        )
+        .unwrap();
         assert_eq!(selected.project.project_id, project.project_id);
         assert_eq!(
             selected.environment.environment_id,
@@ -15557,9 +15594,16 @@ mod tests {
             "delivery-environment-forged",
         );
         assert_eq!(
-            authorize_creation_reuse_launcher(&state, &correlation_key, &forged, &observed_at,)
-                .unwrap_err()
-                .code,
+            authorize_creation_reuse_launcher(
+                &state,
+                &correlation_key,
+                &forged.provider,
+                &forged.owner_user_id,
+                &forged.launcher_correlation,
+                &observed_at,
+            )
+            .unwrap_err()
+            .code,
             RadioErrorCode::Authority
         );
         let crossed_owner = environment_choice_request(
@@ -15571,7 +15615,9 @@ mod tests {
             authorize_creation_reuse_launcher(
                 &state,
                 &correlation_key,
-                &crossed_owner,
+                &crossed_owner.provider,
+                &crossed_owner.owner_user_id,
+                &crossed_owner.launcher_correlation,
                 &observed_at,
             )
             .unwrap_err()
@@ -15585,9 +15631,16 @@ mod tests {
         advanced.app_server_process_generation = 2;
         state.bind_environment(Some(1), advanced).unwrap();
         assert_eq!(
-            authorize_creation_reuse_launcher(&state, &correlation_key, &request, &observed_at,)
-                .unwrap_err()
-                .code,
+            authorize_creation_reuse_launcher(
+                &state,
+                &correlation_key,
+                &request.provider,
+                &request.owner_user_id,
+                &request.launcher_correlation,
+                &observed_at,
+            )
+            .unwrap_err()
+            .code,
             RadioErrorCode::Authority
         );
     }
@@ -15663,7 +15716,10 @@ mod tests {
         let exact = request(
             "owner-1",
             crate::ProviderIdentity::slack(
-                RadioId::new("installation-1").unwrap(),
+                test_slack_installation_id(
+                    &RadioId::new("tenant-1").unwrap(),
+                    &RadioId::new("application-1").unwrap(),
+                ),
                 RadioId::new("tenant-1").unwrap(),
                 RadioId::new("application-1").unwrap(),
             ),
@@ -15829,7 +15885,7 @@ mod tests {
             .join("controllers")
             .join(attachment_id.as_str());
         let keys = HubContentKeyStore::open(&config.secrets_root, &attachment_id).unwrap();
-        let controller = RadioController::create(
+        let mut controller = RadioController::create(
             core,
             RadioStateStore::open(controller_root.join("state")).unwrap(),
             EncryptedSpool::open(controller_root.join("spool"), &keys, true).unwrap(),
@@ -15837,6 +15893,11 @@ mod tests {
             driver,
         )
         .unwrap();
+        controller
+            .accept_provider_capabilities(crate::AcceptedProviderCapabilities::slack(
+                binding.provider.clone(),
+            ))
+            .unwrap();
         let issued_at = current_radio_timestamp().unwrap();
         let claims = agent_control_claims(
             &runtime.state,
@@ -15898,6 +15959,7 @@ mod tests {
             client,
             http.local_addr().unwrap(),
             slack_identity(),
+            RadioId::new("application-1").unwrap(),
         ));
         let port = router
             .route_port(
@@ -15909,7 +15971,7 @@ mod tests {
         let service = HubRadioService {
             provider_attachment_id: attachment_id.clone(),
             environment_route_generation: 1,
-            service: RadioService::new(controller, port),
+            service: RadioService::new(controller, port).unwrap(),
             settings_view: None,
         };
         let mut live = HubLiveSlack {
@@ -16297,7 +16359,7 @@ mod tests {
             "consume-interrupt",
             InboundAction::interactive_interrupt(interrupt_correlation.clone()),
         )
-        .normalize(&binding, observed_at.clone())
+        .normalize(&binding.provider_route(), observed_at.clone())
         .unwrap();
         core.ingest(execution).unwrap();
         let before_replay = core.snapshot_bytes().unwrap();
@@ -16409,12 +16471,18 @@ mod tests {
                     RadioId::new("application-1").unwrap(),
                 ),
                 crate::ProviderIdentity::slack(
-                    RadioId::new("installation-1").unwrap(),
+                    test_slack_installation_id(
+                        &RadioId::new("tenant-1").unwrap(),
+                        &RadioId::new("application-1").unwrap(),
+                    ),
                     RadioId::new("other-tenant").unwrap(),
                     RadioId::new("application-1").unwrap(),
                 ),
                 crate::ProviderIdentity::slack(
-                    RadioId::new("installation-1").unwrap(),
+                    test_slack_installation_id(
+                        &RadioId::new("tenant-1").unwrap(),
+                        &RadioId::new("application-1").unwrap(),
+                    ),
                     RadioId::new("tenant-1").unwrap(),
                     RadioId::new("other-application").unwrap(),
                 ),
@@ -16496,8 +16564,12 @@ mod tests {
             &observed_at,
         )
         .unwrap();
-        core.ingest(submission.normalize(&exact, observed_at.clone()).unwrap())
-            .unwrap();
+        core.ingest(
+            submission
+                .normalize(&exact.provider_route(), observed_at.clone())
+                .unwrap(),
+        )
+        .unwrap();
         assert!(
             authorize_mission_control_agent_control_with_cores(
                 &state,
@@ -16512,7 +16584,10 @@ mod tests {
     fn candidate(owner: &str, thread: &str, is_new_root: bool) -> ProviderRouteCandidate {
         ProviderRouteCandidate {
             provider: crate::ProviderIdentity::slack(
-                RadioId::new("installation-1").unwrap(),
+                test_slack_installation_id(
+                    &RadioId::new("tenant-1").unwrap(),
+                    &RadioId::new("application-1").unwrap(),
+                ),
                 RadioId::new("tenant-1").unwrap(),
                 RadioId::new("application-1").unwrap(),
             ),
@@ -16563,7 +16638,7 @@ mod tests {
             .unwrap();
         let binding = remote_pair_binding(
             &state,
-            &authorize_hub_slack_project(&state, &owner).unwrap(),
+            &authorize_provider_project(&state, &owner).unwrap(),
             &owner,
         )
         .unwrap();
@@ -16612,7 +16687,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            authorize_hub_slack_project(&state, &candidate("intruder", "1712345.000001", false))
+            authorize_provider_project(&state, &candidate("intruder", "1712345.000001", false))
                 .is_err()
         );
         state
@@ -16875,6 +16950,7 @@ mod tests {
             client,
             http_proxy.local_addr().unwrap(),
             slack_identity(),
+            RadioId::new("application-1").unwrap(),
         );
         let mut live = HubLiveSlack {
             provider_registration_id: provider.provider_registration_id,
@@ -18173,7 +18249,7 @@ mod tests {
         project_id: &RadioId,
         policy: ProjectNotificationPolicy,
         observed_at: &RadioTimestamp,
-    ) -> SlackMissionControlNotificationPolicy {
+    ) -> ProviderNotificationRequest {
         let project = state.project(project_id).unwrap();
         let registration = state.provider(&project.provider_registration_id).unwrap();
         let choices = notification_policy_choices(
@@ -18186,7 +18262,7 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        SlackMissionControlNotificationPolicy {
+        ProviderNotificationRequest {
             delivery_id: RadioId::new("notification-policy-delivery").unwrap(),
             provider: ProviderIdentity::slack(
                 registration.installation_id.clone(),
@@ -18219,7 +18295,7 @@ mod tests {
         state.register_project(second.clone()).unwrap();
         let key = MissionControlCorrelationKey::from_bytes([41; 32]);
         let observed = RadioTimestamp::new("2026-09-06T08:00:00Z").unwrap();
-        let authorize = |state: &HubState, request: &SlackMissionControlNotificationPolicy| {
+        let authorize = |state: &HubState, request: &ProviderNotificationRequest| {
             authorize_mission_control_notification_policy(
                 state,
                 &key,
@@ -18581,6 +18657,7 @@ mod tests {
             client,
             http_proxy.local_addr().unwrap(),
             slack_identity(),
+            RadioId::new("application-1").unwrap(),
         );
         let mut live = HubLiveSlack {
             provider_registration_id: registration.provider_registration_id,
@@ -19046,6 +19123,7 @@ mod tests {
         let mut rejected =
             restart_probe_ingress(&binding, "policy-undelivered", "2026-08-30T01:00:02Z");
         rejected.action = InboundAction::cancel(RadioId::new("unknown-policy-job").unwrap());
+        rejected.action_source = crate::ActionSource::TextCommand;
         let (_, undelivered) = controller.ingest(rejected, observed_at.clone()).unwrap();
         assert_eq!(undelivered.len(), 1);
         assert_eq!(controller.core().pending_outbound().count(), 1);
@@ -19067,6 +19145,7 @@ mod tests {
             client,
             http_proxy.local_addr().unwrap(),
             slack_identity(),
+            RadioId::new("application-1").unwrap(),
         );
         let router = HubSlackRouter::new(connection);
         let initial_policy = runtime
@@ -19084,7 +19163,7 @@ mod tests {
         let service = HubRadioService {
             provider_attachment_id: attachment_id.clone(),
             environment_route_generation: environment().route_generation,
-            service: RadioService::new(controller, provider_port),
+            service: RadioService::new(controller, provider_port).unwrap(),
             settings_view: None,
         };
         let mut live = HubLiveSlack {
@@ -19194,7 +19273,10 @@ mod tests {
                 RadioId::new("correlation-1").unwrap(),
                 crate::ProviderConversation::private(
                     crate::ProviderIdentity::slack(
-                        RadioId::new("installation-1").unwrap(),
+                        test_slack_installation_id(
+                            &RadioId::new("tenant-1").unwrap(),
+                            &RadioId::new("application-1").unwrap(),
+                        ),
                         RadioId::new("tenant-1").unwrap(),
                         RadioId::new("application-1").unwrap(),
                     ),
@@ -19340,12 +19422,9 @@ mod tests {
         runtime.apply(AdminAction::Enable, &[]).unwrap();
 
         let root_candidate = candidate("owner-1", "1712345.000001", true);
-        let binding = select_hub_slack_binding_with_store(
-            &mut runtime.state,
-            &runtime.store,
-            &root_candidate,
-        )
-        .unwrap();
+        let binding =
+            select_provider_binding_with_store(&mut runtime.state, &runtime.store, &root_candidate)
+                .unwrap();
         assert!(binding.codex_thread_ref.is_none());
         assert_eq!(binding.target.environment_id.as_str(), "environment-1");
         assert_eq!(runtime.state.attachment_count(), 1);
@@ -19362,7 +19441,7 @@ mod tests {
 
         let mut restarted = HubRuntime::open(&config).unwrap();
         let reply_candidate = candidate("owner-1", "1712345.000001", false);
-        let reselected = select_hub_slack_binding_with_store(
+        let reselected = select_provider_binding_with_store(
             &mut restarted.state,
             &restarted.store,
             &reply_candidate,
@@ -19372,7 +19451,7 @@ mod tests {
         assert_eq!(restarted.state.attachment_count(), 1);
 
         assert!(
-            select_hub_slack_binding_with_store(
+            select_provider_binding_with_store(
                 &mut restarted.state,
                 &restarted.store,
                 &candidate("intruder-1", "1712345.000002", true),
@@ -19380,7 +19459,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            select_hub_slack_binding_with_store(
+            select_provider_binding_with_store(
                 &mut restarted.state,
                 &restarted.store,
                 &candidate("owner-1", "1712345.000003", false),
@@ -19459,7 +19538,7 @@ mod tests {
             HubAttachmentTarget::Attached { ref codex_thread_id }
                 if codex_thread_id.as_str() == "codex-thread-0001"
         ));
-        let resumed = select_hub_slack_binding_with_store(
+        let resumed = select_provider_binding_with_store(
             &mut restarted.state,
             &restarted.store,
             &reply_candidate,
@@ -19471,7 +19550,7 @@ mod tests {
         );
 
         let second_root = candidate("owner-1", "1712345.000004", true);
-        let second_binding = select_hub_slack_binding_with_store(
+        let second_binding = select_provider_binding_with_store(
             &mut restarted.state,
             &restarted.store,
             &second_root,
@@ -19491,13 +19570,13 @@ mod tests {
         )
         .unwrap();
 
-        let first_reply = select_hub_slack_binding_with_store(
+        let first_reply = select_provider_binding_with_store(
             &mut restarted.state,
             &restarted.store,
             &reply_candidate,
         )
         .unwrap();
-        let second_reply = select_hub_slack_binding_with_store(
+        let second_reply = select_provider_binding_with_store(
             &mut restarted.state,
             &restarted.store,
             &candidate("owner-1", "1712345.000004", false),
@@ -19607,11 +19686,11 @@ mod tests {
                 &issued,
             )
             .unwrap();
-        let selection = MissionControlCreationSelection {
+        let selection = ProviderCreationSelection {
             project: Some(project_choice),
-            mode: MissionControlCreationMode::Reuse,
+            mode: ProviderCreationMode::Reuse,
             target: None,
-            source: MissionControlCreationSourceInput::Configured,
+            source: ProviderCreationSource::Configured,
         };
         let mut page = None;
         let mut seen = BTreeSet::new();
@@ -19634,7 +19713,7 @@ mod tests {
                     mission_control_correlation_expiry(&target.value).unwrap(),
                     mission_control_correlation_expiry(&launcher).unwrap()
                 );
-                let selected = MissionControlCreationSelection {
+                let selected = ProviderCreationSelection {
                     target: Some(target.value.clone()),
                     ..selection.clone()
                 };
@@ -19781,7 +19860,7 @@ mod tests {
             )
             .unwrap()
         };
-        let selection = MissionControlCreationSelection {
+        let selection = ProviderCreationSelection {
             project: Some(
                 key.issue(
                     MissionControlCorrelationPurpose::Creation,
@@ -19791,26 +19870,25 @@ mod tests {
                 )
                 .unwrap(),
             ),
-            mode: MissionControlCreationMode::Reuse,
+            mode: ProviderCreationMode::Reuse,
             target: Some(select_target(selected_environment.clone())),
-            source: MissionControlCreationSourceInput::Configured,
+            source: ProviderCreationSource::Configured,
         };
         let services = BTreeMap::new();
-        let project_view = |state: &HubState,
-                            selection: &MissionControlCreationSelection,
-                            page: Option<&RadioId>| {
-            creation_view_projection(
-                state,
-                &services,
-                &key,
-                &registration.provider_registration_id,
-                selection,
-                &launcher,
-                page,
-                &observed,
-                None,
-            )
-        };
+        let project_view =
+            |state: &HubState, selection: &ProviderCreationSelection, page: Option<&RadioId>| {
+                creation_view_projection(
+                    state,
+                    &services,
+                    &key,
+                    &registration.provider_registration_id,
+                    selection,
+                    &launcher,
+                    page,
+                    &observed,
+                    None,
+                )
+            };
         let before = state.clone();
         let first = project_view(&state, &selection, None).unwrap();
         assert_eq!(first.shared_page_label, "Tasks 1–8 of 17");
@@ -19841,7 +19919,7 @@ mod tests {
         assert!(third.shared_next.is_none());
         let previous = project_view(&state, &selection, third.shared_previous.as_ref()).unwrap();
         assert_eq!(previous.shared_tasks, second.shared_tasks);
-        let crossed = MissionControlCreationSelection {
+        let crossed = ProviderCreationSelection {
             target: Some(select_target(other_environment)),
             ..selection.clone()
         };
@@ -19896,7 +19974,7 @@ mod tests {
                 &observed,
             )
             .unwrap();
-        let selection = MissionControlCreationSelection {
+        let selection = ProviderCreationSelection {
             project: Some(
                 key.issue(
                     MissionControlCorrelationPurpose::Creation,
@@ -19906,7 +19984,7 @@ mod tests {
                 )
                 .unwrap(),
             ),
-            mode: MissionControlCreationMode::Reuse,
+            mode: ProviderCreationMode::Reuse,
             target: Some(
                 key.issue(
                     MissionControlCorrelationPurpose::Creation,
@@ -19918,7 +19996,7 @@ mod tests {
                 )
                 .unwrap(),
             ),
-            source: MissionControlCreationSourceInput::Configured,
+            source: ProviderCreationSource::Configured,
         };
         let request = SlackNewTaskRequest {
             delivery_id: RadioId::new("creation-delivery").unwrap(),
@@ -19955,6 +20033,7 @@ mod tests {
                 client,
                 http.local_addr().unwrap(),
                 slack_identity(),
+                RadioId::new("application-1").unwrap(),
             )),
             runtime_controller: RuntimeControllerWorker::start(
                 RuntimeControllerClient::new(&controller_socket).unwrap(),
@@ -20238,6 +20317,7 @@ mod tests {
             client,
             http.local_addr().unwrap(),
             slack_identity(),
+            RadioId::new("application-1").unwrap(),
         ));
         let port = router
             .route_port(
@@ -20249,7 +20329,7 @@ mod tests {
         let mut service = HubRadioService {
             provider_attachment_id: attachment_id.clone(),
             environment_route_generation: 1,
-            service: RadioService::new(controller, port),
+            service: RadioService::new(controller, port).unwrap(),
             settings_view: None,
         };
 
@@ -20476,7 +20556,9 @@ mod tests {
         let choice = authorize_creation_reuse_launcher(
             &runtime.state,
             &runtime.mission_control_correlations,
-            &request,
+            &request.provider,
+            &request.owner_user_id,
+            &request.launcher_correlation,
             &observed_at,
         )
         .unwrap();
@@ -20507,7 +20589,7 @@ mod tests {
         assert_eq!(runtime.state.attachment_count(), 1);
 
         let reply_candidate = candidate("owner-1", "1712345.000020", false);
-        let binding = select_hub_slack_binding_with_store(
+        let binding = select_provider_binding_with_store(
             &mut runtime.state,
             &runtime.store,
             &reply_candidate,
@@ -20761,6 +20843,7 @@ mod tests {
             client,
             http_proxy.local_addr().unwrap(),
             slack_identity(),
+            RadioId::new("application-1").unwrap(),
         ));
         let port = router
             .route_port(
@@ -20769,7 +20852,7 @@ mod tests {
                 binding.owner_user_id.clone(),
             )
             .unwrap();
-        let mut service = RadioService::new(controller, port);
+        let mut service = RadioService::new(controller, port).unwrap();
         let fail_publication = || {
             let listener = http_proxy.try_clone().unwrap();
             thread::spawn(move || {
@@ -21060,7 +21143,7 @@ mod tests {
         let mut hub_service = HubRadioService {
             provider_attachment_id: attachment_id.clone(),
             environment_route_generation: 1,
-            service: RadioService::new(controller, port),
+            service: RadioService::new(controller, port).unwrap(),
             settings_view: None,
         };
         let publication = fail_publication();
@@ -21187,6 +21270,7 @@ mod tests {
             client,
             http_proxy.local_addr().unwrap(),
             slack_identity(),
+            RadioId::new("application-1").unwrap(),
         ));
         let port = router
             .route_port(
@@ -21200,7 +21284,7 @@ mod tests {
             HubRadioService {
                 provider_attachment_id: attachment_id.clone(),
                 environment_route_generation: environment.route_generation,
-                service: RadioService::new(controller, port),
+                service: RadioService::new(controller, port).unwrap(),
                 settings_view: None,
             },
         )]);
@@ -21460,6 +21544,7 @@ mod tests {
             client,
             http_proxy.local_addr().unwrap(),
             slack_identity(),
+            RadioId::new("application-1").unwrap(),
         ));
         let provider_port = router
             .route_port(
@@ -21471,7 +21556,7 @@ mod tests {
         let service = HubRadioService {
             provider_attachment_id: attachment_id.clone(),
             environment_route_generation: environment.route_generation,
-            service: RadioService::new(controller, provider_port),
+            service: RadioService::new(controller, provider_port).unwrap(),
             settings_view: None,
         };
         let controller_socket = config.state_root.join("stop.sock");
@@ -21853,5 +21938,163 @@ mod tests {
         drop(runtime);
         drop(listener);
         fs::remove_dir_all(root(test_name)).unwrap();
+    }
+    #[test]
+    fn generic_provider_owner_requests_and_routes_use_the_complete_registered_identity() {
+        let config = config("generic-owner-and-route");
+        let store = HubStateStore::open(&config.state_root).unwrap();
+        let mut state = HubState::new();
+        let mut registration = provider();
+        registration.provider_kind = RadioId::new("synthetic-provider").unwrap();
+        state.register_provider(registration.clone()).unwrap();
+        let mut project = project();
+        project.default_environment_id = Some(environment().environment_id);
+        state.register_project(project).unwrap();
+        state.bind_environment(None, environment()).unwrap();
+        state.local_enable();
+        let request = ProviderInteractionRequest::new(
+            RadioId::new("home-request").unwrap(),
+            crate::RemotePrincipal::owner(
+                registration.identity(),
+                registration.owner_user_id.clone(),
+            ),
+            ProviderInteractionIntent::Home,
+        )
+        .unwrap();
+        authorize_provider_owner_request(&state, &request).unwrap();
+        let mut candidate = candidate("owner-1", "1700000000.000001", true);
+        candidate.provider = registration.identity();
+        let binding = select_provider_binding(&mut state, &store, &candidate).unwrap();
+        assert_eq!(binding.provider, registration.identity());
+        let mut crossed = request.clone();
+        crossed.principal.provider.provider_kind = RadioId::new("different-provider").unwrap();
+        assert!(authorize_provider_owner_request(&state, &crossed).is_err());
+        candidate.provider = crossed.principal.provider;
+        assert!(select_provider_binding(&mut state, &store, &candidate).is_err());
+        let mut crossed = request;
+        crossed.principal.user_id = RadioId::new("different-owner").unwrap();
+        assert!(authorize_provider_owner_request(&state, &crossed).is_err());
+        fs::remove_dir_all(&config.state_root).unwrap();
+    }
+
+    #[test]
+    fn text_lifecycle_requests_open_selection_without_admitting_a_mutation() {
+        use std::net::{TcpListener, TcpStream};
+        use tungstenite::{Message, WebSocket, protocol::Role};
+        let config = config("text-lifecycle-selection");
+        let store = HubStateStore::open(&config.state_root).unwrap();
+        let mut state = HubState::new();
+        state.register_provider(raw_slack_provider()).unwrap();
+        state.register_project(project()).unwrap();
+        state.local_enable();
+        let before = state.clone();
+        let http = TcpListener::bind("127.0.0.1:0").unwrap();
+        http.set_nonblocking(true).unwrap();
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+        let (server, _) = socket.accept().unwrap();
+        let mut server = WebSocket::from_raw_socket(server, Role::Server, None);
+        let router = HubSlackRouter::new(SlackConnection::local_test_connection(
+            client,
+            http.local_addr().unwrap(),
+            slack_identity(),
+            RadioId::new("application-1").unwrap(),
+        ));
+        server
+            .send(Message::text(
+                json!({"type":"hello","connection_info":{"app_id":"application-1"}}).to_string(),
+            ))
+            .unwrap();
+        let key = MissionControlCorrelationKey::from_bytes([0; 32]);
+        let observed = RadioTimestamp::new("2026-09-10T00:00:00Z").unwrap();
+        assert!(matches!(
+            router
+                .route_once(
+                    observed.clone(),
+                    &mut state,
+                    &store,
+                    &BTreeMap::new(),
+                    &key,
+                    None
+                )
+                .unwrap(),
+            HubSlackPumpStep::Idle
+        ));
+        for action in ["stop", "restart"] {
+            server
+                .send(Message::text(slack_message_frame(
+                    "lifecycle-request",
+                    "1700000001.000001",
+                    "1700000001.000001",
+                    &format!("<@bot-user-1> {action}"),
+                    true,
+                )))
+                .unwrap();
+            let result = router
+                .route_once(
+                    observed.clone(),
+                    &mut state,
+                    &store,
+                    &BTreeMap::new(),
+                    &key,
+                    None,
+                )
+                .unwrap();
+            assert!(
+                matches!(result, HubSlackPumpStep::LifecycleSelection { .. }),
+                "{result:?}"
+            );
+            assert_eq!(state, before);
+            assert_eq!(router.queued_deliveries(), 0);
+            assert!(
+                matches!(http.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+            );
+        }
+        assert!(
+            !config.state_root.exists(),
+            "view requests never publish work state"
+        );
+    }
+    #[test]
+    fn historical_creation_submission_and_signed_progress_identities_are_stable() {
+        let expected: Value =
+            serde_json::from_str(include_str!("fixtures/creation-identities-v3.json")).unwrap();
+        let metadata = crate::storage_compat::metadata(
+            include_bytes!("fixtures/hub-v1.json"),
+            crate::storage_compat::MetadataKind::Hub,
+        )
+        .unwrap();
+        let job: HubCreationJob =
+            serde_json::from_value(metadata["creationJobs"][0].clone()).unwrap();
+        let submission: RadioId = serde_json::from_value(expected["submission"].clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(
+                crate::slack_transport::creation_job_identity(
+                    &job.provider,
+                    &job.principal_id,
+                    &submission
+                )
+                .unwrap()
+            )
+            .unwrap(),
+            expected["jobId"]
+        );
+        assert_eq!(
+            serde_json::to_value(Digest::of_bytes(&creation_progress_claims(&job).unwrap()))
+                .unwrap(),
+            expected["progressDigest"]
+        );
+        let mut crossed = job.provider.clone();
+        crossed.provider_kind = RadioId::new("different-provider").unwrap();
+        assert_ne!(
+            crate::slack_transport::creation_job_identity(&crossed, &job.principal_id, &submission)
+                .unwrap(),
+            crate::slack_transport::creation_job_identity(
+                &job.provider,
+                &job.principal_id,
+                &submission
+            )
+            .unwrap()
+        );
     }
 }

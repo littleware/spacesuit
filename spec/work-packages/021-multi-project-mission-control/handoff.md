@@ -1,40 +1,26 @@
-**WP-021 is Spacesuit’s multi-project control layer:** the Radio Hub, connections to each environment, optional lifecycle controller, and Slack Mission Control. Most user-facing features are implemented.
+**PR 86 completes the provider v4 implementation for WP-021.** The shared
+contract now separates provider identity from transport, preserves signed
+interaction provenance, and covers existing work and owner workflows. Slack
+renders shared transient view records and receives provider coordinates without
+local execution authority.
 
-The specific unfinished coding work is **completing the interface between Radio and Slack**. I verified a concrete gap: the specification defines version 4, while [the implementation still uses version 3]([historical revision]#L8) and builds Slack-specific assumptions into shared identities and capabilities.
+A private compatibility codec reads the exact historical metadata and v3 spool
+records, then writes current metadata. Existing job/delivery IDs, deduplication,
+watermarks, pending replies, attachment targets and Settings authority survive
+upgrade. New task IDs and progress signatures retain their original domains.
 
-The intended flow is straightforward: Slack translates your input into a common action; Radio authenticates it and selects the exact project/environment/task; Slack renders the resulting response.
-
-We can do the following while you direct development through iPhone Remote:
-
-| Work | Concrete outcome |
-|---|---|
-| **Map the remaining differences** | A bounded implementation plan covering identities, capabilities, actions, responses, and saved-state changes. |
-| **Complete the common interface** | Shared Radio types match the existing v4 contract, with Slack-specific details contained in its adapter. |
-| **Update Slack integration** | Existing messages, settings, questions, approvals, and lifecycle controls use that interface consistently. |
-| **Preserve existing state during upgrade** | Registrations, queued work, delivery tracking, and duplicate detection survive the transition. |
-| **Test and prepare a PR** | Automated tests cover wrong targets, stale controls, duplicate events, interrupted delivery, and recovery; builds and required checks pass. |
-
-**Your role can be entirely remote:** direct the work, resolve product choices, inspect changes, and review the PR. Compilation and automated tests run in the Spacesuit development environment.
-
-For today, I recommend targeting **a tested PR while keeping the installed environment carrying your phone session running**. Physical-platform qualification, disruptive live failure tests, and final gate acceptance can remain deferred.
-
-The first step is the interface/state-transition assessment—the [existing plan explicitly requires preserving job identities and history watermarks](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/work-packages/021-multi-project-mission-control/plan.md#L172). That will establish the actual change size before implementation.
-
----
+The installed environment carrying the owner's phone session remains running.
+This PR prepares a tested candidate for deliberate later installation; physical
+macOS/Windows qualification, disruptive native fault tests and aggregate
+G8R/G10/G9 acceptance remain separate.
 
 ## Container continuation
 
-The text above is the owner's requested draft-PR work description, copied from
-the discussion with only local links changed to repository links. This draft
-publishes the previously local context so a Spacesuit container can continue
-the work. It contains no provider-interface implementation.
-
-Source baseline: `ced29c8d23d9adccfc35e9fae2c8dac3e9d49acd` (merged PR #85).
-The recent fixes through PR #85 are merged. Dated earlier report sections are
-historical; their references to an open PR or a then-unfinished Fresh/Delete
-increment do not supersede later recorded results. Provider v4 completion,
-the integrated lifecycle qualification, and aggregate G8R/G10/G9 acceptance
-remain open.
+The initial handoff supplied canonical context only. Its implementation baseline
+is `6f40869c5e3c6d2b82b1dbbf99b399360c6fbca9`, following merged PR #85 at
+`ced29c8d23d9adccfc35e9fae2c8dac3e9d49acd`. The 2026-09-10 continuation implements
+the bounded review decisions in the current plan. Historical dated report
+sections do not supersede this continuation or establish native gate acceptance.
 
 ### Read these documents first
 
@@ -57,14 +43,15 @@ and license classification are retained in `spec-tools/provenance.yaml`.
 
 Archive SHA-256: `059673035f5b752382ebc3f2757049ccef061b8e6d92bffd220614df8bdb1df3`.
 Archive inventory: 678 text files; 4,289,569 uncompressed bytes; 1,067,683 archive bytes.
-Primary files already tracked by this draft are omitted from the archive;
-restoration adds only the previously local supporting inputs.
+Primary files tracked by the initial draft were omitted from the archive.
+The continuation tracks directly amended canonical files; restoration skips
+those tracked paths and adds only missing supporting inputs.
 
 ### Restore once in a clean checkout of this PR
 
 Run from the repository root in the Spacesuit container. Inspect any existing
-local specification/tooling files first; the extraction command refuses to
-overwrite an existing file. Do not restore an older snapshot over subsequent
+local specification/tooling files first; restoration skips tracked files and
+refuses to overwrite any other existing file. Do not restore an older snapshot over subsequent
 work. Git, the repository Rust toolchain, and Python must be available in the
 development environment.
 
@@ -79,8 +66,35 @@ printf '%s  %s\n' \
   'spec/work-packages/021-multi-project-mission-control/handoff-context.tar.gz' \
   | sha256sum --check
 
-tar --keep-old-files -xzf \
-  spec/work-packages/021-multi-project-mission-control/handoff-context.tar.gz
+python3 - <<'RESTORE'
+from pathlib import Path, PurePosixPath
+import shutil
+import subprocess
+import tarfile
+
+root = Path.cwd()
+tracked = set(subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0"))
+archive = root / "spec/work-packages/021-multi-project-mission-control/handoff-context.tar.gz"
+with tarfile.open(archive, "r:gz") as source:
+    pending = []
+    for member in source.getmembers():
+        relative = PurePosixPath(member.name)
+        if relative.is_absolute() or ".." in relative.parts or not member.isfile():
+            raise SystemExit("Unsafe archive member")
+        if relative.as_posix() in tracked:
+            continue
+        target = root.joinpath(*relative.parts)
+        if target.exists() or target.is_symlink():
+            raise SystemExit(f"Existing untracked path: {relative}")
+        if any(parent.is_symlink() for parent in target.parents if parent != root):
+            raise SystemExit("Symlink in restoration path")
+        pending.append((member, target))
+    for member, target in pending:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with source.extractfile(member) as incoming, target.open("xb") as outgoing:
+            shutil.copyfileobj(incoming, outgoing)
+        target.chmod(member.mode & 0o777)
+RESTORE
 
 python3 -m venv .venv
 .venv/bin/python -m pip install \
@@ -124,7 +138,7 @@ inherited `PATH`. Remove only the newly created bootstrap temporary directory
 after the check. A failed bootstrap is a visible blocker, not authorization
 to change the trust anchor or weaken a validator.
 
-### First implementation checkpoint
+### Initial implementation checkpoint (completed by this continuation)
 
 1. Read the restored `spec-feature` and `spec-validate` skills and the direct
    references from the existing WP-021 bundle. Map the actual Rust types and
@@ -156,7 +170,7 @@ WP-022 rooms, WP-023 remote restricted restart, and new orchestration remain
 separate scope. Use one intentional build cache and remove task-owned temporary
 resources; retain concise evidence rather than raw transcripts or test corpora.
 
-### Handoff validation
+### Initial handoff validation
 
 Archive members were checked byte-for-byte against their local sources.
 The archive and primary documents cover the complete nongenerated canonical
@@ -167,6 +181,63 @@ The first full check exposed two task sections stored out of order in the
 previously local WP-021 list. This handoff orders T001 through T010 and
 preserves each task's text, identifier, and dependencies.
 
-This handoff has no runtime code changes. Run the trusted validation command
-above after restoration and again for the implementation; native provider and
-physical-platform qualification remain open as recorded in the package reports.
+The initial handoff contained no runtime changes. This continuation supplies
+the implementation and automated evidence below; the package reports retain
+historical native observations and their open qualification cells.
+
+### Implementation validation (2026-09-10)
+
+The changed Radio source files are grouped by responsibility:
+
+- `contract.rs`, `provider_requests.rs`, `service.rs`, and `lib.rs` implement
+  strict v4 records, shared owner workflows, accepted capability profiles and
+  the narrow provider port.
+- `storage_compat.rs`, `state.rs`, `hub_state.rs`, `controller.rs`, and
+  `attachment.rs` preserve historical retained work and exact admitted authority.
+- `hub.rs`, `mission_control.rs`, `slack.rs`, `slack_render.rs`, and
+  `slack_transport.rs` connect shared requests/projections to native Slack,
+  retain stable native submission identities and require signed lifecycle
+  selection. Capability acceptance follows the authenticated Socket Mode hello
+  and repeats identity checks on reconnect.
+- Five small JSON fixtures in `crates/spacesuit-radio/src/fixtures/` were
+  captured using the unmodified baseline `6f40869c5e3c6d2b82b1dbbf99b399360c6fbca9`.
+  They contain synthetic provider, controller, Hub, attachment and creation
+  identity records. The workspace's existing JSON Schema library is reused as
+  a Radio test dependency in its manifest and the lockfile.
+- The provider interface/schema, WP-021 spec/plan/tasks/handoff, Radio core,
+  Slack and Mission Control specifications, and TC-CON-RADIO-001 and
+  TC-SEC-RADIO-004 contain the directly affected contract and test amendments.
+
+Validation commands and outcomes:
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`:
+  passed.
+- `cargo test --locked --workspace --all-targets --all-features --quiet`:
+  1,020 passed, no failures, 15 explicitly ignored; Radio contributes 447
+  passing tests. Contract tests validate actual serialized records against the
+  canonical schema, and recovery tests restore historical encrypted spool
+  records and metadata under their original identities.
+- `cargo test --locked -p spacesuit-radio --lib pinned_upstream_command_source_matches_reviewed_table -- --ignored`:
+  passed separately, bringing the total to 1,021 passing tests. The remaining
+  14 ignored tests require selected Docker/native, public Git or SSH fixtures.
+- The trusted bootstrap command above passed before implementation and on the
+  final amendment against base `ced29c8d23d9adccfc35e9fae2c8dac3e9d49acd`, with
+  validator exit 0 and enforcement root
+  `sha256:37473fc43e7c4281601bb5f6c94c2a95a550413d70d8e1eb9277c01df5526394`.
+- The restoration snippet was exercised in a disposable clean checkout:
+  673 archive members matched original bytes and modes, five tracked canonical
+  amendments remained intact, and repeat extraction refused existing untracked
+  files. The task-owned checkout was removed.
+- `docker build --platform linux/amd64 --progress plain -f images/radio-hub/Dockerfile -t spacesuit-radio-hub:pr86-206f8eac3572 .`:
+  passed using the existing Dockerfile. The local candidate uses UID/GID
+  `10001:10001` and the existing `tini` entrypoint.
+- `docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges spacesuit-radio-hub:pr86-206f8eac3572 --help`:
+  passed. This checks the packaged executable, not a live provider journey.
+
+The remaining manual steps are deliberate installation with the plan's
+protected consistent snapshot and writer quiescence, live Slack Web/iPhone
+journeys, physical macOS/Windows and remaining architecture qualification, and
+native fault/recovery cells. No installed service was replaced. G8R/G10/G9
+acceptance remains open, and the greater-than-65,536-character response limit
+and additional providers remain separate scope.
