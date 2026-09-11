@@ -5,7 +5,7 @@ use spacesuit_core::configuration::Digest;
 
 use crate::{RadioError, RadioErrorCode};
 
-pub const CONTRACT_VERSION: &str = "4.0.0";
+pub const CONTRACT_VERSION: &str = "5.0.0";
 pub(crate) const INTERNAL_LIFECYCLE_VERSION: &str = "spacesuit.radio-internal-lifecycle/v1";
 pub(crate) const RETAINED_INGRESS_VERSION: &str = "spacesuit.radio-retained-ingress/v1";
 pub const MAX_TEXT_CHARACTERS: usize = 65_536;
@@ -30,6 +30,18 @@ fn malformed(message: &'static str) -> RadioError {
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]
 pub struct RadioId(String);
+
+/// Exact successor shared by the Hub key store and native replacement journal.
+pub fn environment_credential_replacement_ref(previous: &RadioId) -> Result<RadioId, RadioError> {
+    let digest = Digest::of_bytes(
+        format!(
+            "spacesuit.environment-credential-repair/v1\0{}",
+            previous.as_str()
+        )
+        .as_bytes(),
+    );
+    RadioId::new(format!("environment-repair-{}", &digest.as_str()[7..]))
+}
 
 impl RadioId {
     pub fn new(value: impl Into<String>) -> Result<Self, RadioError> {

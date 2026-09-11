@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-10'
+updated: '2026-09-11'
 level: contract
 verifies: [FR-RADIO-001-BINDING, FR-RADIO-003-AUTHORITY, FR-RADIO-004-AGENT-DRIVER, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001, IFC-ENVIRONMENT-RADIO-SESSION-001]
 spec_refs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK]
@@ -110,12 +110,12 @@ automated_by: []
 
 ## Expected results
 
-- TC-CON-RADIO-001 provider v4 continuation: validate actual Rust serialization
+- TC-CON-RADIO-001 provider v5 continuation: validate actual Rust serialization
   against the canonical schema and decode canonical records with strict Rust
   readers. Include generic non-Slack identities, both ingress transports,
   duplicate capabilities, camelCase controls, text model/effort/new-thread
   inputs, model catalogs, pre-command rejection and signed lifecycle intent.
-- Recover literal historical metadata, queued v3 ingress, attachment intent,
+- Recover literal historical metadata, queued v3/v4 ingress, attachment intent,
   partly delivered output, terminal deduplication and pending Settings with
   original IDs/expiry/digests. Test corrupted digests, mixed old/new fields,
   interrupted atomic replacements, old-reader/new-writer refusal and actual
@@ -153,3 +153,21 @@ automated_by: []
 
 - Schema and reference validation, per-consumer conformance matrix, round-trip
   snapshots, compatibility report, fingerprints, and zero-leak scan.
+
+## Automatic launch contract continuation (2026-09-10)
+
+Exercise config owner identity, private ensure/get setup requests, pending setup
+and historical channel metadata. Restore literal pre-continuation Hub v1/v2
+metadata and preserve all routes/jobs/receipts. Test actual provider grant sets,
+create/discover/unarchive/invite responses (including bot-token unarchive
+rejection followed by deterministic replacement), repeated and interrupted setup,
+readiness after commit, and complete private-admin responsiveness during stalled
+provider I/O. Verify missing-public-key derivation and missing-private-key
+replacement through the original native credential journal and exact registration.
+
+- Recover missing environment SSH host public/private material on local launch;
+  derive the public half when private material remains, and regenerate the exact
+  owned pair otherwise. A changed observed host pin uses a checked Hub credential
+  successor and lifecycle profile update; retained remote restart still rejects
+  a missing or changed recorded host key. Defer old credential retirement while
+  any current Hub/Controller profile still references it.

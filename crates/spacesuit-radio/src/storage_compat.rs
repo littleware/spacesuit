@@ -1,4 +1,4 @@
-//! Storage-only decoding for installations predating the provider v4 boundary.
+//! Storage-only decoding for installations predating the provider v5 boundary.
 //!
 //! Convert only named contract fields, never recursively rewrite user content,
 //! attachment payloads, Controller receipts, or encrypted spool identities.
@@ -73,6 +73,9 @@ fn action(value: &mut Value) -> Result<(), RadioError> {
 }
 
 pub(crate) fn ingress(mut value: Value) -> Result<ProviderInboundEnvelope, RadioError> {
+    if value.get("contractVersion").and_then(Value::as_str) == Some("4.0.0") {
+        value["contractVersion"] = json!(CONTRACT_VERSION);
+    }
     if value.get("contractVersion").and_then(Value::as_str) == Some("3.0.0") {
         if value.get("interactionCorrelationRef").is_some() {
             return Err(invalid());
@@ -94,6 +97,11 @@ pub(crate) fn ingress(mut value: Value) -> Result<ProviderInboundEnvelope, Radio
 }
 
 pub(crate) fn outbound(mut value: Value) -> Result<ProviderOutboundEnvelope, RadioError> {
+    if value.get("contractVersion").and_then(Value::as_str) == Some("4.0.0") {
+        // Version is outside the content digest. Current decoding verifies the
+        // unchanged original presentation, coordinates and digest together.
+        value["contractVersion"] = json!(CONTRACT_VERSION);
+    }
     if value.get("contractVersion").and_then(Value::as_str) != Some("3.0.0") {
         return ProviderOutboundEnvelope::from_json(&value);
     }
@@ -153,7 +161,7 @@ pub(crate) fn metadata(bytes: &[u8], kind: MetadataKind) -> Result<Value, RadioE
     let mut value: Value = decode_strict_json(bytes).map_err(|_| invalid())?;
     let (old, current) = match kind {
         MetadataKind::Radio => ("spacesuit.radio-state/v1", "spacesuit.radio-state/v2"),
-        MetadataKind::Hub => ("1.0.0", "2.0.0"),
+        MetadataKind::Hub => ("1.0.0", "3.0.0"),
         MetadataKind::PendingAttachment => (
             "spacesuit.radio-pending-attachment/v1",
             "spacesuit.radio-pending-attachment/v2",
@@ -161,6 +169,10 @@ pub(crate) fn metadata(bytes: &[u8], kind: MetadataKind) -> Result<Value, RadioE
     };
     match value.get("version").and_then(Value::as_str) {
         Some(version) if version == current => return Ok(value),
+        Some("2.0.0") if matches!(kind, MetadataKind::Hub) => {
+            value["version"] = json!(current);
+            return Ok(value);
+        }
         Some(version) if version == old => {}
         _ => return Err(invalid()),
     }
@@ -194,6 +206,33 @@ pub(crate) fn metadata(bytes: &[u8], kind: MetadataKind) -> Result<Value, RadioE
 /// Preserve the original ordered serde encoding of an admitted Settings stamp.
 /// This is deliberately limited to the two historical selection actions and
 /// the sole supported historical provider profile.
+pub(crate) fn settings_v4_digest(
+    binding: &crate::RadioBinding,
+    route: &crate::DriverRouteBinding,
+    thread_generation: u64,
+    capabilities: &crate::AcceptedProviderCapabilities,
+    revision: u64,
+    action: &crate::InboundAction,
+) -> Result<Digest, RadioError> {
+    let bytes = serde_json::to_string(&(
+        "spacesuit.native-settings/v2",
+        binding,
+        route,
+        thread_generation,
+        capabilities,
+        revision,
+        action,
+    ))
+    .map_err(|_| invalid())?;
+    // Only the capability record carries contractVersion in this closed tuple.
+    let bytes = bytes.replacen(
+        "\"contractVersion\":\"5.0.0\"",
+        "\"contractVersion\":\"4.0.0\"",
+        1,
+    );
+    Ok(Digest::of_bytes(bytes.as_bytes()))
+}
+
 pub(crate) fn settings_digest(
     binding: &crate::RadioBinding,
     route: &crate::DriverRouteBinding,
@@ -256,6 +295,25 @@ pub(crate) fn creation_provider_identity(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actual_v4_records_recover_privately_and_reject_tampering() {
+        let original: Value =
+            serde_json::from_str(include_str!("fixtures/provider-v4.json")).unwrap();
+        assert!(ProviderInboundEnvelope::from_json(&original["inbound"]).is_err());
+        assert!(ProviderOutboundEnvelope::from_json(&original["outbound"]).is_err());
+        let inbound = serde_json::to_value(ingress(original["inbound"].clone()).unwrap()).unwrap();
+        let outbound =
+            serde_json::to_value(super::outbound(original["outbound"].clone()).unwrap()).unwrap();
+        let mut expected = original.clone();
+        expected["inbound"]["contractVersion"] = json!(CONTRACT_VERSION);
+        expected["outbound"]["contractVersion"] = json!(CONTRACT_VERSION);
+        assert_eq!(inbound, expected["inbound"]);
+        assert_eq!(outbound, expected["outbound"]);
+        let mut tampered = original["outbound"].clone();
+        tampered["presentation"]["text"] = json!("changed after admission");
+        assert!(super::outbound(tampered).is_err());
+    }
 
     fn historical() -> Value {
         // Captured with the unmodified PR 86 baseline serializer, not generated

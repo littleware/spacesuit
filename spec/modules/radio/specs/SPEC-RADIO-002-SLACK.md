@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-10'
+updated: '2026-09-11'
 implements: [FR-RADIO-002-SLACK-SOCKET, FR-RADIO-005-ATTACHMENTS, FR-RADIO-006-DELIVERY, NFR-PLATFORM-PRIV-002, NFR-PLATFORM-REL-003]
 interfaces:
   provides: [IFC-RADIO-PROVIDER-001]
@@ -30,7 +30,7 @@ Steady-state ingress is driven by pushed Socket Mode envelopes. History is not
 polled as a work source and is read only during bounded reconnect/gap
 reconciliation.
 
-The adapter emits strict provider v4 work and owner-request records and accepts
+The adapter emits strict provider v5 work and owner-request records and accepts
 only provider coordinates at its service port. Native modal triggers, view IDs,
 hashes and input-block coordinates stay with Slack orchestration. Mission
 Control rendering consumes the shared transient view family. Exact textual
@@ -51,7 +51,7 @@ grammars remain unchanged.
 1. Supply a versioned Slack app manifest that enables Socket Mode and declares
    interactivity over Socket Mode without a public request URL, and declares
    exactly these bot-token scopes: `groups:history`, `app_mentions:read`,
-   `chat:write`, `files:read`, and `files:write`. Setup creates one app-level
+   `chat:write`, `files:read`, `files:write`, `groups:read`, and `groups:write`. Setup creates one app-level
    token with exactly `connections:write`. V1 declares no user-token scope and
    accepts neither a missing scope nor any additional scope in either set.
    Manifest validation compares the declared bot set for equality, and the
@@ -71,9 +71,10 @@ grammars remain unchanged.
    connections as required, and never logs tokens, temporary URLs,
    authorization headers, or private file URLs. Provider secrets never enter
    argv, ordinary environment variables, agent volumes, or Controller state.
-3. Local project registration records the immutable Slack installation,
-   workspace, app, project-channel, and owner IDs after the app is installed and
-   invited to the intended private non-Connect channel. There is no ordinary
+3. Local project launch automatically records the immutable Slack installation,
+   workspace, app, project-channel and configured owner IDs. Reuse its verified
+   registered channel or create a private non-Connect channel and invite the
+   configured owner using WP-021 T011's durable setup/reconciliation. There is no ordinary
    chat pair/bind ceremony. Validate raw Slack IDs and map them to generic
    provider installation/tenant/application/conversation IDs before parsing
    event content. A new original owner root message in a registered project

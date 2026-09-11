@@ -23,7 +23,7 @@ use crate::{
     RadioTimestamp, RuntimeControllerClientErrorCode, ThreadLifecycle,
 };
 
-pub const HUB_STATE_VERSION: &str = "2.0.0";
+pub const HUB_STATE_VERSION: &str = "3.0.0";
 pub const MAX_HUB_EVENT_DEDUP: usize = 4_096;
 pub const MAX_HUB_OUTBOX_METADATA: usize = 1_024;
 pub const MAX_HUB_LIFECYCLE_JOBS: usize = 256;
@@ -72,6 +72,8 @@ impl ProjectNotificationPolicy {
 pub struct HubRadioMode {
     enabled: bool,
     panic_locked: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    launch_disabled: bool,
 }
 
 impl HubRadioMode {
@@ -125,6 +127,28 @@ pub struct HubProjectRoute {
     pub default_environment_id: Option<RadioId>,
     pub notification_policy: ProjectNotificationPolicy,
     pub authorized_principals: BTreeSet<RadioId>,
+}
+
+/// Durable local launch intent. Provider calls run on the existing live worker.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HubProjectSetup {
+    pub project_id: RadioId,
+    pub credential_ref: RadioId,
+    pub owner_user_id: Option<RadioId>,
+    pub provider_registration_id: Option<RadioId>,
+    pub conversation_id: Option<RadioId>,
+    pub ready: bool,
+    pub failure: Option<HubProjectSetupFailure>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HubProjectSetupFailure {
+    Credentials,
+    Authority,
+    Channel,
+    Capacity,
 }
 
 /// Hub-only reference to a generation-bound private SSH forced-command session.
@@ -668,6 +692,12 @@ pub struct HubState {
     notification_control_revision: u64,
     providers: BTreeMap<RadioId, HubProviderRegistration>,
     projects: BTreeMap<RadioId, HubProjectRoute>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    project_setups: BTreeMap<RadioId, HubProjectSetup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    historical_projects: Vec<HubProjectRoute>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_provider_registration_id: Option<RadioId>,
     lifecycle_profiles: BTreeMap<RadioId, HubLifecycleProfile>,
     environments: BTreeMap<RadioId, HubEnvironmentRoute>,
     unavailable_environments: BTreeSet<RadioId>,
@@ -687,6 +717,281 @@ impl Default for HubState {
     }
 }
 
+#[cfg(any(unix, test))]
+impl HubState {
+    pub(crate) fn project_setup(&self, project: &RadioId) -> Option<&HubProjectSetup> {
+        self.project_setups.get(project)
+    }
+
+    pub(crate) fn pending_project_setups(&self) -> impl Iterator<Item = &HubProjectSetup> {
+        self.project_setups
+            .values()
+            .filter(|setup| !setup.ready && setup.failure.is_none())
+    }
+
+    pub(crate) fn active_provider(&self) -> Option<&HubProviderRegistration> {
+        self.active_provider_registration_id
+            .as_ref()
+            .and_then(|id| self.providers.get(id))
+    }
+
+    pub(crate) fn request_project_setup(
+        &mut self,
+        project_id: RadioId,
+        credential_ref: RadioId,
+        owner_user_id: Option<RadioId>,
+    ) -> Result<(), RadioError> {
+        if !self.mode.enabled || self.mode.panic_locked {
+            return Err(error(RadioErrorCode::Disabled, "Radio is disabled"));
+        }
+        if !self.project_setups.contains_key(&project_id)
+            && self.project_setups.len() >= MAX_PROJECTS
+        {
+            return Err(error(
+                RadioErrorCode::QueueFull,
+                "project setup bound is full",
+            ));
+        }
+        if let Some(current) = self.project_setups.get_mut(&project_id)
+            && current.credential_ref == credential_ref
+            && (owner_user_id.is_none() || current.owner_user_id == owner_user_id)
+        {
+            current.ready = false;
+            current.failure = None;
+            return Ok(());
+        }
+        self.project_setups.insert(
+            project_id.clone(),
+            HubProjectSetup {
+                project_id,
+                credential_ref,
+                owner_user_id,
+                provider_registration_id: None,
+                conversation_id: None,
+                ready: false,
+                failure: None,
+            },
+        );
+        Ok(())
+    }
+
+    pub(crate) fn reconcile_setup_provider(
+        &mut self,
+        project_id: &RadioId,
+        identity: &ProviderIdentity,
+    ) -> Result<HubProviderRegistration, RadioError> {
+        let setup = self
+            .project_setups
+            .get(project_id)
+            .cloned()
+            .ok_or_else(|| error(RadioErrorCode::Binding, "project setup is missing"))?;
+        let existing = self
+            .providers
+            .values()
+            .find(|provider| provider.identity() == *identity);
+        let owner = setup
+            .owner_user_id
+            .clone()
+            .or_else(|| existing.map(|p| p.owner_user_id.clone()))
+            .ok_or_else(|| {
+                error(
+                    RadioErrorCode::Authority,
+                    "Slack owner identity is not configured",
+                )
+            })?;
+        if existing.is_some_and(|provider| provider.owner_user_id != owner) {
+            return Err(error(
+                RadioErrorCode::Authority,
+                "configured owner differs from the registered owner",
+            ));
+        }
+        if let Some(project) = self.projects.get(project_id) {
+            let provider = &self.providers[&project.provider_registration_id];
+            if provider.owner_user_id != owner
+                || provider.tenant_id != identity.tenant_id
+                || provider.application_id != identity.application_id
+                || provider.provider_kind != identity.provider_kind
+            {
+                return Err(error(
+                    RadioErrorCode::Authority,
+                    "project belongs to another installation or owner",
+                ));
+            }
+        }
+        let provider = match existing {
+            Some(provider) => provider.clone(),
+            None => {
+                // Retire only unused aliases of this authenticated app and
+                // configured owner. Referenced history and other installations
+                // remain intact, even when they are currently inactive.
+                self.providers.retain(|id, old| {
+                    old.owner_user_id != owner
+                        || old.tenant_id != identity.tenant_id
+                        || old.application_id != identity.application_id
+                        || old.provider_kind != identity.provider_kind
+                        || self
+                            .projects
+                            .values()
+                            .chain(self.historical_projects.iter())
+                            .any(|p| &p.provider_registration_id == id)
+                        || self
+                            .creation_jobs
+                            .iter()
+                            .any(|j| &j.provider_registration_id == id)
+                        || self
+                            .project_setups
+                            .values()
+                            .any(|s| s.provider_registration_id.as_ref() == Some(id))
+                });
+                if self
+                    .active_provider_registration_id
+                    .as_ref()
+                    .is_some_and(|id| !self.providers.contains_key(id))
+                {
+                    self.active_provider_registration_id = None;
+                }
+                let registration = HubProviderRegistration {
+                    provider_registration_id: RadioId::new(format!(
+                        "provider-{}",
+                        identity.installation_id.as_str()
+                    ))?,
+                    provider_kind: identity.provider_kind.clone(),
+                    installation_id: identity.installation_id.clone(),
+                    tenant_id: identity.tenant_id.clone(),
+                    application_id: identity.application_id.clone(),
+                    owner_user_id: owner.clone(),
+                    credential_ref: RadioId::new(format!(
+                        "slack-{}",
+                        identity.installation_id.as_str()
+                    ))?,
+                };
+                self.register_provider(registration.clone())?;
+                registration
+            }
+        };
+        let setup = self
+            .project_setups
+            .get_mut(project_id)
+            .expect("checked setup");
+        if setup.provider_registration_id.as_ref() != Some(&provider.provider_registration_id) {
+            setup.conversation_id = self
+                .projects
+                .get(project_id)
+                .filter(|p| p.provider_registration_id == provider.provider_registration_id)
+                .map(|p| p.conversation_id.clone());
+        }
+        setup.owner_user_id = Some(owner);
+        setup.provider_registration_id = Some(provider.provider_registration_id.clone());
+        self.active_provider_registration_id = Some(provider.provider_registration_id.clone());
+        Ok(provider)
+    }
+
+    pub(crate) fn observe_setup_channel(
+        &mut self,
+        project: &RadioId,
+        channel: RadioId,
+    ) -> Result<(), RadioError> {
+        self.project_setups
+            .get_mut(project)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "project setup is missing"))?
+            .conversation_id = Some(channel);
+        Ok(())
+    }
+
+    pub(crate) fn fail_project_setup(
+        &mut self,
+        project: &RadioId,
+        failure: HubProjectSetupFailure,
+    ) {
+        if let Some(setup) = self.project_setups.get_mut(project) {
+            setup.ready = false;
+            setup.failure = Some(failure);
+        }
+    }
+
+    pub(crate) fn complete_project_setup(&mut self, project: &RadioId) -> Result<(), RadioError> {
+        let setup = self
+            .project_setups
+            .get(project)
+            .ok_or_else(|| error(RadioErrorCode::Binding, "project setup is missing"))?;
+        let provider_id = setup
+            .provider_registration_id
+            .clone()
+            .ok_or_else(|| error(RadioErrorCode::Binding, "setup provider is missing"))?;
+        let channel = setup
+            .conversation_id
+            .clone()
+            .ok_or_else(|| error(RadioErrorCode::Binding, "setup channel is missing"))?;
+        let owner = setup
+            .owner_user_id
+            .clone()
+            .ok_or_else(|| error(RadioErrorCode::Authority, "setup owner is missing"))?;
+        let mut route = self
+            .projects
+            .get(project)
+            .cloned()
+            .unwrap_or(HubProjectRoute {
+                project_id: project.clone(),
+                display_name: Some(project.as_str().chars().take(150).collect()),
+                project_channel_registration_id: RadioId::new(format!(
+                    "project-{}",
+                    Digest::of_bytes(project.as_str().as_bytes())
+                        .as_str()
+                        .trim_start_matches("sha256:")
+                ))?,
+                provider_registration_id: provider_id.clone(),
+                conversation_id: channel.clone(),
+                default_environment_id: None,
+                notification_policy: ProjectNotificationPolicy::default(),
+                authorized_principals: BTreeSet::from([owner.clone()]),
+            });
+        if self
+            .projects
+            .values()
+            .chain(self.historical_projects.iter())
+            .any(|p| {
+                p.project_id != *project
+                    && p.provider_registration_id == provider_id
+                    && p.conversation_id == channel
+            })
+        {
+            return Err(error(
+                RadioErrorCode::Authority,
+                "channel belongs to another project",
+            ));
+        }
+        if route.provider_registration_id != provider_id || route.conversation_id != channel {
+            self.historical_projects.push(route.clone());
+        }
+        route.provider_registration_id = provider_id;
+        route.conversation_id = channel;
+        route.authorized_principals.insert(owner);
+        if self.projects.contains_key(project) {
+            self.notification_control_revision = self.next_notification_control_revision()?;
+            self.projects.insert(project.clone(), route);
+        } else {
+            self.register_project(route)?;
+        }
+        self.historical_projects.retain(|p| {
+            self.attachments.values().any(|a| {
+                a.project_id == p.project_id
+                    && a.provider_registration_id == p.provider_registration_id
+                    && a.conversation_id == p.conversation_id
+            }) || self.creation_jobs.iter().any(|j| {
+                j.project_id == p.project_id
+                    && j.provider_registration_id == p.provider_registration_id
+                    && j.conversation_id == p.conversation_id
+            })
+        });
+        self.historical_projects.dedup();
+        self.project_setups
+            .get_mut(project)
+            .expect("checked setup")
+            .ready = true;
+        Ok(())
+    }
+}
+
 impl HubState {
     #[must_use]
     pub fn new() -> Self {
@@ -696,6 +1001,9 @@ impl HubState {
             notification_control_revision: 0,
             providers: BTreeMap::new(),
             projects: BTreeMap::new(),
+            project_setups: BTreeMap::new(),
+            historical_projects: Vec::new(),
+            active_provider_registration_id: None,
             lifecycle_profiles: BTreeMap::new(),
             environments: BTreeMap::new(),
             unavailable_environments: BTreeSet::new(),
@@ -713,17 +1021,32 @@ impl HubState {
         self.mode = HubRadioMode {
             enabled: true,
             panic_locked: false,
+            launch_disabled: false,
         };
+    }
+
+    #[cfg(any(unix, test))]
+    pub(crate) fn enable_for_launch(&mut self) -> Result<(), RadioError> {
+        if self.mode.panic_locked || self.mode.launch_disabled {
+            return Err(error(
+                RadioErrorCode::Disabled,
+                "Radio was explicitly disabled",
+            ));
+        }
+        self.local_enable();
+        Ok(())
     }
 
     pub fn local_disable(&mut self) {
         self.mode.enabled = false;
+        self.mode.launch_disabled = true;
     }
 
     pub fn local_panic(&mut self) {
         self.mode = HubRadioMode {
             enabled: false,
             panic_locked: true,
+            launch_disabled: true,
         };
     }
 
@@ -846,6 +1169,9 @@ impl HubState {
         self.lifecycle_profiles
             .retain(|_, profile| &profile.project_id != project_id);
         self.projects.remove(project_id);
+        self.project_setups.remove(project_id);
+        self.historical_projects
+            .retain(|route| &route.project_id != project_id);
         self.notification_control_revision = revision;
         Ok(())
     }
@@ -2848,9 +3174,39 @@ impl HubState {
 
     fn validate(&self) -> Result<(), RadioError> {
         let invalid = self.version != HUB_STATE_VERSION
-            || (self.mode.enabled && self.mode.panic_locked)
+            || (self.mode.enabled && (self.mode.panic_locked || self.mode.launch_disabled))
             || self.providers.len() > MAX_PROVIDERS
             || self.projects.len() > MAX_PROJECTS
+            || self.project_setups.len() > MAX_PROJECTS
+            || self.historical_projects.len() > MAX_ATTACHMENTS + MAX_HUB_LIFECYCLE_JOBS
+            || self
+                .active_provider_registration_id
+                .as_ref()
+                .is_some_and(|id| !self.providers.contains_key(id))
+            || self.project_setups.iter().any(|(id, setup)| {
+                id != &setup.project_id
+                    || setup
+                        .provider_registration_id
+                        .as_ref()
+                        .is_some_and(|provider| !self.providers.contains_key(provider))
+                    || (setup.ready
+                        && (setup.failure.is_some()
+                            || self.projects.get(id).is_none_or(|route| {
+                                Some(&route.provider_registration_id)
+                                    != setup.provider_registration_id.as_ref()
+                                    || Some(&route.conversation_id)
+                                        != setup.conversation_id.as_ref()
+                                    || setup.owner_user_id.as_ref().is_none_or(|owner| {
+                                        !route.authorized_principals.contains(owner)
+                                    })
+                            })))
+            })
+            || self.historical_projects.iter().any(|route| {
+                !self.projects.contains_key(&route.project_id)
+                    || !self.providers.contains_key(&route.provider_registration_id)
+                    || route.authorized_principals.is_empty()
+                    || route.authorized_principals.len() > MAX_ACL_PRINCIPALS
+            })
             || self.lifecycle_profiles.len() > MAX_ENVIRONMENTS
             || self.environments.len() > MAX_ENVIRONMENTS
             || self.unavailable_environments.len() > self.environments.len()
@@ -3760,8 +4116,11 @@ fn attachment_matches(state: &HubState, attachment: &HubProviderAttachment) -> b
     let project_matches = state
         .projects
         .get(&attachment.project_id)
-        .is_some_and(|project| {
-            project.provider_registration_id == attachment.provider_registration_id
+        .into_iter()
+        .chain(state.historical_projects.iter())
+        .any(|project| {
+            project.project_id == attachment.project_id
+                && project.provider_registration_id == attachment.provider_registration_id
                 && project.conversation_id == attachment.conversation_id
                 && project
                     .authorized_principals
@@ -4097,6 +4456,14 @@ pub struct HubOwnerLease {
     _file: File,
 }
 
+impl Drop for HubOwnerLease {
+    fn drop(&mut self) {
+        // Release ownership explicitly: a concurrently spawned child may
+        // briefly inherit the open description until its close-on-exec runs.
+        let _ = self._file.unlock();
+    }
+}
+
 impl HubStateStore {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, RadioError> {
         let root = root.into();
@@ -4300,6 +4667,122 @@ mod tests {
         state.register_project(project("p1")).unwrap();
         state.local_enable();
         state
+    }
+
+    #[test]
+    fn project_setup_relaunch_preserves_preferences_defaults_and_admitted_work() {
+        let mut state = creation_state();
+        state
+            .bind_environment(None, environment("p1", "e1", 1))
+            .unwrap();
+        state.set_default_environment(&id("p1"), &id("e1")).unwrap();
+        state
+            .set_notification_policy(&id("p1"), ProjectNotificationPolicy::Off)
+            .unwrap();
+        let job = fresh_creation("retained-creation");
+        state.admit_creation(job.clone()).unwrap();
+        let original_project = state.project(&id("p1")).unwrap().clone();
+        state
+            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")))
+            .unwrap();
+        let identity = provider().identity();
+        let registered = state
+            .reconcile_setup_provider(&id("p1"), &identity)
+            .unwrap();
+        assert_eq!(registered, provider());
+        state
+            .observe_setup_channel(&id("p1"), id("replacement-channel"))
+            .unwrap();
+        let mut state = HubState::restore(&state.bytes().unwrap()).unwrap();
+        assert!(!state.project_setup(&id("p1")).unwrap().ready);
+        state.complete_project_setup(&id("p1")).unwrap();
+        let project = state.project(&id("p1")).unwrap();
+        assert_eq!(project.default_environment_id, Some(id("e1")));
+        assert_eq!(project.notification_policy, ProjectNotificationPolicy::Off);
+        assert_eq!(
+            project.project_channel_registration_id,
+            original_project.project_channel_registration_id
+        );
+        assert_eq!(state.creation_job(&job.job_id).unwrap(), &job);
+        assert_eq!(state.historical_projects, [original_project]);
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+        state
+            .request_project_setup(id("p1"), id("configured-slack"), None)
+            .unwrap();
+        assert_eq!(
+            state.project_setup(&id("p1")).unwrap().conversation_id,
+            Some(id("replacement-channel"))
+        );
+        state.complete_project_setup(&id("p1")).unwrap();
+        assert_eq!(state.provider_registrations().count(), 1);
+        assert_eq!(state.historical_projects.len(), 1);
+        assert_eq!(state.creation_job(&job.job_id).unwrap(), &job);
+    }
+
+    #[test]
+    fn project_setup_retires_unused_matching_aliases_and_rejects_foreign_authority() {
+        let mut state = HubState::new();
+        state.local_enable();
+        for n in 0..MAX_PROVIDERS {
+            let mut old = provider();
+            old.provider_registration_id = id(format!("old-provider-{n}"));
+            old.installation_id = id(format!("old-installation-{n}"));
+            old.credential_ref = id(format!("old-credential-{n}"));
+            state.register_provider(old).unwrap();
+        }
+        state
+            .request_project_setup(id("p1"), id("configured-slack"), Some(id("owner")))
+            .unwrap();
+        state
+            .reconcile_setup_provider(&id("p1"), &provider().identity())
+            .unwrap();
+        assert_eq!(state.provider_registrations().count(), 1);
+        state
+            .observe_setup_channel(&id("p1"), id("new-channel"))
+            .unwrap();
+        state.complete_project_setup(&id("p1")).unwrap();
+        assert_eq!(HubState::restore(&state.bytes().unwrap()).unwrap(), state);
+        state
+            .request_project_setup(id("p1"), id("configured-slack"), Some(id("another-owner")))
+            .unwrap();
+        assert_eq!(
+            state
+                .reconcile_setup_provider(&id("p1"), &provider().identity())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Authority
+        );
+        let mut fresh = HubState::new();
+        fresh.local_enable();
+        fresh
+            .request_project_setup(id("p1"), id("configured-slack"), None)
+            .unwrap();
+        assert_eq!(
+            fresh
+                .reconcile_setup_provider(&id("p1"), &provider().identity())
+                .unwrap_err()
+                .code,
+            RadioErrorCode::Authority
+        );
+        fresh.local_disable();
+        assert!(fresh.enable_for_launch().is_err());
+        let mut fresh = HubState::restore(&fresh.bytes().unwrap()).unwrap();
+        assert!(fresh.enable_for_launch().is_err());
+        fresh.local_enable();
+        fresh.enable_for_launch().unwrap();
+        fresh.local_panic();
+        assert!(fresh.enable_for_launch().is_err());
+    }
+
+    #[test]
+    fn project_setup_upgrade_reads_actual_v2_state_without_rewriting_work() {
+        let original: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/hub-v2.json")).unwrap();
+        let state = HubState::restore(&serde_json::to_vec(&original).unwrap()).unwrap();
+        let current: serde_json::Value = serde_json::from_slice(&state.bytes().unwrap()).unwrap();
+        let mut expected = original;
+        expected["version"] = serde_json::json!("3.0.0");
+        assert_eq!(current, expected);
     }
 
     #[test]
@@ -8296,9 +8779,9 @@ mod tests {
         let restored = HubState::restore(&serde_json::to_vec(&original).unwrap()).unwrap();
         let current: serde_json::Value =
             serde_json::from_slice(&restored.bytes().unwrap()).unwrap();
-        assert_eq!(current["version"], "2.0.0");
+        assert_eq!(current["version"], "3.0.0");
         let mut expected = original.clone();
-        expected["version"] = serde_json::json!("2.0.0");
+        expected["version"] = serde_json::json!("3.0.0");
         for job in expected["creationJobs"].as_array_mut().unwrap() {
             let kind = job["provider"]
                 .as_object_mut()

@@ -228,6 +228,47 @@ fn completed_radio_credential_replacement(
     }
 }
 
+fn repaired_radio_credential_registration(
+    recorded: &DockerRadioCredentialRegistration,
+    expected: &Id,
+    replacement: Id,
+    environment_generation: u64,
+) -> Result<DockerRadioCredentialRegistration, HostControlError> {
+    let expected_radio = spacesuit_radio::RadioId::new(expected.as_str().to_owned())
+        .map_err(|_| HostControlError::provider_contract_mismatch())?;
+    if spacesuit_radio::environment_credential_replacement_ref(&expected_radio)
+        .map_err(|_| HostControlError::provider_contract_mismatch())?
+        .as_str()
+        != replacement.as_str()
+        || environment_generation == 0
+    {
+        return Err(HostControlError::provider_contract_mismatch());
+    }
+    let previous = match recorded {
+        DockerRadioCredentialRegistration::Registered {
+            credential_ref,
+            observed_environment_generation,
+        } if credential_ref == expected
+            && *observed_environment_generation == environment_generation =>
+        {
+            expected.clone()
+        }
+        DockerRadioCredentialRegistration::ReplacementPending {
+            previous,
+            next,
+            observed_environment_generation,
+        } if next == expected && *observed_environment_generation == environment_generation => {
+            previous.clone()
+        }
+        _ => return Err(HostControlError::provider_contract_mismatch()),
+    };
+    Ok(DockerRadioCredentialRegistration::ReplacementPending {
+        previous,
+        next: replacement,
+        observed_environment_generation: environment_generation,
+    })
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DockerRuntimeControllerFence {
@@ -1788,6 +1829,49 @@ impl ActiveDockerEnvironment {
             )?;
         }
         Ok(())
+    }
+
+    pub(crate) fn record_radio_credential_repair(
+        &mut self,
+        expected: &Id,
+        replacement: Id,
+    ) -> Result<(), CommandError> {
+        self.operation_record.radio_credential = repaired_radio_credential_registration(
+            &self.operation_record.radio_credential,
+            expected,
+            replacement,
+            self.environment_generation(),
+        )?;
+        self.operation_record.validate()?;
+        persist_docker_operation_state(
+            &self.store,
+            &mut self.state,
+            &self.operation_record,
+            LifecycleState::Ready,
+        )?;
+        Ok(())
+    }
+
+    #[must_use]
+    pub(crate) fn current_radio_credential_ref(&self) -> Option<&Id> {
+        self.operation_record.radio_credential_ref()
+    }
+
+    pub(crate) fn current_generation_radio_credential_ref(&self) -> Option<&Id> {
+        match &self.operation_record.radio_credential {
+            DockerRadioCredentialRegistration::Registered {
+                credential_ref,
+                observed_environment_generation,
+            } if *observed_environment_generation == self.environment_generation() => {
+                Some(credential_ref)
+            }
+            DockerRadioCredentialRegistration::ReplacementPending {
+                next,
+                observed_environment_generation,
+                ..
+            } if *observed_environment_generation == self.environment_generation() => Some(next),
+            _ => None,
+        }
     }
 
     #[must_use]
@@ -5237,6 +5321,54 @@ mod tests {
                 2,
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn radio_credential_repair_accepts_only_the_exact_successor_and_keeps_retirement_pending() {
+        let previous = Id::new("environment-retained-generation-1").unwrap();
+        let next = Id::new(
+            spacesuit_radio::environment_credential_replacement_ref(
+                &spacesuit_radio::RadioId::new(previous.as_str()).unwrap(),
+            )
+            .unwrap()
+            .as_str(),
+        )
+        .unwrap();
+        let registered = next_radio_credential_registration(
+            &DockerRadioCredentialRegistration::Unregistered,
+            previous.clone(),
+            1,
+        )
+        .unwrap();
+        assert!(next_radio_credential_registration(&registered, next.clone(), 1).is_err());
+        let pending =
+            super::repaired_radio_credential_registration(&registered, &previous, next.clone(), 1)
+                .unwrap();
+        let recovered: DockerRadioCredentialRegistration =
+            serde_json::from_slice(&serde_json::to_vec(&pending).unwrap()).unwrap();
+        assert_eq!(
+            next_radio_credential_registration(&recovered, next.clone(), 1).unwrap(),
+            pending
+        );
+        assert_eq!(
+            completed_radio_credential_replacement(&pending, &previous, &next).unwrap(),
+            DockerRadioCredentialRegistration::Registered {
+                credential_ref: next.clone(),
+                observed_environment_generation: 1
+            }
+        );
+        assert!(
+            super::repaired_radio_credential_registration(
+                &registered,
+                &previous,
+                Id::new("arbitrary-key").unwrap(),
+                1
+            )
+            .is_err()
+        );
+        assert!(
+            super::repaired_radio_credential_registration(&registered, &previous, next, 2).is_err()
         );
     }
 

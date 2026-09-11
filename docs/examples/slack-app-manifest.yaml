@@ -16,6 +16,8 @@ oauth_config:
       - files:read
       - files:write
       - groups:history
+      - groups:read
+      - groups:write
 settings:
   interactivity:
     is_enabled: true

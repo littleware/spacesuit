@@ -522,6 +522,8 @@ fn retained_radio_credential(
 pub(crate) fn prepare_environment_credential(
     configuration: &ConfigurationDocument,
     credential_ref: &RadioId,
+    retained: bool,
+    observed: Option<&DockerDesktopSshReady>,
 ) -> Result<Option<RadioEnvironmentCredential>, CommandError> {
     if !configuration.radio_enabled() {
         return Ok(None);
@@ -543,10 +545,19 @@ pub(crate) fn prepare_environment_credential(
         .into());
     }
     if !status.enabled {
-        install_credentials_and_enable(&system, configuration)?;
+        install_credentials(&system, configuration)?;
+        require_accepted_action(
+            reconciliation_admin_json::<Value>(&system, "enable-for-launch", None)?,
+            "enable-for-launch",
+        )?;
     }
 
-    let body = json!({ "credentialRef": credential_ref });
+    let known_host = observed.map(|ready| {
+        let endpoint = ready.radio_endpoint.as_ref().ok_or_else(|| HostControlError::backend_failure(false))?;
+        Ok::<_, HostControlError>(json!({"host": endpoint.host, "port": endpoint.port, "hostPublicKey": ready.host_public_key}))
+    }).transpose()?;
+    let body =
+        json!({ "credentialRef": credential_ref, "retained": retained, "knownHost": known_host });
     let response =
         reconciliation_admin_json(&system, "ensure-environment-credential", Some(&body))?;
     let (returned_ref, public_key) = match response {
@@ -561,13 +572,90 @@ pub(crate) fn prepare_environment_credential(
         } => (credential_ref, public_key),
         _ => return Err(HostControlError::backend_failure(false).into()),
     };
-    if &returned_ref != credential_ref || public_key.len() > 1024 {
+    if (&returned_ref != credential_ref
+        && returned_ref != spacesuit_radio::environment_credential_replacement_ref(credential_ref)?)
+        || public_key.len() > 1024
+    {
         return Err(HostControlError::backend_failure(false).into());
     }
     Ok(Some(RadioEnvironmentCredential {
         credential_ref: returned_ref,
         public_key: public_key.into_bytes(),
     }))
+}
+
+pub(crate) fn ensure_project_for_launch(
+    configuration: &ConfigurationDocument,
+    project: &str,
+) -> Result<(), CommandError> {
+    if !configuration.radio_enabled() {
+        return Ok(());
+    }
+    let system = ensure_radio_system(None)?;
+    let status = reconciliation_admin_json::<Value>(&system, "status", None)?;
+    if !matches!(status.result, Some(HubAdminResult::Status { ref status }) if !status.panic_locked)
+    {
+        return Err(radio_error(RadioErrorCode::Disabled, "Radio is panic-locked").into());
+    }
+    install_credentials(&system, configuration)?;
+    require_accepted_action(
+        reconciliation_admin_json::<Value>(&system, "enable-for-launch", None)?,
+        "enable-for-launch",
+    )?;
+    let configured = configuration.radio_slack_credentials().ok_or_else(|| {
+        radio_error(
+            RadioErrorCode::InvalidState,
+            "Slack credentials are absent from the Radio configuration",
+        )
+    })?;
+    let project = RadioId::new(project.to_owned())?;
+    let request = json!({"projectId": project, "credentialRef": DEFAULT_SLACK_CREDENTIAL_REF, "ownerUserId": configured.owner_user_id});
+    let mut response = reconciliation_admin_json(&system, "ensure-project-setup", Some(&request))?;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        match response {
+            HubAdminResponse {
+                ok: true,
+                result: Some(HubAdminResult::ProjectSetup { setup: Some(setup) }),
+                error: None,
+            } if setup.project_id == project => {
+                if setup.ready {
+                    return Ok(());
+                }
+                if let Some(failure) = setup.failure {
+                    let message = match failure {
+                        spacesuit_radio::HubProjectSetupFailure::Credentials => {
+                            "Configured Slack credentials or grants were rejected"
+                        }
+                        spacesuit_radio::HubProjectSetupFailure::Authority => {
+                            "Configured Slack owner or project authority could not be verified"
+                        }
+                        spacesuit_radio::HubProjectSetupFailure::Channel => {
+                            "Slack project channel setup could not be completed"
+                        }
+                        spacesuit_radio::HubProjectSetupFailure::Capacity => {
+                            "Slack project setup exceeded its bounded capacity"
+                        }
+                    };
+                    return Err(radio_error(RadioErrorCode::ProviderUnavailable, message).into());
+                }
+            }
+            _ => return Err(HostControlError::backend_failure(false).into()),
+        }
+        if Instant::now() >= deadline {
+            return Err(radio_error(
+                RadioErrorCode::ProviderUnavailable,
+                "Slack project setup is still recovering; the Hub retains its setup intent",
+            )
+            .into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        response = reconciliation_admin_json(
+            &system,
+            "get-project-setup",
+            Some(&json!({"projectId": project})),
+        )?;
+    }
 }
 
 pub(crate) fn owned_environment_credential_ref(
@@ -783,7 +871,7 @@ pub(crate) fn retire_superseded_environment_credential(
     environment_generation: u64,
     current_credential_ref: &RadioId,
     retired_credential_ref: &Id,
-) -> Result<(), CommandError> {
+) -> Result<bool, CommandError> {
     let system = radio_system()?;
     let project_id = RadioId::new(project_id.to_owned())?;
     let environment_id = RadioId::new(environment_id.as_str().to_owned())?;
@@ -795,6 +883,11 @@ pub(crate) fn retire_superseded_environment_credential(
         )
     })?;
     require_route_owner(&route, &project_id, &environment_id)?;
+    if existing_lifecycle_profile(&system, &project_id, &environment_id)?
+        .is_some_and(|profile| profile.environment_credential_ref == retired_credential_ref)
+    {
+        return Ok(false);
+    }
     retire_environment_credential(
         &system,
         ReconciliationTransport::Socket,
@@ -803,6 +896,7 @@ pub(crate) fn retire_superseded_environment_credential(
         current_credential_ref,
         &retired_credential_ref,
     )
+    .map(|()| true)
 }
 
 fn retire_environment_credential(
@@ -1840,6 +1934,15 @@ fn install_credentials_and_enable(
     system: &DockerRadioSystem,
     configuration: &ConfigurationDocument,
 ) -> Result<(), CommandError> {
+    install_credentials(system, configuration)?;
+    admin_json::<Value>(system, ["enable"], None)?;
+    Ok(())
+}
+
+fn install_credentials(
+    system: &DockerRadioSystem,
+    configuration: &ConfigurationDocument,
+) -> Result<(), CommandError> {
     let configured = configuration.radio_slack_credentials().ok_or_else(|| {
         radio_error(
             RadioErrorCode::InvalidState,
@@ -1854,7 +1957,6 @@ fn install_credentials_and_enable(
         bot_token: &bot_token,
     };
     admin_json(system, ["install-slack-credentials"], Some(&body))?;
-    admin_json::<Value>(system, ["enable"], None)?;
     Ok(())
 }
 

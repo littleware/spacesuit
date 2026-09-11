@@ -2984,7 +2984,21 @@ impl<D: CodexDriverPort> RadioController<D> {
         // This also rechecks current route, admission and thread authority.
         let current = self.settings_authority_digest(action, stamp.consumed_revision)?;
         match stamp.authority_version {
-            crate::state::SettingsAuthorityVersion::Current => Ok(current),
+            crate::state::SettingsAuthorityVersion::Current => {
+                if current == stamp.authority_digest {
+                    return Ok(current);
+                }
+                crate::storage_compat::settings_v4_digest(
+                    self.core.binding(),
+                    self.driver.route_binding(),
+                    self.core.thread_generation(),
+                    self.provider_capabilities
+                        .as_ref()
+                        .ok_or_else(settings_authority_error)?,
+                    stamp.consumed_revision,
+                    action,
+                )
+            }
             crate::state::SettingsAuthorityVersion::Legacy => {
                 crate::storage_compat::settings_digest(
                     self.core.binding(),
@@ -7509,90 +7523,121 @@ mod tests {
     // format change, but current expiry and exact driver identity still govern.
     #[test]
     fn historical_settings_recover_original_authority_and_never_replay_stale_work() {
-        for disposition in ["current", "expired", "changed-route", "changed-capability"] {
-            let fixture = historical_controller_records()["settings"].clone();
-            let core =
-                crate::RadioCore::restore(&serde_json::to_vec(&fixture["snapshot"]).unwrap())
-                    .unwrap();
-            let root = TestRoot::new();
-            let keys = MemoryKeyStore::new();
-            let mut controller = RadioController::create(
-                core,
-                RadioStateStore::open(root.path().join("state")).unwrap(),
-                EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
-                root.path().join("staging"),
-                FakeDriver::new(),
-            )
-            .unwrap();
-            let capabilities = crate::AcceptedProviderCapabilities::slack(
-                controller.core.binding().provider.clone(),
-            );
-            controller
-                .accept_provider_capabilities(capabilities.clone())
-                .unwrap();
-            let input = crate::storage_compat::ingress(fixture["input"].clone()).unwrap();
-            let digest = crate::storage_compat::settings_digest(
-                controller.core.binding(),
-                controller.driver.route_binding(),
-                controller.core.thread_generation(),
-                &capabilities,
-                0,
-                &input.action,
-            )
-            .unwrap();
-            assert_eq!(serde_json::to_value(digest).unwrap(), fixture["digest"]);
-            assert!(controller.core.pending_native_settings().is_some());
-            controller
-                .spool
-                .put(
-                    SpoolScope::Ingress,
-                    &controller.ingress_identity(&input.job_id),
-                    RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
-                    &serde_json::to_vec(&fixture["input"]).unwrap(),
+        for retained_version in ["v3", "v4"] {
+            for disposition in ["current", "expired", "changed-route", "changed-capability"] {
+                let fixture = historical_controller_records()["settings"].clone();
+                let core =
+                    crate::RadioCore::restore(&serde_json::to_vec(&fixture["snapshot"]).unwrap())
+                        .unwrap();
+                let root = TestRoot::new();
+                let keys = MemoryKeyStore::new();
+                let mut controller = RadioController::create(
+                    core,
+                    RadioStateStore::open(root.path().join("state")).unwrap(),
+                    EncryptedSpool::open(root.path().join("spool"), &keys, true).unwrap(),
+                    root.path().join("staging"),
+                    FakeDriver::new(),
                 )
                 .unwrap();
-            if disposition == "changed-route" {
-                controller.driver.route.agent_session_connection_generation += 1;
-            }
-            if disposition == "changed-capability" {
+                let capabilities = crate::AcceptedProviderCapabilities::slack(
+                    controller.core.binding().provider.clone(),
+                );
                 controller
-                    .accept_provider_capabilities(crate::AcceptedProviderCapabilities::new(
-                        capabilities.provider,
-                        crate::IngressTransport::InboundHttps,
-                    ))
+                    .accept_provider_capabilities(capabilities.clone())
                     .unwrap();
-            }
-            let observed = if disposition == "expired" {
-                RadioTimestamp::new("2026-08-23T18:11:00Z").unwrap()
-            } else {
-                timestamp()
-            };
-            let output = controller.pump(observed.clone()).unwrap();
-            assert_eq!(
-                controller.driver.dispatched.len(),
-                usize::from(disposition == "current"),
-                "{disposition}"
-            );
-            assert_eq!(
-                controller.core.job(&input.job_id).unwrap().state,
-                if disposition == "current" {
-                    JobState::Succeeded
-                } else {
-                    JobState::Failed
+                let input = crate::storage_compat::ingress(fixture["input"].clone()).unwrap();
+                let digest = crate::storage_compat::settings_digest(
+                    controller.core.binding(),
+                    controller.driver.route_binding(),
+                    controller.core.thread_generation(),
+                    &capabilities,
+                    0,
+                    &input.action,
+                )
+                .unwrap();
+                assert_eq!(serde_json::to_value(digest).unwrap(), fixture["digest"]);
+                let mut spooled_input = fixture["input"].clone();
+                if retained_version == "v4" {
+                    let retained_digest = crate::storage_compat::settings_v4_digest(
+                        controller.core.binding(),
+                        controller.driver.route_binding(),
+                        controller.core.thread_generation(),
+                        &capabilities,
+                        0,
+                        &input.action,
+                    )
+                    .unwrap();
+                    assert_ne!(
+                        retained_digest,
+                        controller
+                            .settings_authority_digest(&input.action, 0)
+                            .unwrap()
+                    );
+                    let mut snapshot: serde_json::Value =
+                        serde_json::from_slice(&controller.core.snapshot_bytes().unwrap()).unwrap();
+                    snapshot["pendingNativeSettings"]["authorityVersion"] = serde_json::json!("v2");
+                    snapshot["pendingNativeSettings"]["authorityDigest"] =
+                        serde_json::to_value(retained_digest).unwrap();
+                    controller.core =
+                        crate::RadioCore::restore(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
+                    spooled_input = serde_json::to_value(&input).unwrap();
+                    spooled_input["contractVersion"] = serde_json::json!("4.0.0");
+                    spooled_input["interactionCorrelationRef"] =
+                        fixture["snapshot"]["pendingNativeSettings"]["nativeToken"].clone();
                 }
-            );
-            assert_eq!(controller.core.native_settings_revision(), 1);
-            assert!(controller.core.pending_native_settings().is_none());
-            if disposition != "current" {
-                assert_eq!(output.len(), 1);
-                assert_eq!(output[0].job_id, input.job_id);
-                assert_eq!(output[0].notification_hint, NotificationHint::Attention);
+                assert!(controller.core.pending_native_settings().is_some());
+                controller
+                    .spool
+                    .put(
+                        SpoolScope::Ingress,
+                        &controller.ingress_identity(&input.job_id),
+                        RadioTimestamp::new("2026-08-24T18:00:00Z").unwrap(),
+                        &serde_json::to_vec(&spooled_input).unwrap(),
+                    )
+                    .unwrap();
+                if disposition == "changed-route" {
+                    controller.driver.route.agent_session_connection_generation += 1;
+                }
+                if disposition == "changed-capability" {
+                    controller
+                        .accept_provider_capabilities(crate::AcceptedProviderCapabilities::new(
+                            capabilities.provider,
+                            crate::IngressTransport::InboundHttps,
+                        ))
+                        .unwrap();
+                }
+                let observed = if disposition == "expired" {
+                    RadioTimestamp::new("2026-08-23T18:11:00Z").unwrap()
+                } else {
+                    timestamp()
+                };
+                let output = controller.pump(observed.clone()).unwrap();
+                assert_eq!(
+                    controller.driver.dispatched.len(),
+                    usize::from(disposition == "current"),
+                    "{retained_version}/{disposition}"
+                );
+                assert_eq!(
+                    controller.core.job(&input.job_id).unwrap().state,
+                    if disposition == "current" {
+                        JobState::Succeeded
+                    } else {
+                        JobState::Failed
+                    }
+                );
+                assert_eq!(controller.core.native_settings_revision(), 1);
+                assert!(controller.core.pending_native_settings().is_none());
+                if disposition != "current" {
+                    assert_eq!(output.len(), 1);
+                    assert_eq!(output[0].job_id, input.job_id);
+                    assert_eq!(output[0].notification_hint, NotificationHint::Attention);
+                }
+                controller.pump(observed).unwrap();
+                assert_eq!(
+                    controller.driver.dispatched.len(),
+                    usize::from(disposition == "current")
+                );
             }
-            controller.pump(observed).unwrap();
-            assert_eq!(
-                controller.driver.dispatched.len(),
-                usize::from(disposition == "current")
-            );
         }
     }
 

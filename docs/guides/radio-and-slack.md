@@ -27,7 +27,7 @@ that same Socket Mode connection, so they add no callback endpoint.
 
 Slack documents this topology in [Using Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/).
 Socket Mode apps cannot be listed in the public Slack Marketplace, so each v1
-owner creates and installs a workspace-local app from the reusable manifest.
+installation uses an authorized workspace-local app from the reusable manifest.
 
 The Slack connection is independent of Codex Remote. `spacesuit launch`
 registers a generation-fenced private session from the Hub to the official
@@ -40,11 +40,10 @@ Slack Socket Mode connection.
 
 You need:
 
-- a Slack workspace in which you can create and install an app;
-- one private channel that is not shared through Slack Connect;
+- an authorized Slack app installation in the intended workspace;
 - a supported Spacesuit host that can remain awake and reach Slack;
 - a selected Spacesuit project with `radio.enabled` set to `true`; and
-- Slack app-level and bot token settings in
+- the immutable owner Slack user ID and authorized Slack app-level/bot token settings in
   `.devcontainer/spacesuit.yaml`, preferably as
   environment or 1Password references.
 
@@ -53,27 +52,32 @@ Official Codex Remote is not a prerequisite.
 The Slack workspace can be personal. Workspace plan, retention, administration,
 and notification settings remain Slack choices.
 
-## Create the Slack app
+## Installation provisioning reference
+
+These steps are for whoever provisions the credentials. Spacesuit users receive
+the completed configuration and do not repeat them during launch.
 
 1. Open [Slack’s app management page](https://api.slack.com/apps), choose
    **Create New App**, and create it **From an app manifest**.
 2. Paste [`docs/examples/slack-app-manifest.yaml`](../examples/slack-app-manifest.yaml)
    and select the intended workspace.
 3. Review the exact bot scopes before creating the app:
-   `groups:history`, `app_mentions:read`, `chat:write`, `files:read`, and
-   `files:write`. Radio rejects a missing or additional scope rather than
+   `groups:history`, `groups:read`, `groups:write`, `app_mentions:read`,
+   `chat:write`, `files:read`, and `files:write`. Radio rejects a missing or additional scope rather than
    silently changing its authority.
 4. Under **Basic Information → App-Level Tokens**, create an app-level token
    with exactly `connections:write`.
 5. Install the app to the workspace and copy the bot token once.
-6. Invite the Spacesuit app to the private project channel.
 
 The manifest is ordinary YAML and is designed to be reviewed before use. Slack
 explains reusable manifests in its [app manifest documentation](https://docs.slack.dev/app-manifests/).
 
-## Store credentials and enable Radio
+## Configure automatic project launch
 
-Configure both tokens under the enabled Radio capability. Literal tokens are
+Supply the authorized installation tokens and your immutable Slack user ID under
+the enabled Radio capability. These are provisioned configuration inputs; normal
+project launch needs no OAuth prompt, project or channel selection, registration
+command, invitation, registration code or SSH-key operation. Literal tokens are
 supported, but remain plaintext in `.devcontainer/spacesuit.yaml`; do not
 commit that form.
 Prefer an `env://NAME` reference or a 1Password `op://vault/item/field` secret
@@ -84,6 +88,7 @@ general string-template language.
 radio:
   enabled: true
   slack:
+    owner_user_id: U0123456789
     app_token: env://SPACESUIT_SLACK_APP_TOKEN
     bot_token: op://Private/Spacesuit%20Slack/bot-token
 ```
@@ -95,27 +100,34 @@ must already be installed and authenticated. A correctly typed `xapp-` or
 before canonical configuration output, configuration identity, or resolved
 plan construction.
 
-`enable` ensures the installation-scoped Hub container, resolves the two
-configured values without prompting, installs them in Hub-only secret storage,
-and enables provider processing. `ensure` is available when you want the Hub
-running but still disabled:
+Run `spacesuit launch` in the project. Spacesuit starts the installation Hub,
+synchronizes credentials, verifies the Slack app/workspace, and selects the actual
+resolved project. It reuses its registered private channel or creates one with a
+stable project name, adds the configured owner, and verifies access before Radio
+reports Ready. Interrupted setup resumes its saved intent and channel identity.
+Archived channels are restored when Slack permits it, or replaced automatically
+when the bot cannot unarchive them. Unavailable old destinations retain their
+accepted work while a replacement channel is registered. Existing notification
+preferences and environment defaults are retained.
 
-```console
-spacesuit radio ensure
-spacesuit radio enable
-spacesuit radio status
-```
+Launch repairs missing SSH material, journals any exact credential replacement,
+and completes environment registration automatically. Relaunch through an
+already-running network controller performs the same checks and repairs.
+Explicit `radio disable`
+and `radio panic` remain effective; explicit `radio enable` clears those choices.
+A fresh installation requires `owner_user_id`; an existing matching provider
+registration can supply its retained owner when that optional field is omitted.
+Display names, Git identity and the app's bot user never determine the owner.
 
-Running `enable` again synchronizes rotated configured values and clears a
-local panic lock. `radio status` reports whether the Hub is absent, starting,
-unhealthy, or healthy. A healthy Hub returns its ready/enabled/panic state and
-bounded provider, project, environment, thread, attachment, and outbox counts.
+`spacesuit radio status` reports the installation state and bounded registration
+counts. The explicit `ensure`, `enable`, and registration commands remain useful
+for administration and compatibility with existing installations.
 
-## Register the provider and project channel
+## Explicit registration for administration
 
-Register the immutable Slack installation and owner against the installed
-credential, then register one project channel and its authorized Slack user
-IDs. The registration IDs are stable local IDs; the tenant, application, user,
+Normal launch performs registration automatically. An administrator can also
+register an immutable Slack installation/owner and a project channel explicitly.
+The app must already be a member of a channel selected through this manual path. The registration IDs are stable local IDs; the tenant, application, user,
 and channel values are immutable Slack IDs rather than display names.
 
 ```console

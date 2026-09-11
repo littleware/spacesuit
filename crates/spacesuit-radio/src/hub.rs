@@ -91,10 +91,10 @@ use crate::{
     AcquiredAttachment, AttachmentAcquisition, BoundedText, ContentKeyStore,
     DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET, DriverBinding, DriverCommand, DriverCommandEnvelope,
     DriverEvent, DriverThreadState, EncryptedSpool, HubAttachmentTarget, HubLifecycleAction,
-    HubLifecycleJob, HubLifecycleResult, HubOwnerLease, HubProjectRoute, HubProviderAttachment,
-    HubProviderRegistration, HubSshCredentialStore, HubState, HubStateStore, InboundAction,
-    LocalBindingTarget, MAX_HUB_LIFECYCLE_CYCLES, MAX_QUEUED_JOBS, MappedAttachmentResolver,
-    NativeCodexDriver, NotificationHint, OpaqueRef, OutboundPresentation,
+    HubLifecycleJob, HubLifecycleResult, HubOwnerLease, HubProjectRoute, HubProjectSetupFailure,
+    HubProviderAttachment, HubProviderRegistration, HubSshCredentialStore, HubState, HubStateStore,
+    InboundAction, LocalBindingTarget, MAX_HUB_LIFECYCLE_CYCLES, MAX_QUEUED_JOBS,
+    MappedAttachmentResolver, NativeCodexDriver, NotificationHint, OpaqueRef, OutboundPresentation,
     PendingDriverRouteBinding, ProjectNotificationPolicy, ProviderConversation,
     ProviderDeliveryReceipt, ProviderIdentity, ProviderOutboundEnvelope, ProviderPoll,
     ProviderReconciliation, ProviderRouteCandidate, ProviderWatermark, RadioBinding,
@@ -105,7 +105,7 @@ use crate::{
     SlackMissionControlAgentAction, SlackMissionControlAgentControl, SlackReceive,
     SlackRouteReceive, SlackTransport, ThreadLifecycle,
 };
-use crate::{HubEnvironmentRoute, HubLifecycleProfile, RadioError, RadioId};
+use crate::{HubEnvironmentRoute, HubLifecycleProfile, HubProjectSetup, RadioError, RadioId};
 
 #[cfg(unix)]
 const MAX_ADMIN_HEADER_BYTES: usize = 512;
@@ -226,6 +226,9 @@ pub struct HubStatus {
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum HubAdminResult {
+    ProjectSetup {
+        setup: Option<Box<HubProjectSetup>>,
+    },
     Status {
         status: HubStatus,
     },
@@ -299,6 +302,7 @@ impl HubAdminResponse {
 enum AdminAction {
     Status,
     Enable,
+    EnableForLaunch,
     Disable,
     Panic,
     Shutdown,
@@ -310,6 +314,8 @@ enum AdminAction {
     GetLifecycleProfile,
     RegisterProvider,
     RegisterProjectChannel,
+    EnsureProjectSetup,
+    GetProjectSetup,
     RegisterLifecycleProfile,
     SetProjectNotificationPolicy,
     DetachProjectChannel,
@@ -325,6 +331,7 @@ impl AdminAction {
         match value {
             "status" => Ok(Self::Status),
             "enable" => Ok(Self::Enable),
+            "enable-for-launch" => Ok(Self::EnableForLaunch),
             "disable" => Ok(Self::Disable),
             "panic" => Ok(Self::Panic),
             "shutdown" => Ok(Self::Shutdown),
@@ -336,6 +343,8 @@ impl AdminAction {
             "get-lifecycle-profile" => Ok(Self::GetLifecycleProfile),
             "register-provider" => Ok(Self::RegisterProvider),
             "register-project-channel" => Ok(Self::RegisterProjectChannel),
+            "ensure-project-setup" => Ok(Self::EnsureProjectSetup),
+            "get-project-setup" => Ok(Self::GetProjectSetup),
             "register-lifecycle-profile" => Ok(Self::RegisterLifecycleProfile),
             "set-project-notification-policy" => Ok(Self::SetProjectNotificationPolicy),
             "detach-project-channel" => Ok(Self::DetachProjectChannel),
@@ -354,6 +363,7 @@ impl AdminAction {
         match self {
             Self::Status => "status",
             Self::Enable => "enable",
+            Self::EnableForLaunch => "enable-for-launch",
             Self::Disable => "disable",
             Self::Panic => "panic",
             Self::Shutdown => "shutdown",
@@ -365,6 +375,8 @@ impl AdminAction {
             Self::GetLifecycleProfile => "get-lifecycle-profile",
             Self::RegisterProvider => "register-provider",
             Self::RegisterProjectChannel => "register-project-channel",
+            Self::EnsureProjectSetup => "ensure-project-setup",
+            Self::GetProjectSetup => "get-project-setup",
             Self::RegisterLifecycleProfile => "register-lifecycle-profile",
             Self::SetProjectNotificationPolicy => "set-project-notification-policy",
             Self::DetachProjectChannel => "detach-project-channel",
@@ -386,6 +398,8 @@ impl AdminAction {
                 | Self::GetLifecycleProfile
                 | Self::RegisterProvider
                 | Self::RegisterProjectChannel
+                | Self::EnsureProjectSetup
+                | Self::GetProjectSetup
                 | Self::RegisterLifecycleProfile
                 | Self::SetProjectNotificationPolicy
                 | Self::DetachProjectChannel
@@ -404,6 +418,7 @@ impl AdminAction {
                 | Self::GetEnvironment
                 | Self::GetLifecycleProfile
                 | Self::RetireEnvironmentCredential
+                | Self::GetProjectSetup
         )
     }
 }
@@ -442,6 +457,16 @@ struct ProjectIdBody {
 #[cfg(unix)]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProjectSetupBody {
+    project_id: RadioId,
+    credential_ref: RadioId,
+    #[serde(default)]
+    owner_user_id: Option<RadioId>,
+}
+
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LifecycleProfileQueryBody {
     project_id: RadioId,
     #[serde(default)]
@@ -461,6 +486,19 @@ struct ProjectNotificationPolicyBody {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct EnvironmentCredentialBody {
     credential_ref: RadioId,
+    #[serde(default)]
+    retained: bool,
+    #[serde(default)]
+    known_host: Option<EnvironmentObservedHost>,
+}
+
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EnvironmentObservedHost {
+    host: RadioId,
+    port: u16,
+    host_public_key: String,
 }
 
 #[cfg(unix)]
@@ -3509,6 +3547,7 @@ struct HubLiveSlack {
     retry_after: BTreeMap<RadioId, Instant>,
     retry_started_at: BTreeMap<RadioId, Instant>,
     lifecycle_retry_after: BTreeMap<RadioId, Instant>,
+    setup_retry_after: BTreeMap<RadioId, Instant>,
     runtime_controller_capability: Option<(RuntimeControllerCapabilitySnapshot, Instant)>,
     runtime_controller_probe_in_flight: bool,
     runtime_controller_job_in_flight: Option<RadioId>,
@@ -3522,30 +3561,42 @@ struct HubLiveSlack {
 
 #[cfg(unix)]
 impl HubLiveSlack {
-    fn open(runtime: &HubRuntime, config: &HubConfig) -> Result<Option<Self>, RadioError> {
+    fn open(runtime: &mut HubRuntime, config: &HubConfig) -> Result<Option<Self>, RadioError> {
         if !slack_connection_required(&runtime.state) {
             return Ok(None);
         }
-        let mut providers = runtime
-            .state
-            .provider_registrations()
-            .filter(|registration| registration.provider_kind.as_str() == "slack");
-        let Some(provider) = providers.next() else {
-            return Ok(None);
+        let pending = runtime.state.pending_project_setups().next().cloned();
+        let (provider_registration_id, router) = if let Some(setup) = pending {
+            let credentials = runtime
+                .secrets
+                .load_slack(&setup.credential_ref)
+                .map_err(|_| {
+                    radio_error(
+                        RadioErrorCode::ProviderUnauthorized,
+                        false,
+                        "configured Slack credentials are unavailable",
+                    )
+                })?;
+            let mut connection = SlackTransport::new(credentials).connect()?;
+            let provider = runtime.register_setup_connection(&setup, &mut connection)?;
+            (
+                provider.provider_registration_id,
+                HubSlackRouter::new(connection),
+            )
+        } else {
+            let provider = runtime.state.active_provider().or_else(|| {
+                runtime
+                    .state
+                    .provider_registrations()
+                    .find(|p| p.provider_kind.as_str() == "slack")
+            });
+            let Some(provider) = provider else {
+                return Ok(None);
+            };
+            let id = provider.provider_registration_id.clone();
+            let router = connect_hub_slack_router(&runtime.state, &config.secrets_root, &id)?;
+            (id, router)
         };
-        if providers.next().is_some() {
-            return Err(radio_error(
-                RadioErrorCode::Conflict,
-                false,
-                "the current Hub runtime accepts one Slack installation",
-            ));
-        }
-        let provider_registration_id = provider.provider_registration_id.clone();
-        let router = connect_hub_slack_router(
-            &runtime.state,
-            &config.secrets_root,
-            &provider_registration_id,
-        )?;
         let runtime_controller = RuntimeControllerClient::new(
             DEFAULT_RUNTIME_CONTROLLER_CONTROL_SOCKET,
         )
@@ -3565,6 +3616,7 @@ impl HubLiveSlack {
             retry_after: BTreeMap::new(),
             retry_started_at: BTreeMap::new(),
             lifecycle_retry_after: BTreeMap::new(),
+            setup_retry_after: BTreeMap::new(),
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
@@ -3577,7 +3629,101 @@ impl HubLiveSlack {
         }))
     }
 
+    fn drive_one_project_setup(&mut self, runtime: &mut HubRuntime) -> Result<(), RadioError> {
+        let setup = runtime
+            .state
+            .pending_project_setups()
+            .find(|setup| {
+                self.setup_retry_after
+                    .get(&setup.project_id)
+                    .is_none_or(|retry| Instant::now() >= *retry)
+            })
+            .cloned();
+        let Some(setup) = setup else {
+            return Ok(());
+        };
+        let result = (|| {
+            let active = runtime
+                .state
+                .provider(&self.provider_registration_id)
+                .ok_or_else(|| {
+                    radio_error(
+                        RadioErrorCode::Binding,
+                        false,
+                        "active provider registration is missing",
+                    )
+                })?;
+            if !runtime
+                .secrets
+                .same_slack(&setup.credential_ref, &active.credential_ref)
+                .map_err(|_| {
+                    radio_error(
+                        RadioErrorCode::ProviderUnauthorized,
+                        false,
+                        "configured Slack credential cannot be checked",
+                    )
+                })?
+            {
+                return Err(radio_error(
+                    RadioErrorCode::Authority,
+                    false,
+                    "setup credentials belong to another connection",
+                ));
+            }
+            let shared = self.router.shared.borrow();
+            let identity = shared.connection.observed_provider_identity()?;
+            let mut next = runtime.state.clone();
+            let provider = next.reconcile_setup_provider(&setup.project_id, &identity)?;
+            // A setup arriving on another credential must reconnect through its
+            // own probe; it cannot borrow this connection's installation.
+            if provider.provider_registration_id != self.provider_registration_id {
+                return Err(radio_error(
+                    RadioErrorCode::Authority,
+                    false,
+                    "project setup differs from the active installation",
+                ));
+            }
+            if next != runtime.state {
+                runtime.store.write(&next)?;
+                runtime.state = next;
+            }
+            let current = runtime
+                .state
+                .project_setup(&setup.project_id)
+                .expect("checked setup");
+            let channel = shared
+                .connection
+                .ensure_project_channel(&setup.project_id, current.conversation_id.as_ref())?;
+            let mut next = runtime.state.clone();
+            next.observe_setup_channel(&setup.project_id, channel.clone())?;
+            if next != runtime.state {
+                runtime.store.write(&next)?;
+                runtime.state = next;
+            }
+            shared
+                .connection
+                .ensure_project_owner(&channel, &provider.owner_user_id)?;
+            let mut next = runtime.state.clone();
+            next.complete_project_setup(&setup.project_id)?;
+            runtime.store.write(&next)?;
+            runtime.state = next;
+            Ok::<(), RadioError>(())
+        })();
+        match result {
+            Ok(()) => {
+                self.setup_retry_after.remove(&setup.project_id);
+            }
+            Err(error) if error.retryable => {
+                self.setup_retry_after
+                    .insert(setup.project_id, Instant::now() + live_retry_delay(&error));
+            }
+            Err(error) => runtime.record_project_setup_failure(&setup.project_id, &error)?,
+        }
+        Ok(())
+    }
+
     fn step(&mut self, runtime: &mut HubRuntime, config: &HubConfig) -> Result<(), RadioError> {
+        self.drive_one_project_setup(runtime)?;
         let observed_at = current_radio_timestamp()?;
         self.drain_runtime_controller_results(runtime)?;
         self.drive_one_creation(runtime, config, &observed_at)?;
@@ -7436,9 +7582,10 @@ fn has_ready_environment_route(state: &HubState) -> bool {
 #[cfg(unix)]
 fn slack_connection_required(state: &HubState) -> bool {
     state.mode().enabled()
-        && state
-            .provider_registrations()
-            .any(|registration| registration.provider_kind.as_str() == "slack")
+        && (state.pending_project_setups().next().is_some()
+            || state
+                .provider_registrations()
+                .any(|registration| registration.provider_kind.as_str() == "slack"))
 }
 
 #[cfg(unix)]
@@ -10694,6 +10841,29 @@ struct HubRuntime {
 
 #[cfg(unix)]
 impl HubRuntime {
+    fn register_setup_connection(
+        &mut self,
+        setup: &HubProjectSetup,
+        connection: &mut SlackConnection,
+    ) -> Result<HubProviderRegistration, RadioError> {
+        let identity = connection.observed_provider_identity()?;
+        connection.accepted_capabilities(&identity)?;
+        let mut next = self.state.clone();
+        let provider = next.reconcile_setup_provider(&setup.project_id, &identity)?;
+        self.secrets
+            .copy_slack(&setup.credential_ref, &provider.credential_ref)
+            .map_err(|_| {
+                radio_error(
+                    RadioErrorCode::Storage,
+                    true,
+                    "Slack credential reconciliation failed",
+                )
+            })?;
+        self.store.write(&next)?;
+        self.state = next;
+        Ok(provider)
+    }
+
     fn open(config: &HubConfig) -> Result<Self, HubRuntimeError> {
         ensure_private_directory(&config.state_root)?;
         ensure_private_directory(&config.secrets_root)?;
@@ -10875,6 +11045,26 @@ impl HubRuntime {
         })
     }
 
+    fn record_project_setup_failure(
+        &mut self,
+        project: &RadioId,
+        failure: &RadioError,
+    ) -> Result<(), RadioError> {
+        let failure = match failure.code {
+            RadioErrorCode::ProviderUnauthorized => HubProjectSetupFailure::Credentials,
+            RadioErrorCode::Authority | RadioErrorCode::Identity => {
+                HubProjectSetupFailure::Authority
+            }
+            RadioErrorCode::QueueFull => HubProjectSetupFailure::Capacity,
+            _ => HubProjectSetupFailure::Channel,
+        };
+        let mut next = self.state.clone();
+        next.fail_project_setup(project, failure);
+        self.store.write(&next)?;
+        self.state = next;
+        Ok(())
+    }
+
     fn apply(
         &mut self,
         action: AdminAction,
@@ -10912,12 +11102,43 @@ impl HubRuntime {
         }
         if matches!(action, AdminAction::EnsureEnvironmentCredential) {
             let request: EnvironmentCredentialBody = decode_body(body)?;
-            let public_key = self
+            let retained = request.retained
+                || self
+                    .state
+                    .environment_routes()
+                    .any(|route| route.session.credential_ref == request.credential_ref)
+                || self
+                    .state
+                    .lifecycle_profiles()
+                    .any(|profile| profile.environment_credential_ref == request.credential_ref);
+            let (mut credential_ref, mut public_key) = self
                 .ssh_credentials
-                .ensure_identity(&request.credential_ref)?;
+                .prepare_identity(&request.credential_ref, retained)?;
+            if let Some(host) = request.known_host {
+                match self.ssh_credentials.install_known_host(
+                    &credential_ref,
+                    &host.host,
+                    host.port,
+                    &host.host_public_key,
+                ) {
+                    Ok(()) => {}
+                    Err(error) if error.code == RadioErrorCode::Conflict => {
+                        credential_ref =
+                            crate::environment_credential_replacement_ref(&credential_ref)?;
+                        public_key = self.ssh_credentials.ensure_identity(&credential_ref)?;
+                        self.ssh_credentials.install_known_host(
+                            &credential_ref,
+                            &host.host,
+                            host.port,
+                            &host.host_public_key,
+                        )?;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
             return Ok((
                 HubAdminResult::EnvironmentCredential {
-                    credential_ref: request.credential_ref,
+                    credential_ref,
                     public_key,
                 },
                 false,
@@ -10942,8 +11163,7 @@ impl HubRuntime {
                         route.session.credential_ref == request.retired_credential_ref
                     })
                     && !self.state.lifecycle_profiles().any(|profile| {
-                        profile.environment_id != request.environment_id
-                            && profile.environment_credential_ref == request.retired_credential_ref
+                        profile.environment_credential_ref == request.retired_credential_ref
                     });
             if !exact_route || !retired_is_unreferenced {
                 return Err(HubRuntimeError::new(
@@ -10993,6 +11213,48 @@ impl HubRuntime {
                 false,
             ));
         }
+        if matches!(action, AdminAction::GetProjectSetup) {
+            let request: ProjectIdBody = decode_body(body)?;
+            return Ok((
+                HubAdminResult::ProjectSetup {
+                    setup: self
+                        .state
+                        .project_setup(&request.project_id)
+                        .cloned()
+                        .map(Box::new),
+                },
+                false,
+                false,
+            ));
+        }
+        if matches!(action, AdminAction::EnsureProjectSetup) {
+            let request: ProjectSetupBody = decode_body(body)?;
+            if !self.secrets.contains(&request.credential_ref)? {
+                return Err(HubRuntimeError::new(
+                    "HUB_CREDENTIAL",
+                    "configured Slack credential is not installed",
+                ));
+            }
+            let mut next = self.state.clone();
+            next.request_project_setup(
+                request.project_id.clone(),
+                request.credential_ref,
+                request.owner_user_id,
+            )?;
+            self.store.write(&next)?;
+            self.state = next;
+            return Ok((
+                HubAdminResult::ProjectSetup {
+                    setup: self
+                        .state
+                        .project_setup(&request.project_id)
+                        .cloned()
+                        .map(Box::new),
+                },
+                false,
+                true,
+            ));
+        }
         if matches!(action, AdminAction::GetLifecycleProfile) {
             let request: LifecycleProfileQueryBody = decode_body(body)?;
             let profile = request.environment_id.as_ref().map_or_else(
@@ -11013,6 +11275,7 @@ impl HubRuntime {
         let mut next = self.state.clone();
         match action {
             AdminAction::Enable => next.local_enable(),
+            AdminAction::EnableForLaunch => next.enable_for_launch()?,
             AdminAction::Disable => next.local_disable(),
             AdminAction::Panic => next.local_panic(),
             AdminAction::RegisterProvider => {
@@ -11091,6 +11354,8 @@ impl HubRuntime {
             | AdminAction::InstallEnvironmentKnownHost
             | AdminAction::GetEnvironment
             | AdminAction::GetLifecycleProfile
+            | AdminAction::EnsureProjectSetup
+            | AdminAction::GetProjectSetup
             | AdminAction::UnregisterEnvironment => {
                 unreachable!("handled above")
             }
@@ -11120,6 +11385,20 @@ struct HubSecretStore(PathBuf);
 
 #[cfg(unix)]
 impl HubSecretStore {
+    fn same_slack(&self, first: &RadioId, second: &RadioId) -> Result<bool, HubRuntimeError> {
+        let first = self.load_slack_body(first)?;
+        let second = self.load_slack_body(second)?;
+        Ok(first.app_token == second.app_token && first.bot_token == second.bot_token)
+    }
+    fn copy_slack(&self, source: &RadioId, destination: &RadioId) -> Result<(), HubRuntimeError> {
+        if source == destination {
+            return Ok(());
+        }
+        let mut credentials = self.load_slack_body(source)?;
+        credentials.credential_ref = destination.clone();
+        self.install_slack(&credentials)?;
+        Ok(())
+    }
     fn path(&self, credential_ref: &RadioId) -> PathBuf {
         self.0
             .join(format!("credential-{}.json", credential_ref.as_str()))
@@ -11165,6 +11444,17 @@ impl HubSecretStore {
     }
 
     fn load_slack(&self, credential_ref: &RadioId) -> Result<SlackCredentials, HubRuntimeError> {
+        let credentials = self.load_slack_body(credential_ref)?;
+        Ok(SlackCredentials::new(
+            credentials.app_token.clone(),
+            credentials.bot_token.clone(),
+        )?)
+    }
+
+    fn load_slack_body(
+        &self,
+        credential_ref: &RadioId,
+    ) -> Result<SlackCredentialBody, HubRuntimeError> {
         let path = self.path(credential_ref);
         if !safe_regular_or_missing(&path)? {
             return Err(HubRuntimeError::new(
@@ -11199,10 +11489,8 @@ impl HubSecretStore {
                 "Slack credential identity does not match its reference",
             ));
         }
-        Ok(SlackCredentials::new(
-            credentials.app_token.clone(),
-            credentials.bot_token.clone(),
-        )?)
+        SlackCredentials::new(credentials.app_token.clone(), credentials.bot_token.clone())?;
+        Ok(credentials)
     }
 }
 
@@ -11839,11 +12127,21 @@ fn run_live_worker(
         }
         if slack_connection_required(&runtime.state) {
             if live.is_none() && Instant::now() >= next_live_retry {
-                match HubLiveSlack::open(&runtime, &config) {
+                match HubLiveSlack::open(&mut runtime, &config) {
                     Ok(Some(value)) => live = Some(value),
                     Ok(None) => next_live_retry = Instant::now() + Duration::from_secs(5),
                     Err(error) => {
                         next_live_retry = Instant::now() + live_retry_delay(&error);
+                        if !error.retryable {
+                            let project = runtime
+                                .state
+                                .pending_project_setups()
+                                .next()
+                                .map(|setup| setup.project_id.clone());
+                            if let Some(project) = project {
+                                let _ = runtime.record_project_setup_failure(&project, &error);
+                            }
+                        }
                     }
                 }
             }
@@ -12458,6 +12756,124 @@ mod tests {
 
     fn credentials() -> Vec<u8> {
         br#"{"credentialRef":"slack-credential","appToken":"xapp-1234567890123456","botToken":"xoxb-1234567890123456"}"#.to_vec()
+    }
+
+    #[test]
+    fn project_setup_restart_after_channel_creation_and_relaunch_finish_one_registration() {
+        let test_name = "automatic-project-setup";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        runtime
+            .apply(AdminAction::InstallSlackCredentials, &credentials())
+            .unwrap();
+        runtime.apply(AdminAction::EnableForLaunch, &[]).unwrap();
+        let request = json!({"projectId": "project-1", "credentialRef": "slack-credential", "ownerUserId": "UOWNER"});
+        apply_json(&mut runtime, AdminAction::EnsureProjectSetup, &request).unwrap();
+        // Intent survives a process restart before any provider call.
+        drop(runtime);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let project = RadioId::new("project-1").unwrap();
+        let setup = runtime.state.project_setup(&project).unwrap().clone();
+        assert!(!setup.ready);
+        assert!(slack_connection_required(&runtime.state));
+        let channel = json!({"id": "CSETUP", "name": "spacesuit-project-1-37ffb4873bc5b08719d368a2",
+            "creator": "UBOT", "is_private": true, "is_ext_shared": false, "is_shared": false,
+            "is_archived": false, "is_member": true, "shared_team_ids": ["T123"]});
+        let (mut connection, server) = crate::slack_transport::project_setup_test_connection(vec![
+            ("conversations.list", json!({"ok": true, "channels": []})),
+            (
+                "conversations.create",
+                json!({"ok": true, "channel": channel.clone()}),
+            ),
+            (
+                "conversations.invite",
+                json!({"ok": false, "error": "ratelimited"}),
+            ),
+        ]);
+        let provider = runtime
+            .register_setup_connection(&setup, &mut connection)
+            .unwrap();
+        let live = |connection| HubLiveSlack {
+            provider_registration_id: provider.provider_registration_id.clone(),
+            router: HubSlackRouter::new(connection),
+            runtime_controller: RuntimeControllerWorker::start(
+                RuntimeControllerClient::new(config.state_root.join("unused-controller.sock"))
+                    .unwrap(),
+            )
+            .unwrap(),
+            services: BTreeMap::new(),
+            retry_after: BTreeMap::new(),
+            retry_started_at: BTreeMap::new(),
+            lifecycle_retry_after: BTreeMap::new(),
+            setup_retry_after: BTreeMap::new(),
+            runtime_controller_capability: None,
+            runtime_controller_probe_in_flight: false,
+            runtime_controller_job_in_flight: None,
+            delete_observation: None,
+            next_runtime_controller_health_check: Instant::now(),
+            mission_control_view: MissionControlViewState::Overview,
+            conversation_link: MissionControlConversationLink::default(),
+            last_app_home_revision: None,
+            next_app_home_refresh_check: Instant::now(),
+        };
+        let mut first = live(connection);
+        first.drive_one_project_setup(&mut runtime).unwrap();
+        assert!(runtime.state.project(&project).is_none());
+        let saved = runtime.store.read().unwrap().unwrap();
+        assert_eq!(
+            saved
+                .project_setup(&project)
+                .unwrap()
+                .conversation_id
+                .as_ref()
+                .map(RadioId::as_str),
+            Some("CSETUP")
+        );
+        assert!(!saved.project_setup(&project).unwrap().ready);
+        assert!(first.setup_retry_after[&project] > Instant::now() + Duration::from_secs(5));
+        server.join().unwrap();
+        drop(first);
+        drop(runtime);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let mut responses = Vec::new();
+        for _ in 0..2 {
+            responses.extend([
+                (
+                    "conversations.info",
+                    json!({"ok": true, "channel": channel.clone()}),
+                ),
+                (
+                    "conversations.invite",
+                    json!({"ok": false, "error": "already_in_channel"}),
+                ),
+                (
+                    "conversations.info",
+                    json!({"ok": true, "channel": channel.clone()}),
+                ),
+                (
+                    "conversations.members",
+                    json!({"ok": true, "members": ["UBOT", "UOWNER"]}),
+                ),
+            ]);
+        }
+        let (connection, server) = crate::slack_transport::project_setup_test_connection(responses);
+        let mut resumed = live(connection);
+        resumed.drive_one_project_setup(&mut runtime).unwrap();
+        let route = runtime.state.project(&project).unwrap().clone();
+        assert!(runtime.state.project_setup(&project).unwrap().ready);
+        assert_eq!(
+            route.authorized_principals,
+            BTreeSet::from([RadioId::new("UOWNER").unwrap()])
+        );
+        apply_json(&mut runtime, AdminAction::EnsureProjectSetup, &request).unwrap();
+        resumed.drive_one_project_setup(&mut runtime).unwrap();
+        assert_eq!(runtime.state.project(&project).unwrap(), &route);
+        assert_eq!(runtime.state.provider_registrations().count(), 1);
+        assert_eq!(runtime.store.read().unwrap().unwrap(), runtime.state);
+        assert_eq!(server.join().unwrap().len(), 8);
+        drop(resumed);
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
     }
 
     thread_local! {
@@ -15986,6 +16402,7 @@ mod tests {
             retry_after: BTreeMap::new(),
             retry_started_at: BTreeMap::new(),
             lifecycle_retry_after: BTreeMap::new(),
+            setup_retry_after: BTreeMap::new(),
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
@@ -16963,6 +17380,7 @@ mod tests {
             retry_after: BTreeMap::new(),
             retry_started_at: BTreeMap::new(),
             lifecycle_retry_after: BTreeMap::new(),
+            setup_retry_after: BTreeMap::new(),
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
@@ -18004,6 +18422,106 @@ mod tests {
     }
 
     #[test]
+    fn local_host_key_repair_allocates_one_successor_and_preserves_retained_pin() {
+        let test_name = "local-host-key-repair";
+        let config = config(test_name);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let original = RadioId::new("ssh-original").unwrap();
+        let request = |credential: &RadioId, host_key: &str| {
+            json!({
+                "credentialRef": credential,
+                "knownHost": {
+                    "host": "environment.internal",
+                    "port": 22,
+                    "hostPublicKey": host_key
+                }
+            })
+        };
+        let decode = |result| match result {
+            HubAdminResult::EnvironmentCredential {
+                credential_ref,
+                public_key,
+            } => (credential_ref, public_key),
+            _ => panic!("expected a verified SSH credential"),
+        };
+        let first = decode(
+            apply_json(
+                &mut runtime,
+                AdminAction::EnsureEnvironmentCredential,
+                &request(&original, &ssh_public_key()),
+            )
+            .unwrap(),
+        );
+        assert_eq!(first.0, original);
+        let original_directory = config
+            .secrets_root
+            .join("environment-ssh")
+            .join(original.as_str());
+        let old_private = fs::read(original_directory.join("id_ed25519")).unwrap();
+        let old_pin = fs::read(original_directory.join("known_hosts")).unwrap();
+        let successor = crate::environment_credential_replacement_ref(&original).unwrap();
+        let mut repaired = None;
+        for _ in 0..2 {
+            let result = decode(
+                apply_json(
+                    &mut runtime,
+                    AdminAction::EnsureEnvironmentCredential,
+                    &request(&original, &first.1),
+                )
+                .unwrap(),
+            );
+            assert_eq!(result.0, successor);
+            if let Some(previous) = &repaired {
+                assert_eq!(previous, &result);
+            }
+            repaired = Some(result);
+            assert_eq!(
+                fs::read(original_directory.join("id_ed25519")).unwrap(),
+                old_private
+            );
+            assert_eq!(
+                fs::read(original_directory.join("known_hosts")).unwrap(),
+                old_pin
+            );
+        }
+        drop(runtime);
+        let mut runtime = HubRuntime::open(&config).unwrap();
+        let result = decode(
+            apply_json(
+                &mut runtime,
+                AdminAction::EnsureEnvironmentCredential,
+                &request(&successor, &first.1),
+            )
+            .unwrap(),
+        );
+        assert_eq!(Some(result), repaired);
+        let successor_directory = config
+            .secrets_root
+            .join("environment-ssh")
+            .join(successor.as_str());
+        fs::remove_file(successor_directory.join("known_hosts")).unwrap();
+        std::os::unix::fs::symlink(
+            original_directory.join("known_hosts"),
+            successor_directory.join("known_hosts"),
+        )
+        .unwrap();
+        assert!(
+            apply_json(
+                &mut runtime,
+                AdminAction::EnsureEnvironmentCredential,
+                &request(&successor, &first.1),
+            )
+            .is_err()
+        );
+        assert_eq!(
+            fs::read(original_directory.join("known_hosts")).unwrap(),
+            old_pin
+        );
+        drop(runtime);
+        fs::remove_dir_all(root(test_name)).unwrap();
+    }
+
+    #[test]
     fn credential_retirement_requires_exact_replacement_readback() {
         let test_name = "credential-retirement";
         let config = config(test_name);
@@ -18069,6 +18587,29 @@ mod tests {
             "HUB_CONFLICT"
         );
 
+        // The optional Runtime Controller still references the old credential.
+        assert_eq!(
+            apply_json(
+                &mut runtime,
+                AdminAction::RetireEnvironmentCredential,
+                &request
+            )
+            .unwrap_err()
+            .code,
+            "HUB_CONFLICT"
+        );
+        assert!(
+            config
+                .secrets_root
+                .join("environment-ssh")
+                .join(old.as_str())
+                .exists()
+        );
+        let mut next = runtime.state.clone();
+        let mut profile = lifecycle_profile(2);
+        profile.environment_credential_ref = current.clone();
+        next.register_lifecycle_profile(Some(1), profile).unwrap();
+        runtime.commit(next).unwrap();
         apply_json(
             &mut runtime,
             AdminAction::RetireEnvironmentCredential,
@@ -18670,6 +19211,7 @@ mod tests {
             retry_after: BTreeMap::new(),
             retry_started_at: BTreeMap::new(),
             lifecycle_retry_after: BTreeMap::new(),
+            setup_retry_after: BTreeMap::new(),
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
@@ -19178,6 +19720,7 @@ mod tests {
             retry_after: BTreeMap::new(),
             retry_started_at: BTreeMap::new(),
             lifecycle_retry_after: BTreeMap::new(),
+            setup_retry_after: BTreeMap::new(),
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
@@ -20043,6 +20586,7 @@ mod tests {
             retry_after: BTreeMap::new(),
             retry_started_at: BTreeMap::new(),
             lifecycle_retry_after: BTreeMap::new(),
+            setup_retry_after: BTreeMap::new(),
             runtime_controller_capability: None,
             runtime_controller_probe_in_flight: false,
             runtime_controller_job_in_flight: None,
@@ -21573,6 +22117,7 @@ mod tests {
             retry_after: BTreeMap::new(),
             retry_started_at: BTreeMap::new(),
             lifecycle_retry_after: BTreeMap::new(),
+            setup_retry_after: BTreeMap::new(),
             runtime_controller_capability: Some((
                 controller_capability_snapshot(&environment, &profile, true),
                 Instant::now(),

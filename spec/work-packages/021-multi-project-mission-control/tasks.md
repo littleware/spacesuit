@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-10'
+updated: '2026-09-11'
 plan_ref: spec/work-packages/021-multi-project-mission-control/plan.md
 ---
 
@@ -524,3 +524,31 @@ Fresh has its own bounded preparation and settlement below.
   - One selected environment's full owned data/runtime/registrations are absent
     before Deleted; confirmation cancellation has no effects, duplicate/crash
     recovery preserves one deletion, and other environments/project state remain.
+
+### T011 - Automatic project Radio setup and credential repair
+- Depends on: [T004]
+- Impacts:
+  - Requirements: [FR-RADIO-001-BINDING, FR-RADIO-002-SLACK-SOCKET, FR-HOST-CONTROL-008-RADIO]
+  - Specs: [SPEC-RADIO-001-CORE, SPEC-RADIO-002-SLACK, SPEC-HOST-CONTROL-001-OPERATIONS, SPEC-CONFIGURATION-POLICY-001-PLAN]
+  - Interfaces: [IFC-RADIO-PROVIDER-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-CONFIGURATION-POLICY-PLAN-001]
+  - Tests: [TC-CON-RADIO-001, TC-ACC-RADIO-003, TC-SEC-RADIO-004]
+- Steps:
+  1. Validate the owner's configured-identity, zero-interaction launch amendment.
+  2. Add owner identity configuration and the exact private-channel grant set.
+  3. Reconcile provider/project setup through bounded durable Hub state and its
+     existing live worker; automatically reuse/create and invite, then verify Ready.
+  4. Repair retained SSH material through the exact existing credential journal
+     and generation-fenced registration, preserving work and unrelated resources.
+  5. Test real local request/response paths, interrupted and repeated setup,
+     historical metadata, missing keys, conflicts, native bounds and private
+     admin responsiveness; run complete acceptance and packaging checks.
+- Definition of done:
+  - Normal launch with the supplied valid configuration requires no additional
+    action, converges on one owned channel and ready route, and preserves retained
+    work through the tested failures. Native qualification is reported separately.
+
+
+T011 implementation and available automated/packaging checks are complete.
+[Automatic launch validation](handoff.md#automatic-launch-validation-2026-09-11)
+records exact commands, recovery coverage, fixture provenance and native/live
+claims that remain unproved. This does not accept the broader release gates.

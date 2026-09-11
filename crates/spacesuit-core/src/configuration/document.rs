@@ -71,6 +71,7 @@ impl fmt::Debug for ConfiguredSecretValue {
 pub struct RadioSlackCredentialConfiguration {
     pub app_token: ConfiguredSecretValue,
     pub bot_token: ConfiguredSecretValue,
+    pub owner_user_id: Option<String>,
 }
 
 /// Status fields selected for a Spacesuit-owned client surface.
@@ -1083,6 +1084,28 @@ fn parse_radio_slack_credentials(
     Ok(Some(RadioSlackCredentialConfiguration {
         app_token: parse_secret_value(app_token, "xapp-", &format!("{base_path}/{app_field}"))?,
         bot_token: parse_secret_value(bot_token, "xoxb-", &format!("{base_path}/{bot_field}"))?,
+        owner_user_id: slack
+            .get(if app_field == "app_token" {
+                "owner_user_id"
+            } else {
+                "ownerUserId"
+            })
+            .map(|owner| {
+                owner
+                    .as_str()
+                    .filter(|id| {
+                        (1..=256).contains(&id.len())
+                            && id.as_bytes()[0].is_ascii_alphanumeric()
+                            && id
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+                    })
+                    .map(str::to_owned)
+                    .ok_or_else(|| {
+                        ConfigurationError::schema(base_path, "Slack owner identity is invalid")
+                    })
+            })
+            .transpose()?,
     }))
 }
 
@@ -1302,12 +1325,14 @@ mod tests {
             "enabled": true,
             "slack": {
                 "appToken": "env://SPACESUIT_SLACK_APP_TOKEN",
-                "botToken": "op://Private/Spacesuit%20Slack/bot-token"
+                "botToken": "op://Private/Spacesuit%20Slack/bot-token",
+                "ownerUserId": "UOWNER"
             }
         });
         let document =
             ConfigurationDocument::from_yaml_bytes(&serde_json::to_vec(&value).unwrap()).unwrap();
         let credentials = document.radio_slack_credentials().unwrap();
+        assert_eq!(credentials.owner_user_id.as_deref(), Some("UOWNER"));
         assert_eq!(
             credentials.app_token,
             ConfiguredSecretValue::Environment("SPACESUIT_SLACK_APP_TOKEN".to_owned())

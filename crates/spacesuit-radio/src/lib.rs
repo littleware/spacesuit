@@ -58,7 +58,7 @@ pub use contract::{
     ProviderIdentity, ProviderInboundEnvelope, ProviderInteractiveQuestion, ProviderModelOption,
     ProviderModelServiceTier, ProviderOutboundEnvelope, ProviderQuestionResponseMode,
     ProviderRoute, ProviderRouteCandidate, ProviderWatermark, RadioFence, RadioId, RadioTimestamp,
-    RadioV1Limits, RemotePrincipal,
+    RadioV1Limits, RemotePrincipal, environment_credential_replacement_ref,
 };
 pub use controller::{CodexDriverPort, RadioController};
 pub use driver::{
@@ -92,10 +92,10 @@ pub use hub_ssh::{HubSshConnection, HubSshCredentialStore, HubSshReader, HubSshW
 pub use hub_state::{
     HUB_STATE_VERSION, HubAttachmentTarget, HubEnvironmentRoute, HubEnvironmentSessionRoute,
     HubLifecycleAction, HubLifecycleJob, HubLifecycleProfile, HubLifecycleResult,
-    HubLifecycleRetryProof, HubOutboxMetadata, HubOwnerLease, HubProjectRoute,
-    HubProviderAttachment, HubProviderRegistration, HubRadioMode, HubState, HubStateStore,
-    HubThreadRoute, MAX_HUB_EVENT_DEDUP, MAX_HUB_LIFECYCLE_CYCLES, MAX_HUB_LIFECYCLE_JOBS,
-    MAX_HUB_OUTBOX_METADATA, ProjectNotificationPolicy,
+    HubLifecycleRetryProof, HubOutboxMetadata, HubOwnerLease, HubProjectRoute, HubProjectSetup,
+    HubProjectSetupFailure, HubProviderAttachment, HubProviderRegistration, HubRadioMode, HubState,
+    HubStateStore, HubThreadRoute, MAX_HUB_EVENT_DEDUP, MAX_HUB_LIFECYCLE_CYCLES,
+    MAX_HUB_LIFECYCLE_JOBS, MAX_HUB_OUTBOX_METADATA, ProjectNotificationPolicy,
 };
 pub use lifecycle::{RadioUninstallInventory, RadioUninstallPreview, RadioUninstallScope};
 pub use result::{CollectedResultFile, ResultArtifactSource};

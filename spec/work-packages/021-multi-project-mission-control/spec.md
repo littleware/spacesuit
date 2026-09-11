@@ -5,10 +5,12 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-10'
+updated: '2026-09-11'
 modules_touched: [platform, configuration-policy, host-control, environment, codex, radio, network-control, backend-docker]
-interfaces_touched: [IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
+interfaces_touched: [IFC-CONFIGURATION-POLICY-PLAN-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002, IFC-RADIO-AGENT-DRIVER-001, IFC-RADIO-PROVIDER-001]
 requirements_impacted:
+- FR-CONFIGURATION-POLICY-007-RADIO
+- FR-RADIO-001-BINDING
 - FR-ENVIRONMENT-005-RADIO-SESSION
 - FR-HOST-CONTROL-004-DURABILITY
 - FR-HOST-CONTROL-008-RADIO
@@ -604,6 +606,14 @@ single WP-021 result.
 
 ## ADDED
 
+- The automatic-launch continuation tracks directly amended existing
+  `FR-RADIO-001-BINDING`, `FR-RADIO-002-SLACK-SOCKET`,
+  `FR-CONFIGURATION-POLICY-007-RADIO`, `FR-HOST-CONTROL-008-RADIO`, `SPEC-HOST-CONTROL-001-OPERATIONS`,
+  `SPEC-CONFIGURATION-POLICY-001-PLAN`, `IFC-HOST-CONTROL-OPERATIONS-001`,
+  `IFC-CONFIGURATION-POLICY-PLAN-001` and its configuration schema,
+  `TM-RADIO-001`, and `TC-ACC-RADIO-003` from the supporting archive.
+  This preserves bounded canonical amendments at their original paths.
+
 - The provider v4 continuation adds the first tracked copies of existing
   `SPEC-RADIO-001-CORE`, `SPEC-RADIO-002-SLACK`,
   `SPEC-RADIO-003-MISSION-CONTROL`, `TC-CON-RADIO-001`, and
@@ -620,6 +630,11 @@ single WP-021 result.
   `IFC-HOST-CONTROL-RUNTIME-002`.
 
 ## MODIFIED
+
+- `SPEC-RADIO-001-CORE`, `SPEC-RADIO-002-SLACK`, `TC-CON-RADIO-001`,
+  `TC-SEC-RADIO-004` and the directly added canonical artifacts define the
+  configured-owner automatic launch continuation, exact private-channel grants,
+  durable setup reconciliation and retained SSH credential repair.
 
 - `IFC-RADIO-PROVIDER-001`: correct the unreleased v4 work/view action,
   presentation, signed-provenance and retained-state transition contract in
@@ -677,3 +692,18 @@ And the project registration other environments and their data remain unchanged
 And duplicated delivery or process failure reconciles only the original frozen deletion
 And partial or unverifiable cleanup is visibly failed or uncertain
 ```
+
+### Automatic launch acceptance (2026-09-10)
+
+Given the current project enables Radio and supplies the Slack credentials,
+required permissions and owner identity, `spacesuit launch` SHALL make that
+project available in its private Slack channel without any additional user
+interaction. It SHALL discover the current project, ensure the Hub, synchronize
+credentials, derive the provider identity, reuse or create its owned channel,
+invite its owner, reconcile registrations and prepare/repair SSH automatically.
+Repeated or interrupted launch SHALL converge on one channel and preserve all
+retained work. A readiness claim requires the actual provider/project/session
+route; tests SHALL include stale aliases, key loss, concurrent setup, ambiguous
+create/invite replies, archived/missing channels, authorization drift, reboot of
+the Hub during setup and unchanged other-project work. Live/native qualification
+remains separately recorded and is not implied by automated tests.

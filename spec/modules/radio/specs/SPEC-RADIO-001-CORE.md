@@ -7,7 +7,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-10'
+updated: '2026-09-11'
 implements:
 - FR-RADIO-001-BINDING
 - FR-RADIO-003-AUTHORITY
@@ -51,9 +51,9 @@ a human-visible projection.
 
 ## Public interfaces
 
-The 2026-09-10 WP-021 continuation implements provider v4 with strict live
+The 2026-09-10 WP-021 continuation implements provider v5 with strict live
 decoding and a storage-only historical codec. Radio snapshots write v2 and
-Hub snapshots write 2.0.0; old metadata/payload mixtures remain recoverable
+Hub snapshots write 3.0.0; old metadata/payload mixtures remain recoverable
 without changing existing spool identities or encryption. Original outbox
 digests are verified before in-memory conversion. Pending Settings retains
 its original revision/token/authority and is checked against current semantic
@@ -83,8 +83,9 @@ The WP-021 plan defines the complete retained-state and rollback policy.
    Controller I/O on the isolated live worker. External-I/O results commit
    only against the state revision they observed, and conflicts reconcile
    instead of overwriting a newer administrative change.
-3. Register one provider installation and immutable project channel only after
-   an explicit local owner action. The record contains stable provider,
+3. Automatically register the provider installation and immutable project
+   channel during local launch from its configured identity and credentials.
+   The local launch is the explicit owner action; no additional user step occurs. The record contains stable provider,
    project, accepted-plan, eligible-environment, default-environment, owner,
    ACL, and notification-policy identities. Provider names and content cannot
    create or broaden it.
@@ -344,3 +345,13 @@ contract, exact unregister retains that admitted deletion's bounded lifecycle
 delivery record until its result settles. All other owned thread/attachment
 state is removed through normal full cleanup. This exception retains no
 provider content or credential and grants no new route or work authority.
+
+## Automatic project setup (2026-09-10)
+
+Implement WP-021 T011's bounded setup intent and historical channel ownership
+inside Hub metadata `3.0.0`, with strict reads of versions `1.0.0` and `2.0.0`.
+The live worker authenticates configured installation identity, reconciles one
+provider/project at a time, and commits the channel and owner membership before
+Ready. Admin requests remain responsive. Preserve IDs and work; historical
+channels cannot become new-ingress authority or another project's destination.
+Compatible existing registrations converge instead of requiring manual cleanup.

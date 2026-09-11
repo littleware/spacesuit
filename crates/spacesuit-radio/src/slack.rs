@@ -29,12 +29,14 @@ pub(crate) const MISSION_CONTROL_NOTIFICATION_POLICY_ACTION_ID: &str =
 pub(crate) const MISSION_CONTROL_MORE_FORK: &str = "fork";
 pub(crate) const MISSION_CONTROL_MORE_MODELS: &str = "models";
 pub(crate) const MISSION_CONTROL_MORE_ARCHIVE: &str = "archive";
-pub const BOT_TOKEN_SCOPES: [&str; 5] = [
+pub const BOT_TOKEN_SCOPES: [&str; 7] = [
     "app_mentions:read",
     "chat:write",
     "files:read",
     "files:write",
     "groups:history",
+    "groups:read",
+    "groups:write",
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

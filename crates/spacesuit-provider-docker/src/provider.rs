@@ -310,6 +310,29 @@ absent)
     ;;
 esac
 "#;
+const DESKTOP_SSH_HOST_KEY_PROBE_SCRIPT: &str = r#"set -eu
+directory=$1
+private=$2
+public=$3
+ancestor=$directory
+while [ "$ancestor" != / ] && [ -n "$ancestor" ]; do
+  [ ! -L "$ancestor" ] || exit 41
+  ancestor=${ancestor%/*}
+done
+[ ! -e "$directory" ] || [ -d "$directory" ] || exit 41
+for key in "$private" "$public"; do
+  [ ! -L "$key" ] || exit 41
+  [ ! -e "$key" ] || [ -f "$key" ] || exit 41
+done
+[ -x /usr/bin/ssh-keygen ] || exit 43
+[ -f "$private" ] || exit 42
+if key=$(/usr/bin/ssh-keygen -y -P '' -f "$private" 2>/dev/null); then
+  case "$key" in 'ssh-ed25519 '*) printf '%s\n' "$key";; *) exit 42;; esac
+else
+  exit 42
+fi
+"#;
+
 const DESKTOP_SSH_FILE_PUBLISH_SCRIPT: &str = r#"set -eu
 target=$1
 mode=$2
@@ -3384,7 +3407,49 @@ done
             {
                 return Err(provider_contract());
             }
-        } else if host_public_key.is_none() {
+        } else {
+            let mut probe = self.docker(strings([
+                "container",
+                "exec",
+                "--user",
+                resources.runtime_user.as_str(),
+                resources.container_name.as_str(),
+                "/bin/sh",
+                "-c",
+                DESKTOP_SSH_HOST_KEY_PROBE_SCRIPT,
+                "spacesuit-ssh-host-probe",
+                directory.as_str(),
+                host_key.as_str(),
+                host_public_key_path.as_str(),
+            ]))?;
+            let derived = match probe.exit_code {
+                Some(0) => Some(
+                    normalize_ed25519_public_key(&probe.stdout).ok_or_else(provider_contract)?,
+                ),
+                Some(42) => None,
+                Some(41) => return Err(provider_contract()),
+                _ => {
+                    return Err(ProviderFailure {
+                        retryable: true,
+                        may_have_mutated: false,
+                    });
+                }
+            };
+            probe.stdout.zeroize();
+            probe.stderr.zeroize();
+            if let Some(derived) = &derived
+                && host_public_key.as_ref() != Some(derived)
+            {
+                self.publish_desktop_ssh_file(
+                    &resources,
+                    &host_public_key_path,
+                    "0600",
+                    format!("{derived}\n").into_bytes(),
+                )?;
+            }
+            host_public_key = derived;
+        }
+        if host_public_key.is_none() {
             self.container_exec(
                 &resources,
                 resources.runtime_user.as_str(),
@@ -17439,6 +17504,62 @@ mod tests {
             "ssh-ed25519 {}",
             base64::engine::general_purpose::STANDARD.encode(blob)
         )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_ssh_host_probe_recovers_public_key_and_distinguishes_loss_from_unsafe_paths() {
+        use std::{fs, os::unix::fs::symlink, process::Command};
+
+        let root =
+            std::env::temp_dir().join(format!("spacesuit-ssh-host-probe-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let directory = root.join("ssh");
+        fs::create_dir(&directory).unwrap();
+        let private = directory.join("host_key");
+        let public = directory.join("host_key.pub");
+        let probe = || {
+            Command::new("/bin/sh")
+                .args(["-c", super::DESKTOP_SSH_HOST_KEY_PROBE_SCRIPT, "probe"])
+                .args([&directory, &private, &public])
+                .output()
+                .unwrap()
+        };
+        assert_eq!(probe().status.code(), Some(42));
+        assert!(
+            Command::new("/usr/bin/ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                .arg(&private)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let original_private = fs::read(&private).unwrap();
+        let expected = super::normalize_ed25519_public_key(&fs::read(&public).unwrap()).unwrap();
+        fs::remove_file(&public).unwrap();
+        let recovered = probe();
+        assert!(recovered.status.success());
+        assert_eq!(
+            super::normalize_ed25519_public_key(&recovered.stdout).as_ref(),
+            Some(&expected)
+        );
+        assert_eq!(fs::read(&private).unwrap(), original_private);
+        assert!(!public.exists()); // The observation itself never publishes or rotates keys.
+        fs::write(&public, &expected).unwrap();
+        fs::remove_file(&private).unwrap();
+        assert_eq!(probe().status.code(), Some(42));
+        assert_eq!(fs::read_to_string(&public).unwrap(), expected);
+        fs::write(&private, b"interrupted-private-key").unwrap();
+        assert_eq!(probe().status.code(), Some(42));
+        fs::remove_file(&private).unwrap();
+        symlink(&public, &private).unwrap();
+        assert_eq!(probe().status.code(), Some(41));
+        fs::remove_file(&private).unwrap();
+        fs::rename(&directory, root.join("retained")).unwrap();
+        symlink(root.join("retained"), &directory).unwrap();
+        assert_eq!(probe().status.code(), Some(41));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

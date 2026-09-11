@@ -7,12 +7,12 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-14'
-updated: '2026-09-10'
-version: 4.0.0
+updated: '2026-09-11'
+version: 5.0.0
 provided_by:
   module: radio
   spec: SPEC-RADIO-002-SLACK
-breaking_change_from: 3.x
+breaking_change_from: 4.x
 deprecation_date: null
 ---
 
@@ -57,7 +57,7 @@ identities; neither selects a Hub route or Codex target.
 
 ### Invariants
 
-- INV-1: Every inbound conversation-work envelope uses contract `4.0.0` and carries immutable provider,
+- INV-1: Every inbound conversation-work envelope uses contract `5.0.0` and carries immutable provider,
   installation, tenant, application, conversation, provider-thread, owner,
   delivery, logical-message, and correlation identities. Provider kind is a
   bounded opaque identifier, not a closed Slack enum. Display names and email
@@ -154,7 +154,7 @@ identities; neither selects a Hub route or Codex target.
 
 ## Transient view and request boundary
 
-`ProviderInteractionRequest` is a strict v4 JSON record with request identity,
+`ProviderInteractionRequest` is a strict v5 JSON record with request identity,
 principal and a closed intent. Settings operations are Open, Select model or
 effort by signed choice, Page, Refresh and Close. New task operations are Open
 with Global/Project/Environment context, Change, Refresh, Page by signed cursor,
@@ -190,17 +190,27 @@ discarding route, capability, or authority semantics.
 
 - `SPEC-RADIO-001-CORE`
 - `SPEC-RADIO-003-MISSION-CONTROL`
+- `SPEC-HOST-CONTROL-001-OPERATIONS`
+- `SPEC-PLATFORM-001-RELEASE`
+- `SPEC-RADIO-004-AGENT-COLLABORATION`
 - Provider contract tests used by Radio routing and recovery qualification
 
 ## Migration guidance
 
+Version 5 corrects the unreleased version 4 handoff: completing signed work
+provenance and owner requests changed its published contract, so those changes
+require a major version. The implemented v4 records are accepted only by
+private retained-state readers; their original digests and Settings admission
+stamps are checked before conversion. Current writers and live ingress use
+v5. Versions 3 and 4 never become an alternate live authority path.
+
 The existing Slack adapter maps its immutable installation/workspace/app/
-channel/thread/user IDs into the generic v4 fields, declares
+channel/thread/user IDs into the generic v5 fields, declares
 `providerKind=slack` and `ingressTransport=outbound-session`, and preserves
 existing durable job/delivery identities. Private storage decoding accepts
 only the exact historical records and validates their original digests before
-conversion. Live readers remain strictly v4. The WP-021 plan's v2 Radio and
-attachment metadata / 2.0.0 Hub metadata transition preserves job history,
+conversion. Live readers remain strictly v5. The WP-021 plan's v2 Radio and
+attachment metadata / 3.0.0 Hub metadata transition preserves job history,
 deduplication, outbox, watermarks, Settings authority and uncertain outcomes.
 Spool keys, record identities, expiry and encryption remain unchanged. No
 re-registration, permanent compatibility service or duplicated execution state

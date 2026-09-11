@@ -1,13 +1,25 @@
-**PR 86 completes the provider v4 implementation for WP-021.** The shared
-contract now separates provider identity from transport, preserves signed
-interaction provenance, and covers existing work and owner workflows. Slack
-renders shared transient view records and receives provider coordinates without
-local execution authority.
+**PR 86 completes the provider boundary and automatic Radio setup for WP-021.**
+With Radio enabled and an authorized Slack app/bot token pair plus owner user ID
+in the project's `spacesuit.yaml`, ordinary launch identifies that actual project,
+starts the Hub, verifies Slack, reuses or creates its private channel, invites the
+owner, repairs SSH material and reconciles registrations without another prompt
+or setup command. Relaunch through an existing network controller also rechecks
+the current configuration and environment registration.
 
-A private compatibility codec reads the exact historical metadata and v3 spool
-records, then writes current metadata. Existing job/delivery IDs, deduplication,
-watermarks, pending replies, attachment targets and Settings authority survive
-upgrade. New task IDs and progress signatures retain their original domains.
+Interrupted setup retains its intent and observed channel. Archived channels
+that Slack cannot unarchive are replaced automatically. Established preferences,
+environment defaults, accepted work and unrelated registrations remain intact.
+Missing SSH public halves are recovered from valid private keys; private-key
+loss or changed trusted host pins uses an exact journaled credential successor.
+Old credentials remain until every retained route/profile has moved forward.
+
+The shared provider contract is **v5**: generic identity and transport, signed
+interaction provenance, complete existing work/owner workflows and Slack-owned
+rendering. This corrects the first continuation's missing version increment.
+Private readers accept actual v3/v4 retained wire records and Hub v1/v2 metadata;
+current writes use provider v5 and Hub v3. Job/delivery IDs, deduplication,
+watermarks, pending replies, attachment targets, Settings authority and expiry,
+New task IDs and progress signatures retain their original semantics.
 
 The installed environment carrying the owner's phone session remains running.
 This PR prepares a tested candidate for deliberate later installation; physical
@@ -18,7 +30,7 @@ G8R/G10/G9 acceptance remain separate.
 
 The initial handoff supplied canonical context only. Its implementation baseline
 is `6f40869c5e3c6d2b82b1dbbf99b399360c6fbca9`, following merged PR #85 at
-`ced29c8d23d9adccfc35e9fae2c8dac3e9d49acd`. The 2026-09-10 continuation implements
+`ced29c8d23d9adccfc35e9fae2c8dac3e9d49acd`. The 2026-09-10/11 continuation implements
 the bounded review decisions in the current plan. Historical dated report
 sections do not supersede this continuation or establish native gate acceptance.
 
@@ -27,7 +39,7 @@ sections do not supersede this continuation or establish native gate acceptance.
 - [Specification storage and lifecycle](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/README.md)
 - [Work-package registry and accepted entry conditions](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/work-packages/README.md)
 - [WP-021 specification](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/work-packages/021-multi-project-mission-control/spec.md), [plan](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/work-packages/021-multi-project-mission-control/plan.md), and [tasks](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/work-packages/021-multi-project-mission-control/tasks.md)
-- [Provider v4 interface](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/interfaces/radio/IFC-RADIO-PROVIDER-001.md) and [machine-readable schema](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/interfaces/radio/schema.json)
+- [Provider v5 interface](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/interfaces/radio/IFC-RADIO-PROVIDER-001.md) and [machine-readable schema](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/interfaces/radio/schema.json)
 - [Control-plane architecture decision](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/architecture/adr/ADR-022.md)
 - [Current package evidence and limitations](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/reports/work-packages/WP-021/result.md)
 - [G8R contribution](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/reports/gates/G8R/WP-021-contribution.md), [G10 contribution](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/reports/gates/G10/WP-021-contribution.md), [gate definitions](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/gates.yaml), and [scope dispositions](https://github.com/littleware/spacesuit/blob/codex/wp-021-provider-interface-handoff/spec/system/scope.yaml)
@@ -187,6 +199,9 @@ historical native observations and their open qualification cells.
 
 ### Implementation validation (2026-09-10)
 
+This is the first implementation checkpoint. The automatic-launch results below
+supersede its provider version, final test counts and packaged candidate.
+
 The changed Radio source files are grouped by responsibility:
 
 - `contract.rs`, `provider_requests.rs`, `service.rs`, and `lib.rs` implement
@@ -241,3 +256,75 @@ journeys, physical macOS/Windows and remaining architecture qualification, and
 native fault/recovery cells. No installed service was replaced. G8R/G10/G9
 acceptance remains open, and the greater-than-65,536-character response limit
 and additional providers remain separate scope.
+
+
+### Automatic launch validation (2026-09-11)
+
+This completes T011's implementation and available automated checks. Normal
+launch with the supplied valid configuration requires no Radio authorization,
+project/channel selection, registration command, invitation, registration code
+or SSH-key handling. Explicit disable/panic and foreign-owner boundaries remain.
+The native/live qualification below remains unproved; this is not a release-gate
+acceptance or a claim that an unavailable external service can always succeed.
+
+Changed implementation files in this continuation:
+
+- Configuration `document.rs`/`project.rs`, both `schemas/spacesuit*.schema.json`
+  files, the Slack app manifest and `docs/guides/radio-and-slack.md` add the owner
+  input, exact private-channel grants and automatic-launch guidance.
+- Native `foundation/launch.rs`, `foundation/controller.rs`, `commands/radio.rs`
+  and `commands/runtime.rs` reconcile first launch and cached-controller reuse,
+  with exact credential successors in the existing journal. The private native
+  controller protocol is 1.5; the resident controller handles normal rechecks.
+- Radio `hub.rs`, `hub_state.rs`, `slack_transport.rs`, `slack.rs`, `hub_ssh.rs`
+  and Docker `provider.rs` persist setup/retry state, verify channel and owner
+  access, replace unavailable archives, repair both client and host SSH keys,
+  and retain old credentials while referenced. Hub ownership is explicitly
+  released when the owning runtime drops.
+- Radio `contract.rs`, `controller.rs`, `storage_compat.rs` and `lib.rs` publish
+  provider v5 and preserve v3/v4 retained authority and Hub v1/v2 state. The two
+  additional synthetic fixtures, `provider-v4.json` and `hub-v2.json`, were
+  captured with unmodified `e22efe82fbf464542938d52d6741d477ec5cf7ae` writers.
+- Directly amended configuration, host-control and Radio requirements/designs,
+  interface schemas, threat/test intent, and WP-021 spec/plan/tasks are tracked
+  at their canonical paths. Supporting archive bytes and enforcement are unchanged.
+
+Validation and concise evidence:
+
+- `cargo fmt --all -- --check` and
+  `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`:
+  passed.
+- `cargo test --locked --workspace --all-targets --all-features --quiet`:
+  **1,036 passed, zero failed, 15 explicitly ignored**. Radio contributes 459
+  passing tests. Loopback HTTP cases exercise actual Slack request/response
+  handling for lost create replies, name collisions, archived/unavailable
+  destinations, rejected bot unarchive, invitation retries and owner membership.
+  Hub restart, retained metadata/Settings expiry and route changes, the native
+  repair journal, actual OpenSSH key recovery, host-pin replacement and deferred
+  credential retirement are covered. Closed private-controller requests reject
+  credential and target fields; full native controller reuse remains a live cell.
+- `cargo test --locked -p spacesuit-radio --lib pinned_upstream_command_source_matches_reviewed_table -- --ignored`:
+  passed separately: **1,037 total passing tests**, with 14 external/native fixture
+  cells still ignored.
+- The trusted bootstrap invocation above passed before each bounded production
+  amendment and for the final staged implementation against the unchanged base,
+  with validator exit 0 and enforcement root
+  `sha256:37473fc43e7c4281601bb5f6c94c2a95a550413d70d8e1eb9277c01df5526394`.
+  The final staged receipt used head `e22efe82fbf464542938d52d6741d477ec5cf7ae`;
+  the committed-head check is repeated before publishing the updated PR.
+- Clean-checkout restoration from the staged implementation reproduced **662**
+  supporting archive members byte-for-byte with original modes, preserved **16**
+  tracked canonical overrides, and refused repeated extraction. The disposable
+  checkout was removed.
+- `docker build --platform linux/amd64 --progress plain -f images/radio-hub/Dockerfile -t spacesuit-radio-hub:pr86-automatic-20260911 .`:
+  passed. Candidate ID: `sha256:f8a237fe7c842df0839207659ee59347a3a7da170eb9bee1c3c74208ff9de6d2`.
+- `docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges spacesuit-radio-hub:pr86-automatic-20260911 --help`:
+  passed as `10001:10001` under `tini`. This verifies packaging, not a live Slack
+  or environment session. The prior task candidate was retired; installed
+  services were not replaced.
+
+Remaining qualification: an authorized live Slack workspace was not supplied in
+this development environment. Full Slack Web/iPhone and native cached-controller
+launch journeys, physical macOS/Windows, remaining architectures and disruptive
+fault/recovery cells remain separate. Deliberate later installation must follow
+the plan's protected snapshot and quiescence procedure. G8R/G10/G9 stay open.

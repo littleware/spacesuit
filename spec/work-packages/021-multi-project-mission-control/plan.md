@@ -5,7 +5,7 @@ title: Radio control plane and multi-project Mission Control
 status: review
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-10'
+updated: '2026-09-11'
 spec_ref: spec/work-packages/021-multi-project-mission-control/spec.md
 requirements_impacted: [HLR-PLATFORM-008, FR-ENVIRONMENT-005-RADIO-SESSION, FR-HOST-CONTROL-004-DURABILITY, FR-HOST-CONTROL-008-RADIO, FR-HOST-CONTROL-009-RUNTIME-CONTROLLER, FR-RADIO-002-SLACK-SOCKET, FR-RADIO-007-LIFECYCLE, FR-RADIO-008-MISSION-CONTROL, FR-RADIO-009-CONCURRENT-AGENTS, FR-RADIO-010-CATALOG-CONTROLS, FR-RADIO-011-NOTIFICATIONS, NFR-PLATFORM-REL-003, NFR-PLATFORM-SEC-003, NFR-PLATFORM-PRIV-002]
 interfaces_touched: [IFC-RADIO-PROVIDER-001, IFC-RADIO-AGENT-DRIVER-001, IFC-ENVIRONMENT-RADIO-SESSION-001, IFC-HOST-CONTROL-OPERATIONS-001, IFC-HOST-CONTROL-RUNTIME-002]
@@ -874,3 +874,125 @@ Delete is unavailable without its current capable native waiter. Controller
 or worker loss leaves exact pending cleanup visible and does not stop other
 running environments. The native iPhone and deferred platform claims remain
 unproved until separately observed.
+
+### Automatic Radio setup on project launch (2026-09-10)
+
+The owner requires zero additional Radio setup during ordinary project launch.
+The owner supplies the Slack app/bot credentials, required grants and immutable
+human owner identity in `spacesuit.yaml`. Slack authorization is provisioned
+input; no authorization, project/channel selection, registration-code exchange,
+manual registration or SSH-key operation is part of launch. The actual resolved
+project is the project being launched. Explicit Radio disablement and panic
+remain effective.
+
+Launch synchronizes the configured credentials and uses `radio.slack.owner_user_id`
+(the expanded internal spelling is `ownerUserId`). This optional field preserves
+existing configured installations: a matching retained provider owner may supply
+it for an existing registration, but a fresh installation requires the configured
+identity. The owner cannot be inferred from bot identity, Git author, display
+name, email or the first workspace member. Slack validates the bot/workspace;
+the authenticated Socket Mode hello supplies the app identity.
+
+The Hub automatically reuses the exact matching provider/project registration,
+retains established IDs, ACLs, notification preferences and environment defaults,
+and creates a private project channel when needed. Managed channel names are
+bounded and deterministic from the actual project and provider installation.
+An unregistered channel is adopted only with verified private/non-Connect,
+app-created provenance and its exact managed identity; name collisions never
+grant authority. The Hub adds the configured owner without a separate invitation
+step, verifies the resulting channel and membership, and commits its immutable
+channel ID before launch reports Radio Ready. Archived owned channels are restored
+when the provider permits it; otherwise the same automatic replacement path
+handles them as unavailable destinations. Slack currently documents that bot
+tokens cannot unarchive conversations, so launch must never depend on that
+operation succeeding or request a user token.
+Unavailable former channels remain explicit historical destinations for retained
+work; replacement channels do not rewrite accepted jobs, receipts or outbox IDs.
+Conflicting records for unrelated owners/workspaces never become authority for
+this project. Compatible stale registration aliases are reconciled automatically;
+unused conflicting records may be retired only with proven ownership and no
+retained references. No bulk reset or re-registration of admitted work exists.
+
+Before network effects, persist one bounded setup intent for the project in the
+existing Hub metadata. The existing live-I/O worker performs provider calls;
+private administration and state ownership stay responsive. Persist the observed
+channel before owner invitation/route completion. Reconcile a lost create reply
+by the same deterministic channel and creator; a repeated launch, concurrent
+request or Hub restart creates no second project channel. Retry transient failures
+with bounded backoff and honor Retry-After; readiness is reported only after
+verified completion. No prompt, model turn or startup message buffer is added.
+The exact bot grants add `groups:read` and `groups:write` to the existing five
+scopes, covering private-channel inspection, creation and invitation; an
+unarchive attempt may reconcile a provider-supported restoration.
+The app token remains exactly `connections:write`; no user-token grant is added.
+
+Local launch also repairs Hub SSH identity loss. Recover the public key from a
+valid retained private key when possible. When retained private material is
+missing/unusable, allocate one deterministic replacement identity, preserve the
+old identity until settlement and record the exact replacement in the existing
+native credential journal before installing its public key in the verified owned
+environment. This explicit repair path permits an exact credential successor in
+the same compute generation; general same-generation credential substitution
+remains rejected. Advance the existing lifecycle profile when its credential
+changes, preserve process/work identities, and retire the previous credential
+only after exact Hub/Controller registration converges. Unsafe paths and foreign
+ownership are errors, never permission to overwrite another identity.
+
+Hub metadata advances to `3.0.0` for bounded pending setup and historical channel
+ownership records, with strict reads of `1.0.0` and `2.0.0`. Retained provider-v3/v4
+payload handling, native operation journals, limits and uncertain-work rules
+remain unchanged. No new process, service, listener, dependency or data store is
+introduced; the existing 4 MiB Hub metadata bound and project bound still apply.
+
+Implementation footprint: existing configuration parser/expander and two runtime
+schemas; native launch/radio/credential journal; Hub state/runtime/SSH store;
+Slack transport, grant declaration and manifest; one small internal setup record
+module if needed; colocated tests and directly affected docs/canonical artifacts.
+Use the existing Cargo/Docker caches and keep installed phone-session services
+running. Validate this amendment before production edits, then run targeted
+launch/setup/recovery tests and the complete package acceptance commands.
+
+### Provider version correction (2026-09-10)
+
+Post-commit validation found that the prior handoff completion changed the v4
+contract without increasing its version. Publish the completed boundary as v5,
+with strict private reads of actual v3/v4 retained records and their original
+digests and Settings stamps. Keep raw spool bytes, identifiers and expiry
+unchanged. This supersedes the v4 writer references above; no workflow or
+provider implementation is added. The automatic setup metadata transition
+remains Hub v3 with strict v1/v2 reads.
+
+### Complete SSH launch repair (2026-09-10)
+
+The missing-key acceptance includes the verified environment's SSH host pair.
+Local launch derives its public half from a valid retained private key, or
+regenerates that exact owned pair when its private material is missing or
+unusable. Retained remote restart still requires its recorded host identity.
+The private ensure-environment-credential request may carry the endpoint and
+host public key freshly observed by the trusted runtime provider. A changed
+pin allocates the same deterministic Hub credential successor; it never
+silently overwrites an established pin. Native launch journals that successor,
+installs its public key, advances the lifecycle profile, and defers retirement
+while the optional Controller still references the old credential. The
+additional production footprint is the existing Docker SSH launch method and
+its colocated tests. No new process, store or public operation is introduced.
+Private enable-for-launch distinguishes first setup from explicit local
+Disable/Panic; only explicit local enable clears those retained choices.
+
+### Revalidate Radio when reusing the network controller (2026-09-11)
+
+A healthy cached network controller must not bypass automatic Radio setup.
+Before returning its existing handle, local launch synchronizes the current
+project's configured Slack credentials and completes project setup, then asks
+that same authenticated private controller to reconcile its environment SSH
+and Radio registration through the common activation code. This request has
+no credential, selector, path or provider payload. Preserve the resident
+controller, its network admission and attached clients; refresh its retained
+readiness record only after registration. Fresh registration still uses its
+existing exact claim and completion path. Failure is visible and cannot reuse
+a stale Ready record. Add one closed private control action, advancing only
+that private controller protocol from 1.4 to 1.5, and reuse the existing long
+operation timeout. The additional authored file is the existing native
+foundation/controller.rs with colocated request-boundary tests; no new
+public action, process, service, listener or store is introduced. Validate this
+bounded completion before implementation and rerun the package checks.

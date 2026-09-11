@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:spacesuit:interface:radio-provider:4.0.0",
+  "$id": "urn:spacesuit:interface:radio-provider:5.0.0",
   "title": "Spacesuit Radio messaging-provider contract",
   "oneOf": [
     {
@@ -198,7 +198,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "const": "4.0.0"
+          "const": "5.0.0"
         },
         "provider": {
           "$ref": "#/$defs/ProviderIdentity"
@@ -272,7 +272,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "const": "4.0.0"
+          "const": "5.0.0"
         },
         "provider": {
           "$ref": "#/$defs/ProviderIdentity"
@@ -748,7 +748,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "const": "4.0.0"
+          "const": "5.0.0"
         },
         "jobId": {
           "$ref": "#/$defs/Id"
@@ -898,7 +898,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "const": "4.0.0"
+          "const": "5.0.0"
         },
         "jobId": {
           "$ref": "#/$defs/Id"
@@ -1089,7 +1089,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "const": "4.0.0"
+          "const": "5.0.0"
         },
         "presentationId": {
           "$ref": "#/$defs/Id"
@@ -1175,7 +1175,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "const": "4.0.0"
+          "const": "5.0.0"
         },
         "presentationId": {
           "$ref": "#/$defs/Id"
@@ -1466,7 +1466,7 @@
       ],
       "properties": {
         "contractVersion": {
-          "const": "4.0.0"
+          "const": "5.0.0"
         },
         "requestId": {
           "$ref": "#/$defs/Id"

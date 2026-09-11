@@ -8,7 +8,7 @@ status: draft
 module: radio
 owners: ['@emyhrer']
 created: '2026-08-24'
-updated: '2026-09-10'
+updated: '2026-09-11'
 verifies:
 - FR-RADIO-008-MISSION-CONTROL
 - FR-RADIO-009-CONCURRENT-AGENTS
@@ -208,3 +208,14 @@ Controller and Hub result bookkeeping must survive exact registration removal;
 Deleted requires all cleanup stages while the other environment and project
 registration remain unchanged. Provider content and credentials never enter
 Delete requests, claims, receipts or evidence.
+
+## Automatic launch authority continuation (2026-09-10)
+
+For WP-021 T011, cross configured owner, authenticated bot/workspace/app,
+project ID, registered channel and managed-name collision. Reject shared/public,
+foreign-created or wrong-project channel adoption and bot-as-human ownership.
+Only the protected local launch can request setup; provider events cannot.
+Test interrupted creation/invitation, stale aliases and concurrent requests without
+extra channels or duplicate work. Preserve historic destinations and other-project
+ACLs. SSH repair refuses symlinks/foreign paths and journals only its exact
+retained credential successor; generic same-generation key substitution fails.
