@@ -1629,6 +1629,14 @@ fn trim_ascii_bytes(mut value: &[u8]) -> &[u8] {
 }
 
 impl ActiveDockerEnvironment {
+    pub(crate) fn register_remote_project(
+        &mut self,
+        process: &AppServerProcess,
+        label: &str,
+    ) -> Result<(), CommandError> {
+        super::remote::register_project(&mut self.provider, &self.resources, process, label)
+    }
+
     /// Transfer the provider instance that owns any active network-admission
     /// heartbeat into the one long-lived session transport. The replacement is
     /// inert and exists only so the remaining activation state can keep the

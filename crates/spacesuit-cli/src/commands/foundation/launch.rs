@@ -610,7 +610,12 @@ pub(crate) fn activate_prepared_project_locked(
         prepared.fresh,
     )?;
     let runtime = active.activate_codex_runtime()?;
-    let clients = activate_clients(&mut active, radio_configuration.as_ref(), &runtime)?;
+    let clients = activate_clients(
+        &mut active,
+        radio_configuration.as_ref(),
+        &runtime,
+        Some(&prepared.canonical_root),
+    )?;
     let mut launched = LaunchedProject {
         active,
         runtime,
@@ -653,12 +658,13 @@ pub(crate) fn activate_clients(
     active: &mut runtime::ActiveDockerEnvironment,
     radio_configuration: Option<&spacesuit_core::configuration::ConfigurationDocument>,
     runtime: &CodexRuntimeIdentity,
+    project_root: Option<&Path>,
 ) -> Result<CodexClientConnections, CommandError> {
     let project = active.resources.owner_id.as_str().to_owned();
     if let Some(configuration) = radio_configuration {
         radio::ensure_project_for_launch(configuration, &project)?;
     }
-    activate_environment_clients(active, radio_configuration, runtime)
+    activate_environment_clients(active, radio_configuration, runtime, project_root)
 }
 
 // Cached-controller launch completes project setup using the caller's current
@@ -667,6 +673,7 @@ pub(super) fn activate_environment_clients(
     active: &mut runtime::ActiveDockerEnvironment,
     radio_configuration: Option<&spacesuit_core::configuration::ConfigurationDocument>,
     runtime: &CodexRuntimeIdentity,
+    project_root: Option<&Path>,
 ) -> Result<CodexClientConnections, CommandError> {
     let project = active.resources.owner_id.as_str().to_owned();
     let remote_reconciliation = if radio_configuration.is_some() {
@@ -769,7 +776,24 @@ pub(super) fn activate_environment_clients(
             *credential = checked;
         }
     }
-    let desktop_ssh = desktop_ssh::register(&identity, ready.clone())?;
+    let selector = project_root
+        .map(|root| {
+            super::ssh_connect::ConnectionSelector::new(
+                root,
+                active.resources.owner_id.clone(),
+                active.resources.environment_id.clone(),
+                active.environment_instance_id().clone(),
+            )
+        })
+        .transpose()?;
+    let desktop_ssh = desktop_ssh::register(&identity, ready.clone(), selector.as_ref())?;
+    let project_label = if active.environment_instance_id().is_default() {
+        project.clone()
+    } else {
+        format!("{project} ({})", active.environment_instance_id().as_str())
+    };
+    active.register_remote_project(&process, &project_label)?;
+    super::desktop_project::register(desktop_ssh.host_alias(), &project_label)?;
     let (radio, remote_lifecycle) = match radio_preparation {
         RadioPreparation::Disabled => (
             RadioLaunchStatus::disabled(),

@@ -1,0 +1,421 @@
+//! Declare remote workspaces through Codex Desktop's versioned config importer.
+
+use std::{
+    collections::BTreeSet,
+    env,
+    fs::{File, OpenOptions},
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use spacesuit_core::host_control::HostControlError;
+#[cfg(any(windows, target_os = "macos"))]
+use spacesuit_core::process::{
+    CancellationToken, NativeProcessTermination, SupervisedTermination, SupervisionLimits,
+};
+
+#[cfg(any(windows, target_os = "macos"))]
+use super::desktop_ssh::ssh_command;
+use super::desktop_ssh::{ensure_directory, read_regular_file, replace_file};
+use crate::commands::CommandError;
+
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+#[cfg(any(windows, target_os = "macos"))]
+const APPLY_CONFIG_URL: &str = "codex://codex-app/apply-config";
+
+pub(super) fn register(alias: &str, label: &str) -> Result<(), CommandError> {
+    let home = env::var_os("CODEX_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".codex")))
+        .filter(|home| home.is_absolute())
+        .ok_or_else(|| invalid("the native Codex home must be an absolute path"))?;
+    ensure_directory(&home, true)?;
+    if register_at(&home.join("codex-app"), alias, label)? {
+        // The same importer also runs at Desktop startup. An absent optional
+        // GUI application does not make an authenticated SSH session unusable.
+        if let Err(error) = apply_config(&home) {
+            eprintln!(
+                "The Desktop project is declared, but the app could not import it: {error}. Restart Desktop to import the declaration."
+            );
+        }
+    }
+    Ok(())
+}
+
+fn register_at(directory: &Path, alias: &str, label: &str) -> Result<bool, CommandError> {
+    ensure_directory(directory, true)?;
+    let _lock = lock_config(&directory.join("config.spacesuit.lock"))?;
+    let path = directory.join("config.json");
+    let previous = read_regular_file(&path, MAX_CONFIG_BYTES).map_err(|_| {
+        invalid("the Desktop project configuration is unreadable, unsafe, or oversized")
+    })?;
+    let mut config: Value = previous
+        .as_deref()
+        .map(serde_json::from_slice)
+        .transpose()
+        .map_err(|_| invalid("the Desktop project configuration is not valid JSON"))?
+        .unwrap_or_else(|| json!({"version": 1}));
+    validate_config(&config)?;
+    if !merge_project(&mut config, alias, label) {
+        return Ok(false);
+    }
+    let mut bytes = serde_json::to_vec_pretty(&config)
+        .map_err(|_| invalid("the Desktop project configuration could not be encoded"))?;
+    bytes.push(b'\n');
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(invalid("the Desktop project configuration is oversized"));
+    }
+    replace_file(&path, &bytes, Some(0o600))
+        .map_err(|_| invalid("the Desktop project configuration could not be published"))?;
+    Ok(true)
+}
+
+fn merge_project(config: &mut Value, alias: &str, label: &str) -> bool {
+    let connections = config
+        .as_object_mut()
+        .expect("validated configuration object")
+        .entry("remoteConnections")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .expect("validated connections array");
+    let existing = connections
+        .iter()
+        .position(|connection| connection["sshAlias"].as_str().map(str::trim) == Some(alias));
+    let connection = if let Some(index) = existing {
+        &mut connections[index]
+    } else {
+        connections.push(json!({"sshAlias": alias, "projects": []}));
+        connections.last_mut().expect("just inserted a connection")
+    };
+    let projects = connection
+        .as_object_mut()
+        .expect("validated connection object")
+        .entry("projects")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .expect("validated projects array");
+    if projects.iter().any(|project| {
+        project["remotePath"]
+            .as_str()
+            .map(|path| path.trim().trim_end_matches('/'))
+            == Some("/workspace")
+    }) {
+        return false;
+    }
+    projects.push(json!({"remotePath": "/workspace", "label": label}));
+    true
+}
+
+fn validate_config(config: &Value) -> Result<(), CommandError> {
+    let object = config
+        .as_object()
+        .ok_or_else(|| invalid("the Desktop project configuration must be an object"))?;
+    if object.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "version"
+                | "remoteConnections"
+                | "remoteConnectionMaxRetryAttempts"
+                | "sshConnectTimeoutSeconds"
+        )
+    }) || object
+        .get("version")
+        .is_some_and(|value| value.as_f64() != Some(1.0))
+        || [
+            "remoteConnectionMaxRetryAttempts",
+            "sshConnectTimeoutSeconds",
+        ]
+        .iter()
+        .any(|key| {
+            object.get(*key).is_some_and(|value| {
+                !value
+                    .as_f64()
+                    .is_some_and(|number| number >= 0.0 && number.fract() == 0.0)
+            })
+        })
+    {
+        return Err(invalid(
+            "the Desktop project configuration schema is unsupported",
+        ));
+    }
+    let Some(connections) = object.get("remoteConnections") else {
+        return Ok(());
+    };
+    let connections = connections
+        .as_array()
+        .ok_or_else(|| invalid("Desktop remoteConnections must be an array"))?;
+    let mut aliases = BTreeSet::new();
+    for connection in connections {
+        let connection = connection
+            .as_object()
+            .ok_or_else(|| invalid("a Desktop connection must be an object"))?;
+        let alias = connection
+            .get("sshAlias")
+            .and_then(Value::as_str)
+            .map(str::trim);
+        if connection
+            .keys()
+            .any(|key| !matches!(key.as_str(), "sshAlias" | "projects"))
+            || alias.is_none_or(str::is_empty)
+            || !aliases.insert(alias.unwrap_or_default())
+        {
+            return Err(invalid("a Desktop SSH alias is invalid or duplicated"));
+        }
+        let Some(projects) = connection.get("projects") else {
+            continue;
+        };
+        let projects = projects
+            .as_array()
+            .ok_or_else(|| invalid("Desktop projects must be an array"))?;
+        let mut paths = BTreeSet::new();
+        for project in projects {
+            let project = project
+                .as_object()
+                .ok_or_else(|| invalid("a Desktop project must be an object"))?;
+            let path = project
+                .get("remotePath")
+                .and_then(Value::as_str)
+                .map(str::trim);
+            if project
+                .keys()
+                .any(|key| !matches!(key.as_str(), "remotePath" | "label"))
+                || path.is_none_or(str::is_empty)
+                || !paths.insert(path.unwrap_or_default().trim_end_matches('/'))
+                || project.get("label").is_some_and(|label| !label.is_string())
+            {
+                return Err(invalid(
+                    "a Desktop project path or label is invalid or duplicated",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn lock_config(path: &Path) -> Result<File, CommandError> {
+    read_regular_file(path, 0)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|_| invalid("the Desktop project configuration lock is unavailable"))?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => return Err(invalid("the Desktop project configuration is busy")),
+        }
+    }
+}
+
+fn apply_config(_home: &Path) -> Result<(), CommandError> {
+    #[cfg(windows)]
+    let command = {
+        use winreg::{RegKey, enums::HKEY_CLASSES_ROOT};
+        if RegKey::predef(HKEY_CLASSES_ROOT)
+            .open_subkey("codex")
+            .is_err()
+        {
+            return Ok(());
+        }
+        let executable = env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .ok_or_else(|| invalid("the Windows system directory is unavailable"))?
+            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+        ssh_command(&executable).args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("$ErrorActionPreference = 'Stop'; Start-Process -FilePath '{APPLY_CONFIG_URL}' -WindowStyle Hidden"),
+        ])
+    };
+    #[cfg(target_os = "macos")]
+    let command = ssh_command(Path::new("/usr/bin/open")).args(["-g", APPLY_CONFIG_URL]);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    return Ok(());
+
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let outcome = command
+            .env("CODEX_HOME", _home.as_os_str())
+            .run_supervised(
+                None,
+                SupervisionLimits::new(4096, 4096, Duration::from_secs(15))?,
+                CancellationToken::default(),
+            )?;
+        if outcome.termination != SupervisedTermination::Natural
+            || outcome.process != (NativeProcessTermination::Exit { exit_code: 0 })
+        {
+            return Err(invalid(
+                "Desktop's configuration importer could not be opened",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn invalid(message: &str) -> CommandError {
+    HostControlError::invalid(message).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs,
+        sync::{Arc, Barrier},
+    };
+
+    use super::*;
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            let mut nonce = [0_u8; 8];
+            getrandom::getrandom(&mut nonce).unwrap();
+            let suffix: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+            let root = env::temp_dir().join(format!("spacesuit-desktop-project-{suffix}"));
+            fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+
+        fn path(&self) -> PathBuf {
+            self.0.join("config.json")
+        }
+
+        fn read(&self) -> Value {
+            serde_json::from_slice(&fs::read(self.path()).unwrap()).unwrap()
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    // TC-ACC-HOST-CONTROL-001: automatic project discovery must preserve the
+    // owner's existing configuration and converge across repeated launches.
+    #[test]
+    fn adds_workspace_and_preserves_existing_aliases_options_and_labels() {
+        let fixture = Fixture::new();
+        let original = json!({
+            "version": 1,
+            "sshConnectTimeoutSeconds": 42,
+            "remoteConnectionMaxRetryAttempts": 7,
+            "remoteConnections": [
+                {"sshAlias": "other-host", "projects": [{"remotePath": "/src", "label": "Custom"}]},
+                {"sshAlias": "spacesuit-example", "projects": [{"remotePath": "/other", "label": "Keep"}]}
+            ]
+        });
+        fs::write(fixture.path(), serde_json::to_vec(&original).unwrap()).unwrap();
+        assert!(register_at(&fixture.0, "spacesuit-example", "Example").unwrap());
+        let result = fixture.read();
+        assert_eq!(
+            result["remoteConnections"][0],
+            original["remoteConnections"][0]
+        );
+        assert_eq!(
+            result["remoteConnections"][1]["projects"][0],
+            original["remoteConnections"][1]["projects"][0]
+        );
+        assert_eq!(
+            result["remoteConnections"][1]["projects"][1],
+            json!({"remotePath": "/workspace", "label": "Example"})
+        );
+        assert_eq!(result["sshConnectTimeoutSeconds"], 42);
+        assert_eq!(result["remoteConnectionMaxRetryAttempts"], 7);
+        let bytes = fs::read(fixture.path()).unwrap();
+        assert!(!register_at(&fixture.0, "spacesuit-example", "Renamed elsewhere").unwrap());
+        assert_eq!(fs::read(fixture.path()).unwrap(), bytes);
+    }
+
+    #[test]
+    fn accepts_optional_fields_and_preserves_equivalent_workspace_paths() {
+        let fixture = Fixture::new();
+        fs::write(fixture.path(), br#"{ "remoteConnections": [{"sshAlias":"spacesuit-example","projects":[{"remotePath":" /workspace/ ","label":"My label"}]}] }"#).unwrap();
+        let bytes = fs::read(fixture.path()).unwrap();
+        assert!(!register_at(&fixture.0, "spacesuit-example", "New label").unwrap());
+        assert_eq!(fs::read(fixture.path()).unwrap(), bytes);
+        fs::write(
+            fixture.path(),
+            br#"{"remoteConnections":[{"sshAlias":"spacesuit-example"}]}"#,
+        )
+        .unwrap();
+        assert!(register_at(&fixture.0, "spacesuit-example", "Example").unwrap());
+        assert_eq!(
+            fixture.read()["remoteConnections"][0]["projects"][0]["remotePath"],
+            "/workspace"
+        );
+        fs::write(
+            fixture.path(),
+            br#"{"version":1.0,"sshConnectTimeoutSeconds":12.0}"#,
+        )
+        .unwrap();
+        assert!(register_at(&fixture.0, "spacesuit-example", "Example").unwrap());
+        assert_eq!(fixture.read()["sshConnectTimeoutSeconds"], json!(12.0));
+    }
+
+    #[test]
+    fn concurrent_default_and_named_session_registration_keeps_both() {
+        let fixture = Fixture::new();
+        let barrier = Arc::new(Barrier::new(2));
+        thread::scope(|scope| {
+            for alias in ["spacesuit-example", "spacesuit-example-review"] {
+                let barrier = Arc::clone(&barrier);
+                let directory = &fixture.0;
+                scope.spawn(move || {
+                    barrier.wait();
+                    register_at(directory, alias, alias).unwrap();
+                });
+            }
+        });
+        let result = fixture.read();
+        let connections = result["remoteConnections"].as_array().unwrap();
+        assert_eq!(connections.len(), 2);
+        for alias in ["spacesuit-example", "spacesuit-example-review"] {
+            assert!(
+                connections
+                    .iter()
+                    .any(|connection| connection["sshAlias"] == alias)
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_input_is_preserved_without_publishing_a_partial_registration() {
+        let fixture = Fixture::new();
+        for bytes in [
+            b"not JSON".as_slice(),
+            br#"[]"#,
+            br#"{"version":2}"#,
+            br#"{"version":null}"#,
+            br#"{"unknown":true}"#,
+            br#"{"sshConnectTimeoutSeconds":-1}"#,
+            br#"{"remoteConnections":null}"#,
+            br#"{"remoteConnections":[{"sshAlias":"same"},{"sshAlias":" same "}]}"#,
+            br#"{"remoteConnections":[{"sshAlias":"host","projects":[{"remotePath":"/workspace"},{"remotePath":"/workspace/"}]}]}"#,
+            br#"{"remoteConnections":[{"sshAlias":"host","projects":[{"remotePath":"/workspace","label":null}]}]}"#,
+        ] {
+            fs::write(fixture.path(), bytes).unwrap();
+            assert!(register_at(&fixture.0, "spacesuit-example", "Example").is_err());
+            assert_eq!(fs::read(fixture.path()).unwrap(), bytes);
+        }
+        let oversized = vec![b' '; MAX_CONFIG_BYTES as usize + 1];
+        fs::write(fixture.path(), &oversized).unwrap();
+        assert!(register_at(&fixture.0, "spacesuit-example", "Example").is_err());
+        assert_eq!(fs::read(fixture.path()).unwrap(), oversized);
+        fs::remove_file(fixture.path()).unwrap();
+        fs::create_dir(fixture.path()).unwrap();
+        assert!(register_at(&fixture.0, "spacesuit-example", "Example").is_err());
+        assert!(fixture.path().is_dir());
+    }
+}

@@ -2076,10 +2076,7 @@ impl NativeCodexDriver {
         self.request(
             "thread/resume",
             json!({
-                "threadId": thread_ref.as_str(),
-                "cwd": "/workspace",
-                "approvalPolicy": "never",
-                "sandbox": "danger-full-access"
+                "threadId": thread_ref.as_str()
             }),
         )
     }
@@ -2431,13 +2428,8 @@ impl NativeCodexDriver {
                 "threadId": thread_ref.as_str(),
                 "clientUserMessageId": envelope.command_id.as_str(),
                 "input": input,
-                "cwd": "/workspace",
                 "model": selection.model.as_ref().map(RadioId::as_str),
-                "effort": selection.effort.as_ref().map(RadioId::as_str),
-                "approvalPolicy": "never",
-                "sandboxPolicy": {
-                    "type": "dangerFullAccess"
-                }
+                "effort": selection.effort.as_ref().map(RadioId::as_str)
             }),
         )?;
         let turn_ref = opaque_at(
@@ -2529,9 +2521,6 @@ impl NativeCodexDriver {
             "thread/fork",
             json!({
                 "threadId": source_ref.as_str(),
-                "cwd": "/workspace",
-                "approvalPolicy": "never",
-                "sandbox": "danger-full-access",
                 "ephemeral": false,
                 "excludeTurns": true
             }),
@@ -2584,7 +2573,7 @@ impl NativeCodexDriver {
                         "sortKey": "updated_at",
                         "sortDirection": "desc",
                         "archived": archived,
-                        "cwd": "/workspace"
+                        "sourceKinds": []
                     }),
                 )?;
                 let data = response
@@ -5526,14 +5515,124 @@ mod tests {
     }
 
     #[test]
+    // TC-ACC-RADIO-001: a selected environment owns its catalog independently
+    // of the client and working directory that created each task.
+    fn task_catalog_includes_other_working_directories_and_paginated_archives() {
+        let task = |id: &str, cwd: &str, source: &str| json!({"id":id,"cwd":cwd,"source":source,"updatedAt":1,"name":"retained task"});
+        let (mut driver, state, _) = driver(vec![
+            json!({"id":"spacesuit-radio-1","result":{
+                "data":[task("019c1234-1234-7000-8000-123456789abc","/home/developer/task-checkout","vscode")],
+                "nextCursor":"next-page"
+            }}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "data":[task("019c1234-1234-7000-8000-223456789abc","/workspace","cli")],"nextCursor":null
+            }}),
+            json!({"id":"spacesuit-radio-3","result":{
+                "data":[task("019c1234-1234-7000-8000-323456789abc","/home/developer/earlier","exec")],"nextCursor":null
+            }}),
+        ]);
+        let envelope = DriverCommandEnvelope::new(
+            id("command-catalog"),
+            id("idempotency-catalog"),
+            0,
+            DriverBinding::Route(driver.route.clone()),
+            DriverCommand::ListThreads,
+        )
+        .unwrap();
+
+        let events = driver.dispatch(envelope).unwrap();
+        let DriverEvent::ThreadList {
+            threads,
+            complete,
+            next_cursor,
+        } = &events[0].event
+        else {
+            panic!("expected a complete environment catalog");
+        };
+        assert!(*complete && next_cursor.is_none());
+        assert_eq!(
+            threads
+                .iter()
+                .map(|task| task.thread_ref.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "019c1234-1234-7000-8000-123456789abc",
+                "019c1234-1234-7000-8000-223456789abc",
+                "019c1234-1234-7000-8000-323456789abc"
+            ]
+        );
+        assert_eq!(threads[2].state, crate::DriverThreadState::Archived);
+        let sent = &state.lock().unwrap().outbound;
+        assert_eq!(sent.len(), 3);
+        for request in sent {
+            assert_eq!(request["method"], "thread/list");
+            assert!(request["params"].get("cwd").is_none());
+            assert_eq!(request["params"]["sourceKinds"], json!([]));
+        }
+        assert_eq!(sent[1]["params"]["cursor"], "next-page");
+        assert_eq!(sent[2]["params"]["archived"], true);
+    }
+
+    #[test]
+    // TC-ACC-RADIO-001: resuming another client's task must retain its context.
+    fn resume_continues_the_selected_tasks_working_directory_and_permissions() {
+        let thread = "019c1234-1234-7000-8000-123456789abc";
+        let cwd = "/home/developer/task-checkout";
+        let sandbox = json!({"type":"readOnly","networkAccess":false});
+        let (mut driver, state, _) = driver(vec![
+            json!({"id":"spacesuit-radio-1","result":{"thread":{
+                "id":thread,"status":{"type":"idle"},"turns":[]
+            }}}),
+            json!({"id":"spacesuit-radio-2","result":{
+                "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
+                "model":"gpt-retained","reasoningEffort":"medium","cwd":cwd,
+                "approvalPolicy":"on-request","sandbox":sandbox
+            }}),
+            json!({"id":"spacesuit-radio-3","result":{"turn":{
+                "id":"019c1234-1234-7000-8000-abcdefabcdef"
+            }}}),
+        ]);
+        let events = driver
+            .dispatch(
+                DriverCommandEnvelope::new(
+                    id("command-context-resume"),
+                    id("idempotency-context-resume"),
+                    0,
+                    DriverBinding::Existing(existing_binding(&compatibility())),
+                    DriverCommand::resume(Some(BoundedText::new("continue").unwrap()), vec![])
+                        .unwrap(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert!(matches!(events[0].event, DriverEvent::Accepted { .. }));
+        let snapshot = &driver.thread_runtime[&OpaqueRef::new(thread).unwrap()];
+        assert_eq!(snapshot.cwd, cwd);
+        assert_eq!(snapshot.approval_policy, "on-request");
+        assert_eq!(
+            serde_json::from_str::<Value>(&snapshot.sandbox_policy).unwrap(),
+            sandbox
+        );
+        let sent = &state.lock().unwrap().outbound;
+        assert_eq!(sent[1]["params"], json!({"threadId":thread}));
+        assert_eq!(sent[2]["method"], "turn/start");
+        assert_eq!(sent[2]["params"]["threadId"], thread);
+        assert_eq!(sent[2]["params"]["model"], "gpt-retained");
+        assert_eq!(sent[2]["params"]["effort"], "medium");
+        for key in ["cwd", "approvalPolicy", "sandboxPolicy"] {
+            assert!(sent[2]["params"].get(key).is_none());
+        }
+    }
+
+    #[test]
     fn fork_thread_emits_exact_request_and_accepts_distinct_correlated_identity() {
         let source = "019c1234-1234-7000-8000-123456789abc";
         let fork = "019c1234-1234-7000-8000-fedcbafedcba";
         let runtime = |thread: &str| {
             json!({
                 "thread":{"id":thread,"status":{"type":"idle"},"turns":[]},
-                "model":"gpt-test","reasoningEffort":"high","cwd":"/workspace",
-                "approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}
+                "model":"gpt-test","reasoningEffort":"high","cwd":"/home/developer/task-checkout",
+                "approvalPolicy":"on-request","sandbox":{"type":"readOnly","networkAccess":false}
             })
         };
         let inbound = vec![
@@ -5575,9 +5674,6 @@ mod tests {
                 "method":"thread/fork",
                 "params":{
                     "threadId":source,
-                    "cwd":"/workspace",
-                    "approvalPolicy":"never",
-                    "sandbox":"danger-full-access",
                     "ephemeral":false,
                     "excludeTurns":true
                 }

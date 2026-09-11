@@ -641,6 +641,7 @@ fn reconcile_controller_radio(
             &mut launched.active,
             Some(configuration),
             &launched.runtime,
+            Some(&record.project_root),
         )?;
         tunnel.retarget(clients.process.clone())?;
         launched.process = clients.process;
