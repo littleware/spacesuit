@@ -105,6 +105,23 @@ Typed conveniences override their corresponding raw keys. Codex is the only
 agent key accepted by schema version 1; future agents will use sibling
 namespaces and explicit adapters without changing the Codex settings.
 
+Codex defaults to full access (YOLO) inside the environment:
+`approval_policy: never` and `sandbox_mode: danger-full-access`. Spacesuit
+supplies each missing value independently, even when `agents.codex.configuration`
+is omitted. Explicit values override these defaults:
+
+```yaml
+agents:
+  codex:
+    configuration:
+      approval_policy: on-request
+      sandbox_mode: workspace-write
+```
+
+These are defaults for the container's Codex runtime. Existing threads retain
+their own permission choices, and the outer environment remains the authority
+boundary.
+
 `agents.codex.auto_update` defaults to false. When enabled, it authorizes a
 managed connection-time check for the latest verified official standalone
 Codex release; it does not refresh an image and cannot select an arbitrary
