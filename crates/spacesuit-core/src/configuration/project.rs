@@ -105,6 +105,11 @@ fn expand_codex_configuration(value: &Value) -> Result<Value, ConfigurationError
         ));
     }
 
+    root.entry("approval_policy")
+        .or_insert_with(|| json!("never"));
+    root.entry("sandbox_mode")
+        .or_insert_with(|| json!("danger-full-access"));
+
     for (source, target) in [
         ("/agents/codex/model", "model"),
         ("/agents/codex/reasoning_effort", "model_reasoning_effort"),
@@ -1343,6 +1348,66 @@ container:
         let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
         assert!(document.compose_build_enabled());
         assert_eq!(document.project_id(), "compose-build");
+    }
+
+    /// TC-CON-CONFIGURATION-POLICY-001: omitted project settings use YOLO defaults.
+    #[test]
+    fn codex_permission_defaults_apply_through_optional_project_objects() {
+        for agents in [
+            "",
+            "agents: {}",
+            "agents:\n  codex: {}",
+            "agents:\n  codex:\n    configuration: {}",
+            "agents:\n  codex:\n    model: gpt-test",
+        ] {
+            let source = format!(
+                "schema_version: '1'\nproject: {{name: defaults}}\nworkspace: {{mode: local-only}}\n{agents}\n"
+            );
+            let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+            let configuration = document.codex_configuration().unwrap();
+
+            assert_eq!(configuration["approval_policy"], "never", "{agents}");
+            assert_eq!(
+                configuration["sandbox_mode"], "danger-full-access",
+                "{agents}"
+            );
+        }
+    }
+
+    /// TC-CON-CONFIGURATION-POLICY-001: each explicit permission overrides its default.
+    #[test]
+    fn codex_permission_defaults_preserve_independent_project_overrides() {
+        for (settings, approval_policy, sandbox_mode) in [
+            (
+                "approval_policy: on-request",
+                "on-request",
+                "danger-full-access",
+            ),
+            ("sandbox_mode: workspace-write", "never", "workspace-write"),
+            (
+                "approval_policy: untrusted, sandbox_mode: read-only",
+                "untrusted",
+                "read-only",
+            ),
+        ] {
+            let source = format!(
+                "schema_version: '1'\nproject: {{name: overrides}}\nworkspace: {{mode: local-only}}\n\
+                 agents:\n  codex:\n    configuration: {{{settings}, notify: [notify-owner], features: {{multi_agent: true}}}}\n"
+            );
+            let document = ConfigurationDocument::from_yaml_bytes(source.as_bytes()).unwrap();
+            let configuration = document.codex_configuration().unwrap();
+
+            assert_eq!(
+                configuration["approval_policy"], approval_policy,
+                "{settings}"
+            );
+            assert_eq!(configuration["sandbox_mode"], sandbox_mode, "{settings}");
+            assert_eq!(configuration["notify"], serde_json::json!(["notify-owner"]));
+            assert_eq!(
+                configuration["features"],
+                serde_json::json!({"multi_agent": true})
+            );
+        }
     }
 
     #[test]
